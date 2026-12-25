@@ -83,8 +83,9 @@ fn integration_reports_cross_part_and_unchanged_callers_without_an_index() {
     );
 }
 
+/// Chunk a long list of review edges without dropping any of the readers.
 #[test]
-fn many_readers_of_one_contract_do_not_add_a_scope_per_reader_block() {
+fn many_readers_of_one_contract_stay_in_the_integration_scopes() {
     let repo = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {
         let output = crate::git_test_support::command(repo.path())
@@ -125,7 +126,17 @@ fn many_readers_of_one_contract_do_not_add_a_scope_per_reader_block() {
     )
     .unwrap();
     add_integration_parts(&mut plan, repo.path(), &files, "criteria", None);
-    assert_eq!(plan.manifest.parts.len(), 3);
-    let evidence = std::str::from_utf8(&plan.patches[2]).unwrap();
-    assert!(evidence.contains("api.rs: count"), "{evidence}");
+    assert_eq!(plan.manifest.parts.len(), 5);
+    let lines: BTreeSet<_> = plan
+        .integration
+        .values()
+        .flatten()
+        .map(|edge| {
+            assert_eq!(edge.contract, "api.rs");
+            assert_eq!(edge.symbol, "count");
+            assert_eq!(edge.reader.as_deref(), Some("readers.rs"));
+            edge.line.unwrap()
+        })
+        .collect();
+    assert_eq!(lines, (1..=400).collect());
 }

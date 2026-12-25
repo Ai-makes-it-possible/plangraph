@@ -107,6 +107,17 @@ def test_spawner_review_routes_hydrogen_in_retired_flash_position(tmp_path, monk
     card = dict(estimate_tokens=1000, diff_ref=dict(repo=str(tmp_path), base='HEAD~1', head='HEAD'))
     plan = service.route(card, role='review', writer_families=(writer,))
     ids = [leg.id for leg in plan.legs]
+    # D-6652 puts the two required OpenCode seats first, then Hydrogen, and retains Codex for writers of another family.
+    ordered = ['opencode-go-muse-ember', 'opencode-go-subq-savant', 'opencode-go-deepseek-v4-flash',
+               'agy-gemini-4-hydrogen-high',
+               'gpt-6.2-sol-medium', 'mimo-v2.6-pro', 'opencode-deepseek-v4.1-flash-free', 'agy-gemini-4-neon-medium']
+    expected = [id for id in ordered if writer != 'gpt' or id != 'gpt-6.2-sol-medium'][:5]
+    from plangraph.planner.legs import spawnable_legs
+    from plangraph.planner.review_order import payment_order
+    for tier, first in (('high', expected[0]), ('standard', expected[0])):
+        fixed = payment_order(spawnable_legs(), 'review', order_class=tier,
+                              writer_families=(writer,), diff_tokens=1000)
+        assert fixed[0].id == first
     assert not any(re.search('gemini.*flash', leg.id + leg.model, re.I) for leg in plan.legs)
     implement = service.route(dict(estimate_tokens=1000), role='implement')
     assert not any(leg.claude_family for leg in implement.legs)

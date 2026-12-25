@@ -183,7 +183,7 @@ see it at admission; the leg loop then does not book that run again. Route quota
 and show the same entry for Argon and Hydrogen.
 
 A review keeps quota-admitted alternates, including eligible Claude legs, visible
-in the route (D-7461). The first eligible family fills the seat, a second family only
+in the route (D-7758). The first eligible family fills the seat, a second family only
 for a pair card, and the remaining eligible families are available to the allocator.
 
 Launch admission rereads quota evidence rather than trusting an earlier plan. `QuotaGate` reads the configured local `QUOTA_SNAPSHOT_DB` read-only on every check, even when gateway liveness discovery is disabled; only management API reads are cached for 60 seconds. A provider pool is skipped while every account is at or below `PLANGRAPH_QUOTA_MIN_REMAINING_PCT` (default 1), until the earliest account reset. A reset-less row holds for 30 minutes from its timestamp or first observation.

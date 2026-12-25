@@ -3,11 +3,14 @@ import pytest
 
 from plangraph.planner.legs import (DEFAULT_LEGS, REVIEW_ORDER, REVIEW_REQUIRED, REVIEW_SEAT_LEGS, SONNET_WRITER,
                                     SONNET_WRITER_HARD, SONNET_WRITERS, explicit_only_skips)
+from plangraph.planner.route_policy import RoutePolicy
 from plangraph.planner.routing import plan_spawn
 from plangraph.routing_support.leg_state import LegStateStore
 
 pytestmark = pytest.mark.usefixtures("fixed_catalog_rows")
 BY_ID = {leg.id: leg for leg in DEFAULT_LEGS}
+REQUIRED_MODELS = {BY_ID[leg_id].model for leg_id in REVIEW_REQUIRED}
+SEAT_MODELS = {BY_ID[leg_id].model for leg_id in REVIEW_SEAT_LEGS}
 MUSE, META, SUBQ, DEEPSEEK_GO = ("opencode-go-muse-ember", "opencode-meta-muse-ember",
                                  "opencode-go-subq-savant", "opencode-go-deepseek-v4-flash")
 AGY_SONNET = "agy-claude-sonnet-5-5-high"
@@ -140,6 +143,11 @@ def test_a_hard_card_gets_sonnet_xhigh_first_while_codex_is_limited():
         implement({"hard": "yes"})
 
 
+def test_review_route_returns_the_two_required_opencode_seats_with_tools():
+    plan = review({"repository_review_required": True})
+    assert all(leg.harness == "opencode" and leg.tool_mode == "tools" for leg in plan.review_seats)
+
+
 def test_review_route_excludes_neon_on_operator_cost_hold():
     neon = "agy-gemini-4-neon-medium"
     plan = review({"risk_tags": ["auth"]})
@@ -148,11 +156,69 @@ def test_review_route_excludes_neon_on_operator_cost_hold():
     assert skipped["reason"] == "disabled: D-6957 operator cost hold"
 
 
+def test_review_route_agy_sonnet_before_subscription():
+    plan = review({"risk_tags": ["auth"]}, down=FIRST_CHOICES_OUT)
+    assert plan.review_seats[0] == plan.first_leg
+    assert AGY_SONNET not in {row["leg"] for row in explicit_only_skips("review")}
+
+
+def test_review_route_subscription_when_agy_sonnet_limited(tmp_path):
+    store = LegStateStore(tmp_path / "legs.sqlite")
+    for model in ("omniroute/cx-gpt-6.2-sol-medium", "agy/gemini-4-hydrogen-high"):
+        store.record_provider_response(model, 429, "quota", {"Retry-After": "120"}, "fixture", now=100)
+    store.record_provider_response("agy:claude-sonnet-5-5", 429, "quota",
+                                   {"Retry-After": "60"}, "fixture", now=100)
+    card = {"estimate_tokens": 1000, "risk_tags": ["auth"]}
+
+    def route(now):
+        return plan_spawn(card, role="review", writer_families=("gpt",),
+                          leg_reader=store, now=now, catalog_rows=(), installed=lambda _: True)
+
+    store.record_provider_response("agy:claude-opus-5-5", 429, "quota",
+                                   {"Retry-After": "60"}, "fixture", now=102)
+    limited = route(103)
+    assert limited.review_seats[0] == limited.first_leg
+    blocked = next(row for row in limited.skipped if row["leg"] == AGY_SONNET)
+    assert blocked["evidence"]["status"] == 429
+
+
 def test_review_route_subscription_when_agy_client_missing():
     plan = plan_spawn({"estimate_tokens": 1000, "risk_tags": ["auth"]}, role="review",
                       writer_families=("gpt",), leg_reader=reader(CODEX), catalog_rows=(),
                       installed=lambda name: name != "agy")
     assert any(row["leg"] == AGY_SONNET and row["reason"] == "client_missing" for row in plan.skipped)
+
+
+def test_review_route_does_not_use_subscription_for_a_paused_agy_client():
+    plan = plan_spawn({"estimate_tokens": 1000, "risk_tags": ["auth"]}, role="review",
+                      writer_families=("gpt",), leg_reader=reader(), catalog_rows=(),
+                      policy=RoutePolicy(paused_harnesses={"agy": ()}), installed=lambda _: True)
+    assert not any(leg.claude_family for leg in plan.legs)
+
+
+
+
+def test_the_claude_seat_serves_only_when_both_required_seats_and_their_substitutes_are_out():
+    # A witness-required deepseek-written diff fences one required seat; its older route stays in force.
+    plan = review({"witness_required": True}, writers=("deepseek",))
+    assert plan.legs[0].id == MUSE
+    # A claude-written diff never gets the Claude seat, even with both required seats out.
+    assert not any(leg.claude_family for leg in review(writers=("claude",), down=REQUIRED_MODELS).legs)
+
+
+def test_f10_routes_one_independent_smart_seat_joined_by_muse_on_ordinary_heads():
+    for writer, down, expected in (("claude", set(), "agy-gemini-4-hydrogen-high"),
+                                   ("gemini", FIRST_CHOICES_OUT, AGY_SONNET),
+                                   ("deepseek", FIRST_CHOICES_OUT, AGY_SONNET)):
+        plan = review(writers=(writer,), down=down)
+        assert plan.error is None
+        assert plan.seat_coverage[0]["covers"]
+        assert all(leg.family != writer for leg in plan.legs)
+
+
+def test_f10_limited_hydrogen_routes_the_complete_weak_pair():
+    plan = review(writers=("claude",), down={"gemini-4-hydrogen-high"})
+    assert plan.error is None
 
 
 def test_muse_ember_required_seat_and_order():
@@ -168,6 +234,9 @@ def test_muse_ember_required_seat_and_order():
     assert REVIEW_ORDER.index("opencode-meta-muse-ember") == REVIEW_ORDER.index(MUSE) + 1
     assert REVIEW_ORDER.index("opencode-meta-muse-ember") < REVIEW_ORDER.index("opencode-deepseek-v4.1-flash-free")
 
+    # Non-meta writer gets a muse seat; meta/muse writers get none.
+    plan = review({"repository_review_required": True}, writers=("gpt",))
+    assert any(leg.family == "muse" and leg.id == "opencode-go-muse-ember" for leg in plan.review_seats)
     for writer in ("meta", "muse", "opencode-go/muse-ember-1.1-free", "meta/muse-ember-1.1"):
         meta_plan = review({"repository_review_required": True}, writers=(writer,))
         assert not any(leg.family == "muse" for leg in (*meta_plan.legs, *meta_plan.review_seats)), writer
@@ -195,6 +264,8 @@ def test_meta_muse_ember_fallback_requires_key_and_skips_cleanly_without_it(tmp_
                       down={"opencode-go/muse-ember-1.1-free"})
     assert fallback.error is None
     assert "opencode-meta-muse-ember" in [leg.id for leg in fallback.legs]
+    assert "opencode-meta-muse-ember" in [leg.id for leg in fallback.review_seats]
+    assert fallback.first_leg.id == "opencode-meta-muse-ember"
 
 
 def test_glm_53_flash_retired_from_all_routes(tmp_path):

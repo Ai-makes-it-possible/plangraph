@@ -4,12 +4,11 @@ use crate::{
     placement::{parameter, Args},
 };
 use pg_worker_core::review_split::retired_argon_review;
+pub(crate) use pg_worker_core::review_text::DIRECT_SONNET_MODEL;
 use serde_json::{json, Value};
 
 const NEON_MEDIUM: &str = "gemini-4-neon-medium";
 pub(crate) const SONNET_HIGH_MODEL: &str = "claude-sonnet-5-5-high";
-/// The model of the direct Claude seat; its seat id keeps the older name.
-pub(crate) const DIRECT_SONNET_MODEL: &str = "claude-sonnet-5-6";
 
 /// Read a native CLI review harness selector from the requested leg.
 pub(crate) fn kind(args: &Args) -> Option<&str> {

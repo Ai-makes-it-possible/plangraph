@@ -200,6 +200,8 @@ for this implementation.
 Counted split review requires two distinct serving families on each exact
 manifest scope. Different scopes may receive different pairs from the
 [required review seat chain](routing.md#required-review-seat-chain).
+`chain_seat_legs` returns the legs from the admitted route that the required
+chain seats, in chain order.
 A witnessed negative verdict still blocks a scope with two passes. Guard
 rejections block approval without family credit. A standalone scope diagnostic
 leaves that scope open for a spare. The review skill's `PROCESS no diff:` form
@@ -247,9 +249,6 @@ merge base. The approval must name its writer families and have at least two
 passing reviewer families outside that set (`--families`).
 For a split range, `plangraph review --dry-run` reads the pinned commits and
 reports the manifest using configured scope limits before any seat preparation.
-With `--seats` it also names the seats a live split dispatch starts first, taken from
-the review route and the required seat chain; `seat_refusal` says why fewer than two
-are named.
 Live split approvals retain independent acceptance for every patch and
 integration scope, including on large ranges. The gate counts the serving families in
 `approval-<head>.joined.json` after validating the join against the text

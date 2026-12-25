@@ -49,8 +49,6 @@ def test_the_stall_probe_applies_the_subq_bound_while_the_run_is_alive(tmp_path)
     assert event and event["rule"] == "run-silent"
 
 
-
-
 def test_d7192_subq_is_refused_for_implement():
     from plangraph.planner.legs import DEFAULT_LEGS
     assert "implement" not in next(l for l in DEFAULT_LEGS if l.id == SUBQ).roles

@@ -296,6 +296,7 @@ print(json.dumps(results))
         .unwrap();
     }
     let mut accepted_writers = std::collections::BTreeSet::new();
+    let mut degraded = [false; 2];
     for case in cases {
         let plan = &case["plan"];
         let writers = case["writers"].as_array().unwrap();
@@ -387,6 +388,13 @@ print(json.dumps(results))
                 if writers.len() == 1 && case["unavailable"] == json!([]) {
                     accepted_writers.insert(writer.to_owned());
                 }
+                degraded[0] |= picks
+                    == ["opencode-go-subq-savant", "opencode-go-deepseek-v4-flash"]
+                    && case["unavailable"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|leg| leg == "opencode-go-muse-ember");
             } else {
                 assert!(!go.status.success(), "{case}: {go:?}");
                 let diagnostic = String::from_utf8(go.stderr).unwrap();
@@ -396,6 +404,7 @@ print(json.dumps(results))
                     )),
                     "{case}: {diagnostic}"
                 );
+                degraded[1] |= case["unavailable"].as_array().unwrap().len() == 4;
             }
         }
     }
@@ -403,6 +412,7 @@ print(json.dumps(results))
         accepted_writers.into_iter().collect::<Vec<_>>(),
         ["anthropic", "google", "openai"]
     );
+    assert_eq!(degraded, [true, true]);
 }
 
 #[test]

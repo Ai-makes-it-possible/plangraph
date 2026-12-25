@@ -46,8 +46,8 @@ def uses_smart_review(card, writers, *, protected):
 
 
 def pick_native_review_seats(ordered, writers, *, high, smart_first):
-    order = sorted(ordered, key=lambda leg: high and seat_family(leg.family) == "anthropic")  # D-7461: one seat
-    return order, order[:1], tuple({"leg": leg.id, "covers": sorted(writers)} for leg in order[:1]), sorted(writers) if high and order and seat_family(order[0].family) == "anthropic" else [], "smart_review_seat"
+    """Select the (f10) smart seat or pair after route admission has fenced the writers."""
+    return ordered, ordered[:1], tuple({"leg": leg.id, "covers": sorted(writers)} for leg in ordered[:1]), (), "smart_review_seat"
 
 def _valid_diff_path(path):
     """Repo-relative diff pathspec with no option injection or traversal."""

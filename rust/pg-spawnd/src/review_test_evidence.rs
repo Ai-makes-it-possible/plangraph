@@ -105,6 +105,52 @@ mod tests {
     use super::{reported, required};
     use serde_json::json;
 
+    /// Exercise the verdict poster for stored and current Sonnet model names.
+    #[test]
+    fn the_verdict_poster_requires_tests_for_both_sonnet_versions() {
+        let state = tempfile::tempdir().unwrap();
+        let script =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/seat_verdict.py");
+        for model in ["claude-sonnet-5-5", "claude-sonnet-5-6"] {
+            let evidence = json!({
+                "requested_model":model,"served_model":model,"finish_reason":"stop",
+                "verdict":"pass","test_gaming":"no","correlation_id":"fixture",
+                "prompt_sha256":"ab".repeat(32),"head_sha":"a".repeat(40),"run_id":"run-example"
+            });
+            std::fs::write(state.path().join("evidence.json"), evidence.to_string()).unwrap();
+            std::fs::write(state.path().join("record.json"), "{}").unwrap();
+            for (answer, code) in [
+                ("VERDICT: PASS\n", 4),
+                (
+                    "TESTS: cargo test -p fixture — 1 passed\nVERDICT: PASS\n",
+                    0,
+                ),
+            ] {
+                std::fs::write(state.path().join("review.txt"), answer).unwrap();
+                let output = crate::test_python::command()
+                    .arg(&script)
+                    .args([
+                        "--dry-run",
+                        "--key",
+                        "demo:A",
+                        "--writer-family",
+                        "meta",
+                        "--seat-dir",
+                    ])
+                    .arg(state.path())
+                    .arg("--token-dir")
+                    .arg(state.path())
+                    .output()
+                    .unwrap();
+                assert_eq!(output.status.code(), Some(code), "{model}: {output:?}");
+                if code == 4 {
+                    assert!(String::from_utf8_lossy(&output.stderr)
+                        .contains("Sonnet review tests unavailable"));
+                }
+            }
+        }
+    }
+
     #[test]
     fn both_sonnet_seats_require_test_evidence() {
         for (id, harness) in [

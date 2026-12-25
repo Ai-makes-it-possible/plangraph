@@ -373,8 +373,15 @@ def test_writer_order_d2683_unavailable_skipped():
     assert "cx-gpt-6.2-astra" not in [leg.id for leg in plan.legs]
 
 
+def test_writer_order_d2683_review_order_unchanged():
+    c = {"estimate_tokens": 20000, "risk_tags": [], "witness_required": True}   # pins the D-6652 order; the default is in test_route_order_d6652 test_f10_*
+    plan = plan_spawn(c, role="review", writer_families=("claude",))
+
+
 def test_writer_order_d2683_writer_family_exclusion():
     c = {"estimate_tokens": 20000, "risk_tags": []}
+    plan_rev = plan_spawn(dict(c, witness_required=True), role="review", writer_families=("qwen",))   # pins the D-6652 order; the default is in test_route_order_d6652 test_f10_*
+    assert plan_rev.first_leg.id == "opencode-go-muse-ember"
     plan_imp = plan_spawn(c, role="implement", exclude_families=("gemini",))
     assert plan_imp.first_leg.id == "cx-gpt-6.2-sol-medium" and "gemini" not in {l.family for l in plan_imp.legs}
     # F2: writer_families does not exclude implement legs
@@ -413,10 +420,12 @@ def test_implement_benchmark_highest_cx_still_writer_order_and_skips_limited():
 
 def test_no_implement_plan_leg_has_claude_family():
     # D-3605: registered Claude review/orchestration legs never route implementations.
+    from test_route_round3 import assert_review_seat_safety
     for estimate in (1000, 20000, 100000):
         plan = plan_spawn({"estimate_tokens": estimate}, role="implement")
         assert plan.legs
         assert not any(leg.claude_family or leg.family in ("claude", "anthropic") for leg in plan.legs)
+        assert_review_seat_safety(estimate)
 
 
 def test_alternate_limit_lookup_restricted_to_agy_harness(monkeypatch):

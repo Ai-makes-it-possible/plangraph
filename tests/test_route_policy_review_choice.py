@@ -39,6 +39,13 @@ def test_gpt_exact_diff_mimo_repository_seat(tmp_path):
     assert REVIEW_MIMO_PRO in {leg.id for leg in plan(
         {"diff_ref": diff, "repository_review_required": True}).legs}
 
+    for extra, down in (({"risk_tags": ["auth"]}, set()), ({}, REQUIRED_MODELS)):
+        card = dict(diff_ref=diff, **extra)
+        without_hydrogen = down | {models[REVIEW_HYDROGEN]}
+        assert REVIEW_MIMO_PRO in {leg.id for leg in plan(card, without_hydrogen).legs}
+        fallback = without_hydrogen | {models[REVIEW_MIMO_PRO], "gpt-6.2-sol-medium"}
+        assert REVIEW_AGY_SONNET in {leg.id for leg in plan(card, fallback).legs}
+        assert REVIEW_SONNET in {leg.id for leg in plan(card, fallback | {"agy/" + REVIEW_SONNET}).legs}
 
 
 def test_mimo_pro_reviews_with_repository_tools_not_inline():
@@ -107,8 +114,6 @@ def test_d6550_routes_native_writer_hydrogen_and_sensitive_review():
                           leg_reader=reader, catalog_rows=())
 
     writer = plan("implement")
-    review = plan("review")
-    sensitive = plan("review", dict(card, paths=["src/auth/session.rs"]))
     assert (writer.first_leg.id, writer.first_leg.harness) == ("cx-gpt-6.2-sol-medium", "codex")
     assert all(not leg.claude_family for leg in writer.legs)
 
@@ -118,12 +123,7 @@ def test_d6550_routes_native_writer_hydrogen_and_sensitive_review():
             state["state"] = "limited"
         return state
 
-    def required_out(model, **kwargs):
-        state = available(model)
-        if model in REQUIRED_MODELS:
-            state["state"] = "limited"
-        return state
-
+    assert any(leg.claude_family for leg in plan("review", reader=limited).legs)
     limited_writer = plan("implement", reader=limited)
     assert limited_writer.first_leg.id == "agy-claude-sonnet-5-5-high"
     assert any(leg.id == "agy-claude-sonnet-5-5-high" for leg in limited_writer.legs)
@@ -157,12 +157,63 @@ def test_d6550_claude_fallback_reads_booked_provider_quotas(tmp_path):
         assert fallback_admitted("review"), gpt_key
 
 
+def test_d6550_spawn_dry_run_reads_credential_diff(tmp_path, monkeypatch, capsys):
+    import json
+    import subprocess
+
+    from plangraph.spawner.cli import main
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=Fixture",
+                        "-c", "user.email=fixture@example.invalid", *args],
+                       check=True, capture_output=True)
+
+    git("init")
+    git("commit", "--allow-empty", "-m", "base")
+    (repo / "ordinary.rs").touch()
+    git("add", "ordinary.rs")
+    git("commit", "-m", "ordinary diff")
+    (repo / "credential_store.rs").touch()
+    git("add", "credential_store.rs")
+    git("commit", "-m", "credential diff")
+    monkeypatch.setenv("PLANGRAPH_OWN_HARNESS", "off")
+
+    for role, base, head, expected in (
+        ("implement", None, None, ("cx-gpt-6.2-sol-medium", "codex")),
+        ("review", "HEAD~2", "HEAD~1", ("opencode-go-muse-ember", "opencode")),
+        ("review", "HEAD~1", "HEAD", ("opencode-go-muse-ember", "opencode")),
+    ):
+        card = {"estimate_tokens": 1000}
+        if base:
+            card["diff_ref"] = {"repo": str(repo), "base": base, "head": head}
+        args = ["--state", str(tmp_path / "state"), "spawn", "--dry-run", "--json",
+                "--card", json.dumps(card), "--role", role, "routing test"]
+        if role == "review":
+            args.extend(("--writer-family", "gpt"))
+        assert main(args) == 0
+        selected = json.loads(capsys.readouterr().out)["chosen_leg"]
+        assert (selected["id"], selected["harness"]) == expected
+        if role == "review" and head == "HEAD":
+            assert main([*args, "--seats"]) == 0
+            group = json.loads(capsys.readouterr().out)
+            seat = group["seats"][0]["chosen_leg"]
+            assert (seat["id"], seat["harness"]) == expected
+            assert group["seat_coverage"][0]["leg"] == seat["id"]
+
+
 def test_native_review_route_requires_repository_tools():
     plan = plan_spawn({"estimate_tokens": 1000, "repository_review_required": True},
                       role="review", writer_families=("gpt",), installed=lambda _: True,
                       leg_reader=lambda *_args, **_kwargs: {"state": "available", "evidence": None},
                       catalog_rows=())
+    assert plan.first_leg.id == "opencode-go-muse-ember"
     assert all(leg.tool_mode == "tools" for leg in plan.legs)
+    assert {leg.id for leg in plan.legs if leg.harness == "opencode"} == {
+        "opencode-go-muse-ember", "opencode-go-subq-savant", "opencode-go-deepseek-v4-flash", "mimo-v2.6-pro",
+    }
 
 
 def test_native_review_cli_preview_retains_opencode_repository_legs(tmp_path, monkeypatch, capsys):

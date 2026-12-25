@@ -355,6 +355,19 @@ pub fn known_identity(value: &str) -> bool {
             .any(|placeholder| value.eq_ignore_ascii_case(placeholder))
 }
 
+/// The model served by the direct Claude review seat.
+pub const DIRECT_SONNET_MODEL: &str = "claude-sonnet-5-6";
+/// Match supported Sonnet review witnesses, including saved 5.5 votes and effort variants.
+pub fn sonnet_review_model(model: &str) -> bool {
+    ["claude-sonnet-5-5", DIRECT_SONNET_MODEL]
+        .into_iter()
+        .any(|name| {
+            model
+                .strip_prefix(name)
+                .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('-'))
+        })
+}
+
 /// Extract the answer from a successful Claude result frame with a string payload.
 pub fn successful_claude_result(frame: &Value) -> Option<&str> {
     (frame["type"] == "result"

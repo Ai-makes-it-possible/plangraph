@@ -309,7 +309,7 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
             return;
         }
         let model = models.into_iter().next().unwrap();
-        if !model.starts_with("claude-sonnet-5-5") && model != DIRECT_SONNET_MODEL {
+        if !pg_worker_core::review_text::sonnet_review_model(&model) {
             return;
         }
         Some(model)

@@ -267,10 +267,11 @@ REVIEW_SEAT_LEGS = tuple(dict.fromkeys(
 REVIEW_ORDER = (REVIEW_MUSE, REVIEW_MUSE_META, REVIEW_SUBQ, REVIEW_DEEPSEEK_GO, REVIEW_HYDROGEN, REVIEW_GPT, REVIEW_MIMO_PRO,
                 REVIEW_DEEPSEEK, REVIEW_NEON, *CLAUDE_FALLBACKS, REVIEW_MIMO_FLASH,
                 REVIEW_ARGON_LOW, REVIEW_ARGON)
-REVIEW_ORDER = tuple(dict.fromkeys((REVIEW_SONNET, REVIEW_GPT, *(i for i in REVIEW_ORDER if i != REVIEW_SUBQ), REVIEW_SUBQ)))  # D-7461
+CATALOG_REVIEW_ORDER, REVIEW_ORDER = REVIEW_ORDER, tuple(dict.fromkeys((REVIEW_MUSE, REVIEW_MUSE_META, REVIEW_HYDROGEN, REVIEW_SONNET, *(i for i in REVIEW_ORDER if i != REVIEW_SUBQ), REVIEW_SUBQ)))  # D-7758
 LOW_RISK_ONLY_LEGS = frozenset({"opencode-flint-40b-free", "opencode-big-pickle", "opencode-go-beam-free"})
 REVIEW_FALLBACK_LEGS = (
-    Leg(REVIEW_GPT, "subscription", "codex", "gpt-6.2-sol-high", "gpt", ("128k", "256k"), 475000, False, roles=("review",), effort="high", tool_mode="tools",
+    Leg(REVIEW_GPT, "subscription", "codex", "gpt-6.2-sol-medium", "gpt",
+        ("128k", "256k"), 475000, False, roles=("review",), effort="medium", tool_mode="tools",
         note="D-6481 rule 3.61: native Codex review run with repository access; a gpt-written diff skips it"),
     Leg(REVIEW_ARGON_LOW, "subscription", "agy", "gemini-4-argon-low", "gemini",
         ("128k", "256k", "1m"), 900000, False, roles=("review", "research"), effort="low",

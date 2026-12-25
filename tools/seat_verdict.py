@@ -393,7 +393,7 @@ def main(argv=None, *, record_wait=30, clock=time.monotonic, sleep=time.sleep):
     if ok is None:
         print("seat_verdict: no parseable VERDICT line", file=sys.stderr)
         return EXIT_NO_VERDICT
-    if ok and re.match(r"claude-sonnet-5-5(?:$|[-@])", str(model).rsplit("/", 1)[-1],
+    if ok and re.match(r"claude-sonnet-5-[56](?:$|[-@])", str(model).rsplit("/", 1)[-1],
                        re.I) and not _reported_tests(text):
         print("seat_verdict: pass refused (Sonnet review tests unavailable)", file=sys.stderr)
         return EXIT_PASS_REFUSED

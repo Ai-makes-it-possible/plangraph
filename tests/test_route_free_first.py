@@ -169,6 +169,14 @@ def test_route_and_refusal(tmp_path, capsys):
     assert 'spawn by card' in capsys.readouterr().err
 
 
+def test_review_order_rule_350_mimo_pro_then_flash_then_326():
+    plan = plan_spawn(CARD, role="review", writer_families=("openai",),
+                      leg_reader=lambda model, **kwargs: {"state": "available", "evidence": None})
+    argon = next(leg for leg in plan.legs if leg.id == "agy-gemini-4-argon-low")
+    assert argon.model == "gemini-4-argon-low"
+    assert argon.family == "gemini" and argon.effort == "low"
+
+
 def test_review_mimo_first():
     plan = plan_spawn(CARD, role="review", writer_families=("claude",))
     ids = [leg.id for leg in plan.legs]
@@ -216,6 +224,11 @@ def test_cli_route_review_mimo_first(tmp_path, capsys, monkeypatch):
     assert main(["--state", str(tmp_path), "route", "--card", json.dumps(card),
                  "--role", "review", "--writer-family", "claude", "--json"]) == 0
     ids = [leg["id"] for leg in json.loads(capsys.readouterr().out)["legs"]]
+    argon = ["agy-gemini-4-argon-low", "agy-gemini-4-argon-medium"]
+    expected = [*[id for id in REVIEW_ORDER
+                  if id not in ("opencode-meta-muse-ember", REVIEW_NEON, *CLAUDE_FALLBACKS, *argon)],
+                "cx-gpt-6-luna", "agy-gpt-oss-120b", *argon]
+    assert len(ids) == len(expected) and set(ids) == set(expected)
     assert DISABLED_FREE.isdisjoint(ids)
 
 

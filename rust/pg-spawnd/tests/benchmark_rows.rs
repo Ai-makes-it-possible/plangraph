@@ -119,23 +119,23 @@ print(json.dumps({'seeded': seeded, 'rows': list(rows), 'measured': measured, 'b
             .map(|leg| leg["id"].as_str().unwrap())
             .collect::<Vec<_>>(),
         [
-            "gpt-6.2-sol-medium",
             "opencode-go-muse-ember",
-            "opencode-go-deepseek-v4-flash",
             "agy-gemini-4-hydrogen-high",
+            "opencode-go-deepseek-v4-flash",
+            "gpt-6.2-sol-medium",
             "mimo-v2.6-pro",
             "opencode-deepseek-v4.1-flash-free",
-            "opencode-go-subq-savant",
             "agy-gpt-oss-120b",
             "agy-gemini-4-argon-low",
             "agy-gemini-4-argon-medium",
+            "opencode-go-subq-savant",
         ]
     );
     let ambient = &result["ambient"]["plan"];
     let hydrogen = "agy-gemini-4-hydrogen-high";
     assert_eq!(result["reads"], 1);
     assert_eq!(candidate(ambient, hydrogen)["tier"], "paid");
-    assert_eq!(ambient["first_leg"]["id"], "gpt-6.2-sol-medium");
+    assert_eq!(ambient["first_leg"]["id"], "opencode-go-muse-ember");
     assert_eq!(result["pinned"]["plan"]["legs"], bare["legs"]);
 }
 

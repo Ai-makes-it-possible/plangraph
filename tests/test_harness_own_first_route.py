@@ -235,6 +235,8 @@ def test_switch_off_keeps_registered_harness(tmp_path, monkeypatch):
 def test_native_legs_with_a_missing_client_fall_back_or_leave_the_route():
     review = CATALOG["gpt-6.2-sol-medium"]
     (leg,) = own_harness_legs((review,), NONE)   # gpt: the OpenCode leg of the same model
+    assert (leg.harness, leg.model, leg.harness_fallback, leg.tool_mode) == (
+        "opencode", "omniroute/cx-gpt-6.2-sol-medium", "client_missing", "inline-only")
     for leg_id in ("agy-gemini-4-hydrogen-high", "agy-claude-sonnet-5-5-high", "claude-sonnet-5-5-high"):
         assert own_harness_legs((CATALOG[leg_id],), NONE) == ()   # no OpenCode counterpart serves them
     assert [row["leg"] for row in harness_skips((review, CATALOG["claude-sonnet-5-5-high"]), NONE)] == [

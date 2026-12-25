@@ -85,20 +85,22 @@ print(json.dumps({
 }))
 "#,
     );
-    let one = json!(["claude-sonnet-5-5-high"]);
+    let one = json!(["opencode-go-muse-ember"]);
     let two = json!(["opencode-go-muse-ember", "opencode-go-subq-savant"]);
-    for (stage, seats) in [("hydrogen", &one), ("both", &one), ("pair", &two)] {
+    let direct = json!(["claude-sonnet-5-5-high"]);
+    let fallbacks = json!([
+        "claude-sonnet-5-5-high",
+        "agy-claude-sonnet-5-5-high",
+        "agy-claude-opus-5-5-high"
+    ]);
+    for (stage, seats, claude) in [
+        ("hydrogen", &one, &direct),
+        ("both", &one, &fallbacks),
+        ("pair", &two, &fallbacks),
+    ] {
         assert_eq!(&output[stage]["seats"], seats, "{stage}");
         assert!(output[stage]["error"].is_null(), "{stage}");
-        assert_eq!(
-            output[stage]["claude"],
-            json!([
-                "claude-sonnet-5-5-high",
-                "agy-claude-sonnet-5-5-high",
-                "agy-claude-opus-5-5-high"
-            ]),
-            "{stage}"
-        );
+        assert_eq!(&output[stage]["claude"], claude, "{stage}");
     }
     assert_eq!(
         output["required_out"]["seats"],

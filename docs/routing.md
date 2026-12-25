@@ -289,7 +289,7 @@ The shipped provider config and the pending benchmark inventory use the same `om
 
 The earlier review order (rule 3.50, D-6028) started on mimo-v2.6-pro, then mimo-v2.6-flash (both inline-only, so
 the card needs a diff_ref), then the D-5966 order: agy Hydrogen high, agy Argon medium, DeepSeek
-flash and Beam free legs, then native Claude Sonnet high. See the D-6652 review order
+flash and Beam free legs, then native Claude Sonnet high. See the D-7758 review order
 and D-6952 quota rules below for the current route.
 
 D-6054: the OmniRoute Muse leg uses `omniroute/spark-1.3-contributor`, declared in the
@@ -360,15 +360,15 @@ writer family regardless of the serving subscription. `opencode-go-subq-savant`
 routes `research` and `review` only (never `implement` or `REVIEW_REQUIRED`); cards whose
 estimate exceeds the `1m` window class prefer it first while smaller cards do not.
 
-### One review seat by writer family (D-7461)
+### One review seat by writer family (D-7758)
 
 A review seats one reviewer from a family outside every writer family of the head.
-Claude Sonnet 5.6 at high effort in the Claude harness leads. When a writer of the head
-is Claude, `gpt-6.2-sol` at high effort in Codex leads. The leg ids stay
-`claude-sonnet-5-5-high` and `gpt-6.2-sol-medium`. The other admitted legs follow in
-their earlier order, SubQ comes last and Kimi serves no review. The D-7209 Claude lock
-does not apply to review. A card with risk `high` or `critical` or with risk tags keeps
-its seat outside the Anthropic family, with the Claude legs as later fallbacks.
+Muse Ember on OpenCode Go and its Meta fallback come first, followed by Gemini
+Hydrogen high while it has quota, then direct Claude Sonnet 5.6 at high effort.
+The same order applies to credential parts. The remaining admitted legs follow
+their earlier relative order, with SubQ last on ordinary cards. The direct Sonnet
+leg ID stays `claude-sonnet-5-5-high`. A paused Antigravity harness retains
+the D-7209 provider-availability gate for Claude.
 
 A card with `required_review_pair` seats two families. `plangraph review --seats` and the
 review of a native writer run set that field. When the seat's admission slots are full,
@@ -386,12 +386,13 @@ state. Gateway discovery applies to gateway model identifiers.
 The standalone Antigravity argument policy preserves the requested model and
 uses stream JSON on stdin and stdout for sandboxed implementation runs.
 Both Sonnet seats bind their review to the checked head and require test evidence
-for a passing verdict. Antigravity Sonnet runs in plan mode in a disposable
+for a passing verdict. Stored 5.5 votes and new 5.6 votes use the same evidence rules.
+Antigravity Sonnet runs in plan mode in a disposable
 checkout and records the served model as Anthropic.
 `plangraph router go-row` accepts a part only with two seats that each ACCEPT its head with a
 `FILES READ` line naming files, and the keeper reads a required-seat record without
 `FILES READ` as no seat.
-GPT implement routes default to medium effort (D-6397); the GPT review seat runs high (D-7461). On gateway legs, elevated
+GPT implement routes default to medium effort (D-6397). The native GPT review seat also uses medium effort. On gateway legs, elevated
 effort requires matching `card.effort` and an operator `card.effort_decision`
 of the form `D-<number>`. Native Codex writer sessions pass
 `model_reasoning_effort=high` by default (D-7223).
@@ -407,8 +408,7 @@ invalid limit refuses that leg. Launch preparation checks the provider file agai
 passes the bound to the daemon for diff assembly and final prompt admission.
 Sol and Astra declare 1,000,000 tokens, including effort variants and native sessions.
 Smaller spawn routes use 55% of declared leg context. Legs without a bound and keeper budgets use the 55% class share.
-After the two D-7461 legs, the review order lists the OpenCode Muse and DeepSeek seats,
-`agy-gemini-4-hydrogen-high` and the other configured legs, with the Argon review legs late. Neon medium is on operator cost hold (D-6957). Repository-required reviews admit OpenCode Go DeepSeek and GLM tools legs, which get checkout reads and scoped test commands.
+Neon medium is on operator cost hold (D-6957). Repository-required reviews admit OpenCode Go DeepSeek and GLM tools legs, which get checkout reads and scoped test commands.
 A missing verdict or a diff-only acceptance cannot complete a repository review. The reviewer's family differs from the writer's (a gpt writer skips the gpt leg, a gemini writer skips argon).
 `opencode-flint-40b-free`, `opencode-big-pickle`, and `opencode-go-beam-free` are restricted
 to low-risk job routes (`low_risk_only` otherwise, never HIGH reviews). `opencode/glm-5.3-flash-free`

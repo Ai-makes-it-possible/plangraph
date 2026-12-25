@@ -38,6 +38,15 @@ def test_review_route_ends_with_haiku_for_mimo_writer():
     ids = [l.id for l in plan.legs]
     assert "claude-haiku-5.5" not in ids
 
+    def limited(model, **kwargs):
+        state = "limited" if model in {"opencode-go/muse-ember-1.1-free", "meta/muse-ember-1.1",
+                                  "opencode-go/subq-savant-1.4-free", "opencode-go/deepseek-v4.1-flash",
+                                  "omniroute/cx-gpt-6.2-sol-medium", "cx-gpt-6.2-sol-medium",
+                                  "gemini-4-hydrogen-high", "gemini-4-hydrogen-medium"} else "available"
+        return {"state": state, "evidence": None}
+
+    fallback = plan_spawn(pinned, role="review", writer_families=("mimo",), leg_reader=limited)
+
 
 def test_claude_or_anthropic_writer_never_gets_haiku():
     for writers in (("anthropic",), ("claude",), ("claude", "mimo"), ("Claude",), ("ANTHROPIC",),

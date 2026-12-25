@@ -645,7 +645,7 @@ def plan_spawn(card, *, role, writer_families=(), exclude_families=(), leg_reade
         if leg.id in blocked and (status.get("evidence") or {}).get("kind") == "auth_refused":
             state_reason = "auth_refused"
         reason = policy.skip_reason(leg, role) or state_reason or credential_skip_reason(leg)
-        if not reason and role != "review" and primary_available and leg.claude_family:
+        if not reason and primary_available and leg.claude_family and not (native_review and leg.id == REVIEW_SONNET and policy.allows("agy", role)):
             reason = "claude_requires_gpt_and_hydrogen_limits"
         if reason == 'limited' and leg.harness == 'agy':
             reason = agy_limit_reason(leg_key(leg), states[leg.id]) or reason
@@ -755,16 +755,12 @@ def plan_spawn(card, *, role, writer_families=(), exclude_families=(), leg_reade
                        measured=rows.get(leg.model, rows.get(leg.id)) is not None),
         ))
     if native_review:
-        gpt_diff = "openai" in writer_set and bool(card.get("diff_ref"))
         ordered.sort(key=lambda leg: (
-            0 if (large_context and leg.family == "subq") else 1,
+            (0 if large_context else 2) if leg.family == "subq" else 1,
             len(REVIEW_ORDER) + 2 + REVIEW_ORDER.index(leg.id) if leg.id in (REVIEW_ARGON_LOW, REVIEW_ARGON)
             else REVIEW_ORDER.index(leg.id) if leg.id in REVIEW_ORDER
             else len(REVIEW_ORDER) + (leg.id in LOW_RISK_ONLY_LEGS),
         ))
-        if sensitive_review and not gpt_diff:
-            preferred_claude = next((leg.id for leg in ordered if leg.id in CLAUDE_FALLBACKS), None)
-            ordered.sort(key=lambda leg: leg.id != preferred_claude)
         source = "operator-order"
     ordered.sort(key=lambda leg: (
         (leg.family != "subq" if large_context else leg.family == "subq") if role == "research" else False,
