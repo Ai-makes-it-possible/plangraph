@@ -85,15 +85,16 @@ setting = [
 
 [[source]]
 file = "hosts.json"
+example = "docs/schemas/examples/hosts.example.json"
 installed = ".config/plangraph/hosts.json"
 xdg = true
-no_example = true
 format = "json"
 hosts = "every computer"
 projects = "all"
 setting = [
   { key = "version", not_a_setting = "form of the file" },
   { key = "self", not_a_setting = "names this computer" },
+  { key = "public_repos", subject = "Computers", name = "Public repositories available for placement" },
   { key = "hosts.*.id", not_a_setting = "names the row" },
   { key = "hosts.*.writer_places", subject = "Places and limits", name = "Writer places set for {1}", hosts = "{1}", running = { places = true, host = "{1}" } },
   { key = "hosts.*.caps.max_runs", subject = "Places and limits", name = "Runs at once on {1}", hosts = "{1}" },
@@ -447,9 +448,9 @@ setting = [
 
 [[source]]
 file = "work-mode.json"
+example = "docs/schemas/examples/work-mode.json"
 installed = ".config/plangraph/work-mode.json"
 xdg = true
-no_example = true
 format = "json"
 hosts = "this computer"
 projects = "all, unless the repository sets its own"

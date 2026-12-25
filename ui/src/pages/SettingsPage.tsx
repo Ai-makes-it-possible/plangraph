@@ -15,8 +15,18 @@ function useSettings() {
   return file
 }
 
-/** The page `#/settings`; it changes nothing. */
+/** Keep the page heading available while its data is loading or unavailable. */
 export function SettingsPage() {
+  return (
+    <>
+      <h1 className="sr-only">Settings</h1>
+      <SettingsContent />
+    </>
+  )
+}
+
+/** Report the file status or display the filterable settings. */
+function SettingsContent() {
   const file = useSettings()
   const now = useNow(60_000, file)
   const [query, setQuery] = useState("")
@@ -33,7 +43,6 @@ export function SettingsPage() {
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-3 p-3 sm:p-4">
-      <h1 className="sr-only">Settings</h1>
       <p className="text-xs text-muted-foreground">
         {age === null ? "Time of this data unknown." : `As of ${duration(age)} ago.`} This page changes nothing.
       </p>

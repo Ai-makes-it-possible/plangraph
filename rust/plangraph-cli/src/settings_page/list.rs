@@ -74,8 +74,11 @@ impl Entry {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Source {
-    /// The repository file that holds or names the keys.
+    /// The source name used in setting IDs and to read repository-backed settings.
     pub file: String,
+    /// The repository example of an installed file, for checking which keys it names.
+    #[allow(dead_code, reason = "the tests hold the list against the examples")]
+    pub example: Option<String>,
     pub format: Format,
     /// The computer's own file below the home, where the values are read there.
     pub installed: Option<String>,

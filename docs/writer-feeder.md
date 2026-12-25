@@ -612,6 +612,8 @@ an open question (a section headed `Open questions`, `Open points` or `Questions
 `token_budget_per_hour` in the policy refuses a start once the tokens of the attempts that ended
 in the last hour, plus the estimates of the last hour's starts that have not reported their own,
 reach that number. It is unset until a person sets it.
+The tick records an unset budget as `null` in its limits. The [Settings page](settings-page.md#in-force)
+shows that as `not set`.
 
 ## Windows task samples
 

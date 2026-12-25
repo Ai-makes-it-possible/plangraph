@@ -1,6 +1,7 @@
 # The page Settings
 
-The page `#/settings` shows which settings are in force. It changes nothing.
+The page `#/settings` shows which settings are in force. Its heading is available while
+the data loads or when `settings.json` is unavailable. The page changes nothing.
 
 ## settings.json
 
@@ -16,10 +17,10 @@ plangraph settings-export --tree DIR --out FILE [--agents FILE]
 
 Every text of the document passes the mask of `agents.json`: the computer's private word list
 (`PLANGRAPH_SCRUB_WORDS`, else `scrub-words.txt` in the plangraph configuration folder) and the secret
-redactor. Where the list cannot be read, no `settings.json` is published, the publication raises an alarm,
-and the file is removed from every release that still holds one. That removal comes before any step that can
-stop `plangraph live-page publish`, touches only real release folders and follows no link. An empty list is
-a list.
+redactor. When the list is unreadable, the publisher removes `settings.json` from every release
+that still holds one. The data collection step also reports why it left the file out. The publisher checks before
+publication and again if it fails, so a word list lost during a failed render also triggers
+withdrawal. The removal touches only real release folders and follows no link. An empty list is a list.
 
 A project or computer name is masked before it is put into a name or an id, so an anchored word finds it, and
 each name of a list is masked by itself. A computer name that is a host address is shown as `hidden`.
@@ -28,9 +29,13 @@ each name of a list is masked by itself. A computer name that is a host address 
 
 `configuration/settings-page.toml` names each source file and each key once: the words, the subject and,
 where a running service reports the value, where to read it. A tree without the list publishes no settings.
-A key that the list does not name is shown as hidden. Tests fail when a key of a listed repository file is
-missing from the list (a file is always read whole, and a part the page leaves out is a `not_a_setting` entry
-with its reason), and when a file is neither listed nor excluded with a reason: every file under
+A key that the list does not name is shown as hidden. Tests check the keys of listed repository
+files, the host registry and work-mode examples, and a specimen serialized from the feeder's live
+setting type. The typed specimen must name every field, so adding one requires updating that specimen
+and checking its entry in the list. Keys that occur only in an installed file enter this check when
+an example or specimen includes them. The agent list is covered by its publication tests, which
+exercise the rows derived from it. A file is always read whole, and a part the page leaves out is a
+`not_a_setting` entry with its reason. Tests also require a source or an exclusion with a reason for every file under
 `configuration/`, `deploy/` and `catalog/` that is not code, a document or a unit, and the site file's example.
 
 A computer's own file is read where its service reads it: below `XDG_CONFIG_HOME` for a source with
@@ -54,9 +59,11 @@ Place counts are dated by the computer's last answer (`last_contact_at`) and hol
 `agents_stale_seconds`, whatever the age of its agent rows. A model row names beside its models what the
 list cannot tell of them: agents without a role or a model, and a source that could not be read. It says
 `none at work` only without such a gap; an agent not known to be running is a gap too. A source that gives nothing now (no published agent list, a file
-that cannot be read) keeps its earlier rows as `unknown`.
+that cannot be read) keeps its earlier rows as `unknown`. The installed host registry lists the
+public repositories eligible for placement.
 
-Without one the row says `unknown` with the reason and the time of the service's last answer. The feeder of
+Without a reported value the row says `unknown` with the reason and the time of the service's last answer.
+An explicit null in a feeder report means `not set`, for example when the token budget is unset. The feeder of
 one computer reports only on that computer. Computer names are compared as the feeder compares them, former names
 and aliases included. A live setting reads `true, dry run` when the tick ran dry, with what held it, and is
 then not in force. `in_force` holds for the computer in `seen_on`, which the page

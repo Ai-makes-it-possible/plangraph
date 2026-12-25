@@ -4,8 +4,9 @@
 use pg_page_check::GRAPH_LIBRARIES;
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 fn put(root: &Path, name: &str, text: &str) {
@@ -42,66 +43,114 @@ fn releases_with_settings(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-#[test]
-fn a_publication_that_fails_early_still_withdraws_settings_of_a_lost_word_list() {
+/// Publish a release with settings, then let the caller interrupt the next publication.
+fn first_release(root: &Path) {
     let tags = GRAPH_LIBRARIES.map(|library| library.cdn_tag()).join("");
     let page = format!(
         "<html><script type=\"application/json\" id=\"snapshot-data\">{{\"items\":[]}}</script>\
          {tags}<script>page</script></html>"
     );
+    for library in GRAPH_LIBRARIES {
+        for (source, name) in library.files() {
+            put(root, &format!("private/render-tree/{source}"), name);
+        }
+    }
+    put(
+        root,
+        "private/render-tree/configuration/settings-page.toml",
+        "schema = 1\nsource = []\n",
+    );
+    fs::create_dir_all(root.join("out")).unwrap();
+    put(root, "words", "");
+    put(root, "page.html", &page);
+    let first = publish_page(root, "old").output().unwrap();
+    assert!(first.status.success(), "{first:?}");
+    assert_eq!(releases_with_settings(root).len(), 1, "{first:?}");
+}
+
+/// Run the same staged page through the old page and release publication.
+fn publish_page(root: &Path, web_main: &str) -> Command {
+    let mut command = publisher(root);
+    command
+        .env("PLANGRAPH_WEB_MAIN", web_main)
+        .args(["live-page", "publish", "--page"])
+        .arg(root.join("page.html"));
+    command
+}
+
+/// Even a failure before the release step must withdraw previously published settings.
+#[test]
+fn a_publication_that_fails_early_still_withdraws_settings_of_a_lost_word_list() {
     // The old page fails on an incomplete render; a bad release setting stops even earlier.
-    for (staged, web_main, code) in [("<html>", "old", 1), (page.as_str(), "other", 2)] {
+    for (web_main, code) in [("old", 1), ("other", 2)] {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
-        for library in GRAPH_LIBRARIES {
-            for (source, name) in library.files() {
-                put(root, &format!("private/render-tree/{source}"), name);
-            }
-        }
-        put(
-            root,
-            "private/render-tree/configuration/settings-page.toml",
-            "schema = 1\nsource = []\n",
-        );
-        fs::create_dir_all(root.join("out")).unwrap();
-        put(root, "words", "");
-        put(root, "page.html", &page);
-        let publish = |web_main: &str| {
-            publisher(root)
-                .env("PLANGRAPH_WEB_MAIN", web_main)
-                .args(["live-page", "publish", "--page"])
-                .arg(root.join("page.html"))
-                .output()
-                .unwrap()
-        };
-        let first = publish("old");
-        assert!(first.status.success(), "{first:?}");
-        assert_eq!(releases_with_settings(root).len(), 1, "{first:?}");
+        first_release(root);
         fs::remove_file(root.join("words")).unwrap();
-        put(root, "page.html", staged);
-        let second = publish(web_main);
+        if web_main == "old" {
+            put(root, "page.html", "<html>");
+        }
+        let second = publish_page(root, web_main).output().unwrap();
         assert_eq!(second.status.code(), Some(code), "{second:?}");
         assert_eq!(releases_with_settings(root), Vec::<PathBuf>::new());
     }
+}
+
+/// Lose the list after the publisher opens the staged page but before it rejects the render.
+#[test]
+fn a_failed_render_withdraws_settings_when_words_were_lost_during_the_read() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    first_release(root);
+    let page = root.join("page.html");
+    fs::remove_file(&page).unwrap();
+    assert!(Command::new("mkfifo")
+        .arg(&page)
+        .status()
+        .unwrap()
+        .success());
+    let child = publish_page(root, "old")
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Opening the write end waits for the staged-page reader, which runs after initial withdrawal.
+    let mut render = fs::OpenOptions::new().write(true).open(&page).unwrap();
+    fs::remove_file(root.join("words")).unwrap();
+    render.write_all(b"<html>").unwrap();
+    drop(render);
+    let second = child.wait_with_output().unwrap();
+    assert_eq!(second.status.code(), Some(1), "{second:?}");
+    assert!(
+        String::from_utf8_lossy(&second.stderr).contains("rendered page is empty or incomplete")
+    );
+    assert_eq!(releases_with_settings(root), Vec::<PathBuf>::new());
+}
+
+/// Export the configured public repository names from an installed registry.
+#[test]
+fn the_export_names_the_public_repositories_in_the_installed_host_registry() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    put(
+        root,
+        "home/.config/plangraph/hosts.json",
+        include_str!("../../../docs/schemas/examples/hosts.example.json"),
+    );
+    let document = export_repository(root);
+    let row = document["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == "hosts.json#public_repos")
+        .expect("the installed registry has public_repos");
+    assert_eq!(row["value"], "plangraph", "{row}");
 }
 
 /// The registry holds limits outside its routes.
 #[test]
 fn the_export_of_this_repository_has_the_settings_of_every_part_of_the_registry() {
     let root = tempfile::tempdir().unwrap();
-    let root = root.path();
-    put(root, "words", "");
-    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = publisher(root)
-        .args(["settings-export", "--tree"])
-        .arg(tree)
-        .arg("--out")
-        .arg(root.join("settings.json"))
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let text = fs::read(root.join("settings.json")).unwrap();
-    let document: serde_json::Value = serde_json::from_slice(&text).unwrap();
+    let document = export_repository(root.path());
     let ids: Vec<&str> = document["settings"]
         .as_array()
         .unwrap()
@@ -118,4 +167,20 @@ fn the_export_of_this_repository_has_the_settings_of_every_part_of_the_registry(
         let id = format!("catalog/ai-registry.json#{id}");
         assert!(ids.contains(&id.as_str()), "no {id}");
     }
+}
+
+/// Export this checkout with the installed files of the temporary publisher.
+fn export_repository(root: &Path) -> serde_json::Value {
+    put(root, "words", "");
+    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let path = root.join("settings.json");
+    let output = publisher(root)
+        .args(["settings-export", "--tree"])
+        .arg(tree)
+        .arg("--out")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }

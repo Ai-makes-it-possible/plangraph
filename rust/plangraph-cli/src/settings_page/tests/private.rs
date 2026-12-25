@@ -26,7 +26,7 @@ fn no_secret_value_private_path_or_host_address_is_published() {
     let path = format!("/{}/invented-person/keys", "home");
     let windows = format!("C:{0}Users{0}invented-person", "\\");
     let address = format!("192.0.{}.7", 2);
-    let url = format!("https:{}plan.invented.invalid:8787", "//");
+    let url = format!("https:{}plan.invented.invalid:12345", "//");
     let login = format!("invented-person{}build-box", "@");
     let local = format!("build-box{}lan", ".");
     let mut fixture = Fixture::new(LIST);

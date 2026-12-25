@@ -166,7 +166,8 @@ impl<'a> Services<'a> {
         }
     }
 
-    /// The field of the feeder's last tick; `host` names the computer it must be of.
+    /// The field of the feeder's last tick, with explicit nulls reported as unset.
+    /// When provided, `host` names the computer the tick must be from.
     pub fn feeder(&self, pointer: &str, host: Option<&str>) -> Report {
         let Some(row) = &self.feeder else {
             return silent("the feeder has recorded no tick with its limits");
@@ -187,7 +188,11 @@ impl<'a> Services<'a> {
             let reason = format!("the feeder last reported more than {minutes} minutes ago");
             return Err((reason, Some(stamp(at))));
         }
-        match row.pointer(pointer).and_then(text) {
+        let value = row.pointer(pointer).and_then(|value| match value {
+            Value::Null => Some("not set".into()),
+            value => text(value),
+        });
+        match value {
             Some(value) => Ok((value, stamp(at))),
             None => Err((
                 "the feeder's last tick did not report this value".into(),

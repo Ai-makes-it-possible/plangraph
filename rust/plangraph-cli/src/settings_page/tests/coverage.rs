@@ -12,27 +12,57 @@ fn listed() -> List {
         .expect("the repository has a list")
 }
 
-#[test]
-fn every_key_of_a_listed_repository_file_is_named_in_the_list() {
+/// Check the real file readers against repository examples and complete typed specimens.
+fn missing_keys(list: List) -> Vec<String> {
     let mut missing = Vec::new();
-    for source in listed().source {
-        if source.format == super::super::list::Format::Agents || source.no_example {
+    for source in list.source {
+        if source.format == super::super::list::Format::Agents {
             continue;
         }
-        let text = std::fs::read_to_string(repository().join(&source.file))
-            .unwrap_or_else(|error| panic!("{}: {error}", source.file));
-        // An example file names its keys also where it has them commented out.
-        for leaf in read::leaves(&source, &text, true).unwrap_or_else(|| panic!("{}", source.file))
-        {
-            if source.entry(&leaf.key).is_none() {
-                missing.push(format!("{}: {}", source.file, leaf.key.join(".")));
-            }
-        }
+        let text = if source.no_example {
+            assert_eq!(
+                source.file, "feeder-live.toml",
+                "supply an example or a typed specimen"
+            );
+            crate::feeder::live::complete_live_setting()
+        } else {
+            let file = source.example.as_deref().unwrap_or(&source.file);
+            std::fs::read_to_string(repository().join(file))
+                .unwrap_or_else(|error| panic!("{file}: {error}"))
+        };
+        // Environment examples also name the keys they comment out.
+        missing.extend(
+            read::leaves(&source, &text, true)
+                .unwrap_or_else(|| panic!("{}", source.file))
+                .into_iter()
+                .filter(|leaf| source.entry(&leaf.key).is_none())
+                .map(|leaf| format!("{}: {}", source.file, leaf.key.join("."))),
+        );
     }
+    missing
+}
+
+/// Every source with configuration fields must account for those fields in the catalogue.
+#[test]
+fn every_key_of_a_listed_source_is_named_in_the_list() {
+    let missing = missing_keys(listed());
     assert!(
         missing.is_empty(),
         "keys the list does not name: {missing:#?}"
     );
+}
+
+/// The coverage check catches missing fields even for an installed-only source.
+#[test]
+fn coverage_catches_an_omitted_feeder_live_field() {
+    let mut list = listed();
+    list.source
+        .retain(|source| source.file == "feeder-live.toml" && source.no_example);
+    let [source] = list.source.as_mut_slice() else {
+        panic!("the feeder live policy has no checked-in file");
+    };
+    source.setting.retain(|entry| entry.key != "writers");
+    assert_eq!(missing_keys(list), ["feeder-live.toml: writers"]);
 }
 
 #[test]

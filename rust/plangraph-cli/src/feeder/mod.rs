@@ -18,7 +18,7 @@ mod kill_switch;
 mod lanes;
 mod launch;
 mod launch_text;
-mod live;
+pub(crate) mod live;
 pub(crate) mod notices;
 pub(crate) mod pool;
 pub(crate) mod quota;

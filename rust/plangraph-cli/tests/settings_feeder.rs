@@ -94,6 +94,28 @@ fn row<'a>(document: &'a Value, id: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no {id} in {document:#}"))
 }
 
+/// The scheduled tick reports an omitted token ceiling as an explicit null.
+#[test]
+fn the_scheduled_tick_reports_an_unset_token_budget_in_force() {
+    let feeder = Feeder::new(HOST);
+    let tick = feeder
+        .feed_command()
+        .arg("--dry-run")
+        .args(FIXED_FACTS)
+        .arg("--record-shadow")
+        .output()
+        .unwrap();
+    assert!(tick.status.success(), "{tick:?}");
+    let document = export(&feeder);
+    for key in ["token_budget_per_hour", "live_host"] {
+        let setting = row(&document, &format!("deploy/feeder/policy.toml#{key}"));
+        assert_eq!(setting["running"], "not set", "{setting}");
+        assert_eq!(setting["in_force"], "yes", "{setting}");
+    }
+    let live = row(&document, "feeder-live.toml#decision");
+    assert_eq!(live["in_force"], "unknown", "{live}");
+}
+
 /// A tick that asks to start writers and may not is as dry as one asked to run dry.
 #[test]
 fn a_held_tick_is_named_beside_the_live_setting() {

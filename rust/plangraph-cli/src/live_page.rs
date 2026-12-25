@@ -195,26 +195,37 @@ pub fn run(args: &[String]) -> i32 {
         .collect();
     #[cfg(unix)]
     if command == "publish" {
-        if let Some(out) = env.get("PLANGRAPH_OUT").filter(|out| !out.is_empty()) {
-            if let Err(error) = web::withdraw(std::path::Path::new(out), &env) {
-                eprintln!("live-page: warning: kept settings were not withdrawn: {error}");
+        let withdraw = || {
+            if let Some(out) = env.get("PLANGRAPH_OUT").filter(|out| !out.is_empty()) {
+                if let Err(error) = web::withdraw(std::path::Path::new(out), &env) {
+                    eprintln!("live-page: warning: kept settings were not withdrawn: {error}");
+                }
             }
+        };
+        withdraw();
+        let code = run_command(command, args, &env);
+        if code != 0 {
+            // The word list may have disappeared while the failing step was in progress.
+            withdraw();
         }
+        return code;
     }
-    let cfg = match Config::read(&env) {
+    run_command(command, args, &env)
+}
+
+/// Run the selected operation with the service environment captured at entry.
+fn run_command(command: &str, args: &[String], env: &BTreeMap<String, String>) -> i32 {
+    let cfg = match Config::read(env) {
         Ok(cfg) => cfg,
         Err(error) => {
             eprintln!("live-page: {error}");
             return 2;
         }
     };
-    let runner = Process {
-        cfg: &cfg,
-        env: &env,
-    };
+    let runner = Process { cfg: &cfg, env };
     if command == "publish" {
         #[cfg(unix)]
-        let web = match web::Web::read(&env) {
+        let web = match web::Web::read(env) {
             Ok(web) => web,
             Err(error) => {
                 eprintln!("live-page: {error}");

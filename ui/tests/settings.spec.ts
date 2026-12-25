@@ -70,6 +70,7 @@ test("WEB-NEXT-SETTINGS: settings by subject with source, scope and whether they
 
 test("WEB-NEXT-SETTINGS: without the file the page says so", async ({ app, page }) => {
   await app.open("#/settings")
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeAttached()
   await expect(page.locator("main")).toContainText("No data about settings yet.")
 })
 
