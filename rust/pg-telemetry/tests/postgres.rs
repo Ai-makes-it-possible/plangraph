@@ -14,11 +14,19 @@ fn a_malformed_reader_dsn_returns_a_redacted_connection_error() {
     assert_eq!(error, "cannot connect to keeper PostgreSQL");
 }
 
-fn keeper_ready(fixture: &mut Client) -> serde_json::Value {
-    let input: String = fixture.query_one(
-        "SELECT json_agg(row_to_json(i))::text FROM
-           (SELECT items.*, ARRAY(SELECT dst FROM baseline_fixture.edges WHERE src=items.key) AS depends_on
-            FROM baseline_fixture.items) i", &[]).unwrap().get(0);
+/// Read the ready view from this run's fixture schema.
+fn keeper_ready(fixture: &mut Client, schema: &str) -> serde_json::Value {
+    let input: String = fixture
+        .query_one(
+            &format!(
+                "SELECT json_agg(row_to_json(i))::text FROM
+           (SELECT items.*, ARRAY(SELECT dst FROM {schema}.edges WHERE src=items.key) AS depends_on
+            FROM {schema}.items) i"
+            ),
+            &[],
+        )
+        .unwrap()
+        .get(0);
     let mut python = test_python::command()
         .args(["-c", "import json,sys; from plangraph.views import ready; items=json.load(sys.stdin); print(json.dumps([[i['key'] for i in ready(items,agent=agent)] for agent in (False,True)]))"])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
@@ -33,59 +41,69 @@ fn keeper_ready(fixture: &mut Client) -> serde_json::Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+/// Compare reports using a private schema and a restricted reader role.
 #[test]
 #[ignore = "requires PG_TELEMETRY_TEST_DSN"]
 fn keeper_queries_share_the_full_graph_and_report_unknown_idle() {
     let dsn = std::env::var("PG_TELEMETRY_TEST_DSN").expect("PG_TELEMETRY_TEST_DSN is required");
+    let names = tempfile::Builder::new()
+        .prefix("baseline_fixture_")
+        .rand_bytes(16)
+        .tempdir()
+        .unwrap();
+    let schema = names
+        .path()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_ascii_lowercase();
+    let role = format!("{schema}_reader");
     let mut fixture = Client::connect(&dsn, NoTls).unwrap();
     fixture
-        .batch_execute(
-            r#"CREATE SCHEMA baseline_fixture;
-             CREATE ROLE baseline_fixture_reader;
-             CREATE TABLE baseline_fixture.items
+        .batch_execute(&format!(
+            r#"CREATE SCHEMA {schema};
+             CREATE ROLE {role};
+             CREATE TABLE {schema}.items
                (key text, project text, state text, kind text, operator bigint, priority bigint, estimate_h float8);
-             CREATE TABLE baseline_fixture.edges (src text, dst text);
-             CREATE TABLE baseline_fixture.events
-               (key text, ts text, type text, seq bigint, payload text DEFAULT '{}');
-             INSERT INTO baseline_fixture.items VALUES
+             CREATE TABLE {schema}.edges (src text, dst text);
+             CREATE TABLE {schema}.events
+               (key text, ts text, type text, seq bigint, payload text DEFAULT '{{}}');
+             INSERT INTO {schema}.items VALUES
                ('a:HIGH','a','open','lane',0,9,3), ('a:TIE','a','open','lane',0,9,1),
                ('a:MANUAL','a','open','operator_task',0,10,0), ('b:LOW','b','open','lane',0,2,1),
                ('a:MIDDLE','a','open','lane',0,8,1), ('a:TAIL','a','open','lane',0,10,1),
                ('a:DEAD','a','cancelled','lane',0,10,1), ('b:BLOCKED','b','open','lane',0,8,1),
                ('a:OLD','a','done','lane',0,1,1), ('a:CYCLE1','a','open','lane',0,1,1),
                ('b:CYCLE2','b','open','lane',0,1,1);
-             INSERT INTO baseline_fixture.edges VALUES
+             INSERT INTO {schema}.edges VALUES
                ('a:MIDDLE','b:LOW'), ('a:TAIL','a:MIDDLE'), ('a:TAIL','b:LOW'),
                ('a:HIGH','a:OLD'), ('b:BLOCKED','a:DEAD'),
                ('a:CYCLE1','b:CYCLE2'), ('b:CYCLE2','a:CYCLE1');
-             INSERT INTO baseline_fixture.events (key, ts, type, seq) VALUES
+             INSERT INTO {schema}.events (key, ts, type, seq) VALUES
                ('b:LOW','2020-01-01T00:00:00Z','created',1),
                ('b:LOW','2025-01-01T00:00:00Z','heartbeat',2),
                ('a:MIDDLE','2025-01-01T00:00:00Z','heartbeat',3);
-             INSERT INTO baseline_fixture.events
+             INSERT INTO {schema}.events
              SELECT key, to_char(date_trunc('week', transaction_timestamp() AT TIME ZONE 'UTC')
                               - days_ago, 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
                     'review_passed', seq + week_seq, payload
-             FROM (VALUES ('a:OLD', 4, '{"flags":{"seats_missing":{"reason":"coverage"}}}'),
-                          ('a:OLD', 5, '{}')) AS closes(key, seq, payload)
+             FROM (VALUES ('a:OLD', 4, '{{"flags":{{"seats_missing":{{"reason":"coverage"}}}}}}'),
+                          ('a:OLD', 5, '{{}}')) AS closes(key, seq, payload)
              CROSS JOIN (VALUES (interval '4 days', 0), (interval '0 days', 2)) AS weeks(days_ago, week_seq);
-             GRANT USAGE ON SCHEMA baseline_fixture TO baseline_fixture_reader;
-             GRANT SELECT ON ALL TABLES IN SCHEMA baseline_fixture TO baseline_fixture_reader;"#,
-        )
+             GRANT USAGE ON SCHEMA {schema} TO {role};
+             GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {role};"#
+        ))
         .unwrap();
 
     let mut reader = dsn.parse::<postgres::Config>().unwrap();
-    reader.options("-c role=baseline_fixture_reader");
+    reader.options(&format!("-c role={role}"));
     let mut reader = reader.connect(NoTls).unwrap();
-    let report = pg_telemetry::report_client(&mut reader, "baseline_fixture", None);
-    let recent = pg_telemetry::report_client(
-        &mut reader,
-        "baseline_fixture",
-        Some("2024-01-01T00:00:00Z"),
-    );
-    let parity = keeper_ready(&mut fixture);
+    let report = pg_telemetry::report_client(&mut reader, &schema, None);
+    let recent = pg_telemetry::report_client(&mut reader, &schema, Some("2024-01-01T00:00:00Z"));
+    let parity = keeper_ready(&mut fixture, &schema);
     fixture
-        .batch_execute("DROP SCHEMA baseline_fixture CASCADE; DROP ROLE baseline_fixture_reader;")
+        .batch_execute(&format!("DROP SCHEMA {schema} CASCADE; DROP ROLE {role};"))
         .unwrap();
     let report = report.unwrap();
     let recent = recent.unwrap();

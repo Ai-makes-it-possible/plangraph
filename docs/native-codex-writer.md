@@ -307,6 +307,8 @@ worktree for recovery. Other quota stops publish the committed head through the 
 
 Run `pg-spawnd resume RUN_ID --prompt-file PATH` on the writer's host for an
 external fix round. Use `--state PATH` when the run has a custom state root.
+A resume that starts a writer turn [claims its keys](native-writer-progress-admission.md#claim-before-start)
+again and refuses a key another writer claimed.
 The run must have ended, and its worktree must still match any saved final head.
 A review fix also requires the current head to match the reviewed head and the
 tracked files to be clean. The run records the review round, input head and
