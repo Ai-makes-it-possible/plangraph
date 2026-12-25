@@ -70,6 +70,16 @@ impl Host {
         Ok(None)
     }
 
+    /// Write the last lease wait and the held target into the run record.
+    pub(super) fn record_leases(&self, record: &mut Value) {
+        if let Some(wait) = self.lease_wait() {
+            record["cargo_lease_wait"] = wait;
+        }
+        if let Some(lease) = self.cargo_slot.get() {
+            record["cargo_slot"] = json!({"index": lease.slot_index, "target": lease.path});
+        }
+    }
+
     /// The lock of a fast-check run: a local one builds in the run's target, a remote one only
     /// runs the head gates here.
     pub(super) fn lock_fast_checks(&self, local: bool) -> Result<Locked, String> {

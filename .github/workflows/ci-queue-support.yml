@@ -58,12 +58,11 @@ jobs:
           test "$RUNNER_OS" = Linux
           test "$(id -u)" -ne 0
           # A pool job may build or run the Rust test archive. Its steps install none of this here, so a runner
-          # without it gets no label: user namespaces, the glibc of the hosted shards, the Python of the shards.
+          # without it gets no label: user namespaces, the glibc of the hosted shards, the Python the pool jobs set up.
           command -v bwrap >/dev/null
           bwrap --unshare-user --ro-bind / / -- /usr/bin/true
           test "$(getconf GNU_LIBC_VERSION)" = 'glibc 2.39'
           compgen -G "$RUNNER_TOOL_CACHE/Python/3.12.*/x64.complete" >/dev/null
-          compgen -G "$RUNNER_TOOL_CACHE/Python/3.14.*/x64.complete" >/dev/null
 
   refresh-pool:
     if: >-
