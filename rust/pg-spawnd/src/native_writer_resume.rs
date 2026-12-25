@@ -127,6 +127,13 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
         ResumeMode::Request(request, _) => request.recheck,
         ResumeMode::PromptFile(_) => false,
     };
+    if !recheck {
+        if let Some(reason) = native_writer::rounds::resume_stop(&record) {
+            return Err(format!(
+                "{reason}: native writer stopped by the batch ledger"
+            ));
+        }
+    }
     let prompt = match &mode {
         ResumeMode::PromptFile(path) => read_prompt(path)?,
         #[cfg(unix)]

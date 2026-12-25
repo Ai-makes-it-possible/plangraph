@@ -89,6 +89,29 @@ fn slices_target_the_line_budget_and_skip_lockfiles_and_generated_files() {
 }
 
 #[test]
+fn slices_are_split_to_fit_the_keeper_note_cap_and_the_shared_runner_list_is_current() {
+    let paths: Vec<String> = (0..60)
+        .map(|n| format!("rust/crate/src/module_{n:03}_long_name.rs"))
+        .collect();
+    let fitted = plan::fit_keeper_note(vec![paths.clone()], "p:ITEM")
+        .ok()
+        .unwrap();
+    assert!(fitted.len() > 1);
+    assert_eq!(fitted.concat(), paths);
+    for group in &fitted {
+        let quoted: Vec<_> = group.iter().map(|p| format!("\"{p}\"")).collect();
+        let note = format!("files: [{}]\nslice_parent: p:ITEM", quoted.join(", "));
+        assert!(note.chars().count() <= 2000);
+    }
+    let long = format!("{}.rs", "x".repeat(2100));
+    assert!(plan::fit_keeper_note(vec![vec![long]], "p:ITEM").is_err());
+    assert!(shared_test_runner(
+        "rust/plangraph-cli/src/ci_select/mod.rs"
+    ));
+    assert!(!shared_test_runner("tools/ci_select.py"));
+}
+
+#[test]
 fn refusal_enqueues_one_job_and_a_replayed_trigger_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let first = refused_run(dir.path());

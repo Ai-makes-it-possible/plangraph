@@ -372,6 +372,17 @@ impl StepActions for Actions {
             _ => return Err("native reviewer did not provide an exact, actionable verdict".into()),
         };
         self.record["batch_review_receipts"][&id] = run.clone();
+        if matches!(verdict, Verdict::RequestChanges) {
+            let text = run["text"].as_str().ok_or("missing review findings")?;
+            native_writer::rounds::observe(
+                &mut self.host,
+                &mut self.record,
+                head,
+                "review_finding",
+                native_writer::high_med(text),
+                text,
+            )?;
+        }
         self.save_review(run, verdict);
         self.host.save(&self.record)?;
         Ok(Review {
@@ -388,15 +399,21 @@ impl StepActions for Actions {
         if self.record["session_id"] != session {
             return Err("fix requested another writer session".into());
         }
-        if let Some(reason) = native_writer::round_stop(&self.counts) {
+        let stop = if native_writer::rounds::tracked(&self.record) {
+            self.record["round_stop"].as_str()
+        } else {
+            native_writer::round_stop(&self.counts)
+        };
+        if let Some(reason) = stop {
             return Err(format!("round_stop: {reason}"));
         }
         let receipt = self.load_review(head, review, Verdict::RequestChanges)?;
         let text = receipt["text"].as_str().ok_or("missing review findings")?;
-        let prompt = format!("Open findings for {head}; fix them in this writer session:\n{text}");
+        let prompt = native_writer::fix_prompt(head, text);
+        self.host.bind_writer_artifact_paths(&mut self.record);
         native_writer::begin_fix_round(&mut self.record, session, head);
         let (_, fixed) = self.turn(Some(session), &prompt)?;
-        native_writer::complete_fix_round(&mut self.record, &fixed);
+        native_writer::complete_fix_round(&mut self.record, &fixed)?;
         self.host.save(&self.record)?;
         if fixed == head {
             return Err("fix left the batch head unchanged".into());
@@ -615,6 +632,18 @@ pub(in crate::native_writer_host) mod tests {
             .unwrap_or(0)
             + 1;
         fs::write(&counter, turn.to_string()).unwrap();
+        let record =
+            commands::read_record(&dir.parent().unwrap().join("runs/run-fixture/record.json"))
+                .unwrap();
+        if let Some(head) = record["writer_fix_round"]["reviewed_head"].as_str() {
+            let path = record["writer_status_path"].as_str().unwrap();
+            fs::create_dir_all(Path::new(path).parent().unwrap()).unwrap();
+            fs::write(
+                path,
+                format!("CLASS {head}/1 | fixture | searched: fixture.txt::writer | none\n"),
+            )
+            .unwrap();
+        }
         fs::write(dir.join("fixture.txt"), format!("turn {turn}\n")).unwrap();
         let mut command = pg_worker_core::git_test_support::command(&dir);
         command.args([
