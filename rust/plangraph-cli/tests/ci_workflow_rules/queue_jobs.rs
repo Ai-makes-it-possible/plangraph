@@ -1,10 +1,13 @@
-//! Where the three jobs that may use the merge-queue pool run, for every event and attempt.
+//! Where the jobs that may use the merge-queue pool run, for every event and attempt.
 use super::{workflow, FORK_GUARD};
 use expressions::{evaluate, Value};
 use std::collections::BTreeMap;
 
 #[path = "queue_expressions.rs"]
 mod expressions;
+#[cfg(target_os = "linux")]
+#[path = "queue_fixtures.rs"]
+mod fixtures;
 #[cfg(target_os = "linux")]
 #[path = "queue_pool_runs.rs"]
 mod pool_runs;
@@ -14,13 +17,24 @@ mod steps;
 
 const HOSTED: &str = "ubuntu-24.04";
 const POOL: &str = "plangraph-queue-linux";
-const ALL: &str = "rust rust-test-1 rust-test-2 rust-test-3 rust-spike";
+const ALL: &str = "postgres-fixtures-build helper rust rust-spike";
+/// The test shards, which no hand-out reaches.
+const SHARDS: &str = "rust-test";
+const NO_SHARD: &str = "a test shard must never use the pool: its tests read /proc of other processes \
+and start user scopes, and a pool runner mounts /proc with hidepid=invisible and its service has no user \
+systemd bus";
 
-/// The jobs that may use the pool, with the word each looks for in the hand-out.
-const QUEUE_JOBS: [(&str, &str); 3] = [
-    ("rust", "' rust '"),
-    ("rust-test", "format(' rust-test-{0} ', matrix.shard)"),
-    ("rust-spike", "' rust-spike '"),
+/// The jobs that may use the pool, in the order of the hand-out: the word each looks for in it, and whether
+/// other events keep the legacy self-hosted labels for the job. Without them a job is hosted outside the pool.
+const QUEUE_JOBS: [(&str, &str, bool); 4] = [
+    (
+        "postgres-fixtures-build",
+        "' postgres-fixtures-build '",
+        false,
+    ),
+    ("helper", "' helper '", false),
+    ("rust", "' rust '", true),
+    ("rust-spike", "' rust-spike '", true),
 ];
 
 fn legacy() -> String {
@@ -31,11 +45,35 @@ fn placed(word: &str) -> String {
     format!("github.event_name == 'merge_group' && github.run_attempt == '1' && contains(format(' {{0}} ', needs.select.outputs.queue-linux-jobs), {word}) && startsWith(needs.select.outputs.queue-linux-runner, 'plangraph-queue-')")
 }
 
-/// The exact `runs-on` and `CI_SELF_HOSTED_RUN` of one of the three jobs.
+/// Every job that may use the pool, with its exact `runs-on`.
+pub(in super::super) fn placements() -> Vec<(&'static str, String)> {
+    QUEUE_JOBS
+        .map(|(job, ..)| (job, expected(job).unwrap().0))
+        .to_vec()
+}
+
+/// The exact `runs-on` and `CI_SELF_HOSTED_RUN` of one of the pool jobs, or of the test shards, which a merge
+/// run places on GitHub whatever the hand-out says.
 pub(in super::super) fn expected(job: &str) -> Option<(String, String)> {
-    let (_, word) = QUEUE_JOBS.iter().find(|(id, _)| *id == job)?;
-    let (placed, legacy) = (placed(word), legacy());
+    let legacy = legacy();
+    if job == SHARDS {
+        let off_queue = format!("github.event_name != 'merge_group' && {legacy}");
+        return Some((
+            format!(
+                "${{{{ {off_queue} && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || '{HOSTED}' }}}}"
+            ),
+            format!("${{{{ {off_queue} && '1' || '0' }}}}"),
+        ));
+    }
+    let (_, word, legacy_labels) = QUEUE_JOBS.iter().find(|(id, ..)| *id == job)?;
+    let placed = placed(word);
     let pool = placed.strip_prefix("github.event_name == 'merge_group' && ")?;
+    if !legacy_labels {
+        return Some((
+            format!("${{{{ {placed} && needs.select.outputs.queue-linux-runner || '{HOSTED}' }}}}"),
+            format!("${{{{ {placed} && '1' || '0' }}}}"),
+        ));
+    }
     Some((
         format!("${{{{ github.event_name == 'merge_group' && ({pool} && needs.select.outputs.queue-linux-runner || '{HOSTED}') || ({legacy} && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || '{HOSTED}') }}}}"),
         format!("${{{{ ({placed} || github.event_name != 'merge_group' && {legacy}) && '1' || '0' }}}}"),
@@ -81,12 +119,12 @@ impl Run {
         .collect()
     }
 
-    /// The runner of each job (each shard), after checking that its gate names the same place.
+    /// The runner of each pool job and each test shard, after checking that its gate names the same place.
     fn places(&self) -> Vec<(String, Value)> {
         let wf = workflow();
         let mut places = vec![];
-        for (id, _) in QUEUE_JOBS {
-            let shards: &[&str] = if id == "rust-test" {
+        for id in QUEUE_JOBS.map(|(id, ..)| id).into_iter().chain([SHARDS]) {
+            let shards: &[&str] = if id == SHARDS {
                 &["1", "2", "3"]
             } else {
                 &[""]
@@ -122,13 +160,40 @@ impl Run {
     }
 }
 
-/// Every job of the hand-out runs on exactly the label it was given.
+/// Every job of the hand-out runs on exactly the label it was given, and every test shard on GitHub.
 fn assert_all_on_the_pool(run: &Run) {
-    let places = run.places();
-    let jobs: Vec<_> = places.iter().map(|(job, _)| job.as_str()).collect();
-    assert_eq!(jobs, ALL.split(' ').collect::<Vec<_>>());
-    for (job, runner) in places {
+    let (shards, jobs): (Vec<_>, Vec<_>) = run
+        .places()
+        .into_iter()
+        .partition(|(job, _)| job.starts_with(SHARDS));
+    let names: Vec<_> = jobs.iter().map(|(job, _)| job.as_str()).collect();
+    assert_eq!(names, ALL.split(' ').collect::<Vec<_>>());
+    for (job, runner) in jobs {
         assert_eq!(runner, Value::Text(POOL.into()), "{job}");
+    }
+    assert_eq!(shards.len(), 3);
+    for (job, runner) in shards {
+        assert_eq!(runner, Value::Text(HOSTED.into()), "{job}: {NO_SHARD}");
+    }
+}
+
+/// A pool job compiles. The only tests it runs there are the replay tests, which read no other process;
+/// a step for affected runs never starts in a merge run, which selects in full.
+#[test]
+fn queue_pool_jobs_run_no_workspace_tests() {
+    let wf = workflow();
+    for (id, ..) in QUEUE_JOBS {
+        for step in crate::steps(&wf["jobs"][id]) {
+            let script = step["run"].as_str().or(step["with"]["command"].as_str());
+            let script = script.unwrap_or_default();
+            let tests = ["nextest run", "cargo test", "run-affected-rust"];
+            let affected = step["if"] == "needs.select.outputs.affected == 'true'";
+            let replay = id == "rust-spike" && script.ends_with("--test replay");
+            assert!(
+                affected || replay || !tests.iter().any(|run| script.contains(run)),
+                "{id}: {NO_SHARD}: {script}"
+            );
+        }
     }
 }
 
@@ -157,7 +222,8 @@ fn queue_pool_labels_are_reachable_only_from_a_merge_group() {
     assert_all_on_the_pool(&Run::queued());
 }
 
-/// Other events keep the runners they had: the legacy labels for trusted code, hosted for a fork.
+/// Other events keep the runners they had: the legacy labels for trusted code, hosted for a fork. The build
+/// jobs have no legacy labels and stay hosted.
 #[test]
 fn queue_placement_leaves_other_events_where_they_were() {
     let legacy = Value::List(vec!["self-hosted".into(), "linux".into()]);
@@ -173,6 +239,15 @@ fn queue_placement_leaves_other_events_where_they_were() {
             ..Run::queued()
         };
         for (job, runner) in run.places() {
+            let kept = job.starts_with(SHARDS)
+                || QUEUE_JOBS
+                    .iter()
+                    .any(|(id, _, legacy)| *legacy && job == *id);
+            let want = if kept {
+                want.clone()
+            } else {
+                Value::Text(HOSTED.into())
+            };
             assert_eq!(runner, want, "{event} {head} {job}");
         }
     }
@@ -182,12 +257,14 @@ fn queue_placement_leaves_other_events_where_they_were() {
 fn queue_placement_gives_a_runner_only_to_the_handed_jobs() {
     for (handed, label, want) in [
         ("rust", POOL, vec!["rust"]),
-        ("rust rust-test-1", POOL, vec!["rust", "rust-test-1"]),
+        ("rust-spike rust", POOL, vec!["rust", "rust-spike"]),
+        ("helper", POOL, vec!["helper"]),
         (
-            "rust-test-3 rust-spike",
+            "postgres-fixtures-build",
             POOL,
-            vec!["rust-test-3", "rust-spike"],
+            vec!["postgres-fixtures-build"],
         ),
+        ("rust-test-1 rust-test-2 rust-test-3", POOL, vec![]),
         ("", POOL, vec![]),
         ("", HOSTED, vec![]),
         (ALL, "", vec![]),

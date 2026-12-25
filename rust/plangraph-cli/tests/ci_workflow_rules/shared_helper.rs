@@ -118,6 +118,12 @@ fn a_failed_helper_or_a_skipped_selected_shard_keeps_the_gate_red() {
     for job in ["pytest", "pytest-postgres"] {
         assert_eq!(judge(&[(job, "skipped")]), (false, true), "{job}");
     }
+    // A failed pool build skips the fixture job, and that keeps the gate red.
+    let results = [
+        ("postgres-fixtures-build", "failure"),
+        ("postgres-fixtures", "skipped"),
+    ];
+    assert_eq!(judge(&results), (false, false));
     // The program and the script each refuse a run whose PostgreSQL fixtures did not pass.
     for result in ["failure", "cancelled", "skipped"] {
         assert_eq!(
