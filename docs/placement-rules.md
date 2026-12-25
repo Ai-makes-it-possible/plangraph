@@ -479,7 +479,29 @@ The worker library's `user_database` module reads home folders from the host's u
 database: a named user's for the shared Cargo cache path, and the publisher's own
 account's for the jail of its interface build.
 
+## Readiness of the spawner service
+
+The worker library's `readiness_receipt` module is the one reading of a `pg-spawnd ready`
+answer. The watchdog and the release switch of host sync use it: an incomplete answer
+counts as no answer.
+
 ## Spec claims
 
 The worker library's `spec_gate` module is the client of the Keeper's spec gate: it claims
 the writing of a spec and reads the recorded claims for `plangraph spec`. It places nothing.
+
+## Rust test name reader
+
+`pg_worker_core::rust_test_inventory` is exported beside the placement modules but is
+not part of the rule loader. It reads Rust test names for the test inventory and the
+[test-loss notice](ci-gate.md#test-loss-notice).
+
+## Fleet bus receipts
+
+The worker library's `bus_receipt` module reads the receipt line of `fleet-msg send` for the round replan and the oversight alarm sender; a queued or unnumbered line is no receipt.
+
+## Nextest archive store
+
+`pg_worker_core::nextest_archive` is exported beside the placement modules but takes no part
+in placement. It builds one test archive per build key; see
+[test fixtures](test-fixtures.md#nextest-archive-store).

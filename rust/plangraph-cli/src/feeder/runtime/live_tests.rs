@@ -194,6 +194,7 @@ mod proc_fixture {
                 open_pulls: backlog::open_pulls,
                 setting: None,
                 policy_by_hand: false,
+                read_at: std::time::Instant::now(),
             };
             let ready = json!({"items":[{"key":"plangraph:X","title":"x","priority":5,
                 "created_at":"2026-01-01T00:00:00Z","state":"open","files":[]}]});
@@ -233,6 +234,7 @@ mod proc_fixture {
                 feeder_off(self.dir.path()),
                 &self.ready,
                 running,
+                None,
                 keeper,
             )
         }
@@ -400,7 +402,9 @@ esac"
             assert!(!home.join("forbidden").exists(), "{stage}");
             assert_eq!(fs::read(&cache).ok(), before, "{stage}");
             fs::remove_file(home.join("probe-started")).unwrap();
-            fs::remove_file(home.join("ready-started")).unwrap();
+            // The writers' session roster is read before the Keeper is asked.
+            assert_eq!(home.join("ready-started").exists(), stage != "roster");
+            let _ = fs::remove_file(home.join("ready-started"));
             let expired = Instant::now();
             let _guard = Deadlines {
                 work: expired,

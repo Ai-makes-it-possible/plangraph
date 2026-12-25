@@ -44,7 +44,7 @@ fn guard_refuses_after_one_second_past_twenty_four_hours() {
 
 #[test]
 fn guard_expires_exact_entry_exception_at_utc_midnight() {
-    let policy = "[[exception]]\nentry='unit:sample'\nuntil='2026-12-31'\ndecision='D-1234'\nreason='fixture'\n";
+    let policy = "[[exception]]\nhost='sample'\nentry='unit:sample'\nuntil='2026-12-31'\ndecision='D-1234'\nreason='fixture'\n";
     let midnight = chrono::NaiveDate::from_ymd_opt(2027, 1, 1)
         .unwrap()
         .and_hms_opt(0, 0, 0)
@@ -68,9 +68,13 @@ fn guard_expires_exact_entry_exception_at_utc_midnight() {
         policy.replace("D-1234", "D-none"),
         format!("{policy}{policy}"),
         policy.replace("reason='fixture'", "reason=' '"),
+        policy.replace("host='sample'\n", ""),
+        policy.replace("host='sample'", "host=' '"),
     ] {
         assert!(parse_exceptions(&invalid).is_err(), "{invalid}");
     }
+    let elsewhere = parse_exceptions(&policy.replace("host='sample'", "host='other'")).unwrap();
+    assert_eq!(check(Some(&view), &elsewhere, midnight - 1).len(), 2);
     let extra = parse_exceptions(&format!("{policy}allow_hosts=true\n")).unwrap_err();
     assert!(extra.contains("allow_hosts"));
 }

@@ -111,6 +111,8 @@ watchdog reads these rows locally (see `docs/flow-watchdog.md`).
 
 The sampler integration fixture supplies a temporary runtime and build root
 and uses a fixture `systemctl` to observe cleanup requests.
+The in-process hygiene pass tests that need a cleanup feed it a disk sample with
+nothing free, so the free space of the test computer does not decide them.
 
 The manifest ships `pg-disk-pressure.timer` as a user unit. Every 20 seconds it
 runs `pg-disk-hygiene --sample-pressure`, which samples the root and configured
@@ -198,9 +200,12 @@ Read the first scheduled tick with `journalctl --user -u pg-disk-hygiene.service
 The `ended-run-process-reap` JSON rows record mode and disposition, plus the PID,
 monotonic age in seconds, executable basename and proven run ID for each candidate.
 Review those rows before setting `PG_ENDED_RUN_PROCESS_APPLY=1` on the host.
-The process gate is independent of filesystem apply. A process that ends while the pass reads it counts as gone and does not stop the pass.
-An incomplete process pass
-is logged and the service continues with filesystem hygiene.
+The process gate is independent of filesystem apply. An incomplete process pass
+is logged and the service continues with filesystem hygiene. A process that ends
+while its `/proc` files are read is left out; a living process that cannot be
+read stays an error. The same holds for a process that ends between the read of
+its `stat` file and of its owner.
+An owner lookup that is refused (EACCES) keeps the process listed, ineligible for cleanup.
 The age is 0 when the start tick lies after the sampled uptime, which is rounded down to a tick.
 
 An ended local run requires a terminal record, departed writer identities and

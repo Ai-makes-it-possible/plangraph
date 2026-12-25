@@ -1,0 +1,14 @@
+path	disposition	required	row IDs	label
+rust/worker-core/src/disk_session_tmp.rs	write	yes	E1	S1: sweep_session_tmp (new)
+docs-map.d/164b51505127909bf844720e5fe1e09ea536f47502d3349d8ccc5236294a34b2.map	write	yes	E1	docs map of disk_session_tmp.rs (new)
+rust/worker-core/src/disk_hygiene.rs	write	yes	E1	S1: module, report field (changed)
+rust/worker-core/src/bin/pg_disk_hygiene/linux_pass.rs	write	yes	E1	S1: execute_with (changed)
+rust/worker-core/tests/disk_session_tmp.rs	write	yes	X1 X2 X3	S1: tests (new)
+docs-map.d/fa18e6d02ecf137b5e9a77b052e29c1d822c66328d42b0cc966a46fb6b23b12a.map	write	yes	X1 X2 X3	docs map of disk_session_tmp.rs (new)
+deploy/systemd/disk-hygiene.env.example	write	yes	E1	S1: variables (changed)
+docs/operations/worker-disks.md	write	yes	E1	S1: session folders (changed)
+changelog.d/HYGIENE-ENDED-SESSION-FOLDERS.md	write	yes	E1	S1: fragment (new)
+rust/worker-core/src/disk_finished_runs.rs	read	yes	E1	sweep shape
+rust/worker-core/src/disk_runtime_cwds.rs	read	yes	E1	process paths
+rust/pg-session-resume/src/host.rs	read	yes	E1	state.json
+deploy/systemd/pg-disk-hygiene.service	read	yes	E1	env files and flags

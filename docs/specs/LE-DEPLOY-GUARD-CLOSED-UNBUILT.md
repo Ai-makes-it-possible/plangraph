@@ -25,7 +25,7 @@ The persisted fleet ledger is scoped by protected manifest, host roles and obser
 
 ## Reuse
 
-Use the existing manifest coverage at `rust/plangraph-cli/src/deploy_manifest/mod.rs:321`, existing `rust/plangraph-cli/src/deploy_manifest/guard.rs:93` dated-exception guard, existing CI coverage, and the current manifest-driven host-sync. Do not add an independent inventory source. On a successful preflight keep appending queue status through existing landing machinery.
+Use the existing manifest coverage at `rust/plangraph-cli/src/deploy_manifest/mod.rs:321`, existing `rust/plangraph-cli/src/deploy_manifest/guard.rs:93` dated-exception guard, existing CI coverage, and the current manifest-driven host-sync. Do not add an independent inventory source. A successful admission reports `QUEUED` and writes no landing timeline row: recording queue admission there is outside this item.
 
 ## Tests
 

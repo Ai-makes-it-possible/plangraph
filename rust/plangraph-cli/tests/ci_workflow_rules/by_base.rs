@@ -1,7 +1,9 @@
 //! The selection step replayed: who selects, and that a changed selector never selects less.
 use super::bindings::{commit, git};
 use super::{step_named, workflow, Command};
+use pg_worker_core::ci_docs_only::{ALWAYS, SUITES};
 use pg_worker_core::executable_test_support::write_ready_script;
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -178,6 +180,45 @@ fn a_changed_selector_may_select_more() {
     let ran = select(true, true, &[RUST_CHANGE, SELECTOR_CHANGE], &report);
     assert_eq!(ran.outputs["rust-spike"], "true");
     assert_eq!(ran.outputs["rust"], "true");
+}
+
+/// A blank package list means the whole workspace. The step publishes it as empty, because later
+/// conditions compare the raw output with ''.
+#[test]
+fn a_blank_package_list_is_published_as_empty() {
+    for (written, published) in [(" ", ""), (" \t ", ""), ("owner", "owner")] {
+        let report = format!("{NOTHING}rust-packages={written}\n");
+        let ran = select(false, false, &[RUST_CHANGE], &report);
+        assert_eq!(ran.outputs["rust-packages"], published, "{written:?}");
+    }
+}
+
+/// A blank package list is no list for the scheduled baseline either; a named package is refused.
+#[test]
+fn the_scheduled_gate_reads_a_blank_package_list_as_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut full = json!({"select": {"result": "success", "outputs": {"full": "true"}}});
+    for suite in SUITES {
+        full["select"]["outputs"][suite] = json!("true");
+    }
+    // The jobs a full run answers for beside the suites and the checks that always run.
+    for job in SUITES
+        .into_iter()
+        .chain(ALWAYS)
+        .chain(["rust-test", "postgres-fixtures"])
+    {
+        full[job] = json!({"result": "success"});
+    }
+    for (packages, accepted) in [("", true), (" \t ", true), ("owner", false)] {
+        full["select"]["outputs"]["rust-packages"] = json!(packages);
+        let judged = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .current_dir(dir.path())
+            .args(["ci", "gate", "--event", "schedule"])
+            .args(["--needs", &full.to_string()])
+            .output()
+            .unwrap();
+        assert_eq!(judged.status.success(), accepted, "{packages:?} {judged:?}");
+    }
 }
 
 #[test]

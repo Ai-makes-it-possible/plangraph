@@ -18,7 +18,7 @@ Builds on docs/SPEC.md (item shape, views) and docs/PROPOSAL.md §3. The keeper 
 | `evidence.py` | pluggable verifiers (below) |
 | `importer.py` | YAML dir → router-attributed batch. The [native client](keeper-operations.md#named-merge-close-and-deployment-duties) preserves deployed dependencies in YAML. |
 | `api.py` | HTTP JSON server around `Store` |
-| `cli.py` (`python -m plangraph.keeper.cli` / entry `pg`) | thin client of the API; `cli_admin` and oversight's `db` import are lazy, so remote `whoami` works without POSIX `fcntl` on Windows; local DB commands still require the keeper host; `oversight-check` and `oversight-audit --out-dir DIR --cursor FILE --router-log FILE` live in `cli_oversight.py` |
+| `cli.py` (`python -m plangraph.keeper.cli` / entry `pg`) | thin client of the API; `cli_admin` and oversight's `db` import are lazy, so remote `whoami` works without POSIX `fcntl` on Windows; local DB commands still require the keeper host; `oversight-check` and `oversight-audit --out-dir DIR --cursor FILE --router-log FILE` live in `cli_oversight.py` (run by hand only; no unit runs them, see `docs/setup.md`, "Keeper oversight timer") |
 | `mcp.py` | stdio MCP server (hand-written JSON-RPC 2.0: `initialize`, `tools/list`, `tools/call`; no SDK), same verbs, calls the API; on Linux startup filters drvfs and 9p entries from subprocess PATH; unchanged by the [Rust schema-only slice](keeper/mcp-rust.md) |
 
 Keeper startup warns once when `repos.decisions` is missing; new devstack configs require `PLANGRAPH_DECISIONS_REPO` and emit its checkout path with ref `origin/main`, while existing valid configs are reused if it is unset and explicit updates preserve unrelated settings (see [install config](RUNBOOK.md#1-init-and-config)). The daemon publishes [loaded-code identity for guarded main fast-forwards](keeper/main-fast-forward.md) beside its DB anchor, and removes it on clean shutdown. Critical-path stall alerts notify owners and routing without mutating keeper state; see [configuration and delivery semantics](keeper/crit-path-stall.md). [Repository mirrors](repo-mirror.md) are a standalone `pg-ctx` Rust slice; keeper mirror wiring and scheduling/timers are later slices, not daemon startup.
@@ -216,7 +216,7 @@ owner token. Heartbeat and release carry the same lease epoch and owner
 proof. Enable the lane client only after Keeper deploys the corresponding
 authorization checks and response fields.
 | `add_evidence(p, key, epoch, kind, ref)` | claimant or delegate, state `claimed` (`deploy`: or merged `open`) | runs the verifier for `kind`; stores `verified` + detail; unverified evidence is stored but does not count. Kind `deploy` is also taken on an `open` item whose Plan-Item commit is on the default branch, from an l1/worker scoped to the project (the claim there is refused as stale); the `evidence_added` event carries `merged_open` |
-| `incident(p, key, text, evidence=None)` | router or L1 in its project | `pg incident KEY --text TEXT [--evidence URL]` appends an attributed, timestamped report to a live item. Read the log in show, snapshot or the item card. PostgreSQL migration 22 adds the event index. |
+| `incident(p, key, text, evidence=None)` | router or L1 in its project | `pg incident KEY --text TEXT [--evidence URL]` appends an attributed, timestamped report to a live item. On a `done` item the daemon [files it on a linked regression item](keeper/regression-items.md). Read the log in show, snapshot or the item card. PostgreSQL migration 22 adds the event index. |
 | `submit(p, key, epoch)` | claimant or delegate | `claimed`→`in_review` iff every kind in `evidence_kinds` has verified evidence; lease frozen (cleared) |
 | `request_changes` / `pass_review` as `verdict(p, key, ok, reason)` | reviewer | `in_review`: ok → records `review_verdict` and re-verifies ALL evidence; on a `standard` item this one cross-family verdict → `done` (event `review_passed`, locks), on a `high` item two distinct reviewer families are required by default, with a witnessed smart seat or a waiver eligible for single-seat closure; not ok → `claimed` (same epoch; 2nd time in a row → `open` + audit_finding). Refused: reviewer == claimant/delegate (`same_principal`); reviewer.family == delegate-or-claimant family (`same_family`); either family NULL (`family_unknown`, fail closed) |
 | `waive_second_family(p, key, D-NNN)` | router | **`high` items only (D-228)** — `claimed`/`in_review`: runs the `decision` verifier on `{id: D-NNN}` **and** requires that D-row to contain the whole token `Waives: <key>` (X6c3); on success emits `waiver_set` and sets `items.review_waiver`. An active D-id waiver permits one passing verdict to close, with writer independence and single-seat sensitive coverage intact (D-5658), **except cards tagged `auth` or `secrets` still require two distinct non-Anthropic families (`need=2`)**. Refused: non-router (`forbidden`), unverified decision or a D-row that does not name the key (`evidence_unverified`), `standard` or `none` tiers (`bad_state`), DONE (`locked`), other states (`bad_state`) |
@@ -426,7 +426,6 @@ their wait window. If the Keeper restarts after a scan has started and reports
 `pg-reconcile-merged` waits 95 seconds by default. If the refresh needs another
 tick, it logs `refresh_pending` with elapsed seconds, exits successfully, and
 keeps the last proposal file for routing.
-
 
 The writer families a seat may not share (`close_merged`, the automatic merge close and the `claude-seat` verifier) are the recorded writers: commit evidence, the `Writer` trailers of the commits that landed the item's `Plan-Item` work, the item's `owner_family`, `writer_model` and the writers of recorded runs. The claimant and delegate principals (an orchestrator such as an L1) count only when no writer is on record at all, so a claude-seat on a diff written by another family closes, a claude-written diff stays refused (`claude_seat_writer_family`) and an unrecorded writer behind a Claude claimant stays refused. `claude-seat` evidence for any merged head of the item counts as that part's seat (`claude_seat_head` only when the head is no merged head of the item), and a high-tier item closes on one claude-seat plus one seat of another family.
 
@@ -871,7 +870,7 @@ superseded epoch no longer count, so the claimant attaches what the new epoch re
 
 question / decision / operator_task items may carry `choices` = `{options: [{id, label, consequence}], default,
 deadline, blocks}` (<= 8 options, ids `[a-z0-9-]`, label <= 60, consequence <= 160, deadline `YYYY-MM-DD`, text
-credential-guarded, no control characters); create/edit set it, `show`, the snapshot and `needs_you` return it.
+credential-guarded, no control characters); create/edit set it, `show`, the snapshot and `needs_you` return it. The daemon also holds new questions and operator tasks to [the question rule](keeper/question-parts.md), which allows `refs` there.
 md-sync reads it from the end of a QUESTIONS.md "Exact step" cell:
 `Options: enable = mail goes out as your Gmail; own sender = needs a new mailbox; *stay disabled = nothing changes. Deadline: 2026-10-12`
 (`*` = default, `;` separates; an option whose id is not the slug of its label is written `label {id}`
@@ -888,6 +887,7 @@ absent or malformed block -> live choices untouched (malformed also warns); clai
 reported (`choices-skipped <key>: <state>` line, status file `choices_skipped`).
 `tools/qa_backfill.py --questions F --out DIR` proposes choices for rows without a valid block
 (`DIR/proposed-rows.md` + `DIR/review.md`, writes nothing else, routing applies what it accepts).
+An option can also free items from the owner's mark: [lift by the owner's answer](keeper/lift.md).
 
 ## Knowledge refs (PG-KG-REFS, D-879)
 

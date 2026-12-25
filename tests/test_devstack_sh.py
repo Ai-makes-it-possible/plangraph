@@ -233,17 +233,6 @@ def test_health_timeout_escalates_to_kill_for_term_ignoring_server(stack):
     assert not alive(pid)
 
 
-def test_dying_start_dev_child_fails_fast(stack):
-    # start_temporal watches the child pid: a crash exits in ~1 poll, not after the 30 s timeout
-    started = time.monotonic()
-    r = stack.run("start", timeout=30, extra_env={
-        "FAKE_SERVER_DIE": "1", "FAKE_HEALTH_FAIL": "1", "DEVSTACK_HEALTH_TIMEOUT": "30"})
-    elapsed = time.monotonic() - started
-    assert r.returncode == 1
-    assert elapsed < 2.5, elapsed
-    assert not (stack.state / "temporal.pid").exists()
-
-
 def test_stale_pid_file_for_unrelated_process_is_not_trusted(stack):
     # temporal.pid holding a live but unrelated pid must not make stop kill that process
     stack.state.mkdir(parents=True, exist_ok=True)

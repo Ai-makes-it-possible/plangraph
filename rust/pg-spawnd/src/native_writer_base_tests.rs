@@ -128,10 +128,11 @@ fn host_reaps_a_writer_when_disk_crosses_the_stop_floor() {
         |_, _, _| Ok(()),
     )
     .unwrap_err();
+    let device = std::os::unix::fs::MetadataExt::dev(&fs::metadata(&host.cwd).unwrap());
     assert_eq!(
         refusal,
         format!(
-            "disk_low: need 2 GiB free at {}; available_bytes=0",
+            "disk_low: need 2 GiB free at {}; available_bytes=0; device={device}",
             host.cwd.display()
         )
     );

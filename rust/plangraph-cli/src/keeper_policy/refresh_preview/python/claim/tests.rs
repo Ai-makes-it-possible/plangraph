@@ -1,6 +1,6 @@
 //! Exercise the native callbacks with the real Git adapter and Keeper store.
 #[path = "../../../../../../test_support/keeper_postgres.rs"]
-pub(super) mod keeper_postgres;
+pub(in super::super) mod keeper_postgres;
 mod merge;
 mod note;
 mod paths;

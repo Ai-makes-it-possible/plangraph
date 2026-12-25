@@ -17,7 +17,7 @@ barren_pause_runs = 4
 barren_family_pause_runs = 3
 landing_backlog_max = 8
 # Above this many open pull requests only the missing parts of started items are taken.
-open_pr_bound = 10
+open_pr_bound = 20
 # No start once the attempts of the last hour used this many tokens. A person sets the number.
 # token_budget_per_hour = <tokens>
 # The one computer that may start writers; every other one stays dry. Exactly one name.

@@ -36,6 +36,8 @@ and Rust input registry as inputs of the CLI, worker core, policy binary and sta
 - **No train on a red main**: `build` asks `plangraph main-state` first and refuses with `main_red`, `main_pending`,
   `state_unknown` or `ref_not_forward_only`. A push whose suites its selection skipped, matrix jobs listed under their
   `${{ }}` name template included (`main_skipped.rs`), is green when its `select` and `ci-gate` jobs succeeded.
+  A failed scheduled baseline on the current tip enters the same red-main verdict and CI Watch alarm.
+  A successful idle schedule, in which only `select` and `ci-gate` ran, leaves that tip's verdict unchanged.
 
 - **Resolution by request** (`resolve.rs`, conflict note V12 to V15): the append rules of the keeper's resolve events as
   a state machine. A request (unique per build position, deadline 30 minutes) has at most one open submission; a
@@ -185,6 +187,7 @@ caller-supplied snapshots and had no production entry point.
 the selected GO statement as a JSON string, or `null` when the cell has no single GO ruling.
 Keeper calls this command for decision cells containing uppercase `GO`. The train collector
 and landing verifier use the same parser for timestamp prefixes and numbered rulings.
+Repeated spaces between the words of a timestamp prefix do not change how a cell is read.
 Keeper ignores a decision cell when the configured parser is unavailable or its reply is invalid.
 
 For schema-raising batches, `merge_batch land --go-row FILE` uses `plangraph go-statement` to
@@ -318,16 +321,45 @@ Actions attempt and job IDs.
 
 ## Replay earlier CI failures
 
-Before updating a train or an open PR whose previous Tests attempt failed, run
+Before updating a train or an open PR whose branch has a failed Tests job, run
 `plangraph land-train replay-prior-ci --repo . --branch BRANCH --head SHA`.
-The receipt binds the candidate SHA, branch, attempt and failed job IDs to the
-exact Rust and pytest cases replayed in a disposable checkout. The push hook
-and train publication check the receipt against the latest forge evidence.
+Every failed job of every failed attempt on the branch stays open until one of
+two things happens: the command runs its check itself on the candidate head and
+it passes, or a later verified full green run covers it. A full green run is a
+successful Tests attempt whose jobs hold every job of the full matrix
+(`deploy/ci-watch/matrix.toml`) green; it is a `workflow_dispatch` run, or a
+pull request run that also has the publisher's `ci-full` status for its tree.
+It clears the failed jobs of the suites it ran green in attempts that started
+before it was created, and in earlier attempts of the same run. A green run
+without the whole matrix, and a successful job in an otherwise red run, clear
+nothing.
+
+The replay needs a job with exactly one step that did not pass, and that step
+failed. It runs the named failed tests, and each must report that it ran and
+passed: an ignored, skipped or missing test refuses. A failed Windows job
+without a named test runs the pinned Cargo `check`, `build`, `clippy` or `fmt`
+command of its step; a `cargo test` step without a named test has no replay,
+and neither has a step whose name the workflow uses twice. The `ci-gate` job
+whose only failed step is `Gate` follows the other failed jobs of its attempt.
+Any other job, such as a lint failure, a second failed step or an expired log,
+gets no receipt: the error says why, and only a full green run clears it.
+
+One run of the command replays all open jobs, each distinct check once, in a
+disposable checkout. The Linux checks and the Windows jobs must all pass on the
+same head; the routed Windows call allows each of its checks the full budget
+and one more for the remote fetch and checkout.
+The receipt binds the candidate SHA, the branch and every open run, attempt and
+failed job ID, and records each replayed check with its platform and result. It
+is refused when the Tests history changes during the replay. A receipt of an
+earlier version does not count: the refusal says so and the command must run
+again. Reading the history blocks when the reported run
+count differs from the rows read or a run ID repeats. The push hook and train
+publication check the receipt against the latest forge evidence.
 The affected worker runner groups all failed cases from each Cargo target,
 including timeouts, so replay uses Cargo's package and target identity.
 A cancelled or pending rerun leaves a preceding failed attempt in force.
-If an attempt failed before any job failed, replay records that attempt with
-an empty job list and checks earlier attempts for unresolved failures.
+An attempt that failed before any job did has no check to run; it is recorded
+with an empty job list when no job is open and no full green run followed it.
 
 The GraphQL read of the shared `gh` client (`ci_watch/github.rs`), which `plangraph pull-requests` uses, keeps an
 answer that carries `errors` although `gh` exits non-zero for it. `plangraph ci-watch` also uses that client to
@@ -337,7 +369,7 @@ the [merge-queue pool placement](operations/ci-runners.md) counts busy runners f
 
 For Windows replay set `PLANGRAPH_CI_WINDOWS_HOST` to a native Windows registry
 host with Plangraph and Rust installed. An unidentified failure refuses
-admission. Retry a suspected flake with `gh run rerun RUN_ID --failed`.
+admission. A suspected flake is cleared the same way, when its replay passes.
 A paged GitHub observation requires a JSON page, including an empty array when there are no rows.
 
 ## Close a landed train
@@ -391,7 +423,7 @@ write. The keeper commands come from `--keeper-router` / `--keeper-l1` or `PG_LA
 
 `merge_batch.py push` labels a new train PR into main `ci-full` through the REST labels endpoint
 when it opens it (`gh pr edit --add-label` fails on repositories with classic project cards).
-GitHub's merge queue selects the automatic full run through its `merge_group` event.
+GitHub's `merge_group` event selects suites from the queue candidate's comparison range.
 The batch commands use the installed `plangraph` on PATH for Keeper and rollout commands, with
 `PLANGRAPH_BIN` as a fallback. A push can record the branch and PR when the journal CLI is
 unavailable and prints a warning. Keeper-backed settlement still requires the journal.
@@ -594,7 +626,7 @@ and readback. The test-support retry callback waits for the fixture to
 release its writer before the CLI retries.
 
 The tests workflow reports affected checks on the pull request's `ci-gate`.
-The merge group receives a separate `ci-gate` for the full suite before GitHub
+The merge group receives a separate `ci-gate` for its selected suites before GitHub
 lands it. A manual dispatch can also run the full suite. Native batch
 publication requests `land-part` when opening its draft PR.
 
@@ -772,6 +804,43 @@ ledger responses. The command updates the fleet cache after judging them.
 For an inspection of the existing cache, omit `--refresh` or pass
 `--refresh no`. Supply `--hosts FILE` and `--deploy-ledgers DIR` to read a
 specific registry and ledger directory.
+
+## Queue a reviewed pull request
+
+`plangraph land-train queue-admit --repo DIR --pr N --head SHA --base SHA`
+previews whether a reviewed pull request may enter the merge queue. `--head` is
+the reviewed head and `--base` the tip of `main`; both are full commit ids, and
+`DIR` must hold the base commit. The command refuses a pull request that is not
+open and ready, is at another head, or does not target `main` at that tip. It
+then asks every expected host and runs the same deployment guard for the base.
+A host that does not answer, or reports another release, is named with its
+cause. It needs the GitHub CLI `gh` with access to the repository.
+
+Without `--apply` it changes nothing on GitHub and writes nothing on any host: each
+host is asked with `plangraph deploy-status --json --no-record`, so a host whose release
+does not know that option is refused. With `--apply` it reads the pull request again after
+the hosts have answered, queues exactly that head and reports the queue position. GitHub
+binds the request to the head only: the base is checked again just before it, and the queue
+then builds on whatever `main` holds. A pull request that is already queued at that head is
+reported as such. If the enqueue request fails, run the command again to read what GitHub
+holds.
+
+This command is the attended session's only way into the queue, and nothing calls it by
+itself. `--hosts` and `--deploy-ledgers` select another registry and ledger cache.
+
+An entry that is overdue for a known reason needs a dated exception in
+`deploy/exceptions.toml` of the base commit, for one entry on one host:
+
+```toml
+[[exception]]
+host = "<host id>"
+entry = "unit:<name>"   # or "binary:<package>/<bin>"
+until = "YYYY-MM-DD"
+decision = "D-<number>"
+reason = "why it may wait"
+```
+
+It applies through the end (UTC) of the `until` day.
 
 For the retired intake path, see [alpha intake](landing-train/ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE.md) for automatic writer integration.
 For the retired candidate path, see [accepted-only beta candidates](landing-train/TRAIN-LEAVES-A-STUCK-BATCH-BEHIND.md) for writer range replay and the adaptive cap.

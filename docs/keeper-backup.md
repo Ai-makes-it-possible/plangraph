@@ -62,8 +62,21 @@ The values live in `~/.config/plangraph/keeper-backup.env` (mode `0600`, templat
 
 ## Install (keeper host, after the merge)
 
-The crate marks `pg-keeper-backup` as `optional-host-binaries` in its `[package.metadata.plangraph]`, so
-`host-sync --install-release REPO --with-keeper-backup` installs it with the other host binaries.
+The crate marks `pg-keeper-backup` as `optional-host-binaries` in its `[package.metadata.plangraph]`.
+The release of a host that holds the `keeper` role (the role that `deploy/manifest.toml` gives this
+binary) always builds, installs and checks it: the rollout, `host-sync --install-release`,
+`--refresh-main`, `--check-release` and the restart plan need no flag there, and `--check-release`
+reports a stale program. A keeper host refuses `with_keeper_backup: false` in `host-sync.json`
+(`keeper_backup_required`); without the field the role decides. `--with-keeper-backup` or
+`with_keeper_backup: true` adds the binary on another host.
+
+The first release with this rule is still staged by the older installed program, which leaves the
+binary out without the opt-in. Set `with_keeper_backup: true` in the keeper host's `host-sync.json`
+before that cycle (by hand: `--with-keeper-backup`). Without it the new release refuses itself with
+`keeper_backup_required`: nothing is installed, no receipt is published, and hosts that wait for
+this one as their canary wait. To prove the opt-in worked, run
+`plangraph host-sync --check-release REPO FULL_HEAD` afterwards: it exits 0 and its `binaries` list
+`pg-keeper-backup`.
 
 Step 1, install the files (nothing runs yet):
 

@@ -29,12 +29,12 @@ listed by name in `.github/workflows/tests.yml`; `ci_merge_policy` checks that l
 Affected PR CI runs the selector without the local flags. The local selection stops at 39 test files,
 except for a change under `src/plangraph/spawner/`, `planner/` or `routing_support/`, which selects every
 test that reaches it (the pre-push hook keeps the bound with `--keep-local-bound`).
-The Rust workflow test replays both pytest shard commands with a fixture runner to verify
-affected selection and the general and PostgreSQL test partition.
-The workflow tests cover push, merge queue, and manual dispatch triggers. The
-shared replay uses real Git commits to verify fresh full selection for ordinary
-merge groups. The queue gate test rejects affected-only results after the
-comparison-base policy accepts the job rollup. These jobs install the pinned
+The Rust workflow replay checks uncapped queue pytest selection and verifies
+the whole PostgreSQL partition runs when the queue selects that suite.
+The workflow tests cover push, merge queue, schedule and manual dispatch triggers.
+The shared replay uses real Git commits to check queue selection and the full
+fallback. Gate tests reject a narrower suite or package list and cover the
+first landing with a comparison base that still requires full coverage. These jobs install the pinned
 Rust toolchain without loading compiler-cache settings from the PR checkout.
 The shared-helper test stages `pg-spawnd`, `plangraph`, `pg-policy` and `pg-placement-rules` from the
 configured release target. The exposure test verifies that the Python jobs receive the staged
@@ -74,6 +74,8 @@ checkout's `rust-toolchain.toml` pin and `stable`. A broken stable Cargo
 component appears in its errors with the rustup repair commands. Fast-check
 pytest subprocesses inherit the checkout pin when they invoke Cargo from
 temporary fixture repositories.
+
+`plangraph env check` counts a program only when the current user may start it, not when any execute bit is set.
 
 The selector's optional PostgreSQL pass needs both the server binaries and
 `psycopg` in the test interpreter to start a throwaway cluster. It reports a
@@ -328,6 +330,8 @@ The review freshness fixture makes independent commits from a common base and
 sets a local `origin/main` ref to exercise clean and conflicting merges.
 The overflow fixture uses the Cargo-built spawner and fixed worker memory readings.
 
+[Test fixtures](test-fixtures.md) describes the fixtures that keep a run independent of its host.
+
 ## Writing load-independent tests
 
 Use the [profiling skill](../skills/profiling/SKILL.md) to compare heavy code on
@@ -386,6 +390,11 @@ answer one real failure.
    Chromium with `playwright install --with-deps` under a 285 s bounded step and
    exits 124 on a cache miss (UI tests in headless Chromium, 16 failed attempts
    in four days); restore the browser from the cache or the runner image.
+9. A fixture that runs `plangraph ci select` for a pull request removes
+   `GITHUB_STEP_SUMMARY` from the child or points it into the fixture. The command
+   appends the jobs the run skips to that file, so an inherited one puts fixture
+   output into the summary of the run that is testing it. Example:
+   plangraph-cli/tests/ci_select_entry/tree_guards.rs.
 
 Check a new or changed test by running it alone three times and then once next to
 a CPU-bound process (`taskset`/`stress`), before the head leaves the writer.
@@ -586,3 +595,9 @@ connections.
 
 The writer fixture regressions cover both bootstrap and service launch arguments,
 the private socket query, and readiness outcomes from the preflight command.
+
+## The detached HEAD audit tests
+
+`cargo test -p pg-hook --test prod_audit_detached` covers the detached audit that the Git hooks
+start. A test that reads a process from `/proc` counts both "not found" and "no such process" as an
+ended process: a process can end between the listing and the read.

@@ -2,6 +2,7 @@
 use super::{Context, Observation};
 use crate::deploy_manifest::Scope;
 use crate::feeder::shadow::{item_keys, Outcome, Shadow, WINDOW_SECONDS};
+use crate::feeder::start_record::{PERMITTED, RECORD};
 use crate::feeder::{host_id, KnownNames};
 use crate::oversight::finding::{Severity, Signal};
 use serde_json::{json, Value};
@@ -29,10 +30,13 @@ pub(in crate::oversight) fn known_absences(data: &Value) -> Vec<&'static str> {
     .collect()
 }
 
-/// The status files of the writers this computer was permitted to start.
-fn permitted_starts(ctx: &Context<'_>) -> Result<BTreeSet<String>, String> {
-    let path = ctx.home.join(".local/state/plangraph/feeder/starts.jsonl");
-    let text = ctx.probe.read_file(&path)?.unwrap_or_default();
+/// The status files of the writers this computer was permitted to start: the start record and
+/// the permissions kept from rows that aged out of it.
+fn permitted_starts(probe: &dyn super::Probe, home: &Path) -> Result<BTreeSet<String>, String> {
+    let state = home.join(".local/state/plangraph/feeder");
+    // The record first: a row that leaves it meanwhile was kept before it left.
+    let text = probe.read_file(&state.join(RECORD))?.unwrap_or_default();
+    let kept = probe.read_file(&state.join(PERMITTED))?.unwrap_or_default();
     let rows: Vec<Value> = String::from_utf8_lossy(&text)
         .lines()
         .map(serde_json::from_str)
@@ -41,7 +45,9 @@ fn permitted_starts(ctx: &Context<'_>) -> Result<BTreeSet<String>, String> {
     Ok(rows
         .iter()
         .filter(|row| row["event"] == "start")
-        .filter_map(|row| row["status_path"].as_str().map(str::to_owned))
+        .filter_map(|row| row["status_path"].as_str())
+        .chain(String::from_utf8_lossy(&kept).lines())
+        .map(str::to_owned)
         .collect())
 }
 
@@ -80,7 +86,10 @@ pub(super) fn read(probe: &dyn super::Probe, home: &Path) -> Result<Option<Vec<S
 
 /// Read shadow history and the native records used by the writer health checks.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
-    let (samples, sample_error) = match read(ctx.probe, ctx.home) {
+    let history = read(ctx.probe, ctx.home);
+    // A history that cannot be read says nothing about how old its last record is.
+    let unread = history.is_err();
+    let (samples, sample_error) = match history {
         Ok(Some(rows)) => (rows, None),
         Ok(None) => (Vec::new(), Some("feeder shadow history missing".into())),
         Err(error) => (Vec::new(), Some(error)),
@@ -89,7 +98,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         Ok((runs, coverage)) => (runs, coverage),
         Err(error) => (Vec::new(), Some(error)),
     };
-    let (permitted, record_error) = match permitted_starts(ctx) {
+    let (permitted, record_error) = match permitted_starts(ctx.probe, ctx.home) {
         Ok(permitted) => (permitted, None),
         Err(error) => (BTreeSet::new(), Some(error)),
     };
@@ -102,7 +111,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         ctx.host,
         ctx.now,
     );
-    let records = unit_records(ctx, &samples);
+    let records = unit_records(ctx, &samples).filter(|recording| *recording || !unread);
     let has_rows = |field: &str| data[field].as_array().is_some_and(|rows| !rows.is_empty());
     let live_inventory_complete =
         run_error.is_none() && record_error.is_none() && !has_rows("unattributed_runs");
@@ -176,7 +185,7 @@ fn placed_writer(row: &Value) -> bool {
         && row["dry_run"] != true
         && !matches!(
             row["status"].as_str(),
-            Some("dry_run" | "refused" | "queued" | "planned" | "skipped")
+            Some("dry_run" | "refused" | "queued" | "queue_claimed" | "planned" | "skipped")
         )
         && row["overflow_remote"] != true
         && row["origin_receipt"] != true
@@ -186,7 +195,10 @@ fn placed_writer(row: &Value) -> bool {
 fn waiting_writer(row: &Value) -> bool {
     row["role"] == "implement"
         && row["dry_run"] != true
-        && matches!(row["status"].as_str(), Some("queued" | "planned"))
+        && matches!(
+            row["status"].as_str(),
+            Some("queued" | "queue_claimed" | "planned")
+        )
         && row["overflow_remote"] != true
         && row["origin_receipt"] != true
 }
@@ -332,6 +344,74 @@ fn comparison(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A start record that rotates right after the first read of either file.
+    struct Rotating {
+        before: crate::oversight::probe_fake::FakeProbe,
+        after: crate::oversight::probe_fake::FakeProbe,
+        read: std::sync::atomic::AtomicBool,
+    }
+
+    impl crate::oversight::probe::Probe for Rotating {
+        fn file_chunk(
+            &self,
+            path: &Path,
+            expected: Option<(u64, u64)>,
+            offset: u64,
+        ) -> std::io::Result<Option<crate::oversight::probe::FileRead>> {
+            let rotated = self.read.swap(true, std::sync::atomic::Ordering::SeqCst);
+            let files = if rotated { &self.after } else { &self.before };
+            files.file_chunk(path, expected, offset)
+        }
+        fn stat(&self, path: &Path) -> Result<Option<crate::oversight::probe::Metadata>, String> {
+            self.before.stat(path)
+        }
+        fn list_dir(&self, path: &Path) -> Result<Vec<std::path::PathBuf>, String> {
+            self.before.list_dir(path)
+        }
+        fn run_within(
+            &self,
+            program: &str,
+            args: &[&str],
+            limit: std::time::Duration,
+        ) -> Result<crate::oversight::probe::CommandOutput, String> {
+            self.before.run_within(program, args, limit)
+        }
+        fn statvfs(&self, path: &Path) -> Result<crate::oversight::probe::Disk, String> {
+            self.before.statvfs(path)
+        }
+        fn http_get(&self, path: &str, authenticated: bool) -> Result<Vec<u8>, String> {
+            self.before.http_get(path, authenticated)
+        }
+        fn keeper_view(&self, path: &str, limit: std::time::Duration) -> Result<Vec<u8>, String> {
+            self.before.keeper_view(path, limit)
+        }
+    }
+
+    /// A permission that moves to the kept list between the two reads is still seen.
+    #[test]
+    fn a_permission_that_rotates_between_the_reads_is_seen() {
+        let home = Path::new("/fixture");
+        let state = home.join(".local/state/plangraph/feeder");
+        let row = r#"{"event":"start","status_path":"/fixture/status-a/status.txt"}"#;
+        let mut before = crate::oversight::probe_fake::FakeProbe::default();
+        before.file(state.join(RECORD), 1, 0, format!("{row}\n"));
+        let mut after = crate::oversight::probe_fake::FakeProbe::default();
+        after.file(state.join(RECORD), 2, 0, "");
+        after.file(
+            state.join(PERMITTED),
+            3,
+            0,
+            "/fixture/status-a/status.txt\n",
+        );
+        let probe = Rotating {
+            before,
+            after,
+            read: Default::default(),
+        };
+        let permitted = permitted_starts(&probe, home).unwrap();
+        assert!(permitted.contains("/fixture/status-a/status.txt"));
+    }
 
     /// A batch placed on the wrong host disagrees even when its items match.
     #[test]

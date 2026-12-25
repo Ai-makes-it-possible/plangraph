@@ -1,0 +1,17 @@
+path	disposition	required	row IDs	label
+rust/worker-core/src/writer_docs_map.rs	write	yes	E1	S1: write_set_obligations (changed)
+rust/worker-core/src/writer_docs_coverage.rs	write	yes	E1	S1: source visibility (changed)
+rust/plangraph-cli/src/spec/docs_obligations.rs	write	yes	E1	S1: card write set against the rules (new)
+rust/plangraph-cli/src/spec/render.rs	write	yes	E1	S1: render with --strict (changed)
+rust/plangraph-cli/src/spec/mod.rs	write	yes	E1	S1: module declaration (changed)
+rust/plangraph-cli/tests/spec_tools.rs	write	yes	E1 X1 X2	S1: plangraph spec render (changed)
+docs/spec-tools.md	write	yes	E1	S1: the rule (changed)
+docs/SPAWNER.md	write	yes	E1	S1: writer gates note (changed)
+changelog.d/LE-WRITER-ADMISSION-CARRIES-DOCS-MAP.md	write	yes	E1	S1: entry line (new)
+rust/worker-core/src/writer_docs_map.rs	read	yes	E1	read
+rust/worker-core/src/writer_docs_coverage.rs	read	yes	E1	read
+rust/plangraph-cli/src/spec/render.rs	read	yes	E1	read
+rust/plangraph-cli/src/spec/mod.rs	read	yes	E1	read
+rust/plangraph-cli/src/spec/packet.rs	read	yes	E1	read
+rust/plangraph-cli/tests/spec_tools.rs	read	yes	E1	read
+rust/plangraph-cli/tests/spec_tools/prerequisites.rs	read	yes	E1	read

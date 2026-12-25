@@ -1,5 +1,28 @@
 use crate::common::{ChildGuard, McpClient, TempDir};
 use serde_json::{json, Value};
+
+/// Give a fixture daemon only what the fixture supplies. Nothing of the caller's environment
+/// reaches it: no policy or fleet override, no configuration under the real home, and no
+/// installed reviewer CLI, whose names resolve to stubs that fail. Its inventory is the one
+/// under `root/config`. Call this before setting the fixture's own variables.
+pub fn isolate(command: &mut std::process::Command, root: &std::path::Path) {
+    let [home, tools] = ["isolated-home", "isolated-tools"].map(|name| root.join(name));
+    for directory in [&home, &tools] {
+        std::fs::create_dir_all(directory).unwrap();
+    }
+    for reviewer in ["agy", "claude", "codex"] {
+        pg_worker_core::executable_test_support::write_executable(
+            tools.join(reviewer),
+            "#!/bin/sh\nexit 99\n",
+        );
+    }
+    command
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", tools.display()))
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_STATE_HOME", root.join("isolated-state"));
+}
 pub struct Fixture {
     pub state: TempDir,
     _guard: ChildGuard,
@@ -22,6 +45,19 @@ impl Fixture {
     pub fn missing_launch() -> Self {
         Self::configured("", Value::Null, &[], true, "launch", &[])
     }
+    /// A fixture whose own host inventory is the installed policy `policy`.
+    #[allow(dead_code)]
+    pub fn with_host_policy(policy: &Value) -> Self {
+        Self::launched(
+            "exit 0",
+            Value::Null,
+            &[],
+            false,
+            "launch",
+            &[],
+            Some(policy),
+        )
+    }
     fn configured(
         command: &str,
         stdin: Value,
@@ -29,6 +65,17 @@ impl Fixture {
         missing: bool,
         launcher: &str,
         env: &[(&str, &std::path::Path)],
+    ) -> Self {
+        Self::launched(command, stdin, extra, missing, launcher, env, None)
+    }
+    fn launched(
+        command: &str,
+        stdin: Value,
+        extra: &[&str],
+        missing: bool,
+        launcher: &str,
+        env: &[(&str, &std::path::Path)],
+        policy: Option<&Value>,
     ) -> Self {
         let state = TempDir::new();
         let route = state.path().join("route");
@@ -55,6 +102,7 @@ impl Fixture {
         }
         let socket = state.path().join("socket");
         let mut cmd = std::process::Command::new(crate::binary::spawnd());
+        isolate(&mut cmd, state.path());
         cmd.args(["serve", "--no-scope", "--socket"])
             .arg(&socket)
             .arg("--state")
@@ -65,6 +113,11 @@ impl Fixture {
             .env("TOKIO_WORKER_THREADS", "1")
             .env("PG_SPAWND_ADAPTER", route)
             .env("PG_SPAWND_LAUNCH_CMD", launch);
+        if let Some(policy) = policy {
+            let path = pg_worker_core::host_policy_copy::under(&state.path().join("config"));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, policy.to_string()).unwrap();
+        }
         if missing {
             cmd.env_remove("PG_SPAWND_LAUNCH_CMD")
                 .env("PG_SPAWND_PYTHON", state.path().join("missing"));

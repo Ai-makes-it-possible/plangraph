@@ -99,3 +99,13 @@ test("WEB-NEXT-DETAILS: an unknown item of an open phase is named", async ({ app
   await app.open("#/project/harbour?phase=SCREENS&item=NOPE")
   await expect(page.getByTestId("details")).toContainText("There is no item harbour:NOPE in the plan.")
 })
+
+test("WEB-NEXT-DETAILS: a cancelled dependency stands as cancelled and is not waited for", async ({ app, page }) => {
+  app.files = files()
+  app.files["plan.json"] = plan([...harbourItems(), item("harbour", "OFF-1", "cancelled", "CACHE"), item("harbour", "FREE-1", "open", "CACHE", ["OFF-1"])])
+  await app.open("#/project/harbour?open=data&phase=CACHE&item=FREE-1")
+  const details = page.getByTestId("details")
+  await expect(details.getByTestId("waits")).toContainText("Nothing: it can start.")
+  await expect(details.getByTestId("waits")).not.toContainText("OFF-1")
+  await expect(details.getByTestId("depends-on").getByRole("link", { name: /OFF-1/ })).toContainText("Cancelled")
+})

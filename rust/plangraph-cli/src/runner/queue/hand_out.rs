@@ -4,7 +4,8 @@ use super::{report, selection, var, Github, Pool, Value, HOSTED};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// The pool jobs of a merge-group run in hand-out order; such a run selects every suite, so all of them start.
+/// The pool jobs of a merge-group run in hand-out order. The hand-out runs before the selection, so a runner
+/// handed to a job that the run then skips stays unused by this run.
 pub(super) const JOBS: [&str; 5] = [
     "rust",
     "rust-test-1",

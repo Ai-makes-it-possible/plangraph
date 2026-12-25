@@ -1,6 +1,7 @@
 use super::collect::{collect, notify_transitions, Target};
 use super::finding::{Severity, Signal};
 use super::inbox::{Reading, Store};
+use super::runner::deliver;
 
 #[test]
 fn unreachable_host_is_a_finding() {
@@ -8,6 +9,7 @@ fn unreachable_host_is_a_finding() {
     let store = Store::new(dir.path());
     let targets = [Target {
         id: "fixture".into(),
+        aliases: Vec::new(),
         route: Some("fixture".into()),
         wsl: None,
     }];
@@ -22,7 +24,7 @@ fn unreachable_host_is_a_finding() {
     assert_eq!(row.severity, Severity::Urgent);
 }
 
-fn fire(store: &Store, now: i64, severity: Severity) -> Vec<super::finding::Finding> {
+pub(super) fn fire(store: &Store, now: i64, severity: Severity) -> Vec<super::finding::Finding> {
     store
         .edit(|inbox| {
             let reading = Reading {
@@ -35,12 +37,10 @@ fn fire(store: &Store, now: i64, severity: Severity) -> Vec<super::finding::Find
                 period: 120,
                 clear_after: 3,
             };
-            Ok(inbox
-                .observe(
-                    &reading,
-                    vec![Signal::new("log", severity, "feeder refused")],
-                )
-                .urgent)
+            let signal = Signal::new("log", severity, "feeder refused");
+            let urgent = inbox.observe(&reading, vec![signal]).urgent;
+            inbox.owe(&urgent);
+            Ok(urgent)
         })
         .unwrap()
 }
@@ -56,13 +56,13 @@ fn push_only_on_transition() {
         (3, Severity::Urgent),
     ] {
         let urgent = fire(&store, time, severity);
-        let failures = notify_transitions(&urgent, |role, message| {
+        let unrecorded = deliver(&store, &urgent, |role, message| {
             assert_eq!(role, "overseer");
             assert!(message.starts_with("URGENT F-"));
             sends += 1;
             Ok(())
         });
-        assert!(failures.is_empty());
+        assert!(unrecorded.is_empty());
     }
     assert_eq!(sends, 1);
 }
@@ -92,11 +92,13 @@ fn cached_remote_finding_retains_the_host_for_acknowledgement() {
     let targets = [
         Target {
             id: "fixture".into(),
+            aliases: Vec::new(),
             route: Some("fixture".into()),
             wsl: None,
         },
         Target {
             id: "broken".into(),
+            aliases: Vec::new(),
             route: None,
             wsl: None,
         },
@@ -120,6 +122,7 @@ fn one_cache_failure_does_not_abort_collection() {
     let store = Store::new(dir.path());
     let target = |id: &str| Target {
         id: id.into(),
+        aliases: Vec::new(),
         route: None,
         wsl: None,
     };
@@ -157,7 +160,7 @@ fn one_cache_failure_does_not_abort_collection() {
         &rows[1].findings[0].id,
         |target, _| {
             if target.id == "broken-write" {
-                Ok(format!("RUNNER OK fixture 0s\n{body}"))
+                Ok(format!("RUNNER OK broken-write 0s\n{body}"))
             } else {
                 Err("offline".into())
             }
@@ -173,6 +176,7 @@ fn one_cache_failure_does_not_abort_collection() {
 fn oversight_hops_through_the_configured_wsl_guest() {
     let target = Target {
         id: "fixture-guest".into(),
+        aliases: Vec::new(),
         route: Some("fixture-hop".into()),
         wsl: Some((
             "FixtureDistro".into(),
@@ -212,6 +216,7 @@ fn healthy_remote_feeder_coverage_does_not_depend_on_findings() {
     let store = Store::new(&dir.path().join("oversight"));
     let targets = [Target {
         id: "compact".into(),
+        aliases: Vec::new(),
         route: None,
         wsl: None,
     }];
@@ -236,4 +241,27 @@ fn healthy_remote_feeder_coverage_does_not_depend_on_findings() {
     assert!(coverage
         .iter()
         .any(|line| line == "FEEDER-SHADOW compact missing or stale comparison"));
+}
+
+/// The own host is left out of the remote hosts by its canonical id, also when `self` is an alias.
+#[test]
+fn a_self_alias_is_no_remote_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = |id: &str, aliases: &[&str]| {
+        serde_json::json!({
+            "id":id,"aliases":aliases,"transport":"ssh","os":"linux","state_dir":"/fixture/state",
+            "env":{},"session_mb":1,"roles":["implement"],
+            "caps":{"max_runs":1,"max_writers":1,"max_seats":1,"max_sessions":1,"mem_floor_mb":1},
+            "warmup":{"warmup_s":1,"ramp_mb":{"implement":1}},"repos":{}
+        })
+    };
+    let registry = serde_json::json!({"version":1,"self":"Own Box",
+        "hosts":[host("own",&["own box"]),host("other",&[])]});
+    std::fs::write(dir.path().join("hosts.json"), registry.to_string()).unwrap();
+    let ids: Vec<_> = super::collect::targets(dir.path())
+        .unwrap()
+        .into_iter()
+        .map(|target| target.id)
+        .collect();
+    assert_eq!(ids, ["other"]);
 }

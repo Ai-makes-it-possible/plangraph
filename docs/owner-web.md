@@ -19,8 +19,8 @@ Way of a request: browser, login proxy (login and second factor), mutual TLS sid
 
 | Request below `/next/api/` | Body | Success |
 | --- | --- | --- |
-| `GET state` | | `{can_write, login, answers: {key: {options, labels, text, login, at, seq, to, delivery, item_changed}}, order: {order, login, at, seq}, can_undo}`, and `unreadable: [{key, seq}]` when there is such an item |
-| `POST answer` | `{request_id, key, options, text, replaces, shown}` | `{saved: true, value: {options, labels, text}, login, at, seq, to, delivery}` |
+| `GET state` | | `{can_write, login, answers: {key: {options, labels, text, login, at, seq, to, delivery, item_changed}}, order: {order, login, at, seq}, can_undo}`, and `unreadable: [{key, seq}]` when there is such an item, and `lists: {key: {option, sha256, items: [{key, title}]}}` when a question has a lift list |
+| `POST answer` | `{request_id, key, options, text, replaces, shown}`, and `lift_shown` when the page showed a list | `{saved: true, value: {options, labels, text}, login, at, seq, to, delivery}` |
 | `POST order` | `{request_id, order, replaces}` | `{saved: true, value: [project], …}` |
 | `POST undo` | `{request_id, replaces}` | as for the order |
 
@@ -32,6 +32,13 @@ SHA-256 of the UTF-8 text of these parts joined by U+001F: title, description, `
 option in the item's order its id, label and consequence. A missing value is the empty text; without choices the
 list ends after the default. It is compared after the lookup of `request_id`, `replaces` and the state of the
 item, and before the options; it is not stored.
+A question may have a lift list: the items that one of its options frees from the owner's mark
+([lift by the owner's answer](keeper/lift.md)). The page shows exactly the keys and
+titles of `lists` and keeps no list of its own; a chosen lifting option is dropped when the list
+changes. A save is stored only when `lift_shown` is the `sha256` of the list in effect, or both are
+absent; otherwise it is answered like a changed question, also when the keeper does not know the verb.
+A save with a hash is written by the keeper verb `lift-answer`, which checks the list and appends in one
+step; a keeper that lacks it stores nothing and the save is answered the same way.
 An order without a saved one has `seq` 0, `login` and `at` null and the configured `start_order`.
 
 | Status | Body | Meaning |
@@ -50,7 +57,7 @@ Rows of the keeper table `messages`, bodies of version 1.
 
 | Kind | `trace_id` | `key` | `to` | Body |
 | --- | --- | --- | --- | --- |
-| answer | `owner-answer` | item key | receiver of the project | `v, kind, login, at, source, options, labels, text, replaces, epoch, question_sha256` |
+| answer | `owner-answer` | item key | receiver of the project | `v, kind, login, at, source, options, labels, text, replaces, epoch, question_sha256`, and `lift_sha256` when a list was shown |
 | order | `owner-order` | empty | `owner-log` | `v, kind, login, at, source, order, replaces, previous`, and `undo_of` for an undo |
 
 A row is the owner's only when `posted_by` and `from` are both `owner-web`, and it counts only when the body
@@ -104,6 +111,9 @@ After a way back to an older program, answers with `labels` are not read by it: 
 as not answered, or with an older answer, and its commands leave them out. The rows stay in the keeper and are
 read again after the next update.
 
+An answer with `lift_sha256` is not read by a program that does not know the field, so the same
+order applies, and the Keeper gets the lift verbs last.
+
 ## Configuration
 
 `~/.config/plangraph/owner-web.toml`, example: `deploy/systemd/owner-web.toml.example`. The principal is
@@ -122,4 +132,4 @@ steps and live checks are in `deploy/keeper-proxy/README.md`.
   unanswered.
 - The keeper stores no `choices.multiple`. A question takes several options when its description has the line
   `Decision parts:` and below it, on a line of its own and before the first blank line,
-  `Several answers: yes`. With a second `Decision parts:` line the setting counts as missing.
+  `Several answers: yes`. With a second `Decision parts:` line the setting counts as missing. The Keeper [question rule](keeper/question-parts.md) reads the same block.

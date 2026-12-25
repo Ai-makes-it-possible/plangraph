@@ -73,7 +73,7 @@ fn queue_canary_refuses_label_lists_unknown_slots_and_aliases() {
     .is_err());
 }
 
-/// One slot and one pool entry per approved label: three pass, nothing beyond them does.
+/// One slot and one pool entry per approved label: any three pass, also on one computer, and no fourth does.
 #[test]
 fn queue_admits_one_runner_per_approved_label() {
     let (dell, ws, tower) = (LABEL, "plangraph-linux-ws", "plangraph-linux-tower");
@@ -86,6 +86,15 @@ fn queue_admits_one_runner_per_approved_label() {
     ] {
         assert!(canary_labels(&invalid.to_string()).is_err(), "{invalid}");
     }
+    let one_computer = json!({
+        "ws": ws,
+        "ws2": "plangraph-linux-ws-2",
+        "ws3": "plangraph-linux-ws-3",
+    });
+    assert_eq!(canary_labels(&one_computer.to_string()).unwrap().len(), 3);
+    let mut four = one_computer.clone();
+    four["tower"] = json!(tower);
+    assert!(canary_labels(&four.to_string()).is_err(), "{four}");
     let mut record = pool(true);
     for (id, canary_job_id) in [(8, 124), (9, 125)] {
         record.runners.push(Admitted {

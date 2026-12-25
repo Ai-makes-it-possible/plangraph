@@ -1,0 +1,19 @@
+[Unit]
+Description=plangraph spawner daemon (pg-spawnd serve)
+
+[Service]
+Type=simple
+# Defaults only: the host's environment files below and the host profile drop-in override them.
+Environment=PATH=%h/.local/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONPATH=%h/code/plangraph/src
+EnvironmentFile=-%h/.config/plangraph/plangraph.env
+EnvironmentFile=-%h/.config/plangraph/hand-writer-reaper.env
+ExecStart=%h/.local/bin/pg-spawnd serve
+Restart=always
+RestartSec=5
+# A restart signals the daemon alone: seat runs outlive it and startup reconciles them.
+KillMode=process
+UMask=0077
+
+[Install]
+WantedBy=default.target

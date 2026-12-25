@@ -5,6 +5,7 @@ use super::requests::Session;
 use super::Config;
 use crate::fleet_msg::endpoint::Keeper;
 use crate::fleet_msg::{rows, Failure};
+use crate::keeper_policy::decision_parts;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -13,7 +14,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 /// The only principal whose rows count; it names itself as the sender.
-pub(super) const SENDER: &str = "owner-web";
+pub(crate) const SENDER: &str = "owner-web";
+/// The trace of the rows that hold answers.
+pub(crate) const ANSWER_TRACE: &str = "owner-answer";
 /// The order's addressee, a name without a session.
 pub(super) const ORDER_TO: &str = "owner-log";
 const TEXT_MAX: usize = 2000;
@@ -92,10 +95,14 @@ pub(super) struct AnswerBody {
     pub(super) replaces: i64,
     pub(super) epoch: i64,
     pub(super) question_sha256: String,
+    /// The hash of the lift list the page showed; a program that does not know it reads no
+    /// such row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) lift_sha256: Option<String>,
 }
 
 impl Body for AnswerBody {
-    const TRACE: &'static str = "owner-answer";
+    const TRACE: &'static str = ANSWER_TRACE;
     const KIND: &'static str = "answer";
     const KEYED: bool = true;
     fn header(&self) -> (u8, &str, &str) {
@@ -207,6 +214,14 @@ pub(super) struct Chains<B> {
 }
 
 impl<B: Body> Chains<B> {
+    fn new() -> Self {
+        Self {
+            rows: BTreeMap::new(),
+            hidden: BTreeMap::new(),
+            unreadable: Vec::new(),
+        }
+    }
+
     /// The number of the row in effect, read or not; 0 for none.
     pub fn head(&self, key: &str) -> i64 {
         let read = self.rows.get(key).map(|row| row.seq);
@@ -220,6 +235,15 @@ impl<B: Body> Chains<B> {
             took(&row);
             self.hidden.remove(&row.key);
             self.rows.insert(row.key.clone(), row);
+        }
+    }
+
+    /// One row of `messages`, oldest first: the whole rule of which row is in effect.
+    fn step(&mut self, value: &Value, seq: i64, took: &mut impl FnMut(&Row<B>)) {
+        match counting::<B>(value) {
+            Some(row) => self.take(row, took),
+            None if of_owner::<B>(value) => self.cannot_read(value, seq),
+            None => {}
         }
     }
 
@@ -252,11 +276,7 @@ fn follow<B: Body>(
     deadline: Option<Instant>,
     mut took: impl FnMut(&Row<B>),
 ) -> Result<Chains<B>, Failure> {
-    let mut chains = Chains {
-        rows: BTreeMap::new(),
-        hidden: BTreeMap::new(),
-        unreadable: Vec::new(),
-    };
+    let mut chains = Chains::new();
     let mut since = 0;
     loop {
         let mut query = vec![
@@ -271,16 +291,22 @@ fn follow<B: Body>(
                 .as_i64()
                 .filter(|seq| *seq > since)
                 .ok_or_else(|| Failure::Transport("the message cursor did not advance".into()))?;
-            match counting::<B>(value) {
-                Some(row) => chains.take(row, &mut took),
-                None if of_owner::<B>(value) => chains.cannot_read(value, since),
-                None => {}
-            }
+            chains.step(value, since, &mut took);
         }
         if page.len() < PAGE {
             return Ok(chains);
         }
     }
+}
+
+/// The number of the answer in effect among the rows of one item key, oldest first; none
+/// without one, and none when the row in effect cannot be read.
+pub(crate) fn answer_head(rows: &[Value]) -> Option<i64> {
+    let mut chains = Chains::<AnswerBody>::new();
+    for row in rows {
+        chains.step(row, row["seq"].as_i64()?, &mut |_| {});
+    }
+    chains.rows.into_values().next().map(|row| row.seq)
 }
 
 /// What a reader says of a row that it cannot read.
@@ -362,16 +388,7 @@ fn several_answers(item: &Value) -> bool {
         return field == true;
     }
     let description = item["description"].as_str().unwrap_or_default();
-    let lines: Vec<&str> = description.lines().map(str::trim).collect();
-    let mut headings = (0..lines.len()).filter(|at| lines[*at] == "Decision parts:");
-    let (Some(at), None) = (headings.next(), headings.next()) else {
-        return false;
-    };
-    let mut values = lines[at + 1..]
-        .iter()
-        .take_while(|line| !line.is_empty())
-        .filter_map(|line| line.strip_prefix("Several answers:"));
-    values.next().map(str::trim) == Some("yes") && values.next().is_none()
+    decision_parts::only(&decision_parts::lines(description), "Several answers:") == Some("yes")
 }
 
 /// The form of an item key or of an old name of an item.
@@ -461,7 +478,7 @@ pub(super) fn check_order(order: &[String]) -> Result<(), &'static str> {
 
 /// The digest a stored answer keeps of its question, to see later whether it changed: title,
 /// description, choices and whether several answers are allowed.
-pub(super) fn stored_digest(item: &Value) -> String {
+pub(crate) fn stored_digest(item: &Value) -> String {
     let several = several_answers(item);
     let mut sorted = json!([item["title"], item["description"], item["choices"], several]);
     sorted.sort_all_objects();

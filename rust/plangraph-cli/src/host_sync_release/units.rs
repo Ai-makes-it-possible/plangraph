@@ -8,10 +8,11 @@ use crate::deploy_manifest::stamp::{UnitRecord, UnitRecords};
 use crate::deploy_manifest::systemd::{enabled, held_inactive};
 use crate::land::deploy_host::{RealSys, Sys};
 use serde::{Deserialize, Serialize};
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-};
+use std::{fs, io, path::Path};
+
+#[path = "units/removal.rs"]
+mod removal;
+use removal::{missing_failed, remove_retired};
 
 #[derive(Default)]
 pub(super) struct Changes<'a> {
@@ -68,6 +69,11 @@ pub(super) fn install(
     if reload {
         systemctl(sys, &["daemon-reload"])?;
     }
+    if cfg!(target_os = "linux") && (reload || !records.is_empty()) {
+        for unit in missing_failed(sys)? {
+            systemctl(sys, &["reset-failed", &unit])?;
+        }
+    }
 
     for (unit, disarm) in disarm {
         if let Some(runtime) = disarm.remember {
@@ -85,6 +91,14 @@ pub(super) fn install(
     for target in targets {
         let family = records.get_mut(&target.family).expect("manifest family");
         let name = &target.unit;
+        #[cfg(target_os = "linux")]
+        if name == super::live_services::spawnd::SPAWND {
+            super::live_services::spawnd::enable_beside_transient(
+                sys,
+                &dir,
+                snapshot.as_deref_mut(),
+            )?;
+        }
         let record =
             if let Some(runtime) = target.resume.filter(|_| target.companion_timer.is_none()) {
                 resume_timer(host.home, sys, name, runtime, snapshot.as_deref_mut())?
@@ -164,6 +178,13 @@ pub(super) fn verify(
     if activate.iter().any(|target| target.resume.is_some()) {
         return Err(io::Error::other("released timer hold needs reconciliation"));
     }
+    if cfg!(target_os = "linux") && !records.is_empty() {
+        if let Some(unit) = missing_failed(&RealSys)?.first() {
+            return Err(io::Error::other(format!(
+                "{unit} has no unit file and is still failed"
+            )));
+        }
+    }
     for name in disarm.keys() {
         let (_, state) = query(&RealSys, &["is-enabled", name])?;
         let (_, activity) = query(&RealSys, &["is-active", name])?;
@@ -213,6 +234,14 @@ pub(super) fn withheld(receipt: &serde_json::Value, unit: &str) -> bool {
 fn disposition(sys: &dyn Sys, unit: &str) -> io::Result<Option<UnitRecord>> {
     let (_, state) = query(sys, &["is-enabled", unit])?;
     let state = state.trim();
+    #[cfg(target_os = "linux")]
+    let state = if state == "transient"
+        && super::live_services::spawnd::enabled_beside_transient(&sys.home(), unit)
+    {
+        "enabled"
+    } else {
+        state
+    };
     let record = known_disposition(state);
     if record.is_none() && state != "disabled" {
         return Err(io::Error::other(format!(
@@ -326,7 +355,7 @@ pub(in crate::host_sync::release) fn restore_activation(
 }
 
 /// Apply a unit mutation and return a diagnostic naming the failed action.
-fn systemctl(sys: &dyn Sys, args: &[&str]) -> io::Result<()> {
+pub(super) fn systemctl(sys: &dyn Sys, args: &[&str]) -> io::Result<()> {
     let (success, _) = query(sys, args)?;
     if !success {
         return Err(io::Error::other(format!(
@@ -342,32 +371,4 @@ pub(super) fn query(sys: &dyn Sys, args: &[&str]) -> io::Result<(bool, String)> 
     let mut argv = vec!["systemctl", "--user"];
     argv.extend(args);
     sys.run(&argv).map_err(io::Error::other)
-}
-
-/// Disarm and remove retired user definitions. Retirement survives a release rollback.
-fn remove_retired(sys: &dyn Sys, paths: &[PathBuf]) -> io::Result<()> {
-    for path in paths {
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or_else(|| io::Error::other("invalid retired unit path"))?;
-        if name.ends_with(".timer") {
-            systemctl(sys, &["disable", "--now", name])?;
-        } else if query(sys, &["is-active", name])?.0 {
-            systemctl(sys, &["stop", name])?;
-        }
-    }
-    for path in paths {
-        match fs::remove_file(path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(io::Error::other(format!(
-                    "remove retired unit {}: {error}",
-                    path.display()
-                )))
-            }
-        }
-    }
-    Ok(())
 }

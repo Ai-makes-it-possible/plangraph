@@ -12,7 +12,8 @@ Read before a landing, a close, or a keeper verb.
 
 ## Pull requests and merge queue
 
-- The assigned attended session admits reviewed pull requests to the GitHub merge queue.
+- The assigned attended session admits reviewed pull requests to the GitHub merge queue,
+  only with `plangraph land-train queue-admit` (docs/landing-train.md).
   Open each against `main` from its own batch branch. Run pull request checks in parallel
   and require the applicable review coverage and required checks before queueing. Verify
   each review's binding to the exact PR head and keep legacy approvals confined to legacy jobs.
@@ -90,7 +91,7 @@ Read before a landing, a close, or a keeper verb.
 ## Commits and gates
 
 - Trailer `Writer: claude-<model> <session id> (<note>)`; `Hand-Edit: <reason>` only for at most
-  50 changed lines; `Gate-Edit:` and `Test-Removal:` need a D-id. One `changelog.d/` fragment per
+  50 changed lines; `Gate-Edit:` and `Test-Removal:` need a D-id (D-7658 when the vote names each path or test and says "no check became weaker"). One `changelog.d/` fragment per
   change.
 - Before a push: `tools/ci_commit_gate.py check --base origin/main --head HEAD`,
   `tools/check_file_size.py` (its line cap: pay added lines by removing lines),

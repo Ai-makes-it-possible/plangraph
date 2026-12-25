@@ -52,6 +52,38 @@ fn valid_relative(path: &Path) -> bool {
             .all(|part| matches!(part, Component::Normal(_)))
 }
 
+fn watermark(dir: &Path) -> io::Result<u64> {
+    read_optional(&dir.join("published"))?
+        .map(|bytes| {
+            std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .filter(|seq| *seq < u64::MAX)
+                .ok_or_else(|| invalid("invalid lifecycle publication watermark"))
+        })
+        .transpose()
+        .map(|seq| seq.unwrap_or(0))
+}
+
+/// The outcomes published after `cutoff`, newest first. Nothing is recovered or written.
+pub fn published_since(state: &Path, cutoff: i64) -> io::Result<Vec<Value>> {
+    let dir = state.join("run-lifecycle");
+    let mut rows = Vec::new();
+    for seq in (1..=watermark(&dir)?).rev() {
+        let path = dir.join(format!("{seq}.json"));
+        let written = fs::metadata(&path)?.modified()?;
+        let written = written
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        if i64::try_from(written.as_secs()).is_ok_and(|at| at < cutoff) {
+            break;
+        }
+        let entry: Entry = serde_json::from_slice(&fs::read(&path)?).map_err(io::Error::other)?;
+        rows.push(projection(&entry.record));
+    }
+    Ok(rows)
+}
+
 impl<'a> Journal<'a> {
     fn open(state: &'a Path) -> io::Result<Self> {
         let dir = state.join("run-lifecycle");
@@ -78,16 +110,7 @@ impl<'a> Journal<'a> {
     }
 
     fn watermark(&self) -> io::Result<u64> {
-        read_optional(&self.dir.join("published"))?
-            .map(|bytes| {
-                std::str::from_utf8(&bytes)
-                    .ok()
-                    .and_then(|s| s.parse().ok())
-                    .filter(|seq| *seq < u64::MAX)
-                    .ok_or_else(|| invalid("invalid lifecycle publication watermark"))
-            })
-            .transpose()
-            .map(|seq| seq.unwrap_or(0))
+        watermark(&self.dir)
     }
 
     fn complete(&self, seq: u64, entry: &Entry) -> io::Result<()> {

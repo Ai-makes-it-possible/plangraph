@@ -197,7 +197,9 @@ pub fn tick(
             break json!({"decision":"idle","reason":"tick_budget"});
         }
         // A dry tick proposes no more batches than a real one may still start this hour.
-        let hold = if dry {
+        let hold = if policy.one_start && !rows.is_empty() {
+            Some(("one_start_per_tick".into(), false))
+        } else if dry {
             policy.dry_starts.and_then(|(used, limit)| {
                 super::live::hourly_hold((used.saturating_add(rows.len()), limit))
             })
@@ -205,7 +207,11 @@ pub fn tick(
             launch.start_hold()
         };
         if let Some((reason, fault)) = hold {
-            break json!({"decision":"refused","item_key":seed.key,"reason":reason,"refusals":[reason],"error":fault});
+            let mut row = json!({"decision":"refused","item_key":seed.key,"reason":reason,"refusals":[reason],"error":fault});
+            if dry {
+                row["first_refused"] = dry_decision::refused(&batch, &facts.host, &reason);
+            }
+            break row;
         }
         let (items, mut row) = if dry {
             let status = status_path(&batch, 0, reviews);
@@ -387,6 +393,9 @@ pub fn tick(
             result["first_refused"] = candidate.clone();
         }
         if stop["error"] == true {
+            // What was started stays reported; the tick as a whole failed.
+            result["reason"] = stop["reason"].clone();
+            result["error"] = json!(true);
             skipped.push(json!({"item_key":stop["item_key"],"reason":stop["reason"]}));
         }
         result

@@ -1,5 +1,5 @@
 use super::{Context, Observation};
-use crate::deploy_manifest::{self, Manifest, Scope};
+use crate::deploy_manifest::Scope;
 use crate::oversight::config::Check;
 use crate::oversight::finding::{Severity, Signal};
 use crate::oversight::probe::Probe;
@@ -7,11 +7,16 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod inventory;
+pub(super) mod journal_runs;
+pub(super) mod keeper_runner;
 mod manager;
 mod oversight;
+pub(super) mod service_failed;
+use inventory::monitored;
+use manager::scope_label;
 pub(super) use manager::systemctl;
 pub(in crate::oversight) use manager::{failed_in_scope, failed_units};
-use manager::{installed_units, scope_label};
 pub(super) use oversight::oversight_health;
 
 pub(super) const MANIFEST: &str = include_str!("../../../../../deploy/manifest.toml");
@@ -63,7 +68,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
             complete: problems.is_empty(),
         });
     }
-    let (units, problems) = monitored(ctx)?;
+    let (units, problems) = monitored(ctx, &[".timer", ".service"])?;
     evaluate_units(ctx, &units, problems)
 }
 
@@ -111,69 +116,6 @@ pub(super) fn evaluate_units(
         data: json!(counters),
         complete: problems.is_empty(),
     })
-}
-
-/// Resolve manifest units and installed template instances.
-fn monitored(ctx: &Context<'_>) -> Result<(Vec<Unit>, Vec<String>), String> {
-    let manifest = Manifest::parse(MANIFEST)?;
-    let periods = ctx.config.timer_periods();
-    let mut units = Vec::new();
-    let mut instances = BTreeMap::new();
-    for family in manifest.unit.iter().filter(|family| {
-        family.not_deployed.is_none() && deploy_manifest::on_roles(&family.hosts, ctx.roles)
-    }) {
-        let names = family
-            .installer
-            .as_ref()
-            .map_or(&family.files, |installer| &installer.renders);
-        for name in names
-            .iter()
-            .filter(|name| name.ends_with(".timer") || name.ends_with(".service"))
-        {
-            let period = periods.get(name.as_str()).copied();
-            let names = if name.contains("@.") {
-                let key = scope_label(family.scope);
-                let Ok(installed) = instances
-                    .entry(key)
-                    .or_insert_with(|| installed_units(ctx.probe, family.scope))
-                else {
-                    continue;
-                };
-                let (prefix, suffix) = name.split_once("@.").expect("checked template name");
-                installed
-                    .iter()
-                    .filter(|unit| {
-                        unit.starts_with(&format!("{prefix}@"))
-                            && unit.ends_with(&format!(".{suffix}"))
-                            && unit.as_str() != name
-                    })
-                    .cloned()
-                    .collect()
-            } else {
-                vec![name.clone()]
-            };
-            for installed in names {
-                units.push(Unit {
-                    expected: family
-                        .installed_enable_unit()
-                        .is_ok_and(|enable| enable == name)
-                        || (name.contains("@.") && name.ends_with(".timer")),
-                    name: installed,
-                    scope: family.scope,
-                    period,
-                });
-            }
-        }
-    }
-    let problems = instances
-        .into_iter()
-        .filter_map(|(scope, sample)| {
-            sample
-                .err()
-                .map(|error| format!("{scope} template inventory: {error}"))
-        })
-        .collect();
-    Ok((units, problems))
 }
 
 /// Parse systemctl's property-block output.
@@ -355,10 +297,49 @@ pub(super) fn noisy(
             );
             signal.subject = format!("{}:{}", unit.name, &hash[..12]);
             signal.key = Some(format!("timer.noisy:{}:{}", unit.key(), &hash[..12]));
-            signal.evidence = json!({"unit": unit.name, "count": count, "normalized": text});
+            signal.evidence = json!({"unit": unit.name, "count": count});
             signal
         })
         .collect())
+}
+
+/// The result words systemd records for a failed service or socket.
+const RESULTS: [&str; 12] = [
+    "core-dump",
+    "exec-condition",
+    "exit-code",
+    "oom-kill",
+    "protocol",
+    "resources",
+    "service-start-limit-hit",
+    "signal",
+    "start-limit-hit",
+    "timeout",
+    "trigger-limit-hit",
+    "watchdog",
+];
+
+/// The cause of a unit's failure from systemd's result word and number, never from text.
+/// `code` says whether the number is an exit status or the signal that ended the process.
+pub(super) fn result_cause(
+    result: Option<&str>,
+    code: Option<&str>,
+    status: Option<&str>,
+) -> String {
+    // `systemctl show` writes the number of the code, the journal its word.
+    let number = if matches!(code, Some("2" | "3" | "killed" | "dumped")) {
+        "signal"
+    } else {
+        "exit status"
+    };
+    let result = result.filter(|word| RESULTS.contains(word));
+    let status = status.and_then(|number| number.parse::<u32>().ok());
+    match (result, status.filter(|number| *number != 0)) {
+        (Some(result), Some(status)) => format!("result {result}, {number} {status}"),
+        (Some(result), None) => format!("result {result}"),
+        (None, Some(status)) => format!("{number} {status}"),
+        (None, None) => "result not recorded".into(),
+    }
 }
 
 /// Group warnings whose variable numeric fields differ.

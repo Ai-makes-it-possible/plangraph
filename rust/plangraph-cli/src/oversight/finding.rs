@@ -36,6 +36,35 @@ pub(super) struct Signal {
     pub severity: Severity,
     pub summary: String,
     pub evidence: serde_json::Value,
+    /// Push this urgent line again once a day while the finding is open.
+    pub remind: Option<Remind>,
+}
+
+/// Whether a repeated line carries its cause; the first full one after a partial one goes at once.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Remind {
+    Full,
+    Partial,
+}
+
+/// The last repeated line of one opening of a finding that was handed over.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(super) struct Told {
+    at: i64,
+    partial: bool,
+}
+
+const REMIND_SECONDS: i64 = 86_400;
+/// How long healthy samples leave a finding open whose line has no receipt.
+const HELD_SECONDS: i64 = 86_400;
+const RECOVERED: &str = "recovered: ";
+
+impl Told {
+    /// Whether this receipt is newer than `kept`: a later line, or the full one of the same
+    /// second. Runs that overlap record theirs in either order.
+    pub(super) fn newer_than(self, kept: Option<Told>) -> bool {
+        kept.is_none_or(|kept| (self.at, !self.partial) > (kept.at, !kept.partial))
+    }
 }
 
 impl Signal {
@@ -47,6 +76,7 @@ impl Signal {
             severity,
             summary: one_line(summary, 200),
             evidence: serde_json::json!({}),
+            remind: None,
         }
     }
 }
@@ -103,6 +133,15 @@ pub(super) struct Finding {
     pub(super) revision: u64,
     #[serde(default)]
     pub(super) probe: Option<String>,
+    /// Kept in the finding's own record, so that it cannot outlast or fall behind the finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) told: Option<Told>,
+    /// A sending run took up an urgent line that no run has recorded as handed over.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) owed: bool,
+    /// What `told` becomes once the line of the last pass has been handed over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) unsent: Option<Told>,
 }
 
 impl Finding {
@@ -144,6 +183,55 @@ impl Finding {
             age_escalated: false,
             revision: 1,
             probe: None,
+            told: None,
+            owed: false,
+            unsent: None,
+        }
+    }
+
+    /// Whether this pass sends an urgent line: new urgency, a reopening, or a due reminder.
+    /// `opened` says that the finding is new or reopened. A reminder stays due until its line
+    /// has been handed over: this only notes in `unsent` what to record then.
+    pub(super) fn pushes(
+        &mut self,
+        previous: Severity,
+        opened: bool,
+        remind: Option<Remind>,
+        now: i64,
+    ) -> bool {
+        if opened {
+            self.told = None;
+        }
+        let partial = remind == Some(Remind::Partial);
+        let due = remind.is_some()
+            && self.ack.is_none()
+            && self.told.is_none_or(|told| {
+                now.saturating_sub(told.at) >= REMIND_SECONDS || told.partial && !partial
+            });
+        let again = opened || previous != Severity::Urgent || due || self.still_due();
+        let push = self.severity == Severity::Urgent && again;
+        self.unsent = (push && remind.is_some()).then(|| Told {
+            at: now,
+            partial: partial && self.told.is_none_or(|told| told.partial),
+        });
+        push
+    }
+
+    /// Whether a line of this finding still waits for its receipt.
+    pub(super) fn still_due(&self) -> bool {
+        self.owed && self.ack.is_none()
+    }
+
+    /// Whether the end of the condition may not close the finding yet: its line is still due.
+    pub(super) fn awaits_receipt(&self, now: i64) -> bool {
+        let gone = now.saturating_sub(self.last_seen.timestamp());
+        self.still_due() && gone < HELD_SECONDS
+    }
+
+    /// Say in the line still to be sent that the condition is gone.
+    pub(super) fn say_recovered(&mut self) {
+        if !self.summary.starts_with(RECOVERED) {
+            self.summary = format!("{RECOVERED}{}", self.summary);
         }
     }
 
