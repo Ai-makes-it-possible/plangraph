@@ -556,6 +556,17 @@ setting = [
 ]
 
 [[source]]
+file = "deploy/systemd/land-queue.env.example"
+installed = ".config/plangraph/land-queue.env"
+format = "env"
+hosts = "the computer that queues pull requests"
+projects = "all"
+setting = [
+  { key = "PG_LAND_QUEUE_MODE", subject = "Places and limits", name = "Pull request queue mode (act queues pull requests, every other value only logs what it would queue)" },
+  { key = "PLANGRAPH_GH_TOKEN_FILE", subject = "Places and limits", name = "Token file for queueing pull requests", hidden = true },
+]
+
+[[source]]
 file = "deploy/systemd/plangraph-kg-check.timer.example"
 installed = ".config/systemd/user/plangraph-kg-check.timer"
 xdg = true
