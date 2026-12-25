@@ -70,7 +70,7 @@ unsafe extern "C" fn scan_projects(original: Raw, arguments: Raw) -> Raw {
         let key = item.method("__getitem__", &[&py.text("key")?])?;
         let mut kept = Vec::new();
         for name in names {
-            if !unlisted(&name) || !holds_nothing(py, &store, &name, &key)? {
+            if !unlisted(&name) || !holds_nothing(py, &store, &name, &key) {
                 kept.push(name);
             }
         }
@@ -81,6 +81,18 @@ unsafe extern "C" fn scan_projects(original: Raw, arguments: Raw) -> Raw {
 /// Whether the git history that was read for `project` has no landing of `key`. Anything that
 /// cannot be read answers `false`, so that the project keeps refusing the item.
 fn holds_nothing<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    project: &str,
+    key: &Object<'py>,
+) -> bool {
+    read_no_landing(py, store, project, key).unwrap_or_else(|_| {
+        py.clear_exception();
+        false
+    })
+}
+
+fn read_no_landing<'py>(
     py: &'py Python,
     store: &Object<'py>,
     project: &str,
@@ -121,8 +133,21 @@ fn holds_nothing<'py>(
     Ok(commits.is_some_and(|commits| commits.is_empty()) && parts.is_empty())
 }
 
-/// The reason with each listed head that `index` lacks and the commit of its pull ref.
+/// The reason with each listed head that `index` lacks and the commit of its pull ref, or the
+/// bare reason when they cannot be read.
 pub(in crate::keeper_policy::refresh_preview) fn named<'py>(
+    py: &'py Python,
+    git: &Object<'py>,
+    project: &Object<'py>,
+    index: &Object<'py>,
+) -> String {
+    unread_heads(py, git, project, index).unwrap_or_else(|_| {
+        py.clear_exception();
+        HEAD_UNAVAILABLE.into()
+    })
+}
+
+fn unread_heads<'py>(
     py: &'py Python,
     git: &Object<'py>,
     project: &Object<'py>,

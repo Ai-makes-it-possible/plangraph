@@ -131,7 +131,10 @@ fn ten_thousand_timing_lines_of_the_keeper_give_no_finding() {
         "keeper: snapshot_build mode=automatic outcome=ok elapsed_ms=9",
         "keeper: reaper_timing kind=other wait_ms=2",
         "keeper: client_hangup count=3",
-        "keeper: merge_index_refresh seconds=1.0 outcome=ok",
+        "keeper: merge_index_refresh repos=3 failed=0 seconds=1.0 generation=4 outcome=ready",
+        "keeper: snapshot build recovered after 2 failed attempts",
+        "keeper: merge_close_named {\"outcome\":\"scanned\",\"dispositions\":[\"refused\"]}",
+        "{\"elapsed_ms\":4,\"event\":\"merge_refresh_release_snapshot\",\"hosts\":2,\"unavailable\":0}",
     ];
     let lines: Vec<_> = (0..10_000)
         .map(|n| kinds[n % kinds.len()].to_owned())
@@ -147,6 +150,45 @@ fn a_failure_the_keeper_names_is_counted_once_per_line() {
     let signals = keeper_findings(&lines);
     assert_eq!(signals.len(), 1);
     assert_eq!(signals[0].evidence["count"], 3);
+}
+
+#[test]
+fn every_way_the_keeper_words_a_failure_gives_a_finding() {
+    let lines = [
+        "keeper: fatal: postgres connection lost",
+        "keeper: REFUSED by the anchor log: chain broken",
+        "keeper: anchor not written: socket closed",
+        "keeper: host_sync_release_receipts_unavailable: no registry",
+        "keeper: merge_index_refresh repos=3 failed=1 seconds=1.0 generation=4 outcome=ready",
+        "keeper: snapshot build failed (OSError), 1 consecutive; stale, retrying",
+    ]
+    .map(String::from);
+    assert_eq!(keeper_findings(&lines).len(), lines.len());
+}
+
+#[test]
+fn a_chained_traceback_gives_one_finding() {
+    let lines = [
+        "Traceback (most recent call last):",
+        "  File \"store.py\", line 3, in read",
+        "KeyError: 'row'",
+        "",
+        "During handling of the above exception, another exception occurred:",
+        "",
+        "Traceback (most recent call last):",
+        "  File \"api.py\", line 9, in answer",
+        "RuntimeError: cannot answer",
+        "",
+        "The above exception was the direct cause of the following exception:",
+        "",
+        "Traceback (most recent call last):",
+        "  File \"api.py\", line 12, in handle",
+        "ValueError: no reply",
+    ]
+    .map(String::from);
+    let signals = keeper_findings(&lines);
+    assert_eq!(signals.len(), 1, "{signals:?}");
+    assert_eq!(signals[0].evidence["text"], "Traceback: KeyError: 'row'");
 }
 
 #[test]

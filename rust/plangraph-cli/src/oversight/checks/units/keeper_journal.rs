@@ -10,17 +10,27 @@ use std::collections::BTreeMap;
 
 pub(super) const UNIT: &str = "plangraph-keeper.service";
 
-/// Counted timing and hang-up lines, which report no error.
-const ROUTINE: [&str; 4] = ["lock_wait", "lock_hold", "snapshot_build", "client_hangup"];
+/// Counted timing, hang-up and request record lines, which report no error.
+const ROUTINE: [&str; 5] = [
+    "lock_wait",
+    "lock_hold",
+    "snapshot_build",
+    "client_hangup",
+    "merge_close_named",
+];
 /// Words by which a line of the Keeper's own says that something failed.
-const FAILURE: [&str; 7] = [
+const FAILURE: [&str; 11] = [
     "error",
     "failed",
     "cannot",
     "could not",
     "exception",
     "not usable",
+    "not written",
     "warning",
+    "fatal",
+    "refused",
+    "unavailable",
 ];
 
 #[derive(Default)]
@@ -73,10 +83,15 @@ fn routine(line: &str) -> bool {
     if word.ends_with("_timing") || ROUTINE.contains(&word) {
         return true;
     }
-    own.is_some_and(|rest| {
-        let rest = rest.to_ascii_lowercase();
-        !FAILURE.iter().any(|failure| rest.contains(failure))
-    })
+    let Some(rest) = own else {
+        // The native scan counts the release receipts it read in a line of bare JSON.
+        return serde_json::from_str::<Value>(line)
+            .is_ok_and(|record| record["event"] == "merge_refresh_release_snapshot");
+    };
+    // A success may count no failure, or recall the ones before it.
+    let rest = rest.to_ascii_lowercase().replace(" failed=0 ", " ");
+    rest.starts_with("snapshot build recovered")
+        || !FAILURE.iter().any(|failure| rest.contains(failure))
 }
 
 /// One finding for each distinct error of the last hour, with its text and count.

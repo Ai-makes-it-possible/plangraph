@@ -56,8 +56,8 @@ fn the_feeder_picks_a_blocker_by_what_it_blocks_until_that_closes() {
     fixture.call("cancel", "router", &close).unwrap();
     let after = ready(&fixture);
     let low = row(&after, "demo:LOW");
-    assert_eq!(low["effective_priority"].as_i64().unwrap_or(8), 8, "{low}");
-    assert!(low["priority_via"].is_null(), "{low}");
+    assert_eq!(low["effective_priority"], 8, "{low}");
+    assert!(low.get("priority_via").is_none(), "{low}");
     assert_eq!(
         pick(&after, &[], &Policy::default()).unwrap().key,
         "demo:OTHER"

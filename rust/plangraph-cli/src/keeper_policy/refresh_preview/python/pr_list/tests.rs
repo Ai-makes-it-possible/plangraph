@@ -56,6 +56,34 @@ unsafe extern "C" fn origin(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     })
 }
 
+/// `GitAdapter._run` that cannot list the fetched pull refs.
+unsafe extern "C" fn refless(original: Raw, args: Raw, kwargs: Raw) -> Raw {
+    invoke(original, args, |_, original, args| {
+        let words: Value = args.tuple_at(1)?.decode_json()?;
+        if words[0] == "for-each-ref" && words[2] == "refs/keeper/pull" {
+            return Err("the pull refs timed out".into());
+        }
+        original.forward_keywords(&args, kwargs)
+    })
+}
+
+static REFLESS: MethodDef = keywords(c"refless_git_run", refless);
+
+/// `GitAdapter.ref_commit` that cannot read a ref of the first repository.
+unsafe extern "C" fn unreadable(original: Raw, args: Raw, kwargs: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let repo = py
+            .module("builtins")?
+            .method("str", &[&args.tuple_at(0)?])?;
+        if py.decode(&repo)?.ends_with("alpha") {
+            return Err("cannot read the ref".into());
+        }
+        original.forward_keywords(&args, kwargs)
+    })
+}
+
+static UNREADABLE: MethodDef = keywords(c"unreadable_ref_commit", unreadable);
+
 fn completed<'py>(
     py: &'py Python,
     command: &Object<'py>,
@@ -190,6 +218,45 @@ fn a_lagging_or_unread_pull_ref_stops_only_the_items_that_landed_there() {
         format!("evidence_unverified: {reason}: demo"),
         "{report}"
     );
+
+    let run = harness.git.attr("_run").unwrap();
+    harness
+        .git
+        .set("_run", &py.scoped_callable(&REFLESS, &run).unwrap())
+        .unwrap();
+    let report = harness.pass_scanned(&items, false);
+    assert_eq!(
+        report["scan_errors"],
+        json!({"demo":"PR head commit unavailable"}),
+        "{report}"
+    );
+    assert_eq!(keys(&report["would_close"]), ["peer:PEERITEM"], "{report}");
+    harness.git.set("_run", &run).unwrap();
+
+    let ref_commit = harness.git.attr("ref_commit").unwrap();
+    harness
+        .git
+        .set(
+            "ref_commit",
+            &py.scoped_callable(&UNREADABLE, &ref_commit).unwrap(),
+        )
+        .unwrap();
+    let report = harness.pass_scanned(&items, false);
+    assert_eq!(report["scan_errors"], json!({"demo":reason}), "{report}");
+    assert_eq!(keys(&report["would_close"]), [""; 0], "{report}");
+    assert_eq!(
+        keys(&report["listed"]),
+        ["demo:LANDED", "peer:PEERITEM"],
+        "{report}"
+    );
+    for row in report["listed"].as_array().unwrap() {
+        assert_eq!(
+            row["reason"],
+            format!("evidence_unverified: {reason}: demo"),
+            "{report}"
+        );
+    }
+    harness.git.set("ref_commit", &ref_commit).unwrap();
 
     state
         .method(

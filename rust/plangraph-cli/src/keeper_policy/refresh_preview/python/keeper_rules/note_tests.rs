@@ -2,7 +2,9 @@
 use super::super::batch::{invoke, method};
 use super::fixture::Fixture;
 use super::{note, MethodDef, Object, Raw};
-use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
+use crate::keeper_policy::refresh_preview::daemon::test_support::{
+    interpreter_for, start_daemon_without_serving,
+};
 use serde_json::{json, Value};
 
 const KEY: &str = "demo:LAMPS";
@@ -197,4 +199,20 @@ fn show_carries_the_whole_note_and_the_text_view_its_first_line() {
     let text = py.decode(&text).unwrap();
     assert!(text.contains("note (21 chars): Lämpchen first\n"), "{text}");
     assert!(!text.contains("second"), "{text}");
+}
+
+#[test]
+fn the_daemon_start_alone_holds_a_stored_note_and_shows_it() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "the_daemon_start_alone_holds_a_stored_note_and_shows_it",
+    ) else {
+        return;
+    };
+    start_daemon_without_serving(&py);
+    let fixture = Fixture::unbound(&py);
+    edit(&fixture, json!({"note":"stored"})).unwrap();
+    let refused = edit(&fixture, json!({"note":"other"})).unwrap_err();
+    assert!(refused.starts_with("note_would_be_replaced:"), "{refused}");
+    assert_eq!(note_of(&fixture), "stored");
 }

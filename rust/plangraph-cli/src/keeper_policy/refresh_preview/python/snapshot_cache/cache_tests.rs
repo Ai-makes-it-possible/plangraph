@@ -43,12 +43,28 @@ fn a_generation_overtaken_by_a_commit_is_kept() {
     assert!(cache.completed(&Required::new(&second)).is_none());
     // An exact-head hit still compares the whole head.
     let next = build(&cache, &second);
-    // A slower, older build never replaces a newer kept generation.
     next.finish(generation(second.clone(), Instant::now()));
     let Admission::Hit(kept) = cache.admit(&second) else {
         panic!("the kept head must hit")
     };
     assert_eq!(kept.head, second);
+}
+
+#[test]
+fn a_build_with_an_older_read_never_replaces_the_kept_generation() {
+    let cache = Cache::default();
+    let kept = head(2, "m");
+    build(&cache, &kept).finish(generation(kept.clone(), Instant::now()));
+    // An older reader at the same event number, then a lower event number.
+    for (next, late, start) in [
+        (head(2, "other"), head(2, "other"), ago(30)),
+        (head(3, "m"), head(1, "m"), Instant::now()),
+    ] {
+        let own = build(&cache, &next).finish(generation(late.clone(), start));
+        assert_eq!(own.head, late);
+        let held = cache.recent(&next, Duration::from_secs(60)).unwrap();
+        assert_eq!(held.head, kept, "{late:?}");
+    }
 }
 
 #[test]
@@ -75,6 +91,9 @@ fn a_waiter_accepts_a_newer_generation_and_never_an_older_one() {
     // A forked event at the observed number is left to the lineage check.
     let fork = Head(6, Some("other".into()), Some("new".into()));
     assert!(newer.completed(&Required::new(&fork)).is_none());
+    let bound = Duration::from_secs(60);
+    assert!(newer.recent(&fork, bound).is_none());
+    assert!(newer.recent(&head(6, "new"), bound).is_some());
     assert!(matches!(newer.admit(&fork), Admission::Lineage));
 }
 

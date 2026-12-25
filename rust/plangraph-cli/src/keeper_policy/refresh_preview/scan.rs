@@ -160,7 +160,7 @@ fn read_index<'py>(
             Ok(match read_once(py, read, git, name, yes, &no)? {
                 Ok(index) => Ok(index),
                 Err((reason, Some(index))) if reason == pr_list::HEAD_UNAVAILABLE => {
-                    Err(pr_list::named(py, git, name, &index)?)
+                    Err(pr_list::named(py, git, name, &index))
                 }
                 Err((reason, _)) => Err(reason),
             })

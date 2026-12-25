@@ -1,6 +1,8 @@
 //! The server's error boundary over a real socket.
 use super::super::{batch::invoke, batch::method, MethodDef, Object, Python, Raw};
-use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
+use crate::keeper_policy::refresh_preview::daemon::test_support::{
+    interpreter_for, start_daemon_without_serving,
+};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::fd::AsRawFd;
@@ -25,9 +27,9 @@ struct Server<'py> {
 
 impl<'py> Server<'py> {
     fn start(py: &'py Python) -> Self {
+        start_daemon_without_serving(py);
         let journal = py.module("io").unwrap().method("StringIO", &[]).unwrap();
         py.module("sys").unwrap().set("stderr", &journal).unwrap();
-        super::install(py).unwrap();
         let none = py.module("builtins").unwrap().attr("None").unwrap();
         let config = py
             .module("types")
