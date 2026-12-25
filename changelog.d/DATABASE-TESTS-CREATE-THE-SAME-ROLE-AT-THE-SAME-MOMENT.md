@@ -1,0 +1,1 @@
+- Fix PostgreSQL role collisions in parallel database tests.
