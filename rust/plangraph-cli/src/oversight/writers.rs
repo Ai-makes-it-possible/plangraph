@@ -2,7 +2,7 @@
 //! and agent programs that work in a writer clone.
 use super::probe::{Probe, SystemProbe};
 use crate::ci_watch::github::repository;
-use crate::feeder::places::{local_rows, ListedRun};
+use crate::feeder::places::{local_rows, ListedRun, Records};
 use crate::site::config::{expand, SiteConfig};
 use pg_worker_core::host_command::output;
 use serde::{Deserialize, Serialize};
@@ -48,7 +48,7 @@ pub(super) struct Activity {
 pub(super) fn print(home: &Path, env: &BTreeMap<String, String>) -> Result<(), String> {
     let site = SiteConfig::load(home)?;
     let repo = expand(home, &site.paths.checkout);
-    let rows = local_rows(env, home, &repo, false)?;
+    let rows = local_rows(env, home, &repo, false, Records::All)?;
     let probe = SystemProbe { env: env.clone() };
     let census = census(&probe, home, rows, Path::new("/proc"), COMMITS_LIMIT)?;
     let line = serde_json::to_string(&census).map_err(|e| e.to_string())?;

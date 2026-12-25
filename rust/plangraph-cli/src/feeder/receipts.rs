@@ -2,7 +2,7 @@ use super::adapters::{release_claim, Transport};
 use super::sources::read_json;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
 /// A complete refusal authorizes release of the attempt's claims and keeps its typed reason.
@@ -222,6 +222,23 @@ fn terminal_settled(path: &Path, receipt: &Value, run: &Value, keeper: &impl Tra
     false
 }
 
+/// The receipt files of the launches `state` holds.
+pub(super) fn receipt_paths(state: &Path) -> Result<Vec<PathBuf>, String> {
+    let entries = match fs::read_dir(state) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err("cannot read launch associations".into()),
+    };
+    let mut paths = Vec::new();
+    for e in entries {
+        let e = e.map_err(|_| "cannot read launch association")?;
+        if e.file_name().to_string_lossy().starts_with("launch-") {
+            paths.push(e.path().join("receipt.json"));
+        }
+    }
+    Ok(paths)
+}
+
 pub(super) fn associations(
     state: &Path,
     runs: &[Value],
@@ -229,17 +246,7 @@ pub(super) fn associations(
     keeper: &impl Transport,
 ) -> Result<Vec<Value>, String> {
     let mut found = vec![];
-    let entries = match fs::read_dir(state) {
-        Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(found),
-        Err(_) => return Err("cannot read launch associations".into()),
-    };
-    for e in entries {
-        let e = e.map_err(|_| "cannot read launch association")?;
-        if !e.file_name().to_string_lossy().starts_with("launch-") {
-            continue;
-        }
-        let path = e.path().join("receipt.json");
+    for path in receipt_paths(state)? {
         let Ok(receipt) = read_json(&path) else {
             continue;
         };
@@ -270,7 +277,6 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::collections::VecDeque;
-    use std::path::PathBuf;
 
     #[derive(Default)]
     struct Keeper {

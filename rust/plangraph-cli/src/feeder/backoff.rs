@@ -1,6 +1,7 @@
 //! The feeder side of the Keeper's per-item start budget: preview, reserve, dispatch and settle.
 use super::adapters::CallError;
 use super::Transport;
+use pg_worker_core::run::ended_runs::Wanted;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -189,6 +190,18 @@ fn saved(state: &Path) -> Vec<Attempt> {
         .filter_map(|entry| std::fs::read(entry.path()).ok())
         .filter_map(|text| serde_json::from_slice(&text).ok())
         .collect()
+}
+
+/// Name the runs [`reconcile`] may judge: those of the starts without an outcome, by their run
+/// id or their status file.
+pub(super) fn want_open_starts(state: &Path, wanted: &mut Wanted) {
+    for start in saved(state)
+        .into_iter()
+        .filter(|start| start.outcome.is_none())
+    {
+        wanted.ids.extend(start.run_id);
+        wanted.status_paths.extend(start.status);
+    }
 }
 
 fn members(claims: &BTreeMap<String, u64>) -> Vec<Value> {

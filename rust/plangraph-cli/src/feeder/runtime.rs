@@ -69,7 +69,7 @@ fn decide(
     off: bool,
     ready: &Value,
     running: &[Run],
-    writers_unread: Option<(&'static str, bool)>,
+    writers_unread: Option<sources::Unread>,
     keeper: Option<&dyn Transport>,
 ) -> Result<Value, String> {
     let now = (o.clock)();
@@ -147,6 +147,7 @@ fn decide(
         booking_error,
         all_fresh_booked,
         placement,
+        unreadable_source,
     } = judged;
     let ready = &filtered;
     let candidate = pick_batch(ready, running, &policy);
@@ -202,6 +203,9 @@ fn decide(
         }
         // Every tick row names its host so the decision log line stands alone.
         row["host"] = json!(facts.host);
+        if let Some(source) = &unreadable_source {
+            row["unreadable_source"] = json!(source);
+        }
         row["notices"] = json!(notices.values().collect::<Vec<_>>());
         row["notice_kinds"] = json!(notices.keys().collect::<Vec<_>>());
         row["limits"] = json!({
@@ -258,6 +262,7 @@ fn decide(
     }
     let rules = fs::read_to_string(&o.rules).map_err(|_| "house rules unreadable")?;
     let reviews = home.join(".local/share/plangraph/handoffs/plan-order/reviews");
+    let unreadable = std::rc::Rc::default();
     let gate = o
         .setting
         .clone()
@@ -273,6 +278,7 @@ fn decide(
             resources,
             env: env.clone(),
             stopped: Default::default(),
+            unreadable: std::rc::Rc::clone(&unreadable),
         });
     let row = tick(
         ready,
@@ -292,7 +298,11 @@ fn decide(
             gate,
         },
     );
-    Ok(decorate(row))
+    let mut row = decorate(row);
+    if let Some(source) = unreadable.take() {
+        row["unreadable_source"] = json!(source);
+    }
+    Ok(row)
 }
 
 #[cfg(all(test, unix))]

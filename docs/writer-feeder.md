@@ -131,6 +131,29 @@ head item monopolizing every timer tick without overriding the keeper guard.
 A refusal of the spec gate (`needs_spec`, or `unknown` when main could not be read) is such a
 refusal; its row keeps the text of the Keeper, so it names what is missing.
 
+## Run records a tick reads
+
+A tick reads the run records of its own computer itself. It gives the spawner's `ps` listing an
+empty state folder, so that the listing answers for the other computers only: the listing of its own
+records reads and prints every run ever made.
+
+A record whose status releases its ownership (ended, and not `limited`, `needs_input` or
+`orphaned`) holds no writer place, no item and no file. It is read once and then known by the inode,
+size and both times of its file, stored in `~/.local/state/plangraph/feeder/ended-runs.json`. A
+record that changes is read again, and so is an ended one that a launch receipt, an unsettled start,
+a continuation or another computer's listing names. An absent or damaged index only means that every
+record is read. A tick that records nothing (`--dry-run` without `--record-shadow`) does not write
+the index, so the first tick after an install reads every record once.
+
+Before a tick that may start a writer counts the places, it asks `pg-spawnd reconcile-supervisors`
+for each record that says `running` and has no end, as the listing did: a run whose supervisor has
+exited ends there. The program is `PLANGRAPH_LIFECYCLE_PUBLISHER`, else `pg-spawnd` on `PATH`, else
+`~/.local/bin/pg-spawnd`.
+
+Two readers of a tick still read every record: the landing backlog (`plangraph land-train waiting`,
+used when `landing_backlog_max` is set), and the listing that adopts a start whose receipt is
+unreadable.
+
 ## Configuration and facts
 
 The CLI reads the same `PG_URL` and `PG_TOKEN_FILE` as the keeper CLI, from the
@@ -663,7 +686,9 @@ policy cap, which the second count does not apply.
   start holds that lock the feeder does not start (`writer_admission_busy`). A run record without
   its `run_id` or `status`, a writer's session record without its `name`, `session_name` or `host`,
   any other record that cannot be read, a session roster that is needed and not answered, or a run
-  of unknown state counts as a full computer (`writers_unreadable`).
+  of unknown state counts as a full computer (`writers_unreadable`). The decision row names the
+  source in `unreadable_source`, for example `run record <run id>: invalid_json`: the record file or
+  the probe and the kind of error, with no path beyond the run id.
 * The lock is given back before the spawner runs, because the spawner takes it itself. The spawner
   counts native writers against the host profile, not against the feeder's cap, and a hand launch
   takes no lock.

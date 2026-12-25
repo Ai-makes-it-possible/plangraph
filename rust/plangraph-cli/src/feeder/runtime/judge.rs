@@ -107,8 +107,8 @@ pub(in crate::feeder) struct Readings<'a> {
     /// The Keeper's start budgets.
     pub(in crate::feeder) budget: Option<&'a Result<Value, String>>,
     pub(in crate::feeder) principal: Option<String>,
-    /// Why the strict list of this computer's writers was not read, and whether that is a fault.
-    pub(in crate::feeder) writers_unread: Option<(&'static str, bool)>,
+    /// Why the strict list of this computer's writers was not read.
+    pub(in crate::feeder) writers_unread: Option<sources::Unread>,
     pub(in crate::feeder) now: i64,
 }
 
@@ -133,6 +133,8 @@ pub(in crate::feeder) struct Judged {
     /// Every fresh account is booked, so no quota observation counts.
     pub(super) all_fresh_booked: bool,
     pub(super) placement: Value,
+    /// What could not be read, when the writers of this computer are unreadable.
+    pub(super) unreadable_source: Option<String>,
 }
 
 /// Judge the host and `ready` under `policy`; both are left as judged.
@@ -269,9 +271,15 @@ pub(in crate::feeder) fn judge(
     }
     let budgeted = policy.token_budget_per_hour.is_some();
     let record = live::unreadable(env, home, state, o.setting.is_some(), budgeted);
-    let lost = record.map(|reason| (reason, true)).or(writers_unread);
-    if let Some((reason, _)) = lost {
-        reasons.insert(0, reason.into());
+    let lost = record
+        .map(|(reason, source)| sources::Unread {
+            reason,
+            fault: true,
+            source,
+        })
+        .or(writers_unread);
+    if let Some(unread) = &lost {
+        reasons.insert(0, unread.reason.into());
     }
     // A dry decision states the hourly start limit a real one would meet.
     let limit = o.setting.as_ref().zip(starts);
@@ -302,7 +310,7 @@ pub(in crate::feeder) fn judge(
         facts,
         reasons,
         // A history or a token total that was not read is a fault too, not an ordinary hold.
-        lost: lost.is_some_and(|(_, fault)| fault) || unread_history,
+        lost: lost.as_ref().is_some_and(|unread| unread.fault) || unread_history,
         withheld,
         family_skips,
         budget_skips,
@@ -316,5 +324,6 @@ pub(in crate::feeder) fn judge(
         booking_error: bookings.err(),
         all_fresh_booked,
         placement,
+        unreadable_source: lost.and_then(|unread| unread.source),
     })
 }

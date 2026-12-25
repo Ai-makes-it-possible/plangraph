@@ -27,6 +27,7 @@ pub(crate) mod quota;
 mod quota_publish;
 mod read_only_ssh;
 mod receipts;
+mod records;
 mod run;
 mod runtime;
 mod scope;

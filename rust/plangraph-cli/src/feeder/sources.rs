@@ -1,9 +1,10 @@
-use super::adapters::{claim_env, output, spawner_listing, Env, Logins, Transport};
+use super::adapters::{claim_env, output, Env, Logins, Transport};
 use super::deadline::{check_source, source_deadline};
 use super::lanes;
 use super::places;
 use super::start_disk::{disk_limit, drives_here, DiskSample};
 use super::*;
+use pg_worker_core::run::ended_runs::Wanted;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -164,12 +165,19 @@ fn decode_runs(
     Ok(runs)
 }
 
-fn merge_hand_lanes(data: &mut Value, home: &Path, env: &Env) -> Result<(), String> {
+/// `ended` names the runs of this computer that the listing leaves out as ended.
+fn merge_hand_lanes(
+    data: &mut Value,
+    home: &Path,
+    env: &Env,
+    mut ended: BTreeSet<String>,
+) -> Result<(), String> {
     let rows = data["runs"].as_array().ok_or("ps missing runs")?;
-    let listed = rows
-        .iter()
-        .filter_map(|row| row["run_id"].as_str().map(str::to_owned))
-        .collect();
+    ended.extend(
+        rows.iter()
+            .filter_map(|row| row["run_id"].as_str().map(str::to_owned)),
+    );
+    let listed = ended;
     let sessions = lanes::sessions_dir(home, env);
     lanes::mark_lane_cards(data, &lanes::lane_cards(&sessions));
     let roster_failure = std::cell::Cell::new(None);
@@ -203,8 +211,17 @@ pub(super) struct Inventory {
     pub runs: Vec<Run>,
     pub ready: Value,
     pub snapshot: Value,
-    /// Why this computer's writers were not listed, and whether that is a fault of this computer.
-    pub writers_unread: Option<(&'static str, bool)>,
+    /// Why this computer's writers were not listed.
+    pub writers_unread: Option<Unread>,
+}
+
+/// Why this computer's writers were not listed.
+pub(super) struct Unread {
+    pub reason: &'static str,
+    /// Whether that is a fault of this computer.
+    pub fault: bool,
+    /// The record or probe that could not be read, and the kind of the error.
+    pub source: Option<String>,
 }
 
 /// The writers of the computer `here` as the strict reader lists them. A tick that may write
@@ -215,13 +232,22 @@ pub(super) fn strict_writers(
     repo: &Path,
     (computer, names): (&str, &Policy),
     read_only: bool,
-) -> Result<Vec<Value>, (&'static str, bool)> {
+    keep: bool,
+) -> Result<Vec<Value>, Unread> {
+    let busy = Unread {
+        reason: "writer_admission_busy",
+        fault: false,
+        source: None,
+    };
     let _lock = match read_only {
         true => None,
-        false => Some(places::admission_lock(env, home).ok_or(("writer_admission_busy", false))?),
+        false => Some(places::admission_lock(env, home).ok_or(busy)?),
     };
-    places::writers(env, home, repo, (computer, names), read_only)
-        .map_err(|_| ("writers_unreadable", true))
+    places::writers(env, home, repo, (computer, names), read_only, keep).map_err(|source| Unread {
+        reason: "writers_unreadable",
+        fault: true,
+        source: Some(source),
+    })
 }
 
 /// The listing with this computer's writers as the strict reader has them.
@@ -248,24 +274,40 @@ fn with_strict_writers(
 }
 
 /// Read, in this order, this computer's writers, the fleet and the Keeper's items. The strict
-/// list decides the places and the scopes of this computer's writers.
+/// list decides the places and the scopes of this computer's writers. `keep` stores which run
+/// records have ended.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn runs(
     env: &Env,
     repo: &Path,
     state: &Path,
     home: &Path,
     read_only: bool,
+    keep: bool,
     here: Option<(&str, &Policy)>,
 ) -> Result<Inventory, String> {
-    let writers = here.map(|here| strict_writers(env, home, repo, here, read_only));
-    let mut listing = spawner_listing(env, repo);
+    let writers = here.map(|here| strict_writers(env, home, repo, here, read_only, keep));
+    let (mut listing, _empty) = super::records::others(env, repo)?;
     let _read_only = match read_only {
         true => super::read_only_ssh::apply(&mut listing, env)?,
         false => None,
     };
     let mut data = output(listing)?;
-    pg_worker_core::run::roster::deduplicate(data["runs"].as_array_mut().ok_or("ps missing runs")?);
-    merge_hand_lanes(&mut data, home, env)?;
+    let rows = data["runs"].as_array_mut().ok_or("ps missing runs")?;
+    // An ended record of this computer is read for a row that another computer lists.
+    let mut wanted = Wanted::default();
+    let listed = rows.iter().filter_map(|row| row["run_id"].as_str());
+    wanted.ids.extend(listed.map(str::to_owned));
+    super::records::want_receipts(state, &mut wanted);
+    if !read_only {
+        super::backoff::want_open_starts(state, &mut wanted);
+    }
+    // The strict list has reconciled this computer's records just now.
+    let reconciled = read_only || matches!(writers, Some(Ok(_)));
+    let own = super::records::settled(env, home, &wanted, keep, reconciled);
+    rows.splice(0..0, own.rows);
+    pg_worker_core::run::roster::deduplicate(rows);
+    merge_hand_lanes(&mut data, home, env, own.ids)?;
     read_runs(&data)?;
     check_source()?;
     let claiming = claim_env(env);
