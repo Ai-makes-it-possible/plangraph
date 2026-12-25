@@ -3,6 +3,7 @@ use super::{
     batch::{invoke, keywords, method},
     delivery::refused,
     named_close::POLICY,
+    scheduled_close::{self, Rules},
     Object, Python, Raw, Result,
 };
 use crate::keeper_policy::refresh_preview::deployment::{Classification, HostScope};
@@ -11,6 +12,7 @@ use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 mod read;
 mod record;
+mod retry;
 mod undeployed;
 
 static AUTO: super::MethodDef = method(c"native_named_merge_only", named_auto_close);
@@ -157,21 +159,16 @@ pub(super) fn put(py: &Python, row: &Object<'_>, key: &str, value: &Object<'_>) 
         .map(|_| ())
 }
 
-/// Apply the merge-only policy only to a private named view and only for its selected row.
+/// Apply the merge-only policy only to a private view: a named one's row, or a scheduled pass.
 unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let store = args.tuple_at(0)?;
         let selected = store.attr_or_none(POLICY)?;
         let item = args.tuple_at(2)?;
-        if !selected.truth()? || py.decode(&selected)? != py.decode(&get(py, &item, "key")?)? {
-            return original.forward_preserving_error(&args, || Ok(()));
-        }
-        if !installed(py, &store)?
-            && !store
-                .attr_or_none("_native_deployment_rehearsal")?
-                .truth()?
-        {
-            return refused(py, "unavailable", "deployment schema migration required");
+        match scheduled_close::rules(py, &store, &selected, &item)? {
+            Rules::Ordinary => return original.forward_preserving_error(&args, || Ok(())),
+            Rules::Refuse(code, reason) => return refused(py, code, &reason),
+            Rules::MergeOnly => {}
         }
         let fields = store.attr("__dict__")?;
         let none = py.module("builtins")?.attr("None")?;
@@ -217,8 +214,12 @@ unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
             let mut deployment =
                 serde_json::to_value(&classification).map_err(|error| error.to_string())?;
             deployment["version"] = json!(1);
+            if let Some(fields) = deployment.as_object_mut() {
+                fields.remove("retry");
+            }
             put(py, row, "deployment", &py.json(&deployment)?)?;
             put(py, row, "pinned_main", &pin)?;
+            scheduled_close::closed(py, &selected, &item)?;
         }
         Ok(result)
     })
@@ -239,6 +240,12 @@ unsafe extern "C" fn delivery_pin(store: Raw, args: Raw) -> Raw {
         if !target.truth()? {
             return refused(py, "evidence_unverified", "named_landing_pin_unavailable");
         }
+        // The tip stands in for a failed scan only when the item names no merge of its own.
+        let explicit = store
+            .method("_merge_repository", &[&item])?
+            .tuple_at(1)?
+            .truth()?;
+        let mut verified = false;
         let hit = store.attr("_deploy_warm")?.method("get", &[&pair])?;
         let empty = py.json(&Vec::<String>::new())?;
         let no_hosts = py.dict()?;
@@ -260,8 +267,12 @@ unsafe extern "C" fn delivery_pin(store: Raw, args: Raw) -> Raw {
                 if paths.truth()? {
                     token = get(py, &hit, "token")?;
                     changes = paths;
+                    verified = true;
                 }
             }
+        }
+        if explicit && !verified {
+            return refused(py, "evidence_unverified", "merge_repo_revision_unverified");
         }
         if !store
             .method("_deploy_scan_current", &[&item, &token])?
@@ -323,7 +334,6 @@ fn classify(py: &Python, store: &Object<'_>, item: &Object<'_>) -> Result<Classi
     let repo = git.method("repo_path", &[&project])?;
     let repo = py.decode(&py.module("os")?.method("fspath", &[&repo])?)?;
     let project = py.decode(&project)?;
-    let registry = std::env::var_os("PG_LANDING_HOSTS");
     let named = py
         .module("plangraph.keeper.evidence")?
         .method("deploy_hosts", &[item])?;
@@ -337,17 +347,20 @@ fn classify(py: &Python, store: &Object<'_>, item: &Object<'_>) -> Result<Classi
         parts: serde_json::from_str(&py.decode(&encoded)?)
             .map_err(|error| format!("invalid landing host declarations: {error}"))?,
     };
-    Ok(py.native(|| {
-        Classification::read(
-            (Path::new(&repo), &tip),
-            &project,
-            &paths,
-            live,
-            non_runtime,
-            registry.as_deref().map(Path::new),
-            &scope,
-        )
-    }))
+    let inputs = retry::Inputs {
+        project,
+        tip,
+        paths,
+        live,
+        non_runtime,
+        scope,
+    };
+    let mut classification = py.native(|| inputs.classify(Path::new(&repo)));
+    if classification.is_unresolved() {
+        classification.retry =
+            Some(serde_json::to_value(&inputs).map_err(|error| error.to_string())?);
+    }
+    Ok(classification)
 }
 
 /// Read back the persisted explicit requirements for copy rehearsal.

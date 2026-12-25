@@ -89,6 +89,7 @@ pub mod lockfile;
 pub mod main_target;
 pub mod merged_sweep;
 pub mod muse;
+pub mod nextest_archive;
 pub mod offline_seat;
 pub mod outcome;
 pub mod package_placement;

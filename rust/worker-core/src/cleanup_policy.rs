@@ -384,7 +384,6 @@ pub fn remove_until<T>(
             &default
         }
     };
-    crate::cargo_size::reset(state, path, end)?;
     let journal = state.join("cleanup.ndjson");
     let log = |event| {
         let mut line = serde_json::to_vec(&serde_json::json!({
@@ -398,7 +397,12 @@ pub fn remove_until<T>(
         crate::run::record_io::append_private(&journal, &line).map_err(unwritten)
     };
     log("removal-started")?;
-    let result = in_time(end).and_then(|()| operation());
+    // The stored size goes only directly before the deletion: a journal sync that ends late
+    // leaves the directory and its size.
+    let result = in_time(end)
+        .and_then(|()| crate::cargo_size::reset(state, path, end))
+        .and_then(|()| in_time(end))
+        .and_then(|()| operation());
     log(if result.is_ok() {
         "removed"
     } else {

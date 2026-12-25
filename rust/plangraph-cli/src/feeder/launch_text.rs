@@ -60,6 +60,7 @@ pub(super) fn batch_card(
 ) -> Value {
     let mut c = spawn_card(items, repo, reviews, policy);
     c["writer_status_path"] = json!(status);
+    // The spawn's batch admission then looks for related work among started items only.
     c["review_dir"] = json!(std::path::Path::new(status).parent());
     // The native host pushes the accepted head with its receipt to this lane (nothing is pushed
     // without a target); the brief's run name and this ref name the same lane.

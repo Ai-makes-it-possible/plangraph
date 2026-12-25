@@ -1,6 +1,7 @@
-use super::adapters::{output, spawner_listing, Env, Keeper, Transport};
+use super::adapters::{claim_env, output, spawner_listing, Env, Logins, Transport};
 use super::deadline::{check_source, source_deadline};
 use super::lanes;
+use super::places;
 use super::start_disk::{disk_limit, drives_here, DiskSample};
 use super::*;
 use std::collections::BTreeSet;
@@ -197,36 +198,109 @@ fn merge_hand_lanes(data: &mut Value, home: &Path, env: &Env) -> Result<(), Stri
     Ok(())
 }
 
-/// Read run ownership and the same committed snapshot used for prerequisite admission.
+/// What one tick reads before it judges: the writers, the ready items and the snapshot.
+pub(super) struct Inventory {
+    pub runs: Vec<Run>,
+    pub ready: Value,
+    pub snapshot: Value,
+    /// Why this computer's writers were not listed, and whether that is a fault of this computer.
+    pub writers_unread: Option<(&'static str, bool)>,
+}
+
+/// The writers of the computer `here` as the strict reader lists them. A tick that may write
+/// lists them under the spawner's admission lock, so that no admission is half written.
+pub(super) fn strict_writers(
+    env: &Env,
+    home: &Path,
+    repo: &Path,
+    (computer, names): (&str, &Policy),
+    read_only: bool,
+) -> Result<Vec<Value>, (&'static str, bool)> {
+    let _lock = match read_only {
+        true => None,
+        false => Some(places::admission_lock(env, home).ok_or(("writer_admission_busy", false))?),
+    };
+    places::writers(env, home, repo, (computer, names), read_only)
+        .map_err(|_| ("writers_unreadable", true))
+}
+
+/// The listing with this computer's writers as the strict reader has them.
+fn with_strict_writers(
+    data: &mut Value,
+    here: Vec<Value>,
+    (computer, names): (&str, &Policy),
+) -> Result<(), String> {
+    let listed = read_runs(data)?;
+    let ids: BTreeSet<&str> = here
+        .iter()
+        .filter_map(|row| row["run_id"].as_str())
+        .collect();
+    let rows = data["runs"].as_array_mut().ok_or("ps missing runs")?;
+    let mut runs = listed.iter();
+    rows.retain(|_| {
+        runs.next().is_some_and(|run| {
+            let local = !run.host.is_empty() && same_host(&run.host, computer, names);
+            !(ids.contains(run.run_id.as_str()) || run.writer() && local)
+        })
+    });
+    rows.extend(here);
+    Ok(())
+}
+
+/// Read, in this order, this computer's writers, the fleet and the Keeper's items. The strict
+/// list decides the places and the scopes of this computer's writers.
 pub(super) fn runs(
     env: &Env,
     repo: &Path,
-    ready: &Value,
     state: &Path,
     home: &Path,
     read_only: bool,
-) -> Result<(Vec<Run>, Value), String> {
-    let mut data = output(spawner_listing(env, repo))?;
+    here: Option<(&str, &Policy)>,
+) -> Result<Inventory, String> {
+    let writers = here.map(|here| strict_writers(env, home, repo, here, read_only));
+    let mut listing = spawner_listing(env, repo);
+    let _read_only = match read_only {
+        true => super::read_only_ssh::apply(&mut listing, env)?,
+        false => None,
+    };
+    let mut data = output(listing)?;
     pg_worker_core::run::roster::deduplicate(data["runs"].as_array_mut().ok_or("ps missing runs")?);
     merge_hand_lanes(&mut data, home, env)?;
-    // Snapshot is the existing API with full persisted notes, including claimed
-    // items. Show omits note; brief only includes its final line and truncates it.
     read_runs(&data)?;
     check_source()?;
+    let claiming = claim_env(env);
+    let keeper = Logins::new(env, &claiming);
     let receipts = super::receipts::associations(
         state,
         data["runs"].as_array().expect("decoded runs"),
         read_only,
-        &Keeper { env },
+        &keeper,
     )?;
+    let ready = super::form::ready(&keeper)?;
+    super::validate_ready(&ready)?;
+    // Snapshot is the existing API with full persisted notes, including claimed
+    // items. Show omits note; brief only includes its final line and truncates it.
+    let snapshot = keeper.call("snapshot?fmt=json", None)?;
     if !read_only {
         let rows = data["runs"].as_array().expect("decoded runs");
-        super::backoff::reconcile(&Keeper { env }, state, rows, source_deadline());
+        // A missing record proves nothing while a record of this computer cannot be read.
+        let complete = matches!(writers, Some(Ok(_))).then_some(&snapshot);
+        super::backoff::reconcile(&keeper, state, rows, complete, source_deadline());
     }
     check_source()?;
-    let snapshot = Keeper { env }.call("snapshot?fmt=json", None)?;
-    let runs = decode_runs(&data, ready, &snapshot, &receipts)?;
-    Ok((runs, snapshot))
+    let mut writers_unread = None;
+    match (writers, here) {
+        (Some(Ok(rows)), Some(here)) => with_strict_writers(&mut data, rows, here)?,
+        (Some(Err(unread)), _) => writers_unread = Some(unread),
+        _ => {}
+    }
+    let runs = decode_runs(&data, &ready, &snapshot, &receipts)?;
+    Ok(Inventory {
+        runs,
+        ready,
+        snapshot,
+        writers_unread,
+    })
 }
 #[allow(clippy::too_many_arguments)]
 /// Merge per-tick accounting and the available quota observation into the host sample.

@@ -1,6 +1,7 @@
 //! Real starts by the public command: off by default, per-computer limits and the start record.
 
 use super::feeder_safety_support::{tick_row, Feeder, FIXED_FACTS, MARKER, STATE};
+use super::grant;
 use serde_json::{json, Value};
 use std::fs;
 
@@ -17,6 +18,7 @@ pub(super) fn computer(host: &'static str, live_host: Option<&str>) -> Feeder {
     let named = live_host.map_or_else(String::new, |value| format!("live_host = {value}\n"));
     fs::create_dir_all(feeder.at("deploy/feeder")).unwrap();
     feeder.write(POLICY, format!("{named}{policy}"));
+    grant::permit(&feeder, host);
     feeder
 }
 
@@ -227,7 +229,7 @@ fn the_switch_stops_a_start_that_is_already_claimed() {
 }
 
 /// A ready list whose lower-priority item already has a landed part.
-const PARTLY_LANDED: &str = r#"{"items":[{"key":"plangraph:AAA-1","state":"open","priority":20},{"key":"plangraph:AAA-2","state":"open","priority":10,"note":"Missing (the second half)"}]}"#;
+const PARTLY_LANDED: &str = r#"{"items":[{"key":"plangraph:AAA-1","state":"open","priority":20},{"key":"plangraph:AAA-2","state":"open","priority":10,"context":{"work_exists":{"lanes":["lane/aaa-2"]}}}]}"#;
 
 /// The started item of a project goes before a new one of higher priority.
 #[test]
@@ -355,10 +357,10 @@ fn a_live_start_asks_the_drives_before_it_starts() {
 
 /// Log the fixture computer in under a Keeper role.
 fn log_in_as(feeder: &Feeder, role: &str) {
-    feeder.write(
-        "whoami.json",
-        json!({"name":"fixture","role":role}).to_string(),
-    );
+    for file in ["whoami.json", "whoami-claim.json"] {
+        let principal = json!({"name":"fixture","role":role,"projects":[]});
+        feeder.write(file, principal.to_string());
+    }
 }
 
 fn shadow(feeder: &Feeder) -> Vec<Value> {

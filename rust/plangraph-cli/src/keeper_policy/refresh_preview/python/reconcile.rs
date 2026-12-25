@@ -70,10 +70,16 @@ unsafe extern "C" fn report(data: Raw, args: Raw) -> Raw {
                 let none = builtins.attr("None")?;
                 view.set("_watch_merged_open", &py.select_page(&none)?)?;
             }
-            original.call_preserving_error(&[&view, &principal, &body, &need], || {
-                stack.method("close", &[])?;
-                Ok(())
-            })
+            let args = [&view, &principal, &body, &need];
+            let Some(reply) = original.call_preserving_error(&args, || Ok(()))? else {
+                return py.preserve_error(|| stack.method("close", &[]).map(|_| ()));
+            };
+            // The landing times come from the reader's pinned index, so before it closes.
+            if watched {
+                super::merged_open::annotate(py, &view, &reply)?;
+            }
+            stack.method("close", &[])?;
+            Ok(Some(reply))
         })();
         let reply = match result {
             Ok(Some(reply)) => reply,

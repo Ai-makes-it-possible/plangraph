@@ -72,7 +72,8 @@ fn a_later_launch_failure_stops_the_tick_but_keeps_its_successful_start() {
     host.fail_start_after = Some(1);
     let row = drive(&ready(items), &mut host, "dell", 1, false);
     assert_eq!(row["decision"], "spawned");
-    assert_ne!(row["error"], true);
+    // The started batch stays reported, and the failure reaches the exit code and oversight.
+    assert_eq!(row["error"], true);
     assert_eq!(keys(&row, "started"), ["plangraph:AAA-1"]);
     assert!(row["stopped"].as_str().unwrap().contains("spawner denied"));
     assert_eq!(registry.lock().unwrap().released, ["plangraph:BBB-1"]);

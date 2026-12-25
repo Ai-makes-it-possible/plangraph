@@ -41,6 +41,10 @@ fn named_adapter_replaces_preview_deployment_guards() {
     store.set("conn", &conn).unwrap();
     let probes = [
         ("_merge_project", py.text("demo").unwrap()),
+        (
+            "_merge_repository",
+            py.arguments(&[&py.text("demo").unwrap(), &none]).unwrap(),
+        ),
         ("_card_requires_non_anthropic_seats", no.owned()),
         ("_assert_unlocked", none.owned()),
         ("_live_status", py.text("live_evidence_missing").unwrap()),

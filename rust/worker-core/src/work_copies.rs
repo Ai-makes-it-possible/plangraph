@@ -16,7 +16,7 @@ pub use disposable::Disposable;
 mod linked;
 pub use linked::{attach, detach};
 mod reap;
-pub use reap::{project_usage, reap_disposable};
+pub use reap::{project_usage, reap_disposable, run_checkouts};
 mod store;
 pub use store::Registry;
 #[cfg(windows)]

@@ -85,8 +85,9 @@ observation carry `tick_deadline` instead.
 
 A live tick reads the kill switch, `live_host`, the live setting and the start
 record again before each claim, writes the start to `feeder/starts.jsonl` before
-the spawner is asked, and reads the switch, the host, the setting and the writer
-places once more after the dispatch grant. It claims, reserves one start
+the spawner is asked, and after the dispatch grant counts the computer's writers
+once more against the setting, reads the switch, the host and the setting and
+checks that its readings are at most 60 seconds old. It claims, reserves one start
 of every batch member, and takes a single dispatch grant before the spawner runs. A refused reservation releases the claims
 before any spawn or model call. The reservation is saved in the state directory as
 `attempt-<id>.json` until the Keeper confirms its settlement; without that record
@@ -113,7 +114,9 @@ successful run settles as success; a refusal for host load,
 memory, disk, quota or queue length, and a launch cut off by the tick deadline,
 settle as capacity; every other known end, a quota stop inside a run included, is
 a failure. A later tick settles from the spawner inventory once the run, or the
-last child it handed off to, has ended with no surviving process. An attempt whose
+last child it handed off to, has ended with no surviving process. A dispatched
+attempt without any run record is given back as capacity once its claims have
+ended, by a tick that read every record of the computer. Any other attempt whose
 outcome cannot be proven stays reserved until a router release.
 
 ## Waiting reviews
