@@ -1,7 +1,11 @@
 //! The restart pass on a made-up computer: process folders, session records, transcripts and a
 //! scripted command runner. Nothing here reaches a real tmux, systemd or home folder.
 
-use super::{pass, start::Shell, Report, Revive};
+use super::{
+    pass,
+    start::{self, Shell, Start},
+    Report, Revive,
+};
 use crate::session::restart::lifecycle::Host;
 use serde_json::{json, Value};
 use std::{
@@ -378,5 +382,35 @@ fn a_script_or_a_rewritten_title_is_read_as_claude() {
         this.process(12, argv);
         this.passes(4, 60.0);
         assert!(this.starts().is_empty(), "{argv:?}");
+    }
+}
+
+/// A checkout on a Windows drive is resumed with its project environment on the Linux side,
+/// every other folder without one.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_windows_checkout_is_resumed_with_a_linux_project_environment() {
+    for (cwd, guarded) in [("/mnt/c/work/demo", true), ("/srv/work/demo", false)] {
+        let this = Site::new();
+        let request = Start {
+            program: "/opt/claude",
+            name: "build-0001",
+            cwd,
+            sid: SID,
+            args: &[],
+            prompt: "go on".to_owned(),
+        };
+        start::start(&this, &|| {}, &request).unwrap();
+        let argv = this.starts().remove(0);
+        let value = argv
+            .iter()
+            .position(|arg| arg == "-e")
+            .map(|at| argv[at + 1].as_str());
+        assert_eq!(value.is_some(), guarded, "{argv:?}");
+        if let Some(value) = value {
+            assert!(value.starts_with("UV_PROJECT_ENVIRONMENT=/"), "{value}");
+            assert!(value.ends_with("/.cache/uv-envs/demo"), "{value}");
+            assert!(!value.contains("=/mnt/c/"), "{value}");
+        }
     }
 }

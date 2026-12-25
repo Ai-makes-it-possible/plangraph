@@ -1,7 +1,8 @@
 //! The one start of a resumed session: a tmux session of its own, the program in a scope of
 //! its own, so it ends with neither the daemon nor another session.
 
-use std::io;
+use crate::uv_guard;
+use std::{io, path::Path};
 
 /// Runs one command: exit code, stdout, stderr.
 pub(in crate::session::restart) trait Shell {
@@ -78,7 +79,7 @@ fn escaped(arg: String) -> String {
 }
 
 /// The command of a start and the exact target of the tmux session it opens.
-fn command(start: &Start<'_>) -> (Vec<String>, String) {
+fn command(start: &Start<'_>) -> Result<(Vec<String>, String), String> {
     let session: String = start
         .name
         .chars()
@@ -89,6 +90,12 @@ fn command(start: &Start<'_>) -> (Vec<String>, String) {
     let mut argv = words(&SCOPE);
     argv.extend(words(&["tmux", "new-session", "-d", "-s"]));
     argv.extend([session, "-c".to_owned(), start.cwd.to_owned()]);
+    // A checkout on a Windows drive gets the same Linux project environment as a new launch.
+    let home = std::env::home_dir().unwrap_or_default();
+    if let Some(env) = uv_guard::project_environment(Path::new(start.cwd), &home)? {
+        let value = format!("{}={}", uv_guard::PROJECT_ENV, env.display());
+        argv.extend(["-e".to_owned(), value]);
+    }
     let mut inner = words(&SCOPE);
     inner.extend(words(&["--", start.program, "--resume", start.sid]));
     inner.extend(flags(start.args));
@@ -103,12 +110,12 @@ fn command(start: &Start<'_>) -> (Vec<String>, String) {
     // Kept when the program ends at once, so that its words can be read.
     argv.extend(words(&[";", "set-option", "-w", "-t", &target]));
     argv.extend(words(&["remain-on-exit", "on"]));
-    (argv, target)
+    Ok((argv, target))
 }
 
 /// Start the session and look whether it stays. Err: the words of what failed.
 pub(super) fn start(shell: &dyn Shell, wait: &dyn Fn(), start: &Start<'_>) -> Result<(), String> {
-    let (argv, target) = command(start);
+    let (argv, target) = command(start)?;
     let run = |argv: &[String]| shell.run(argv).map_err(|e| format!("not run: {e}"));
     let tmux = |args: &[&str]| {
         let mut argv = vec!["tmux".to_owned()];
