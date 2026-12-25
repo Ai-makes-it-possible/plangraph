@@ -244,7 +244,8 @@ Rename detection is disabled so both names count. The shortcut requires shared f
 registry at the base. The workflow reads the registry the Rust selector embeds. Rust tests that embed files,
 including spec cards and deploy templates read with `include_str!`, must register those inputs. The tests of the plan
 page and its publisher read page files, graph libraries with their licences, the render examples and
-`docs/keeper-operations.md` this way, so a change to one of them selects Rust. Entries support literal paths, one `*`,
+`docs/keeper-operations.md` this way, so a change to one of them selects Rust. The route test of `owner-web` reads
+`deploy/keeper-proxy/README.md` the same way. Entries support literal paths, one `*`,
 or a literal prefix ending in `/**`. Entries prefixed with `worker ` or `postgres ` use literal paths.
 
 The verdict uses the base's [prebuilt policy binary](ci-base-policy.md) when one can be trusted; else it builds `pg-policy` from the event base and calls `--docs-only-gate EVENT BASE HEAD NEEDS_JSON`.

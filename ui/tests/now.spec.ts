@@ -97,6 +97,12 @@ test("WEB-NEXT-NOW: an older list in the plan that cannot be read is named, not 
   await expect(page.locator("main")).not.toContainText("No data about agents yet.")
 })
 
+test("a computer says the drive that limits its disk", async ({ app, page }) => {
+  app.files = { "plan.json": plan(items), "agents.json": { generated_at: stamp(60), hosts: [host("host-one", { limited_by_drive: "D:" })] } }
+  await app.open("#/now")
+  await expect(page.getByTestId("host-card")).toContainText("Limited by drive D:")
+})
+
 test("WEB-NEXT-NOW: without agents.json the plan's older view is shown, without either a sentence", async ({ app, page }) => {
   const view = { generated_at: stamp(60), hosts: [{ host: "host-old", readable: false, reason: "unreadable", agents: [] }] }
   app.files = { "plan.json": plan(items, { agents_view: view }) }

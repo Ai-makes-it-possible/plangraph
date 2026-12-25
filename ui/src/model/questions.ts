@@ -158,18 +158,36 @@ export function unanswered({ item, parts }: Question, readAt: number | null): { 
  * The parts of the page: asked, tasks that wait but have no guide, answered, and the owner's but not asked.
  * Only `waiting` is counted in the menu. Whatever has a saved answer is in `answered`, or in `gone` when the plan has no item for it.
  */
-export function sections(questions: Question[], answers: Keys | undefined) {
+export function sections(questions: Question[], answers: Keys | undefined, reminders: ReadonlyMap<string, string> = new Map()) {
   const open = questions.filter((q) => !answers?.has(q.item.key))
   const listed = new Set(questions.map((q) => q.item.key))
-  const waits = open.filter((q) => waitsForOwner(q.item))
+  const day = (q: Question) => reminders.get(q.item.key)!
+  const reminded = open.filter((q) => !isClosed(q.item) && reminders.has(q.item.key)).sort((a, b) => day(a).localeCompare(day(b)))
+  const others = open.filter((q) => !reminded.includes(q))
+  const waits = others.filter((q) => waitsForOwner(q.item))
   const unguided = (q: Question) => q.guide?.steps === 0
   return {
     gone: [...(answers?.keys() ?? [])].filter((key) => !listed.has(key)),
     waiting: waits.filter((q) => !unguided(q)),
     unguided: waits.filter(unguided),
     answered: questions.filter((q) => answers?.has(q.item.key) && !isRule(q.item)),
-    later: open.filter((q) => !waitsForOwner(q.item)),
+    later: others.filter((q) => !waitsForOwner(q.item)),
+    /** Put off until a day that has not come; the earliest first. */
+    reminded,
   }
+}
+
+/** The calendar day of the browser, as `YYYY-MM-DD`. */
+export function localDay(now: number): string {
+  const at = new Date(now)
+  const two = (n: number) => String(n).padStart(2, "0")
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`
+}
+
+/** The reminders whose day has not come, by item key. */
+export function reminders(later: ReadonlyMap<string, { day: string }> | undefined, now: number): Map<string, string> {
+  const today = localDay(now)
+  return new Map([...(later ?? [])].flatMap(([key, { day }]): [string, string][] => (day > today ? [[key, day]] : [])))
 }
 
 export const projectOf = (question: Question, groups: GroupsFile) => projectName(groups, question.item.project)
