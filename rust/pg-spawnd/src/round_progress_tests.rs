@@ -18,6 +18,34 @@ fn rounds_without_a_review_do_not_break_a_churn_streak() {
 }
 
 #[test]
+fn check_and_push_rounds_hold_no_review() {
+    use crate::native_writer::rounds::PUSH_GATE;
+    for cause in ["fast_check", PUSH_GATE] {
+        assert!(without_review(&json!({"round_cause":cause})), "{cause}");
+    }
+    for cause in ["review_finding", "red_ci", "rebase_main"] {
+        assert!(!without_review(&json!({"round_cause":cause})), "{cause}");
+    }
+    assert!(!without_review(&json!({})));
+}
+
+#[test]
+fn a_folded_first_turn_keeps_its_own_cause() {
+    let folded = |turn_cause: Value| {
+        let run = json!({"run_id":"r", "run_kind":"native-codex", "writer_round":2,
+            "round_cause":"fast_check", "native_fix_rounds":[
+            {"writer_round":3, "round_cause":turn_cause, "round_blockers":1,
+             "round_failing_checks":0, "round_high_files":["src/lib.rs"]}]});
+        let rounds = numbered_rounds([run]).ok().unwrap();
+        assert_eq!(rounds.len(), 1);
+        assert_eq!(rounds[0]["writer_round"], 2);
+        rounds[0]["round_cause"].clone()
+    };
+    assert_eq!(folded(json!("review_finding")), "review_finding");
+    assert_eq!(folded(Value::Null), "fast_check");
+}
+
+#[test]
 fn typed_first_dispatch_does_not_number_the_initial_run() {
     let dir = tempfile::tempdir().unwrap();
     let prompt = include_str!("../tests/fixtures/feeder-batch-input.txt");

@@ -105,6 +105,16 @@ fn identify_writer(args: &Args, record: &mut Value) -> Result<bool, ToolError> {
     Ok(members.is_some())
 }
 
+/// A round that a check or a refused push opened holds no review, so it neither adds to a streak
+/// of repeated HIGH files nor breaks one.
+fn without_review(round: &Value) -> bool {
+    use crate::native_writer::rounds::PUSH_GATE;
+    matches!(
+        round["round_cause"].as_str(),
+        Some("fast_check" | PUSH_GATE)
+    )
+}
+
 pub(crate) struct Admission {
     // Held until the run record (or refusal) has been persisted, never across wait().
     _lock: Option<LockGuard>,
@@ -290,7 +300,7 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
         .unwrap_or(0);
     let churn = high_file_churn(summaries.iter().zip(&history).skip(since).map(
         |(summary, round)| {
-            if matches!(round["round_cause"].as_str(), Some("fast_check" | "push")) {
+            if without_review(round) {
                 return Value::Null;
             }
             if summary["review_high_files"].is_array() {

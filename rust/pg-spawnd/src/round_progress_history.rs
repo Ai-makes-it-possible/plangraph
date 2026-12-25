@@ -111,6 +111,10 @@ pub(super) fn numbered_rounds(
             ] {
                 run[field] = first[field].clone();
             }
+            // The folded round is the first turn: its cause says whether a review stands behind it.
+            if !first["round_cause"].is_null() {
+                run["round_cause"] = first["round_cause"].clone();
+            }
             run["native_round"] = Value::Bool(true);
             for turn in &mut turns {
                 turn["writer_round"] = json!(turn["writer_round"].as_u64().unwrap() - 1);

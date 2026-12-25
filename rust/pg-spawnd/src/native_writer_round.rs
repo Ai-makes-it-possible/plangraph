@@ -83,6 +83,9 @@ pub(crate) fn resume_stop(record: &Value) -> Option<&str> {
         .or_else(|| at_cap(record).then_some("round_cap"))
 }
 
+/// Cause of a round that a refused push opened.
+pub(crate) const PUSH_GATE: &str = "push_gate";
+
 /// Record the failing observation before starting its fix and queue the shared replan on a stop.
 pub(crate) fn observe(
     driver: &mut impl Driver,

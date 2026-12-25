@@ -392,7 +392,7 @@ pub(super) fn writer_attempt(
                     if failures > PUSH_FIXES || round_cap(record) || session.is_empty() {
                         return Err((7, format!("push failed on {head}: {failure}")));
                     }
-                    if rounds::observe(driver, record, &head, "push_gate", 1, &failure)
+                    if rounds::observe(driver, record, &head, rounds::PUSH_GATE, 1, &failure)
                         .map_err(|reason| (7, reason))?
                         .is_some()
                     {
