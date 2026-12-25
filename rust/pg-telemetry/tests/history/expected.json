@@ -1,0 +1,59 @@
+{
+  "q_keeper_flow_history": {
+    "value": {
+      "findings": [
+        {"ts": null, "key": "a:IDLE", "code": "drift", "msg": "before"},
+        {"ts": null, "key": "a:FRESH", "code": "undated", "msg": "no time"},
+        {"ts": null, "key": "a:CLAIM", "code": "edge", "msg": "on the boundary"}
+      ],
+      "refusals": [{"key": "a:CLAIM", "count": 2}, {"key": "a:FRESH", "count": 3}],
+      "hidden": {"window_s": 604800, "findings": 2, "refusal_keys": 2},
+      "stalled": {"a": false, "b": false, "c": true},
+      "stall_s": 7200,
+      "critical_idle": [
+        {"key": "a:ASK", "state": "open", "last": "{-8000}", "age_s": 8000},
+        {"key": "a:IDLE", "state": "open", "last": "{-10000}", "age_s": 10000}
+      ]
+    },
+    "n": 10, "unmatched": 1, "unknown": 2, "gap": true
+  },
+  "q_wip_age": {
+    "value": {
+      "lease_warn_s": 900,
+      "review_overdue_s": 14400,
+      "items": [
+        {"key": "a:CLAIM", "state": "claimed", "claimed_by": "w1", "lease_until": "{+600}", "lease_expiring": true},
+        {"key": "a:HUMAN", "state": "claimed", "claimed_by": null, "lease_until": "{+1200}", "lease_expiring": false},
+        {"key": "a:LEASE_FAR", "state": "claimed", "claimed_by": "w2", "lease_until": "{+1200}", "lease_expiring": false},
+        {"key": "a:NOLEASE", "state": "claimed", "claimed_by": "w3", "lease_until": null, "lease_expiring": null},
+        {"key": "a:REVIEW", "state": "in_review", "review_age_s": 20000, "review_overdue": true},
+        {"key": "a:REVIEW_FRESH", "state": "in_review", "review_age_s": 3600, "review_overdue": false}
+      ]
+    },
+    "n": 6, "unmatched": 1, "unknown": 1, "gap": true
+  },
+  "q_operator_starvation": {
+    "value": [
+      {"key": "a:ASK", "project": "a", "kind": "question", "state": "open", "wait": "reply", "priority": 5, "unblocks": 2},
+      {"key": "a:HUMAN", "project": "a", "kind": "lane", "state": "claimed", "wait": null, "priority": 9, "unblocks": 1},
+      {"key": "a:STEP", "project": "a", "kind": "lane", "state": "open", "wait": null, "priority": 1, "unblocks": 1},
+      {"key": "a:CLAIM", "project": "a", "kind": "operator_wait_unlinked", "state": "claimed", "wait": "task", "priority": 3, "unblocks": 0},
+      {"key": "a:REVIEW_FRESH", "project": "a", "kind": "operator_wait_unlinked", "state": "in_review", "wait": "task", "priority": 0, "unblocks": 0}
+    ],
+    "n": 5, "unmatched": 1, "unknown": 0, "gap": true
+  },
+  "q_graph_hygiene": {
+    "value": [
+      {"code": "bad_state", "key": "b:ODD", "msg": "state 'paused' is not allowed"},
+      {"code": "corrects_not_done", "key": "b:FIX", "msg": "corrects c:STUCK which is open"},
+      {"code": "cycle", "key": "b:C1", "msg": "cycle: b:C1 -> b:C2 -> b:C1"},
+      {"code": "depends_on_cancelled", "key": "b:CANDEP", "msg": "depends on cancelled item b:DEAD"},
+      {"code": "loop_many_exits", "key": "b:LOOP2", "msg": "loop has 2 exit decisions, only one allowed"},
+      {"code": "loop_no_exit", "key": "b:LOOP", "msg": "no exit decision depends on this loop"},
+      {"code": "self_dep", "key": "b:SELF", "msg": "depends on itself"},
+      {"code": "unknown_dep", "key": "c:STUCK", "msg": "depends on unknown key c:MISSING"},
+      {"code": "unreachable_goal", "key": "b:ORPHAN", "msg": "no path to a goal"}
+    ],
+    "n": 9, "unmatched": 1, "unknown": 0, "gap": true
+  }
+}

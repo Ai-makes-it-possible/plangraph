@@ -10,7 +10,7 @@ pub const LOG_CAP: usize = 1024 * 1024;
 pub(super) fn diagnose_attempt(gh: &mut impl Github, run: u64, attempt: u32) -> Diagnosis {
     let jobs = gh
         .pages(
-            &format!("actions/runs/{run}/attempts/{attempt}/jobs?per_page=100"),
+            &pg_github_read::attempt_jobs(run, attempt.into()),
             Some("jobs"),
         )
         .unwrap_or_default();

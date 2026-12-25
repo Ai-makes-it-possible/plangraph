@@ -15,6 +15,8 @@ const FOLLOWERS: [(&str, &str, bool); 2] = [
     ("rust-test", "rust", false),
     ("postgres-fixtures", "pytest-postgres", true),
 ];
+/// The keeper report parity job, selected by more than one suite.
+const PARITY_JOB: &str = "rust-postgres";
 /// The one suite a full merge group may leave out, when it does not reach the interface.
 const PATH_BOUND: &str = "ui";
 
@@ -46,6 +48,14 @@ pub(super) fn reused(outputs: &Value) -> bool {
             .as_str()
             .is_some_and(|text| DISPATCH_EVIDENCE.is_match(text))
         && SUITES.into_iter().all(|suite| outputs[suite] == "false")
+}
+
+/// Whether the selection reaches the keeper report parity job: the database suite or the Rust suite.
+/// An output that is missing counts as selected.
+pub(super) fn parity_selected(outputs: &Value) -> bool {
+    ["pytest-postgres", "rust"]
+        .into_iter()
+        .any(|suite| outputs[suite] != "false")
 }
 
 /// Return every required job whose result fails to establish coverage.
@@ -90,7 +100,8 @@ pub(super) fn problems(needs: &Value, require_full: bool, event: &str) -> Vec<St
                 (in_affected || outputs["affected"] != "true")
                     && (local_full || outputs[leader] != "false"),
             )
-        }));
+        }))
+        .chain([(PARITY_JOB, local_full || parity_selected(outputs))]);
     for (job, required) in required {
         if required && needs[job]["result"] != "success" {
             problems.push(failure(job, &needs[job]));

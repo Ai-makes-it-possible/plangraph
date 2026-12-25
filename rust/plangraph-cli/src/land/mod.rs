@@ -120,6 +120,8 @@ mod main_state_tests;
 mod merge_body;
 mod own_replay;
 mod parallel;
+#[cfg(test)]
+mod postgres_jobs_tests;
 mod push;
 pub(crate) mod queue_admit;
 pub mod registrar;

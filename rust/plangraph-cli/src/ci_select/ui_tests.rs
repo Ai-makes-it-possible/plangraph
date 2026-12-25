@@ -185,11 +185,11 @@ fn needs(full: bool, selected: bool, result: Option<&str>) -> Value {
     }
     outputs["ui"] = json!(selected.to_string());
     let mut needs = json!({"select": {"result": "success", "outputs": outputs}});
-    for job in gate::ALWAYS
-        .into_iter()
-        .chain(selection::SUITES)
-        .chain(["rust-test", "postgres-fixtures"])
-    {
+    for job in gate::ALWAYS.into_iter().chain(selection::SUITES).chain([
+        "rust-test",
+        "postgres-fixtures",
+        "rust-postgres",
+    ]) {
         needs[job] = json!({"result": "success"});
     }
     match result {

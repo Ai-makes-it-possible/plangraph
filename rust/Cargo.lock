@@ -2409,6 +2409,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pg-github-read"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "pg-hook"
 version = "0.1.0"
 dependencies = [
@@ -2587,9 +2594,12 @@ name = "pg-telemetry"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "fancy-regex",
+ "pg-github-read",
  "postgres",
  "serde_json",
  "tempfile",
+ "zip",
 ]
 
 [[package]]
@@ -2682,6 +2692,7 @@ dependencies = [
  "libc",
  "og-memory",
  "pg-ctx",
+ "pg-github-read",
  "pg-hook",
  "pg-keeper-backup",
  "pg-page-check",

@@ -1,5 +1,7 @@
 use std::{env, fs};
 
+use pg_telemetry::github_ingest::cli;
+
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
 enum Request<'a> {
@@ -25,6 +27,12 @@ fn parse(arguments: &[String]) -> Result<Request<'_>, String> {
 
 fn run() -> Result<(), String> {
     let arguments: Vec<_> = env::args().skip(1).collect();
+    if arguments
+        .first()
+        .is_some_and(|name| cli::COMMANDS.contains(&name.as_str()))
+    {
+        return cli::run(&arguments);
+    }
     let since = match parse(&arguments)? {
         Request::Version => {
             println!("pg-telemetry {}", env!("CARGO_PKG_VERSION"));

@@ -203,6 +203,7 @@ fn ci_select_mixed_paths() {
 fn ci_select_gate_requires_linux_archive_for_full_rust() {
     let mut needs = needs(json!({"full": "true"}), &selection::SUITES);
     needs["postgres-fixtures"] = json!({"result": "success"});
+    needs["rust-postgres"] = json!({"result": "success"});
     assert_eq!(
         gate::problems(&needs, true, "pull_request"),
         ["rust-test: missing"]
@@ -244,6 +245,7 @@ fn postgres_fixture_problems(
     }
     let mut needs = needs(outputs, &selection::SUITES);
     needs["rust-test"] = json!({"result": "success"});
+    needs["rust-postgres"] = json!({"result": "success"});
     if let Some(result) = result {
         needs["postgres-fixtures"] = json!({"result": result});
     }
@@ -358,7 +360,7 @@ fn ci_select_full_candidate() {
         );
     }
     let mut needs = needs(json!({"full": "false"}), &selection::SUITES);
-    for job in ["rust-test", "postgres-fixtures"] {
+    for job in ["rust-test", "postgres-fixtures", "rust-postgres"] {
         needs[job] = json!({"result": "success"});
     }
     assert_eq!(
@@ -438,7 +440,9 @@ fn ci_select_gate_golden() {
     let cases: Vec<(Value, bool, Vec<String>)> =
         serde_json::from_str(include_str!("gate-golden.json")).unwrap();
     assert!(cases.len() > 15);
-    for (needs, full, problems) in cases {
+    for (mut needs, full, problems) in cases {
+        // The old gate knew no keeper parity job; `rust_postgres_tests` judges it.
+        needs["rust-postgres"] = json!({"result": "success"});
         assert_eq!(
             gate::problems(&needs, full, "pull_request"),
             problems,
@@ -471,7 +475,7 @@ fn ci_select_temporal_and_browser_paths() {
     }
     assert!(!selection::select(&["src/plangraph/keeper/store.py".into()])[5]);
     let mut needs = needs(json!({"full": "true"}), &selection::SUITES);
-    for job in ["rust-test", "postgres-fixtures"] {
+    for job in ["rust-test", "postgres-fixtures", "rust-postgres"] {
         needs[job] = json!({"result": "success"});
     }
     needs["browser"]["result"] = json!("failure");

@@ -1,0 +1,11 @@
+["pg-telemetry ingest-schema"]
+documentation = "docs/pipeline-baseline-telemetry.md#set-up"
+
+["pg-telemetry ingest"]
+documentation = "docs/pipeline-baseline-telemetry.md#commands"
+
+["pg-telemetry daily"]
+documentation = "docs/pipeline-baseline-telemetry.md#commands"
+
+["pg-telemetry parts"]
+documentation = "docs/pipeline-baseline-telemetry.md#commands"

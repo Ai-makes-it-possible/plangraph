@@ -64,9 +64,10 @@ that job whenever `pytest-postgres` is selected. In a merge run only
 may not: their tests read `/proc` of other processes and start user scopes, which
 a pool runner does not allow. `postgres-fixtures` runs the archive of the build
 job, or compiles itself when that job was skipped. A failed build job skips
-`postgres-fixtures` and keeps `ci-gate` red. The `pg-telemetry` parity test
-runs in the first PostgreSQL shard. After a failed helper both are skipped and
-`ci-gate` is red, because a full run needs the helper and every selected suite.
+`postgres-fixtures` and keeps `ci-gate` red. The `pg-telemetry` database tests
+run in the job `rust-postgres`, required when `pytest-postgres` or `rust` is
+selected. After a failed helper the suite jobs are skipped and `ci-gate` is red,
+because a full run needs the helper and every selected suite.
 
 ### Interface checks
 

@@ -1,0 +1,5 @@
+- The keeper baseline reports history (flow, WIP age, operator starvation, graph hygiene) beside the current reports. The reader role needs the column grants in `docs/keeper-postgres.md`, or the command fails.
+- The keeper report parity tests run in their own CI job `rust-postgres`, required by `ci-gate` when the database or Rust suite is selected.
+- `pg-telemetry ingest`, `daily`, `parts` and `ingest-schema` store GitHub pull requests, run attempts and updates of main in a telemetry schema with baseline views. The `select` job publishes its result as an artifact per run attempt.
+- `plangraph-replay` replays a deck of landed cards as paired arms and reports the discordant pairs.
+- New skill `efficiency-review`: how to read the speed and cost telemetry and compare windows.

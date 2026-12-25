@@ -1,0 +1,63 @@
+{
+  "items": [
+    {"key": "a:GOAL", "kind": "goal"},
+    {"key": "a:GATE", "kind": "gate"},
+    {"key": "a:IDLE", "created_at": "{-90000}"},
+    {"key": "a:FRESH", "created_at": "{-90000}"},
+    {"key": "a:BADSTAMP", "updated_at": "soon"},
+    {"key": "a:ASK", "kind": "question", "priority": 5, "wait": "reply", "created_at": "{-8000}"},
+    {"key": "a:CLAIM", "state": "claimed", "priority": 3, "claimed_by": "w1", "lease_until": "{+600}", "note": "We are waiting on the operator."},
+    {"key": "a:LEASE_FAR", "state": "claimed", "claimed_by": "w2", "lease_until": "{+1200}", "note": "Not waiting on operator"},
+    {"key": "a:NOLEASE", "state": "claimed", "claimed_by": "w3"},
+    {"key": "a:HUMAN", "state": "claimed", "operator": true, "priority": 9, "lease_until": "{+1200}", "note": "waiting on operator"},
+    {"key": "a:STEP", "operator": true, "priority": 1, "created_at": "{-100}"},
+    {"key": "a:REVIEW", "state": "in_review", "updated_at": "{-20000}", "description": "IDLE operator"},
+    {"key": "a:REVIEW_FRESH", "state": "in_review", "updated_at": "{-3600}", "done_criteria": "waiting on OS-12"},
+    {"key": "a:OLD", "state": "done"},
+    {"key": "b:GOAL", "kind": "goal"},
+    {"key": "b:C1"},
+    {"key": "b:C2"},
+    {"key": "b:SELF"},
+    {"key": "b:CANDEP"},
+    {"key": "b:DEAD", "state": "cancelled", "created_at": "{-100}"},
+    {"key": "b:LOOP", "kind": "loop", "created_at": "{-100}"},
+    {"key": "b:LOOP2", "kind": "loop", "created_at": "{-100}"},
+    {"key": "b:D1", "kind": "decision", "state": "done"},
+    {"key": "b:D2", "kind": "decision", "state": "done"},
+    {"key": "b:FIX", "corrects": "c:STUCK", "created_at": "{-100}"},
+    {"key": "b:ODD", "state": "paused", "created_at": "{-100}"},
+    {"key": "b:ORPHAN", "created_at": "{-100}"},
+    {"key": "c:GOAL", "kind": "goal"},
+    {"key": "c:STUCK"}
+  ],
+  "edges": [
+    ["a:GOAL", "a:GATE"],
+    ["a:GATE", "a:IDLE"], ["a:GATE", "a:FRESH"], ["a:GATE", "a:BADSTAMP"], ["a:GATE", "a:ASK"],
+    ["a:GATE", "a:CLAIM"], ["a:GATE", "a:LEASE_FAR"], ["a:GATE", "a:NOLEASE"], ["a:GATE", "a:HUMAN"],
+    ["a:GATE", "a:REVIEW"], ["a:GATE", "a:REVIEW_FRESH"],
+    ["a:REVIEW", "a:ASK"], ["a:REVIEW", "a:STEP"],
+    ["b:GOAL", "b:C1"], ["b:GOAL", "b:SELF"], ["b:GOAL", "b:CANDEP"], ["b:GOAL", "b:LOOP"],
+    ["b:GOAL", "b:D1"], ["b:GOAL", "b:D2"], ["b:GOAL", "b:FIX"], ["b:GOAL", "b:ODD"],
+    ["b:C1", "b:C2"], ["b:C2", "b:C1"], ["b:SELF", "b:SELF"], ["b:CANDEP", "b:DEAD"],
+    ["b:D1", "b:LOOP2"], ["b:D2", "b:LOOP2"],
+    ["c:GOAL", "c:STUCK"], ["c:STUCK", "c:MISSING"]
+  ],
+  "events": [
+    ["a:IDLE", "{-10000}", "created"],
+    ["a:FRESH", "{-10000}", "created"],
+    ["a:FRESH", "{-100}", "heartbeat"]
+  ],
+  "alerts": [
+    {"kind": "finding", "key": "a:IDLE", "code": "drift", "msg": "before", "last_seen": "{-1000}"},
+    {"kind": "finding", "key": "a:OLD", "code": "drift", "msg": "closed item", "last_seen": "{-10}"},
+    {"kind": "finding", "code": "global", "msg": "outside the alert window", "last_seen": "{-700000}"},
+    {"kind": "finding", "key": "a:GONE", "code": "drift", "msg": "no such item", "last_seen": "{-10}"},
+    {"kind": "refusal", "key": "a:CLAIM", "msg": "[{e-500}, {e-400}]", "n": 2, "last_seen": "{-400}"},
+    {"kind": "refusal", "key": "a:FRESH", "n": 3, "last_seen": "{-60}"},
+    {"kind": "refusal", "key": "a:IDLE", "msg": "[{e-700000}, {e-50}]", "n": 2, "last_seen": "{-50}"},
+    {"kind": "refusal", "key": "a:REVIEW", "msg": "[{e-10}]", "n": 1, "last_seen": "{-10}"},
+    {"kind": "refusal", "key": "a:ASK", "msg": "[{e-40}, {e-30}]", "n": 2, "last_seen": "{-30}", "state": "resolved"},
+    {"kind": "finding", "key": "a:FRESH", "code": "undated", "msg": "no time", "last_seen": "not a time"},
+    {"kind": "finding", "key": "a:CLAIM", "code": "edge", "msg": "on the boundary", "last_seen": "{-900}"}
+  ]
+}

@@ -1,9 +1,14 @@
 //! Read-only keeper planning reports.
 use chrono::{DateTime, Days, NaiveDate, SecondsFormat, Utc, Weekday};
-use postgres::{Client, IsolationLevel, NoTls};
+use postgres::{Client, NoTls};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+
+pub mod github_ingest;
+mod history;
+mod history_graph;
+mod snapshot;
 
 struct Item {
     project: String,
@@ -77,6 +82,15 @@ fn effective_priorities<'a>(items: &'a Items, children: &'a Edges) -> BTreeMap<&
     effective
 }
 
+/// Whether every dependency of the key is a done item.
+fn dependencies_done(key: &str, items: &Items, parents: &Edges) -> bool {
+    parents
+        .get(key)
+        .into_iter()
+        .flatten()
+        .all(|dep| items.get(dep).is_some_and(|it| it.state == "done"))
+}
+
 /// Report readiness in keeper order and expose the stored-priority dependency gauges.
 fn keeper_flow(items: &Items, parents: &Edges, children: &Edges, unmatched: usize) -> Value {
     let mut state_counts = BTreeMap::new();
@@ -94,11 +108,7 @@ fn keeper_flow(items: &Items, parents: &Edges, children: &Edges, unmatched: usiz
         });
         *counts.entry(item.state.as_str()).or_default() += 1;
         let dependencies = parents.get(key).into_iter().flatten();
-        if item.state == "open"
-            && dependencies
-                .clone()
-                .all(|dep| items.get(dep).is_some_and(|it| it.state == "done"))
-        {
+        if item.state == "open" && dependencies_done(key, items, parents) {
             ready.push(key);
         }
         if item.open_lane() {
@@ -324,7 +334,7 @@ pub fn report(dsn: &str, schema: &str, since: Option<&str>) -> Result<Value, Str
     report_client(&mut client, schema, since)
 }
 
-/// Load both reports within one read-only snapshot.
+/// Load every report within one read-only snapshot.
 pub fn report_client(
     client: &mut Client,
     schema: &str,
@@ -334,64 +344,35 @@ pub fn report_client(
     let since = since
         .map(|value| timestamp(value).ok_or("invalid --since timestamp"))
         .transpose()?;
-    let mut tx = client
-        .build_transaction()
-        .isolation_level(IsolationLevel::RepeatableRead)
-        .read_only(true)
-        .start()
-        .map_err(|_| "cannot begin read-only keeper transaction")?;
-    let clock: String = tx.query_one("SELECT to_char(transaction_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')", &[])
-        .map_err(|_| "cannot read keeper transaction time")?.get(0);
-    let as_of = timestamp(&clock).ok_or("invalid keeper transaction time")?;
-    let items: Items = tx.query(&format!("SELECT key, project, kind, state, operator, priority, estimate_h FROM {schema}.items"), &[])
-        .map_err(|_| "cannot read keeper items")?.into_iter().map(|row| {
-            (row.get(0), Item {
-                project: row.get(1), kind: row.get(2), state: row.get(3),
-                operator: row.get::<_, i64>(4) != 0, priority: row.get(5),
-                estimate: row.get::<_, Option<f64>>(6).filter(|v| v.is_finite()).unwrap_or(0.0),
-            })
-        }).collect();
-    let mut parents = Edges::new();
-    let mut children = Edges::new();
-    let mut unmatched = 0;
-    for row in tx
-        .query(&format!("SELECT src, dst FROM {schema}.edges"), &[])
-        .map_err(|_| "cannot read keeper edges")?
-    {
-        let source: String = row.get(0);
-        let target: String = row.get(1);
-        let item = items.get(&source);
-        let target_exists = items.contains_key(&target);
-        if item.is_none() || !target_exists {
-            unmatched += 1;
-        }
-        if target_exists && item.is_some_and(|it| !it.terminal()) {
-            children
-                .entry(target.clone())
-                .or_default()
-                .insert(source.clone());
-        }
-        parents.entry(source).or_default().insert(target);
-    }
-    let events = tx
-        .query(
-            &format!(
-                "SELECT key, ts, type, CASE WHEN type='review_passed' THEN payload END
-                 FROM {schema}.events ORDER BY seq"
-            ),
-            &[],
-        )
-        .map_err(|_| "cannot read keeper activity")?
-        .into_iter()
-        .map(|row| (row.get(0), row.get(1), row.get(2), row.get(3)));
-    let scan = scan_events(events, as_of, since);
-    tx.commit().map_err(|_| "cannot finish keeper snapshot")?;
+    report_snapshot(&snapshot::load(client, &schema)?, since)
+}
+
+/// Compute every report from one snapshot; `since` narrows event counts and alert records only.
+fn report_snapshot(
+    snapshot: &snapshot::Snapshot,
+    since: Option<DateTime<Utc>>,
+) -> Result<Value, String> {
+    let snapshot::Snapshot {
+        as_of,
+        items,
+        parents,
+        children,
+        unmatched,
+        events,
+        ..
+    } = snapshot;
+    let (as_of, unmatched) = (*as_of, *unmatched);
+    let scan = scan_events(events.iter().cloned(), as_of, since);
     Ok(json!({
         "as_of": as_of.to_rfc3339_opts(SecondsFormat::Micros, true),
-        "q_keeper_flow": keeper_flow(&items, &parents, &children, unmatched),
-        "q_critical_fanout": critical_fanout(&items, &children, &scan.activity, as_of, unmatched),
+        "q_keeper_flow": keeper_flow(items, parents, children, unmatched),
+        "q_critical_fanout": critical_fanout(items, children, &scan.activity, as_of, unmatched),
         "event_counts": query_result(json!(scan.counts), scan.counts.values().sum(), 0, scan.bad_events),
         "weekly_seats_missing": scan.weekly_seats,
+        "q_keeper_flow_history": history::flow_history(snapshot, since),
+        "q_wip_age": history::wip_age(snapshot),
+        "q_operator_starvation": history::operator_starvation(snapshot)?,
+        "q_graph_hygiene": history_graph::hygiene(snapshot),
     }))
 }
 

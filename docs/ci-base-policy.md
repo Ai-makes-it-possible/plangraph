@@ -40,7 +40,7 @@ The fetcher takes it only when all of this holds:
 
 - The commit being checked has two parents. Its first parent is the base of the producing merge run.
 - The entry ahead changed no path the program is built from. That is `SOURCES` in the fetcher (the
-  selector, the runner placement with its GitHub adapter, the fetcher and the `tests` workflow) and, by
+  selector, the runner placement with its GitHub adapter and `rust/pg-github-read`, the fetcher and the `tests` workflow) and, by
   file name, any `Cargo.toml`, `Cargo.lock` or toolchain pin and anything under `.cargo`.
 - The run is a `merge_group` run of the `tests` workflow of this repository. Its head is the commit
   being checked, and its queue ref names that commit's first parent. The fetcher checks this extra

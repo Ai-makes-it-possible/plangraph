@@ -440,6 +440,11 @@ first_run = "plangraph env check prints the key count"
 
 [[binary]]
 package = "plangraph-cli"
+bin = "plangraph-replay"
+not_deployed = "docs/operations/replay-deck.md: run from a checkout on the replay controller, which needs a harness program for its spawner and keeper"
+
+[[binary]]
+package = "plangraph-cli"
 bin = "host-sync"
 hosts = ["all"]
 first_run = "host-sync with no arguments reports OK for each fleet tool"

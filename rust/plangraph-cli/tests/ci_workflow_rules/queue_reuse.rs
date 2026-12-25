@@ -104,20 +104,41 @@ fn skipped(condition: &str, outputs: &BTreeMap<String, String>) -> bool {
             c
         }
     });
-    let mut depth = 0;
-    let top: String = masked
-        .filter(|&c| {
-            depth += i32::from(c == '(') - i32::from(c == ')');
-            depth == 0 && c != ')'
-        })
-        .collect();
+    // The conjuncts outside every parenthesis; a group stays whole within its conjunct.
+    let masked: String = masked.collect();
+    let (mut depth, mut top, mut parts) = (0, String::new(), vec![String::new()]);
+    for c in masked.chars() {
+        depth += i32::from(c == '(') - i32::from(c == ')');
+        if depth == 0 && c != ')' {
+            top.push(c);
+        }
+        match c {
+            '&' if depth == 0 && parts.last().is_some_and(|part| part.ends_with('&')) => {
+                parts.last_mut().unwrap().pop();
+                parts.push(String::new());
+            }
+            _ => parts.last_mut().unwrap().push(c),
+        }
+    }
+    let off = |alternative: &str| {
+        alternative
+            .trim()
+            .strip_prefix("needs.select.outputs.")
+            .and_then(|part| part.strip_suffix(" == 'true'"))
+            .and_then(|flag| outputs.get(flag))
+            .is_some_and(|value| value == "false")
+    };
+    // A part is off when it is a false flag, or a group of alternatives that are all false flags.
     !top.contains("||")
-        && top.split("&&").any(|part| {
-            part.trim()
-                .strip_prefix("needs.select.outputs.")
-                .and_then(|part| part.strip_suffix(" == 'true'"))
-                .and_then(|flag| outputs.get(flag))
-                .is_some_and(|value| value == "false")
+        && parts.iter().any(|part| {
+            let part = part.trim();
+            match part
+                .strip_prefix('(')
+                .and_then(|part| part.strip_suffix(')'))
+            {
+                Some(group) => group.split("||").all(off),
+                None => off(part),
+            }
         })
 }
 
@@ -197,6 +218,11 @@ fn a_push_of_a_passed_merge_group_commit_skips_every_suite_and_the_gate_names_th
     // A parenthesis inside a string opens no group that could hide an alternative.
     let hidden = "needs.select.outputs.rust == 'true' && contains(github.ref, '(x') || true";
     assert!(!skipped(hidden, &outputs));
+    // A group is off only when each of its alternatives is a false flag.
+    let off = "!cancelled() && (needs.select.outputs.rust == 'true' || needs.select.outputs.ui == 'true')";
+    assert!(skipped(off, &outputs));
+    let open = "!cancelled() && (needs.select.outputs.rust == 'true' || github.ref == 'x')";
+    assert!(!skipped(open, &outputs));
     let literal = "needs.select.outputs.rust == 'true' && github.ref != '(a || b)'";
     assert!(skipped(literal, &outputs));
     let wrapped = "${{ !cancelled() && needs.select.outputs.rust == 'true' }}";

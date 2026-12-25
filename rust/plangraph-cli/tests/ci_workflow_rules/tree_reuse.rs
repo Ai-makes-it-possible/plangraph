@@ -60,6 +60,7 @@ fn gate_command(
         needs[job] = json!({"result": "success"});
     }
     needs["rust-test"] = json!({"result": archive});
+    needs["rust-postgres"] = json!({"result": "success"});
     if outputs["pytest-postgres"] == "true" {
         needs["postgres-fixtures"] = json!({"result": "success"});
     }

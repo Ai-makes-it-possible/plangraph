@@ -6,6 +6,32 @@ use std::process::Stdio;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+mod history;
+
+const REQUIRED: &str = "PG_TELEMETRY_TEST_DSN is required";
+
+/// A database test never runs without an address: an unset or blank one fails it.
+fn test_dsn(value: Option<String>) -> Result<String, &'static str> {
+    value.filter(|dsn| !dsn.trim().is_empty()).ok_or(REQUIRED)
+}
+
+/// The address of the disposable database this run owns.
+fn required_dsn() -> String {
+    test_dsn(std::env::var("PG_TELEMETRY_TEST_DSN").ok()).expect(REQUIRED)
+}
+
+#[test]
+fn telemetry_parity_refuses_absent_database() {
+    for absent in [None, Some(""), Some("  ")] {
+        assert_eq!(
+            test_dsn(absent.map(str::to_owned)),
+            Err(REQUIRED),
+            "{absent:?}"
+        );
+    }
+    assert_eq!(test_dsn(Some("host=db".into())), Ok("host=db".into()));
+}
+
 /// The report must keep connection diagnostics private even when DSN parsing fails.
 #[test]
 fn a_malformed_reader_dsn_returns_a_redacted_connection_error() {
@@ -45,7 +71,7 @@ fn keeper_ready(fixture: &mut Client, schema: &str) -> serde_json::Value {
 #[test]
 #[ignore = "requires PG_TELEMETRY_TEST_DSN"]
 fn keeper_queries_share_the_full_graph_and_report_unknown_idle() {
-    let dsn = std::env::var("PG_TELEMETRY_TEST_DSN").expect("PG_TELEMETRY_TEST_DSN is required");
+    let dsn = required_dsn();
     let names = tempfile::Builder::new()
         .prefix("baseline_fixture_")
         .rand_bytes(16)
@@ -65,7 +91,12 @@ fn keeper_queries_share_the_full_graph_and_report_unknown_idle() {
             r#"CREATE SCHEMA {schema};
              CREATE ROLE {role};
              CREATE TABLE {schema}.items
-               (key text, project text, state text, kind text, operator bigint, priority bigint, estimate_h float8);
+               (key text, project text, state text, kind text, operator bigint, priority bigint, estimate_h float8,
+                wait text, claimed_by text, lease_until text, updated_at text, created_at text,
+                corrects text, note text, description text, done_criteria text);
+             CREATE TABLE {schema}.alerts
+               (id bigint, kind text, key text, code text, msg text, first_seen text, last_seen text,
+                n bigint, state text);
              CREATE TABLE {schema}.edges (src text, dst text);
              CREATE TABLE {schema}.events
                (key text, ts text, type text, seq bigint, payload text DEFAULT '{{}}');

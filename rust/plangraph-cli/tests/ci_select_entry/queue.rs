@@ -81,6 +81,7 @@ fn ci_select_queue_pins_the_range_and_the_required_package_closure() {
         "changelog-docs",
         "rust-test",
         "postgres-fixtures",
+        "rust-postgres",
     ]) {
         needs[job] = json!({"result":"success"});
     }

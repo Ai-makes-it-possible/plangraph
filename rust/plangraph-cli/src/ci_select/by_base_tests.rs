@@ -153,6 +153,8 @@ fn the_source_list_covers_what_the_selector_is_built_from() {
             "{prefix} names nothing"
         );
     }
+    // The GitHub reads of the runner placement's adapter live in their own crate.
+    assert!(listed("rust/pg-github-read/src/lib.rs"));
     let used = Regex::new(r"\b(crate|pg_worker_core)::(\{[^}]*\}|\w+(?:::\w+)?)").unwrap();
     for file in [
         "ci_select/args",

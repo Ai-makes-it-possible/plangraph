@@ -234,10 +234,30 @@ PostgreSQL schema.
 Install the `pg-telemetry` binary alongside `plangraph`, then run
 `plangraph baseline --keeper-only [--since RFC3339]` on the keeper host.
 Set `PG_TELEMETRY_DSN_FILE` to the private reader DSN file and `PG_SCHEMA`
-to the keeper schema if it differs from `keeper`. The reader needs SELECT
-on the report columns of items, edges and events. The reports share one
-repeatable-read, read-only transaction and a single timestamp. The optional
-window applies to event counts. Readiness and fanout use the full graph.
+to the keeper schema if it differs from `keeper`. The reader needs these
+grants; without them the whole command fails:
+
+```sql
+GRANT USAGE ON SCHEMA keeper TO telemetry_reader;
+GRANT SELECT (key, project, kind, state, operator, priority, estimate_h, wait,
+              claimed_by, lease_until, updated_at, created_at, corrects, note,
+              description, done_criteria) ON keeper.items TO telemetry_reader;
+GRANT SELECT (src, dst) ON keeper.edges TO telemetry_reader;
+GRANT SELECT (seq, key, ts, type, payload) ON keeper.events TO telemetry_reader;
+GRANT SELECT (id, kind, key, code, msg, first_seen, last_seen, n, state)
+      ON keeper.alerts TO telemetry_reader;
+```
+
+The reports share one repeatable-read, read-only transaction and a single
+timestamp. The optional window applies to event counts and to the alert records
+of `q_keeper_flow_history`. Readiness, fanout and the gauges use the full graph.
+
+`q_keeper_flow_history` gives stalled lanes per project, findings, refusals,
+what the display window hides, and idle critical items. `q_wip_age` gives
+expiring leases and overdue reviews, `q_operator_starvation` the items that wait
+for the operator, and `q_graph_hygiene` the graph findings. Their references
+are `store_read._alerts`, `oversight.r3_critical_idle`, `store_needs` and
+`views.validate`. Each carries `unknown` for what the data cannot prove.
 Both ready lists sort by inherited priority, then by direct unblock count,
 estimate and item key. The tie and lower-priority dependency gauges use the
 stored priority.
@@ -253,7 +273,9 @@ week. The metric measures flags recorded in the same event snapshot as the
 baseline counts.
 
 The PostgreSQL fixture runs with
-`cargo test -p pg-telemetry --test postgres -- --ignored` from `rust`.
+`cargo test -p pg-telemetry --test postgres -- --ignored` from `rust`, in CI as
+the job `Keeper report parity on PostgreSQL` (`rust-postgres`). It runs when the
+database or the Rust suite is selected, and `ci-gate` requires it then.
 The default run of the `postgres` target checks that malformed reader connection
 strings receive a generic error. That check needs no database.
 Set `PG_TELEMETRY_TEST_DSN` to a disposable PostgreSQL database for fixture

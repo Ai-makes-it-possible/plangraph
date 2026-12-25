@@ -92,3 +92,19 @@ fn agents_names_every_skill_directory_and_the_integration_branches() {
         assert!(agents.contains(branch), "AGENTS.md does not name {branch}");
     }
 }
+
+#[test]
+fn agents_indexes_efficiency_review_trigger_and_path() {
+    let agents = read("AGENTS.md");
+    let lines: Vec<_> = agents
+        .lines()
+        .filter(|line| line.contains("skills/efficiency-review/SKILL.md"))
+        .collect();
+    assert_eq!(lines.len(), 1, "one index line: {lines:?}");
+    let trigger = lines[0].split_once(':').map_or("", |(_, text)| text.trim());
+    assert!(
+        !trigger.is_empty(),
+        "no trigger after the colon: {}",
+        lines[0]
+    );
+}

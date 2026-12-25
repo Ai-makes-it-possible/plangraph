@@ -291,3 +291,5 @@ postgres docs/keeper/keeper-decision-close.md
 postgres tests/fixtures/md_sync/decisions-log.md
 postgres tests/fixtures/md_sync/sample_answers.md
 postgres tests/fixtures/md_sync/sample_questions.md
+# plangraph-cli replay_deck tests read the committed deck.
+configuration/replay-deck.toml

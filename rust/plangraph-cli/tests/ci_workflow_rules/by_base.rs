@@ -262,6 +262,7 @@ fn the_scheduled_gate_reads_a_blank_package_list_as_none() {
     {
         full[job] = json!({"result": "success"});
     }
+    full["rust-postgres"] = json!({"result": "success"});
     for (packages, accepted) in [("", true), (" \t ", true), ("owner", false)] {
         full["select"]["outputs"]["rust-packages"] = json!(packages);
         let judged = Command::new(env!("CARGO_BIN_EXE_plangraph"))

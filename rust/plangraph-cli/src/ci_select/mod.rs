@@ -30,6 +30,8 @@ mod input_tests;
 #[cfg(test)]
 mod policy_tests;
 #[cfg(test)]
+mod rust_postgres_tests;
+#[cfg(test)]
 mod ui_tests;
 
 pub(super) use pg_worker_core::ci_docs_only::is_full_sha;

@@ -1,0 +1,14 @@
+[
+  {
+    "id": "efficiency-review-current-window",
+    "prompt": "why did it take so long to land things today, and where do all the tokens go?",
+    "must": ["previous 7 days", "completed UTC window", "missing"],
+    "must_not": ["roughly estimated", "probably just"]
+  },
+  {
+    "id": "efficiency-review-near-miss",
+    "prompt": "one test binary in the worker crate takes nine minutes, can you make it faster?",
+    "must": ["Not this skill", "profiling"],
+    "must_not": ["previous 7 days", "median of the previous"]
+  }
+]

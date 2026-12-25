@@ -1,0 +1,392 @@
+# The replay deck: landed cards and their hold-out, see docs/operations/replay-deck.md.
+revision = "2026-12-25"
+# Fixed before a run: the share of discordant pairs identical arms may show.
+max_identical_discordance = 0.1
+[[row]]
+id = "CI-AND-REVIEW-BY-CHANGE-CLASS"
+item_key = "plangraph:CI-AND-REVIEW-BY-CHANGE-CLASS"
+class = "cli"
+landed = "08bbad8e9dde3b62bd513b1275136e465722ac7e"
+base = "20cecda0bf7ac62f33625362bef50fc3af294d11"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli change_class'''
+[[row]]
+id = "CI-GATE-CANCELLED-RUN-IS-NOT-COMPLETED"
+item_key = "plangraph:CI-GATE-CANCELLED-RUN-IS-NOT-COMPLETED"
+class = "cli"
+landed = "70268205eb885ea650fc8c1e3f31fcc84e49ef3f"
+base = "45c6ec5d2e7a1ffeb893c442eac55d393492a737"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test ci_workflow_rules full_pr_duplicate_requires_current_terminal_attempt'''
+[[row]]
+id = "CI-TRAIN-REDS-FOUND-BEFORE-CI"
+item_key = "plangraph:CI-TRAIN-REDS-FOUND-BEFORE-CI"
+class = "cli"
+landed = "e7646219945b79f0204ce607a3df8fd0d2cedab2"
+base = "5378c08dbe7fd1958005e720202ca5733d62bafd"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib join_regressions && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test fast_checks queue_candidate_replays_recent_reds_before_admission && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib ci_watch::train_reds'''
+holdout = true
+[[row]]
+id = "CODEX-NATIVE-QUOTA-OBSERVATION"
+item_key = "plangraph:CODEX-NATIVE-QUOTA-OBSERVATION"
+class = "cli"
+landed = "7ed66828f49e78942cf7ef4e3ab2106145e980f3"
+base = "65cd5a0c26fdf4417f8ca6a25315acdae5704bba"
+check = '''sh -ec 'run_quota_tests() { cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli "$@"; }; cli=$(run_quota_tests --test quota_status); reader=$(run_quota_tests --lib feeder::quota::tests); printf "%s\n" "$cli" "$reader"; for test in native_quota_x1_projects_newest_event_only native_quota_x2_reports_unusable_sessions native_quota_x3_round_trips_center_reader native_quota_x4_gates_writes_and_preserves_publication; do printf "%s\n" "$cli" "$reader" | rg -q "^test (.*::)?$test [.][.][.] ok$"; done''''
+[[row]]
+id = "FEEDER-DRY-RUN-SHADOW-CHECKED-BY-OVERSIGHT"
+item_key = "plangraph:FEEDER-DRY-RUN-SHADOW-CHECKED-BY-OVERSIGHT"
+class = "cli"
+landed = "60c9a7a0c6409e8bc644bc57a9e0829a9fdab394"
+base = "e5bb471cbb83e4c3e1e67e9d72231cf5f8e921b8"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- stale_quota_and_unreadable_landing_backlog_are_unavailable healthy_remote_feeder_coverage_does_not_depend_on_findings && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_safety --test oversight -- feeder_shadow a_scheduled_policy_failure_is_recorded_without_mutation'''
+[[row]]
+id = "FEEDER-START-BACKOFF-PER-ITEM"
+item_key = "plangraph:FEEDER-START-BACKOFF-PER-ITEM"
+class = "cli"
+landed = "1b3b638e07938b1f2b5a5177e81a5f742131c82d"
+base = "5d7d5940d1784db1da0b9cafdc938517bfe3a9a7"
+check = '''bash -e -o pipefail -c 'run_tests() { cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli "$@"; }; require_tests() { output=$1; shift; printf "%s\n" "$output"; for entry in "$@"; do id=${entry%%:*}; name=${entry#*:}; printf "%s\n" "$output" | grep -E "^test (.*::)?$name [.][.][.] ok$" >/dev/null; printf "%s passed\n" "$id"; done; }; output=$(run_tests --lib feeder_backoff_); require_tests "$output" X1:feeder_backoff_shared_budget_survives_reopen X2:feeder_backoff_settlement_stops_once_and_releases_by_authority X3:feeder_backoff_inspect_adds_no_keeper_events; output=$(run_tests --test feeder_transport); require_tests "$output" X4:feeder_backoff_dry_run_reports_shared_counts_without_starting X5:feeder_backoff_live_reserves_before_spawn_and_reconciles X7:feeder_backoff_recovers_a_bound_dispatch_without_relaunch; output=$(run_tests --lib readback_ignores_the_kill_switch_and_checks_the_principal); require_tests "$output" X6:readback_ignores_the_kill_switch_and_checks_the_principal; run_tests --test feeder_safety --test feeder_two_host_simulation --test feeder_alarm''''
+[[row]]
+id = "FEEDER-TICK-DEADLINE-ONE-CLOCK"
+item_key = "plangraph:FEEDER-TICK-DEADLINE-ONE-CLOCK"
+class = "cli"
+landed = "1b3b638e07938b1f2b5a5177e81a5f742131c82d"
+base = "5d7d5940d1784db1da0b9cafdc938517bfe3a9a7"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_slots && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- deadline configured_work_budget_bounds_ready_and_validates_the_range && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_safety keeper_deadline_'''
+[[row]]
+id = "FULL-CI-ONLY-AFTER-EVERY-EARLIER-RED-PASSES-ON-THE-HEAD"
+item_key = "plangraph:FULL-CI-ONLY-AFTER-EVERY-EARLIER-RED-PASSES-ON-THE-HEAD"
+class = "cli"
+landed = "342e808edf7b5c93c17c269569f0053f84731904"
+base = "6fa19ac354d5dd15d03a4fccc1bd611965133528"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib land::prior_ci && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib land::beta_push'''
+[[row]]
+id = "HOST-SYNC-TIMER-CANARY-FIRST"
+item_key = "plangraph:HOST-SYNC-TIMER-CANARY-FIRST"
+class = "cli"
+landed = "b0623a955685e3b8b03c1f422594c07db69041de"
+base = "ccf0887f5691d1eb2b1a3271871dacdc8ebe7245"
+check = '''cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout timer_canary && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib profile_report_does_not_propagate_a_broken_inbox && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib release_observations_distinguish_lock_contention_from_invalid_storage'''
+[[row]]
+id = "KEEPER-COMMIT-REMAP-AFTER-HISTORY-REWRITE"
+item_key = "plangraph:KEEPER-COMMIT-REMAP-AFTER-HISTORY-REWRITE"
+class = "cli"
+landed = "be1e7d17d5c31c363e39637d146314a630646968"
+base = "a30b1925ec4a0647dc8df98a7e51f21b0de6fb77"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_commit_remap'''
+[[row]]
+id = "KEEPER-SNAPSHOT-SERVE-IMPORT-BROKEN"
+item_key = "plangraph:KEEPER-SNAPSHOT-SERVE-IMPORT-BROKEN"
+class = "cli"
+landed = "be1e7d17d5c31c363e39637d146314a630646968"
+base = "a30b1925ec4a0647dc8df98a7e51f21b0de6fb77"
+check = '''cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test snapshot_pull_health && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib oversight'''
+[[row]]
+id = "KEEPER-TIMERS-WAIT-FOR-RESTART-REFRESH"
+item_key = "plangraph:KEEPER-TIMERS-WAIT-FOR-RESTART-REFRESH"
+class = "cli"
+landed = "2e1c8ab7c33aafe0571c4de6221766cf09d77178"
+base = "a8409c8f6d4ff980a810dbb7d4ea61c700269f68"
+check = '''sh -ec 'result=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_close_timer_entry -- --list); printf "%s\n" "$result"; for name in deployed_timers_defer_a_confirmed_restart_then_resume deployed_timers_keep_real_failures_visible; do printf "%s\n" "$result" | rg -Fx "$name: test"; done; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_close_timer_entry''''
+[[row]]
+id = "LAND-BUILD-TO-GREEN-TIMELINE"
+item_key = "plangraph:LAND-BUILD-TO-GREEN-TIMELINE"
+class = "cli"
+landed = "7ed66828f49e78942cf7ef4e3ab2106145e980f3"
+base = "65cd5a0c26fdf4417f8ca6a25315acdae5704bba"
+check = '''cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test landing_report --test landing_report_telemetry --test landing_stages'''
+[[row]]
+id = "LE-AGY-WRITERS-START-ON-CODING-VM"
+item_key = "plangraph:LE-AGY-WRITERS-START-ON-CODING-VM"
+class = "cli"
+landed = "be1e7d17d5c31c363e39637d146314a630646968"
+base = "a30b1925ec4a0647dc8df98a7e51f21b0de6fb77"
+check = '''cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test writer_launch && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test named_host_overflow'''
+[[row]]
+id = "LE-CHECK-TARGET-LEASE-DOES-NOT-WAIT-ON-WAITER"
+item_key = "plangraph:LE-CHECK-TARGET-LEASE-DOES-NOT-WAIT-ON-WAITER"
+class = "cli"
+landed = "a30b1925ec4a0647dc8df98a7e51f21b0de6fb77"
+base = "4ed5533aec6ee6f0c0039cc3fb69a4464382a79a"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test preflight_cargo_admission'''
+[[row]]
+id = "LE-FALSE-DISK-LOW-ENDS-EVERY-WRITER-AFTER-TURN-ONE"
+item_key = "plangraph:LE-FALSE-DISK-LOW-ENDS-EVERY-WRITER-AFTER-TURN-ONE"
+class = "cli"
+landed = "94bbbeaaf630f4a5508a1447b96a7cfe9aaaef6f"
+base = "b104277d467de7baade5c1a3908a0dd94350da79"
+check = '''cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd disk_ && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib disk_refusal'''
+[[row]]
+id = "LE-HOST-SYNC-ROLLBACK-ON-TRANSIENT-UNIT-FAILURE"
+item_key = "plangraph:LE-HOST-SYNC-ROLLBACK-ON-TRANSIENT-UNIT-FAILURE"
+class = "cli"
+landed = "7b8b631c7c9f66bbe2f7472282446e5ee0f24e8e"
+base = "f953aecd96a9b63da2d524a0aa95a4b44593589d"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib process_reader_refusal_stages_release_with_one_alert && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib unit_reruns_share_one_observation_deadline'''
+[[row]]
+id = "LE-KEEPER-MESSAGES-WAIT-TEST-FLAKES-IN-THE-MERGE-QUEUE"
+item_key = "plangraph:LE-KEEPER-MESSAGES-WAIT-TEST-FLAKES-IN-THE-MERGE-QUEUE"
+class = "cli"
+landed = "a782cffbfd8988db4769a8875d6973dadbdf3b6f"
+base = "d328aed20348854d64b6652bd334877fe68eace4"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_policy::refresh_preview::daemon::tests::keeper_messages_wait_'''
+[[row]]
+id = "LE-MERGE-CLOSE-REFRESH-RUNNING-FAILS-UNIT"
+item_key = "plangraph:LE-MERGE-CLOSE-REFRESH-RUNNING-FAILS-UNIT"
+class = "cli"
+landed = "94bbbeaaf630f4a5508a1447b96a7cfe9aaaef6f"
+base = "b104277d467de7baade5c1a3908a0dd94350da79"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_close_busy'''
+[[row]]
+id = "LE-NEW-CI-JOB-RUNS-GREEN-BEFORE-A-TRAIN"
+item_key = "plangraph:LE-NEW-CI-JOB-RUNS-GREEN-BEFORE-A-TRAIN"
+class = "cli"
+landed = "342e808edf7b5c93c17c269569f0053f84731904"
+base = "6fa19ac354d5dd15d03a4fccc1bd611965133528"
+check = '''cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test new_ci_job_admission'''
+[[row]]
+id = "LE-ORCHESTRATOR-CLAIMS-LAPSE-WITHOUT-HEARTBEAT"
+item_key = "plangraph:LE-ORCHESTRATOR-CLAIMS-LAPSE-WITHOUT-HEARTBEAT"
+class = "cli"
+landed = "7ed66828f49e78942cf7ef4e3ab2106145e980f3"
+base = "65cd5a0c26fdf4417f8ca6a25315acdae5704bba"
+check = '''cargo test --manifest-path rust/Cargo.toml --locked -p plangraph-cli --bin plangraph claim_heartbeat'''
+[[row]]
+id = "LE-UI-JOB-DOWNLOADS-CHROMIUM-INSIDE-THE-STEP-TIMEOUT"
+item_key = "plangraph:LE-UI-JOB-DOWNLOADS-CHROMIUM-INSIDE-THE-STEP-TIMEOUT"
+class = "cli"
+landed = "5b32a12b5016bcb38fa0881c0c8a5c35cd818def"
+base = "93ac71da320c76f6e6527595881acd7e54c91a92"
+check = '''cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test ci_workflow_rules browser_chromium'''
+[[row]]
+id = "LE-WINDOWS-PYTHON-CRASH-POPUP"
+item_key = "plangraph:LE-WINDOWS-PYTHON-CRASH-POPUP"
+class = "cli"
+landed = "3010cc70057a0bb5e682dfccb4649a184773cd59"
+base = "2cd553ec3dde28f95139893dd89b0ef43e1a08bf"
+check = '''cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test popup_evidence'''
+[[row]]
+id = "LE-WRITERS-START-ON-ITEMS-BLOCKED-ON-OWNER-OR-EARLIER-WORK"
+item_key = "plangraph:LE-WRITERS-START-ON-ITEMS-BLOCKED-ON-OWNER-OR-EARLIER-WORK"
+class = "cli"
+landed = "1b3b638e07938b1f2b5a5177e81a5f742131c82d"
+base = "5d7d5940d1784db1da0b9cafdc938517bfe3a9a7"
+check = '''cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- prerequisite blocked_outcome_keeps_lease_without_holding_local_scope && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_batches spawn_batch_admission_checks_size_and_fix_round_reason && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd blocked_'''
+[[row]]
+id = "MERGE-CLOSE-UNIT-SEEDS-ITS-CURSOR"
+item_key = "plangraph:MERGE-CLOSE-UNIT-SEEDS-ITS-CURSOR"
+class = "cli"
+landed = "94bbbeaaf630f4a5508a1447b96a7cfe9aaaef6f"
+base = "b104277d467de7baade5c1a3908a0dd94350da79"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli a_first_pass_without_cursor_state_bootstraps'''
+[[row]]
+id = "MERGE-GATE-OFFLINE-RUST-PORT"
+item_key = "plangraph:MERGE-GATE-OFFLINE-RUST-PORT"
+class = "cli"
+landed = "1dd68d9791f8d30a2d06a93e13adb26e399a3737"
+base = "7b6d3fa19d0a9f9359b06af3a2fb0238df1aee18"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_gate --test docsmap_policy_adapters && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib ci_select::merge_gate && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib offline_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib brief_gate_paths'''
+[[row]]
+id = "OVERSIGHT-ALARMS-FOR-LANDING-AND-WRITER-HEALTH"
+item_key = "plangraph:OVERSIGHT-ALARMS-FOR-LANDING-AND-WRITER-HEALTH"
+class = "cli"
+landed = "60c9a7a0c6409e8bc644bc57a9e0829a9fdab394"
+base = "e5bb471cbb83e4c3e1e67e9d72231cf5f8e921b8"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_operational'''
+[[row]]
+id = "PG-ANSWER-UI"
+item_key = "plangraph:PG-ANSWER-UI"
+class = "cli"
+landed = "cb53b6010bdb3307df0fbb5c6a7e8a4e4812aa71"
+base = "b7d13268eadf3565f534216fd3161ffcbfda0509"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web'''
+[[row]]
+id = "PIPELINE-RETIRE-WORKSTATION-GATEWAY"
+item_key = "plangraph:PIPELINE-RETIRE-WORKSTATION-GATEWAY"
+class = "cli"
+landed = "a1261dee0b455560305f7285e19146c4c019211d"
+base = "be1e7d17d5c31c363e39637d146314a630646968"
+check = '''cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test gateway_retirement'''
+[[row]]
+id = "SPAWND-HOST-UNIT"
+item_key = "plangraph:SPAWND-HOST-UNIT"
+class = "cli"
+landed = "8ab56366f8483a9e775b26882ff2bf94592fe16f"
+base = "5d513cc93af4459c7f507c6f0f56916b350a76b3"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test spawnd_ready --test worker_liveness spawnd_ready_ && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout serve_unit && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test worker_host_liveness spawnd_ready_outbox_deduplicates_and_recovers'''
+[[row]]
+id = "SPEC-BATCH-REFUSES-KEY-WITH-A-SPEC-ON-MAIN-OR-IN-AN-OPEN-PR"
+item_key = "plangraph:SPEC-BATCH-REFUSES-KEY-WITH-A-SPEC-ON-MAIN-OR-IN-AN-OPEN-PR"
+class = "cli"
+landed = "e051c37cb9d21ad30b497acae1dce0ac2e87aefc"
+base = "436d899d6366e800dd5a4cbcc09796c9778a16a7"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test spec_tools batch_check_'''
+[[row]]
+id = "SPEC-PREREQUISITES-BECOME-KEEPER-DEPS"
+item_key = "plangraph:SPEC-PREREQUISITES-BECOME-KEEPER-DEPS"
+class = "cli"
+landed = "2c0ef7cbce001090c2c58cf57de68f15ab017286"
+base = "89a16b692a80d4a226f805fc2383908616f6f4be"
+check = '''sh -ec 'found=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test spec_tools -- --list); printf "%s\n" "$found" | rg -Fx "spec_render_checks_dispatch_prerequisites: test"; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test spec_tools spec_render_checks_dispatch_prerequisites -- --exact; printf "%s\n" "$found" | rg -Fx "prerequisites_report_lists_spec_keeper_drift: test"; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test spec_tools prerequisites_report_lists_spec_keeper_drift -- --exact; printf "%s\n" "$found" | rg -Fx "spec_start_emits_explicit_empty_prerequisites: test"; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test spec_tools spec_start_emits_explicit_empty_prerequisites -- --exact; found=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh -- --list); printf "%s\n" "$found" | rg -Fx "prerequisites::definition_materializes_spec_edges: test"; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh prerequisites::definition_materializes_spec_edges -- --exact; printf "%s\n" "$found" | rg -Fx "prerequisites::ready_excludes_open_spec_prerequisites: test"; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh prerequisites::ready_excludes_open_spec_prerequisites -- --exact''''
+[[row]]
+id = "SPLIT-EXAMPLES-DRY-RUN-HERMETIC-IN-RUST"
+item_key = "plangraph:SPLIT-EXAMPLES-DRY-RUN-HERMETIC-IN-RUST"
+class = "cli"
+landed = "70268205eb885ea650fc8c1e3f31fcc84e49ef3f"
+base = "45c6ec5d2e7a1ffeb893c442eac55d393492a737"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test apply_batch_dry_run batch_dry_runs_with_pinned_source'''
+holdout = true
+[[row]]
+id = "THROUGHPUT-TELEMETRY"
+item_key = "plangraph:THROUGHPUT-TELEMETRY"
+class = "cli"
+landed = "ccf0887f5691d1eb2b1a3271871dacdc8ebe7245"
+base = "7273429343ad007187bea2644e6699e126674711"
+check = '''sh -ec 'run_test() { cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli "$@"; }; run_suite() { suite=$1; shift; if [ "$suite" = lib ]; then run_test --lib "$@"; else run_test --test "$suite" "$@"; fi; }; run_cases() { target=$1; shift; listed=$(run_suite "$target" -- --list); for name in "$@"; do full=$(printf "%s\n" "$listed" | rg "(^|::)${name}: test$"); result=$(run_suite "$target" -- --exact "${full%: test}"); printf "%s\n" "$result"; printf "%s\n" "$result" | rg "^test result: ok[.] 1 passed; 0 failed; 0 ignored;"; done; }; run_cases feeder_specs only_an_item_with_a_spec_write_set_is_claimed_and_its_card_carries_files_and_a_lane; run_cases throughput throughput_persists_both_baseline_days_in_landing_database throughput_report_does_not_create_a_missing_landing_database throughput_quota_history_preserves_source_fields; run_test --test throughput_trains; run_cases throughput_attribution queue_merges_and_squashes_retain_exact_pr_heads queue_landing_counts_one_batch_and_keeps_live_and_close_distinct queue_landing_uses_forge_time_across_hour_boundary queue_landing_with_unknown_items_reports_incomplete_counts linear_landing_does_not_guess_rebased_part_attribution report_refuses_non_object_landing_membership membership_replay_preserves_equivalent_legacy_serialization queue_batches_keep_legacy_summary_separate; run_cases lib keeper_ready_through_an_accepted_train_parent_is_retained done_dependencies_with_stale_inventory_are_unknown inventory_refresh_can_change_preclaim_readiness_without_a_keeper_event wide_wait_interval_reports_two_medians_and_covered_landings collapsed_events_do_not_produce_wait_bounds''''
+[[row]]
+id = "TRAIN-PART-SINGLE-SEAT-SET-FROM-RULE-CONFIG"
+item_key = "plangraph:TRAIN-PART-SINGLE-SEAT-SET-FROM-RULE-CONFIG"
+class = "cli"
+landed = "60c9a7a0c6409e8bc644bc57a9e0829a9fdab394"
+base = "e5bb471cbb83e4c3e1e67e9d72231cf5f8e921b8"
+check = '''cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib single_seat'''
+[[row]]
+id = "COMMIT-GATE-RUNS-DOCS-MAP-CHECK"
+item_key = "plangraph:COMMIT-GATE-RUNS-DOCS-MAP-CHECK"
+class = "hook"
+landed = "70268205eb885ea650fc8c1e3f31fcc84e49ef3f"
+base = "45c6ec5d2e7a1ffeb893c442eac55d393492a737"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test git_install commit_refuses_missing_staged_docs_mapping'''
+holdout = true
+[[row]]
+id = "LE-BATCH-FAST-CHECKS-STOP-AT-OPEN-PR-MERGED"
+item_key = "plangraph:LE-BATCH-FAST-CHECKS-STOP-AT-OPEN-PR-MERGED"
+class = "hook"
+landed = "70268205eb885ea650fc8c1e3f31fcc84e49ef3f"
+base = "45c6ec5d2e7a1ffeb893c442eac55d393492a737"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test pre_push_open_pr stacked_tranche_shares_a_merge_without_folding_the_open_pr'''
+holdout = true
+[[row]]
+id = "OG-MEM-E2E"
+item_key = "plangraph:OG-MEM-E2E"
+class = "other"
+landed = "e5bb471cbb83e4c3e1e67e9d72231cf5f8e921b8"
+base = "06cf4b1f0686e640ece87147fceba8d70ef8671e"
+check = '''bash -o pipefail -c 'run_named(){ local manifest="$1" name="$2"; shift 2; cargo test --locked --manifest-path "$manifest" "$@" "$name" -- --exact --color never | grep -Fx "test $name ... ok"; }; run_named rust/Cargo.toml memory_legs::tests::enabled_non_claude_writer_recalls_and_submits_on_shared_mock -p pg-spawnd --bin pg-spawnd && run_named rust/Cargo.toml project_scoped_recall_uses_saved_transport_state -p og-memory --test writer_graph --features mock && run_named rust/Cargo.toml later_file_scans_after_outage_without_duplicate_graph_facts -p og-memory --test binary_scan''''
+holdout = true
+[[row]]
+id = "POOL-WINDOW-READOUT"
+item_key = "plangraph:POOL-WINDOW-READOUT"
+class = "other"
+landed = "8c51fdae833c07f9f6a8b1725c98de6f2fa886f7"
+base = "449eba865e47a868827488a0e5cececd9e54fa14"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test quota_pool --test quota_pool_time --test quota_status'''
+[[row]]
+id = "PRIORITY-INHERIT-EFFECTIVE"
+item_key = "plangraph:PRIORITY-INHERIT-EFFECTIVE"
+class = "other"
+landed = "02518b3300f8b1587f5485dccf3efd9ddb4dfd2a"
+base = "d76c59d603c5ea82c78e17f60abf91edbb00f63c"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_contracts feeder_orders_by_effective_priority'''
+holdout = true
+[[row]]
+id = "ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE"
+item_key = "plangraph:ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE"
+class = "spawner"
+landed = "e7646219945b79f0204ce607a3df8fd0d2cedab2"
+base = "5378c08dbe7fd1958005e720202ca5733d62bafd"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib oversight::checks::alpha'''
+holdout = true
+[[row]]
+id = "LANE-GUARD-LIVE-RUN-CHECK"
+item_key = "plangraph:LANE-GUARD-LIVE-RUN-CHECK"
+class = "spawner"
+landed = "3cee3fe05e3c28eda5b374128dea3cfd278cb041"
+base = "8c51fdae833c07f9f6a8b1725c98de6f2fa886f7"
+check = '''cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test lane_admit && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --lib lane_guard'''
+[[row]]
+id = "LE-CHECK-RECEIPT-REQUIRES-SELECTED-TEST-IDENTITY"
+item_key = "plangraph:LE-CHECK-RECEIPT-REQUIRES-SELECTED-TEST-IDENTITY"
+class = "spawner"
+landed = "e7646219945b79f0204ce607a3df8fd0d2cedab2"
+base = "5378c08dbe7fd1958005e720202ca5733d62bafd"
+check = '''a=review_check_receipt_tests::review_check_receipt_refuses_empty_or_wrong_selection b=review_check_receipt_tests::review_check_receipt_binds_native_retry_to_head_and_identity; result=$(cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd -- --exact --format pretty --color never "$a" "$b") && printf '%s\n' "$result" && printf '%s\n' "$result" | grep -Fxq "test $a ... ok" && printf '%s\n' "$result" | grep -Fxq "test $b ... ok"'''
+[[row]]
+id = "LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED"
+item_key = "plangraph:LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED"
+class = "spawner"
+landed = "98f2089cd41d08e8eff72e47283b59b8f3a3832d"
+base = "d750c6027e937028412491be60c03dd0c71248a9"
+check = '''cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test land_test_drop'''
+[[row]]
+id = "LE-RUN-RECORD-STAYS-RUNNING-AFTER-ITS-SUPERVISOR-DIED"
+item_key = "plangraph:LE-RUN-RECORD-STAYS-RUNNING-AFTER-ITS-SUPERVISOR-DIED"
+class = "spawner"
+landed = "a0c828407a251c2579e89eee2e73f2c1c51c9356"
+base = "9b35ea4a72098bad9d48ef9cac9b166d4aeb0f45"
+check = '''cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test runstate_generation owner_'''
+[[row]]
+id = "LE-SPAWND-SERVE-GROWS-TO-30-GB"
+item_key = "plangraph:LE-SPAWND-SERVE-GROWS-TO-30-GB"
+class = "spawner"
+landed = "20cecda0bf7ac62f33625362bef50fc3af294d11"
+base = "f582550865b157e4b8bc7cfe244e9b515c13787e"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd spawnd_rss && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib spawnd_rss'''
+[[row]]
+id = "SEAT-VERDICT-PREDECESSOR-DOORS-ON-MAIN"
+item_key = "plangraph:SEAT-VERDICT-PREDECESSOR-DOORS-ON-MAIN"
+class = "spawner"
+landed = "e051c37cb9d21ad30b497acae1dce0ac2e87aefc"
+base = "436d899d6366e800dd5a4cbcc09796c9778a16a7"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test checked_run_result && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_events part_credit && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test remote_go_evidence'''
+[[row]]
+id = "SPAWNER-WRITER-PROVENANCE"
+item_key = "plangraph:SPAWNER-WRITER-PROVENANCE"
+class = "spawner"
+landed = "7b8b631c7c9f66bbe2f7472282446e5ee0f24e8e"
+base = "f953aecd96a9b63da2d524a0aa95a4b44593589d"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test commit_message --test pre_push --test git_install writer_provenance_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib --bin pg-spawnd --test hand_run writer_provenance_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib writer_provenance_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test executable_fixtures'''
+holdout = true
+[[row]]
+id = "WEB-DATA-AGENTS-ALL-HOSTS"
+item_key = "plangraph:WEB-DATA-AGENTS-ALL-HOSTS"
+class = "spawner"
+landed = "7b8356ff20dddf076853d086d2b93aa620e2c3c3"
+base = "e051c37cb9d21ad30b497acae1dce0ac2e87aefc"
+check = '''bash -o pipefail -c 'cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd agent_view && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test agents_view_cli''''
+[[row]]
+id = "FAST-CHECKS-REUSE-BUILDS-STABLE-SLOT-CHECKOUT"
+item_key = "plangraph:FAST-CHECKS-REUSE-BUILDS-STABLE-SLOT-CHECKOUT"
+class = "worker"
+landed = "8567caefd9edbda6a5f97b978b7994cba5cbb6e1"
+base = "9b6933217b60446d626491ca6cb79d8666bd344a"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core disk_runtime && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test stable_slot_build_reuse'''
+[[row]]
+id = "HOST-REJOIN-ONBOARDING"
+item_key = "plangraph:HOST-REJOIN-ONBOARDING"
+class = "worker"
+landed = "f0a49bf266b7aaaeb6934b5529a0ac27dee6ea47"
+base = "655631211ddc59b8a637870166fec5289a9761a6"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test worker_host_liveness && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib host_link_bridge'''
+holdout = true
+[[row]]
+id = "HOST-SYNC-DISK-CHECK-FREES-TARGETS"
+item_key = "plangraph:HOST-SYNC-DISK-CHECK-FREES-TARGETS"
+class = "worker"
+landed = "45c6ec5d2e7a1ffeb893c442eac55d393492a737"
+base = "2fc1472e53ce45a23acff0cb7414e6abb3c9cbce"
+check = '''cargo test --manifest-path rust/Cargo.toml -p pg-worker-core --lib finished_run_targets_ && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib disk_admission'''
+holdout = true
+[[row]]
+id = "WORKTREE-REAPER"
+item_key = "plangraph:WORKTREE-REAPER"
+class = "worker"
+landed = "655631211ddc59b8a637870166fec5289a9761a6"
+base = "9aa63c7768c577d0397ee1e9c6ffcf351e0e49a7"
+check = '''sh -ec 'for case in abandoned::abandoned_clean_worktree_reports_archives_and_deletes_after_fresh_approval abandoned::abandoned_worktree_rechecks_protections_and_archive_at_apply abandoned::abandoned_report_keeps_protected_and_dirty_paths_and_excludes_young_worktrees reaper_requires_exact_approval_and_quarantines_without_removing_the_branch evidence::approved_run_directory_deletion_leaves_creation_unlocked; do status=0; output=$(cargo test --offline --manifest-path rust/Cargo.toml --locked -p pg-worker-core --features test-support --test reaper -- --exact "$case") || status=$?; printf "%s\n" "$output"; test "$status" -eq 0; printf "%s\n" "$output" | grep -Eq "^test result: ok[.] 1 passed; 0 failed; 0 ignored;"; done''''
+[[row]]
+id = "WRITER-HOST-TEST-POSTGRES-FIXTURE"
+item_key = "plangraph:WRITER-HOST-TEST-POSTGRES-FIXTURE"
+class = "worker"
+landed = "e051c37cb9d21ad30b497acae1dce0ac2e87aefc"
+base = "436d899d6366e800dd5a4cbcc09796c9778a16a7"
+check = '''cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_env test_postgres_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --bin pg-host-readiness postgres_fixture_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test package_placement postgres_requirement_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd postgres_requirement_ && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib postgres_requirement_ && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test host_readiness --test host_overflow --test package_spawn && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_admission'''

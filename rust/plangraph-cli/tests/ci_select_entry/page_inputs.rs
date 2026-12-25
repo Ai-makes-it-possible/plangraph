@@ -59,11 +59,11 @@ fn ci_select_queue_runs_the_database_suite_for_each_registered_changelog_fragmen
         );
         assert_eq!(outputs["pytest-postgres"], "true", "{fragment}");
         let mut needs = json!({"select": {"result": "success", "outputs": outputs}});
-        for job in SUITES
-            .into_iter()
-            .chain(ALWAYS)
-            .chain(["rust-test", "postgres-fixtures"])
-        {
+        for job in SUITES.into_iter().chain(ALWAYS).chain([
+            "rust-test",
+            "postgres-fixtures",
+            "rust-postgres",
+        ]) {
             needs[job] = json!({"result": "success"});
         }
         let passed = gate(&needs);

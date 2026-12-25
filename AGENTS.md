@@ -116,6 +116,8 @@ See [General skills and project fits](docs/general-skills.md) when setting up th
 - `skills/evidence-acquisition/SKILL.md`: before and after a change that is meant to raise
   throughput, speed, cost efficiency or quality, to measure its effect.
 - `skills/profiling/SKILL.md`: before writing or changing heavy computation or I/O.
+- `skills/efficiency-review/SKILL.md`: when someone asks why work is slow or costly, or how a day
+  compares with earlier days and weeks.
 - `skills/evidence-article/SKILL.md`: when you write up such a change in the evidence folder.
 - `skills/scientific-model-building/SKILL.md`: before you build, fit, compare or freeze a model
   (predictive or simulator), and when you review a claim that rests on one.

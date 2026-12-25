@@ -172,7 +172,7 @@ run and attempt, and lists every refusal: `moved_head`, `stale_base`, `replay_mi
 `delta_missing`, `operator_path_unauthorized` (a gate path without a `Gate-Edit` grant for this head),
 `migration_regressed`, `migration_missing` (a schema rise without a matching `MIGRATION <version>` on an approval for this head), and
 `main_not_green`. The full job matrix includes all six PostgreSQL shards, the job that builds and runs the
-PostgreSQL tests of the Rust crates, and both shards of the
+PostgreSQL tests of the Rust crates, the keeper report parity job (`rust-postgres`), and both shards of the
 [interface checks](ci-gate.md#interface-checks), which full pull request and dispatch runs select. On a remerged train, `verify --replay-out FILE` writes the verified
 original base, train head, manifest file SHA-256 and the last replayed main commit (`main_in`).
 GO accepts the original base only when the exact replay proves that the train contains both the

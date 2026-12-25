@@ -287,10 +287,7 @@ pub(super) fn observe(
         return Ok(archive_state.corroborated.clone());
     }
     // The attempt-specific endpoint binds the job even when GitHub omits run_attempt.
-    let jobs = match gh.pages(
-        &format!("actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"),
-        Some("jobs"),
-    ) {
+    let jobs = match gh.pages(&pg_github_read::attempt_jobs(run_id, attempt), Some("jobs")) {
         Ok(jobs) => jobs,
         Err(error) => {
             output.push(format!(

@@ -67,6 +67,11 @@ pub fn command(program: &str, args: &[&str]) -> Result<String, String> {
     String::from_utf8(output.stdout).map_err(|_| "non-UTF8 response".into())
 }
 
+/// The shared adapter's runner: `gh` within this thread's deadline.
+fn bounded_gh(args: &[&str]) -> Result<String, String> {
+    command("gh", args)
+}
+
 /// Run within this thread's deadline, whatever the program's exit status.
 fn run(program: &str, args: &[&str]) -> Result<Output, String> {
     let mut command = Command::new(program);
@@ -117,47 +122,7 @@ pub(super) fn capped_log(reader: impl Read) -> std::io::Result<(Vec<u8>, bool)> 
     Ok((bytes, capped))
 }
 
-/// Decode every page, requiring a response even when the result set is empty.
-pub(crate) fn parse_pages(raw: &str, field: Option<&str>) -> Result<Vec<Value>, String> {
-    // --paginate emits successive JSON values, including on older gh releases
-    // that do not support --slurp.
-    if raw.trim().is_empty() {
-        return Err("missing gh response".into());
-    }
-    let pages = serde_json::Deserializer::from_str(raw).into_iter::<Value>();
-    let mut result = Vec::new();
-    for page in pages {
-        let page = page.map_err(|_| "invalid gh JSON")?;
-        let rows = field
-            .map_or(&page, |f| &page[f])
-            .as_array()
-            .ok_or("missing gh rows")?;
-        result.extend(rows.iter().cloned());
-    }
-    Ok(result)
-}
-
-/// The largest `total_count` the pages state.
-pub(crate) fn stated_total(raw: &str) -> Result<u64, String> {
-    let mut total = 0;
-    for page in serde_json::Deserializer::from_str(raw).into_iter::<Value>() {
-        let page = page.map_err(|_| "invalid gh JSON")?;
-        total = total.max(page["total_count"].as_u64().ok_or("missing gh total")?);
-    }
-    Ok(total)
-}
-
-/// Decode every page of a listing that states its size: the distinct rows must reach the largest stated total.
-pub(crate) fn parse_inventory(raw: &str, field: &str) -> Result<Vec<Value>, String> {
-    let mut rows = std::collections::BTreeMap::new();
-    for row in parse_pages(raw, Some(field))? {
-        rows.insert(row["id"].as_u64().ok_or("unknown gh row")?, row);
-    }
-    if (rows.len() as u64) < stated_total(raw)? {
-        return Err("incomplete gh listing".into());
-    }
-    Ok(rows.into_values().collect())
-}
+pub(crate) use pg_github_read::{parse_inventory, parse_pages, stated_total};
 
 /// Read the larger failed-step excerpt within the forge request deadline.
 fn read_failed_log(command: &mut Command) -> Result<String, String> {
@@ -193,24 +158,13 @@ fn failed_step_log_uses_the_larger_capture_budget() {
 
 impl Github for Gh {
     fn pages(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>, String> {
-        let raw = command(
-            "gh",
-            &[
-                "api",
-                "--paginate",
-                &format!("repos/{}/{endpoint}", self.repo),
-            ],
-        )?;
-        parse_pages(&raw, field)
+        pg_github_read::pages(&mut bounded_gh, &self.repo, endpoint, field)
     }
     fn inventory(&mut self, endpoint: &str, field: &str) -> Result<Vec<Value>, String> {
-        let endpoint = format!("repos/{}/{endpoint}", self.repo);
-        let raw = command("gh", &["api", "--paginate", &endpoint])?;
-        parse_inventory(&raw, field)
+        pg_github_read::inventory(&mut bounded_gh, &self.repo, endpoint, field)
     }
     fn page(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>, String> {
-        let raw = command("gh", &["api", &format!("repos/{}/{endpoint}", self.repo)])?;
-        parse_pages(&raw, field)
+        pg_github_read::page(&mut bounded_gh, &self.repo, endpoint, field)
     }
     fn log(&mut self, job: u64) -> Result<String, String> {
         let endpoint = format!("repos/{}/actions/jobs/{job}/logs", self.repo);
@@ -324,8 +278,7 @@ impl Github for Gh {
             .ok_or_else(|| "gh request failed (details suppressed)".into())
     }
     fn value(&mut self, endpoint: &str) -> Result<Value, String> {
-        let raw = command("gh", &["api", &format!("repos/{}/{endpoint}", self.repo)])?;
-        serde_json::from_str(&raw).map_err(|_| "invalid gh JSON".into())
+        pg_github_read::value(&mut bounded_gh, &self.repo, endpoint)
     }
     fn rerun(&mut self, run: u64) -> Result<(), String> {
         command(

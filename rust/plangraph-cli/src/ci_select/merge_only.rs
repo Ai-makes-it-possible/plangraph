@@ -4,7 +4,7 @@ use std::env;
 use super::command::append;
 
 /// Job name, the outputs of which any one starts it, and whether it also needs a full run.
-const JOBS: [(&str, &[&str], bool); 12] = [
+const JOBS: [(&str, &[&str], bool); 13] = [
     (
         "Fleet projection helper (one release build)",
         &["pytest", "pytest-postgres"],
@@ -37,6 +37,11 @@ const JOBS: [(&str, &[&str], bool); 12] = [
         true,
     ),
     ("Rust replay spike tests", &["rust-spike"], false),
+    (
+        "Keeper report parity on PostgreSQL",
+        &["pytest-postgres", "rust"],
+        false,
+    ),
 ];
 
 /// One summary line per suite job that the selection in `report` leaves out.

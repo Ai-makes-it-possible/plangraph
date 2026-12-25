@@ -913,3 +913,8 @@ for the Keeper to answer before `keeper-whoami` fails a rollout.
 
 While the Keeper cannot be read, `plangraph land-queue tick` queues no pull request and names the
 source `keeper-items` ([land queue](land-queue.md)).
+
+## Replay attempts
+
+`plangraph-replay` stores its attempts through `record_spawn_attempt` in a keeper
+scope of its own ([replay deck](operations/replay-deck.md)).

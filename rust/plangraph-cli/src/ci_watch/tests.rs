@@ -1,6 +1,8 @@
 use super::*;
 use serde_json::json;
 
+mod shared_adapter;
+
 const PRS: &str = include_str!("../../tests/fixtures/ci-watch/prs.json");
 const RUNS: &str = include_str!("../../tests/fixtures/ci-watch/runs.json");
 const JOBS: &str = include_str!("../../tests/fixtures/ci-watch/jobs.json");

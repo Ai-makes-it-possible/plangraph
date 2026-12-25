@@ -26,6 +26,7 @@ so an invalid component refuses the whole manifest. See
   its roles; no list means only `~/.local/bin/<bin>`, and a binary run from two places lists both.
 - Roles come from `PG_HOST_ROLES`, then `~/.config/plangraph/host-roles`, then the local registry entry's `env.PG_HOST_ROLES`.
 - `not_deployed = "<reason>"` is the only way to leave a unit or binary out.
+- `plangraph-replay` is left out: it runs from a checkout ([replay deck](../../docs/operations/replay-deck.md)).
 
 Two commands check it, and both are needed because the first filter matches test names only:
 
