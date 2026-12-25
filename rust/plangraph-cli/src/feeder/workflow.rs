@@ -215,9 +215,9 @@ pub fn tick(
         }
         let (items, mut row) = if dry {
             let status = status_path(&batch, 0, reviews);
+            let card = batch_card(&batch, repo, reviews, &status, policy);
             let row = json!({"decision":"would_spawn","host":facts.host,"leg":WRITER_LEG,"reason":"eligible",
-                "card":batch_card(&batch, repo, reviews, &status, policy),
-                "brief":batch_brief(&batch, rules, &status)});
+                "brief":batch_brief(&batch, rules, &status, &card),"card":card});
             (batch, row)
         } else {
             let mut dropped = Vec::new();
@@ -303,7 +303,7 @@ pub fn tick(
                 break json!({"decision":"refused","item_key":items[0].key,"reason":reason,"refusals":[reason],"error":error});
             }
             let card = batch_card(&items, repo, reviews, &status, policy);
-            let brief = batch_brief(&items, rules, &status);
+            let brief = batch_brief(&items, rules, &status, &card);
             let answer = launch.start_with_ownership(&card, &brief, &claims);
             let written = answer.as_ref().map_err(|(error, _)| error.as_str());
             let unwritten = launch.record_result(&status, written);

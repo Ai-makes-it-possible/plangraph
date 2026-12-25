@@ -1,4 +1,5 @@
 //! Spec admission: a feeder writer gets the write set of the item's spec card as its files.
+use super::Task;
 use pg_worker_core::run::record::{normalize_item_key, valid_item_key};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -29,15 +30,41 @@ pub fn with_spec_write_sets(ready: &Value, repo: &Path) -> (Value, Vec<Value>) {
 fn admission(repo: &Path, item: &Value) -> Result<Vec<String>, String> {
     let key = item["key"].as_str().unwrap_or("");
     let files = write_set(repo, key)?.ok_or("no_spec")?;
-    let bare = normalize_item_key(key);
-    let bare = bare.split_once(':').map_or("", |(_, bare)| bare);
-    let text = std::fs::read_to_string(repo.join("docs/specs").join(format!("{bare}.md")))
-        .map_err(|_| "no_spec: specification missing or unreadable")?;
-    if item["review_tier"] == "high" && (has_open_question(&text) || has_open_approval(repo, bare))
-    {
+    let bare = spec_stem(key).expect("write_set validated the key");
+    let text =
+        read_spec(repo, &bare).map_err(|_| "no_spec: specification missing or unreadable")?;
+    if item["review_tier"] == "high" && has_open_points(repo, &bare, &text) {
         return Err("tier_high_open_question".into());
     }
     Ok(files)
+}
+
+/// Whether the Keeper tier or the item's specification calls for high writer effort.
+pub(super) fn needs_high_effort(repo: &Path, item: &Task) -> bool {
+    item.fields.get("review_tier").and_then(Value::as_str) == Some("high")
+        || spec_stem(&item.key).is_some_and(|bare| {
+            read_spec(repo, &bare).is_ok_and(|text| has_open_points(repo, &bare, &text))
+        })
+}
+
+/// Use the same open-point rules for writer effort and high-tier admission.
+fn has_open_points(repo: &Path, bare: &str, text: &str) -> bool {
+    has_open_question(text) || has_open_approval(repo, bare)
+}
+
+/// Read the Markdown half of the spec packet from the selected checkout.
+fn read_spec(repo: &Path, bare: &str) -> std::io::Result<String> {
+    std::fs::read_to_string(repo.join("docs/specs").join(format!("{bare}.md")))
+}
+
+/// Use the normalized bare item ID as a file stem only after validating the qualified key.
+fn spec_stem(key: &str) -> Option<String> {
+    if !valid_item_key(key) {
+        return None;
+    }
+    normalize_item_key(key)
+        .split_once(':')
+        .map(|(_, bare)| bare.to_owned())
 }
 
 /// Whether a whole answer is `none`, with at most list marks, emphasis and a final period.
@@ -104,13 +131,7 @@ fn has_open_approval(repo: &Path, bare: &str) -> bool {
 
 /// Read the write set of the YAML spec card for this qualified key.
 pub(super) fn write_set(repo: &Path, key: &str) -> Result<Option<Vec<String>>, String> {
-    if !valid_item_key(key) {
-        return Err("no_spec: item key cannot name a spec card".into());
-    }
-    let key = normalize_item_key(key);
-    let (_, bare) = key
-        .split_once(':')
-        .expect("validated key contains a project");
+    let bare = spec_stem(key).ok_or("no_spec: item key cannot name a spec card")?;
     let path = repo.join("docs/specs").join(format!("{bare}.card.yaml"));
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -121,7 +142,7 @@ pub(super) fn write_set(repo: &Path, key: &str) -> Result<Option<Vec<String>>, S
         .map_err(|reason| format!("no_spec: {reason}"))?;
     let entries = card
         .as_mapping_get("cards")
-        .and_then(|cards| cards.as_mapping_get(bare))
+        .and_then(|cards| cards.as_mapping_get(bare.as_str()))
         .and_then(|item| item.as_mapping_get("write_set"))
         .and_then(saphyr::Yaml::as_sequence)
         .filter(|files| !files.is_empty())

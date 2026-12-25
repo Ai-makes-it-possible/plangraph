@@ -1,0 +1,22 @@
+path	disposition	required	row IDs	label
+deploy/manifest.toml	write	yes	E1 B1	Component declarations
+rust/plangraph-cli/src/deploy_manifest/mod.rs	write	yes	E1	Deserialize component entries
+rust/plangraph-cli/src/deploy_manifest/validate.rs	write	yes	E1	Validate component shape and ownership
+rust/plangraph-cli/src/deploy_manifest/setup.rs	write	yes	E1	New typed component entries and selectors
+rust/plangraph-cli/src/setup.rs	write	yes	E1	Dispatch manifest components without growing the file past 400 lines
+rust/plangraph-cli/src/setup_components.rs	write	yes	E1 B1 B2	New read and apply handlers
+rust/plangraph-cli/src/land/mod.rs	write	yes	E1	Expose the existing key-file probe to setup
+rust/plangraph-cli/src/land/app_token.rs	write	yes	E1	Extract checked descriptor open for metadata-only use
+rust/plangraph-cli/tests/setup_components.rs	write	yes	X1 X2 X3 X4	New isolated setup CLI and fake package manager tests
+skills/host-setup/references/linux.md	write	yes	E1	Point L1 at manifest-backed setup
+docs/setup-components.md	write	yes	E1	New component and local configuration contract
+capabilities.d/HAND-STEPS-ON-A-HOST-BECOME-SETUP-STEPS.toml	write	yes	E1	New component setup capability
+changelog.d/HAND-STEPS-ON-A-HOST-BECOME-SETUP-STEPS.md	write	yes	E1	Implementation slice A fragment after this design lands
+docs-map.d/	write	yes	E1	New exact source and test mappings for slice A
+skills/host-setup/references/windows.md	read	yes	E1	Existing cross-reference to the AutoOS installer specification
+skills/host-setup/SKILL.md	read	yes	E1	Existing host setup sequence
+rust/worker-core/src/hosts.rs	read	yes	E1	Registry identity and role
+rust/worker-core/src/host_projection.rs	read	yes	E1	Registry config directory
+rust/worker-core/src/host_command.rs	read	yes	E1	Bounded subprocess capture
+rust/plangraph-cli/src/site/config.rs	read	yes	E1	Typed site settings and local config path
+rust/pg-keeper-backup/src/copy.rs	read	yes	E1	Backup directory setting and applicability
