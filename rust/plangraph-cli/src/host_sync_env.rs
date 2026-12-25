@@ -57,6 +57,7 @@ fn assignment(key: &str, path: &Path) -> io::Result<String> {
     Ok(format!("{key}=\"{value}\"\n"))
 }
 
+/// Create the environment used by the throughput units and the web publisher.
 fn install_throughput(home: &Path, env_file: &Path) -> io::Result<()> {
     if exists(env_file)? {
         println!("SAME {}", env_file.display());
@@ -67,7 +68,10 @@ fn install_throughput(home: &Path, env_file: &Path) -> io::Result<()> {
         .map_err(|_| io::Error::other(format!("cannot read origin for {}", repo.display())))?;
     let repo_id = crate::ci_watch::github::repository(&origin).map_err(io::Error::other)?;
     let mut contents = assignment("PLANGRAPH_THROUGHPUT_REPO", Path::new(&repo_id))?;
-    contents.push_str("PLANGRAPH_THROUGHPUT_PROJECT=plangraph\n");
+    contents.push_str(&format!(
+        "PLANGRAPH_THROUGHPUT_PROJECT={}\n",
+        crate::throughput::DEFAULT_PROJECT
+    ));
     contents.push_str(&assignment(
         "PLANGRAPH_THROUGHPUT_SNAPSHOT",
         &home.join(".local/share/plangraph/plan.snapshot.json"),
@@ -135,7 +139,7 @@ pub(crate) fn install(family: &str, home: &Path, args: &[OsString]) -> io::Resul
             create(&env_file, content.as_bytes())
         }
         ("worktree-sweep", []) => install_worktree_sweep(home, &config),
-        ("throughput", []) => install_throughput(home, &config.join("throughput.env")),
+        ("throughput", []) => install_throughput(home, &home.join(crate::throughput::ENV_FILE)),
         ("quota-alarms", []) => quota::install(home, &config.join("quota-alarms.env")),
         ("keeper-backup", []) => create(
             &config.join("keeper-backup.env"),

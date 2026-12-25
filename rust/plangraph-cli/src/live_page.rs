@@ -18,6 +18,9 @@ mod web_build;
 #[path = "live_page/web_check.rs"]
 mod web_check;
 #[cfg(unix)]
+#[path = "live_page/web_history.rs"]
+mod web_history;
+#[cfg(unix)]
 #[path = "live_page/web_readers.rs"]
 mod web_readers;
 #[cfg(unix)]
@@ -26,6 +29,12 @@ mod web_release;
 #[cfg(unix)]
 #[path = "live_page/web_source.rs"]
 mod web_source;
+#[cfg(unix)]
+#[path = "live_page/web_stamp.rs"]
+mod web_stamp;
+#[cfg(unix)]
+#[path = "live_page/web_telemetry.rs"]
+mod web_telemetry;
 
 pub(crate) use config::require;
 use config::{read_token, Config};

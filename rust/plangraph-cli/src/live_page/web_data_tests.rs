@@ -451,3 +451,36 @@ fn the_release_holds_the_data_files_of_each_reader() {
     assert_eq!(site.served("readers/guest/plan.json"), None);
     assert!(site.alerts()[0].contains("readers"));
 }
+
+#[test]
+fn side_data_keeps_the_stamp_after_keeper_becomes_unreadable_and_publishes_missing_telemetry() {
+    let mut site = Fixture::new();
+    site.env
+        .insert("PG_URL".into(), "http://127.0.0.1:1".into());
+    // The production client fails before opening a socket when the token cannot be read.
+    site.env.insert(
+        "PG_TOKEN_FILE".into(),
+        site.path("absent").display().to_string(),
+    );
+    site.write(
+        "private/keeper-read.json",
+        r#"{"seq":43899,"head":"same","at":"2026-12-25T04:57:00Z"}"#,
+    );
+    let html = format!(
+        r#"{SNAPSHOT}{{"items":[],"head_seq":43899,"head":"same","generated":"2026-12-25T04:42:11Z"}}</script>"#
+    );
+    let mut files = Files::new();
+    assert!(data(&site.cfg, &site.web(), &html, &mut files)
+        .unwrap()
+        .is_empty());
+    let plan: serde_json::Value = serde_json::from_slice(&files["plan.json"]).unwrap();
+    assert_eq!(plan["keeper_read_at"], "2026-12-25T04:57:00Z");
+    assert_eq!(plan["generated"], "2026-12-25T04:42:11Z");
+    let telemetry: serde_json::Value = serde_json::from_slice(&files["telemetry.json"]).unwrap();
+    let charts = telemetry["charts"].as_array().unwrap();
+    assert_eq!(charts.len(), 9);
+    assert!(charts
+        .iter()
+        .all(|chart| chart["series"] == serde_json::json!([])));
+    assert!(files["telemetry.json"].len() < 300_000);
+}

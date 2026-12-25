@@ -106,6 +106,11 @@ location ~ ^/(plan|groups|agents|pull-requests|kg-export)\.json$ {
     if ($plan_access = "")       { return 403; }
     if ($plan_access = "reader") { rewrite ^ /readers/$plan_reader$uri break; }
 }
+location ~ ^/(settings|resource-history|telemetry)\.json$ {
+    root /srv/plan/site/current;
+    add_header Cache-Control "no-store" always;
+    if ($plan_access != "owner") { return 403; }
+}
 location ^~ /readers/       { return 404; }
 location = /plan-cdn.html   { if ($plan_access != "owner") { return 403; } root /srv/plan; }
 ```
@@ -113,8 +118,9 @@ location = /plan-cdn.html   { if ($plan_access != "owner") { return 403; } root 
 `/plan`, `/plan/` and the old start page (`PLANGRAPH_WEB_MAIN=old`) hold the whole plan and are denied in
 the same way to all but the owner. Live check: as the owner and as a reader, saving the profile on the page
 (`POST /next/api/profile`) returns 200; as a reader, `plan.json` holds only the given projects and
-`readers/<other>/plan.json` is not found; as a login without rights, and as a reader's login with one letter in
-another case, every data file is refused.
+`readers/<other>/plan.json` is not found. Confirm the owner gets `settings.json`, `resource-history.json`
+and `telemetry.json` and a reader gets HTTP 403 for all three. A login without rights or with a letter
+in a different case is refused every data file.
 
 ## Reuse
 
@@ -133,7 +139,7 @@ and repeat rules of `ui/src/data/owner.ts`.
   profile saved, colours applied, a reader's order, and a tab that another login takes over.
 - E2 `ui/tests/profile.spec.ts` checks that the menu and save buttons follow header forwarding
   without a reload and that an owner answer saves through the sidecar that drops the header.
-- E2 `profiles.rs` also evaluates the nginx example of the hand-over for each kind of login; `doors.rs` holds the
+- E2 `profiles_handover.rs` evaluates the nginx example of the hand-over for each kind of login and file; `doors.rs` holds the
   headers of the sidecar.
 
 ## Non-goals

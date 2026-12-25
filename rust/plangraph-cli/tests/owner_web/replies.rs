@@ -43,10 +43,8 @@ fn the_page_tests_play_back_what_the_service_sends() {
         "not_allowed",
         &visitor(answer(1, "demo:ASK", &["a"], "", 0)),
     );
-    take(
-        "profile_not_ready",
-        &Request::post("/next/api/profile", &json!({})).without("Plangraph-Login"),
-    );
+    let profile = Request::post("/next/api/profile", &json!({}));
+    take("profile_not_ready", &profile.without("Plangraph-Login"));
     take(
         "bad_request",
         &order(1, &["demo"], 0).field("more", json!(1)),

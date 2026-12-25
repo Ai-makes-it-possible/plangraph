@@ -216,29 +216,42 @@ pub(super) fn store(
 
 /// Read immutable envelopes and coverage gaps, including from databases predating the migration.
 pub(super) fn report(db: &Connection, repo: &str) -> Result<(Vec<Value>, Vec<Value>), String> {
+    within(db, repo, i64::MIN, i64::MAX)
+}
+
+/// Read only captured observations in the requested merge-time window.
+pub(super) fn within(
+    db: &Connection,
+    repo: &str,
+    start: i64,
+    until: i64,
+) -> Result<(Vec<Value>, Vec<Value>), String> {
     if !table_exists(db, "throughput_landing_membership").map_err(database_error)? {
         return Ok((Vec::new(), Vec::new()));
     }
     let rows = query(
         db,
-        "SELECT m.envelope,m.digest FROM throughput_landing_membership m
-        WHERE m.repo=?1 AND EXISTS(SELECT 1 FROM throughput_hourly h
+        &format!("SELECT m.envelope,m.digest FROM throughput_landing_membership m
+        WHERE m.repo=?1 AND m.landed_at >= {start} AND m.landed_at < {until} AND EXISTS(SELECT 1 FROM throughput_hourly h
             WHERE h.repo=m.repo AND h.bucket=(m.landed_at/3600)*3600 AND m.landed_at<h.through)
-        ORDER BY m.landed_at,m.landed_sha",
+        ORDER BY m.landed_at,m.landed_sha"),
         repo,
     )?;
     let gaps = query(
         db,
-        "WITH gaps AS (
+        &format!(
+            "WITH gaps AS (
             SELECT g.landed_sha,COALESCE(m.landed_at,g.observed_at) AS observed_at,g.reason
             FROM throughput_landing_membership_gap g
             LEFT JOIN throughput_landing_membership m USING(repo,landed_sha)
             WHERE g.repo=?1
         )
         SELECT g.landed_sha,g.observed_at,g.reason FROM gaps g
-        WHERE EXISTS(SELECT 1 FROM throughput_hourly h
+        WHERE g.observed_at >= {start} AND g.observed_at < {until}
+        AND EXISTS(SELECT 1 FROM throughput_hourly h
             WHERE h.repo=?1 AND h.bucket=(g.observed_at/3600)*3600 AND g.observed_at<h.through)
-        ORDER BY g.observed_at,g.landed_sha",
+        ORDER BY g.observed_at,g.landed_sha"
+        ),
         repo,
     )?;
     let rows = rows

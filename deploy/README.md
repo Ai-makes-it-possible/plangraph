@@ -37,9 +37,11 @@ A release is written into a temporary folder below `releases/`, checked, synced,
 
 | Data file | Source |
 | --- | --- |
-| `plan.json` | the plan snapshot inside the rendered page, byte for byte |
+| `plan.json` | the plan snapshot inside the rendered page, with `keeper_read_at` after the publisher confirms the snapshot head directly with Keeper |
 | `groups.json` | the private file named by `PLANGRAPH_WEB_GROUPS` |
 | `agents.json` | `pg-spawnd agents-view --publish`: the list `--write` stored, masked again with the current private-word list and secret redactor |
+| `resource-history.json` | the last 24 hours of existing agent-view readings, loaded when Now opens ([resource history](../docs/specs/WEB-NOW-RESOURCE-HISTORY.md)) |
+| `telemetry.json` | read-only aggregates from the [telemetry stores](../docs/specs/WEB-TELEMETRY-PAGE.md), loaded when Telemetry opens |
 | `pull-requests.json` | `$PLANGRAPH_OUT/pull-requests.json`, written by its own timer |
 | `kg-export.json` | `$PLANGRAPH_OUT/kg-export.json`, beside `plan-cdn.html` |
 | `settings.json` | the settings in force, from `configuration/settings-page.toml` and the running services ([settings page](../docs/settings-page.md)) |
@@ -47,7 +49,9 @@ A release is written into a temporary folder below `releases/`, checked, synced,
 
 The reader files are of no use until the web server picks them by the signed-in name and refuses a reader every other file: without that step each login still gets the whole plan. The step is in `docs/specs/WEB-LOGIN-AND-USER-PROFILES.md`, "Hand-over". A file of readers that cannot be used gives no reader files and one alert.
 
-A missing file is left out. A file that is no JSON object is left out and alerted, as is `agents.json` when that publication step fails. Without a readable `plan.json` with its items the interface is not switched. A source that is a link or no regular file refuses the release. Nothing else from `$PLANGRAPH_OUT` or from the build reaches a release.
+The publisher uses `PG_TOKEN_FILE` from `render.env` to confirm the Keeper read and records it beside its private state. If the read fails, the publisher logs the reason and the same plan head retains its previous read time. A head with no confirmed read shows “Last check unknown”. The build stamp tooltip gives the snapshot generation timestamp as the last plan change.
+
+A missing input file is left out where its consumer supports omission. Telemetry retains its chart definitions and names missing sources. A file that is no JSON object is left out and alerted, as is `agents.json` when that publication step fails. Without a readable `plan.json` with its items the interface is not switched. A source that is a link or no regular file refuses the release. Nothing else from `$PLANGRAPH_OUT` or from the build reaches a release.
 
 The publisher checks for the private word list before publication and again after a failed publication. If it cannot read the list, it removes `settings.json` from the kept releases.
 

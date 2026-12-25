@@ -161,3 +161,8 @@ makes the merged and live item totals null for the affected period. The
 `items_merged_observed` and `items_live_observed` fields retain observed counts.
 `live_completion_gaps` lists unproved rosters and merged items with no verified
 receipt, including items already closed.
+
+## Plan page
+The [Telemetry page](specs/WEB-TELEMETRY-PAGE.md) reads the existing landing database and optional native spawner records. The publisher takes `PLANGRAPH_LANDING_DB`, `PLANGRAPH_THROUGHPUT_PROJECT` and optional `PLANGRAPH_THROUGHPUT_RUNS` from the collector account's `~/.config/plangraph/throughput.env`. The project defaults to `plangraph` and the database uses the same XDG data path as the collector unless overridden. Job minutes cover the full intervals recorded by the weekly collector. Charts distinguish a collector with no recorded hours from an empty selected span.
+
+If any of those three variables still appears in the render environment, the publisher logs one line per variable with its name and the collector environment file where it belongs.

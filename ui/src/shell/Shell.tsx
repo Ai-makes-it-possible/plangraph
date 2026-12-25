@@ -1,4 +1,4 @@
-import { Activity, CircleHelp, FolderKanban, GitPullRequest, Settings } from "lucide-react"
+import { Activity, ChartNoAxesCombined, CircleHelp, FolderKanban, GitPullRequest, Settings } from "lucide-react"
 import { Fragment, type ReactNode } from "react"
 import { hrefOf, type Route } from "@/lib/route"
 import { ProjectMark } from "@/pages/ProjectMark"
@@ -20,6 +20,7 @@ const PAGES = [
   { label: "Questions", route: { page: "questions", key: null }, icon: CircleHelp },
   { label: "Now", route: { page: "now" }, icon: Activity },
   { label: "Pull requests", route: { page: "pulls" }, icon: GitPullRequest },
+  { label: "Telemetry", route: { page: "telemetry" }, icon: ChartNoAxesCombined },
   { label: "Settings", route: { page: "settings" }, icon: Settings },
 ] as const
 
@@ -31,6 +32,7 @@ interface LinksProps {
   link: string
 }
 
+/** Keep page links on the same row, using accessible icon links at tablet widths. */
 function PageLinks({ current, waiting, className, link }: LinksProps) {
   const active = current === "project" || current === "item" ? "projects" : current
   return (
@@ -43,7 +45,7 @@ function PageLinks({ current, waiting, className, link }: LinksProps) {
           className={`${link} rounded-lg font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=page]:bg-muted aria-[current=page]:text-foreground`}
         >
           <Icon className="size-4 shrink-0 max-sm:size-5" aria-hidden />
-          {label}
+          <span className="sm:max-lg:sr-only">{label}</span>
           {route.page === "questions" && waiting !== null && (
             <span
               data-testid="question-count"
@@ -72,11 +74,13 @@ function CrumbText({ crumb }: { crumb: Crumb }) {
   )
 }
 
+/** Frame the active page without taking graph space for additional stamp information. */
 export function Shell({
   route,
   waiting,
   path,
   generated,
+  keeperReadAt,
   headSeq,
   search,
   user,
@@ -86,6 +90,7 @@ export function Shell({
   waiting: number | null
   path: Crumb[]
   generated: string | null
+  keeperReadAt: string | null
   headSeq: number | null
   search: ReactNode
   user?: ReactNode
@@ -94,9 +99,9 @@ export function Shell({
   return (
     <div className="flex h-dvh flex-col">
       <header className="flex items-center gap-2 border-b bg-card px-3 py-2 sm:gap-3 sm:px-4">
-        <PageLinks current={route.page} waiting={waiting} className="flex gap-1 max-sm:hidden" link="flex h-10 items-center gap-1.5 px-3 text-sm max-lg:px-2" />
+        <PageLinks current={route.page} waiting={waiting} className="flex gap-1 max-sm:hidden" link="flex h-10 min-w-10 items-center justify-center gap-1.5 whitespace-nowrap px-2 text-sm xl:px-3" />
         {search}
-        <Stamp generated={generated} headSeq={headSeq} />
+        <Stamp keeperReadAt={keeperReadAt} generated={generated} headSeq={headSeq} />
         {user}
       </header>
       <nav aria-label="Path" data-testid="path" className="flex min-w-0 items-center gap-1 overflow-x-auto border-b px-3 text-sm sm:px-4">
@@ -123,8 +128,8 @@ export function Shell({
       <PageLinks
         current={route.page}
         waiting={waiting}
-        className="grid grid-cols-5 gap-1 border-t bg-card px-2 py-1 sm:hidden"
-        link="relative flex h-12 flex-col items-center justify-center gap-0.5 text-xs"
+        className="grid grid-cols-6 gap-0.5 border-t bg-card px-1 py-1 sm:hidden"
+        link="relative flex h-12 flex-col items-center justify-center gap-0.5 text-center text-[11px] leading-tight"
       />
     </div>
   )

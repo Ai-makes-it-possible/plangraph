@@ -6,6 +6,7 @@ use super::agent_view_projection::{complete, mark_stale, project_view};
 use super::agent_view_remote::{carry, configured_hosts, keep_hosts, local_run_hosts, Computer};
 #[cfg(test)]
 use inventory::Inventory;
+use pg_worker_core::resource_history::{self, Frame};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
@@ -168,6 +169,9 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     let stored = home.join(".local/state/plangraph/agents-view.json");
     let mut data = json!({"generated_at":started,"hosts":hosts});
     super::agent_view_projection::mask_words(&mut data, &words);
+    let frame = seen
+        .contains("--write")
+        .then(|| Frame::capture(now as i64, &data));
     let previous = read(&stored).unwrap_or_default();
     let broken_config = keep_hosts(&mut data, &previous, missing, &me);
     if broken_config || !seen.contains("--local") {
@@ -183,6 +187,16 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         fs::create_dir_all(home.join(".local/state/plangraph")).map_err(|e| e.to_string())?;
         pg_worker_core::run::record_io::atomic_write_private(&stored, data.to_string().as_bytes())
             .map_err(|e| e.to_string())?;
+        if let Some(frame) = frame {
+            if let Err(error) =
+                resource_history::record(&stored.with_file_name(resource_history::FILE), frame)
+            {
+                eprintln!(
+                    "agents-view: resource history could not be recorded ({})",
+                    error.kind()
+                );
+            }
+        }
     }
     writeln!(
         out,

@@ -17,7 +17,7 @@ mod kept;
 mod kept_parts;
 #[path = "owner_web/lists.rs"]
 mod lists;
-#[path = "owner_web/login_header.rs"]
+#[path = "./owner_web/login_header.rs"]
 mod login_header;
 #[path = "owner_web/notes.rs"]
 mod notes;

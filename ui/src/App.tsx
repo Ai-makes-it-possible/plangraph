@@ -34,12 +34,14 @@ const ProjectPage = lazyPage(() => import("@/pages/ProjectPage").then((m) => m.P
 const PullsPage = lazyPage(() => import("@/pages/PullsPage").then((m) => m.PullsPage))
 const QuestionsPage = lazyPage(() => import("@/pages/QuestionsPage").then((m) => m.QuestionsPage))
 const QuestionView = lazyPage(() => import("@/pages/QuestionView").then((m) => m.QuestionView))
+const TelemetryPage = lazyPage(() => import("@/pages/TelemetryPage").then((m) => m.TelemetryPage))
 const SettingsPage = lazyPage(() => import("@/pages/SettingsPage").then((m) => m.SettingsPage))
 
 /** Projects › project › group › phase › item; every part but the last is a link. */
 function pathOf(route: Route, groups: GroupsFile, items: Item[]): Crumb[] {
   if (route.page === "now") return [{ label: "Now" }]
   if (route.page === "pulls") return [{ label: "Pull requests" }]
+  if (route.page === "telemetry") return [{ label: "Telemetry" }]
   if (route.page === "settings") return [{ label: "Settings" }]
   if (route.page === "questions") {
     if (route.key === null && route.history) return [{ label: "Questions", route: { page: "questions", key: null } }, { label: "History" }]
@@ -140,6 +142,7 @@ export function App() {
       waiting={waiting}
       path={pathOf(route, groups, plan?.items ?? NO_ITEMS)}
       generated={plan?.generated ?? null}
+      keeperReadAt={plan?.keeperReadAt ?? null}
       headSeq={plan?.headSeq ?? null}
       user={<UserMenu key={owner.viewer.login ?? ""} owner={owner} groups={groups} />}
       search={
@@ -193,6 +196,7 @@ function Page({ route, address, picked, data, plan, groups, owner, answers, ques
   }, [route])
   const planNote = !data.plan ? "Loading the plan…" : data.plan.ok ? null : unavailable(data.plan, "the plan", "plan.json")
   const unread = plan && plan.unreadable > 0 && <Note>{plan.unreadable} entries of plan.json could not be read and are not shown.</Note>
+  if (route.page === "telemetry") return <TelemetryPage />
   // The settings come from their own file.
   if (route.page === "settings") {
     return (

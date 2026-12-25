@@ -44,3 +44,7 @@ Collecting agent data beyond the two sources; steering or stopping agents; histo
 One card per host that the agent data names, the fleet data then giving only its load by host id, or else one per host of the fleet data; runs with role or runtime, model, item and link, running time, state and last sign of life; a silent run is marked; an unread host shows the reason, the age of its last data and its last runs marked old; failed sources named; a missing or broken file gives a sentence.
 
 Written by the implementer before the code; no separate design review ran.
+
+### Resource history
+
+On Now, each resource card shows the preceding 24 hours, with the observed minimum, median and maximum. Unavailable readings leave gaps. The [resource history contract](WEB-NOW-RESOURCE-HISTORY.md) describes collection and retention.

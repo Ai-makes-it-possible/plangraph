@@ -415,7 +415,7 @@ setting = [
   { key = "PLANGRAPH_REPO", subject = "Page", name = "Repository whose checks are read", hidden = true },
   { key = "PLANGRAPH_GH_TOKEN_FILE", subject = "Page", name = "Token file for the check reading", hidden = true },
   { key = "PLANGRAPH_ALERT_CMD", subject = "Page", name = "Command of the publication alarm", hidden = true },
-  { key = "PG_TOKEN_FILE", subject = "Page", name = "Token file of the alarm", hidden = true },
+  { key = "PG_TOKEN_FILE", subject = "Page", name = "Keeper token file for freshness and alarms", hidden = true },
   { key = "PATH", subject = "Page", name = "Where the publisher finds programs", hidden = true },
 ]
 

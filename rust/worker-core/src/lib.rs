@@ -146,6 +146,7 @@ pub mod changelog_docs;
 pub mod fast_check_stamp;
 mod redact_wrapped;
 pub mod reset;
+pub mod resource_history;
 pub mod retired;
 pub mod retired_orders;
 pub mod review_completion;

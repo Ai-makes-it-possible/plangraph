@@ -74,7 +74,11 @@ test("the stub refuses two options where only one can be chosen", async ({ app, 
   const send = (key: string, options: string[]) => {
     const body = { request_id: crypto.randomUUID(), key, options, text: "", replaces: 0, shown: digestOf(file.find((i) => i.key === key)!) }
     return page.evaluate(async ({ text, login }) => {
-      const response = await fetch("/next/api/answer", { method: "POST", headers: { "Content-Type": "application/json", "Plangraph-Login": login }, body: text })
+      const response = await fetch("/next/api/answer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Plangraph-Login": login },
+        body: text,
+      })
       return [response.status, ((await response.json()) as { saved: boolean }).saved]
     }, { text: JSON.stringify(body), login: service.login })
   }

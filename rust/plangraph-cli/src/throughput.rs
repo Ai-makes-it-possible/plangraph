@@ -5,6 +5,8 @@ mod database;
 mod items_landed;
 pub use items_landed::items_landed;
 mod landings;
+#[cfg(unix)]
+pub(crate) mod page;
 mod readiness;
 mod report;
 mod runs;
@@ -22,6 +24,8 @@ use std::{
 
 const HOUR: i64 = 3600;
 const BASELINE_START: &str = "2026-11-20T00:00:00Z";
+pub(crate) const DEFAULT_PROJECT: &str = "plangraph";
+pub(crate) const ENV_FILE: &str = ".config/plangraph/throughput.env";
 type Env = BTreeMap<String, String>;
 
 #[derive(Default)]

@@ -3,9 +3,9 @@
 use super::{
     publish,
     web_build::{self, Npm},
-    web_readers,
+    web_history, web_readers,
     web_release::{self, Files},
-    web_source, Config,
+    web_source, web_stamp, web_telemetry, Config,
 };
 use serde::{de::IgnoredAny, Deserialize};
 use std::{
@@ -250,7 +250,14 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
     let mut faults = Vec::new();
     let mut found = vec![(
         "plan.json",
-        snapshot(html).map(|text| text.as_bytes().to_vec()),
+        snapshot(html).map(|text| {
+            web_stamp::plan_bytes(
+                text,
+                &cfg.state.with_file_name("keeper-read.json"),
+                &web.env,
+                |line| eprintln!("{line}"),
+            )
+        }),
     )];
     let agents = web
         .env
@@ -294,6 +301,37 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
         } else {
             faults.push(format!("{name}: left out, it is no JSON object"));
         }
+    }
+    if !web.old {
+        let now = chrono::Utc::now().timestamp();
+        let json_file = |name: &str| {
+            files
+                .get(name)
+                .and_then(|bytes| serde_json::from_slice(bytes).ok())
+                .unwrap_or_default()
+        };
+        let inventory = json_file("agents.json");
+        let plan = json_file("plan.json");
+        let groups = json_file("groups.json");
+        let history = web_history::read(web.env.get("HOME").map(String::as_str));
+        if let Ok(frames) = &history {
+            let value = web_history::project(frames, &inventory, now);
+            let bytes = web_history::bounded(
+                &value,
+                || serde_json::json!({"reason":"Resource history exceeds the publication limit."}),
+            );
+            files.insert("resource-history.json".into(), bytes);
+        }
+        let telemetry = web_telemetry::publish(
+            cfg,
+            &web.env,
+            &plan,
+            &groups,
+            &inventory,
+            history.as_deref().map_err(|error| *error),
+            now,
+        );
+        files.insert("telemetry.json".into(), telemetry);
     }
     Ok(faults)
 }

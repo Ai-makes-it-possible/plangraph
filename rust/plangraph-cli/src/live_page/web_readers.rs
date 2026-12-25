@@ -93,7 +93,7 @@ fn item(item: &Value, given: &[String]) -> Value {
 fn plan(plan: &Value, given: &[String]) -> Value {
     let items = kept(plan, "items", |item| of_project(item, given));
     let items: Vec<Value> = items.map(|one| item(one, given)).collect();
-    let mut shown = only(plan, &["generated", "head_seq"]);
+    let mut shown = only(plan, &["generated", "keeper_read_at", "head_seq"]);
     shown.insert("items".into(), items.into());
     shown.into()
 }
