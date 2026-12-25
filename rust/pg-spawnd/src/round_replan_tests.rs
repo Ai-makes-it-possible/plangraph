@@ -99,17 +99,8 @@ fn slices_are_split_to_fit_the_keeper_note_cap_and_the_shared_runner_list_is_cur
     assert!(fitted.len() > 1);
     assert_eq!(fitted.concat(), paths);
     for group in &fitted {
-        let note = format!(
-            "files: {}\nslice_parent: p:ITEM",
-            format!(
-                "[{}]",
-                group
-                    .iter()
-                    .map(|p| format!("\"{p}\""))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        );
+        let quoted: Vec<_> = group.iter().map(|p| format!("\"{p}\"")).collect();
+        let note = format!("files: [{}]\nslice_parent: p:ITEM", quoted.join(", "));
         assert!(note.chars().count() <= 2000);
     }
     let long = format!("{}.rs", "x".repeat(2100));

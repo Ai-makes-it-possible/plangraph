@@ -235,3 +235,26 @@ pub(super) fn review_stop(
         Ok(super::round_stop(&counts).or_else(|| super::round_cap(record).then_some("round_cap")))
     }
 }
+
+/// Count the failed steps of the receipt for `head`, with one for a gate that failed before it.
+pub(crate) fn failed_checks(cwd: &std::path::Path, head: &str) -> u64 {
+    pg_worker_core::worktree::fast_check_stamp(cwd, head)
+        .ok()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .filter(|receipt| receipt.lines().next() == Some(&format!("head {head}")))
+        .map_or(1, |receipt| {
+            receipt
+                .lines()
+                .filter(|line| line.starts_with("check "))
+                .filter_map(|line| {
+                    line.split_whitespace()
+                        .nth(2)?
+                        .strip_prefix("rc=")?
+                        .parse::<i32>()
+                        .ok()
+                })
+                .filter(|&rc| rc != 0)
+                .count()
+                .max(1) as u64
+        })
+}

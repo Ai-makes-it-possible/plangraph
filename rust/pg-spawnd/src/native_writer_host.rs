@@ -607,25 +607,7 @@ impl Driver for Host {
 
     /// Keep the actual number of failed receipt steps, with one for a failed early gate.
     fn failed_check_count(&self, head: &str) -> u64 {
-        pg_worker_core::worktree::fast_check_stamp(&self.cwd, head)
-            .ok()
-            .and_then(|path| fs::read_to_string(path).ok())
-            .filter(|receipt| receipt.lines().next() == Some(&format!("head {head}")))
-            .map_or(1, |receipt| {
-                receipt
-                    .lines()
-                    .filter(|line| line.starts_with("check "))
-                    .filter_map(|line| {
-                        line.split_whitespace()
-                            .nth(2)?
-                            .strip_prefix("rc=")?
-                            .parse::<i32>()
-                            .ok()
-                    })
-                    .filter(|&rc| rc != 0)
-                    .count()
-                    .max(1) as u64
-            })
+        crate::native_writer::rounds::failed_checks(&self.cwd, head)
     }
 
     /// Report the limiting filesystem and its available bytes.
@@ -887,23 +869,7 @@ impl Driver for Host {
         Ok(Some(target))
     }
     fn record_quota(&mut self, limit: &crate::native_writer::quota::Limit) -> Result<(), String> {
-        let mut argv = vec![
-            "quota-result".into(),
-            "--model".into(),
-            WRITER_MODEL.into(),
-            "--harness".into(),
-            "codex".into(),
-            "--error".into(),
-            "Error: usage limit reached.".into(),
-        ];
-        if let Some(reset) = limit.reset_epoch {
-            argv.extend(["--reset-at".into(), reset.to_string()]);
-        }
-        match crate::adapter::Adapter(&self.state).run(&argv, std::time::Duration::from_secs(10)) {
-            Ok((0, _, _)) => Ok(()),
-            Ok((code, _, stderr)) => Err(format!("quota-result exit {code}: {stderr}")),
-            Err(_) => Err("quota-result adapter did not run".into()),
-        }
+        crate::native_writer::quota::report(&self.state, WRITER_MODEL, limit)
     }
     fn pending_steer(&self, record: &Value) -> Result<Vec<crate::native_steer::Message>, String> {
         let directory = self
