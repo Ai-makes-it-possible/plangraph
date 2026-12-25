@@ -5,7 +5,8 @@ the action. A signal is a finding: act on it the same beat (fix, re-dispatch, or
 incident on its class item), never wait for the next round to see whether it clears.
 
 An urgent oversight finding also arrives on the bus, as `URGENT <id> <check>` and its
-summary. A line stays due until the bus confirms it, so each run sends it again and it can
+summary; several of one run arrive as one `URGENT <n> lines waiting` message that names
+the command listing them. A line stays due until the bus confirms it, so each run sends it again and it can
 arrive twice; a summary that starts with `recovered:` was still due when its condition ended.
 
 ## Contents

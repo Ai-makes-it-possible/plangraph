@@ -326,6 +326,11 @@ pub(super) fn run(args: &[OsString]) -> i32 {
                     eprintln!("WARN rust-build setup failed (exit {code})");
                 }
                 println!("{}", crate::site::check::host_sync_line(&home));
+                let env = env::vars().collect();
+                let client = crate::fleet_client::path(&home, &env);
+                if let Some(problem) = crate::fleet_client::problem(&client) {
+                    println!("{problem}");
+                }
             }
             0
         }
