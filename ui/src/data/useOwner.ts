@@ -34,8 +34,8 @@ export type Service = ReturnType<Session["service"]> & {
 export interface Owner {
   viewer: Viewer
   /**
-   * Rises on refusal, on recovery and when a state names another login. What the page
-   * read, showed or had open for the former viewer is dropped with it.
+   * Rises on refusal, on recovery and when the viewer's login or access changes.
+   * Data and learned questions of the former viewer are dropped with it.
    */
   person: number
   /** The last state that was read for the viewer; null while none is known. */
@@ -74,7 +74,6 @@ export function useOwner(): Owner {
   const answered = useRef(0)
   const paused = useRef(false)
   const person = useRef(0)
-  const named = useRef<string | null>(null)
   const denied = useRef(false)
   const writable = useRef(false)
   // Kept in the tab, so that an undo without a known outcome is the same one after a reload.
@@ -96,6 +95,7 @@ export function useOwner(): Owner {
     person.current++
   }, [])
 
+  /** Applies the newest admitted state and clears data that belonged to a former viewer. */
   const read = useCallback(async (afterReply = false) => {
     const mine = ++started.current
     const before = answered.current
@@ -113,18 +113,18 @@ export function useOwner(): Owner {
       // Any other failure says nothing against a reply that came while this one was under way.
       return null
     }
-    const login = result.ok ? result.data.login : null
-    if (login) {
+    if (result.ok) {
+      const former = session.state ? session.viewer.n : null
+      session.read(result.data)
+      const { login, n } = session.viewer
       // The stored questions say for whom they were learned also after a reload.
-      if (denied.current || [named.current, learnedBy()].some((former) => former !== null && former !== login)) {
+      const learned = learnedBy()
+      if (denied.current || (former !== null && former !== n) || (login && learned && learned !== login)) {
         forgetQuestions()
         person.current++
       }
       denied.current = false
-      named.current = login
-    }
-    if (result.ok) session.read(result.data)
-    else if (refused) {
+    } else if (refused) {
       session.end(session.viewer.n)
       revoke()
     }

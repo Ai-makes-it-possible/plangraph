@@ -205,6 +205,40 @@ test("a project taken back leaves the open form and what it saves", async ({ app
   expect(posted()).toEqual([{ name: "Gee", colours: "system", order: ["harbour"], replaces: 4 }])
 })
 
+for (const stillReader of [true, false]) {
+  test(`the same login drops old data when ${stillReader ? "a project grant" : "reader status"} is revoked`, async ({ app, page }) => {
+    const granted = items().filter((item) => item.project === "harbour")
+    const quarry = item("quarry", "Q-STONE", "open", "STONE")
+    const cached = "plangraph-ui.question:quarry:Q-STONE"
+    app.files["plan.json"] = plan([...granted, quarry], extra)
+    becomes("guest", ["harbour", "quarry"])
+    await page.addInitScript((key) => {
+      sessionStorage.setItem("plangraph-ui.learned-by", "guest")
+      sessionStorage.setItem(key, JSON.stringify({ title: "Former project wording" }))
+    }, cached)
+    await app.open("#/projects")
+    await expect(user(page, "guest")).toBeVisible()
+    await expect(rows(page)).toHaveCount(2)
+    expect(await page.evaluate((key) => sessionStorage.getItem(key), cached)).not.toBeNull()
+
+    service.reader = stillReader ? ["harbour"] : undefined
+    app.files["plan.json"] = stillReader ? plan(granted, extra) : undefined
+    app.files["groups.json"] = stillReader ? { schema: 1, groups: [], projects: [{ project: "harbour", name: "Harbour works" }] } : undefined
+    await focus(page)
+
+    if (stillReader) {
+      await expect(rows(page)).toHaveCount(1)
+      await expect(rows(page)).toHaveAttribute("data-project", "harbour")
+      await expect(rows(page)).toContainText("Harbour works")
+    } else {
+      await expect(page.getByText("No data about the plan yet.")).toBeVisible()
+    }
+    await expect(user(page, "guest")).toBeVisible()
+    await expect(page.locator("body")).not.toContainText("Stone works")
+    expect(await page.evaluate((key) => sessionStorage.getItem(key), cached)).toBeNull()
+  })
+}
+
 test("the files of the former login are dropped before the next is shown", async ({ app, page }) => {
   await app.open("#/projects")
   await expect(rows(page)).toHaveCount(3)

@@ -58,6 +58,8 @@ reader gets only the projects given to them.
   `readers/<login>/groups.json` with only the fields the page reads and only the reader's projects: no
   fleet, agents, decision texts, pull requests or graph export, and no key of another project in
   `depends_on`. A file that cannot be read or is not valid gives no reader files and an alert.
+  A state read that changes a tab's project grants or reader status clears its plan data and learned
+  questions, then fetches the files again for the current grants.
 
 ## Hand-over: the proxy of the published data (Server repository, not done here)
 

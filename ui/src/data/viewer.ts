@@ -1,6 +1,6 @@
 /**
  * Who is logged in, in one place. What is read, typed, sent or retried belongs to the number of one
- * viewer. A state for another login or another right to write ends it, and so does a 401 or 403 of
+ * viewer. A state for another login or access scope ends it, and so does a 401 or 403 of
  * any request: nothing that was held or is under way for it goes on.
  */
 import { list, str } from "./check"
@@ -30,6 +30,14 @@ export function partsOf(slot: string): [login: string, key: string] | null {
   }
 }
 
+/** A reader's grant is a set, and an empty grant still admits the reader profile. */
+function sameProjects(held: string[] | undefined, read: string[] | undefined): boolean {
+  if (!held || !read) return held === read
+  const before = new Set(held)
+  const after = new Set(read)
+  return before.size === after.size && read.every((project) => before.has(project))
+}
+
 export class Session {
   viewer: Viewer = { n: 0, login: null, canWrite: false }
   /** What was read for the present viewer. */
@@ -41,9 +49,10 @@ export class Session {
     this.get = get
   }
 
-  /** Takes in a state that was read. */
+  /** Takes in a state that was read, ending the viewer when its access changed. */
   read(state: OwnerState) {
     const same = this.state && state.login === this.viewer.login && state.canWrite === this.viewer.canWrite
+      && state.testKey === this.state.testKey && sameProjects(this.state.reader, state.reader)
     if (!same) this.turn(state.login, state.canWrite)
     this.state = same ? merge(this.state, state) : state
   }

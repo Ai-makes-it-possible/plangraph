@@ -133,17 +133,16 @@ export function App() {
   }, [oldKey, plan, data.groups])
   return (
     <Colours value={colours}>
-    {/* Another login starts with new pages, forms and search. */}
     <Shell
-      key={owner.person}
       route={route}
       waiting={waiting}
       path={pathOf(route, groups, plan?.items ?? NO_ITEMS)}
       generated={plan?.generated ?? null}
       headSeq={plan?.headSeq ?? null}
-      user={<UserMenu owner={owner} groups={groups} />}
+      user={<UserMenu key={owner.viewer.login ?? ""} owner={owner} groups={groups} />}
       search={
         <Search
+          key={owner.person}
           items={searched}
           nameOf={(project) => projectName(groups, project)}
           plainOf={(item) => plainTitle(groups, item)}
@@ -156,7 +155,7 @@ export function App() {
         />
       }
     >
-      <div className="flex h-full flex-col">
+      <div key={owner.person} className="flex h-full flex-col">
         <Page {...{ route, address: hash, picked, data, plan, groups, owner, answers, questions, now }} />
       </div>
     </Shell>

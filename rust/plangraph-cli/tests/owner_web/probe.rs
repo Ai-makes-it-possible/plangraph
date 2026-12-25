@@ -1,6 +1,6 @@
 //! The test login: it proves the way of a save and can never speak for the owner.
 use super::stub::two_choices;
-use super::support::{answer, config_text, own_uid, send, uuid, Request, Web, HOST, ORIGIN, OWNER};
+use super::support::{answer, call, config_text, own_uid, uuid, Request, Web, HOST, ORIGIN, OWNER};
 use plangraph_cli::owner_web::{bind, serve, Config};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -39,10 +39,6 @@ fn as_probe(request: Request) -> Request {
 
 fn save(id: u64, key: &str, option: &str, replaces: i64) -> Request {
     as_probe(answer(id, key, &[option], "", replaces))
-}
-
-fn call(socket: &std::path::Path, request: &Request) -> (u16, Value) {
-    send(socket, request).expect("the service answered")
 }
 
 fn command(web: &Web, args: &[&str]) -> Output {

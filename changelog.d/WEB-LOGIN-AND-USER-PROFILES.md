@@ -6,3 +6,4 @@
   passes that header, so it is updated together with the service.
 - The tab drops the former login's data on refusal. Learned question wording is shown only for the
   login that learned it, after the service names that login.
+- An open tab clears and fetches its data again when the same login's access changes.

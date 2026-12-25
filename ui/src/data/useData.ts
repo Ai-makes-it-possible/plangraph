@@ -23,7 +23,7 @@ const files = {
 
 let started: { person: number; files: { [K in keyof Data]-?: Promise<NonNullable<Data[K]>> } } | undefined
 
-/** Each file is fetched once per page load and login: what was read for another `person` is not given. */
+/** Each file is fetched once per access generation. Data from an earlier generation is dropped. */
 export function useData(person: number): Data {
   const [held, setHeld] = useState<{ person: number; data: Data }>({ person, data: {} })
   useEffect(() => {

@@ -60,6 +60,7 @@ const filled = ({ profile, reader, order }: OwnerState) => ({
   replaces: profile?.seq ?? 0,
 })
 
+/** Edits the profile of the current login, using only its current project grants. */
 function ProfileForm({ owner, groups }: { owner: Owner; groups: GroupsFile }) {
   const { reader } = owner.state!
   const [draft, setDraft] = useState(() => filled(owner.state!))
@@ -67,31 +68,33 @@ function ProfileForm({ owner, groups }: { owner: Owner; groups: GroupsFile }) {
   const change = (part: Partial<typeof draft>) => setDraft((old) => ({ ...old, ...part }))
   // A project can be taken back or given while the form is open.
   const order = reader ? [...draft.order.filter((p) => reader.includes(p)), ...reader.filter((p) => !draft.order.includes(p))] : []
-  const [said, setSaid] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [feedback, setFeedback] = useState<{ viewer: number; message: string; busy: boolean } | null>(null)
+  const current = feedback?.viewer === owner.viewer.n ? feedback : null
 
   const move = (at: number, by: number) => {
     const next = [...order]
     ;[next[at], next[at + by]] = [next[at + by]!, next[at]!]
     change({ order: next })
   }
+  /** Submits the draft and reports the reply only while its access is current. */
   const save = async (event: FormEvent) => {
     event.preventDefault()
     const service = owner.service()
-    setBusy(true)
-    setSaid("Saving…")
+    const viewer = owner.viewer.n
+    setFeedback({ viewer, message: "Saving…", busy: true })
     const outcome = await service.profile({ request_id: crypto.randomUUID(), name: name.trim(), colours, order, replaces: draft.replaces })
     if (!service.current()) return
     const read = await owner.read(true)
-    setBusy(false)
+    if (!service.current()) return
     // What was saved meanwhile is shown, so that the next save is made with it in view.
     if (outcome.kind === "conflict" && read) setDraft(filled(read))
+    let message = "Not saved: the profile was changed meanwhile"
     if (outcome.kind === "saved") {
       change({ replaces: outcome.seq })
-      setSaid("Saved")
-    } else if (outcome.kind === "refused") setSaid(`Not saved: ${outcome.reason}`)
-    else if (outcome.kind === "unknown") setSaid("Not confirmed yet")
-    else setSaid("Not saved: the profile was changed meanwhile")
+      message = "Saved"
+    } else if (outcome.kind === "refused") message = `Not saved: ${outcome.reason}`
+    else if (outcome.kind === "unknown") message = "Not confirmed yet"
+    setFeedback({ viewer, message, busy: false })
   }
 
   return (
@@ -125,11 +128,11 @@ function ProfileForm({ owner, groups }: { owner: Owner; groups: GroupsFile }) {
         </fieldset>
       )}
       <p className="text-xs text-muted-foreground">The owner and the owner’s agents can read this profile. No reader sees another’s.</p>
-      <Button type="submit" className="h-10" disabled={busy}>
+      <Button type="submit" className="h-10" disabled={current?.busy}>
         Save profile
       </Button>
       <p role="status" data-testid="profile-status" className="empty:hidden">
-        {said}
+        {current?.message}
       </p>
     </form>
   )

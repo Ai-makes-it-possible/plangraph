@@ -41,6 +41,37 @@ describe("the one viewer", () => {
     }
   })
 
+  test.each([
+    { reader: { projects: ["demo"] } },
+    { reader: undefined },
+    { reader: { projects: [] } },
+    { reader: { projects: ["demo", "lab", "tools"] } },
+  ])("a reader's changed grants end the old viewer ($reader)", (change) => {
+    const reader = (projects: string[]) => ({ can_write: false, login: "guest", reader: { projects } })
+    const made = new Session()
+    made.read(state(reader(["demo", "lab"])))
+    const number = made.viewer.n
+    const service = made.service()
+    made.read(state(reader(["lab", "demo"])))
+    expect(made.viewer.n).toBe(number)
+
+    const next = state({ ...reader(["demo", "lab"]), ...change })
+    made.read(next)
+    expect(made.viewer).toEqual({ n: number + 1, login: "guest", canWrite: false })
+    expect(service.current()).toBe(false)
+    expect(made.state).toBe(next)
+  })
+
+  test("a new test item ends the old viewer of the same login", () => {
+    const made = new Session()
+    made.read(state({ test_key: "demo:OLD" }))
+    const number = made.viewer.n
+    const service = made.service()
+    made.read(state({ test_key: "demo:NEW" }))
+    expect(made.viewer.n).toBe(number + 1)
+    expect(service.current()).toBe(false)
+  })
+
   test("a viewer is ended once, by a refusal of its own requests only", () => {
     const made = new Session()
     made.read(state())

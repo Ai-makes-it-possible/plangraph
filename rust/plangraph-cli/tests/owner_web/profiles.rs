@@ -1,5 +1,5 @@
 //! Who is signed in: the profile per login, a reader's projects, and everyone else.
-use super::support::{answer, config_text, own_uid, send, uuid, Request, Web, OWNER};
+use super::support::{answer, call, config_text, own_uid, uuid, Request, Web, OWNER};
 use plangraph_cli::owner_web::{bind, serve, Config};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -23,10 +23,6 @@ pub(super) fn service(web: &Web, name: &str, top: &str, readers: &str) -> Result
 fn readers(web: &Web) -> PathBuf {
     let readers = "guest = [\"demo\", \"lab\"]\nother = [\"tools\"]\n";
     service(web, "readers", "", readers).unwrap()
-}
-
-fn call(socket: &Path, request: &Request) -> (u16, Value) {
-    send(socket, request).expect("the service answered")
 }
 
 /// Read the signed-in state from the socket.

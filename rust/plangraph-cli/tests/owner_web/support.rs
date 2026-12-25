@@ -95,7 +95,7 @@ impl Web {
     }
 
     pub fn send(&self, request: &Request) -> (u16, Value) {
-        send(&self.socket, request).expect("the service answered")
+        call(&self.socket, request)
     }
 
     pub fn answer(
@@ -195,6 +195,11 @@ impl Request {
         }
         self.without(name).add(name, value)
     }
+}
+
+/// Send a request to a particular service instance and require a response.
+pub fn call(socket: &Path, request: &Request) -> (u16, Value) {
+    send(socket, request).expect("the service answered")
 }
 
 /// `None` when the connection closed without a response.
