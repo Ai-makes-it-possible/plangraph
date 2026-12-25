@@ -102,6 +102,10 @@ fn later_commits_of_others_and_reverts_do_not_supersede() {
         "other\n\nPlan-Item: demo:OTHER",
         "untagged",
         "Revert \"first\"\n\nPlan-Item: demo:ITEM",
+        "revert the allowlist entries\n\nPlan-Item: demo:ITEM",
+        "Train 9: drop b33 (revert merge 0123abc)\n\nPlan-Item: demo:ITEM",
+        "train 2: drop\n\nPlan-Item: demo:ITEM",
+        "back out\n\nTHIS REVERTS COMMIT 0123abc.\n\nPlan-Item: demo:ITEM",
         "part\n\nPlan-Item-Part: demo:ITEM",
     ] {
         let repo = Repo::new();

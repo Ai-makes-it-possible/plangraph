@@ -32,12 +32,11 @@ pub(super) fn warm<'py>(
     if !refs.truth()? {
         return Ok(());
     }
-    let names: Vec<String> = refs.tuple_at(0)?.decode_json()?;
-    let remotes = py
-        .module("builtins")?
-        .method("list", &[&refs.tuple_at(1)?])?;
-    let remotes: BTreeSet<String> = remotes.decode_json()?;
-    let shas: BTreeMap<String, String> = refs.tuple_at(2)?.decode_json()?;
+    let lane_close::Heads {
+        names,
+        remotes,
+        shas,
+    } = lane_close::heads(py, &refs)?;
     let target: Option<String> = index.method("get", &[&py.text("target")?])?.decode_json()?;
     let target = target
         .as_deref()
@@ -62,20 +61,13 @@ pub(super) fn warm<'py>(
             hosted_branch(full, &reference, &remotes, &slugs).map(|short| (full, short))
         })
         .collect();
-    if branches.is_empty() || !remotes.contains("origin") {
+    if branches.is_empty() {
         return Ok(());
     }
-    let origin = sources.method(
-        "_ok",
-        &[git, &repo, &py.json(&["remote", "get-url", "origin"])?],
-    )?;
-    let Some(origin): Option<String> = origin.decode_json()? else {
+    let Some(hosted) = lane_close::hosted(py, &sources, git, &repo, &remotes)? else {
         return Ok(());
     };
-    let hosted = sources.method("_github_repo", &[&py.text(origin.trim())?])?;
-    if !hosted.truth()? {
-        return Ok(());
-    }
+    let hosted = py.text(&hosted)?;
     let tips: BTreeSet<_> = branches
         .iter()
         .filter_map(|(full, _)| shas.get(*full).cloned())

@@ -4,6 +4,7 @@ use super::{batch::invoke, MethodCall, MethodDef, Object, Python, Raw, Result};
 use crate::keeper_policy::{
     lane_classification::{classify, prove, Class},
     merge_refresh::valid_ref,
+    refresh_observations::item_id,
 };
 use serde_json::{json, Value};
 use std::{
@@ -16,10 +17,13 @@ use std::{
 #[path = "lane_close_heads.rs"]
 mod heads;
 use heads::{closed_heads, resolve_closed};
+pub(in super::super) use heads::{heads, hosted};
 
 #[path = "lane_close_reply.rs"]
 mod reply;
-pub(in super::super) use reply::annotate;
+#[cfg(test)]
+pub(in super::super) use reply::record;
+pub(in super::super) use reply::{annotate, forget};
 
 #[cfg(test)]
 #[path = "lane_close_tests.rs"]
@@ -70,17 +74,17 @@ pub(in super::super) struct Refs<'a> {
     pub(in super::super) reference: &'a str,
 }
 
-/// The id part of an item key, which its lane names carry.
-fn slug(key: &str) -> String {
-    key.split_once(':')
-        .map_or(key, |(_, bare)| bare)
-        .to_lowercase()
+/// The id part of an item key, which its lane names carry; `None` outside the key grammar.
+fn slug(key: &str) -> Option<String> {
+    item_id(key).map(str::to_ascii_lowercase)
 }
 
 /// The refs that carry the item's id, selected as the shared observation selects them.
 fn item_lanes(refs: &Refs<'_>, key: &str) -> Vec<Lane> {
-    let slug = slug(key);
     let mut lanes = Vec::new();
+    let Some(slug) = slug(key) else {
+        return lanes;
+    };
     // The shared observation skips a ref outside this grammar.
     for full in refs.names.iter().filter(|full| valid_ref(full)) {
         let remote = full.strip_prefix("refs/remotes/");
@@ -133,11 +137,12 @@ fn keyword<'py>(py: &'py Python, options: &Object<'py>, name: &str) -> Result<Op
     Ok((value.value != none.value).then_some(value))
 }
 
+/// The names, remotes and commits of one ref listing.
 #[derive(Eq, PartialEq)]
-struct Heads {
-    names: Vec<String>,
-    remotes: BTreeSet<String>,
-    shas: BTreeMap<String, String>,
+pub(in super::super) struct Heads {
+    pub(in super::super) names: Vec<String>,
+    pub(in super::super) remotes: BTreeSet<String>,
+    pub(in super::super) shas: BTreeMap<String, String>,
 }
 
 /// The observation's ref snapshot, with its cache of resolved names.
@@ -152,15 +157,7 @@ fn snapshot<'py>(
     if !snapshot.truth()? {
         return Ok(None);
     }
-    let remotes = py
-        .module("builtins")?
-        .method("list", &[&snapshot.tuple_at(1)?])?;
-    let heads = Heads {
-        names: snapshot.tuple_at(0)?.decode_json()?,
-        remotes: remotes.decode_json()?,
-        shas: snapshot.tuple_at(2)?.decode_json()?,
-    };
-    Ok(Some((heads, snapshot.tuple_at(3)?)))
+    Ok(Some((heads(py, &snapshot)?, snapshot.tuple_at(3)?)))
 }
 
 /// Run the observation and remove the listed lanes whose every copy is finished. `None` stays
@@ -177,7 +174,7 @@ fn observe<'py>(
     let repo_ref = sources.method("_repo_ref", &[&git, &project])?;
     let repo = repo_ref.tuple_at(0)?;
     let path: Option<String> = repo.decode_json()?;
-    let Some(path) = path.filter(|_| !slug(&key).is_empty()) else {
+    let (Some(path), Some(id)) = (path, slug(&key)) else {
         return original.forward_keywords(args, kwargs);
     };
     let reference: String = repo_ref.tuple_at(1)?.decode_json()?;
@@ -241,10 +238,12 @@ fn observe<'py>(
         return Ok(Some(lanes));
     };
     let listed: Option<Vec<String>> = lanes.decode_json()?;
-    let excluded = closed_heads(py, &cache, &path)?;
-    let unlisted = heads.names.iter().filter(|full| {
-        full.to_lowercase().contains(&slug(&key)) && !heads.shas.contains_key(*full)
-    });
+    let origin = hosted(py, &sources, &git, &repo, &heads.remotes)?;
+    let excluded = closed_heads(py, &cache, &path, origin.as_deref())?;
+    let unlisted = heads
+        .names
+        .iter()
+        .filter(|full| full.to_lowercase().contains(&id) && !heads.shas.contains_key(*full));
     let found = resolve_closed(py, &sources, (&git, &repo, &resolved), unlisted, &excluded)?;
     heads.shas.extend(found);
     let refs = item_lanes(
@@ -296,7 +295,11 @@ fn judge(
     for (lane, class) in refs.iter().zip(classes) {
         // Every ref counts unless the pull request of exactly this head is verified closed: also a
         // lane that the list leaves out or cuts at its limit, and a copy at a different head.
-        let counts = !closed.contains(&(lane.branch.clone(), lane.tip.clone()))
+        // The observation asks the forge about local and `origin` lanes only.
+        let asked = lane.name == lane.branch
+            || lane.name.strip_prefix("origin/") == Some(lane.branch.as_str());
+        let counts = !asked
+            || !closed.contains(&(lane.branch.clone(), lane.tip.clone()))
             || listed.contains(&lane.name);
         let (mut name, proof) = class.names();
         if !counts && !class.finished() {

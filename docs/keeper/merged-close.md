@@ -16,7 +16,7 @@ Each lane head is compared with one fixed commit of the default branch.
 |---|---|---|
 | `merged` | The head is an ancestor of the default branch. | no |
 | `superseded` (`identical`) | Every path the lane changes is byte-identical on the default branch. | no |
-| `superseded` (`same_item`) | For each differing path, the commit that gave the default branch its content is later than the lane, carries the item's `Plan-Item` trailer and is no revert. | no |
+| `superseded` (`same_item`) | For each differing path, the commit that gave the default branch its content is later than the lane, carries the item's `Plan-Item` trailer and is no revert or `Train N: drop`. | no |
 | `unmerged` | At least one path is work that the default branch does not have. | yes |
 | `unknown` | Git could not prove the answer. | yes |
 
@@ -30,8 +30,9 @@ objects, with more than one merge base, with more than 200 differing paths, when
 a read runs out of time, or when a close cannot list the branch heads. The local
 and the remote copy of a branch must both be finished. Every branch with the
 item's key counts, also one that a cut list leaves out, unless the pull request
-of that branch head is verified closed. When the forge does not answer, the
-close goes on only if Git alone proves every lane finished.
+of that branch head is verified closed on the repository that `origin` names now
+(local and `origin` branches only). When the forge does not answer, the close
+goes on only if Git alone proves every lane finished.
 
 The merge index refresh computes the content proofs, so a scheduled close finds
 them after a restart. A close reads the current lane heads: a head that moved
@@ -58,7 +59,8 @@ All of these must hold:
   the item by a bare token;
 * when the item still lacks live evidence, the row says why nothing is deployed:
   `no deploy needed: <reason>`. This statement starts the row text or a
-  sentence of it and stands outside quotes.
+  sentence of it and stands outside quotes; after `e.g.`, `i.e.`, `cf.` or
+  `vs.` it is an example, not the row's statement.
 
 When one is missing, the item stays in review and `md-sync` logs one line,
 `<key> stays in review: <code and reason>`, with codes such as
@@ -67,8 +69,8 @@ When one is missing, the item stays in review and `md-sync` logs one line,
 preview says `would close`. An item that an earlier pass already moved to review
 is not touched.
 
-The Keeper reads the protected decision log once per batch, and the close check
-uses that same text. Inside the write transaction it checks the item's note
+The Keeper reads the protected decision log once per batch with its own row
+parser, and the close check uses that same text. Inside the write transaction it checks the item's note
 again. When the note changed or the close check refuses, the item stays in
 review and the other steps of the batch still run.
 

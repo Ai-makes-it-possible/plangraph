@@ -42,6 +42,15 @@ pub(super) fn held(ops: &[Value]) -> Vec<Held> {
         .collect()
 }
 
+/// Keeper numbers the ops of the batch it was sent, which holds added ones: the number of a
+/// refusal line would point at another op of the caller's.
+pub(super) fn unnumbered(line: &str) -> &str {
+    line.strip_prefix("op ")
+        .and_then(|rest| rest.split_once(' '))
+        .filter(|(number, _)| number.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(line, |(_, rest)| rest)
+}
+
 /// The reason of a `no deploy needed: <reason>` statement in the decision cell, up to the next
 /// `Word:` keyword. The statement starts the cell or a sentence and stands outside quotes.
 pub(super) fn reason(cell: &str) -> Option<String> {
@@ -68,15 +77,31 @@ fn stands_alone(cell: &str, at: usize) -> bool {
     let more = |open, close| before.matches(open).count() > before.matches(close).count();
     let quoted = odd('"')
         || odd('`')
-        || more('“', '”')
+        // `“` closes a `„` quotation and otherwise opens one that `”` closes.
+        || before.matches('“').count().saturating_sub(before.matches('„').count())
+            > before.matches('”').count()
         || more('„', '“')
         || odd('«') != odd('»')
         || odd('‹') != odd('›')
         || single_quoted(before, after, '‘', '’')
         || single_quoted(before, after, '\'', '\'');
     let before = before.trim_end();
+    // Closing marks may follow the terminator of the sentence before.
+    let ended =
+        before.trim_end_matches(['"', '\'', '`', '’', '”', '“', '»', '«', '›', '‹', ')', ']']);
+    // The full stop of an abbreviation ends no sentence: what follows it is an example.
+    let word = ended
+        .rsplit(|c: char| !(c.is_alphanumeric() || c == '.'))
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let short = ["e.g.", "i.e.", "cf.", "vs.", "viz.", "z.b.", "d.h."];
+    let stop = ended.ends_with('.') && !short.contains(&word.as_str());
     !quoted
-        && (before.is_empty() || before.ends_with(['.', ';', '!', '?']) || before.ends_with("<br>"))
+        && (before.is_empty()
+            || stop
+            || ended.ends_with([';', '!', '?'])
+            || before.ends_with("<br>"))
 }
 
 /// Single quote marks double as apostrophes, so only a mark at a word's edge opens or closes. A
@@ -177,10 +202,18 @@ mod tests {
             "Closes: demo:A; no deploy needed: a setting",
             "Closes: demo:A. The item's file isn't read. No deploy needed: a setting",
             "Closes: demo:A. Set ‘strict’ and 'loud'. No deploy needed: a setting",
+            "Closes: demo:A. He wrote \"Stop.\" No deploy needed: a setting",
+            "Closes: demo:A. (See the card.) No deploy needed: a setting",
+            "Closes: demo:A. He wrote „Stop.“ No deploy needed: a setting",
+            "Closes: demo:A — rule set. no deploy needed: a setting",
+            "Closes: demo:A. Set in keeper.json. no deploy needed: a setting",
         ] {
             assert_eq!(reason(cell).as_deref(), Some("a setting"), "{cell}");
         }
         for cell in [
+            "Closes: demo:A. Reject claims, e.g. no deploy needed: a setting when code lands",
+            "Closes: demo:A. Reject claims, e.g. No deploy needed: a setting when code lands",
+            "Closes: demo:A. Some rows say i.e. no deploy needed: a setting",
             "Closes: demo:A. Never write no deploy needed: a setting",
             "Closes: demo:A. The line \"no deploy needed: a setting\" is wrong",
             "Closes: demo:A. He wrote \"Stop. no deploy needed: a setting\"",
@@ -194,6 +227,18 @@ mod tests {
             "Closes: demo:A. He wrote „Stop. No deploy needed: a setting“",
         ] {
             assert_eq!(reason(cell), None, "{cell}");
+        }
+    }
+
+    /// Only the op number goes; a line without one stays whole.
+    #[test]
+    fn a_refusal_line_loses_the_number_of_the_sent_batch() {
+        assert_eq!(
+            unnumbered("op 4 close_on_decision demo:A: conflict"),
+            "close_on_decision demo:A: conflict"
+        );
+        for line in ["op - validate: conflict", "demo:A: conflict"] {
+            assert_eq!(unnumbered(line), line);
         }
     }
 

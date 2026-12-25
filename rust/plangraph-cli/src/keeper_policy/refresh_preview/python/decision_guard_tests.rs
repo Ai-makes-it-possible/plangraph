@@ -18,11 +18,12 @@ unsafe extern "C" fn steps(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
         let (change, adapter) = (data.tuple_at(1)?, data.tuple_at(2)?);
         let (reads, committed) = (data.tuple_at(3)?, data.tuple_at(4)?);
         let (store, principal, ops) = (data.tuple_at(0)?, args.tuple_at(0)?, args.tuple_at(1)?);
-        unsafe { (py.0.incref)(kwargs) };
-        let dry = py
-            .object(kwargs, "batch keywords")?
-            .method("get", &[&py.text("dry_run")?])?
-            .truth()?;
+        let dry = !kwargs.is_null() && {
+            unsafe { (py.0.incref)(kwargs) };
+            py.object(kwargs, "batch keywords")?
+                .method("get", &[&py.text("dry_run")?])?
+                .truth()?
+        };
         if !dry {
             if change.truth()? {
                 change.call(&[], &[])?;
@@ -246,7 +247,10 @@ fn a_fact_that_changed_before_the_commit_never_closes_on_other_facts() {
                     ]))
                     .unwrap();
                 let run = py.module("subprocess").unwrap().attr("run").unwrap();
-                partial.call(&[&run, &update], &[]).unwrap()
+                let checked = py.module("builtins").unwrap().attr("True").unwrap();
+                partial
+                    .call(&[&run, &update], &[("check", &checked)])
+                    .unwrap()
             }
         };
         let seen = run_steps(&py, &store, &change);

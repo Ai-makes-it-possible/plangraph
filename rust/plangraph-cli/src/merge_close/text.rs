@@ -110,3 +110,23 @@ pub(super) fn lane_text(text: &mut String, row: &Value) {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// The manual and scheduled text name each lane under its row.
+    #[test]
+    fn a_page_prints_the_lanes_of_closed_and_would_close_rows() {
+        let lanes = serde_json::json!([{"ref":"lane/a","class":"superseded"}]);
+        let page = serde_json::json!({
+            "closed":[{"key":"demo:A","lanes":lanes}],
+            "would_close":[{"key":"demo:B","lanes":lanes}],
+        });
+        let mut text = String::new();
+        super::page_text(&mut text, &page);
+        assert_eq!(
+            text,
+            "closed\tdemo:A\t\nlane\tdemo:A\tlane/a\tsuperseded\n\
+             would-close\tdemo:B\t\nlane\tdemo:B\tlane/a\tsuperseded\n"
+        );
+    }
+}

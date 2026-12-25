@@ -7,7 +7,7 @@ use std::{collections::BTreeSet, sync::LazyLock};
 
 #[cfg(test)]
 #[path = "route_parity_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 /// The files of main that name the routes, in the order `parse` takes them.
 pub(crate) const SOURCES: [&str; 4] = [
@@ -39,7 +39,10 @@ pub(crate) fn parse(sources: &[String; 4]) -> Result<Routes, String> {
     let [api_routes, api, inbox, native] = sources;
     let inbox = table(inbox, &Routes::default())?;
     let mut routes = table(api_routes, &inbox)?;
-    if routes.get.is_empty() || routes.post.is_empty() || inbox.get.is_empty() {
+    if [&routes.get, &routes.post, &inbox.get, &inbox.post]
+        .iter()
+        .any(|table| table.is_empty())
+    {
         return Err("a route table of main is empty".into());
     }
     let added = table(api, &inbox)?;
@@ -63,13 +66,16 @@ pub(crate) fn parse(sources: &[String; 4]) -> Result<Routes, String> {
 
 /// The statements of one Python file that build `READ_VERBS` and `WRITE_VERBS`.
 fn table(source: &str, inbox: &Routes) -> Result<Routes, String> {
-    static BUILD: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^_?(READ|WRITE)_VERBS(\s*\|?=\s*|\.add\()(.*)$").unwrap());
+    static BUILD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^_?(READ|WRITE)_VERBS(?:\s*:[^=]+)?(\s*\|?=\s*|\.add\()(.*)$").unwrap()
+    });
     static CHANGE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"\b_?(READ|WRITE)_VERBS\s*(\.(add|update|discard|remove|clear|pop|",
             r"difference_update|intersection_update|symmetric_difference_update)\b|",
-            r"(\||-|&|\^)?=($|[^=]))"
+            r"(\||-|&|\^)?=($|[^=]))",
+            // An annotation that `BUILD` did not take.
+            r"|^\s*_?(READ|WRITE)_VERBS\s*:"
         ))
         .unwrap()
     });

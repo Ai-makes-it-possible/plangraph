@@ -129,6 +129,7 @@ pub(super) fn control<'py>(
     let result = py.with(&manager, |_| {
         run_pass(py, server, &settings, request, &mut apply_started)
     });
+    super::python::lane_close::forget();
     py.json(&match result {
         Ok(report) => report,
         Err(error) => failed(&error, apply_started),

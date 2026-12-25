@@ -27,7 +27,7 @@ pub(super) fn bind(py: &Python) -> Result<()> {
 }
 
 /// Keep the classes of an item's lanes until the reply that names them is built.
-pub(super) fn record(key: String, lanes: Vec<Value>) {
+pub(in super::super::super) fn record(key: String, lanes: Vec<Value>) {
     SEEN.with(|seen| seen.borrow_mut().insert(key, lanes));
 }
 
@@ -36,7 +36,9 @@ pub(super) fn record(key: String, lanes: Vec<Value>) {
 pub(in super::super::super) fn annotate(report: &mut Value) {
     let mut bare = Map::new();
     for list in ["closed", "would_close"] {
-        for row in report[list].as_array_mut().into_iter().flatten() {
+        // `get_mut`: indexing would add the missing list to the reply as `null`.
+        let rows = report.get_mut(list).and_then(Value::as_array_mut);
+        for row in rows.into_iter().flatten() {
             if let Some(key) = row.as_str() {
                 if let Some(lanes) = take(key) {
                     bare.insert(key.to_owned(), json!(lanes));
@@ -49,6 +51,11 @@ pub(in super::super::super) fn annotate(report: &mut Value) {
     if !bare.is_empty() {
         report["closed_lanes"] = Value::Object(bare);
     }
+}
+
+/// Drop what a finished request read but did not report: the next one starts empty.
+pub(in super::super::super) fn forget() {
+    SEEN.with(|seen| seen.borrow_mut().clear());
 }
 
 fn take(key: &str) -> Option<Vec<Value>> {
@@ -77,7 +84,7 @@ unsafe extern "C" fn close_merged(original: Raw, args: Raw) -> Raw {
 /// Add the lane classes to the rows of one page of the merged close.
 unsafe extern "C" fn close_page(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        SEEN.with(|seen| seen.borrow_mut().clear());
+        forget();
         let Some(reply) = original.forward_preserving_error(&args, || Ok(()))? else {
             return Ok(None);
         };

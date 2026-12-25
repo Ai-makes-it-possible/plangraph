@@ -1,13 +1,49 @@
 //! The branch heads whose closed pull request the shared observation verified.
-use super::{Object, Python, Result};
+use super::{Heads, Object, Python, Result};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-/// The `(branch, head)` pairs of one repository whose closed pull request was verified.
+/// The ref listing as `context_sources._refs` returns it, without its resolution cache.
+pub(in super::super::super) fn heads(py: &Python, snapshot: &Object<'_>) -> Result<Heads> {
+    let remotes = py
+        .module("builtins")?
+        .method("list", &[&snapshot.tuple_at(1)?])?;
+    Ok(Heads {
+        names: snapshot.tuple_at(0)?.decode_json()?,
+        remotes: remotes.decode_json()?,
+        shas: snapshot.tuple_at(2)?.decode_json()?,
+    })
+}
+
+/// The hosted repository that `origin` names now; `None` when there is none the forge serves.
+pub(in super::super::super) fn hosted(
+    py: &Python,
+    sources: &Object<'_>,
+    git: &Object<'_>,
+    repo: &Object<'_>,
+    remotes: &BTreeSet<String>,
+) -> Result<Option<String>> {
+    if !remotes.contains("origin") {
+        return Ok(None);
+    }
+    let command = py.json(&["remote", "get-url", "origin"])?;
+    let origin: Option<String> = sources
+        .method("_ok", &[git, repo, &command])?
+        .decode_json()?;
+    let Some(origin) = origin else {
+        return Ok(None);
+    };
+    sources
+        .method("_github_repo", &[&py.text(origin.trim())?])?
+        .decode_json()
+}
+
+/// The `(branch, head)` pairs whose closed pull request was verified on this hosted repository.
 pub(super) fn closed_heads(
     py: &Python,
     cache: &Object<'_>,
     repo: &str,
+    hosted: Option<&str>,
 ) -> Result<BTreeSet<(String, String)>> {
     let items = cache.method("items", &[])?;
     let rows: Vec<(Vec<String>, Value)> = py
@@ -18,7 +54,9 @@ pub(super) fn closed_heads(
         .into_iter()
         .filter(|(_, pr)| pr.as_u64().is_some_and(|number| number > 0))
         .filter_map(|(identity, _)| match <[String; 4]>::try_from(identity) {
-            Ok([path, _, branch, head]) if path == repo => Some((branch, head)),
+            Ok([path, named, branch, head]) if path == repo && Some(named.as_str()) == hosted => {
+                Some((branch, head))
+            }
             _ => None,
         })
         .collect())

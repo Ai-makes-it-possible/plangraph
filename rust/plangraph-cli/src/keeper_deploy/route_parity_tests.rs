@@ -2,14 +2,28 @@
 use super::{missing, parse, Routes, SOURCES};
 use std::collections::BTreeSet;
 
-fn sources() -> [String; 4] {
-    [
-        include_str!("../../../../src/plangraph/keeper/api_routes.py"),
-        include_str!("../../../../src/plangraph/keeper/api.py"),
-        include_str!("../../../../src/plangraph/inbox/routes.py"),
-        include_str!("native_routes.txt"),
-    ]
-    .map(str::to_owned)
+/// The files that `SOURCES` names, as this checkout holds them.
+pub(crate) fn sources() -> [String; 4] {
+    let files = [
+        (
+            "src/plangraph/keeper/api_routes.py",
+            include_str!("../../../../src/plangraph/keeper/api_routes.py"),
+        ),
+        (
+            "src/plangraph/keeper/api.py",
+            include_str!("../../../../src/plangraph/keeper/api.py"),
+        ),
+        (
+            "src/plangraph/inbox/routes.py",
+            include_str!("../../../../src/plangraph/inbox/routes.py"),
+        ),
+        (
+            "rust/plangraph-cli/src/keeper_deploy/native_routes.txt",
+            include_str!("native_routes.txt"),
+        ),
+    ];
+    assert_eq!(files.map(|(path, _)| path), SOURCES);
+    files.map(|(_, text)| text.to_owned())
 }
 
 fn set(names: &[&str]) -> BTreeSet<String> {
@@ -60,7 +74,6 @@ fn the_tables_of_this_checkout_are_read() {
     ] {
         assert!(routes.post.contains(name), "{name}");
     }
-    assert_eq!(SOURCES.len(), sources().len());
 }
 
 #[test]
@@ -130,4 +143,34 @@ fn an_answer_that_settles_nothing_is_an_error() {
     }
     let mut down = |_: &str, _: &str| Err("refused".to_owned());
     assert!(missing(&routes, &mut down).is_err());
+}
+
+/// An annotated table is read, never skipped; so is an annotation the parser cannot evaluate.
+#[test]
+fn an_annotated_table_is_read_or_refused() {
+    let mut files = sources();
+    files[2].push_str("\nWRITE_VERBS: set[str] = {\"annotated_only\"}\n");
+    assert!(parse(&files).unwrap().post.contains("annotated_only"));
+    for statement in [
+        "    WRITE_VERBS: set = {\"hidden\"}",
+        "WRITE_VERBS: set[str]",
+    ] {
+        let mut files = sources();
+        files[1].push_str(&format!("\n{statement}\n"));
+        assert!(parse(&files).is_err(), "{statement}");
+    }
+}
+
+/// An inbox without write routes is a table that was not read.
+#[test]
+fn an_empty_route_table_is_an_error() {
+    for keep in ["READ_VERBS", "WRITE_VERBS"] {
+        let mut files = sources();
+        files[2] = format!("{keep} = {{\"one\"}}\n");
+        assert_eq!(
+            parse(&files),
+            Err("a route table of main is empty".into()),
+            "{keep}"
+        );
+    }
 }

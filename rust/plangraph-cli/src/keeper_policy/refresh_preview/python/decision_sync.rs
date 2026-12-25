@@ -4,7 +4,9 @@ use super::{
     batch::{invoke, method},
     MethodDef, Object, Python, Raw, Result,
 };
-use crate::keeper_policy::decision_sync::{held, planned_notes, reason, with_close, Held};
+use crate::keeper_policy::decision_sync::{
+    held, planned_notes, reason, unnumbered, with_close, Held,
+};
 use guard::{Bound, Checks, Document};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -129,7 +131,7 @@ impl<'py> Batch<'_, 'py> {
             let Some(error) = py.take_refusal()? else {
                 return Ok(None);
             };
-            let error = error.lines().next().unwrap_or_default();
+            let error = unnumbered(error.lines().next().unwrap_or_default());
             bound = Checks::take();
             match adds.iter().position(|(entry, _)| names(error, &entry.key)) {
                 Some(index) => {
@@ -314,9 +316,12 @@ fn assess(
             .is_some_and(|kinds| kinds.iter().all(|k| k == "decision" || k == "any"));
     if !declared {
         return Ok(Some(Assessed::Stays(format!(
-            "not a declared decision-only item (review_tier {}, evidence_kinds {})",
+            "not a declared decision-only item (review_tier {}, evidence_kinds {}, state {}, \
+             kind {}); it has to be open, no operator task, tier none with decision kinds",
             item["review_tier"].as_str().unwrap_or("unset"),
-            item["evidence_kinds"]
+            item["evidence_kinds"],
+            item["state"].as_str().unwrap_or("unset"),
+            item["kind"].as_str().unwrap_or("unset")
         ))));
     }
     let stored = item["note"].as_str().unwrap_or_default().to_owned();

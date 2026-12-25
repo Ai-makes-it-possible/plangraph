@@ -8,6 +8,10 @@ use crate::keeper_policy::decision_sync::Held;
 use serde_json::Value;
 use std::{cell::RefCell, ptr};
 
+#[cfg(test)]
+#[path = "decision_guard_row_tests.rs"]
+mod row_tests;
+
 static GUARD: MethodDef = method(c"native_guard_decision_op", run_op);
 
 /// The text of the protected log, or why no close may be built from it.
@@ -23,27 +27,23 @@ impl Python {
     /// Take the pending error's text if it is an instance of the named class, else leave it pending.
     /// The class is looked up only after the error is fetched: Python runs nothing while one pends.
     fn take_instance(&self, module: &str, name: &str) -> Result<Option<String>> {
-        let (mut kind, mut value, mut traceback) =
-            (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
-        unsafe {
-            (self.0.fetch_error)(&mut kind, &mut value, &mut traceback);
-            (self.0.normalize_error)(&mut kind, &mut value, &mut traceback);
-        }
-        let class = self.module(module)?.attr(name)?;
-        let error = self.object(value, "exception")?;
-        let builtins = self.module("builtins")?;
-        if !builtins.method("isinstance", &[&error, &class])?.truth()? {
-            std::mem::forget(error); // the restored exception keeps this reference
-            unsafe { (self.0.restore_error)(kind, value, traceback) };
-            return Ok(None);
-        }
-        let text = self.decode(&builtins.method("str", &[&error])?)?;
-        for object in [kind, traceback] {
-            if !object.is_null() {
-                unsafe { (self.0.decref)(object) };
+        let (kind, error, trace) = self.take_exception()?;
+        let read = (|| {
+            let class = self.module(module)?.attr(name)?;
+            let builtins = self.module("builtins")?;
+            if !builtins.method("isinstance", &[&error, &class])?.truth()? {
+                return Ok(None);
             }
+            self.decode(&builtins.method("str", &[&error])?).map(Some)
+        })();
+        if !matches!(read, Ok(Some(_))) {
+            // Every other outcome, a failed lookup too, leaves the original error pending.
+            let traceback = trace.as_ref().map_or(ptr::null_mut(), |one| one.value);
+            unsafe { (self.0.restore_error)(kind.value, error.value, traceback) };
+            // The restored exception keeps these references.
+            std::mem::forget((kind, error, trace));
         }
-        Ok(Some(text))
+        read
     }
 }
 
@@ -147,14 +147,23 @@ pub(super) fn read(py: &Python, adapter: &Object<'_>) -> Result<Option<Document>
     })
 }
 
-/// The one row of this decision in the log, or why there is none.
-pub(super) fn row<'a>(text: &'a str, decision: &str) -> std::result::Result<&'a str, String> {
-    let start = format!("| {decision} |");
-    let mut rows = text.lines().filter(|line| line.starts_with(&start));
-    match (rows.next(), rows.next()) {
-        (Some(row), None) => Ok(row),
+/// The one row of this decision as Keeper's own parser finds it, or why there is none: an example
+/// in a code block is no row, and a padded number names the same decision.
+pub(super) fn row(
+    py: &Python,
+    text: &str,
+    decision: &str,
+) -> Result<std::result::Result<String, String>> {
+    let decisions = py.module("plangraph.keeper.evidence_decisions")?;
+    let canonical = decisions
+        .attr("DecisionsAdapter")?
+        .method("_canonical", &[&py.text(decision)?])?;
+    let rows = decisions.method("parse_rows", &[&py.text(text)?])?;
+    let mut found: Option<Vec<String>> = rows.method("get", &[&canonical])?.decode_json()?;
+    Ok(match found.as_deref_mut() {
+        Some([row]) => Ok(std::mem::take(row)),
         _ => Err("evidence_unverified: decision row missing or duplicated on origin/main".into()),
-    }
+    })
 }
 
 /// The decision cell of the unique row, when a router wrote it and it closes this item by a bare
@@ -164,12 +173,12 @@ pub(super) fn protected_row(
     text: &str,
     entry: &Held,
 ) -> Result<std::result::Result<String, String>> {
-    let row = match row(text, &entry.decision) {
+    let row = match row(py, text, &entry.decision)? {
         Ok(row) => row,
         Err(why) => return Ok(Err(why)),
     };
     let decisions = py.module("plangraph.keeper.evidence_decisions")?;
-    let cell = decisions.method("_decision_cell", &[&py.text(row)?])?;
+    let cell = decisions.method("_decision_cell", &[&py.text(&row)?])?;
     let scope: Value = decisions
         .method("close_commit_scope", &[&cell])?
         .decode_json()?;

@@ -22,7 +22,7 @@ fn run(statuses: &[(&str, u16)], fetched: bool) -> Result<Observation, String> {
     let sources = [
         "READ_VERBS = {\"ready\"}\nWRITE_VERBS = {\"claim\"}\nREAD_VERBS |= _inbox.READ_VERBS\n",
         "",
-        "READ_VERBS = {\"questions\"}\n",
+        "READ_VERBS = {\"questions\"}\nWRITE_VERBS = {\"answer\"}\n",
         "",
     ];
     for (path, source) in SOURCES.iter().zip(sources) {

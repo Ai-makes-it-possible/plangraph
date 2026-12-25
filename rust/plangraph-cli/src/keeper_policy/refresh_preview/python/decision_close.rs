@@ -150,6 +150,10 @@ unsafe extern "C" fn direct_close(data: Raw, args: Raw) -> Raw {
             return Ok(None);
         };
         let read: Value = item.decode_json()?;
+        // The routing read came first: a claim in between brings the claimed route's gates.
+        if read["state"] != "open" {
+            return refused(py, "conflict", "item row changed during close");
+        }
         if let Some(why) = undeclared(&read, &id) {
             return refused(py, "bad_state", &why);
         }

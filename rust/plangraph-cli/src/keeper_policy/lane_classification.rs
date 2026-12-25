@@ -1,6 +1,6 @@
 //! Decide whether a lane head still carries work that the default branch does not hold.
 //! Every doubt keeps the lane open: a false close loses work, a refusal only waits.
-use super::{deploy_snapshot::objects::trailer_values, lane_ancestry};
+use super::{deploy_snapshot::objects::trailer_values, lane_ancestry, merge_scope};
 use pg_worker_core::host_command::capture;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -301,9 +301,11 @@ impl History<'_> {
         let out = String::from_utf8_lossy(&out);
         let (time, message) = out.split_once('\n')?;
         let bare = key.split_once(':').map_or(key, |(_, bare)| bare);
-        let reverts = message.starts_with("Revert")
-            || message.contains("This reverts commit ")
-            || !trailer_values(message, "Dropped-Part").is_empty();
+        // A cited commit that the shared predicate cannot resolve still counts here.
+        let reverts = merge_scope::cancels(message)
+            || message
+                .to_ascii_lowercase()
+                .contains("this reverts commit ");
         Some(
             !reverts
                 && time.parse::<i64>().ok()? > newest

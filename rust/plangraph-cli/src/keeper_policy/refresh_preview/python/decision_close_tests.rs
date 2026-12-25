@@ -195,6 +195,33 @@ fn each_refusal_names_the_missing_piece_and_keeps_the_item_open() {
     }
 }
 
+/// An item claimed after the routing read is not closed without the claimed route's gates.
+#[test]
+fn an_item_that_left_open_before_the_second_read_stays_as_it_is() {
+    let Some(py) = interpreter_in(
+        module_path!(),
+        "an_item_that_left_open_before_the_second_read_stays_as_it_is",
+    ) else {
+        return;
+    };
+    let keeper = Keeper::new(&py, "unused");
+    keeper.decisions.publish(LOG, PROOF, "main");
+    py.bind_direct_decision_close(&keeper.store).unwrap();
+    let mut claimed = keeper.item("demo:S");
+    claimed["state"] = json!("claimed");
+    let read = py
+        .module("unittest.mock")
+        .unwrap()
+        .attr("Mock")
+        .unwrap()
+        .call(&[], &[("return_value", &py.json(&claimed).unwrap())])
+        .unwrap();
+    keeper.store.set("_get_or_refuse", &read).unwrap();
+    let why = close(&py, &keeper, "router", "demo:S", "D-7001").unwrap_err();
+    assert!(why.contains("item row changed during close"), "{why}");
+    assert_eq!(traces(&py, &keeper), 0, "{why}");
+}
+
 /// A row that only a branch holds, or a remote that cannot be read, gives no authority.
 #[test]
 fn only_a_readable_row_on_origin_main_closes() {

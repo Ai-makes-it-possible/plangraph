@@ -10,6 +10,9 @@ use std::collections::BTreeSet;
 #[path = "lane_close_reply_tests.rs"]
 mod replies;
 
+#[path = "lane_close_wiring_tests.rs"]
+mod wiring;
+
 fn interpreter(name: &str) -> Option<Python> {
     test_support::interpreter_for(module_path!(), name)
 }
@@ -180,6 +183,24 @@ fn git_alone_decides_when_the_forge_does_not_answer() {
     assert_eq!(open_lanes(&py, &git, false), Value::Null);
 }
 
+/// A key outside the Keeper's grammar names no lane.
+#[test]
+fn a_malformed_key_matches_no_lane() {
+    let names = vec!["refs/heads/lane/item".to_owned()];
+    let (remotes, shas) = (BTreeSet::new(), std::collections::BTreeMap::new());
+    let refs = super::Refs {
+        names: &names,
+        remotes: &remotes,
+        shas: &shas,
+        reference: "main",
+    };
+    assert_eq!(super::item_lanes(&refs, "demo:ITEM").len(), 1);
+    assert_eq!(super::item_lanes(&refs, "ITEM").len(), 1);
+    for key in [":ITEM", "a b:ITEM", "demo:", ""] {
+        assert!(super::item_lanes(&refs, key).is_empty(), "{key}");
+    }
+}
+
 /// A lane the list leaves out must still be proven. A verified closed pull request takes out the
 /// head it was verified for, not another copy of the branch.
 #[test]
@@ -216,6 +237,15 @@ fn only_a_verified_closed_pull_request_takes_a_lane_out_of_the_proof() {
     );
     assert_eq!(kept, Some(vec!["origin/closed".to_owned()]));
     assert_eq!(report[1]["class"], "unmerged");
+    // The observation asks the forge for local and origin lanes only.
+    let (kept, _) = judge(
+        &[],
+        &[lane("upstream/closed", "closed", "1")],
+        &[Class::Unmerged],
+        &closed,
+        5,
+    );
+    assert_eq!(kept, Some(vec!["upstream/closed".to_owned()]));
 }
 
 /// A close that cannot list the current heads is unknown, never the answer of an older listing.

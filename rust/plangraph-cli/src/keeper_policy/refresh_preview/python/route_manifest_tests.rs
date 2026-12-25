@@ -1,15 +1,10 @@
 //! The route comparison reads what this Keeper serves: the Python tables, the native additions
 //! and the answers of the real request handler.
 use super::Python;
-use crate::keeper_deploy::route_parity::{missing, parse, Routes, SOURCES};
+use crate::keeper_deploy::route_parity::{missing, parse, tests::sources, Routes};
 use crate::keeper_policy::refresh_preview::daemon::test_support;
 use serde_json::json;
-use std::{collections::BTreeSet, path::Path, time::Duration};
-
-fn sources() -> [String; 4] {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    SOURCES.map(|path| std::fs::read_to_string(root.join(path)).unwrap())
-}
+use std::{collections::BTreeSet, time::Duration};
 
 /// The tables the request handler reads.
 fn served(py: &Python) -> Routes {

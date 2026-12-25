@@ -1,6 +1,9 @@
 use super::*;
 use crate::keeper_policy::refresh_preview::writer_tests;
 
+#[path = "daemon_wiring_tests.rs"]
+mod wiring;
+
 /// Exercise a first scheduled apply through the authenticated native control.
 #[test]
 fn scheduled_bootstrap_uses_recorded_merge_and_closes_older_pending_work() {
