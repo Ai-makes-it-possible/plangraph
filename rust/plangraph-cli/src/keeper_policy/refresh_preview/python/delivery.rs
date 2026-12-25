@@ -17,7 +17,7 @@ use std::{
 
 use super::super::{
     observations::{timeout, LANDING_WARM_SECONDS},
-    report::SPEC_ONLY_LANDING,
+    report::{NET_DIFF_WITHOUT_ITEM, SPEC_ONLY_LANDING},
 };
 
 const CLASSES: &str = "_native_landing_classes";
@@ -183,7 +183,7 @@ unsafe extern "C" fn delivery_proofs(original: Raw, args: Raw) -> Raw {
         let index = fields
             .method("get", &[&py.text("_warmed")?, &py.dict()?])?
             .method("get", &[&project, &py.dict()?])?;
-        let classes = index.method("get", &[&py.text(CLASSES)?, &py.dict()?])?;
+        let classes = landing_classes(py, &index)?;
         let key = py.decode(&item.method("__getitem__", &[&py.text("key")?])?)?;
         let local = py.decode(&project)?
             == py.decode(&item.method("__getitem__", &[&py.text("project")?])?)?;
@@ -195,26 +195,23 @@ unsafe extern "C" fn delivery_proofs(original: Raw, args: Raw) -> Raw {
         };
         let mut accepted = Vec::<Value>::new();
         let mut unavailable = false;
+        let mut lost = false;
         for commit in commits.decode_json::<Vec<Value>>()? {
-            let sha = commit["merge"]["sha"]
-                .as_str()
-                .or_else(|| commit["sha"].as_str())
-                .ok_or("missing landing commit")?;
-            match classes
-                .method("get", &[&py.text(sha)?])?
-                .decode_json::<Option<classify::Delivery>>()?
-            {
-                Some(delivery) if delivery.delivers(&key, local) => accepted.push(commit),
-                Some(_) => (),
+            match delivery(py, &classes, &commit)? {
+                Some(found) if found.delivers(&key, local) => accepted.push(commit),
+                Some(found) => lost |= found.lost(&key, local),
                 None => unavailable = true,
             }
         }
-        if accepted.is_empty() {
+        // An unread landing never reaches review validation, so it holds the key on its own.
+        if unavailable || accepted.is_empty() {
             return refused(
                 py,
                 "evidence_unverified",
                 if unavailable {
                     DIFF_UNAVAILABLE
+                } else if lost {
+                    NET_DIFF_WITHOUT_ITEM
                 } else {
                     SPEC_ONLY_LANDING
                 },
@@ -245,6 +242,37 @@ unsafe extern "C" fn delivery_proofs(original: Raw, args: Raw) -> Raw {
             original.call_preserving_error(&[&view, &item], || Ok(()))
         }
     })
+}
+
+/// The landing classes warmed with a pinned index.
+pub(super) fn landing_classes<'py>(py: &'py Python, index: &Object<'py>) -> Result<Object<'py>> {
+    index.method("get", &[&py.text(CLASSES)?, &py.dict()?])
+}
+
+/// Whether the landing of `commit` delivers `key`; `None` when its diff was not read.
+pub(super) fn delivers(
+    py: &Python,
+    classes: &Object<'_>,
+    commit: &Value,
+    key: &str,
+    local: bool,
+) -> Result<Option<bool>> {
+    Ok(delivery(py, classes, commit)?.map(|delivery| delivery.delivers(key, local)))
+}
+
+/// The warmed class of the landing of `commit`; `None` when its diff was not read.
+fn delivery(
+    py: &Python,
+    classes: &Object<'_>,
+    commit: &Value,
+) -> Result<Option<classify::Delivery>> {
+    let sha = commit["merge"]["sha"]
+        .as_str()
+        .or_else(|| commit["sha"].as_str())
+        .ok_or("missing landing commit")?;
+    classes
+        .method("get", &[&py.text(sha)?])?
+        .decode_json::<Option<classify::Delivery>>()
 }
 
 /// Let the existing close loop list and audit the refusal for this item.
