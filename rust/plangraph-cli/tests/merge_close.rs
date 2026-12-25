@@ -487,7 +487,7 @@ fn scheduled_preview_fails_if_the_selected_project_scan_is_incomplete() {
     keeper.assert_finished();
 }
 
-/// Preserve deploy reasons for readback without proposing routing actions for them.
+/// A missing deployment is a duty with its own count, never a refusal to close or a routing action.
 #[test]
 fn completion_batch_reconcile_persists_one_routing_batch_and_only_requests_a_watched_dry_run() {
     use plangraph_cli::merge_close::reconcile_with;
@@ -502,6 +502,8 @@ fn completion_batch_reconcile_persists_one_routing_batch_and_only_requests_a_wat
     let pending = json!({
         "merged_not_done": 9, "alert": true,
         "would_close": [{"key":"demo:A"}],
+        "merged_open": [{"key":"demo:A","pr":3,"merged_at":"2026-01-02T03:04:05+00:00"}],
+        "merged_open_unread": ["demo:B"],
         "listed": [
             {"key":"demo:B","reason":"evidence_unverified: unmerged_work_or_lanes_unknown"},
             {"key":"demo:C","reason":"evidence_unverified: deploy_pending: host_sync_release_receipt_unavailable: fixture-local"},
@@ -530,12 +532,18 @@ fn completion_batch_reconcile_persists_one_routing_batch_and_only_requests_a_wat
     assert_eq!(batch["alert"], true);
     assert_eq!(batch["merged_not_done"], 9);
     assert_eq!(
+        batch["merged_open"],
+        json!([{"key":"demo:A","pr":3,"merged_at":"2026-01-02T03:04:05+00:00"}])
+    );
+    assert_eq!(batch["merged_open_unread"], json!(["demo:B"]));
+    assert_eq!(
         batch["deployment_pending"],
         json!([{"key":"demo:C","reason":"evidence_unverified: deploy_pending: host_sync_release_receipt_unavailable: fixture-local"}])
     );
+    assert_eq!(batch["deployment_pending_count"], 1);
     assert_eq!(
         batch["refusals"],
-        json!({"deploy_pending":1,"decision_merge_only":1,"seats_missing":3,
+        json!({"decision_merge_only":1,"seats_missing":3,
                "merge_repo_ambiguous":1,"unmerged_work_or_lanes_unknown":1,
                "owner_hold":1})
     );

@@ -300,8 +300,9 @@ release switch and first-pass preview are described in [host tools](host-tools.m
 `pg-disk-hygiene --apply` uses the same configured roots for rebuildable
 `rust/target` directories. It verifies the Cargo cache tag and Git's ignored,
 untracked status for the entire target. The checkout is the scope for process,
-pin and run protection. A target is eligible after 30 minutes without writes
-while its device is under pressure or six idle hours during routine maintenance.
+pin and run protection. A target is eligible after 24 idle hours, the floor of
+every scheduled removal. A probe of the clone that runs out of time keeps the
+target as `run_budget`.
 Hygiene honors existing Cargo leases without creating a lock file in the
 checkout during either a dry run or apply.
 Hygiene samples the configured roots even when they contain no eligible targets.

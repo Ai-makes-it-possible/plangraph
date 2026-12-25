@@ -1,0 +1,2 @@
+["plangraph oversight run --check merge.open-overdue"]
+documentation = "docs/keeper-operations.md#check-the-list-then-lift-the-marker"

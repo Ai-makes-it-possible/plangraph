@@ -76,15 +76,14 @@ impl<'a> Args<'a> {
 
     /// Evaluate the full-coverage rule only for explicitly supplied events.
     pub(super) fn candidate(&self) -> Result<bool, String> {
-        if !self.map.contains_key("event") {
-            return Ok(false);
-        }
-        let labels = match self.get("labels") {
-            "" => Vec::<Value>::new(),
-            text => serde_json::from_str(text).map_err(|_| "--labels must be a JSON list")?,
+        let event = self.get("event");
+        let labels = match (event, self.get("labels")) {
+            ("pull_request", text) if !text.is_empty() => serde_json::from_str::<Vec<Value>>(text)
+                .map_err(|_| "--labels must be a JSON list")?,
+            _ => Vec::new(),
         };
         Ok(gate::full_required(
-            self.get("event"),
+            event,
             self.get("base-ref"),
             self.get("head-ref"),
             &labels,

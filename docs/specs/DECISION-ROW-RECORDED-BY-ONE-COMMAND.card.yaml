@@ -1,0 +1,55 @@
+{
+ "project": "plangraph",
+ "prerequisites": [
+  {
+   "kind": "held_at_dispatch",
+   "value": false
+  },
+  {
+   "kind": "item",
+   "key": "plangraph:DECISIONS-INDEX"
+  }
+ ],
+ "cards": {
+  "DECISION-ROW-RECORDED-BY-ONE-COMMAND": {
+   "outcome": "plangraph decision record reserves an id, checks the row, publishes it through a pull request and reports when it is on main.",
+   "read_set": [
+    "rust/plangraph-cli/src/land/finish_row.rs",
+    "src/plangraph/keeper/evidence_decisions.py",
+    "rust/plangraph-cli/src/router_batch.rs",
+    "rust/plangraph-cli/src/decisions_index.rs"
+   ],
+   "write_set": [
+    "rust/plangraph-cli/src/decision_record.rs",
+    "docs-map.d/c5e77aea45144e8c27618eeccd629979d1aa4f1c474f9775275c4dd9e1edee8b.map",
+    "rust/plangraph-cli/src/decision_record_tests.rs",
+    "docs-map.d/c5560fcc952fcdea95af2824b1a60aadac526222ed5301146855498c9cee7b2e.map",
+    "rust/plangraph-cli/src/main.rs",
+    "rust/plangraph-cli/src/lib.rs",
+    "rust/plangraph-cli/src/land/mod.rs",
+    "rust/plangraph-cli/src/land/finish_data.rs",
+    "rust/plangraph-cli/src/land/finish.rs",
+    "rust/plangraph-cli/src/land/go_publish.rs",
+    "rust/plangraph-cli/src/land/go_publish_stale.rs",
+    "rust/plangraph-cli/src/land/finish_flow_tests.rs",
+    "docs/decision-record.md",
+    "capabilities.d/DECISION-ROW-RECORDED-BY-ONE-COMMAND.toml",
+    "changelog.d/DECISION-ROW-RECORDED-BY-ONE-COMMAND.md"
+   ],
+   "exports": [],
+   "forbid_paths": [
+    "capabilities.toml"
+   ],
+   "smoke_checks": [
+    "git diff --check"
+   ],
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- decision_record land:: decisions_index",
+   "heldout_check": null,
+   "window_class": "256k",
+   "risk_tags": [
+    "live-step"
+   ],
+   "estimate_tokens": 150000
+  }
+ }
+}

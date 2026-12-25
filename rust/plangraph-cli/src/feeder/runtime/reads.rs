@@ -21,16 +21,28 @@ pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Res
     }
     let local = sources::registry_policy(home, &mut policy)?;
     let host = sources::host_override(env).or(local.as_deref());
+    let computer = host.map(|host| canonical_host(host, &policy));
     if let Some(host) = host {
         if sources::non_writer_host(home, host, &policy)? {
             return Ok(json!({"decision":"excluded","reason":"non_writer_host",
                              "host":canonical_host(host, &policy),"refusals":[]}));
         }
     }
-    let keeper = Keeper { env };
-    let mut ready = super::form::ready(&keeper)?;
-    validate_ready(&ready)?;
-    let (running, snapshot) = sources::runs(env, &o.repo, &ready, state, home, o.dry || off)?;
+    let sources::Inventory {
+        runs: running,
+        mut ready,
+        snapshot,
+        writers_unread,
+    } = sources::runs(
+        env,
+        &o.repo,
+        state,
+        home,
+        o.dry || off,
+        computer.as_deref().map(|computer| (computer, &policy)),
+    )?;
+    let claiming = claim_env(env);
+    let keeper = Logins::new(env, &claiming);
     let parked = selection::prepare_prerequisites(&mut ready, &snapshot, "plangraph")?;
     let (admitted, no_spec) = super::with_spec_write_sets(&ready, &o.repo);
     let mut row = decide(
@@ -43,6 +55,7 @@ pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Res
         off,
         &admitted,
         &running,
+        writers_unread,
         Some(&keeper),
     )?;
     if !no_spec.is_empty() {

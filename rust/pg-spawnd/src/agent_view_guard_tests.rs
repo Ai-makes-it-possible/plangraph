@@ -177,9 +177,10 @@ fn no_runtime_invocation() {
         include_str!("agent_view_projection.rs"),
         include_str!("agent_view_liveness.rs"),
         include_str!("agent_view_remote.rs"),
+        include_str!("agent_view_ssh.rs"),
     ] {
         assert!(!collector_guard(source).invalid, "unsafe collector command");
     }
-    assert!(include_str!("agent_view_remote.rs").contains("pg-spawnd agents-view --json --local"));
+    assert!(include_str!("agent_view_ssh.rs").contains("pg-spawnd agents-view --json --local"));
     assert!(include_str!("cli.rs").contains("agent_view::execute"));
 }

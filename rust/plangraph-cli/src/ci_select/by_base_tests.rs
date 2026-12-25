@@ -34,7 +34,12 @@ fn a_run_stays_narrowed_only_when_both_narrow_it() {
     let both = union(narrow, other);
     assert_eq!(fields(&both)["affected"], "true");
     assert_eq!(fields(&both)["rust-packages"], "a b c");
-    for wide in ["rust=true\n", "rust=true\nfull=true\n"] {
+    // A blank list is no list: the whole workspace.
+    for wide in [
+        "rust=true\n",
+        "rust=true\nfull=true\n",
+        "rust=true\nrust-packages= \t\n",
+    ] {
         for (one, other) in [(narrow, wide), (wide, narrow)] {
             let both = union(one, other);
             assert!(!fields(&both).contains_key("affected"), "{both}");
@@ -94,7 +99,7 @@ fn listed(path: &str) -> bool {
     SOURCES.iter().any(|prefix| path.starts_with(prefix))
 }
 
-/// Every module the selector's own files name is on the list, so no second place can change it.
+/// Every module the selector's and the runner placement's files name is on the list.
 #[test]
 fn the_source_list_covers_what_the_selector_is_built_from() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -113,18 +118,21 @@ fn the_source_list_covers_what_the_selector_is_built_from() {
         );
     }
     let used = Regex::new(r"\b(crate|pg_worker_core)::(\{[^}]*\}|\w+(?:::\w+)?)").unwrap();
-    let selector = "rust/plangraph-cli/src/ci_select";
     for file in [
-        "args",
-        "command",
-        "dispatch",
-        "evidence",
-        "guards",
-        "inputs",
-        "merge_only",
-        "selection",
+        "ci_select/args",
+        "ci_select/command",
+        "ci_select/dispatch",
+        "ci_select/evidence",
+        "ci_select/guards",
+        "ci_select/inputs",
+        "ci_select/merge_only",
+        "ci_select/selection",
+        "runner/queue",
+        "runner/queue/hand_out",
+        "runner/queue/origin",
+        "runner/queue/refresh",
     ] {
-        let file = format!("{selector}/{file}.rs");
+        let file = format!("rust/plangraph-cli/src/{file}.rs");
         assert!(listed(&file), "{file}");
         let text = std::fs::read_to_string(root.join(&file)).unwrap();
         for found in used.captures_iter(&text) {

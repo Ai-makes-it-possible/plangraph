@@ -1,4 +1,4 @@
-//! Name the jobs a merge run starts for a change that its pull request run skips.
+//! Name suite jobs left outside a pull request's selection.
 use std::env;
 
 use super::command::append;
@@ -39,7 +39,7 @@ const JOBS: [(&str, &[&str], bool); 12] = [
     ("Rust replay spike tests", &["rust-spike"], false),
 ];
 
-/// One summary line per job of a full merge run that the selection in `report` leaves out.
+/// One summary line per suite job that the selection in `report` leaves out.
 fn lines(report: &str) -> String {
     let set = |key: &str| {
         report
@@ -50,7 +50,7 @@ fn lines(report: &str) -> String {
         .filter(|(_, outputs, full_only)| {
             !outputs.iter().any(|key| set(key)) || (*full_only && !set("full"))
         })
-        .map(|(name, ..)| format!("- runs only in the merge queue: {name}\n"))
+        .map(|(name, ..)| format!("- outside this PR selection: {name}\n"))
         .collect()
 }
 

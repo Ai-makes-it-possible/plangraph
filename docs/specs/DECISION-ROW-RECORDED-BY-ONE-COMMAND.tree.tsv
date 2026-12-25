@@ -1,0 +1,20 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/decision_record.rs	write	yes	E1 X1 X2 X3 X4	S1: the command (new)
+docs-map.d/c5e77aea45144e8c27618eeccd629979d1aa4f1c474f9775275c4dd9e1edee8b.map	write	yes	E1 X1 X2 X3 X4	docs map of decision_record.rs (new)
+rust/plangraph-cli/src/decision_record_tests.rs	write	yes	X1 X2 X3 X4 X5	S1: tests (new)
+docs-map.d/c5560fcc952fcdea95af2824b1a60aadac526222ed5301146855498c9cee7b2e.map	write	yes	X1 X2 X3 X4 X5	docs map of decision_record_tests.rs (new)
+rust/plangraph-cli/src/main.rs	write	yes	E1	S1: dispatch (changed)
+rust/plangraph-cli/src/lib.rs	write	yes	E1	S1: module (changed)
+rust/plangraph-cli/src/land/mod.rs	write	yes	E1	S1: visibility (changed)
+rust/plangraph-cli/src/land/finish_data.rs	write	yes	E1 X1 X3	S1: data pull request without Finish (changed)
+rust/plangraph-cli/src/land/finish.rs	write	yes	E1	S1: caller (changed)
+rust/plangraph-cli/src/land/go_publish.rs	write	yes	E1	S1: caller (changed)
+rust/plangraph-cli/src/land/go_publish_stale.rs	write	yes	E1	S1: caller (changed)
+rust/plangraph-cli/src/land/finish_flow_tests.rs	write	yes	E1	S1: callers in tests (changed)
+docs/decision-record.md	write	yes	E1	S1: usage and reservation refs (new)
+capabilities.d/DECISION-ROW-RECORDED-BY-ONE-COMMAND.toml	write	yes	E1	S1: capability (new)
+changelog.d/DECISION-ROW-RECORDED-BY-ONE-COMMAND.md	write	yes	E1	S1: fragment (new)
+rust/plangraph-cli/src/land/finish_row.rs	read	yes	E1	row helpers
+src/plangraph/keeper/evidence_decisions.py	read	yes	E1 X2	row form of the reader, not to be edited
+rust/plangraph-cli/src/router_batch.rs	read	yes	E1	five-column schema
+rust/plangraph-cli/src/decisions_index.rs	read	yes	E1 X1	index builder of DECISIONS-INDEX

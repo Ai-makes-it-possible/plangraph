@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::{sync::mpsc, thread, time::Duration};
 
+/// The publisher a read-only listing names. No file can be below this device, so nothing
+/// publishes through it; the projection of the registry reads only and finds its own helper.
+pub const NO_PUBLISHER: &str = "/dev/null/read-only";
 const MODES: &str = "genconfig requires check, write, generate, sources, or sources-or-empty";
 const SOURCES_TIMEOUT: Duration = Duration::from_secs(30);
 type Route = Map<String, Value>;
@@ -124,7 +127,7 @@ fn source_helper(
     checkout: &Path,
 ) -> Option<PathBuf> {
     publisher
-        .filter(|path| !path.is_empty())
+        .filter(|path| !path.is_empty() && path != NO_PUBLISHER)
         .map(PathBuf::from)
         .or_else(|| crate::env_check::find_cli("pg-spawnd", path))
         .or_else(|| {
@@ -229,4 +232,17 @@ fn optional_remote_sources_return_empty_maps_for_unavailable_registries() {
         std::fs::write(&registry, invalid).unwrap();
         assert_eq!(run(), json!([{}, {}]));
     }
+}
+
+/// A read-only listing keeps the registry's checkout paths: the installed helper projects them.
+#[cfg(unix)]
+#[test]
+fn the_read_only_publisher_leaves_the_projection_to_the_installed_helper() {
+    let fixture = tempfile::tempdir().unwrap();
+    let helper = fixture.path().join("pg-spawnd");
+    crate::executable_test_support::write_private_executable(&helper, "#!/bin/sh\n");
+    let path = Some(fixture.path().as_os_str());
+    let found = |publisher: &str| source_helper(Some(publisher.into()), path, None, fixture.path());
+    assert_eq!(found(NO_PUBLISHER), Some(helper));
+    assert_eq!(found("/named/helper"), Some("/named/helper".into()));
 }

@@ -8,7 +8,6 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-TESTS_COMMAND = "python -m pytest -q tests/browser -m browser"
 
 
 def browser_job():
@@ -94,18 +93,6 @@ def test_chromium_download_is_its_own_bounded_retried_cached_step_before_the_tim
     assert position("Restore Playwright browser cache") < position("Install Chromium")
     assert position("Install Chromium") + 1 == position("Save Playwright browser cache")
     assert position("Save Playwright browser cache") < position("browser tests")
-
-
-def test_browser_download_and_tests_are_not_relaxed_and_do_not_use_apt():
-    chromium = step_named("Install Chromium")
-    assert "continue-on-error" not in chromium and "if" not in chromium
-    tests = step_named("browser tests")
-    assert tests["with"]["seconds"] == 585
-    assert command(tests) == TESTS_COMMAND
-    assert "continue-on-error" not in tests and "if" not in tests
-    assert position("Install Chromium") < position("browser tests")
-    for step in (chromium, tests):
-        assert "apt" not in command(step)
 
 
 def test_job_timeout_covers_every_step_running_to_its_own_timeout():

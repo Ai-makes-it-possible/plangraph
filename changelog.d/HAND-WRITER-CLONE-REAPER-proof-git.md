@@ -1,0 +1,1 @@
+- **HAND-WRITER-CLONE-REAPER:** The publication check before a clone is removed runs Git without the caller's `GIT_*` variables, and finished runs go before other small candidates also when every build target was skipped.

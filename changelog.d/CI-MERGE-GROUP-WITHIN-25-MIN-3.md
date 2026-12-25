@@ -1,0 +1,1 @@
+- A merge run behind another queue entry takes the policy program that entry handed to its own gate, when that entry changed nothing the program is built from, instead of compiling its base.

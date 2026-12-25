@@ -173,12 +173,29 @@ fn pool_runners_are_unreachable_from_outside_pull_requests() {
         assert!(error.starts_with(reason) && error.ends_with(job), "{error}");
     };
     let pool = "pool label reachable from a pull request";
-    for job in ["rust", "rust-test", "rust-spike"] {
+    for job in ["helper", "rust", "rust-spike"] {
         let (runner, _) = queue_jobs::expected(job).unwrap();
         let unmerged = runner.replacen(&format!("{MERGE_GROUP} && "), "", 1);
         assert_ne!(unmerged, runner);
         refused(plant(job, json!(unmerged)), pool, &format!("/{job}"));
     }
+    // A test shard may not take the pool expression of a job that may.
+    let (runner, _) = queue_jobs::expected("rust").unwrap();
+    let shards = runner.replace("' rust '", "format(' rust-test-{0} ', matrix.shard)");
+    let exact = "invalid workflow runner";
+    refused(plant("rust-test", json!(shards)), exact, "/rust-test");
+    // The fixtures build is merge-only by its own `if`: without the guard there and in `runs-on`, a pull
+    // request would reach the pool.
+    let job = "postgres-fixtures-build";
+    let (runner, _) = queue_jobs::expected(job).unwrap();
+    let unmerged = runner.replacen(&format!("{MERGE_GROUP} && "), "", 1);
+    let mut open = tests.clone();
+    let condition = open["jobs"][job]["if"].as_str().unwrap();
+    let condition = condition.replacen(&format!(" && {MERGE_GROUP}"), "", 1);
+    open["jobs"][job]["if"] = json!(condition);
+    open["jobs"][job]["runs-on"] = json!(unmerged);
+    refused(check_jobs(TESTS, &open), pool, &format!("/{job}"));
+    refused(plant(job, json!(unmerged)), exact, &format!("/{job}"));
     for runs_on in [
         json!("plangraph-linux-tower"),
         json!(["Plangraph-Queue-test"]),

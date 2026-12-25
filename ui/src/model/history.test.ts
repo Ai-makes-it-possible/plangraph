@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest"
 import type { Answer } from "@/data/owner"
 import { readPlan } from "@/data/plan"
-import { historyOf, narrow, sameAnswer } from "./history"
+import { historyOf, narrow, saysOnly } from "./history"
 
 const NOW = Date.parse("2030-03-01T00:00:00Z")
 const day = (n: number) => `2030-02-${String(n).padStart(2, "0")}T10:00:00Z`
@@ -90,30 +90,34 @@ describe("T1: the history of what was the owner's", () => {
   })
 })
 
-describe("T3: whether the plan's answer says the same as the saved one", () => {
-  test.each([
-    ["Green", "“Green”"],
-    ["Green.", "green"],
-    ["„green“.", "«Green»"],
-    ["\"Green.\"", "green"],
-    ["Green,  the dark one!", "green, the dark one"],
-  ])("is the same: %s and %s", (one, other) => {
-    expect(sameAnswer(one, other)).toBe(true)
+describe("T3: whether a text of the plan says only what was saved", () => {
+  test("it does where it is the one chosen option id and no words were added", () => {
+    expect(saysOnly(saved(), "blue")).toBe(true)
+    expect(saysOnly(saved(), " blue\n")).toBe(true)
   })
 
-  test.each([
-    ["echo \"ready", "echo \"ready\""],
-    ["\"a\" and \"b\"", "a\" and \"b"],
-    ["green, dark", "green dark"],
-    ["ls -l", "ls -L"],
-    ["cd ..", "cd ."],
-    ["cd Harbour", "cd harbour"],
-    ["echo Ready", "echo ready"],
-    ["grep \"Ready\" log", "grep \"ready\" log"],
-    ["open C:\\Boats", "open C:\\boats"],
-    ["Run `Gate`", "run `gate`"],
-    ["tree ..", "tree ."],
-  ])("is another: %s and %s", (one, other) => {
-    expect(sameAnswer(one, other)).toBe(false)
+  test("no words are compared", () => {
+    for (const text of ["Blue", "blue.", "“blue”", "blue after all"]) expect(saysOnly(saved(), text)).toBe(false)
+    expect(saysOnly(saved({ text: "the near one" }), "blue")).toBe(false)
+    expect(saysOnly(saved({ options: ["blue", "green"] }), "blue")).toBe(false)
+    expect(saysOnly(saved({ options: [], text: "blue" }), "blue")).toBe(false)
+  })
+})
+
+describe("T4: what the service says of the past", () => {
+  const recorded = new Map([
+    ["harbour:CHAT", { answered: { at: day(9), by: "desk" } }],
+    ["harbour:OFF", { cancelled: { at: day(3) } }],
+    ["harbour:DONE", { answered: { at: day(2), by: "desk" }, cancelled: { at: day(2) } }],
+  ])
+  const past = new Map(historyOf(items(), new Map(), new Map(), recorded).map((each) => [each.key.split(":")[1], each]))
+
+  test("gives the time of an answer and of a cancellation, and who recorded the answer", () => {
+    expect([past.get("CHAT")!.when, past.get("CHAT")!.by]).toEqual([{ label: "Answered", at: day(9) }, "desk"])
+    expect(past.get("OFF")!.when).toEqual({ label: "Cancelled", at: day(3) })
+  })
+
+  test("counts only for an item that still holds that end", () => {
+    expect([past.get("DONE")!.when, past.get("DONE")!.by]).toEqual([{ label: "Done", at: day(10) }, null])
   })
 })

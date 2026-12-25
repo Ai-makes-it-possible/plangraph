@@ -2,7 +2,7 @@
 //! file system or a program that hangs costs neither the agent rows nor the answer of this
 //! computer. The measuring process leads a session of its own, and the collector ends every
 //! process of that session before it goes on, however the measurement ended.
-use super::agent_view_resources::{Configured, Sources, SECTIONS};
+use super::agent_view_resources::{Configured, Section, Sources, SECTIONS};
 use pg_worker_core::host_probe::{probe_load_optional, HostProbe};
 use serde_json::{json, Map, Value};
 use std::{
@@ -49,12 +49,14 @@ pub(super) fn report(
         Instant::now() + left,
         Configured::read,
         || probe_load_optional("local", Path::new("/proc")).ok(),
+        &SECTIONS,
         out,
     )
 }
 
 /// Read the registry and `/proc` once, then print each section as one line as soon as it is
-/// known. A section that hangs holds back only itself. The programs that the sections run are
+/// known. A section that hangs holds back only itself, and not what it reported before. A line
+/// that is not the whole of its section says `cut`. The programs that the sections run are
 /// ended a third of the budget before `until`, and this returns a sixth before it.
 fn measure(
     home: PathBuf,
@@ -62,6 +64,7 @@ fn measure(
     until: Instant,
     registry: impl FnOnce(&Path) -> Configured + Send + 'static,
     probe: impl FnOnce() -> Option<HostProbe> + Send + 'static,
+    sections: &'static [Section],
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let before = |part: u32| {
@@ -79,10 +82,25 @@ fn measure(
             state,
             until: commands,
         });
-        for (name, section) in SECTIONS {
+        for &(name, section) in sections {
             let (sender, from) = (sender.clone(), from.clone());
             thread::spawn(move || {
-                let _ = sender.send(json!({name: section(&from)}));
+                let send = |mut found: Value, cut: bool| {
+                    if cut {
+                        found["cut"] = true.into();
+                    }
+                    let _ = sender.send(json!({name: found}));
+                };
+                let found = section(&from, &|part| {
+                    let numbers = part.as_object().into_iter().flat_map(Map::values);
+                    if numbers.into_iter().any(|number| !number.is_null()) {
+                        send(part, true);
+                    }
+                });
+                // One whose programs were ended at their limit before it had a number in use
+                // is cut off like one that never answers; what it has all the same stays.
+                let cut = Instant::now() >= from.until && found["used"].is_null();
+                send(found, cut);
             });
         }
     });
@@ -112,6 +130,18 @@ fn lead_session(command: &mut Command) {
 
 #[cfg(not(unix))]
 fn lead_session(_: &mut Command) {}
+
+/// The failed source that stands for a section: its name without the unit.
+fn source(section: &str) -> &str {
+    section.trim_end_matches("_gb")
+}
+
+/// Whether a failed source is about a number of the computer, not about its agent rows.
+pub(super) fn about_a_number(failed: &Value) -> bool {
+    SECTIONS
+        .iter()
+        .any(|(name, _)| failed["source"] == source(name))
+}
 
 /// A measurement under way.
 pub(super) struct Measurement {
@@ -160,9 +190,10 @@ pub(super) fn start(state: &Path) -> Measurement {
 }
 
 impl Measurement {
-    /// The numbers that arrived within the time limit, waiting only for what is left of it;
-    /// what is late is null.
-    pub(super) fn finish(self) -> Value {
+    /// The numbers that arrived within the time limit, waiting only for what is left of it,
+    /// the Windows drive that limits the disk, if one does, and one failed source for each
+    /// section that was cut off: what is late is null and named.
+    pub(super) fn finish(self) -> (Value, Option<String>, Vec<Value>) {
         let mut found = Map::new();
         while let Ok(line) = self
             .lines
@@ -172,7 +203,23 @@ impl Measurement {
                 found.extend(section);
             }
         }
-        super::agent_view_projection::resources(&Value::Object(found))
+        let why = match self.process {
+            Some(_) => "timeout",
+            None => "unreadable",
+        };
+        let late = SECTIONS
+            .iter()
+            .filter(|(name, _)| {
+                found
+                    .get(*name)
+                    .is_none_or(|section| section["cut"] == true)
+            })
+            .map(|(name, _)| json!({"source":source(name),"reason":why}))
+            .collect();
+        let found = Value::Object(found);
+        let drive = found["disk_gb"]["limited_by_drive"].as_str();
+        let drive = drive.map(str::to_owned);
+        (super::agent_view_projection::resources(&found), drive, late)
     }
 }
 
@@ -190,6 +237,10 @@ impl Drop for Measurement {
         let _ = process.try_wait();
     }
 }
+
+#[cfg(test)]
+#[path = "agent_view_places_tests.rs"]
+mod places_tests;
 
 #[cfg(test)]
 mod tests {
@@ -232,6 +283,61 @@ mod tests {
         assert!(took < Duration::from_millis(400), "{took:?}");
     }
 
+    /// What a section read in time stays beside the reason, whether it then hangs or comes
+    /// back without its number in use.
+    #[test]
+    fn numbers_read_in_time_stay_when_a_section_is_cut_off() {
+        const PARTS: [Section; 4] = [
+            ("cores", |_, early| {
+                early(json!({"used":1.5,"total":8}));
+                thread::sleep(Duration::from_secs(60));
+                json!({})
+            }),
+            ("memory_gb", |_, _| json!({"used":null,"total":31.0})),
+            ("disk_gb", |_, _| {
+                thread::sleep(Duration::from_secs(60));
+                json!({})
+            }),
+            ("places", |from, _| {
+                thread::sleep(from.until.saturating_duration_since(Instant::now()));
+                json!({"used":null,"allowed":5})
+            }),
+        ];
+        let home = tempfile::tempdir().unwrap();
+        let mut printed = Vec::new();
+        let until = Instant::now() + LIMIT;
+        measure(
+            home.path().to_owned(),
+            home.path().join("state"),
+            until,
+            Configured::read,
+            || None,
+            &PARTS,
+            &mut printed,
+        )
+        .unwrap();
+        let (sender, lines) = mpsc::channel();
+        for line in String::from_utf8(printed).unwrap().lines() {
+            sender.send(line.to_owned()).unwrap();
+        }
+        drop(sender);
+        let measurement = Measurement {
+            lines,
+            process: None,
+            read_until: until,
+            until,
+        };
+        let (numbers, _, late) = measurement.finish();
+        let late: Vec<_> = late.iter().map(|failed| &failed["source"]).collect();
+        assert_eq!(late, ["cores", "disk", "places"]);
+        assert_eq!(
+            numbers["cores"],
+            json!({"used":1.5,"allowed":null,"total":8})
+        );
+        assert_eq!(numbers["memory_gb"]["total"], 31.0);
+        assert_eq!(numbers["places"], json!({"used":null,"allowed":5}));
+    }
+
     /// Every section works from the one reading of the registry and of `/proc`.
     #[test]
     fn one_measurement_reads_the_registry_and_proc_once() {
@@ -251,6 +357,7 @@ mod tests {
                 probe[1].fetch_add(1, Ordering::SeqCst);
                 None
             },
+            &SECTIONS,
             &mut printed,
         )
         .unwrap();

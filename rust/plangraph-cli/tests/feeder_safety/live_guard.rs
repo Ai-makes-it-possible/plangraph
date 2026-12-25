@@ -1,4 +1,4 @@
-//! What is read again around a start, and what the start record and the budgets must hold.
+//! What is read right before a start, and what the start record and the budgets must hold.
 
 use super::feeder_safety_support::{tick_row, Feeder, MARKER};
 use super::live::{live_computer, scheduled, starts, ON, POLICY, SETTING};
@@ -43,18 +43,52 @@ fn a_hold_set_during_dispatch_stops_the_spawn() {
         let policy = fs::read_to_string(feeder.at("policy.toml")).unwrap();
         feeder.write("elsewhere", format!("live_host = \"other\"\n{policy}"));
         feeder.write("on-dispatch", format!("cd \"$HOME\"\n{during}"));
-        let (_, row) = scheduled(&feeder);
+        let (exit, row) = scheduled(&feeder);
         assert_stopped(&feeder, &row, reason);
+        // A listing that cannot be read is a fault; a hold is not.
+        let fault = reason == "writers_unreadable";
+        assert_eq!(exit, if fault { 2 } else { 0 }, "{row}");
     }
 }
 
 /// No spawner ran, both claims are gone and the reserved start went back.
-fn assert_stopped(feeder: &Feeder, row: &Value, reason: &str) {
+pub(super) fn assert_stopped(feeder: &Feeder, row: &Value, reason: &str) {
     assert_eq!(row["reason"], reason, "{row}");
     assert!(!feeder.at("spawns").exists(), "{reason}");
     assert!(!feeder.at("held-11").exists() && !feeder.at("held-22").exists());
     let writes = fs::read_to_string(feeder.at("backoff-writes")).unwrap();
     assert!(writes.contains(r#""outcome":"capacity""#), "{writes}");
+}
+
+/// A run that had ended holds no place, although its session record stays open; resumed, it
+/// takes one.
+#[test]
+fn an_ended_run_resumed_takes_a_writer_place() {
+    let inventory = |status: &str| {
+        let run = json!({"run_id":"run-old","role":"implement","status":status,
+            "host":"fixture-writer"});
+        json!({"runs":[run]}).to_string()
+    };
+    let session = json!({"name":"writer","session_name":"hand","host":"fixture-writer",
+        "run_id":"run-old","pid":1});
+    for (status, decision) in [("running", "refused"), ("completed", "spawned")] {
+        let feeder = live_computer();
+        feeder.write(SETTING, ON.replace("writers = 2", "writers = 1"));
+        feeder.write("runs.json", inventory(status));
+        let ended = chrono::Utc::now().to_rfc3339();
+        let ok = json!([{"role":"implement","host":"fixture-writer","exit_class":"ok",
+            "started_at":ended,"ended_at":ended}]);
+        feeder.write("attempts.json", ok.to_string());
+        let sessions = feeder.at(".local/state/routing/launch/sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(sessions.join("hand.json"), session.to_string()).unwrap();
+        let (_, row) = scheduled(&feeder);
+        assert_eq!(row["decision"], decision, "{row}");
+        if status == "running" {
+            assert_eq!(row["reason"], "max_writers", "{row}");
+            assert!(!feeder.at("claims").exists());
+        }
+    }
 }
 
 /// A run that had ended holds no place. Resumed during the dispatch it takes one; while it stays
@@ -236,10 +270,10 @@ fn the_token_budget_counts_used_and_outstanding_tokens_once() {
     }
 }
 
-/// A dry tick proposes as many batches as the hour still allows a real one to start.
+/// A dry tick proposes one batch, as a real one starts one, whatever the hour still allows.
 #[test]
-fn a_dry_decision_proposes_no_more_than_the_hour_allows() {
-    for (limit, proposed) in [(1, 1), (4, 2)] {
+fn a_dry_decision_proposes_one_batch() {
+    for (limit, proposed) in [(1, 1), (4, 1)] {
         let feeder = live_computer();
         let policy = fs::read_to_string(feeder.at(POLICY)).unwrap();
         let two = policy.replace("fixture-writer = 1", "fixture-writer = 2");
@@ -263,6 +297,38 @@ fn a_dry_decision_proposes_no_more_than_the_hour_allows() {
         let row = tick_row(&output);
         assert_eq!(row["slots"], proposed, "{row}");
     }
+}
+
+/// A start already on record leaves room for one batch of the two eligible ones.
+#[test]
+fn a_dry_decision_counts_the_starts_on_record() {
+    let feeder = live_computer();
+    let policy = fs::read_to_string(feeder.at(POLICY)).unwrap();
+    feeder.write(
+        POLICY,
+        policy.replace("fixture-writer = 1", "fixture-writer = 2"),
+    );
+    feeder.write(
+        SETTING,
+        ON.replace("starts_per_hour = 4", "starts_per_hour = 2"),
+    );
+    let ended = chrono::Utc::now().to_rfc3339();
+    let ok = json!([{"role":"implement","host":"fixture-writer","exit_class":"ok",
+        "started_at":ended,"ended_at":ended}]);
+    feeder.write("attempts.json", ok.to_string());
+    let ready = json!({"items":[{"key":"plangraph:AAA-1","state":"open","priority":20},
+        {"key":"plangraph:BBB-1","state":"open","priority":10}]});
+    feeder.write("ready.json", ready.to_string());
+    let start = json!({"at":chrono::Utc::now().timestamp(),"event":"start"});
+    feeder.write(RECORD, format!("{start}\n"));
+    let output = feeder
+        .command()
+        .args(["feed", "--once", "--house-rules", "rules.md"])
+        .args(["--live-facts", "--readback"])
+        .output()
+        .unwrap();
+    let row = tick_row(&output);
+    assert_eq!(row["slots"], 1, "{row}");
 }
 
 /// A readback says what the live tick would: the hourly starts are used up.

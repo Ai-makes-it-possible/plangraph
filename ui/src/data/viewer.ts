@@ -4,7 +4,7 @@
  * any request: nothing that was held or is under way for it goes on.
  */
 import { list, str } from "./check"
-import { merge, saveAnswer, saveOrder, undoOrder, type AnswerRequest, type OrderRequest, type OwnerState, type Sending, type UndoRequest } from "./owner"
+import { merge, saveAnswer, saveLater, saveMore, saveOrder, undoOrder, type AnswerRequest, type LaterRequest, type MoreRequest, type OrderRequest, type OwnerState, type Sending, type UndoRequest } from "./owner"
 
 export interface Viewer {
   /** Rises with each change. */
@@ -67,6 +67,8 @@ export class Session {
     return {
       current: () => n === this.viewer.n,
       answer: (request: AnswerRequest, given: Sending = {}) => saveAnswer(request, sending(given)),
+      later: (request: LaterRequest, given: Sending = {}) => saveLater(request, sending(given)),
+      more: (request: MoreRequest, given: Sending = {}) => saveMore(request, sending(given)),
       order: (request: OrderRequest, given: Sending = {}) => saveOrder(request, sending(given)),
       undo: (request: UndoRequest, given: Sending = {}) => undoOrder(request, sending(given)),
       /** Takes in what the service has confirmed, ahead of the next read. */

@@ -31,6 +31,7 @@ pub fn policy(batch: usize) -> Policy {
 pub struct Registry {
     pub claimed: BTreeMap<String, Vec<String>>,
     pub started: Vec<Vec<String>>,
+    pub cards: Vec<Value>,
     pub status_paths: Vec<(String, String)>,
     pub review_dirs: Vec<String>,
     pub released: Vec<String>,
@@ -172,6 +173,7 @@ impl Launch for Host {
                 .map(|key| (key.clone(), registry.epochs[key]))
                 .collect()
         );
+        registry.cards.push(card.clone());
         if self.start_uncertain {
             return Err("admission reply missing".into());
         }

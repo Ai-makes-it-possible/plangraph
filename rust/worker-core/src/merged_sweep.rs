@@ -1,6 +1,6 @@
 //! Applying adapter for pg-reap's pure policy; all authority is collected live.
 use crate::{
-    disk_hygiene::{git, git_by},
+    disk_hygiene::git,
     lane_delete,
     run::record_io,
     sweep_facts::{self, Protection},
@@ -27,6 +27,14 @@ pub struct Options<'a> {
     pub include_merged: bool,
     pub delete_remote: bool,
 }
+#[path = "merged_sweep_proof.rs"]
+mod proof;
+pub use proof::remove;
+#[cfg(unix)]
+pub(crate) use proof::verify_checkout;
+#[cfg(target_os = "linux")]
+pub(crate) use proof::verify_run_checkout;
+
 pub fn eligible(tree: &Worktree, facts: &pg_reap::Facts, inventory: &[Worktree]) -> bool {
     matches!(
         classify(tree, facts, inventory),
@@ -53,53 +61,6 @@ pub fn restore_row(repo: &Path, tree: &Worktree, pr: Option<u64>) -> String {
         escape(&tree.head),
         pr.map(|p| p.to_string()).unwrap_or_else(|| "-".into())
     )
-}
-pub(crate) fn verify_checkout(tree: &Worktree) -> io::Result<()> {
-    verify_checkout_by(tree, None)
-}
-
-/// [`verify_checkout`] in a cleanup stage: every read ends by `end`.
-pub(crate) fn verify_checkout_by(
-    tree: &Worktree,
-    end: Option<std::time::Instant>,
-) -> io::Result<()> {
-    if git_by(Path::new(&tree.path), &["rev-parse", "HEAD"], end)?.trim() != tree.head
-        || git_by(
-            Path::new(&tree.path),
-            &["rev-parse", "--symbolic-full-name", "HEAD"],
-            end,
-        )?
-        .trim()
-            != tree.branch.as_deref().unwrap_or("HEAD")
-        || !git_by(
-            Path::new(&tree.path),
-            &[
-                "--no-optional-locks",
-                "status",
-                "--porcelain=v1",
-                "--untracked-files=all",
-                "--ignored",
-            ],
-            end,
-        )?
-        .trim()
-        .is_empty()
-    {
-        return Err(io::Error::other("worktree changed before removal"));
-    }
-    Ok(())
-}
-/// No --force, and branch deletion compares the recorded SHA atomically.
-pub fn remove(repo: &Path, tree: &Worktree) -> io::Result<()> {
-    verify_checkout(tree)?;
-    let path = Path::new(&tree.path);
-    crate::cleanup_policy::remove(path, Some(repo), None, "merged-worktree-sweep", || {
-        git(repo, &["worktree", "remove", "--", &tree.path]).map(drop)
-    })?;
-    if let Some(branch) = &tree.branch {
-        git(repo, &["update-ref", "-d", branch, &tree.head])?;
-    }
-    Ok(())
 }
 pub fn run(options: &Options<'_>) -> io::Result<String> {
     run_using(options, authority)

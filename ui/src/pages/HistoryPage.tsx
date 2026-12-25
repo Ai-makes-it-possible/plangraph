@@ -3,8 +3,9 @@ import { Button } from "@/components/ui/button"
 import { projectName, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
 import type { Owner } from "@/data/useOwner"
+import { useRecorded } from "@/data/useRecorded"
 import { STATE } from "@/graph/states"
-import { day, plural } from "@/lib/format"
+import { day, plural, secondsSince, SKEW_S, stamp } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
 import { historyOf, narrow, type Narrowing, type Past } from "@/model/history"
 import { Parts } from "./Parts"
@@ -40,7 +41,10 @@ interface Props {
 const FIELD = "h-10 rounded-lg border bg-card px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 
 export function HistoryPage({ items, groups, owner, now, view: [view, setView], cameFrom }: Props) {
-  const past = useMemo(() => historyOf(items, owner.state?.answers, owner.state?.unreadable ?? new Map()), [items, owner.state])
+  const { items: recorded, loading, readAt, failed, off } = useRecorded(!!owner.state?.canWrite)
+  // Older than the two clocks may differ, or left over from before a reading that failed.
+  const dated = readAt !== null && (failed || (secondsSince(readAt, now) ?? 0) > SKEW_S)
+  const past = useMemo(() => historyOf(items, owner.state?.answers, owner.state?.unreadable ?? new Map(), recorded), [items, owner.state, recorded])
   const found = useMemo(() => narrow(past, view, now), [past, view, now])
   const counts = new Map(past.map((each) => [each.project, 0]))
   for (const each of narrow(past, { ...view, project: null }, now)) counts.set(each.project, counts.get(each.project)! + 1)
@@ -56,6 +60,21 @@ export function HistoryPage({ items, groups, owner, now, view: [view, setView], 
         <h1 className="text-2xl font-semibold tracking-tight">Questions</h1>
         <Parts history />
       </header>
+      {loading && (
+        <p role="status" data-testid="past-loading" className="text-sm text-muted-foreground">
+          Older entries are still loading.
+        </p>
+      )}
+      {failed && (
+        <p role="status" data-testid="past-failed" className="text-sm text-muted-foreground">
+          Older entries {off ? "are not switched on yet" : "could not be read now"}.
+        </p>
+      )}
+      {dated && (
+        <p data-testid="past-as-of" className="text-sm text-muted-foreground">
+          Older entries as of {stamp(readAt)}.
+        </p>
+      )}
       <ProjectFilter counts={counts} groups={groups} chosen={view.project} choose={(project) => change({ project })} />
       <div className="flex flex-wrap gap-2">
         <label className="flex items-center gap-2 text-sm">
@@ -119,6 +138,7 @@ function Row({ past, name }: { past: Past; name: string }) {
             {state}
             {once && ` ${when}`}
           </span>
+          {past.asked && <span>Asked {day(past.asked) ?? past.asked}</span>}
           {past.when && !once && (
             <span>
               {past.when.label} {when}

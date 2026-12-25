@@ -4,26 +4,9 @@ use std::path::Path;
 use std::process::Command;
 use std::{env, fs, io};
 
-use pg_worker_core::{ci_docs_only::KEYS, git::git_bytes};
+use pg_worker_core::{ci_base_policy::SOURCES, ci_docs_only::KEYS, git::git_bytes};
 
-use super::{command, dispatch, merge_only};
-
-/// Path prefixes of what the selector is built from. Cargo.lock and the toolchain pin are matched
-/// by name and never read, so they are not on it.
-const SOURCES: [&str; 12] = [
-    "rust/plangraph-cli/Cargo.toml",
-    "rust/plangraph-cli/src/ci_select/",
-    "rust/plangraph-cli/src/deploy_manifest/scan.rs",
-    "rust/plangraph-cli/src/fast_check_packages.rs",
-    "rust/plangraph-cli/src/lib.rs",
-    "rust/plangraph-cli/src/live_page.rs",
-    "rust/plangraph-cli/src/main.rs",
-    "rust/plangraph-cli/src/writer_gates.rs",
-    "rust/worker-core/src/ci_docs_only.rs",
-    "rust/worker-core/src/git",
-    "rust/worker-core/src/host_command",
-    "rust/worker-core/src/writer_docs_map",
-];
+use super::{command, dispatch, merge_only, selection};
 
 /// The changed selector sources; an error means the change cannot be read.
 fn changed_sources(root: &Path, selector: &[String]) -> Result<Vec<String>, String> {
@@ -36,7 +19,7 @@ fn changed_sources(root: &Path, selector: &[String]) -> Result<Vec<String>, Stri
     let range = format!("{base}...{head}");
     let diff = git_bytes(root, &["diff", "--no-renames", "--name-only", "-z", &range])
         .map_err(|error| error.to_string())?;
-    Ok(command::paths(&diff)
+    Ok(selection::paths(&diff)
         .into_iter()
         .filter(|path| SOURCES.iter().any(|prefix| path.starts_with(prefix)))
         .collect())
@@ -87,11 +70,15 @@ fn union(base: &str, candidate: &str) -> String {
         both.retain(|key, _| !reasons.contains(key));
         both.insert("duplicate", "failure".into());
     }
-    // No package list means the whole workspace.
+    // No package list, or a blank one, means the whole workspace.
     let rust: Vec<_> = either
         .iter()
         .filter(|report| report.get("rust").is_some_and(|v| v == "true"))
-        .map(|report| report.get("rust-packages"))
+        .map(|report| {
+            report
+                .get("rust-packages")
+                .filter(|names| !names.trim().is_empty())
+        })
         .collect();
     if rust.len() == 2 {
         match (rust[0], rust[1]) {

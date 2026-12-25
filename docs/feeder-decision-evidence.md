@@ -12,6 +12,8 @@ The [`feeder.shadow` check](operations/oversight-inbox.md#feeder-shadow) compare
 these observations with the writers that run. A feeder writer whose status file is
 on no start row of `feeder/starts.jsonl` raises an urgent finding, and a running
 feeder timer without an observation in the last ten minutes raises its own.
+Such a finding whose urgent line the fleet bus has not confirmed stays open, marked
+`recovered:`, for up to a day after the condition ends.
 
 ## Placement report
 
@@ -26,7 +28,8 @@ candidates recorded under a former computer name share the count and placement h
 
 The site operator must publish the writer request at
 `placement-shadow/implement.json` under the spawner state directory. This
-repository ships the readers. Each host reading and its readiness check must
+repository ships the readers. They read the file with `run::record_file` (a regular
+file of at most 8 MiB, no link followed). Each host reading and its readiness check must
 be at most 120 seconds old, and neither timestamp can be in the future.
 When several names identify the same host, fractional seconds determine which
 readiness measurement is newest. Only single-component names are used to open
@@ -82,8 +85,9 @@ observation carry `tick_deadline` instead.
 
 A live tick reads the kill switch, `live_host`, the live setting and the start
 record again before each claim, writes the start to `feeder/starts.jsonl` before
-the spawner is asked, and reads the switch, the host, the setting and the writer
-places once more after the dispatch grant. It claims, reserves one start
+the spawner is asked, and after the dispatch grant counts the computer's writers
+once more against the setting, reads the switch, the host and the setting and
+checks that its readings are at most 60 seconds old. It claims, reserves one start
 of every batch member, and takes a single dispatch grant before the spawner runs. A refused reservation releases the claims
 before any spawn or model call. The reservation is saved in the state directory as
 `attempt-<id>.json` until the Keeper confirms its settlement; without that record
@@ -110,7 +114,9 @@ successful run settles as success; a refusal for host load,
 memory, disk, quota or queue length, and a launch cut off by the tick deadline,
 settle as capacity; every other known end, a quota stop inside a run included, is
 a failure. A later tick settles from the spawner inventory once the run, or the
-last child it handed off to, has ended with no surviving process. An attempt whose
+last child it handed off to, has ended with no surviving process. A dispatched
+attempt without any run record is given back as capacity once its claims have
+ended, by a tick that read every record of the computer. Any other attempt whose
 outcome cannot be proven stays reserved until a router release.
 
 ## Waiting reviews

@@ -5,7 +5,10 @@ use super::{
 };
 use crate::{
     host_sync::release::hold_entry_exists,
-    keeper_policy::refresh_preview::{python::named_close::AUTHORITY, NamedPage},
+    keeper_policy::refresh_preview::{
+        python::{named_close::AUTHORITY, scheduled_close},
+        NamedPage,
+    },
     merge_close::named::{qualified, Request, INVALID_DECISION},
 };
 use pg_worker_core::review_run::valid_decision;
@@ -142,7 +145,7 @@ pub(in super::super) fn recheck(py: &Python, store: &Object<'_>, view: &Object<'
     {
         return authorize(py, store, &[key], decision.as_deref());
     }
-    Ok(())
+    scheduled_close::recheck(py, view)
 }
 
 /// Warm one private scan, then run existing Keeper policy for each selected row.

@@ -4,13 +4,15 @@ use super::{report, selection, var, Github, Pool, Value, HOSTED};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// The pool jobs of a merge-group run in hand-out order; such a run selects every suite, so all of them start.
-pub(super) const JOBS: [&str; 5] = [
-    "rust",
-    "rust-test-1",
-    "rust-test-2",
-    "rust-test-3",
-    "rust-spike",
+/// The pool jobs of a merge-group run in hand-out order, each with the suites that start it, as the workflow
+/// step names them: the builds that other jobs wait for, `rust`, then the replay tests. A job without a free
+/// runner goes to GitHub. No test shard is listed: its tests read /proc of other processes and start user
+/// scopes, and a pool runner mounts /proc with hidepid=invisible and its service has no user systemd bus.
+pub(super) const JOBS: [(&str, &[&str]); 4] = [
+    ("postgres-fixtures-build", &["CI_QUEUE_PYTEST_POSTGRES"]),
+    ("helper", &["CI_QUEUE_PYTEST", "CI_QUEUE_PYTEST_POSTGRES"]),
+    ("rust", &["CI_QUEUE_RUST"]),
+    ("rust-spike", &["CI_QUEUE_RUST_SPIKE"]),
 ];
 
 /// Only the first attempt is served: a repeat of failed jobs reuses the outputs of the attempt before.
@@ -22,17 +24,25 @@ pub(super) fn attempt(number: &str, run: &str) -> Result<u64, &'static str> {
     run.ok_or("invalid_run_id")
 }
 
-/// The leading jobs that fit the runners no other run occupies.
+/// The leading jobs this run starts that fit the runners no other run occupies.
 pub(super) fn assign(
     api: &mut impl Github,
     pool: &Pool,
     run: u64,
+    selected: impl Fn(&str) -> bool,
 ) -> Result<Vec<String>, &'static str> {
     let free = free(api, pool, run)?;
     if free == 0 {
         return Err("no_free_runner");
     }
-    Ok(JOBS.iter().take(free).map(|job| job.to_string()).collect())
+    let started = JOBS
+        .iter()
+        .filter(|(_, suites)| suites.iter().any(|suite| selected(suite)));
+    let jobs: Vec<String> = started.take(free).map(|(job, _)| job.to_string()).collect();
+    if jobs.is_empty() {
+        return Err("no_pool_job_selected");
+    }
+    Ok(jobs)
 }
 
 /// The online admitted runners that hold no job of another run, less the jobs that still wait for the pool.
@@ -108,7 +118,7 @@ pub(in super::super) fn select_jobs(event_path: &Path) -> Result<i32, String> {
     let now = chrono::Utc::now().timestamp();
     let choice = attempt(&var("GITHUB_RUN_ATTEMPT"), &var("GITHUB_RUN_ID")).and_then(|run| {
         let (mut api, pool) = selection(event_path, now)?;
-        let jobs = assign(&mut api, &pool, run)?;
+        let jobs = assign(&mut api, &pool, run, |suite| var(suite) == "true")?;
         Ok((pool.label, jobs))
     });
     let (label, jobs, reason) = match choice {

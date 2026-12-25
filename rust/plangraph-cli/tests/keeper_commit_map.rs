@@ -320,7 +320,7 @@ fn postgres_fixtures_carry_both_commit_evidence_test_binaries() {
         .split_once("  postgres-fixtures:\n")
         .unwrap()
         .1
-        .split_once("FIXTURE_TARGETS: >-\n")
+        .split_once("FIXTURE_TARGETS: &fixture-targets >-\n")
         .unwrap()
         .1
         .split_once("    steps:\n")
@@ -337,7 +337,8 @@ fn postgres_fixtures_carry_both_commit_evidence_test_binaries() {
         .unwrap()
         .0;
     assert!(run.contains("PLANGRAPH_TEST_PG_DSN="));
-    assert!(run.contains("$FIXTURE_TARGETS"));
+    assert!(run.contains("$FIXTURE_SOURCE"));
+    assert!(workflow.contains("FIXTURE_SOURCE=--locked $FIXTURE_TARGETS"));
     assert!(
         run.contains("kind(test) & (package(plangraph-cli) | binary(=keeper_placement_report))")
     );

@@ -56,6 +56,10 @@ per 6 GiB of total memory. An orchestration-only host defaults to zero and is
 considered after workers when it has places. The target host counts its running
 and waiting native writers that hold a writer place and publishes a run record
 under the admission lock. Waiting native writers retain their own lane keys.
+Only a record with status `running` or `waiting` and no `ended` can hold a place.
+Admission reads every record in full as it counts. The writer-place count of `agents-view`
+only displays: it reads the bytes of every record and parses in full just those that can hold
+a place, so ended runs still add their reading to its time.
 Unrelated lanes can start when the host has another place. Checks and fix
 rounds keep the place while active. A writer in build backoff releases it
 until the retry begins.
@@ -470,6 +474,12 @@ The worker library's `user_database` module reads home folders from the host's u
 database: a named user's for the shared Cargo cache path, and the publisher's own
 account's for the jail of its interface build.
 
+## Readiness of the spawner service
+
+The worker library's `readiness_receipt` module is the one reading of a `pg-spawnd ready`
+answer. The watchdog and the release switch of host sync use it: an incomplete answer
+counts as no answer.
+
 ## Spec claims
 
 The worker library's `spec_gate` module is the client of the Keeper's spec gate: it claims
@@ -484,3 +494,9 @@ not part of the rule loader. It reads Rust test names for the test inventory and
 ## Fleet bus receipts
 
 The worker library's `bus_receipt` module reads the receipt line of `fleet-msg send` for the round replan and the oversight alarm sender; a queued or unnumbered line is no receipt.
+
+## Nextest archive store
+
+`pg_worker_core::nextest_archive` is exported beside the placement modules but takes no part
+in placement. It builds one test archive per build key; see
+[test fixtures](test-fixtures.md#nextest-archive-store).

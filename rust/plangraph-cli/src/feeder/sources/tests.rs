@@ -1,4 +1,5 @@
 use super::*;
+use crate::feeder::adapters::Keeper;
 use crate::feeder::start_disk::mounted_sample;
 
 #[test]

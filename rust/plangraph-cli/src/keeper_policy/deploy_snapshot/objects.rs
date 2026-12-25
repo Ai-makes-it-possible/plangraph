@@ -105,6 +105,44 @@ impl Objects {
         self.diff(parent.as_deref(), sha)
     }
 
+    /// The commit a landing is compared against.
+    pub(in crate::keeper_policy) fn parent(&mut self, sha: &str) -> Read<Option<String>> {
+        Ok(self.first_parent(sha)?.0)
+    }
+
+    /// The object and mode of the file at `path` in a commit; `None` when no file is there.
+    pub(in crate::keeper_policy) fn file(
+        &mut self,
+        sha: &str,
+        path: &str,
+    ) -> Read<Option<(ObjectId, u16)>> {
+        let directory = |entry: Entry| entry.mode & 0o170000 == 0o040000;
+        let mut at = Entry::tree(self.commit_tree(sha)?);
+        for name in path.split('/') {
+            if !directory(at) {
+                return Ok(None);
+            }
+            let Some(entry) = self.entries(at.id)?.get(name).copied() else {
+                return Ok(None);
+            };
+            at = entry;
+        }
+        Ok((!directory(at)).then_some((at.id, at.mode)))
+    }
+
+    /// The bytes of a file object; a submodule link has none.
+    pub(in crate::keeper_policy) fn bytes(
+        &mut self,
+        file: Option<(ObjectId, u16)>,
+    ) -> Read<Vec<u8>> {
+        check(self.deadline)?;
+        let Some((id, _)) = file.filter(|(_, mode)| mode & 0o170000 != 0o160000) else {
+            return Ok(Vec::new());
+        };
+        let blob = self.repo.find_blob(id).map_err(|_| "missing deploy blob")?;
+        Ok(blob.data.clone())
+    }
+
     /// Identify merge envelopes before attributing changed paths.
     pub(in crate::keeper_policy) fn is_merge(&self, sha: &str) -> Read<bool> {
         check(self.deadline)?;

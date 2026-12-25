@@ -318,3 +318,24 @@ fn a_reset_after_the_deadline_keeps_the_stored_size() {
     reset(&state, &target, None).unwrap();
     assert_eq!(stored(&state, &target), Reading::Unmeasured);
 }
+
+/// The journal sync of a removal outlasts the stage: the directory stays and so does its size.
+#[test]
+fn a_journal_sync_past_the_deadline_keeps_the_directory_and_its_size() {
+    let (_root, state, target) = target_with(1);
+    store(&state, &target, 4096);
+    let second = Duration::from_secs(1);
+    crate::run::record_io::delay_next_sync(second * 3);
+    let error = crate::cleanup_policy::remove_until(
+        &target,
+        None,
+        Some(&state),
+        "fixture",
+        Some(Instant::now() + second * 2),
+        || fs::remove_dir_all(&target),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert!(target.is_dir());
+    assert_eq!(stored_bytes(&state, &target), 4096);
+}

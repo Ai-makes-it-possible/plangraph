@@ -1,0 +1,1 @@
+- **DISK-HYGIENE-SCAN-FITS-ITS-TIME-LIMIT:** A hygiene pass that runs out of time ends as partial and stays green, takes ended clones, build targets and finished runs before small candidates, keeps a run folder as one entry, and stores sizes and a cursor for the next pass.

@@ -37,18 +37,22 @@ pub(super) fn python(env: &Env, repo: &Path) -> Command {
         .unwrap_or("python3");
     let mut cmd = Command::new(executable);
     cmd.current_dir(repo).envs(env);
-    // Use the adapter revision from this checkout, not an unrelated editable
-    // installation. Preserve additional caller module paths after that source.
-    if repo.join("src/plangraph").is_dir() {
-        let mut paths = vec![repo.join("src")];
-        if let Some(extra) = env.get("PYTHONPATH") {
-            paths.extend(std::env::split_paths(extra));
-        }
-        let path =
-            std::env::join_paths(paths).unwrap_or_else(|_| repo.join("src").into_os_string());
+    if let Some(path) = module_path(env, repo) {
         cmd.env("PYTHONPATH", path);
     }
     cmd
+}
+/// The adapter revision of this checkout, not an unrelated editable installation, with the
+/// caller's own module paths after it; `None` for a checkout without the sources.
+pub(super) fn module_path(env: &Env, repo: &Path) -> Option<std::ffi::OsString> {
+    if !repo.join("src/plangraph").is_dir() {
+        return None;
+    }
+    let mut paths = vec![repo.join("src")];
+    if let Some(extra) = env.get("PYTHONPATH") {
+        paths.extend(std::env::split_paths(extra));
+    }
+    Some(std::env::join_paths(paths).unwrap_or_else(|_| repo.join("src").into_os_string()))
 }
 /// Construct the spawner's read-only run listing command.
 pub(super) fn spawner_listing(env: &Env, repo: &Path) -> Command {
@@ -149,6 +153,10 @@ pub trait Transport {
                 error,
             })
     }
+    /// The login that claims, when it is not the one that reads.
+    fn claimant(&self) -> Option<&dyn Transport> {
+        None
+    }
 }
 /// A request that got no usable reply.
 pub struct CallError {
@@ -176,6 +184,64 @@ fn release_before(
 }
 pub(super) struct Keeper<'a> {
     pub env: &'a Env,
+}
+/// Names the token file of the login that claims and reserves on a live computer. That login is
+/// limited to its project; the attempt history needs a login that sees every project.
+pub(super) const CLAIM_TOKEN: &str = "PG_FEEDER_TOKEN_FILE";
+/// The environment of the claiming login; without one of its own, the reading login claims.
+pub(super) fn claim_env(env: &Env) -> Env {
+    let mut claiming = env.clone();
+    if let Some(path) = env.get(CLAIM_TOKEN).filter(|path| !path.is_empty()) {
+        claiming.insert("PG_TOKEN_FILE".into(), path.clone());
+    }
+    claiming
+}
+/// The feeder's two logins: claims and reservations go to `claims`, every other read to `reads`.
+pub(super) struct Logins<'a> {
+    reads: Keeper<'a>,
+    claims: Keeper<'a>,
+}
+impl<'a> Logins<'a> {
+    pub(super) fn new(env: &'a Env, claiming: &'a Env) -> Self {
+        Self {
+            reads: Keeper { env },
+            claims: Keeper { env: claiming },
+        }
+    }
+    fn of(&self, verb: &str) -> &Keeper<'a> {
+        let reserves = ["claim?", "release?", "feeder_backoff"]
+            .iter()
+            .any(|prefix| verb.starts_with(prefix));
+        if reserves {
+            &self.claims
+        } else {
+            &self.reads
+        }
+    }
+}
+impl Transport for Logins<'_> {
+    fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+        self.of(verb).call(verb, body)
+    }
+    fn call_before(
+        &self,
+        verb: &str,
+        body: Option<Value>,
+        end: Option<Instant>,
+    ) -> Result<Value, String> {
+        self.of(verb).call_before(verb, body, end)
+    }
+    fn send(
+        &self,
+        verb: &str,
+        body: Option<Value>,
+        end: Option<Instant>,
+    ) -> Result<Value, CallError> {
+        self.of(verb).send(verb, body, end)
+    }
+    fn claimant(&self) -> Option<&dyn Transport> {
+        Some(&self.claims)
+    }
 }
 /// The same keeper transport with a caller-chosen request limit, for verbs that read git.
 pub struct SlowKeeper<'a> {
@@ -561,6 +627,10 @@ impl<T: Transport> Launch for Adapters<'_, T> {
         if result.is_err() && !spawner_ran {
             if let Some(path) = card["writer_status_path"].as_str() {
                 let _ = fs::remove_file(path);
+                // No spawner ran: the hour and the token budget get the start back.
+                if let Some(gate) = &self.gate {
+                    gate.record_withdrawn(path);
+                }
             }
         }
         match result {
@@ -638,7 +708,8 @@ impl<T: Transport> Adapters<'_, T> {
         .arg(prompt_path)
         .args(["--wait", "0"]);
         pg_worker_core::priority::apply(&mut cmd, pg_worker_core::priority::Class::AGENT);
-        // The dispatch grant above can take long: a hold set meanwhile still stops the start.
+        // The dispatch grant above can take long: a stop switch set meanwhile still stops the
+        // start, and so do readings that have grown too old.
         if let Some(reason) = self.gate.as_ref().and_then(live::Gate::stop_before_spawn) {
             return Err(io::Error::other(receipts::NotSent(reason)));
         }

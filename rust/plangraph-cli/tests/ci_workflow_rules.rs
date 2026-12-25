@@ -13,6 +13,8 @@ mod base_policy;
 #[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/bindings.rs"]
 mod bindings;
+#[path = "ci_workflow_rules/browser_deps.rs"]
+mod browser_deps;
 #[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/by_base.rs"]
 mod by_base;
@@ -194,7 +196,7 @@ fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
         assert_eq!(job["needs"], "select");
         assert_eq!(
             job["if"],
-            "${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}"
+            "${{ !cancelled() && needs.select.outputs.schedule-idle != 'true' && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}"
         );
     }
     assert!(gate.iter().any(|id| id == "changelog-docs"));
@@ -362,7 +364,9 @@ fn only_the_expected_jobs_may_run_on_a_workstation_runner() {
     let win = format!(
         "vars.CI_SELF_HOSTED_WIN == '1' && vars.CI_WIN_RUNNER_LABELS != '' && {FORK_GUARD}"
     );
-    let expected = [
+    let mut expected = [
+        "helper",
+        "postgres-fixtures-build",
         "pytest",
         "rust",
         "rust-lint",
@@ -383,8 +387,7 @@ fn only_the_expected_jobs_may_run_on_a_workstation_runner() {
                 assert_eq!(runner, want, "{id}");
                 continue;
             }
-            let windows = id.starts_with("rust-windows");
-            let (cond, labels, fallback) = if windows {
+            let (cond, labels, fallback) = if id.starts_with("rust-windows") {
                 (&win, "CI_WIN_RUNNER_LABELS", "windows-latest")
             } else {
                 (&linux, "CI_LINUX_RUNNER_LABELS", "ubuntu-24.04")
@@ -399,7 +402,6 @@ fn only_the_expected_jobs_may_run_on_a_workstation_runner() {
         }
     }
     seen.sort();
-    let mut want = expected.to_vec();
-    want.sort();
-    assert_eq!(seen, want);
+    expected.sort();
+    assert_eq!(seen, expected);
 }
