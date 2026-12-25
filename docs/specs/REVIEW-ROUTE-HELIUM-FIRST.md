@@ -14,7 +14,8 @@ at high effort. The remaining admitted legs follow their prior relative order,
 with SubQ last on ordinary cards. The large-context SubQ path continues to
 cover requests beyond the ordinary window.
 
-Seat one family outside all writer families for ordinary and high reviews.
+Seat one family outside all writer families on cards without a credential part,
+including high and witness-required reviews (D-7461, D-7758, D-7765).
 Credential parts require the base two-family coverage and order, including
 the Claude availability lock. A card with `required_review_pair` seats two
 independent families using the required chain. Repository access, serving

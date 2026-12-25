@@ -188,6 +188,7 @@ fn admitted_review_prefix_and_writer_fences() {
 fn high_and_quota_limited_reviews_keep_one_independent_seat() {
     for (writer, family, keeper_family, card, down) in [
         ("qwen", "qwen", "alibaba", json!({"risk":"high"}), &[][..]),
+        ("gpt", "gpt", "openai", json!({"risk":"high"}), &[][..]),
         (
             "claude",
             "claude",
@@ -297,6 +298,12 @@ fn credential_reviews_keep_the_claude_lock_and_training_fence() {
         assert!(legs
             .iter()
             .all(|leg| leg["trains"] == false && leg["family"] != "gpt"));
+        let claude = route_with_limits("claude", json!({"risk_tags":["auth"]}), down);
+        let legs = claude["legs"].as_array().unwrap();
+        assert!(!legs.is_empty());
+        assert!(legs
+            .iter()
+            .all(|leg| leg["trains"] == false && leg["family"] != "claude"));
     }
 }
 

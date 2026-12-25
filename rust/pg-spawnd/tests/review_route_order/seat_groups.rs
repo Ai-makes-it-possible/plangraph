@@ -87,6 +87,8 @@ fn spawn_group(writers: &[&str], card: Value, dry_run: bool, mut case: Value) ->
         .env("PLANGRAPH_OMNIROUTE_LEG_STATE", "0")
         .env_remove("PLANGRAPH_ROUTE_POLICY")
         .env_remove("PLANGRAPH_SPAWN_ITEM")
+        .env_remove("PLANGRAPH_GATEWAY_LOG_TOKEN")
+        .env_remove("PLANGRAPH_GATEWAY_LOG_TOKEN_FILE")
         .env_remove("QUOTA_SNAPSHOT_DB")
         .args(["-c", SPAWN_GROUP, &case.to_string()])
         .output()
@@ -111,6 +113,25 @@ fn assert_dry_seat(group: &Value, id: &str, family: &str, effort: Value) {
     assert_eq!(leg["harness"], "opencode", "{leg}");
     assert_eq!(leg["effort"], effort, "{leg}");
     assert_eq!(group["seat_coverage"][0]["leg"], id, "{group}");
+}
+
+/// The witness requirement prevents both the initial seat and any fallback from launching.
+#[test]
+fn a_witness_required_review_refuses_unwitnessed_launches() {
+    let result = spawn_group(&["gpt"], json!({"witness_required":true}), true, json!({}));
+    let seats = result["group"]["seats"].as_array().unwrap();
+    assert!(!seats.is_empty(), "{result}");
+    for seat in seats {
+        assert_eq!(seat["status"], "refused", "{seat}");
+        assert!(
+            seat["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("witness required:"),
+            "{seat}"
+        );
+    }
+    assert_eq!(result["calls"], json!([]));
 }
 
 /// An explicit secrets tag uses the first admitted non-GPT seat and its default effort.
