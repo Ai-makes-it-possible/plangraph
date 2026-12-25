@@ -5,6 +5,7 @@ use crate::atomic;
 use chrono::Utc;
 use std::fs::{self, File};
 use std::io::Write;
+use std::path::Path;
 use std::time::Duration;
 
 pub const STEP_MINUTES: u64 = 30;
@@ -33,6 +34,11 @@ fn hold(
     }
 }
 
+/// A regular file under this very name. A link is none: taking it would leave a name that no read opens.
+fn own_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|found| found.is_file())
+}
+
 /// Wait, then print what is urgent and the events since the seen mark, and move the mark.
 pub fn wait(folder: &Folder, role: &str, minutes: u64) -> Result<(), String> {
     let failed = |what: &str, error: std::io::Error| format!("{what}: {error}");
@@ -49,7 +55,7 @@ pub fn wait(folder: &Folder, role: &str, minutes: u64) -> Result<(), String> {
     // What a stopped wait had taken and not yet said to the end.
     let taken = folder.file(role, "urgent.taken");
     let end = next_end(now(), minutes * 60);
-    let due = || urgent.is_file() || taken.is_file();
+    let due = || own_file(&urgent) || own_file(&taken);
     hold(end, due, now, std::thread::sleep);
 
     let mut out = std::io::stdout().lock();
@@ -58,7 +64,7 @@ pub fn wait(folder: &Folder, role: &str, minutes: u64) -> Result<(), String> {
         let _lock = atomic::lock_for(&urgent, Duration::from_secs(10))
             .map_err(|e| failed("the urgent file", e))?;
         // A newer urgent file stays for the next wait.
-        taken.is_file() || fs::rename(&urgent, &taken).is_ok()
+        own_file(&taken) || (own_file(&urgent) && fs::rename(&urgent, &taken).is_ok())
     };
     if held {
         let text = folder::read(&taken).map_err(|e| failed("the urgent file", e))?;

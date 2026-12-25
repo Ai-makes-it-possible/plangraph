@@ -282,3 +282,29 @@ fn a_link_or_a_pipe_in_place_of_a_role_file_is_refused() {
     let piped = pass(dir.path(), &["wait", "desk"]);
     assert_eq!(piped.status.code(), Some(2), "{piped:?}");
 }
+
+#[test]
+fn a_link_in_place_of_an_urgent_file_is_never_taken_and_strands_no_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let (urgent, taken) = (
+        dir.path().join("lead.urgent"),
+        dir.path().join("lead.urgent.taken"),
+    );
+    fs::write(dir.path().join("other"), "not for lead\n").unwrap();
+    let link = |at: &Path| std::os::unix::fs::symlink(dir.path().join("other"), at).unwrap();
+
+    link(&taken);
+    fs::write(&urgent, "12:00 first\n").unwrap();
+    let first = done(dir.path(), &["wait", "lead"]);
+    assert!(first.starts_with("URGENT: 12:00 first\npass "), "{first}");
+
+    link(&urgent);
+    fs::write(&taken, "12:01 second\n").unwrap();
+    let second = done(dir.path(), &["wait", "lead"]);
+    assert!(
+        second.starts_with("URGENT: 12:01 second\npass "),
+        "{second}"
+    );
+    assert!(fs::symlink_metadata(&taken).is_err() && urgent.is_symlink());
+    assert_eq!(text(dir.path(), "other"), "not for lead\n");
+}
