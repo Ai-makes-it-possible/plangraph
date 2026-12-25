@@ -107,6 +107,7 @@ pub fn guard(cwd: &Path, env: Option<&Path>) -> Result<(), &'static str> {
 }
 
 /// Validate the launch directory and any project or directory explicitly selected by uv.
+/// uv has no short form of these two options: its `-C` is `--config-setting`, a build setting.
 fn guard_args(cwd: &Path, env: Option<&Path>, args: &[OsString]) -> Result<(), &'static str> {
     let mut directory = None;
     let mut project = None;
