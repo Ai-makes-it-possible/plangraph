@@ -364,9 +364,16 @@ pub(crate) fn run_recheck(driver: &mut impl Driver, mut record: Value) -> Value 
         );
     }
     pg_worker_core::writer_start::keep_built(&mut record);
+    let epoch = record["review_epoch"].as_u64().unwrap_or_default();
+    record["review_epoch"] = json!(epoch.saturating_add(1));
     let fields = record.as_object_mut().unwrap();
+    if fields
+        .get("review")
+        .is_none_or(|review| review["verdict"] != "REQUEST_CHANGES")
+    {
+        fields.remove("review");
+    }
     for name in [
-        "review",
         "fast_checks",
         "review_ready",
         "check_fix_from",

@@ -378,7 +378,7 @@ fn host_stamps_fast_checks_and_reads_the_verdict_from_the_review_run_record() {
             "commit",
             "-q",
             "-m",
-            "writer\n\nSKIPPED plangraph:OTHER-HOST-ITEM Fixture contract unavailable.\nSKIPPED plangraph:UNLISTED-ITEM Not in this brief.\nSKIPPED plangraph:HOST-TEST-ITEM Waiting for fixture.\n\nPlan-Item: plangraph:HOST-TEST-ITEM\nWriter: gemini-4-hydrogen-high run-6f00f4b3",
+            "writer\n\nSKIPPED plangraph:OTHER-HOST-ITEM Fixture contract unavailable.\nSKIPPED plangraph:UNLISTED-ITEM Not in this brief.\nSKIPPED plangraph:HOST-TEST-ITEM Waiting for fixture.\n\nPlan-Item: plangraph:HOST-TEST-ITEM\nWriter: gemini-4-hydrogen-high run-6f00f4b3\nWriter: claude-opus-5-5 session_abc\nWriter: gpt-6.2-sol fixture",
         ],
     );
     fs::write(cwd.join("src/more.rs"), "pub fn fixture_symbol() {}\n").unwrap();
@@ -389,7 +389,7 @@ fn host_stamps_fast_checks_and_reads_the_verdict_from_the_review_run_record() {
             "commit",
             "-q",
             "-m",
-            "claude\n\nPlan-Item: plangraph:HOST-TEST-ITEM\nWriter: claude-opus-5-5 session_abc",
+            "claude\n\nPlan-Item: plangraph:HOST-TEST-ITEM\nWriter: claude-opus-5-5 session_abc\nWriter: gemini-4-hydrogen-high run-6f00f4b3\nWriter: gpt-6.2-sol fixture",
         ],
     );
     let head = git(&cwd, &["rev-parse", "HEAD"]);

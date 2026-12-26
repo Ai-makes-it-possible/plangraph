@@ -87,6 +87,14 @@ pub fn fields(record: &Value) -> Value {
                 if row["review_parts_receipt"].is_object() {
                     summary["review_parts_receipt"] = row["review_parts_receipt"].clone();
                 }
+                if let Some(comparisons) = row["review_comparisons"].as_array() {
+                    summary["review_comparisons"] = json!(comparisons.iter().map(|seat| json!({
+                        "run_id":seat["run_id"], "head":seat["head"], "leg":seat["leg"],
+                        "verdict":seat["verdict"], "accepted_at":seat["accepted_at"],
+                        "comparison_base":seat["comparison_base"],
+                        "comparison_head":seat["comparison_head"],
+                    })).collect::<Vec<_>>());
+                }
                 if row["seat_group"].is_string() {
                     summary["seat_group"] = row["seat_group"].clone();
                     summary["seat_run_ids"] = row["seat_run_ids"].clone();

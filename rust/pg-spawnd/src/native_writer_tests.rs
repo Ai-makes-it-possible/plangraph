@@ -621,6 +621,7 @@ fn native_recheck_reviews_and_checks_the_unchanged_head_without_a_writer_turn() 
     );
     assert_eq!(record["exit_code"], 0, "{record}");
     assert_eq!(record["session_id"], "same-session");
+    assert_eq!(record["review_epoch"], 1);
     assert!(driver.calls.is_empty());
     assert_eq!(driver.reviews.len(), 1);
     assert_eq!(driver.stamped, ["final-head"]);

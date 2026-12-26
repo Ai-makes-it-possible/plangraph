@@ -284,9 +284,16 @@ fn joined_reviews<'a>(
                 native
                     .entry(id)
                     .and_modify(|prior| {
-                        if *prior != evidence {
-                            *prior = None;
+                        if let (Some(known), Some(current)) = (prior.as_mut(), evidence.as_ref()) {
+                            if known.head == current.head
+                                && known.leg == current.leg
+                                && known.accepted == current.accepted
+                            {
+                                known.round = known.round.min(current.round);
+                                return;
+                            }
                         }
+                        *prior = None;
                     })
                     .or_insert(evidence);
             }
@@ -624,5 +631,74 @@ mod tests {
         fleet["runs"][3]["native_review_rounds"][0]["head_acceptance"]["seat_runs"] =
             json!(["run-left"]);
         assert_eq!(fleet_report(&[], &fleet, 0, 10_000)["alerts"], alert);
+    }
+}
+
+#[cfg(test)]
+mod comparison_reports {
+    use super::*;
+
+    /// Local and projected fleet records must bind each verdict to its own seat and head.
+    #[test]
+    fn native_review_comparisons_bind_local_and_fleet_evidence() {
+        let left = "a".repeat(40);
+        let head = "b".repeat(40);
+        let terminal = |id: &str, head: &str, leg: &str| {
+            json!({"run_id":id, "role":"review", "status":"completed", "started":100,
+                "ended":3500, "head_sha":head, "chosen_leg":{"id":leg}})
+        };
+        let mut records = vec![
+            terminal("run-left", &left, "left"),
+            terminal("run-right", &head, "right"),
+            json!({"run_id":"run-active","role":"review","status":"running","started":7000,
+                "pid":1,"attempts":[{"status":"running"}]}),
+            json!({"run_id":"run-writer","role":"implement","run_kind":"native-codex",
+                "reviews":[{"head":head,"run_id":"run-right","leg":"right","verdict":"ACCEPT",
+                    "review_comparisons":[
+                        {"run_id":"run-left","head":left,"leg":"left","verdict":"ACCEPT"},
+                        {"run_id":"run-right","head":head,"leg":"right","verdict":"ACCEPT"}],
+                    "head_acceptance":{"head":head,"accepted_at":4000,
+                        "seat_runs":["run-left","run-right"]}}]}),
+        ];
+        let fleet = |records: &[Value]| {
+            let rows = records
+                .iter()
+                .map(|row| {
+                    let mut projected = json!({"run_id":row["run_id"],"role":row["role"],
+                    "status":row["status"],"started":row["started"],"ended":row["ended"]});
+                    projected
+                        .as_object_mut()
+                        .unwrap()
+                        .extend(signal::fields(row).as_object().unwrap().clone());
+                    projected
+                })
+                .collect::<Vec<_>>();
+            json!({"coverage":{"scope":"fleet","complete":true},
+                "keeper_seats":[],"head_acceptances":[],"runs":rows})
+        };
+        let verify = |value: &Value, left_accepts| {
+            assert_eq!(
+                value["windows_3h"][0]["seats"]["left"]["accepts"],
+                left_accepts
+            );
+            assert_eq!(value["windows_3h"][0]["seats"]["right"]["accepts"], 1);
+        };
+        verify(&report(&records, 0, 10_000), 1);
+        let remote = fleet_report(&[], &fleet(&records), 0, 10_000);
+        verify(&remote, 1);
+        assert_eq!(remote["alerts"], json!([]));
+
+        records[3]["reviews"][0]["verdict"] = json!("REQUEST_CHANGES");
+        records[3]["reviews"][0]["review_comparisons"][0]["verdict"] = json!("REQUEST_CHANGES");
+        let combined = fleet_report(&records, &fleet(&records), 0, 10_000);
+        verify(&combined, 0);
+        assert_eq!(
+            combined["alerts"],
+            json!([{"kind":"no_head_accepted","at":7200.0}])
+        );
+
+        records[3]["reviews"][0]["review_comparisons"][0]["head"] = json!(head);
+        let invalid = report(&records, 0, 10_000);
+        assert_eq!(invalid["windows_3h"][0]["seats"]["left"]["verdicts"], 0);
     }
 }

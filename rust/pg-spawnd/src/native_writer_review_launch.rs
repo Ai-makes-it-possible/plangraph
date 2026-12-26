@@ -9,11 +9,12 @@ use std::{collections::BTreeSet, path::Path, process::Command};
 pub(super) struct ReviewLaunch<'a> {
     pub card: &'a Value,
     pub head: &'a str,
-    pub citation_base: &'a str,
+    pub paths: &'a [String],
     pub families: &'a [String],
     pub pin: Option<(&'a str, &'a str)>,
     pub enforce_family: Option<&'a str>,
     pub require_pair: bool,
+    pub try_next: bool,
     pub prompt_path: &'a Path,
     pub pending: &'a Path,
     pub max_min: u32,
@@ -29,11 +30,12 @@ impl Host {
         let ReviewLaunch {
             card,
             head,
-            citation_base,
+            paths,
             families,
             pin,
             enforce_family,
             require_pair,
+            try_next,
             prompt_path,
             pending,
             max_min,
@@ -90,7 +92,12 @@ impl Host {
                     })
             });
             if let Some(line) = diagnostic {
-                return Ok(json!({"status":"client_missing","head":head,"reason":line}));
+                let status = if try_next {
+                    "reader_unavailable"
+                } else {
+                    "client_missing"
+                };
+                return Ok(json!({"status":status,"head":head,"reason":line}));
             }
             let detail = if stderr.trim().is_empty() {
                 stderr_tail.trim()
@@ -99,9 +106,11 @@ impl Host {
             };
             return Err(format!("review CLI failed with exit code 10: {detail}"));
         }
+        if try_next && record.is_none() && reader_unavailable(stderr.trim()) {
+            return Ok(json!({"status":"reader_unavailable","head":head,"reason":stderr.trim()}));
+        }
         let record =
             record.ok_or_else(|| format!("review run returned no record: {}", stderr.trim()))?;
-        let paths = crate::review_citation::diff_paths(&self.cwd, Some(citation_base), head);
         let group = if record["seat_group"].is_string() {
             Some(record.clone())
         } else {
@@ -157,6 +166,12 @@ impl Host {
                 .is_none_or(|group| review_group::seats(group).is_ok_and(|seats| seats.len() == 1))
         {
             if let Some(reason) = primary["reason"].as_str() {
+                if try_next && reader_unavailable(reason) {
+                    return Ok(
+                        json!({"status":"reader_unavailable","head":head,"reason":reason,
+                                     "run_id":primary["run_id"]}),
+                    );
+                }
                 if reason.starts_with("base_stale:") {
                     return Ok(json!({"status":"base_stale","head":head,"reason":reason,
                                      "run_id":primary["run_id"]}));
@@ -168,17 +183,21 @@ impl Host {
             review_group::require_pair(group.as_ref())?;
         }
         let verdict = match group {
-            Some(group) => review_group::verdict(
-                &self.state,
-                &group,
-                head,
-                &paths,
-                families,
-                self.python_src.as_deref(),
-            )?,
+            Some(group) => {
+                let mut result = review_group::verdict(
+                    &self.state,
+                    &group,
+                    head,
+                    paths,
+                    families,
+                    self.python_src.as_deref(),
+                )?;
+                review_group::require_reader(&mut result, enforce_family)?;
+                result
+            }
             None => {
                 let mut result =
-                    review_record_verdict(&self.state, &record, head, &paths, expected_leg)?;
+                    review_record_verdict(&self.state, &record, head, paths, expected_leg)?;
                 if let Some(family) = enforce_family {
                     let reviewer = checked_reader_family(
                         &record,
@@ -193,6 +212,31 @@ impl Host {
         };
         Ok(verdict)
     }
+}
+
+/// Advance an ordered route only for recognized availability stops.
+fn reader_unavailable(reason: &str) -> bool {
+    reason
+        .split(|c: char| c.is_whitespace() || c == ':')
+        .any(|word| {
+            matches!(
+                word,
+                "quota"
+                    | "quota-limited"
+                    | "quota_exhausted"
+                    | "rate_limit"
+                    | "usage_limit"
+                    | "quota_limited"
+                    | "rate_limited"
+                    | "client_missing"
+                    | "not_served_on_host"
+                    | "provider_unavailable"
+                    | "provider_outage"
+                    | "gateway_unavailable"
+                    | "transport_unavailable"
+                    | "seat_full"
+            )
+        })
 }
 
 /// Verify a strict selected pin against the chosen and resolved serving identities.

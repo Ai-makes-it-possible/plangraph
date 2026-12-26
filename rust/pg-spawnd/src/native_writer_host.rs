@@ -59,7 +59,10 @@ pub(crate) fn check_launch_card(card: &Value) -> Result<(), String> {
     check_push_ref(card)?;
     merge::request(card)?;
     writer_effort(card)?;
-    review_route::review_override(card)?;
+    let pin = review_route::review_override(card)?;
+    if pin.is_some() {
+        review_route::ReaderSettings::load()?.check_pin()?;
+    }
     Ok(())
 }
 /// Model and effort flags for the codex invocation; the ledger row records the same values.

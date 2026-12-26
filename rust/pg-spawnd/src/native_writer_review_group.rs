@@ -29,6 +29,22 @@ pub(crate) fn require_pair(group: Option<&Value>) -> Result<(), String> {
     Err("review did not return the required independent pair".into())
 }
 
+/// Verify the required reciprocal reader using each verified serving family.
+pub(crate) fn require_reader(result: &mut Value, family: Option<&str>) -> Result<(), String> {
+    if let Some(family) = family.filter(|family| !family.is_empty()) {
+        if !result["seats"]
+            .as_array()
+            .is_some_and(|seats| seats.iter().any(|seat| seat["reader_family"] == family))
+        {
+            return Err(format!(
+                "review group did not return the required {family} reader"
+            ));
+        }
+        result["reader_family"] = json!(family);
+    }
+    Ok(())
+}
+
 fn group_id(group: &Value) -> Result<&str, String> {
     group["seat_group"]
         .as_str()
@@ -261,6 +277,7 @@ pub(crate) fn verdict(
             return Err(format!("review seats share reviewer family {reviewer}"));
         }
         let mut result = review_record_verdict(state, seat, head, paths, Some(leg_id))?;
+        result["reader_family"] = json!(reviewer);
         result["served_family"] = seat["served_family"].clone();
         result["served_model"] = seat["served_model"].clone();
         // Without a served-family witness, the eligible reservation supplies the family.

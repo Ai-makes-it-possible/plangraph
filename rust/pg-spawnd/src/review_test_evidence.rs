@@ -17,7 +17,9 @@ pub(crate) fn issue_ticket(folder: &Path, head: &str) -> std::io::Result<String>
 /// state. A card is caller input, so its `native_writer_run` text alone proves nothing.
 pub(crate) fn driver_started(state: &Path, card: &Value, head: &str) -> bool {
     let (Some(run), Some(ticket)) = (
-        card["native_writer_run"].as_str(),
+        card["native_writer_run"]
+            .as_str()
+            .or_else(|| card["native_review_driver"].as_str()),
         card["native_review_ticket"].as_str(),
     ) else {
         return false;

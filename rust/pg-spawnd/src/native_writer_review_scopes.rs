@@ -1,6 +1,7 @@
 //! Route mixed writer heads as exact commit comparisons and join their verdicts.
-use super::{launch::ReviewLaunch, review_group, Host, ReaderSettings, ReviewPreview};
-use crate::late_review;
+pub(super) use super::join::{finish_partial, join_comparisons};
+use super::{launch::ReviewLaunch, Host, ReaderSettings};
+use crate::{late_review, native_writer_host::review_route::ReviewPreview};
 use pg_worker_core::{
     run::record_io::atomic_write_private,
     writer_families::{self, RangeFamilies},
@@ -13,62 +14,52 @@ use std::{
     path::Path,
     process::Command,
 };
-
 pub(super) struct CommitScope {
     pub base: String,
     pub head: String,
     pub families: Vec<String>,
     pub merge: bool,
+    pub commits: Vec<String>,
 }
-
 /// A single reviewed comparison, with the policy and artifact paths of the whole round.
 pub(super) struct Comparison<'a> {
     pub card: &'a Value,
     pub range: (&'a str, &'a str),
+    pub admission_head: &'a str,
+    pub paths: &'a [String],
+    pub portable_origin: Option<&'a str>,
     pub families: &'a [String],
     pub readers: &'a ReaderSettings,
-    pub route: ReviewPreview,
     pub prompt: &'a str,
     pub pending: &'a Path,
     pub tag: &'a str,
-    pub round: u64,
     pub max_min: u32,
     pub mixed: bool,
 }
-
 impl Host {
-    /// Use native-writer attribution for unlabelled commits and retain proven family sets.
+    /// Group contiguous commits with the same writers and leave mechanical merges out.
     pub(super) fn review_commit_scopes(
         &self,
         base: &str,
         head: &str,
+        upstream: &[&str],
         commits: RangeFamilies,
     ) -> Result<(Vec<String>, Vec<CommitScope>), String> {
         let mut by_sha: BTreeMap<_, _> = commits.per_commit.into_iter().collect();
-        let families: BTreeSet<_> = by_sha
-            .values()
-            .flat_map(|names| {
-                if names.is_empty() {
-                    &commits.models
-                } else {
-                    names
-                }
-            })
-            .cloned()
-            .collect();
-        if families.len() <= 1 {
-            return Ok((families.into_iter().collect(), Vec::new()));
-        }
-        let mut scopes = Vec::new();
-        let rows = self.git(&[
+        let range = format!("{base}..{head}");
+        let excluded: Vec<_> = upstream.iter().map(|sha| format!("^{sha}")).collect();
+        let mut args = vec![
             "--no-replace-objects",
             "rev-list",
             "--reverse",
             "--topo-order",
             "--parents",
-            &format!("{base}..{head}"),
-            "--",
-        ])?;
+            &range,
+        ];
+        args.extend(excluded.iter().map(String::as_str));
+        args.push("--");
+        let rows = self.git(&args)?;
+        let mut scopes: Vec<CommitScope> = Vec::new();
         for row in rows.lines() {
             let mut fields = row.split_whitespace();
             let sha = fields.next().ok_or("review commit identity missing")?;
@@ -77,31 +68,64 @@ impl Host {
             let mut authors = by_sha
                 .remove(sha)
                 .ok_or("review commit attribution missing")?;
+            if merge
+                && fields.next().is_none()
+                && self
+                    .git(&[
+                        "--no-replace-objects",
+                        "show",
+                        "--format=",
+                        "--remerge-diff",
+                        sha,
+                        "--",
+                    ])?
+                    .is_empty()
+            {
+                continue;
+            }
             if authors.is_empty() {
-                authors.extend(families.iter().cloned());
+                authors.extend(commits.models.iter().cloned());
             }
-            let changed =
-                self.git_output(&["--no-replace-objects", "diff", "--quiet", parent, sha, "--"])?;
-            match changed.status.code() {
-                Some(0) => continue,
-                Some(1) => {}
-                _ => return Err(format!("cannot measure review commit {sha}")),
+            let families: Vec<_> = authors.into_iter().collect();
+            if let Some(last) = scopes.last_mut().filter(|last| {
+                !merge && !last.merge && last.head == parent && last.families == families
+            }) {
+                last.head = sha.into();
+                last.commits.push(sha.into());
+            } else {
+                scopes.push(CommitScope {
+                    base: parent.into(),
+                    head: sha.into(),
+                    families,
+                    merge,
+                    commits: vec![sha.into()],
+                });
             }
-            scopes.push(CommitScope {
-                base: parent.into(),
-                head: sha.into(),
-                families: authors.into_iter().collect(),
-                merge,
-            });
         }
         if !by_sha.is_empty() || scopes.is_empty() {
-            return Err("mixed review has incomplete commit coverage".into());
+            return Err("review has incomplete commit coverage".into());
         }
-        Ok((families.into_iter().collect(), scopes))
+        let authors: BTreeSet<_> = scopes
+            .iter()
+            .flat_map(|scope| scope.families.iter().cloned())
+            .collect();
+        let families: Vec<_> = authors
+            .iter()
+            .cloned()
+            .chain(commits.models)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if scopes
+            .iter()
+            .all(|scope| scope.families == scopes[0].families)
+        {
+            scopes.clear();
+        }
+        Ok((families, scopes))
     }
 
-    /// Run the configured readers through spawner admission and keep finished compound seats
-    /// available while another seat is still running.
+    /// Run readers through spawner admission and retain finished seats while others wait.
     pub(super) fn review_comparison(
         &self,
         comparison: Comparison<'_>,
@@ -109,94 +133,43 @@ impl Host {
     ) -> Result<Value, String> {
         let Comparison {
             card,
-            range: (base, head),
+            range: (base, scope_head),
+            admission_head: head,
             families,
             readers,
-            route,
             prompt,
             pending,
             tag,
-            round,
-            max_min,
             mixed,
+            ..
         } = comparison;
-        let python = || {
-            let mut command = writer_families::python_command(self.python_src.as_deref());
-            command.env("PATH", &self.tool_path);
-            command
-        };
-        let mut configured = Vec::new();
-        let mut pair = crate::native_writer_host::review_route::requires_pair(card);
-        match route {
-            ReviewPreview::Deferred(result) => return Ok(result),
-            ReviewPreview::Routed(plan) => {
-                pair |= plan["reasons"].as_array().is_some_and(|reasons| {
-                    reasons
-                        .iter()
-                        .any(|reason| reason == "required_review_pair")
-                });
-                if let Some((pin, _)) = &self.review_override {
-                    if !plan["legs"].as_array().is_some_and(|legs| {
-                        legs.iter()
-                            .any(|leg| leg["id"] == pin.as_str() && leg["tool_mode"] == "tools")
-                    }) {
-                        return Err("pinned reviewer is outside the commit's admitted route".into());
-                    }
-                } else if readers.ordered() {
-                    configured = readers.pins(&plan, families, pair, &python)?;
-                }
-            }
-            ReviewPreview::Placement if readers.ordered() && self.review_override.is_none() => {
-                return Err(
-                    "configured reader order needs an admitted route from the worker".into(),
-                );
-            }
-            _ => {}
-        }
+        let pair = crate::native_writer_host::review_route::requires_pair(card);
         if pair && self.review_override.is_some() {
             return Err("review_leg_conflicts_with_required_review_pair".into());
         }
-        let pins: Vec<_> = if configured.is_empty() {
-            vec![(
-                self.review_override
-                    .as_ref()
-                    .map(|(leg, reason)| (leg.as_str(), reason.as_str())),
-                (mixed && self.review_override.is_some()).then_some(""),
-            )]
-        } else {
-            configured
-                .iter()
-                .map(|(leg, family)| {
-                    (
-                        Some((
-                            leg.as_str(),
-                            "native_writer_review order in spawner settings",
-                        )),
-                        Some(family.as_str()),
-                    )
-                })
-                .collect()
-        };
-        let compound = mixed || pins.len() > 1;
+        let gpt = mixed && !families.iter().any(|family| family == "openai");
+        let ordered = readers.ordered() || gpt;
+        let total = if pair && ordered && !gpt { 2 } else { 1 };
+        let compound = mixed || ordered;
         let prompt_path = self.reviews.join(if mixed {
-            format!("review-{tag}-{head}.prompt.txt")
+            format!("review-{tag}-{scope_head}.prompt.txt")
         } else {
             format!("review-{tag}.prompt.txt")
         });
         atomic_write_private(&prompt_path, prompt.as_bytes()).map_err(|error| error.to_string())?;
-        let mut results = Vec::new();
-        for (pin, enforce_family) in pins {
+        let mut results = Vec::<Value>::new();
+        for index in 0..total {
+            // A seat slot belongs to a comparison and round even when its route changes.
             let scoped;
-            let pending = if compound || enforce_family.is_some() {
+            let pending = if compound {
                 let basis = json!([
                     pending.file_name(),
                     base,
+                    scope_head,
                     head,
                     families,
-                    pin,
-                    enforce_family,
                     pair,
-                    round,
+                    index,
                     prompt
                 ]);
                 let digest = Sha256::digest(basis.to_string().as_bytes());
@@ -206,7 +179,7 @@ impl Host {
                 pending
             };
             let saved = pending.with_extension("seat.json");
-            let from_saved = if compound {
+            let stored = if compound {
                 match fs::read(&saved) {
                     Ok(bytes) => Some(
                         serde_json::from_slice::<Value>(&bytes)
@@ -218,36 +191,38 @@ impl Host {
             } else {
                 None
             };
-            let recovered = match from_saved {
-                Some(result) => Some(result),
-                None => late_review::recover(&self.state, pending, head)?,
+            let result = if let Some(result) = stored {
+                Ok(result)
+            } else if let Some(result) = late_review::recover(&self.state, pending, head)? {
+                Ok(result)
+            } else {
+                let excluded =
+                    families
+                        .iter()
+                        .cloned()
+                        .chain(results.iter().filter_map(|result| {
+                            result["reader_family"].as_str().map(str::to_owned)
+                        }))
+                        .collect::<Vec<_>>();
+                self.route_comparison(&comparison, &excluded, pending, &prompt_path, &command)
             };
-            let mut result = match recovered {
-                Some(result) => result,
-                None => self.launch_native_review(
-                    ReviewLaunch {
-                        card,
-                        head,
-                        citation_base: base,
-                        families,
-                        pin,
-                        enforce_family,
-                        require_pair: pair && pin.is_none(),
-                        prompt_path: &prompt_path,
-                        pending,
-                        max_min,
-                    },
-                    &command,
-                )?,
+            let mut result = match result {
+                Ok(result)
+                    if matches!(
+                        result["verdict"].as_str(),
+                        Some("ACCEPT" | "REQUEST_CHANGES")
+                    ) =>
+                {
+                    result
+                }
+                other => return finish_partial(head, results, other, &self.reviews, tag, false),
             };
             if result["head"] != head {
                 return Err("review comparison receipt names another commit".into());
             }
-            if !matches!(
-                result["verdict"].as_str(),
-                Some("ACCEPT" | "REQUEST_CHANGES")
-            ) {
-                return Ok(result);
+            if mixed {
+                result["comparison_base"] = json!(base);
+                result["comparison_head"] = json!(scope_head);
             }
             if compound {
                 atomic_write_private(&saved, result.to_string().as_bytes())
@@ -259,118 +234,167 @@ impl Host {
             atomic_write_private(&path, text.as_bytes()).map_err(|error| error.to_string())?;
             result["path"] = json!(path);
             results.push(result);
+            // Placement returns a group whose independent seats have already been checked.
+            if results[0]["seat_group"].is_string() {
+                break;
+            }
         }
         if results.len() == 1 {
             return Ok(results.remove(0));
         }
         join_comparisons(head, results, &self.reviews, tag, false)
     }
-}
 
-/// Preserve the exact comparison head in a deferral while reporting the whole writer head.
-pub(super) fn overall_status(mut result: Value, head: &str) -> Value {
-    result["comparison_head"] = result["head"].clone();
-    result["head"] = json!(head);
-    result
-}
-
-/// Combine complete commit scopes or independent configured seats into a writer verdict.
-pub(super) fn join_comparisons(
-    head: &str,
-    results: Vec<Value>,
-    reviews: &Path,
-    tag: &str,
-    mixed: bool,
-) -> Result<Value, String> {
-    let mut runs = BTreeSet::new();
-    let mut families = BTreeSet::new();
-    let mut receipts = Vec::new();
-    for result in &results {
-        if !mixed {
-            let family = result["reader_family"]
-                .as_str()
-                .ok_or("configured seat has no verified family")?;
-            if !families.insert(family) {
-                return Err("configured readers served the same family".into());
-            }
+    /// Preview on the current worker and let the spawner place a movable review.
+    fn route_comparison(
+        &self,
+        comparison: &Comparison<'_>,
+        excluded: &[String],
+        pending: &Path,
+        prompt_path: &Path,
+        command: &impl Fn(Command) -> Command,
+    ) -> Result<Value, String> {
+        let Comparison {
+            card,
+            range: (base, _),
+            admission_head: head,
+            readers,
+            max_min,
+            mixed,
+            ..
+        } = *comparison;
+        let gpt = mixed && !comparison.families.iter().any(|family| family == "openai");
+        let pair = crate::native_writer_host::review_route::requires_pair(card);
+        let mut card = card.clone();
+        if readers.ordered() {
+            card["native_writer_review_order"] = json!(readers.order());
         }
-        let ids = if let Some(scopes) = result["review_comparisons"].as_array() {
-            if scopes.len() != 2 || scopes.iter().any(|scope| scope["head"] != result["head"]) {
-                return Err("commit review has invalid configured seat coverage".into());
-            }
-            scopes
-                .iter()
-                .map(|scope| {
-                    scope["run_id"]
-                        .as_str()
-                        .ok_or("review run id missing")
-                        .map(str::to_owned)
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        } else if result["seat_group"].is_string() {
-            review_group::run_ids(result)?
+        let transfer = if let Some(origin) = comparison.portable_origin.filter(|origin| {
+            !pg_worker_core::git::merges_cleanly(
+                &self.cwd,
+                origin,
+                head,
+                std::time::Duration::from_secs(10),
+            )
+        }) {
+            Some(super::transfer::stage(
+                &self.cwd,
+                &self.reviews,
+                (base, head),
+                origin,
+                comparison.prompt,
+                &mut card,
+            )?)
         } else {
-            vec![result["run_id"]
-                .as_str()
-                .ok_or("review run id missing")?
-                .to_owned()]
+            None
         };
-        for id in ids {
-            if !pg_worker_core::run::record::valid_run_id(&id) || !runs.insert(id.clone()) {
-                return Err("review comparison has an invalid or duplicate run id".into());
+        let spawn_command = |process| {
+            let mut process = command(process);
+            if transfer.is_some() {
+                process.env_remove("PLANGRAPH_PLACED_HOST");
             }
-            let seat = result["seats"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .chain(
-                    result["review_comparisons"]
-                        .as_array()
-                        .into_iter()
-                        .flatten(),
-                )
-                .find(|seat| seat["run_id"] == id)
-                .unwrap_or(result);
-            receipts.push(
-                json!({"head":result["head"], "run_id":id, "leg":seat["leg"],
-                "verdict":seat["verdict"], "accepted_at":seat["accepted_at"]}),
+            process
+        };
+        let route = if self.review_override.is_some() && !mixed {
+            ReviewPreview::Placement
+        } else {
+            self.review_preflight(
+                &mut spawn_command(self.command(&self.review_cli[0])),
+                &self.repo,
+                &card,
+                comparison.families,
+                head,
+            )?
+        };
+        let (plan, placed) = match route {
+            ReviewPreview::Deferred(result) => return Ok(result),
+            ReviewPreview::Routed(plan) => (plan, false),
+            ReviewPreview::Placement => (Value::Null, true),
+        };
+        let policy_pair = plan["reasons"].as_array().is_some_and(|reasons| {
+            reasons
+                .iter()
+                .any(|reason| reason == "required_review_pair")
+        });
+        let start = |pin, enforce_family, require_pair, try_next| {
+            self.launch_native_review(
+                ReviewLaunch {
+                    card: &card,
+                    head,
+                    paths: comparison.paths,
+                    families: excluded,
+                    pin,
+                    enforce_family,
+                    require_pair,
+                    try_next,
+                    prompt_path,
+                    pending,
+                    max_min,
+                },
+                spawn_command,
+            )
+        };
+        if let Some((pin, reason)) = &self.review_override {
+            if policy_pair {
+                return Err("review_leg_conflicts_with_required_review_pair".into());
+            }
+            if !placed
+                && !plan["legs"].as_array().is_some_and(|legs| {
+                    legs.iter()
+                        .any(|leg| leg["id"] == pin.as_str() && leg["tool_mode"] == "tools")
+                })
+            {
+                return Err("pinned reviewer is outside the commit's admitted route".into());
+            }
+            return start(
+                Some((pin, reason)),
+                mixed.then_some(if gpt { "openai" } else { "" }),
+                false,
+                false,
             );
         }
+        if placed || (!readers.ordered() && !gpt) || (gpt && pair) || (policy_pair && !pair) {
+            return start(
+                None,
+                mixed.then_some(if gpt { "openai" } else { "" }),
+                pair || policy_pair,
+                false,
+            );
+        }
+        let python = || {
+            let mut command = writer_families::python_command(self.python_src.as_deref());
+            command.env("PATH", &self.tool_path);
+            command
+        };
+        let candidates = readers.pins(
+            &plan,
+            excluded,
+            crate::native_writer_host::review_route::credential_review(&card),
+            &python,
+        )?;
+        let mut causes = Vec::new();
+        for (leg, family) in candidates
+            .iter()
+            .filter(|(_, family)| !gpt || family == "openai")
+        {
+            let result = start(
+                Some((leg, "native_writer_review reader preference")),
+                Some(family),
+                false,
+                true,
+            )?;
+            if result["status"] != "reader_unavailable" {
+                return Ok(result);
+            }
+            causes.push(json!({"leg":leg,"reason":result["reason"]}));
+        }
+        if causes.is_empty() {
+            return Ok(json!({"status":"deferred_to_batch_seat","head":head,
+                "causes":[{"reason":"no eligible repository reader for comparison"}]}));
+        }
+        Ok(json!({"status":"deferred_to_batch_seat","head":head,"causes":causes}))
     }
-    let primary = results
-        .iter()
-        .rev()
-        .find(|result| result["head"] == head)
-        .or_else(|| results.last())
-        .ok_or("review comparisons are empty")?;
-    let verdict = if results.iter().all(|row| row["verdict"] == "ACCEPT") {
-        "ACCEPT"
-    } else {
-        "REQUEST_CHANGES"
-    };
-    let sections = results
-        .iter()
-        .map(|row| {
-            format!(
-                "Review comparison {} ({})\n{}",
-                row["head"],
-                row["leg"],
-                row["text"].as_str().unwrap_or_default().trim_end()
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let text = format!("{sections}\n\nHEAD: {head}\nVERDICT: {verdict}\n");
-    let path = reviews.join(format!("{tag}-comparisons.txt"));
-    atomic_write_private(&path, text.as_bytes()).map_err(|error| error.to_string())?;
-    Ok(
-        json!({"head":head, "verdict":verdict, "status":"completed", "text":text,
-        "path":path, "tested":results.iter().all(|row| row["tested"] == true),
-        "run_id":primary["run_id"], "leg":primary["leg"], "host":primary["host"],
-        "harness":primary["harness"], "review_comparisons":receipts}),
-    )
 }
-
 #[cfg(all(test, unix))]
 #[path = "native_writer_review_scope_tests.rs"]
 mod tests;

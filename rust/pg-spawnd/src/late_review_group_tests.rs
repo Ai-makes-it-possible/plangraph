@@ -67,3 +67,32 @@ fn pending_smart_group_resumes_with_the_settled_pair() {
     assert!(!pending.exists());
     assert!(Path::new(result["path"].as_str().unwrap()).is_file());
 }
+
+/// A published late result must still verify the selected reader's actual serving family.
+#[test]
+fn native_review_late_reader_rejects_serving_family_drift() {
+    let dir = tempfile::tempdir().unwrap();
+    let head = "a".repeat(40);
+    let trusted = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let request = json!({"head":head,"run_id":"run-fixture","changed_paths":["lib.rs"],
+        "expected_leg":"fixture","reader_family":"google","writer_families":["openai"],
+        "python_src":trusted});
+    let mut record = json!({"head_sha":head,"run_id":"run-fixture","status":"completed",
+        "exit_code":0,"role":"review","host":"fixture",
+        "chosen_leg":{"id":"fixture","family":"google","tool_mode":"tools"},
+        "rendered_review_answer":format!("FILES READ: lib.rs:1\nHEAD: {head}\nVERDICT: ACCEPT\n")});
+    for (served, message) in [
+        ("openai", "is a writer family"),
+        ("anthropic", "differs from its configured family"),
+    ] {
+        record["served_family"] = json!(served);
+        let result = publish(
+            dir.path(),
+            &dir.path().join("scope.json"),
+            &request,
+            &record,
+        );
+        let error = result.unwrap_err();
+        assert!(error.contains(message), "{error}");
+    }
+}

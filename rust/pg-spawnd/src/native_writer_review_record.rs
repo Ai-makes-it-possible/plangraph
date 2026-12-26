@@ -10,6 +10,9 @@ pub(crate) fn record_review(record: &mut Value, review: Value) {
     if let Some(comparisons) = review.get("review_comparisons") {
         summary["review_comparisons"] = comparisons.clone();
     }
+    if let Some(proof) = review.get("review_parts_receipt") {
+        summary["review_parts_receipt"] = proof.clone();
+    }
     if let Some(group) = review.get("seat_group") {
         summary["seat_group"] = group.clone();
         summary["seat_run_ids"] = review["seat_run_ids"].clone();

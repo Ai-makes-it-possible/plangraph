@@ -30,6 +30,13 @@ fn only_a_review_the_native_driver_started_passes_without_a_test_run() {
     let live = json!({"run_kind":"native-codex"});
     for (case, writer, status, ticket_head, verdict) in [
         ("driver", Some(live.clone()), Status::Running, None, "pass"),
+        (
+            "scoped driver",
+            Some(live.clone()),
+            Status::Running,
+            None,
+            "pass",
+        ),
         ("no run", None, Status::Running, None, "no_verdict"),
         (
             "ended",
@@ -65,7 +72,14 @@ fn only_a_review_the_native_driver_started_passes_without_a_test_run() {
         let (record, _, _) = finished_review_with(dir.path(), answer, leg.clone(), |head| {
             let ticket_head = ticket_head.as_deref().unwrap_or(head);
             let ticket = crate::review_test_evidence::issue_ticket(&folder, ticket_head).unwrap();
-            json!({"native_writer_run": run, "native_review_ticket": ticket})
+            let mut card = json!({"native_review_ticket": ticket});
+            let owner = if case == "scoped driver" {
+                "native_review_driver"
+            } else {
+                "native_writer_run"
+            };
+            card[owner] = json!(run);
+            card
         });
         let value = record.to_value();
         assert_eq!(value["verdict"], verdict, "{case}: {value}");

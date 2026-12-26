@@ -347,7 +347,9 @@ session. Replace `PROMPT_FILE` with the file of instructions for that session.
 
 Use `plangraph-spawn recheck RUN_ID` to review, check and publish the saved
 head again without a Codex turn. The owning worker requires the recorded
-worktree and exact HEAD before it acknowledges the new round.
+worktree and exact HEAD before it acknowledges the new round. Pending and
+complete seat receipts are tied to the round, so a recheck starts a fresh review
+while an interrupted wait can recover the seat already launched for that round.
 The command reuses the recorded Codex session, tool PATH, worktree and review
 directory. It runs the same gates and exact-head review before publishing the
 new result. The record keeps the previous outcome in `resume_from` and the

@@ -213,8 +213,24 @@ pub fn commit_families(
     leg_models: &[&str],
     python: &dyn Fn() -> Command,
 ) -> Result<RangeFamilies, String> {
+    commit_families_excluding(repo, base_sha, head_sha, &[], leg_models, python)
+}
+
+/// Attribute the comparison after excluding commits already reachable from the checked upstream.
+pub fn commit_families_excluding(
+    repo: &Path,
+    base_sha: &str,
+    head_sha: &str,
+    upstream: &[&str],
+    leg_models: &[&str],
+    python: &dyn Fn() -> Command,
+) -> Result<RangeFamilies, String> {
     let range = format!("{base_sha}..{head_sha}");
-    let attribution = read_commit_families(&[&range], leg_models, python, &|args| {
+    let excluded: Vec<_> = upstream.iter().map(|sha| format!("^{sha}")).collect();
+    let mut revisions = vec![range.as_str()];
+    revisions.extend(excluded.iter().map(String::as_str));
+    revisions.push("--");
+    let attribution = read_commit_families(&revisions, leg_models, python, &|args| {
         git_bytes(repo, args).map_err(|e| e.to_string())
     })?;
     if attribution.per_commit.is_empty() {

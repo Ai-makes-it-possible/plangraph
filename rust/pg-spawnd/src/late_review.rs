@@ -134,14 +134,16 @@ fn publish(
         }
         let writers = serde_json::from_value::<Vec<String>>(request["writer_families"].clone())
             .map_err(|e| e.to_string())?;
-        review_group::verdict(
+        let mut result = review_group::verdict(
             state,
             record,
             head,
             &paths,
             &writers,
             request["python_src"].as_str().map(Path::new),
-        )?
+        )?;
+        review_group::require_reader(&mut result, request["reader_family"].as_str())?;
+        result
     } else {
         if request["run_id"] != record["run_id"] {
             return Err("late review run id mismatch".into());
@@ -384,3 +386,20 @@ mod tests {
 #[cfg(test)]
 #[path = "late_review_group_tests.rs"]
 mod group_tests;
+
+/// A completed single receipt cannot pass a recovered request for independent readers.
+#[test]
+fn native_review_late_pair_requires_two_seats() {
+    let dir = tempfile::tempdir().unwrap();
+    let result = publish(
+        dir.path(),
+        &dir.path().join("review.json"),
+        &json!({"head":"fixture", "run_id":"run-fixture", "changed_paths":[],
+            "required_review_pair":true}),
+        &json!({"status":"completed","run_id":"run-fixture"}),
+    );
+    assert_eq!(
+        result.unwrap_err(),
+        "review did not return the required independent pair"
+    );
+}

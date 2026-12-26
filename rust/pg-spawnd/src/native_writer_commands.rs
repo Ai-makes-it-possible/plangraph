@@ -154,7 +154,11 @@ impl Host {
             pg_spawnd::batch_writer_brief::include_required_tests(&mut self.brief, &required)?;
         }
         self.effort = writer_effort(&request["card"])?;
-        self.review_override = super::review_route::review_override(&request["card"])?;
+        let pin = super::review_route::review_override(&request["card"])?;
+        if pin.is_some() {
+            super::review_route::ReaderSettings::load()?.check_pin()?;
+        }
+        self.review_override = pin;
         Ok(())
     }
 }

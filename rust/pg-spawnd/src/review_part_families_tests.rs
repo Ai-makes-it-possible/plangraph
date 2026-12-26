@@ -323,13 +323,14 @@ fn review_part_chain_skips_non_repository_legs() {
         leg(DEEPSEEK, "deepseek", "tools"),
         sonnet,
     ]});
-    let plans = repository_seat_plans(&route).unwrap_or_else(|error| {
-        panic!("{}", error.into_error_data().message);
-    });
+    let plans =
+        ordered_seat_plans(&route, None, &crate::test_python::command).unwrap_or_else(|error| {
+            panic!("{}", error.into_error_data().message);
+        });
     let ids: Vec<_> = plans.iter().map(|plan| &plan["first_leg"]["id"]).collect();
     assert_eq!(ids, [&json!(MUSE), &json!(DEEPSEEK)]);
     route["legs"][0]["tool_mode"] = json!("inline");
-    let Err(error) = repository_seat_plans(&route) else {
+    let Err(error) = ordered_seat_plans(&route, None, &crate::test_python::command) else {
         panic!("one repository-capable family cannot fill the required pair");
     };
     assert!(error
@@ -356,4 +357,18 @@ fn review_part_s7_no_verdict_differs_from_partial_coverage() {
             assert!(review.covered.is_empty());
         }
     }
+}
+
+/// The split executor takes its first slots from the configured order on admitted chain legs.
+#[test]
+fn native_review_split_reader_order_selects_the_primary_slots() {
+    let route = json!({"legs":[leg(MUSE, "muse", "tools"),leg(SUBQ, "subq", "tools"),
+        leg(DEEPSEEK, "deepseek", "tools"),leg(SONNET, "anthropic", "inline-only")]});
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let python = || pg_worker_core::writer_families::python_command(Some(&source));
+    let plans = ordered_seat_plans(&route, Some(&json!([SONNET, DEEPSEEK, SUBQ])), &python)
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(plans[0]["first_leg"]["id"], DEEPSEEK);
+    assert_eq!(plans[1]["first_leg"]["id"], SUBQ);
+    assert_eq!(plans[2]["first_leg"]["id"], MUSE);
 }

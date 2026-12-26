@@ -23,7 +23,22 @@ impl Default for ReaderSettings {
 impl ReaderSettings {
     /// Read the host's current review preferences through the spawner settings reader.
     pub(super) fn load() -> Result<Self, String> {
-        let config = crate::provider_state_config::host_config();
+        Self::read(&crate::prompt::config_root().join("reliability.json"))
+    }
+
+    /// A missing policy uses defaults, while invalid settings cannot downgrade a pair.
+    fn read(path: &Path) -> Result<Self, String> {
+        let config: Value = match std::fs::read(path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|error| format!("invalid reliability.json: {error}"))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self::default());
+            }
+            Err(error) => return Err(format!("cannot read reliability.json: {error}")),
+        };
+        if !config.is_object() {
+            return Err("reliability.json must contain an object".into());
+        }
         let Some(value) = config.get("native_writer_review") else {
             return Ok(Self::default());
         };
@@ -49,12 +64,20 @@ impl ReaderSettings {
         &self.order
     }
 
-    /// Rank only admitted repository seats and retain one leg per independent family.
+    /// Check host policy before admitting a writer with an explicit single seat.
+    pub(super) fn check_pin(&self) -> Result<(), String> {
+        if self.count == 2 {
+            return Err("review_leg_conflicts_with_required_review_pair".into());
+        }
+        Ok(())
+    }
+
+    /// Rank admitted repository legs, preserving planner membership on credential cards.
     pub(super) fn pins(
         &self,
         plan: &Value,
         writers: &[String],
-        pair: bool,
+        credential: bool,
         python: &dyn Fn() -> Command,
     ) -> Result<Vec<(String, String)>, String> {
         let legs: Vec<_> = plan["legs"]
@@ -62,6 +85,12 @@ impl ReaderSettings {
             .into_iter()
             .flatten()
             .filter(|leg| leg["tool_mode"] == "tools")
+            .filter(|leg| {
+                !credential
+                    || plan["review_seats"]
+                        .as_array()
+                        .is_some_and(|seats| seats.iter().any(|seat| seat["id"] == leg["id"]))
+            })
             .collect();
         let names = legs
             .iter()
@@ -71,7 +100,7 @@ impl ReaderSettings {
             .chain(self.order.iter().map(|name| name.trim().to_owned()))
             .collect::<Vec<_>>();
         let table = pg_worker_core::writer_families::keeper_family_table(&names, python)?;
-        let mut used: BTreeSet<_> = writers
+        let excluded: BTreeSet<_> = writers
             .iter()
             .filter_map(|writer| table.canonical.get(writer))
             .collect();
@@ -79,25 +108,18 @@ impl ReaderSettings {
             .into_iter()
             .filter_map(|leg| {
                 let family = table.canonical.get(leg["family"].as_str()?)?;
+                if excluded.contains(family) {
+                    return None;
+                }
                 let id = leg["id"].as_str()?;
-                let rank = reader_rank(&self.order, leg, &table.canonical);
-                Some((rank, family, id))
+                Some((reader_rank(&self.order, leg, &table.canonical), family, id))
             })
             .collect::<Vec<_>>();
         ranked.sort_by_key(|&(rank, _, _)| rank);
-        let count = if pair { 2 } else { self.count };
-        let pins = ranked
+        Ok(ranked
             .into_iter()
-            .filter(|&(_, family, _)| used.insert(family))
-            .take(count)
             .map(|(_, family, id)| (id.to_owned(), family.clone()))
-            .collect::<Vec<_>>();
-        if pins.len() != count {
-            return Err(format!(
-                "review route cannot seat {count} independent repository readers"
-            ));
-        }
-        Ok(pins)
+            .collect())
     }
 }
 
@@ -135,11 +157,15 @@ pub(super) enum ReviewPreview {
 
 /// A credential review or an explicitly requested pair requires independent readers.
 pub(super) fn requires_pair(card: &Value) -> bool {
-    card["required_review_pair"] == true
-        || card["risk_tags"].as_array().is_some_and(|tags| {
-            tags.iter()
-                .any(|tag| matches!(tag.as_str(), Some("auth" | "secrets")))
-        })
+    card["required_review_pair"] == true || credential_review(card)
+}
+
+/// Whether the admitted card must preserve the planner's credential seat chain.
+pub(super) fn credential_review(card: &Value) -> bool {
+    card["risk_tags"].as_array().is_some_and(|tags| {
+        tags.iter()
+            .any(|tag| matches!(tag.as_str(), Some("auth" | "secrets")))
+    })
 }
 
 impl Host {
@@ -151,12 +177,14 @@ impl Host {
         readers: &ReaderSettings,
     ) -> Result<(), String> {
         let path = self.record_path.with_file_name("native-request.json");
-        let request = if writer["native_request_sha256"].is_null()
+        let request = if writer["native_request_sha256"].is_string() {
+            crate::native_writer_scope::read_verified_request(writer, &path)?
+        } else if writer["native_request_sha256"].is_null()
             && !path.try_exists().map_err(|error| error.to_string())?
         {
             Value::Null
         } else {
-            crate::native_writer_scope::read_verified_request(writer, &path)?
+            return Err("native request has no verified launch digest".into());
         };
         let launch = &request["card"];
         card["required_review_pair"] =
@@ -244,7 +272,7 @@ pub(super) fn review_override(card: &Value) -> Result<Option<(String, String)>, 
     if leg.is_null() && reason.is_null() {
         return Ok(None);
     }
-    if card["required_review_pair"] == true {
+    if requires_pair(card) {
         return Err("review_leg_conflicts_with_required_review_pair".into());
     }
     let leg = leg
@@ -265,101 +293,5 @@ pub(super) fn review_override(card: &Value) -> Result<Option<(String, String)>, 
 }
 
 #[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use std::fs;
-
-    /// The review planner receives the pair requirement from the saved writer card.
-    #[test]
-    fn native_review_preserves_the_launch_cards_seat_policy() {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut host, _, _) = super::super::sandbox_tests::fixture_host(&dir);
-        host.git(&["update-ref", &host.base_pin(), "HEAD"]).unwrap();
-        let output = pg_worker_core::git_test_support::command(&host.cwd)
-            .args([
-                "commit",
-                "--allow-empty",
-                "-qm",
-                "fixture\n\nWriter: gpt-6.2-sol",
-            ])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let head = host.git(&["rev-parse", "HEAD"]).unwrap();
-        host.python_src = Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
-        host.review_cli = vec![
-            "sh".into(),
-            "-c".into(),
-            r#"printf '{"legs":[],"skipped":[%s]}\n' "$5""#.into(),
-            "fixture-route".into(),
-        ];
-        let request = host.record_path.with_file_name("native-request.json");
-        fs::create_dir_all(request.parent().unwrap()).unwrap();
-        for (card, required) in [
-            (json!({}), false),
-            (json!({"required_review_pair":true}), true),
-            (json!({"risk_tags":["auth"]}), false),
-        ] {
-            fs::write(&request, json!({"card":card}).to_string()).unwrap();
-            let (_, digest) = crate::native_writer_scope::read_request(&request).unwrap();
-            fs::write(
-                &host.record_path,
-                json!({"native_request_sha256":digest}).to_string(),
-            )
-            .unwrap();
-            let result = host.review_run(&head, None).unwrap();
-            let routed = &result["causes"][0];
-            assert_eq!(routed["required_review_pair"], required, "{routed}");
-            assert_eq!(routed["risk_tags"], card["risk_tags"], "{routed}");
-        }
-        fs::write(&request, "{}").unwrap();
-        assert!(host
-            .review_run(&head, None)
-            .unwrap_err()
-            .starts_with("native-request.json changed"));
-    }
-
-    /// An explicit single-seat pin cannot satisfy a required pair.
-    #[test]
-    fn native_review_refuses_a_single_leg_pin_on_a_pair_card() {
-        let mut card = json!({"review_leg":"fixture", "review_override_reason":"fixture review"});
-        assert!(review_override(&card).unwrap().is_some());
-        card["required_review_pair"] = json!(true);
-        assert_eq!(
-            review_override(&card).unwrap_err(),
-            "review_leg_conflicts_with_required_review_pair"
-        );
-    }
-
-    /// A host-local seat shortage leaves fleet admission available for the same review card.
-    #[test]
-    fn native_review_preflight_leaves_placement_open_after_local_pair_shortage() {
-        let dir = tempfile::tempdir().unwrap();
-        let (host, repo, _) = super::super::sandbox_tests::fixture_host(&dir);
-        let card = json!({"repository_review_required":true,"review_workspace":true,
-                          "required_review_pair":true});
-        let preview = |message: &str, pinned: bool| {
-            let mut command = Command::new("sh");
-            command.args([
-                "-c",
-                "printf '%s\\n' \"$1\" >&2; exit 2",
-                "fixture",
-                message,
-            ]);
-            if pinned {
-                command.env("PLANGRAPH_PLACED_HOST", "fixture");
-            } else {
-                command.env_remove("PLANGRAPH_PLACED_HOST");
-            }
-            host.review_preflight(&mut command, &repo, &card, &[], "fixture-head")
-        };
-        let shortage = "two distinct review families unavailable: seated none; missing google";
-        assert!(matches!(
-            preview(shortage, false).unwrap(),
-            ReviewPreview::Placement
-        ));
-        assert!(preview(shortage, true).unwrap_err().contains(shortage));
-        let refusal = "base_stale: cannot prove the reviewed commits";
-        assert!(preview(refusal, false).unwrap_err().contains(refusal));
-    }
-}
+#[path = "native_writer_review_route_tests.rs"]
+mod tests;

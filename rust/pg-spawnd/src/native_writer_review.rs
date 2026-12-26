@@ -1,19 +1,21 @@
 //! Native writer reviews, short gates and exact-head evidence.
-use super::{
-    context, review_group,
-    review_route::{ReaderSettings, ReviewPreview},
-    Host,
-};
+use super::{context, review_group, review_route::ReaderSettings, Host};
 use crate::native_review_verdict::review_record_answer;
 #[cfg(test)]
 pub(crate) use crate::native_review_verdict::review_verdict;
-use crate::{late_review, native_writer::Driver};
+use crate::native_writer::Driver;
 use pg_worker_core::review_split::REVIEW_OUTPUT_SECTION;
 
+#[path = "native_writer_review_findings.rs"]
+mod findings;
+#[path = "native_writer_review_join.rs"]
+mod join;
 #[path = "native_writer_review_launch.rs"]
 pub(super) mod launch;
 #[path = "native_writer_review_scopes.rs"]
 mod scopes;
+#[path = "native_writer_review_transfer.rs"]
+mod transfer;
 use scopes::Comparison;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -379,7 +381,7 @@ impl Host {
             }
         }
         match previous {
-            Some((prev, text)) if prev == head => prompt.push_str(&format!("This is a later round on the same head {head}: the previous review (its text follows) judged it and the writer answered its findings with evidence. Review the whole change {base}..{head} and check that every earlier HIGH and MED finding is fixed or refuted with evidence.\n----- previous review -----\n{text}\n----- end of previous review -----\n")),
+            Some((prev, text)) if prev == head => prompt.push_str(&format!("This is a later round on the same head {head}: the previous review judged it. Check the writer response and current evidence. Review the whole change {base}..{head} and check that every earlier HIGH and MED finding is fixed or refuted with evidence.\n----- previous review -----\n{text}\n----- end of previous review -----\n")),
             Some((prev, text)) if prev == diff_base => prompt.push_str(&format!("This is a later round: the previous review judged head {prev} (its text follows). Review the delta {prev}..{head}, check that every earlier HIGH and MED finding is fixed or refuted with evidence, and judge the whole change {base}..{head} where the delta touches it.\n----- previous review -----\n{text}\n----- end of previous review -----\n")),
             Some((prev, text)) => prompt.push_str(&format!("The previous review judged head {prev}. Review the whole change {base}..{head} from the recorded destination and check that every earlier HIGH and MED finding is fixed or refuted with evidence.\n----- previous review -----\n{text}\n----- end of previous review -----\n")),
             None => prompt.push_str(&format!("The diff is base {base}..head {head}.\n")),
@@ -398,7 +400,21 @@ impl Host {
         let base = base.as_str();
         let prev =
             previous.and_then(|review| Some((review["head"].as_str()?, review["text"].as_str()?)));
-        let writer = crate::records::read_record_file(&self.record_path).unwrap_or(Value::Null);
+        let writer = match crate::records::read_record_file(&self.record_path) {
+            Ok(record) if record.is_object() => record,
+            #[cfg(test)]
+            Err(_)
+                if !self.record_path.exists()
+                    && !self
+                        .record_path
+                        .with_file_name("native-request.json")
+                        .exists() =>
+            {
+                json!({})
+            }
+            Ok(_) => return Err("native writer record must contain an object".into()),
+            Err(error) => return Err(error.into_error_data().message.into_owned()),
+        };
         let readiness = &writer["review_ready"];
         let admitted = if readiness["head"] == head && readiness["status"] == "passed" {
             readiness
@@ -406,37 +422,46 @@ impl Host {
             &writer["fast_checks"]
         };
         let checked = &admitted["review_base"];
-        let (diff_base, pending) =
-            if checked.is_null() && writer["review_base"]["upstream_floor"].is_null() {
-                (
-                    self.review_delta_base(base, head, prev),
-                    self.reviews.join(format!("late-review-{head}.json")),
-                )
-            } else {
-                if checked != &writer["review_base"]
-                    || checked["head"] != head
-                    || checked["base"] != base
-                    || checked["observed_main"]
-                        != self.git(&["rev-parse", "--verify", "refs/remotes/origin/main"])?
-                {
-                    return Ok(json!({"status":"base_stale", "head":head,
+        let diff_base = if checked.is_null() && writer["review_base"]["upstream_floor"].is_null() {
+            self.review_delta_base(base, head, prev)
+        } else {
+            if checked != &writer["review_base"]
+                || checked["head"] != head
+                || checked["base"] != base
+                || checked["observed_main"]
+                    != self.git(&["rev-parse", "--verify", "refs/remotes/origin/main"])?
+            {
+                return Ok(json!({"status":"base_stale", "head":head,
                     "reason":"base_stale: native review basis changed after preparation"}));
-                }
-                let diff_base = checked["diff_base"]
-                    .as_str()
-                    .ok_or("checked review delta missing")?;
-                // A late verdict for the same head may have reviewed a different basis.
+            }
+            checked["diff_base"]
+                .as_str()
+                .ok_or("checked review delta missing")?
+        };
+        let finished_rounds = writer["reviews"].as_array().map_or(0, Vec::len);
+        let epoch = writer["review_epoch"].as_u64().unwrap_or_default();
+        let pending = if finished_rounds == 0 && epoch == 0 && previous.is_none() {
+            // Keep the original wait location for the first review of a saved run.
+            if checked.is_null() {
+                self.reviews.join(format!("late-review-{head}.json"))
+            } else {
                 let digest = Sha256::digest(checked.to_string().as_bytes());
-                (
-                    diff_base,
-                    self.reviews
-                        .join(format!("late-review-{head}-{digest:x}.json")),
-                )
-            };
-        if let Some(result) = late_review::recover(&self.state, &pending, head)? {
-            return Ok(result);
-        }
-        self.reviews_started += 1;
+                self.reviews
+                    .join(format!("late-review-{head}-{digest:x}.json"))
+            }
+        } else {
+            let generation = json!([
+                checked,
+                diff_base,
+                previous.map(|row| &row["run_id"]),
+                finished_rounds,
+                epoch
+            ]);
+            let digest = Sha256::digest(generation.to_string().as_bytes());
+            self.reviews
+                .join(format!("late-review-{head}-{digest:x}.json"))
+        };
+        self.reviews_started = self.reviews_started.max(finished_rounds) + 1;
         let tag = format!("{}-{}", &head[..8.min(head.len())], self.reviews_started);
         fs::create_dir_all(&self.reviews).map_err(|e| e.to_string())?;
         let skill = self.skill("review").unwrap_or_default();
@@ -446,14 +471,26 @@ impl Host {
             python.env("PATH", &self.tool_path);
             python
         };
-        let commits = pg_worker_core::writer_families::commit_families(
+        let upstream: Vec<_> = [
+            checked["upstream_floor"].as_str(),
+            checked["observed_main"].as_str(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let commits = pg_worker_core::writer_families::commit_families_excluding(
             &self.cwd,
             base,
             head,
+            &upstream,
             &[super::WRITER_MODEL],
             &trusted_python,
         )?;
-        let (families, scopes) = self.review_commit_scopes(base, head, commits)?;
+        let gpt_wrote_head = commits
+            .per_commit
+            .iter()
+            .any(|(sha, families)| sha == head && families.contains("openai"));
+        let (families, mut scopes) = self.review_commit_scopes(base, head, &upstream, commits)?;
         let max_min = 60_u32;
         let brief_keys = context::item_keys(&self.brief);
         let item = writer["item_key"].as_str().or(match brief_keys.as_slice() {
@@ -474,9 +511,10 @@ impl Host {
         let folder = self
             .record_path
             .parent()
-            .ok_or("record directory missing")?;
+            .ok_or("record directory missing")?
+            .to_path_buf();
         card["native_review_ticket"] =
-            json!(crate::review_test_evidence::issue_ticket(folder, head)
+            json!(crate::review_test_evidence::issue_ticket(&folder, head)
                 .map_err(|error| format!("review ticket: {error}"))?);
         if self.lab.enabled {
             self.lab_review_card(&mut card, diff_base, head)?;
@@ -498,23 +536,6 @@ impl Host {
             }
             command
         };
-        let preview = |host: &Host, card: &Value, writers: &[String], head: &str| {
-            host.review_preflight(
-                &mut review_command(host.command(&host.review_cli[0])),
-                &host.repo,
-                card,
-                writers,
-                head,
-            )
-        };
-        let route = if scopes.is_empty() && self.review_override.is_none() {
-            match preview(self, &card, &families, head)? {
-                ReviewPreview::Deferred(result) => return Ok(result),
-                result => result,
-            }
-        } else {
-            ReviewPreview::Placement
-        };
         // Fixed prefix, the review skill as rules and the item context of the versioned
         // review brief, from the one renderer; the context carries the actual evidence.
         let mut context = self.brief_context(base, head);
@@ -525,84 +546,16 @@ impl Host {
         });
         let versioned =
             pg_worker_core::writer_families::render_review_brief(&context, "", &trusted_python)?;
-        let round = writer["review_rounds"].as_u64().unwrap_or_default();
-        if !scopes.is_empty() {
-            let mut results = Vec::new();
-            for scope in &scopes {
-                let mut scoped_card = card.clone();
-                if scope.head != head {
-                    let fields = scoped_card
-                        .as_object_mut()
-                        .ok_or("review card is not an object")?;
-                    fields.remove("native_writer_run");
-                    fields.remove("native_review_ticket");
-                    scoped_card["diff_ref"]["base"] = json!(scope.base);
-                    scoped_card["diff_ref"]["head"] = json!(scope.head);
-                    if self.lab.enabled {
-                        self.lab_review_card(&mut scoped_card, &scope.base, &scope.head)?;
-                    }
-                }
-                let prompt = self.review_prompt(
-                    (&scope.base, &scope.base),
-                    &scope.head,
-                    None,
-                    &scope.families,
-                    &versioned,
-                    &skill,
-                )?;
-                let evidence = if scope.merge {
-                    format!(
-                        "Use git show --remerge-diff {} to inspect the merge resolution.",
-                        scope.head
-                    )
-                } else {
-                    format!(
-                        "Use git diff {} {} to inspect the commit.",
-                        scope.base, scope.head
-                    )
-                };
-                let scope_note = format!("This seat covers commit {} as one part of {base}..{head}. {evidence} Compare against the full head where available. Report findings introduced by this commit that still affect the full change.\n\n", scope.head);
-                let prompt = prompt.replacen(
-                    TOOLS_ONLY_OPEN,
-                    &format!("{TOOLS_ONLY_OPEN}{scope_note}"),
-                    1,
-                );
-                let route = preview(self, &scoped_card, &scope.families, &scope.head)?;
-                let result = self.review_comparison(
-                    Comparison {
-                        card: &scoped_card,
-                        range: (&scope.base, &scope.head),
-                        families: &scope.families,
-                        readers: &readers,
-                        route,
-                        prompt: &prompt,
-                        pending: &pending,
-                        tag: &tag,
-                        round,
-                        max_min,
-                        mixed: true,
-                    },
-                    review_command,
-                )?;
-                if !matches!(
-                    result["verdict"].as_str(),
-                    Some("ACCEPT" | "REQUEST_CHANGES")
-                ) {
-                    return Ok(scopes::overall_status(result, head));
-                }
-                results.push(result);
-            }
-            if let Some(observed) = checked["observed_main"].as_str() {
-                if self.git(&["rev-parse", "--verify", "refs/remotes/origin/main"])? != observed {
-                    return Ok(json!({"status":"base_stale", "head":head,
-                        "reason":"base_stale: native review basis changed during commit reviews"}));
-                }
-            }
-            return scopes::join_comparisons(head, results, &self.reviews, &tag, true);
+        let mixed = !scopes.is_empty();
+        let mut split = pg_worker_core::review_split::needs_review_parts(&self.cwd, base, head)?;
+        for scope in &scopes {
+            split |= pg_worker_core::review_split::needs_review_parts(
+                &self.cwd,
+                &scope.base,
+                &scope.head,
+            )?;
         }
-        let prompt =
-            self.review_prompt((base, diff_base), head, prev, &families, &versioned, &skill)?;
-        if pg_worker_core::review_split::needs_review_parts(&self.cwd, base, head)? {
+        if split {
             card["diff_ref"]["base"] = json!(base);
             if readers.ordered() {
                 card["native_writer_review_order"] = json!(readers.order());
@@ -612,8 +565,11 @@ impl Host {
             if let Some(previous) = previous {
                 card["review_previous_head"] = previous["head"].clone();
             }
-            let prompt =
+            let mut prompt =
                 self.review_prompt((base, base), head, prev, &families, &versioned, &skill)?;
+            if let Some((_, text)) = prev {
+                findings::append_protocol(&mut prompt, text, &writer)?;
+            }
             let group = pg_worker_core::review_split::dispatch_review_parts(
                 &self.cwd,
                 card,
@@ -623,31 +579,188 @@ impl Host {
                 false,
             )?;
             let paths = crate::review_citation::diff_paths(&self.cwd, Some(base), head);
-            return review_group::verdict(
+            let mut result = review_group::verdict(
                 &self.state,
                 &group,
                 head,
                 &paths,
                 &families,
                 self.python_src.as_deref(),
-            );
+            )?;
+            if let Some((_, text)) = prev {
+                findings::preserve(&mut result, text, &self.reviews, &tag)?;
+            }
+            return Ok(result);
         }
-        self.review_comparison(
-            Comparison {
-                card: &card,
-                range: (base, head),
-                families: &families,
-                readers: &readers,
-                route,
-                prompt: &prompt,
-                pending: &pending,
-                tag: &tag,
-                round,
-                max_min,
-                mixed: false,
-            },
-            review_command,
-        )
+        if !mixed {
+            scopes.push(scopes::CommitScope {
+                base: diff_base.into(),
+                head: head.into(),
+                families,
+                merge: false,
+                commits: Vec::new(),
+            });
+        }
+        let prior_scope_receipts = previous.filter(|prior| {
+            mixed
+                && diff_base != head
+                && prior["head"] == diff_base
+                && !checked.is_null()
+                && writer["reviews"].as_array().is_some_and(|reviews| {
+                    reviews.iter().rev().any(|row| {
+                        row["run_id"] == prior["run_id"]
+                            && row["head"] == diff_base
+                            && row["review_base"]["observed_main"] == checked["observed_main"]
+                    })
+                })
+        });
+        let mut results = Vec::new();
+        for scope in &scopes {
+            if let Some(reused) = prior_scope_receipts.and_then(|previous| {
+                join::reuse_comparison(
+                    previous,
+                    &scope.base,
+                    &scope.head,
+                    super::review_route::requires_pair(&card),
+                )
+            }) {
+                results.push(reused);
+                continue;
+            }
+            let mut scoped_card = card.clone();
+            // Use the checked final tree for interacting scopes when the assigned family can be
+            // admitted there. The spawner also fences the final commit's authors itself.
+            let checked_scope = !checked.is_null()
+                && (!gpt_wrote_head || scope.families.iter().any(|family| family == "openai"));
+            let admission_head = if checked_scope { head } else { &scope.head };
+            let mut prompt = self.review_prompt(
+                (if mixed { &scope.base } else { base }, &scope.base),
+                &scope.head,
+                prev,
+                &scope.families,
+                &versioned,
+                &skill,
+            )?;
+            if mixed {
+                if !checked_scope {
+                    scoped_card["diff_ref"]["base"] = json!(scope.base);
+                    scoped_card["diff_ref"]["head"] = json!(scope.head);
+                    scoped_card
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("native_writer_run");
+                    scoped_card["native_review_driver"] = json!(self.run_id);
+                    scoped_card["native_review_ticket"] = json!(
+                        crate::review_test_evidence::issue_ticket(&folder, &scope.head)
+                            .map_err(|error| format!("review ticket: {error}"))?
+                    );
+                }
+                if self.lab.enabled && !checked_scope {
+                    self.lab_review_card(&mut scoped_card, &scope.base, &scope.head)?;
+                }
+                if admission_head != scope.head {
+                    let closing = format!("End with the line HEAD: {}", scope.head);
+                    prompt = prompt.replacen(
+                        &closing,
+                        &format!("End with the line HEAD: {admission_head}"),
+                        1,
+                    );
+                }
+                let change = if scope.merge {
+                    format!(
+                        "Inspect the merge's own changes using git show --remerge-diff {}.",
+                        scope.head
+                    )
+                } else {
+                    format!(
+                        "Inspect the assigned commits from {} through {}.",
+                        scope.commits[0], scope.head
+                    )
+                };
+                let note = format!("
+{change} This assignment contributes to the full change {base}..{head}. Inspect interfaces and affected callers at the full head when available, and report only defects attributable to your assignment and its interactions.
+");
+                prompt = prompt.replacen(TOOLS_ONLY_CLOSE, &format!("{note}{TOOLS_ONLY_CLOSE}"), 1);
+            }
+            if let Some((_, text)) = prev {
+                findings::append_protocol(&mut prompt, text, &writer)?;
+            }
+            let mut paths = if scope.merge {
+                crate::review_citation::remerge_paths(&self.cwd, &scope.head)
+            } else {
+                Vec::new()
+            };
+            if paths.is_empty() {
+                paths =
+                    crate::review_citation::diff_paths(&self.cwd, Some(&scope.base), &scope.head);
+            }
+            let result = self.review_comparison(
+                Comparison {
+                    card: &scoped_card,
+                    range: (&scope.base, &scope.head),
+                    admission_head,
+                    paths: &paths,
+                    portable_origin: (mixed
+                        && !checked_scope
+                        && !self.lab.private(Some(&self.repo))
+                        && matches!(
+                            checked["mode"].as_str(),
+                            Some("current" | "rebased" | "clean")
+                        ))
+                    .then(|| checked["observed_main"].as_str())
+                    .flatten(),
+                    families: &scope.families,
+                    readers: &readers,
+                    prompt: &prompt,
+                    pending: &pending,
+                    tag: &tag,
+                    max_min,
+                    mixed,
+                },
+                review_command,
+            );
+            match result {
+                Ok(result)
+                    if matches!(
+                        result["verdict"].as_str(),
+                        Some("ACCEPT" | "REQUEST_CHANGES")
+                    ) =>
+                {
+                    results.push(result);
+                }
+                other => {
+                    let mut result =
+                        scopes::finish_partial(head, results, other, &self.reviews, &tag, mixed)?;
+                    if let Some((_, text)) = prev {
+                        if result["status"] == "deferred_to_batch_seat"
+                            && crate::native_writer::high_med(text) > 0
+                        {
+                            return Err(
+                                "review deferred with earlier HIGH or MED findings still open"
+                                    .into(),
+                            );
+                        }
+                        findings::preserve(&mut result, text, &self.reviews, &tag)?;
+                    }
+                    return Ok(result);
+                }
+            }
+        }
+        if let Some(observed) = checked["observed_main"].as_str() {
+            if self.git(&["rev-parse", "--verify", "refs/remotes/origin/main"])? != observed {
+                return Ok(json!({"status":"base_stale", "head":head,
+                    "reason":"base_stale: native review basis changed during review"}));
+            }
+        }
+        let mut result = if mixed {
+            scopes::join_comparisons(head, results, &self.reviews, &tag, true)?
+        } else {
+            results.pop().ok_or("review did not return a verdict")?
+        };
+        if let Some((_, text)) = prev {
+            findings::preserve(&mut result, text, &self.reviews, &tag)?;
+        }
+        Ok(result)
     }
 }
 pub(crate) fn review_record_verdict(
