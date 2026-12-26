@@ -1,5 +1,5 @@
 //! The native review run can finish after its caller's wait ends.
-use crate::{native_review_verdict::missing_driver_tests, native_writer_host::review_group};
+use crate::native_writer_host::review_group;
 use pg_worker_core::{
     review_completion::{self, GRACE_SECONDS},
     run::{
@@ -52,7 +52,6 @@ fn remove(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Recover a completed review once. A test gap can be retried with the resumed writer's ticket.
 pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option<Value>, String> {
     let _lock = receipt_lock(pending)?;
     let ready = pending.with_extension("ready.json");
@@ -62,7 +61,7 @@ pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option
         }
         remove(pending)?;
         remove(&ready)?;
-        return Ok((!missing_driver_tests(&result)).then_some(result));
+        return Ok(Some(result));
     }
     let Some(request) = read_pending(pending)? else {
         return Ok(None);
@@ -80,8 +79,7 @@ pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option
     if response_live(&record) {
         return Ok(Some(pending_result(&request)));
     }
-    Ok(finish_pending(state, pending, &request, &record, None)?
-        .filter(|result| !missing_driver_tests(result)))
+    finish_pending(state, pending, &request, &record, None)
 }
 
 fn response_live(record: &Value) -> bool {

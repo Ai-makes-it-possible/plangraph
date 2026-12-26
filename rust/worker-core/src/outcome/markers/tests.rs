@@ -265,13 +265,6 @@ fn permanent_refusals_come_from_provider_errors_not_from_reviewed_text() {
             Permanent::Unauthorized,
         ),
         ("HTTP 410: gone", Permanent::ModelGone),
-        // The harness rejects this model selection before it can serve a turn.
-        ("Error: unknown model a", Permanent::ModelGone),
-        ("HTTP 404: unknown model", Permanent::ModelGone),
-        (
-            r#"{"type":"error","error":{"status":404,"message":"Unknown model: a"}}"#,
-            Permanent::ModelGone,
-        ),
         (
             "Error: Model a-free has been deprecated. Use a instead.",
             Permanent::ModelGone,
@@ -291,10 +284,7 @@ fn permanent_refusals_come_from_provider_errors_not_from_reviewed_text() {
         "HTTP 503: Model router reports upstream endpoint not found",
         "HTTP 502: Model a has been deprecated. Use b instead.",
         r#"{"type":"error","error":{"status":503,"message":"Model a has been deprecated. Use b instead."}}"#,
-        "HTTP 503: unknown model a",
-        "Error: upstream replied HTTP 500: unknown model a",
-        r#"{"type":"error","error":{"status":500,"message":"Unknown model: a"}}"#,
-        "Error: router could not resolve an unknown model",
+        "Error: unknown model a",
         "Error: model endpoint not found",
         "Error: upstream replied HTTP 503. Model a has been deprecated. Use b instead.",
     ] {

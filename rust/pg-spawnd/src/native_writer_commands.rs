@@ -158,7 +158,6 @@ impl Host {
     }
 }
 
-/// Start the admitted native writer after reserving its drives under the host lock.
 pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     if cfg!(windows) {
         return Err("native writer requires the POSIX overflow transport in slice 1".into());
@@ -193,11 +192,13 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         .nth(3)
         .ok_or("record_path has no state root")?;
     let pin = request.get("cargo_build");
-    if let Err(reason) =
-        super::start_drives::reserve_drives(state, &record_path, &mut record, pin, default)
-    {
-        return refuse_start(record, &record_path, 8, reason);
-    }
+    let admission = super::start_drives::start_drives(state, &record, pin, default);
+    let (cwd, placement) = match admission {
+        Ok(admission) => admission,
+        Err(reason) => return refuse_start(record, &record_path, 8, reason),
+    };
+    record["cwd"] = json!(cwd);
+    record["cargo_build"] = json!(placement);
     execute_request(&request, record)
 }
 

@@ -24,7 +24,6 @@ pub(crate) enum ToolError {
     Key(String),
     Type(String),
     Internal(String),
-    AdapterStart(String),
 }
 impl ToolError {
     pub(crate) fn into_error_data(self) -> ErrorData {
@@ -56,7 +55,7 @@ impl ToolError {
                     Self::Value(s) => (-32602, "ValueError", s),
                     Self::Key(s) => (-32602, "KeyError", format!("'{s}'")),
                     Self::Type(s) => (-32602, "TypeError", s),
-                    Self::Internal(s) | Self::AdapterStart(s) => (-32603, "RuntimeError", s),
+                    Self::Internal(s) => (-32603, "RuntimeError", s),
                     Self::Refused { .. } => unreachable!(),
                 };
                 (code, message, json!({"type":name,"exit_code":1}))

@@ -53,13 +53,7 @@ mod landing_journal_cli;
 mod lane_admit;
 mod late_review;
 mod launch;
-#[cfg(unix)]
-mod leg_probe_ages;
-#[cfg(unix)]
-mod leg_recovery;
 mod leg_ref;
-#[cfg(unix)]
-mod leg_state;
 mod lifecycle_cli;
 mod manage_key_alert;
 mod memory_legs;
@@ -178,19 +172,7 @@ fn main() {
             std::env::set_var("PLANGRAPH_LIFECYCLE_PUBLISHER", path);
         }
         let args: Vec<_> = std::env::args_os().skip(1).collect();
-        #[cfg(unix)]
-        let result = if run_query_cli::command(&args) == Some("probe")
-            && args.iter().any(|arg| arg == "--despite-limit")
-        {
-            Some(leg_recovery::run(&args, &mut std::io::stdout()))
-        } else if leg_probe_ages::requested(&args) {
-            Some(leg_probe_ages::route(&args, &mut std::io::stdout()))
-        } else {
-            run_query_cli::installed(&args, &mut std::io::stdout())
-        };
-        #[cfg(not(unix))]
-        let result = run_query_cli::installed(&args, &mut std::io::stdout());
-        if let Some(result) = result {
+        if let Some(result) = run_query_cli::installed(&args, &mut std::io::stdout()) {
             std::process::exit(match result {
                 Ok(code) => code,
                 Err(error) => {
