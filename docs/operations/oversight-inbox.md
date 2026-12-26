@@ -194,7 +194,9 @@ Each group is one finding for `attended-impl`. When an open item declares
 `Friction-Signature:` for the cause, for the recorded reason of its runs (matched only, never
 repeated) or for `failed systemd unit NAME`, that item
 gets one incident, and one more when a run succeeds and the group ends. The check
-never defines an item. An unreadable record or journal is reported as unreadable.
+never defines an item. An unreadable record or journal is reported as unreadable. The
+system journal answers with nothing to a user without access, so this check and the
+kills of `host.memory` first ask for the entry of the first process.
 
 `disk.refusals` alarms when three or more native writers ended with `disk_low`
 within an hour although a fresh reading of the named filesystem shows more than

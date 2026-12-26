@@ -42,7 +42,7 @@ Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line
 contains no registered host, every registered host must be covered. A registered
 host with an unreadable or missing receipt still belongs to the roster and
 blocks closure if the item requires it. [The deploy gate](keeper-deploy-gate.md)
-says which units each host owes and what proves them.
+says which units each host owes and what proves them. The Keeper unit asks to be [the last one killed for memory](../deploy/oom-policy.md#who-is-killed-first).
 
 Receipts come from `plangraph host-sync run`. A `--dry-run` preview and the
 handoff child that a rollout starts write no line to the site command log; the

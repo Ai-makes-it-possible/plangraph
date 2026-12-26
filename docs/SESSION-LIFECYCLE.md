@@ -152,8 +152,8 @@ are preserved when paths contain spaces.
 ## Context watchdog pass
 
 `pg-spawnd session-lifecycle context-watchdog` prints what one pass of the context watchdog
-reports about the sessions of this computer. It starts and stops no session. It writes nothing
-without `--apply`; with `--apply` it raises its alerts, and one pass runs at a time.
+decides about the sessions of this computer. It writes and starts nothing without `--apply`;
+with `--apply` it raises its alerts and recycles ready sessions, and one pass runs at a time.
 
 The pass reads the sessions of this computer and of every enabled host in the launch policy,
 each separately. A host that does not answer within its time limit is unknown: the sessions of
@@ -166,6 +166,13 @@ exit 1. The roster counts as unreadable when a row names no session or has neith
 nor `state`, or when the daemon roster is there but is not a map of workers that each name a
 process.
 
+The daemon starts on demand and removes its roster when it ends. A roster file that is not found,
+together with no running `claude daemon run` of the user, proves that there is no background
+worker: each background record is reported by itself as ended, and interactive rows count as
+before. A missing roster beside a running daemon, or an unreadable process list, proves nothing:
+such a record is reported as one that cannot be judged, and only its role waits. Another computer
+is asked for the same three facts; without a readable roster or that proof it is unknown.
+
 For a session of this computer the pass:
 
 - judges it on its own launch record and the context caps it was launched with;
@@ -173,12 +180,48 @@ For a session of this computer the pass:
   reached a cap without a launch record;
 - leaves attended sessions, deliberately stopped roles, sessions with live children and
   sessions under the handoff cap alone, and reports once a session it skips at the hard cap;
-- says nothing about a session whose ready marker names a handoff, when it has a launch record
-  and its role was not stopped on purpose: the step that recycles sessions serves that marker.
+- recycles a session whose ready marker names a handoff, when it has a launch record and its
+  role was not stopped on purpose, through the successor step that `ready` runs.
 
-The pass does not recycle or respawn sessions, check stalled flows or writers or forward
-messages. The scheduled unit in `deploy/ctx-watchdog` still calls the earlier script, which
-does these; its owner decides when to switch it.
+A recycle waits when the role is recorded on an unknown computer, or when a session of the role
+that is not older (higher counter, else later start, or named by the launch record) may live
+elsewhere. Any other live session of the role on this computer, older or newer, holds the
+successor back. A handoff is tried three times an hour, then one alert asks for a relaunch by hand.
+
+The pass decides only about sessions of this computer, so each computer needs its own pass. It
+does not check stalled flows or writers or forward messages, and `watch-stalled` stays a
+separate step. A role whose session ended without a handoff is left to the
+[restart pass](#restart-pass-for-required-roles). The scheduled unit in `deploy/ctx-watchdog`
+still calls the earlier script; its owner decides when to switch it.
+
+## Restart pass for required roles
+
+`pg-spawnd session-lifecycle revive` prints what it would do about each role in
+`required-roles.json`; with `--apply` it does it, one pass at a time. `pg-fleet-revive.timer`
+runs it once a minute and after a boot (setup component
+[`fleet-revive`](setup-components.md)). A role whose launch record names another computer is
+skipped.
+
+Sessions are read from the running processes: Claude's `sessions/*.json` checked against each
+process start time, the job records, and `claude` processes that name a session. A role with a
+live session is left alone, however it was started, and its newest conversation is remembered.
+A role counts as ended after two looks without a session; a dry run, which saves nothing, shows
+the start at once. An ended role is resumed with its own
+newest conversation: the remembered one, or that of a launch record with a higher counter, and
+only one with at least one answer on disk. The new session gets the launch flags of the old one
+and runs in a tmux session and a systemd scope of its own, outside the daemon's.
+
+Nothing is started while the file `off` exists, for a role in `stopped-roles`, within 900 s
+after a boot (the terminal restore goes first; set `PG_REVIVE_BOOT_QUIET_S` in
+`~/.config/plangraph/fleet-revive.env` to change it), with less than 2000 MB free, while another
+launcher holds the role, or while a session record cannot be judged. So after a reboot a role
+returns after about 16 minutes. A role gets at most three starts an hour, 180 s apart, then one
+alert. A role without a conversation on disk gets one alert and no start. A failed start alerts
+with the launcher's error output. An unreadable role list or memory is alerted once. An alert
+that cannot be noted in the memory is pushed at most once an hour.
+
+The state directory is `~/.local/state/plangraph-revive` (`REVIVE_STATE`): `off`, `ignore`
+(session names not counted), `sessions.json` and `revive.log`.
 
 ## Messages the successor must see
 
