@@ -488,9 +488,9 @@ the last complete pass, unless the stop came while this pass was already writing
 
 ## Writer lane guard
 
-A writer launch passes, in order: live run records and unmerged remote branches of the
-launch repository (`pg-spawnd lane-admit`), the Keeper's open lanes and claim, then the
-start under the Keeper claim. Rules, overrides and deploy needs:
+A writer launch needs at least one item from the card or brief. `pg-spawnd lane-admit`
+checks live run records, unmerged remote branches and the Keeper's open lanes. The
+supervisor takes the Keeper claim before starting. For the claim and override rules, see
 [claim before start](native-writer-progress-admission.md#claim-before-start).
 
 ## Home folders

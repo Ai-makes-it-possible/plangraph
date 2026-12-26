@@ -115,6 +115,11 @@ fn admit_with(
     let extra = pg_worker_core::writer_batch_input::card_keys(card, inherited_item.as_deref())
         .map_err(parameter)?;
     let keys = launch_keys(prompt, &extra).map_err(parameter)?;
+    if keys.is_empty() {
+        return Err(parameter(
+            "native writer requires at least one plan item in the card or brief",
+        ));
+    }
     let repo = request_repo(card).map_err(parameter)?;
     check_postgres_fixture(repo, card, &keys, local_status)?;
     let reason = card
@@ -146,9 +151,7 @@ fn admit_with(
     let card = admitted["card"].as_object_mut().expect("card is an object");
     card.remove("item_keys");
     card.remove("lane_override");
-    if !keys.is_empty() {
-        card.insert("item_keys".into(), serde_json::json!(keys));
-    }
+    card.insert("item_keys".into(), serde_json::json!(keys));
     card.insert("lane_admitted".into(), Value::Bool(true));
     if let Some(reason) = override_used {
         card.insert("lane_override".into(), Value::String(reason));

@@ -200,10 +200,8 @@ impl Host {
         command
             .env(writer_publish::WRITER_MODEL, WRITER_MODEL)
             .env(writer_publish::WRITER_RUN_ID, &self.run_id);
-        command.env(
-            "PG_WRITER_PLAN_ITEMS",
-            serde_json::to_string(&context::item_keys(&self.brief)).map_err(|e| e.to_string())?,
-        );
+        let items = crate::native_writer_scope::trailer_keys(&self.record_path, &self.brief)?;
+        command.env("PG_WRITER_PLAN_ITEMS", json!(items).to_string());
         session::language_env(self, &mut command, directory);
         if !self.lab.enabled {
             roots.extend(pg_spawnd::uv_guard::prepare(&mut command, &self.cwd)?);

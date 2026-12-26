@@ -2,6 +2,21 @@ use super::*;
 use serde_json::json;
 use std::fs;
 
+/// Refuse an empty writer roster before any local state or Keeper admission is needed.
+#[test]
+fn admitted_writer_roster_rejects_an_unassigned_start() {
+    let state = tempfile::tempdir().unwrap();
+    let args = json!({"prompt":"A brief without an item statement", "card":{}});
+    let result = admit_with(state.path(), args.as_object().unwrap(), None, |_, _, _| {
+        panic!("an empty roster must be refused before Keeper admission")
+    });
+    assert_eq!(
+        result.unwrap_err().into_error_data().message,
+        "native writer requires at least one plan item in the card or brief"
+    );
+    assert_eq!(fs::read_dir(state.path()).unwrap().count(), 0);
+}
+
 /// Consult Keeper for the same keys the local guard found free, and report its refusal.
 #[test]
 fn keeper_checks_free_keys_only_after_local_admission() {

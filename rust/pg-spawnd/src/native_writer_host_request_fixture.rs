@@ -10,6 +10,59 @@ use std::{
 
 const REQUEST: &str = "PG_NATIVE_WRITER_FIXTURE_REQUEST";
 
+/// Pass the same admitted card-only assignment to the hook and the head trailer gate.
+#[test]
+fn admitted_writer_roster_reaches_the_hook_and_head_gate() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut host, repo, _) = super::sandbox_tests::fixture_host(&directory);
+    host.git(&["update-ref", "refs/remotes/origin/main", "HEAD"])
+        .unwrap();
+    host.brief = "A brief without an item statement".into();
+    let args = json!({"prompt":host.brief, "card":{"repo":repo, "item_key":"demo:CARD"}});
+    let admitted = crate::lane_admit::admit_fixture(directory.path(), args.as_object().unwrap())
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let request_path = host.record_path.with_file_name("native-request.json");
+    fs::create_dir_all(request_path.parent().unwrap()).unwrap();
+    fs::write(&request_path, json!(admitted).to_string()).unwrap();
+    let (_, digest) = crate::native_writer_scope::read_request(&request_path).unwrap();
+    let mut record = json!({"native_request_sha256":digest});
+    pg_spawnd::lane_guard::publish_marker(&json!(admitted), &mut record);
+    fs::write(&host.record_path, record.to_string()).unwrap();
+
+    let command = host
+        .writer_command("codex", None, directory.path())
+        .unwrap();
+    let env = command
+        .get_envs()
+        .find(|(key, _)| *key == "PG_WRITER_PLAN_ITEMS");
+    let keys = env
+        .and_then(|(_, value)| value)
+        .and_then(|value| value.to_str());
+    assert_eq!(keys, Some(r#"["demo:CARD"]"#));
+
+    host.git(&["update-ref", &host.base_pin(), "HEAD"]).unwrap();
+    for (key, allowed) in [("demo:CARD", true), ("demo:OTHER", false)] {
+        let output = pg_worker_core::git_test_support::command(&host.cwd)
+            .args([
+                "commit",
+                "--allow-empty",
+                "-qm",
+                &format!("fixture\n\nPlan-Item: {key}"),
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let result = host.checks();
+        if allowed {
+            result.unwrap();
+        } else {
+            assert!(result
+                .unwrap_err()
+                .contains("Plan-Item outside writer brief: demo:OTHER"));
+        }
+    }
+}
+
 /// Run a request in a subprocess with its own host registry and build mount.
 fn execute(request: &Path) {
     let host = request.with_extension("host");

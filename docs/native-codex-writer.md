@@ -56,8 +56,8 @@ passing the second disk check. Managed hook installation, including any Cargo
 target preparation it needs, follows admission. Native and batch writers
 sample the 5 GiB start floor again after installation, before the first turn.
 An installation or disk refusal ends the run with its reason. A successful
-batch retry clears that reason before the turn. A resumed turn checks the
-installed hooks.
+batch retry clears that reason before the turn. Fresh and resumed turns use the
+same admitted item keys at the commit hook and trailer gate, including approved scope additions.
 
 The Rust worker fetches the pushed base into a per-run ref, refuses ancestry
 behind fetched origin/main, and creates a detached worktree in the
