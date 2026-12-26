@@ -46,6 +46,15 @@ every ten minutes. An exact successful reply retires the unscoped 429
 bookings captured before the call. Newer and account-scoped bookings continue
 to apply.
 
+### Explicit recovery probe
+
+`plangraph-spawn probe --leg ID --despite-limit` reserves one call for that leg
+on this computer every 30 minutes. The usual named probe verifies the response
+and Rust publishes its evidence to the local store. A successful call retires
+the unscoped bookings captured before it started. A refusal keeps an active
+provider reset until the provider supplies a new reset. The first successful
+turn of a native writer records a serving observation for its model and scope.
+
 Resolver results include state/evidence on every candidate (including excluded
 limited candidates) and the selected leg. MCP catalog queries retain limited
 legs for inspection. `views.leg_state(candidates)` exposes a pure web projection
@@ -210,6 +219,11 @@ clock. It records whether execution crosses the same dispatch fence used by
 the runner.
 
 ## Evidence age
+
+`plangraph-spawn route --role review --json` reports `probe_age_seconds` for
+candidates with probe timestamps. For eligible models, it also looks up the
+latest unscoped local attempt, including a failed probe. A failed ledger read
+appears as `probe_evidence_error`.
 
 Usage-limit and capacity evidence may drive a decision only for six hours
 (`rust/worker-core/src/usage_evidence.rs`). A missing, future or older measurement is unknown.

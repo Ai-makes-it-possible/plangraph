@@ -5,6 +5,9 @@ use pg_worker_core::{
 };
 use serde_json::{json, Value};
 
+/// A seat's recorded refusal to count an acceptance without test evidence.
+pub(crate) const TESTS_UNAVAILABLE: &str = "review_tests_unavailable";
+
 /// Evaluate an unguarded answer for the native verdict tests.
 #[cfg(test)]
 pub(crate) fn review_verdict(text: &str, head: &str, paths: &[String]) -> Value {
@@ -33,6 +36,12 @@ pub(crate) fn review_record_answer(
     let Some(line) = last_verdict_line(text).map(str::trim) else {
         return weak("no verdict line");
     };
+    if matches!(line, "VERDICT: ACCEPT" | "VERDICT: PASS")
+        && record["verdict"] == "no_verdict"
+        && record["reason"] == TESTS_UNAVAILABLE
+    {
+        return weak(TESTS_UNAVAILABLE);
+    }
     let decision = classify_answer(record, text);
     let verdict = match (line, decision) {
         ("VERDICT: ACCEPT", Some(AnswerDecision::Review(SeatVerdict::Pass))) => "ACCEPT",
@@ -69,6 +78,20 @@ pub(crate) fn review_record_answer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A guard that withheld a vote for lack of tests supplies a specific retry decision.
+    #[test]
+    fn native_review_keeps_the_test_evidence_gap() {
+        let record = json!({"verdict":"no_verdict","reason":"review_tests_unavailable"});
+        for vote in ["ACCEPT", "PASS"] {
+            let text = format!(
+                "FILES READ: src/item.rs\nTESTS: none: command tool absent\nVERDICT: {vote}"
+            );
+            let result = review_record_answer(&record, &text, "head", &["src/item.rs".into()]);
+            assert_eq!(result["verdict"], "no_verdict");
+            assert_eq!(result["reason"], "review_tests_unavailable");
+        }
+    }
 
     /// A syntactically valid approval can be downgraded by the run guard.
     #[test]

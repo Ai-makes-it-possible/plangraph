@@ -43,6 +43,7 @@ struct Fake {
     reviews: Vec<Option<serde_json::Value>>,
     defer_review_on: Option<usize>,
     fail_first_review: bool,
+    review_test_gap: bool,
     pushed: Vec<String>,
     alpha_heads: Vec<String>,
     push_failures: usize,
@@ -200,6 +201,9 @@ impl Driver for Fake {
         previous: Option<&serde_json::Value>,
     ) -> Result<serde_json::Value, String> {
         self.reviews.push(previous.cloned());
+        if self.review_test_gap {
+            return Ok(json!({"head":head,"verdict":"no_verdict","reason":"review_tests_unavailable"}));
+        }
         if self.fail_first_review && self.reviews.len() == 1 {
             return Err("temporary route preview failure".into());
         }

@@ -1,5 +1,32 @@
 use super::*;
 
+/// Only the first successful turn records a serving observation in the writer's state.
+#[test]
+fn native_first_turn_records_success_before_later_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut driver = Fake {
+        round_state: Some(dir.path().to_owned()),
+        quota_from: Some(2),
+        fast_failures: 1,
+        ..fake()
+    };
+    let record = run(
+        &mut driver,
+        json!({"requested_model":"fixture-writer-model"}),
+        "brief",
+    );
+    assert_eq!(record["exit_code"], 11, "{record}");
+    let db = rusqlite::Connection::open(dir.path().join("leg-state.sqlite")).unwrap();
+    let rows: (String, i64, i64) = db
+        .query_row(
+            "SELECT min(leg_key), min(status), count(*) FROM leg_events WHERE source='provider-probe'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(rows, ("fixture-writer-model".into(), 200, 1));
+}
+
 #[test]
 fn usage_limit_turn_pushes_the_committed_head_without_relaunching() {
     // Keep the committed head when repairing a check fails on quota.

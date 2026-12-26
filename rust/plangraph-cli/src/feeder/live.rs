@@ -89,10 +89,14 @@ impl Setting {
         hourly_hold(self.room(rows, now)).map(|(reason, _)| reason)
     }
 
-    /// Lower the writer limit of `host` to what the setting still allows. A parked writer keeps
-    /// its place in this count.
+    /// The live ceiling shared by selection and the final start check.
+    fn writer_limit(&self, policy: &Policy, host: &str) -> Option<usize> {
+        super::writer_limit(host, policy).map(|listed| listed.min(self.writers))
+    }
+
+    /// Lower the active limit for selection, which counts parked writers separately.
     pub(super) fn cap_writers(&self, policy: &mut Policy, host: &str, running: &[Run]) {
-        let Some(listed) = super::writer_limit(host, policy) else {
+        let Some(limit) = self.writer_limit(policy, host) else {
             return;
         };
         let parked = running
@@ -100,8 +104,9 @@ impl Setting {
             .filter(|run| run.writer() && run.writer_place_released)
             .filter(|run| same_host(&run.host, host, policy))
             .count();
-        let cap = listed.min(self.writers.saturating_sub(parked));
-        policy.max_writers.insert(host.into(), cap);
+        policy
+            .max_writers
+            .insert(host.into(), limit.saturating_sub(parked));
     }
 
     /// Drop the ready items of projects this computer does not take; the rows say which.
@@ -211,18 +216,16 @@ fn held(reason: impl Into<String>) -> (String, bool) {
 }
 
 impl Gate {
-    /// The switch, the live host and the setting, as they are now.
-    fn switched_off(&self) -> Option<(String, bool)> {
+    /// The current policy when the switch is open and this computer's setting still agrees.
+    fn enabled_policy(&self) -> Result<Policy, (String, bool)> {
         if feeder_off(&self.home) {
-            return Some(held("kill_switch"));
+            return Err(held("kill_switch"));
         }
-        if let Err(reason) = self.policy() {
-            return Some(reason);
-        }
+        let policy = self.policy()?;
         match Setting::read(&self.home) {
-            Ok(current) if current == self.setting => None,
-            Ok(_) => Some(held("setting_changed")),
-            Err(reason) => Some(held(reason)),
+            Ok(current) if current == self.setting => Ok(policy),
+            Ok(_) => Err(held("setting_changed")),
+            Err(reason) => Err(held(reason)),
         }
     }
 
@@ -236,12 +239,20 @@ impl Gate {
         }
     }
 
-    /// Why this computer's writers, listed again as the tick listed them, leave no place under
-    /// the setting. A parked writer keeps its place in this count.
+    /// Read the writers, including parked ones, then enforce the live switches and current cap.
     fn places_taken(&self) -> Option<(String, bool)> {
         let (repo, here) = (&self.options.repo, (self.computer.as_str(), &self.names));
-        match sources::strict_writers(&self.env, &self.home, repo, here, false, true) {
-            Ok(writers) => (writers.len() >= self.setting.writers).then(|| held("max_writers")),
+        let writers = sources::strict_writers(&self.env, &self.home, repo, here, false, true);
+        // The listing can take seconds, so the switches and policy are read after it.
+        let policy = match self.enabled_policy() {
+            Ok(policy) => policy,
+            Err(reason) => return Some(reason),
+        };
+        let Some(limit) = self.setting.writer_limit(&policy, &self.computer) else {
+            return Some(held(format!("unknown_host:{}", self.computer)));
+        };
+        match writers {
+            Ok(writers) => (writers.len() >= limit).then(|| held("max_writers")),
             Err(unread) => {
                 self.unreadable.replace(unread.source);
                 Some((unread.reason.into(), unread.fault))
@@ -254,10 +265,9 @@ impl Gate {
     /// [`AGE_LIMIT`]. The cause stays in `stopped`.
     pub(super) fn stop_before_spawn(&self) -> Option<String> {
         let places = self.places_taken();
-        // The switches are read last: the listing above can take seconds.
         let too_old =
             || (self.options.read_at.elapsed() >= AGE_LIMIT).then(|| held("facts_too_old"));
-        let cause = self.switched_off().or(places).or_else(too_old);
+        let cause = places.or_else(too_old);
         let reason = cause.as_ref().map(|(reason, _)| reason.clone());
         self.stopped.replace(cause);
         reason
@@ -265,7 +275,7 @@ impl Gate {
 
     /// Why no further writer may start now, and whether that is a fault of this computer.
     pub(super) fn hold(&self) -> Option<(String, bool)> {
-        if let Some(held) = self.switched_off() {
+        if let Err(held) = self.enabled_policy() {
             return Some(held);
         }
         if let Some(source) = places::records_unreadable(&self.env, &self.home) {

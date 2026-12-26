@@ -198,8 +198,8 @@ Live hosts admit by free RAM above `ram_floor_bytes`, divided by
 `writer_places` or `max_writers` caps the resulting writer limit, with the
 feeder's configured limit as the fallback. Low work disk or a build queue with
 at least one waiting writer per pool slot pauses new writers. Active builds
-consume pool slots. Parked writers count toward the queue while their run
-is still active and their writer place has been released for the build lease.
+consume pool slots. Live selection and the final start check use the smaller of
+the local and policy caps. Parked writers count toward both the ceiling and the queue.
 The native writer supervisor publishes the affected build host and the start
 of the wait during backoff, then clears the wait before retrying.
 The decision records the queue depth and limit, writer ceiling and the

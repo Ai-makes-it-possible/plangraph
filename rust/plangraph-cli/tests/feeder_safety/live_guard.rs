@@ -51,6 +51,25 @@ fn a_hold_set_during_dispatch_stops_the_spawn() {
     }
 }
 
+/// A writer that arrives during dispatch can fill the policy cap before the local cap.
+#[test]
+fn the_policy_cap_still_holds_after_dispatch() {
+    let feeder = live_computer();
+    feeder.write(SETTING, ON);
+    feeder.write(
+        "on-dispatch",
+        concat!(
+            "cd \"$HOME\"\n",
+            r#"printf '{"runs":[{"run_id":"run-hand","run_kind":"fleet-session","role":"writer","#,
+            r#""status":"running","host":"fixture-writer"}]}' > runs.json"#,
+            "\n",
+        ),
+    );
+    let (exit, row) = scheduled(&feeder);
+    assert_eq!(exit, 0, "{row}");
+    assert_stopped(&feeder, &row, "max_writers");
+}
+
 /// No spawner ran, both claims are gone and the reserved start went back.
 pub(super) fn assert_stopped(feeder: &Feeder, row: &Value, reason: &str) {
     assert_eq!(row["reason"], reason, "{row}");

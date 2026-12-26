@@ -86,6 +86,9 @@ fn execute_one_turn(
     driver.save(record).map_err(|e| (6, e))?;
     let started = super::stage::now();
     let result = driver.execute(session, prompt);
+    if index == 0 && result.is_ok() {
+        book_first_turn(driver, record);
+    }
     if let Err(failure) = &result {
         if failure.starts_with(crate::gitconfig_guard::turn::FAILURE) {
             record["result"] = json!("GATEFAIL");
@@ -143,6 +146,22 @@ fn execute_one_turn(
         };
         (code, e)
     })
+}
+
+/// Record first-turn success in the same local state directory as the writer's other evidence.
+fn book_first_turn(driver: &impl Driver, record: &mut Value) {
+    let (Some(state), Some(model)) = (driver.round_state(), record["requested_model"].as_str())
+    else {
+        return;
+    };
+    if let Err(error) = crate::leg_state::writer_success(
+        state,
+        model,
+        record["account"].as_str(),
+        record["combo"].as_str(),
+    ) {
+        record["first_turn_leg_evidence_error"] = json!(error);
+    }
 }
 
 /// Require the quiescent writer worktree to match the review or publication receipt.

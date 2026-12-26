@@ -1,0 +1,1 @@
+- Enforce the feeder's live writer cap at dispatch, stop native review retries on a test-evidence setup gap, recognize unknown-model refusals, and add bounded single-leg recovery probes, native first-turn liveness evidence and review route probe ages.
