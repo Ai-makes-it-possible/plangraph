@@ -395,6 +395,7 @@ See [writer feeder operation](writer-feeder-operation.md) for
 <a id="one-name-per-computer"></a>[host identity](writer-feeder-operation.md#one-name-per-computer),
 <a id="free-disk-for-a-new-start"></a>[disk admission](writer-feeder-operation.md#free-disk-for-a-new-start),
 <a id="batch-roster-admission"></a>[batch admission](writer-feeder-operation.md#batch-roster-admission),
+[owner-named incidents](writer-feeder-operation.md#owner-named-p10-incidents),
 <a id="writer-model-and-effort"></a>[writer model and effort](writer-feeder-operation.md#writer-model-and-effort),
 <a id="batch-brief-rendering"></a>[batch briefs](writer-feeder-operation.md#batch-brief-rendering),
 <a id="codex-pool-pace"></a>[pool pace](writer-feeder-operation.md#codex-pool-pace),

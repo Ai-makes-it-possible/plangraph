@@ -131,6 +131,7 @@ protected decision log must name the full item key as a separate token, for
 example `demo:INCIDENT` in backticks. The usual prerequisite and lane checks apply.
 The target rechecks the final roster with `plangraph batch admit --record-owner-incident`
 and saves `batch_exception` and `batch_exception_count: 1` on the run record.
+This check waits up to 45 seconds, because it reads Keeper and then the decision log, 20 seconds each at most.
 
 ## Writer model and effort
 
