@@ -14,8 +14,6 @@ from .evidence_runs import RUN_ID_RE, RunRecordAdapter
 from .evidence_types import Result
 
 MAX_RECORD_BYTES = 16 * 1024 * 1024
-
-
 def _passing_review(text, *, require_explicit_accept=False):
     from ..review.verdict import _FIRST_WORD, _VERDICT_LINE, parse_verdict
     if not isinstance(text, str) or parse_verdict(text) != "pass":
@@ -34,13 +32,11 @@ def _passing_review(text, *, require_explicit_accept=False):
                 and all(not line.strip() or gaming.match(line)
                         for line in lines[verdicts[-1][0] + 1:]))
 
-
 def _required_seat(record):
     """D-6652 (rule 3.66 (f)): a record of one of the two required OpenCode seats must name files it read."""
     from ..planner.legs import REVIEW_SEAT_LEGS
     leg = record.get("chosen_leg")
     return isinstance(leg, dict) and leg.get("id") in REVIEW_SEAT_LEGS
-
 
 def _smart_verdict_leg(record, serving, binding, text):
     from ..planner.legs import REVIEW_SONNET
@@ -64,7 +60,6 @@ def _smart_verdict_leg(record, serving, binding, text):
             and request.get("verdict_binding") == binding and has_files_read(text)):
         return leg_id
     return None
-
 
 def _quota_refusal(text):
     """Read only provider-shaped quota evidence; keeper never imports runtime."""
@@ -135,6 +130,9 @@ class SpawnerRecordAdapter:
         if not directory and info.st_size > MAX_RECORD_BYTES:
             raise ValueError("record exceeds size limit")
 
+    def _chain_vote(self, key, head, runs):
+        try: return json.loads(__import__("subprocess").run([os.environ.get("PG_KEEPER_POLICY_BIN") or "plangraph", "keeper-policy", "review-vote"], input=json.dumps(dict(state=str(self.local_runs.parent), runs=sorted(runs), key=key, head=head)), capture_output=True, text=True, check=True, timeout=5).stdout) if self.local_runs and isinstance(runs, (dict, list, set)) and any(isinstance(run, str) and RunRecordAdapter(None).valid_run_id(run) and os.path.lexists(self.local_runs / run / "chain") for run in runs) else None
+        except (OSError, ValueError, TypeError, __import__("subprocess").SubprocessError): return []
     def review_seats(self, item, head, decision_text, *, allow_cli_reported=False, allow_empty=False,
                      require_diff_head=False, require_explicit_accept=False, train_delta=None,
                      verdict_binding=None):
@@ -147,6 +145,7 @@ class SpawnerRecordAdapter:
         ids = {r for r in ids if not re.fullmatch(r"merged-D-[0-9]+", r)} | set(re.findall(r"(?<![\w-])run-[A-Za-z0-9._-]+", decision_text))
         if not ids or (self.directory is None and self.local_runs is None):
             raise ValueError("no cited records or record mirror")
+        if (chain := self._chain_vote(item["key"], head, ids)) is not None: return chain if verdict_binding is None else []
         seats = []
         for run_id in sorted(ids):
             if not RunRecordAdapter(None).valid_run_id(run_id):
@@ -167,6 +166,7 @@ class SpawnerRecordAdapter:
                 raise ValueError(f"{run_id}: record identity mismatch")
             if require_diff_head and record.get("head_sha") != head:
                 raise ValueError(f"{run_id}: review diff head mismatch")
+            if isinstance((writer := record.get("native_writer_run")), str) and (chain := self._chain_vote(item["key"], head, [writer])) is not None: return chain if verdict_binding is None else []
             model = record.get("served_model")
             family = model_family(model) if isinstance(model, str) else None
             completion = record.get("completion")

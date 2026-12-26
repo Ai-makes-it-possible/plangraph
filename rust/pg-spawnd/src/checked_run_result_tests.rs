@@ -3,6 +3,75 @@ use crate::review_artifacts::publish;
 use pg_worker_core::run::record::Status;
 use std::fs;
 
+/// A remote-free disposable clone retains the registered source's exact review identity.
+#[test]
+fn registered_source_binds_a_disposable_checkout_at_the_requested_head() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("repo");
+    let checkout = root.path().join("review");
+    fs::create_dir(&source).unwrap();
+    let git = |cwd: &Path, args: &[&str]| {
+        let out = pg_worker_core::git_test_support::command(cwd)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&source, &["init", "-q"]);
+    git(&source, &["commit", "--allow-empty", "-qm", "base"]);
+    let base = git(&source, &["rev-parse", "HEAD"]);
+    fs::write(source.join("fixture.txt"), "change").unwrap();
+    git(&source, &["add", "fixture.txt"]);
+    git(&source, &["commit", "-qm", "head"]);
+    let head = git(&source, &["rev-parse", "HEAD"]);
+    git(root.path(), &["clone", "-q", "--shared", "repo", "review"]);
+    git(&checkout, &["checkout", "--detach", &head]);
+    git(&checkout, &["remote", "remove", "origin"]);
+    let repos = serde_json::from_value(json!({"fixture": {
+        "root":source,"worktrees_root":root.path(),"remote":"https://example.invalid/demo/repo",
+        "import_roots":[],"cache_env":{}
+    }}))
+    .unwrap();
+    let card = json!({"diff_ref":{"repo":source,"base":base,"head":head}});
+    assert_eq!(
+        repository_in(&card, &checkout, &repos).as_deref(),
+        Some("fixture")
+    );
+    let registered = json!({"diff_ref":{"repo_id":"fixture","base_sha":base,"head_sha":head}});
+    assert_eq!(
+        repository_in(&registered, &checkout, &repos).as_deref(),
+        Some("fixture")
+    );
+    let dispatch = crate::cli_review::Dispatch::new(&checkout, head.clone(), &card["diff_ref"])
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let binding = dispatch.binding.unwrap();
+    let mut terminal = json!({"run_id":"run-review","host":"fixture","role":"review","exit_code":0,
+        "generation":1,"item_key":"demo:ONE","head_sha":head,"review_binding":binding,
+        "completion":{"review_binding":binding},"attempts":[{"status":"completed",
+        "witness_kind":"cli_reported","served_model":"gemini-4-hydrogen-high","served_family":"google",
+        "finish_reason":"stop"}]});
+    admit_with_repository(&mut terminal, &checkout, || {
+        repository_in(&registered, &checkout, &repos)
+    });
+    let answer = format!("FILES READ: fixture.txt\nHEAD: {head}\nVERDICT: PASS\n");
+    let accepted = result(&terminal, &answer, &BTreeSet::new()).unwrap();
+    let state = root.path().join("state");
+    let run = state.join("runs/run-review");
+    fs::create_dir_all(&run).unwrap();
+    fs::write(run.join("record.json"), terminal.to_string()).unwrap();
+    let record = RunRecord::read(&state, "run-review").unwrap();
+    seal(&state, &record, &accepted).unwrap();
+    git(&checkout, &["checkout", "--detach", &base]);
+    assert_eq!(repository_in(&card, &checkout, &repos), None);
+    fs::remove_dir_all(checkout).unwrap();
+    let saved: Value =
+        serde_json::from_slice(&sealed_bytes(&run.join("checked-review-1.json")).unwrap()).unwrap();
+    assert_eq!(saved["repository"], "fixture");
+    assert_eq!(saved["head"], head);
+    assert_eq!(saved["answer"], answer);
+}
+
 /// An exact-head seat can use only the complete answer rendered from its closed stream.
 #[test]
 fn scoped_review_publication_refuses_a_saved_tail_without_a_complete_answer() {

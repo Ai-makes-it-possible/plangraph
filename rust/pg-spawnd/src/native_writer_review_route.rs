@@ -40,13 +40,27 @@ impl Host {
         if !legs.is_empty() || plan["placement"]["overflow_remote"] == true {
             return Ok(None);
         }
-        let causes = plan["skipped"]
-            .as_array()
-            .filter(|causes| !causes.is_empty())
-            .ok_or("empty review route has no per-leg causes")?;
-        Ok(Some(
-            json!({"status":"deferred_to_batch_seat","head":head,"causes":causes}),
-        ))
+        let causes = plan["skipped"].as_array().map_or(&[][..], Vec::as_slice);
+        if causes.is_empty() && card["batch_review"] != true {
+            return Err("empty review route has no per-leg causes".into());
+        }
+        let mut result = json!({"status":"deferred_to_batch_seat","head":head,"causes":causes});
+        if card["batch_review"] == true {
+            let reasons = causes
+                .iter()
+                .filter_map(|cause| cause["reason"].as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            result["reason"] = json!(if reasons.is_empty() {
+                "no eligible review seat".into()
+            } else {
+                pg_worker_core::redact::redact(&reasons)
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            });
+        }
+        Ok(Some(result))
     }
 }
 /// Optional card pin with the same audited reason bar as other explicit legs.

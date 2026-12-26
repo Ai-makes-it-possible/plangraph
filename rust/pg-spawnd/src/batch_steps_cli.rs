@@ -171,6 +171,10 @@ struct Receipt<'a> {
 #[derive(Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 enum ReceiptOutcome {
+    Waiting {
+        head: String,
+        reason: String,
+    },
     Joined {
         train: String,
         manifest: String,
@@ -201,6 +205,7 @@ enum ReceiptOutcome {
 impl ReceiptOutcome {
     fn report(outcome: Outcome) -> (i32, Self) {
         match outcome {
+            Outcome::Waiting { head, reason } => (0, Self::Waiting { head, reason }),
             Outcome::Joined { train, manifest } => (0, Self::Joined { train, manifest }),
             Outcome::CiRed { head, pr } => (3, Self::CiRed { head, pr }),
             Outcome::Failed {
@@ -296,7 +301,11 @@ fn run<A: StepActions>(
         .map_err(Refusal::Binding)?;
     actions.restore(runner.steps()).map_err(Refusal::Binding)?;
     let (code, outcome) = ReceiptOutcome::report(runner.run(&mut actions, &mut sink, clock));
-    actions.finish(code).map_err(Refusal::Output)?;
+    match &outcome {
+        ReceiptOutcome::Waiting { reason, .. } => actions.finish_waiting(reason),
+        _ => actions.finish(code),
+    }
+    .map_err(Refusal::Output)?;
     let receipt = Receipt {
         batch_key: &args.batch_key,
         steps: &sink.log.path,

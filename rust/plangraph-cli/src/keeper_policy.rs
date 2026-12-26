@@ -17,6 +17,7 @@ pub(crate) mod question_rules;
 mod refresh_observations;
 #[cfg(unix)]
 pub(crate) mod refresh_preview;
+pub(crate) mod review_vote;
 #[cfg(unix)]
 mod spec_gate;
 mod watch_report;
@@ -180,6 +181,8 @@ pub fn run(args: &[String]) -> i32 {
     }
     let input = io::stdin().lock();
     let result = match args.first().map(String::as_str).filter(|_| args.len() == 1) {
+        Some("review-vote") => serde_json::from_reader::<_, review_vote::Request>(input)
+            .map(review_vote::Request::read),
         Some("deploy-pending") => {
             return match serde_json::from_reader::<_, deploy_pending::Request>(input)
                 .map_err(io::Error::other)
@@ -259,7 +262,7 @@ pub fn run(args: &[String]) -> i32 {
             };
         }
         _ => {
-            eprintln!("usage: plangraph keeper-policy deploy-pending|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|deploy-part-hosts|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh|merge-scope|question-report");
+            eprintln!("usage: plangraph keeper-policy deploy-pending|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|deploy-part-hosts|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh|merge-scope|question-report|review-vote");
             return 2;
         }
     };

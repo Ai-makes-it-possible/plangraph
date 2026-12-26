@@ -143,6 +143,7 @@ fn binding(cwd: &Path, base: &str, head: &str) -> Result<Value, ToolError> {
     if !is_sha(base) || !is_sha(head) {
         return Err(invalid());
     }
+    pg_worker_core::review_split::require_review_ancestor(cwd, base, head).map_err(parameter)?;
     let child = diff_command(cwd)
         .args(["--raw", "--abbrev=40", "-z", base, head, "--"])
         .spawn()

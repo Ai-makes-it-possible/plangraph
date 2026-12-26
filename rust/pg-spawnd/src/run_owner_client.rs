@@ -235,6 +235,7 @@ impl View {
                 let from = owner.cursor;
                 match owner.apply(&hosts[host]) {
                     Some(pending) => {
+                        import_chain(state, host, &view.known, &hosts[host])?;
                         more |= pending;
                         changed |= from != owner.cursor;
                         if !pending {
@@ -365,6 +366,35 @@ impl View {
         }
         fleet
     }
+}
+
+/// Import owner evidence only for a dispatcher receipt bound to the serving computer.
+fn import_chain(
+    state: &Path,
+    host: &str,
+    known: &BTreeSet<String>,
+    page: &Value,
+) -> io::Result<()> {
+    for row in page["rows"].as_array().into_iter().flatten() {
+        let (Some(run), Some(chain)) = (row["run_id"].as_str(), row["chain"].as_object()) else {
+            continue;
+        };
+        let Ok(local) = crate::records::read_local_record(state, run) else {
+            continue;
+        };
+        if !is_origin_copy(&local)
+            || owner_label(&local, known) != Some(host)
+            || !same_generation(row, &local)
+            || is_origin_copy(row)
+        {
+            continue;
+        }
+        for (file, receipt) in chain {
+            let owner = local["host"].as_str().expect("verified owner label");
+            pg_worker_core::run::chain_record::import(state, run, owner, file, receipt, false)?;
+        }
+    }
+    Ok(())
 }
 
 /// Preserve the run-owner binding while hiding any stale exit evidence.

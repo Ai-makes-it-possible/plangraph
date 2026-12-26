@@ -1,4 +1,6 @@
 //! Adapt the native writer and review seat to the saved batch runner.
+#[path = "native_batch_review.rs"]
+mod batch_review;
 #[path = "native_batch_steps_replay.rs"]
 mod replay;
 
@@ -257,6 +259,48 @@ impl Actions {
         Ok(run)
     }
 
+    /// Save the validated decision to the existing review checkpoint.
+    fn store_review(&mut self, head: &str, run: Value) -> Result<Review, String> {
+        let id = run["run_id"]
+            .as_str()
+            .filter(|id| valid_run_id(id))
+            .ok_or("native review did not return a run receipt")?
+            .to_owned();
+        if run["head"] != head {
+            return Err("native review returned another head".into());
+        }
+        let verdict = match run["verdict"].as_str() {
+            Some("ACCEPT") => Verdict::Accept,
+            Some("REQUEST_CHANGES")
+                if run["text"]
+                    .as_str()
+                    .is_some_and(|text| !text.trim().is_empty()) =>
+            {
+                Verdict::RequestChanges
+            }
+            _ => return Err("native reviewer did not provide an exact, actionable verdict".into()),
+        };
+        self.record["batch_review_receipts"][&id] = run.clone();
+        if matches!(verdict, Verdict::RequestChanges) {
+            let text = run["text"].as_str().ok_or("missing review findings")?;
+            native_writer::rounds::observe(
+                &mut self.host,
+                &mut self.record,
+                head,
+                "review_finding",
+                native_writer::high_med(text),
+                text,
+            )?;
+        }
+        self.save_review(run, verdict);
+        stage::reached(&mut self.record, stage::Reached::Reviewed, head);
+        self.host.save(&self.record)?;
+        Ok(Review {
+            verdict,
+            review: id,
+        })
+    }
+
     fn activate(&mut self) -> Result<(), String> {
         native_writer::clear_ended(&mut self.record, native_writer::SAVED_REOPEN_FIELDS);
         commands::mark_process(&mut self.record);
@@ -355,44 +399,24 @@ impl StepActions for Actions {
         self.clean_head(Some(head))?;
         self.stamp(head, Some(stamp))?;
         let run = self.review_run(head, stamp)?;
-        let id = run["run_id"]
-            .as_str()
-            .filter(|id| valid_run_id(id))
-            .ok_or("native review did not return a run receipt")?
-            .to_owned();
-        if run["head"] != head {
-            return Err("native review returned another head".into());
-        }
-        let verdict = match run["verdict"].as_str() {
-            Some("ACCEPT") => Verdict::Accept,
-            Some("REQUEST_CHANGES")
-                if run["text"]
-                    .as_str()
-                    .is_some_and(|text| !text.trim().is_empty()) =>
-            {
-                Verdict::RequestChanges
-            }
-            _ => return Err("native reviewer did not provide an exact, actionable verdict".into()),
-        };
-        self.record["batch_review_receipts"][&id] = run.clone();
-        if matches!(verdict, Verdict::RequestChanges) {
-            let text = run["text"].as_str().ok_or("missing review findings")?;
-            native_writer::rounds::observe(
-                &mut self.host,
-                &mut self.record,
-                head,
-                "review_finding",
-                native_writer::high_med(text),
-                text,
-            )?;
-        }
-        self.save_review(run, verdict);
-        stage::reached(&mut self.record, stage::Reached::Reviewed, head);
-        self.host.save(&self.record)?;
-        Ok(Review {
-            verdict,
-            review: id,
-        })
+        self.store_review(head, run)
+    }
+
+    /// Resume the saved review without spending a step attempt on admission waits.
+    fn review_attempt(
+        &mut self,
+        head: &str,
+        stamp: &str,
+    ) -> Result<pg_spawnd::step_runner::ReviewAttempt, String> {
+        self.batch_review(head, stamp)
+    }
+
+    /// Keep a deferred writer available for batch-steps to reopen.
+    fn finish_waiting(&mut self, reason: &str) -> Result<(), String> {
+        self.record["status"] = json!("waiting");
+        self.record["reason"] = json!(reason);
+        self.record["pid"] = Value::Null;
+        self.host.save(&self.record)
     }
 
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String> {

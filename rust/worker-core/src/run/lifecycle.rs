@@ -230,7 +230,19 @@ pub fn recover(state: &Path) -> io::Result<()> {
 
 /// Publish a snapshot, failing a native startup write whose cancellation already settled.
 pub fn publish(state: &Path, path: &Path, record: &Value) -> io::Result<()> {
-    publish_snapshot(state, path, record, None)
+    publish_snapshot(state, path, record, None, false)
+}
+
+/// Reannounce the run after a chain receipt changes without changing its lifecycle status.
+pub(super) fn chain_changed(state: &Path, run: &str) -> io::Result<()> {
+    let path = super::record::run_dir(state, run)
+        .map_err(io::Error::other)?
+        .join("record.json");
+    if let Some(bytes) = read_optional(&path)? {
+        let record = serde_json::from_slice(&bytes)?;
+        publish_snapshot(state, &path, &record, Some(&record), true)?;
+    }
+    Ok(())
 }
 
 /// Apply a recovered outcome only while the published snapshot still matches its evidence.
@@ -240,7 +252,7 @@ pub fn publish_recovered(
     before: &Value,
     after: &Value,
 ) -> io::Result<()> {
-    publish_snapshot(state, path, after, Some(before))
+    publish_snapshot(state, path, after, Some(before), false)
 }
 
 /// Use the journal for native records and serialize legacy cancellation projections in place.
@@ -329,6 +341,7 @@ fn publish_snapshot(
     path: &Path,
     record: &Value,
     expected: Option<&Value>,
+    chain_changed: bool,
 ) -> io::Result<()> {
     let relative = path
         .strip_prefix(state)
@@ -354,7 +367,7 @@ fn publish_snapshot(
                 Ok(())
             };
         }
-        if projection(&saved) == projection(record) {
+        if !chain_changed && projection(&saved) == projection(record) {
             return atomic_write_private(path, &serde_json::to_vec_pretty(record)?);
         }
     }
@@ -387,6 +400,13 @@ pub fn page(state: &Path, mut cursor: u64) -> io::Result<Value> {
             .row(cursor)?
             .ok_or_else(|| invalid("missing lifecycle entry"))?;
         let mut row = projection(&entry.record);
+        if let Some(run) = row["run_id"].as_str() {
+            let controller = super::review_signal::is_origin_copy(&entry.record);
+            let chain = super::chain_record::owned(state, run, controller);
+            if !chain.is_empty() {
+                row["chain"] = Value::Object(chain);
+            }
+        }
         row["seq"] = json!(cursor);
         rows.push(row);
     }

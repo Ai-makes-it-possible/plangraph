@@ -198,6 +198,7 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     }
     let worktree = Path::new(text(&record, "cwd")?).to_path_buf();
     record["review_dir"] = json!(directory.join("reviews"));
+    record["batch_review_pair"] = json!(card["required_review_pair"] == true);
     pg_spawnd::lane_guard::publish_marker(&request, &mut record);
     let mut host = Host::from_request(&request, &record, path)?;
     host.configure(&request)?;

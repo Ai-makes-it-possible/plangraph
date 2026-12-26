@@ -22,6 +22,10 @@ substring (no longer matched under `pgrep -x --`) with a systemd unit name
 
 ## Local review result capture
 
+The supervisor can bind a remote-free disposable checkout to the registered
+source when both contain the same pinned comparison and the checkout is clean
+at the exact head. The sealed result remains readable after checkout cleanup.
+
 For reviews pinned to a registered checkout and exact diff, the Rust supervisor
 saves the complete rendered answer when the terminal attempt supplies a serving
 witness. The private artifact binds the repository, item scope, range, and

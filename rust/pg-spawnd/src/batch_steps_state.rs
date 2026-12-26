@@ -156,6 +156,7 @@ impl Files {
                 "launch-receipt.json",
                 "landing-stop.json",
                 "batch-steps-claim.json",
+                "chain",
                 "native.log",
                 "native.last",
                 "ledger.jsonl",
@@ -385,6 +386,11 @@ impl StageSink for BatchSink {
         Ok(())
     }
 
+    /// Clear the saved intent while retaining the checkpoint before this review.
+    fn defer_review(&mut self) -> Result<(), String> {
+        remove_intent(&self.intent_path)
+    }
+
     fn record(&mut self, steps: &BatchSteps) -> Result<(), String> {
         self.record_checkpoint(steps)?;
         if steps
@@ -430,6 +436,7 @@ mod tests {
         )
         .unwrap();
         for name in [
+            "chain",
             "native.log",
             "native.last",
             "ledger.jsonl",

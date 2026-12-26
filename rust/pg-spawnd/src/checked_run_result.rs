@@ -40,20 +40,53 @@ pub(crate) fn repository(card: &Value, checkout: &Path) -> Option<String> {
     repository_in(card, checkout, &crate::prompt::repos())
 }
 
-/// Match an admitted checkout against one explicit registry.
+/// Match a worktree or bind a detached clone to its registered source and exact comparison.
 pub(crate) fn repository_in(
     card: &Value,
     checkout: &Path,
     repos: &std::collections::BTreeMap<String, pg_worker_core::hosts::RepoEntry>,
 ) -> Option<String> {
     let observed = common_dir(checkout)?;
+    let reference = &card["diff_ref"];
     let requested = card["diff_ref"]["repo_id"].as_str();
     let mut matching = repos.iter().filter(|(id, entry)| {
+        let root = Path::new(&entry.root);
+        let common = common_dir(root);
+        let source_matches = || match reference["repo"].as_str() {
+            Some(source) => common
+                .as_ref()
+                .is_some_and(|dir| common_dir(Path::new(source)).as_ref() == Some(dir)),
+            None => requested.is_some(),
+        };
         requested.is_none_or(|requested| requested == id.as_str())
-            && common_dir(Path::new(&entry.root)).as_ref() == Some(&observed)
+            && (common.as_ref() == Some(&observed)
+                || source_matches() && same_comparison(root, checkout, reference))
     });
     let (repository, _) = matching.next()?;
     matching.next().is_none().then(|| repository.clone())
+}
+
+/// A separate clone must be clean at the exact head and agree with the registered source's diff.
+fn same_comparison(source: &Path, checkout: &Path, reference: &Value) -> bool {
+    let Some(head) = reference
+        .get("head_sha")
+        .or_else(|| reference.get("head"))
+        .and_then(Value::as_str)
+        .filter(|head| valid_sha(head))
+    else {
+        return false;
+    };
+    if pg_worker_core::seat_pool::verify_review_head(checkout, head).is_err()
+        || !crate::cli_review::git(checkout, &["remote"]).is_ok_and(|remotes| remotes.is_empty())
+    {
+        return false;
+    }
+    let dispatch = |path| {
+        crate::cli_review::Dispatch::new(path, head.into(), reference)
+            .ok()
+            .and_then(|dispatch| dispatch.binding)
+    };
+    dispatch(source).is_some_and(|binding| dispatch(checkout) == Some(binding))
 }
 
 /// Enroll the local result producer when admission has pinned a repository and review scope.

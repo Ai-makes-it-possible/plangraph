@@ -58,6 +58,11 @@ metadata. Process and host measurements come from the owning observation.
 
 ## Owner projection
 
+The owner journal carries private chain receipts with the run projection.
+Receiver writes require a dispatcher receipt bound to the host that supplied
+the page. A fetched receipt may advance a prior copy from the same owner.
+Locally owned receipts retain their ownership and contents.
+
 The dispatcher stores the latest owner metadata and the last contiguous cursor
 for each host in `run-lifecycle/owner-projection.json`. A successful read can
 advance this cursor only with a complete page. A failed or discontinuous page

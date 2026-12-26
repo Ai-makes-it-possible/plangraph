@@ -42,6 +42,20 @@ up to a 90-second delay. The next launch discards an invalid or out-of-range
 reservation. Stale base refusals show the refresh command
 `git fetch && git merge origin/main`.
 
+## Saved batch review
+
+For a batch head that fits one review, `pg-spawnd batch-steps` verifies
+`chain/write.json` against the admitted repository, ordered item roster, head
+and green check stamp. It asks for one reviewer outside all writer families.
+Set `required_review_pair` on the admitted card to request a pair. Heads that
+need a split use the existing split dispatch.
+
+The writer's `chain/vote.json` records the covered range, seat identity, verdict,
+finding counts and any guarded-path declaration. An unavailable seat or changed
+base leaves an outcome of `waiting` with a reason and next try. The next
+`batch-steps` invocation starts from the saved review checkpoint and checks for
+the existing pending seat before dispatching.
+
 ## Writer lifecycle
 
 The writer supervisor samples available filesystem bytes on the host at the

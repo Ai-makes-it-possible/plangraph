@@ -53,7 +53,18 @@ fn remove(path: &Path) -> Result<(), String> {
 }
 
 /// Recover a completed review once. A test gap can be retried with the resumed writer's ticket.
-pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option<Value>, String> {
+#[cfg(test)]
+fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option<Value>, String> {
+    recover_review(state, pending, head, false)
+}
+
+/// Keep the batch receipt replayable until the review checkpoint is saved.
+pub(crate) fn recover_review(
+    state: &Path,
+    pending: &Path,
+    head: &str,
+    retain: bool,
+) -> Result<Option<Value>, String> {
     let _lock = receipt_lock(pending)?;
     let ready = pending.with_extension("ready.json");
     if let Some(result) = read_pending(&ready)? {
@@ -61,7 +72,9 @@ pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option
             return Err("late review head mismatch".into());
         }
         remove(pending)?;
-        remove(&ready)?;
+        if !retain {
+            remove(&ready)?;
+        }
         return Ok((!missing_driver_tests(&result)).then_some(result));
     }
     let Some(request) = read_pending(pending)? else {
@@ -72,6 +85,17 @@ pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option
     }
     let record = match read_run(state, &request) {
         Ok(record) => record,
+        Err(error) if retain => {
+            if request["expected_end"]
+                .as_f64()
+                .is_some_and(|deadline| now() < deadline + GRACE_SECONDS)
+            {
+                return Ok(Some(pending_result(&request)));
+            }
+            return Err(format!(
+                "pending review record unavailable after its deadline: {error}"
+            ));
+        }
         Err(_) => {
             discard(pending, &request)?;
             return Ok(None);
@@ -80,8 +104,14 @@ pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option
     if response_live(&record) {
         return Ok(Some(pending_result(&request)));
     }
-    Ok(finish_pending(state, pending, &request, &record, None)?
-        .filter(|result| !missing_driver_tests(result)))
+    Ok(finish_pending(
+        state,
+        pending,
+        &request,
+        &record,
+        retain.then_some(ready.as_path()),
+    )?
+    .filter(|result| !missing_driver_tests(result)))
 }
 
 fn response_live(record: &Value) -> bool {
@@ -308,6 +338,34 @@ mod tests {
         assert_eq!(result["verdict"], "ACCEPT");
         assert!(recover(dir.path(), &pending, "abc").unwrap().is_none());
     }
+
+    /// A batch restart reuses the same pending seat and its later exact-head decision.
+    #[test]
+    fn batch_review_reopens_the_same_seat_until_its_decision_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let pending = dir.path().join("review-receipt.json");
+        let request = json!({"head":"abc","run_id":"run-fixture","expected_end":now()+10.0,
+            "changed_paths":["src/lib.rs"]});
+        save_pending(&pending, &request).unwrap();
+        let run = dir.path().join("runs/run-fixture/record.json");
+        let mut record = json!({"run_id":"run-fixture","head_sha":"abc","host":"fixture-worker",
+            "status":"queued","stdout_tail":"FILES READ: src/lib.rs\nVERDICT: ACCEPT"});
+        save_pending(&run, &record).unwrap();
+        let read = || {
+            recover_review(dir.path(), &pending, "abc", true)
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(read()["status"], "review_running");
+        assert_eq!(read()["run_id"], "run-fixture");
+        record["status"] = json!("completed");
+        save_pending(&run, &record).unwrap();
+        let result = read();
+        assert_eq!(result["verdict"], "ACCEPT");
+        fs::remove_file(run).unwrap();
+        assert_eq!(read(), result);
+    }
+
     #[test]
     fn failed_run_with_accept_text_retires_without_a_verdict() {
         check_retired("failed", json!(["src/lib.rs"]));

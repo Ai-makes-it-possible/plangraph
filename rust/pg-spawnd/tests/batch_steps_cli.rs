@@ -255,6 +255,41 @@ fn killed_batch_steps_resumes_with_original_session() {
 }
 
 #[test]
+/// The dispatcher clears a wait intent and reuses the saved head in a fresh process.
+fn batch_steps_waits_then_reviews_once_without_another_write() {
+    let fixture = Fixture::new();
+    let waiting = fixture.run("no-seat");
+    assert_eq!(waiting.code, Some(0));
+    assert_eq!(waiting.json()["outcome"], "waiting");
+    let head = waiting.json()["head"].clone();
+    assert_eq!(fixture.rows().len(), 4);
+    assert!(!fixture
+        .steps()
+        .with_file_name("batch-steps-intent.json")
+        .exists());
+
+    let resumed = fixture.run("accept");
+    assert_eq!(resumed.code, Some(0));
+    assert_eq!(resumed.json()["outcome"], "joined");
+    assert_eq!(fixture.rows()[4]["step"]["head"], head);
+    assert_eq!(fixture.rows()[4]["stage"]["attempt"], 1);
+    assert_eq!(
+        fixture.calls(),
+        [
+            "claim",
+            "worktree",
+            "write",
+            "fast_checks",
+            "wait-for-seat",
+            "review",
+            "push",
+            "ci_class",
+            "train_join",
+        ]
+    );
+}
+
+#[test]
 fn batch_steps_refuses_mismatched_or_uncertain_resume() {
     let fixture = Fixture::new();
     fixture.interrupt("after-review");

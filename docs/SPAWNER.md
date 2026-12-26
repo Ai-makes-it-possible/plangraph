@@ -367,7 +367,7 @@ The run records the leg, deadline, prompt size and patch size where available.
 The [review leg catalog](../catalog/review-leg-limits.json) supplies the default
 changed-line and wall-clock ceilings. A route can tighten either ceiling.
 Within its retry budget, a split scope sends the same prompt and patch to the
-next eligible leg in its required review slot. A gone model, a repeated provider refusal and an ended writer run stop dispatch, and scopes hold only changed files: see [review in parts](REVIEW-METHOD.md#review-in-parts).
+next eligible leg in its required review slot. A gone model, a repeated provider refusal and an ended writer run stop dispatch. A split requires an ancestral base and at most 40 scopes. See [review in parts](REVIEW-METHOD.md#review-in-parts).
 When attempts overlap, a change request takes precedence over a pass. A pass
 waits for any still-running attempt within the review deadline.
 
