@@ -2,4 +2,5 @@
 - A `Closes:` row now closes a decision-only item in one `md-sync` pass. When the Keeper cannot close it, the item stays in review and the sync log names the missing part.
 - Keeper's decision-close wrappers ignore unused request values, including numbers outside the range of a floating-point value.
 - The router closes an open decision-only item with one `close --decision-ref` call and no claim. A refusal names the missing token, review tier, evidence kind or dependency.
+- The router can also use `close --decision-ref` to answer an open, claimed or in-review question from a protected decision row that names the question in `Closes:`.
 - The oversight check `keeper.routes` alarms when the running Keeper lacks a route of `origin/main`.

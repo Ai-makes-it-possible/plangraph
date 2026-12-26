@@ -96,3 +96,53 @@ fn with_note<'py>(py: &'py Python, original: &Object<'py>, note: &str) -> Result
     op.method("__setitem__", &[&py.text("fields")?, &fields])?;
     Ok(op)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keeper_policy::decision_sync::held;
+    use crate::keeper_policy::refresh_preview::python::decision_sync::tests::interpreter_in;
+
+    /// A held close updates an existing edit's note and preserves the caller's other values.
+    #[test]
+    fn a_held_close_updates_an_existing_edit_without_rewriting_other_values() {
+        let Some(py) = interpreter_in(
+            module_path!(),
+            "a_held_close_updates_an_existing_edit_without_rewriting_other_values",
+        ) else {
+            return;
+        };
+        let body = py.module("json").unwrap().method("loads", &[&py.text(
+            r#"{"ops":[{"op":"edit","key":"demo:S","unused":1e999,"fields":{"note":"before","unused":-1e999}},{"op":"legacy_state","key":"demo:S","state":"in_review","note":"router D-7001: Closes demo:S"}]}"#,
+        ).unwrap()]).unwrap();
+        let request = Ops::read(&py, &body).unwrap().unwrap();
+        let moves = held(&request.view);
+        let (sent, added) = request
+            .splice(&py, &body, &[(&moves[0], "after".into())])
+            .unwrap();
+        assert_eq!(added, BTreeSet::from([2, 3]));
+        let ops = field(&py, &sent, "ops").unwrap();
+        let entry = |index| {
+            ops.method("__getitem__", &[&py.int(index).unwrap()])
+                .unwrap()
+        };
+        let before = &request.originals[0];
+        let after = entry(0);
+        assert_ne!(after.value, before.value);
+        assert_eq!(entry(1).value, request.originals[1].value);
+        let original_fields = field(&py, before, "fields").unwrap();
+        let fields = field(&py, &after, "fields").unwrap();
+        assert_ne!(fields.value, original_fields.value);
+        assert!(says(
+            &py,
+            &field(&py, &original_fields, "note").unwrap(),
+            "before"
+        )
+        .unwrap());
+        assert!(says(&py, &field(&py, &fields, "note").unwrap(), "after").unwrap());
+        for (original, sent) in [(before, &after), (&original_fields, &fields)] {
+            let unused = field(&py, original, "unused").unwrap();
+            assert_eq!(field(&py, sent, "unused").unwrap().value, unused.value);
+        }
+    }
+}

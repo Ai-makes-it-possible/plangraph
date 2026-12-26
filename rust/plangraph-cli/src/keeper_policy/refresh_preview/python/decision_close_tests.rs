@@ -1,7 +1,7 @@
 //! The router's close of an open decision-only item, against Keeper's own Store.
 use super::super::{
     decision_sync::tests::{interpreter_in, store::Keeper, Decisions, LOG},
-    Object, Python,
+    Python,
 };
 use serde_json::{json, Value};
 
@@ -11,7 +11,7 @@ fn row(cell: &str) -> String {
     format!("| D-7001 | 2026-12-23 | {cell} | router |\n")
 }
 
-/// Call the store's verb as the API route does; a refusal comes back as its text.
+/// Call the API close route and return a refusal as its text.
 fn close(
     py: &Python,
     keeper: &Keeper<'_>,
@@ -39,16 +39,19 @@ fn close(
             .unwrap();
         auth.method("authenticate", &[&conn, &token]).unwrap()
     };
-    let kwargs: [(&str, &Object); 1] = [("decision_ref", &py.text(decision).unwrap())];
-    let call = py
-        .module("functools")
-        .unwrap()
-        .attr("partial")
-        .unwrap()
-        .call(&[&keeper.store.attr("close_on_decision").unwrap()], &kwargs)
+    let body = py
+        .json(&json!({"key": key, "decision_ref": decision}))
         .unwrap();
-    match call
-        .call_preserving_error(&[&principal, &py.text(key).unwrap()], || Ok(()))
+    let need = py.module("operator").unwrap().attr("getitem").unwrap();
+    let route = py
+        .module("plangraph.keeper.api_routes")
+        .unwrap()
+        .attr("ROLE_CHECKED_VERBS")
+        .unwrap()
+        .method("__getitem__", &[&py.text("close_on_decision").unwrap()])
+        .unwrap();
+    match route
+        .call_preserving_error(&[&keeper.store, &principal, &body, &need], || Ok(()))
         .unwrap()
     {
         Some(reply) => Ok(reply.decode_json().unwrap()),
@@ -166,6 +169,46 @@ fn the_router_closes_a_declared_item_from_open_in_one_call() {
     assert_eq!(count(&py, &keeper, events), 1);
 }
 
+/// The decision close command answers a question at every active state.
+#[test]
+fn a_decision_answers_an_active_question() {
+    let Some(py) = interpreter_in(module_path!(), "a_decision_answers_an_active_question") else {
+        return;
+    };
+    for state in ["open", "claimed", "in_review"] {
+        let keeper = Keeper::new(&py, "unused");
+        let log = format!(
+            "{}| D-7002 | 2026-12-23 | Closes: demo:Q — choose Yes | router |\n",
+            row("Closes: demo:S")
+        );
+        keeper.decisions.publish(LOG, &log, "main");
+        // Older records may already have a claim or be in review when answered.
+        let sql = py
+            .text(
+                "UPDATE items SET state=?, note='no deploy needed: a question' WHERE key='demo:Q'",
+            )
+            .unwrap();
+        keeper
+            .store
+            .attr("conn")
+            .unwrap()
+            .method(
+                "execute",
+                &[&sql, &py.arguments(&[&py.text(state).unwrap()]).unwrap()],
+            )
+            .unwrap();
+        py.bind_direct_decision_close(&keeper.store).unwrap();
+        assert!(close(&py, &keeper, "router", "demo:Q", "D-7001").is_err());
+        assert_eq!(keeper.item("demo:Q")["state"], state);
+        let reply = close(&py, &keeper, "router", "demo:Q", "D-7002").unwrap();
+        assert_eq!(reply["state"], "done");
+        assert_eq!(reply["decision_id"], "D-7002");
+        assert_eq!(keeper.item("demo:Q")["state"], "done");
+        let events = "SELECT COUNT(*) FROM events WHERE type='answered' AND key='demo:Q'";
+        assert_eq!(count(&py, &keeper, events), 1);
+    }
+}
+
 /// Each missing piece is named, and a refused close leaves no evidence, event or state change.
 #[test]
 fn each_refusal_names_the_missing_piece_and_keeps_the_item_open() {
@@ -212,13 +255,6 @@ fn each_refusal_names_the_missing_piece_and_keeps_the_item_open() {
             "demo:K",
             "D-7001",
             "needs evidence_kinds",
-        ),
-        (
-            named("demo:Q"),
-            "router",
-            "demo:Q",
-            "D-7001",
-            "the answer verb closes it",
         ),
         (
             named("demo:B"),

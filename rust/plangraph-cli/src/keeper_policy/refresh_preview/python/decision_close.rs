@@ -1,5 +1,4 @@
-//! The router closes a declared decision-only item that is still open, in one call and with no
-//! claim. Every other request reaches Keeper's own close.
+//! The router closes declared open decision-only items and answers questions by decision ID.
 use super::{
     batch::{invoke, method},
     decision_reads::{field, says, text},
@@ -25,7 +24,7 @@ static RUN: MethodDef = method(c"native_direct_close", direct_close);
 static COMMIT: MethodDef = method(c"native_direct_close_commit", commit);
 
 impl Python {
-    /// Take the router's close of an open item ahead of the store's claimed route.
+    /// Handle the router's open-item and question closes ahead of the store's claimed route.
     pub(in super::super) fn bind_direct_decision_close(&self, store: &Object<'_>) -> Result<()> {
         let original = store.attr_or_none("close_on_decision")?;
         if !original.truth()? {
@@ -43,7 +42,7 @@ fn run<'py>(callable: &Object<'py>, args: &[&Object<'py>]) -> Result<Option<Obje
     callable.call_preserving_error(args, || Ok(()))
 }
 
-/// Route one `close_on_decision` call: an open item closed by the router is closed here.
+/// Route the router's decision reference to the question answer or open-item close.
 unsafe extern "C" fn close_on_decision(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let options = py.dict()?;
@@ -64,16 +63,23 @@ unsafe extern "C" fn close_on_decision(original: Raw, args: Raw, kwargs: Raw) ->
         let eligible = batch.value == py.module("builtins")?.attr("None")?.value
             && says(py, &principal.attr("role")?, "router")?
             && text(py, &decision)?.as_deref().is_some_and(is_decision_id);
-        let open = eligible && {
-            let Some(item) = run(&store.attr("_item")?, &[&args.tuple_at(1)?])? else {
-                return Ok(None);
-            };
-            says(py, &field(py, &item, "state")?, "open")?
-        };
-        if !open {
+        if !eligible {
             return original.forward_keywords(&args, kwargs);
         }
         let key = args.tuple_at(1)?;
+        let Some(item) = run(&store.attr("_item")?, &[&key])? else {
+            return Ok(None);
+        };
+        if says(py, &field(py, &item, "kind")?, "question")? {
+            let reference = py.text(&format!("See decision {}.", py.decode(&decision)?))?;
+            return run(
+                &store.attr("answer")?,
+                &[&principal, &key, &reference, &decision],
+            );
+        }
+        if !says(py, &field(py, &item, "state")?, "open")? {
+            return original.forward_keywords(&args, kwargs);
+        }
         let data = py.arguments(&[&store, &principal, &key, &decision])?;
         let close = py.scoped_callable(&RUN, &data)?;
         run(
@@ -91,13 +97,8 @@ fn is_decision_id(value: &str) -> bool {
 }
 
 /// What keeps `item` from a close without a claim, one missing piece per refusal.
-fn undeclared(py: &Python, item: &Object<'_>, decision: &str) -> Result<Option<String>> {
+fn undeclared(py: &Python, item: &Object<'_>) -> Result<Option<String>> {
     let key = text(py, &field(py, item, "key")?)?.unwrap_or_else(|| "?".into());
-    if says(py, &field(py, item, "kind")?, "question")? {
-        return Ok(Some(format!(
-            "{key} is a question; the answer verb closes it with decision_id {decision}"
-        )));
-    }
     let tier = field(py, item, "review_tier")?;
     if !says(py, &tier, "none")? {
         let tier: Value = tier.decode_json()?;
@@ -147,11 +148,13 @@ unsafe extern "C" fn direct_close(data: Raw, args: Raw) -> Raw {
         let Some(item) = run(&store.attr("_get_or_refuse")?, &[&key])? else {
             return Ok(None);
         };
-        // The routing read came first: a claim in between brings the claimed route's gates.
-        if !says(py, &field(py, &item, "state")?, "open")? {
+        // A claim or a change to question kind since routing needs a fresh dispatch.
+        if !says(py, &field(py, &item, "state")?, "open")?
+            || says(py, &field(py, &item, "kind")?, "question")?
+        {
             return refused(py, "conflict", "item row changed during close");
         }
-        if let Some(why) = undeclared(py, &item, &id)? {
+        if let Some(why) = undeclared(py, &item)? {
             return refused(py, "bad_state", &why);
         }
         if blocked(py, &store, &item)?.is_none() {

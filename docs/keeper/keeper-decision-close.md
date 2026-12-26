@@ -4,7 +4,7 @@ The alternative `close_on_decision(p, key, decision_ref="D-5024", epoch=E)`
 needs no batch file. The router or the **current claimant** may call it; a
 non-router must supply the current claim epoch (a delegate alone is not enough).
 The item must be `claimed` or `in_review` (the router may also close an `open` one, below), have tier `none`, and declare exactly
-`evidence_kinds: [decision]`, regardless of item kind. A stored `standard`/`high`
+`evidence_kinds: [decision]` for this proof path. A stored `standard`/`high`
 decision-only item closes only through review; claimants still cannot close
 `operator_task` (router or operator answer only). New decision-only declarations
 require the router and tier `none`. Stored reviewed definitions remain readable
@@ -45,7 +45,14 @@ transaction, and a refusal keeps neither. The row on `origin/main` needs both
 whole tokens, `CLOSE demo:A` and `Closes: demo:A`. The item still needs live
 evidence or its `no deploy needed: <reason>` line, and finished dependencies. Each
 refusal names one missing piece: the token, `review_tier`, `evidence_kinds` or
-the dependency. A question is not closed this way: the `answer` verb closes it.
+the dependency.
+
+For a `kind=question` item, the router can use the same command from `open`,
+`claimed` or `in_review`. Keeper uses the answer workflow and records an
+`answered` event that refers to the decision. The protected decision row must
+name the question in its `Closes:` list. The question does not need a claim
+epoch, a separate `CLOSE` token or pre-attached decision evidence. Keeper still
+checks the question's live evidence or its `no deploy needed: <reason>` line.
 
 CLI usage for a claimed item (after attaching the matching decision evidence):
 
