@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_python;
+use saphyr::{LoadableYamlNode, Yaml};
 
 /// Match the browser workflow and use the live Postgres inventory for both command forms.
 #[test]
@@ -44,9 +45,26 @@ fn ci_select_entry_class_commands_match_the_selected_suite() {
     };
     let browser = commands(&plan, "browser", &checkout, "HEAD^", "HEAD").unwrap();
     let workflow = std::fs::read_to_string(repository.join(".github/workflows/tests.yml")).unwrap();
-    assert!(workflow
-        .lines()
-        .any(|line| line.trim() == format!("command: python {}", browser[0][1..].join(" "))));
+    let docs = Yaml::load_from_str(&workflow).unwrap();
+    let steps = docs[0]
+        .as_mapping_get("jobs")
+        .and_then(|jobs| jobs.as_mapping_get("browser"))
+        .and_then(|job| job.as_mapping_get("steps"))
+        .and_then(Yaml::as_sequence)
+        .unwrap();
+    let run = steps
+        .iter()
+        .find(|step| step.as_mapping_get("name").and_then(Yaml::as_str) == Some("browser tests"))
+        .unwrap();
+    let command = run
+        .as_mapping_get("with")
+        .and_then(|with| with.as_mapping_get("command"))
+        .and_then(Yaml::as_str)
+        .unwrap();
+    assert_eq!(
+        command.lines().next().unwrap(),
+        format!("python {}", browser[0][1..].join(" "))
+    );
     assert_eq!(browser[0][0], checkout.python);
 
     let root = checkout.root.to_str().unwrap();

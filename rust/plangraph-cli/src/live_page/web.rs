@@ -241,15 +241,24 @@ fn published_agents(web: &Web) -> Option<Vec<u8>> {
             .stdin(Stdio::null());
         pg_worker_core::host_command::capture_task(&mut command, PUBLISH_LIMIT)
     };
-    let output = match run(Path::new("pg-spawnd")) {
+    let output = spawner_inventory(web.env.get("HOME").map(Path::new), run).ok()?;
+    output.status.success().then_some(output.stdout)
+}
+
+/// Find the same spawner in an interactive shell and in a service with a reduced PATH.
+/// The installed fallback requires a nonempty home directory.
+pub(super) fn spawner_inventory(
+    home: Option<&Path>,
+    mut run: impl FnMut(&Path) -> io::Result<std::process::Output>,
+) -> io::Result<std::process::Output> {
+    match run(Path::new("pg-spawnd")) {
         // A service unit may lack the folder that host-sync installs into.
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            run(&Path::new(web.env.get("HOME")?).join(".local/bin/pg-spawnd"))
+            let home = home.filter(|path| !path.as_os_str().is_empty());
+            run(&home.ok_or(error)?.join(".local/bin/pg-spawnd"))
         }
         output => output,
     }
-    .ok()?;
-    output.status.success().then_some(output.stdout)
 }
 
 /// Add the named data files that exist. Returns why one that exists was left out.
@@ -286,8 +295,10 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
         Ok(settings) => found.push(("settings.json", settings)),
         Err(reason) => faults.push(format!("settings.json: left out, {reason}")),
     }
+    if let Some(path) = &web.groups {
+        found.push(("groups.json", groups_source(path)?));
+    }
     for (name, path) in [
-        ("groups.json", web.groups.clone()),
         (
             "pull-requests.json",
             Some(cfg.out.join("pull-requests.json")),
@@ -341,6 +352,25 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
         files.insert("telemetry.json".into(), telemetry);
     }
     Ok(faults)
+}
+
+/// Keep the groups source clock when a new release rewrites the copied bytes.
+fn groups_source(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    Ok(
+        web_source::file_with_metadata(path, "groups.json")?.map(|(bytes, metadata)| {
+            let Ok(mut groups) =
+                serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes)
+            else {
+                return bytes;
+            };
+            let stamp = metadata
+                .modified()
+                .ok()
+                .map(|time| chrono::DateTime::<chrono::Utc>::from(time).timestamp());
+            groups.insert("source_modified_at".into(), serde_json::json!(stamp));
+            serde_json::Value::Object(groups).to_string().into_bytes()
+        }),
+    )
 }
 
 #[cfg(test)]

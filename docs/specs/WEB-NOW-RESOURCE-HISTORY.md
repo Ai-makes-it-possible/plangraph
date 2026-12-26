@@ -20,6 +20,7 @@ Each frame also holds, per computer, the listed agents with the role `implement`
 
 ## Call paths
 The existing five-minute read in deploy/systemd/plangraph-agents-view.service records the numbers before agent carry-forward. Once per release live_page/web_history.rs projects them into resource-history.json, which Now opens on its own route. The projection uses computer names from the same published agents.json and disk indices within those computers. Now accepts the host index from older releases of the file.
+The connection audit reads `last_observed_at`, the newest included frame's Unix timestamp, to check history freshness.
 
 ## Reuse
 Use worker-core's private lock and atomic record replacement. Use the existing agent view's host contact and resource fields and the same reusable gap-aware chart as Telemetry.

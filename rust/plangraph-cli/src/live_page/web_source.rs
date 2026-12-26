@@ -15,6 +15,14 @@ fn refused(label: &str) -> io::Error {
 
 /// The bytes of a regular file, or `None` when there is none.
 pub(super) fn file(path: &Path, label: &str) -> io::Result<Option<Vec<u8>>> {
+    file_with_metadata(path, label).map(|found| found.map(|(bytes, _)| bytes))
+}
+
+/// Read the source bytes and metadata from the same open file.
+pub(super) fn file_with_metadata(
+    path: &Path,
+    label: &str,
+) -> io::Result<Option<(Vec<u8>, fs::Metadata)>> {
     let opened = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -23,16 +31,17 @@ pub(super) fn file(path: &Path, label: &str) -> io::Result<Option<Vec<u8>>> {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(_) if fs::symlink_metadata(path).is_ok_and(|meta| !meta.is_file()) => {
-            return Err(refused(label))
+            return Err(refused(label));
         }
         Err(error) => return Err(error),
     };
-    if !file.metadata()?.is_file() {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
         return Err(refused(label));
     }
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
-    Ok(Some(bytes))
+    Ok(Some((bytes, metadata)))
 }
 
 /// Add the files of a folder under `prefix`, except the named top entries. A folder that is

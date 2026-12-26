@@ -62,7 +62,7 @@ pub(super) fn publish(
         chart.reason.clone_from(&reason);
     }
     charts.extend(observed);
-    encode(today, charts)
+    encode(now, charts)
 }
 
 /// Name legacy render variables and where to move them without logging their values.
@@ -101,14 +101,15 @@ fn collector_env(
 }
 
 /// If the projection cannot fit as a whole, publish every metric with the budget failure.
-fn encode(today: i64, mut charts: Vec<Chart>) -> Vec<u8> {
-    let value = json!({"today":today,"charts":charts});
+fn encode(now: i64, mut charts: Vec<Chart>) -> Vec<u8> {
+    let today = now.div_euclid(DAY) * DAY;
+    let value = json!({"today":today,"generated_at":now,"charts":charts});
     web_history::bounded(&value, || {
         for chart in &mut charts {
             chart.series.clear();
             chart.missing = "The telemetry projection exceeded its publication limit.";
         }
-        json!({"today":today,"charts":charts})
+        json!({"today":today,"generated_at":now,"charts":charts})
     })
 }
 
