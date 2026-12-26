@@ -116,6 +116,10 @@ test("WEB-NEXT-DETAILS-REST: every state survives a reload and Back returns to t
     if (i !== 1) await expect(details).toContainText(`Description of ${state}`)
     await expect(details).toContainText(`Check for ${state}`)
     await expect(details).toContainText("no phase")
+    for (const label of ["Owner", "Review tier", "Estimate"]) {
+      const fact = details.locator("dl > div").filter({ has: page.getByText(label, { exact: true }) })
+      await expect(fact.locator("dd")).toHaveText("Not available")
+    }
     await expect(details).not.toContainText("[object")
     if (i === 1) {
       await expect(details).toContainText(long)

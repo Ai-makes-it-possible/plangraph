@@ -44,14 +44,16 @@ test("the project and its items distinguish deployment dispositions", async ({ a
   const dispositions = [["pending", "Merged"], ["deployed", "In production"], ["nothing_to_deploy", "Nothing to install"], ["unknown", "Not known"]] as const
   const done = dispositions.map(([deployment_status], i) => item("alpha", `DEP-${i}`, "done", "SCREENS", [], { deployment_status }))
   const total = { done: 4, merged: 1, deployed: 1, nothing_to_deploy: 1, unknown: 1 }
+  const zero = { done: 0, merged: 0, deployed: 0, nothing_to_deploy: 0, unknown: 0 }
   app.files["plan.json"] = plan([...items.filter((entry) => entry.key !== "alpha:A-4"), ...done], {
-    deployment_progress: { alpha: { total, phases: { SCREENS: total } } },
+    deployment_progress: { alpha: { total, phases: { SCREENS: total } }, harbour: { total: zero } },
   })
   await page.setViewportSize({ width: page.viewportSize()!.width === 1440 ? 1400 : page.viewportSize()!.width, height: page.viewportSize()!.height })
   await app.open()
   const cell = page.locator('[data-project="alpha"]').getByTestId("deployed")
   await expect(cell).toHaveText("1 recorded")
   await expect(cell).toHaveAttribute("title", "1 in production · 1 merged · 1 nothing to install · 1 not known")
+  await expect(page.locator('[data-project="harbour"]').getByTestId("deployed")).toHaveText("0")
   await noSidewaysOverflow(page)
   await page.locator('[data-project="alpha"]').getByRole("link", { name: "alpha" }).click()
   await expect(page.getByTestId("project-deployment")).toHaveText("1 in production · 1 merged · 1 nothing to install · 1 not known")

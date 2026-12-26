@@ -113,11 +113,12 @@ export function ItemDetails({
   const named = phaseTitle(groups, item.project, phase, index.byKey.get(`${item.project}:${phase}`)?.title)
   const groupName = groups.groups.find((entry) => entry.id === group)?.name ?? OTHER_NAME
   const choices = item.choices
+  const unavailable = "Not available"
   const facts: [string, ReactNode][] = [
     ["Priority", item.priority === null ? null : String(item.priority)],
-    ["Owner", item.owner ?? "Not recorded"],
-    ["Review tier", item.reviewTier ?? "Not recorded"],
-    ["Estimate", item.estimateHours === null ? "Not recorded" : `${item.estimateHours} h`],
+    ["Owner", item.owner ?? unavailable],
+    ["Review tier", item.reviewTier ?? unavailable],
+    ["Estimate", item.estimateHours === null ? unavailable : `${item.estimateHours} h`],
     ["Role", item.role],
     ["Claimed by", item.claimedBy],
     ["Created", day(item.createdAt)],

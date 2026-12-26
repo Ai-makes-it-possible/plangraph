@@ -77,6 +77,7 @@ pub(super) fn add(files: &mut Files) {
     };
     let statuses: BTreeMap<_, _> = items
         .iter()
+        .filter(|row| readable_state(row))
         .filter_map(|row| Some((identity(row)?, Disposition::read(&row["deployment"]))))
         .collect();
     for (name, bytes) in files.iter_mut() {
@@ -107,6 +108,14 @@ fn identity(row: &Value) -> Option<(&str, &str)> {
     ))
 }
 
+/// Match the states the plan UI can read before choosing the last row of a key.
+fn readable_state(row: &Value) -> bool {
+    matches!(
+        row["state"].as_str(),
+        Some("open" | "claimed" | "in_review" | "done" | "cancelled")
+    )
+}
+
 /// Project the dispositions onto the rows this reader actually has, one item per key.
 fn project(mut plan: Value, statuses: &BTreeMap<(&str, &str), Disposition>) -> Option<Vec<u8>> {
     let rows = plan.get_mut("items")?.as_array_mut()?;
@@ -116,29 +125,24 @@ fn project(mut plan: Value, statuses: &BTreeMap<(&str, &str), Disposition>) -> O
         let Some((name, key)) = identity(row) else {
             continue;
         };
-        if !matches!(
-            row["state"].as_str(),
-            Some("open" | "claimed" | "in_review" | "done" | "cancelled")
-        ) || !seen.insert(key.to_owned())
-            || row["state"] != "done"
-        {
+        if !readable_state(row) || !seen.insert(key.to_owned()) {
+            continue;
+        }
+        let project = projects.entry(name.to_owned()).or_default();
+        let phase = row["track"]
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .unwrap_or("no phase");
+        let phase = project.phases.entry(phase.to_owned()).or_default();
+        if row["state"] != "done" {
             continue;
         }
         let status = statuses
             .get(&(name, key))
             .copied()
             .unwrap_or(Disposition::Unknown);
-        let project = projects.entry(name.to_owned()).or_default();
-        let phase = row["track"]
-            .as_str()
-            .filter(|name| !name.is_empty())
-            .unwrap_or("no phase");
         project.total.count(status);
-        project
-            .phases
-            .entry(phase.to_owned())
-            .or_default()
-            .count(status);
+        phase.count(status);
         row["deployment_status"] = Value::String(status.name().into());
     }
     if projects.is_empty() {

@@ -31,6 +31,7 @@ The owner's words of 23 December, on the grouping (ITEMS-STAND-IN-LOGICAL-GROUPS
 ## State and ownership
 
 The address owns project, open groups, opened finished phases, phase, item and graph switch (`ui/src/lib/route.ts`). `groups.json` owns groups, phases, names, merged phases (`same_as`) and unsorted items; the page holds no list of them. A phase it does not name is counted and listed under "Not sorted yet". A phase entry with `same_as` and a group gives that group to the phase it names, where that one has none of its own, also when no item stands in the phase of the entry. The switch for all links is kept in the browser. Laid out scenes are kept in memory.
+The viewport places each opened or closed group layout before the next paint. An opened group that fits stays whole when the view leaves room for its neighbours. On the phone the group count and deployment summary share a header row when space allows.
 
 ## Call paths
 
@@ -43,7 +44,7 @@ The layered layout with its grid of unlinked boxes, the flow canvas and the item
 ## Tests
 
 `ui/src/model/graph.test.ts` (Vitest) and `ui/tests/graph.spec.ts` (Playwright, three sizes) cover layout, navigation, filters and scale. G1 to G7 also run through the sorted tests with 14 groups, 100 phases and 3,000 items.
-The pinned-name drag case in `ui/tests/review.spec.ts` attaches pointer-down, pointer-up and click targets from window and document capture if the panel fails to open. The attachment includes the hit-test target and address.
+The pinned-name drag case in `ui/tests/review.spec.ts` logs and attaches pointer-down, pointer-up and click targets from window and document capture if the panel fails to open. The trace includes the hit-test target and address.
 
 ## Non-goals
 

@@ -1,1 +1,1 @@
-- Show Keeper deployment counts by project, enrich reloadable item details with a copyable agent brief, and add a filterable Decisions view. Capture pointer targets when the graph's drag-and-click test fails.
+- Show Keeper deployment counts by project, including zero for a published project with no done items. Enrich reloadable item details with an agent brief that preserves done criteria, dependencies and references when the description is long. Add a filterable Decisions view and capture pointer targets in the browser log when the graph's drag-and-click test fails.

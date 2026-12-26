@@ -37,7 +37,7 @@ export const looking = (page: Page) =>
     return { zoom: m.a, x: (view.width / 2 - m.e) / m.a, y: (view.height / 2 - m.f) / m.a }
   })
 
-/** Check whether a locator's box fits fully in its viewport. */
+/** Check whether the element matching a CSS selector fits inside the selected container. */
 export const within = (page: Page, selector: string, container = '[data-testid="graph"]') =>
   page.evaluate(
     ([selector, container]) => {

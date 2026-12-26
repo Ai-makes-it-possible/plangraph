@@ -36,8 +36,8 @@ Editing items; rendering markup in descriptions; asking another server for names
 
 ## Acceptance
 
-Every state shows its published details after a reload, including a cancellation reason when present in the published activity window. The path shows the project, group, phase and item key. Owner, review tier, estimate, done criteria, choices and the recorded answer use fields from the plan. Done items also show the Keeper's deployment disposition.
-“Copy for an agent” uses the clipboard directly and includes the key, title, published work description and done criteria, dependency states and references. The 4,000-character cap includes the truncation marker.
+Every state shows its published details after a reload, including a cancellation reason when present in the published activity window. The path shows the project, group, phase and item key. Owner, review tier, estimate, done criteria, choices and the recorded answer use fields from the plan. Absent owner, review tier and estimate are shown as “Not available”, including in scoped reader releases. Done items also show the Keeper's deployment disposition.
+“Copy for an agent” uses the clipboard directly and includes the key, title, published work description and done criteria, dependency states and references. The 4,000-character cap includes the truncation marker. It shortens the description first and shares the remaining space across the other sections if they alone exceed the cap.
 Unknown keys are named. Item text wraps without sideways scrolling at 390 px. Back returns to the previous address and Escape steps from item to list to graph.
 
 Written by the implementer together with the change; no separate design review ran.

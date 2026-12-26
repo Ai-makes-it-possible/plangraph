@@ -67,6 +67,25 @@ export function evidenceRows(evidence: Evidence[]): EvidenceRow[] {
 
 const BRIEF_LIMIT = 4_000
 const TRUNCATED = "\n\n[Brief truncated]"
+const GAP = "\n\n"
+
+/** Trim to a UTF-16 budget without leaving half of an emoji or a blank section. */
+function shorten(text: string, room: number): string {
+  return text.slice(0, Math.max(0, room)).replace(/[\uD800-\uDBFF]$/, "").trimEnd()
+}
+
+/** Preserve short sections in full and share the remaining space among longer sections. */
+function fitBriefSections(sections: string[], room: number): string[] {
+  let available = room - (sections.length - 1) * GAP.length
+  const fitted = [...sections]
+  const shortestFirst = sections.map((text, index) => ({ length: text.length, index })).sort((a, b) => a.length - b.length)
+  for (const [rank, { length, index }] of shortestFirst.entries()) {
+    const budget = Math.min(length, Math.floor(available / (sections.length - rank)))
+    fitted[index] = shorten(sections[index]!, budget)
+    available -= budget
+  }
+  return fitted
+}
 
 /** A portable brief made from published text and references, with a marker inside the cap. */
 export function agentBrief(item: Item, index: ItemIndex): string {
@@ -81,14 +100,18 @@ export function agentBrief(item: Item, index: ItemIndex): string {
     ...(item.designRef ? [item.designRef] : []),
     ...evidenceRows(item.evidence).flatMap((row) => row.parts.flatMap((part) => part.href ?? [])),
   ])]
-  const brief = [
+  const required = [
     `${item.key} — ${item.title || item.id}`,
-    parts.body,
     item.doneCriteria && `Done when: ${item.doneCriteria}`,
     dependencies.length && `Dependencies\n${dependencies.join("\n")}`,
     links.length && `Links\n${links.map((link) => `- ${link}`).join("\n")}`,
-  ].filter(Boolean).join("\n\n")
+  ].filter((part): part is string => typeof part === "string" && part.length > 0)
+  const [title, ...rest] = required
+  const brief = [title, parts.body, ...rest].filter(Boolean).join(GAP)
   if (brief.length <= BRIEF_LIMIT) return brief
-  const head = brief.slice(0, BRIEF_LIMIT - TRUNCATED.length).replace(/[\uD800-\uDBFF]$/, "").trimEnd()
-  return head + TRUNCATED
+  const room = BRIEF_LIMIT - TRUNCATED.length
+  const requiredLength = required.join(GAP).length
+  if (requiredLength >= room) return fitBriefSections(required, room).join(GAP) + TRUNCATED
+  const description = shorten(parts.body, room - requiredLength - GAP.length)
+  return [title, description, ...rest].filter(Boolean).join(GAP) + TRUNCATED
 }

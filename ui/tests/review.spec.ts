@@ -82,8 +82,10 @@ test("2: a phase deep in a group keeps the group's name at the top edge", async 
       await expect(page.getByTestId("panel")).toBeVisible()
       return view
     } catch (error) {
+      const trace = JSON.stringify(await events().catch(() => []), null, 2)
+      console.log(`Graph pointer events:\n${trace}`)
       await info.attach("graph pointer events", {
-        body: JSON.stringify(await events().catch(() => []), null, 2),
+        body: trace,
         contentType: "application/json",
       })
       throw error

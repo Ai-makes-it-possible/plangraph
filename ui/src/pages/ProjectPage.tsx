@@ -283,14 +283,16 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
         <h1 className="sr-only">{name}</h1>
         {tree.counts.total > 0 && (
           <>
-            <p className="text-xs text-muted-foreground">{plural(boxes.groups.length, "group")}</p>
-            <div data-testid="project-counts" className="w-full sm:w-auto">
-              <Legend counts={tree.counts} bar={<Progress counts={tree.counts} label={`${name}: share done`} number />} />
+            <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
+              <p>{plural(boxes.groups.length, "group")}</p>
               {tree.counts.done > 0 && (
-                <p data-testid="project-deployment" className="text-xs text-muted-foreground">
+                <p data-testid="project-deployment">
                   {deployed.summary ?? "Deployment not known"}
                 </p>
               )}
+            </div>
+            <div data-testid="project-counts" className="w-full sm:w-auto">
+              <Legend counts={tree.counts} bar={<Progress counts={tree.counts} label={`${name}: share done`} number />} />
             </div>
           </>
         )}

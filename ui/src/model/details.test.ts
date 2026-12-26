@@ -127,8 +127,26 @@ test("the agent brief uses published work, state and links and caps a long Unico
   expect(brief).toContain("alpha:MISSING (state not known)")
   expect(brief).toContain("doc:docs/plans.md")
   expect(brief).toContain("https://github.com/someone/tool/commit/0123456")
-  const capped = agentBrief({ ...task!, description: "🌱".repeat(5000) }, index)
+  const capped = agentBrief({
+    ...task!,
+    description: "🌱".repeat(5000),
+    designRef: "doc:docs/orchard.md",
+  }, index)
   expect(capped.length).toBeLessThanOrEqual(4000)
   expect(capped).toMatch(/\[Brief truncated\]$/)
   expect(capped).not.toMatch(/[\uD800-\uDFFF]/u)
+  expect(capped).toContain("🌱")
+  expect(capped).toContain("Done when: A drawing is ready")
+  expect(capped).toContain("alpha:OLDER (Done)")
+  expect(capped).toContain("alpha:MISSING (state not known)")
+  expect(capped).toContain("doc:docs/orchard.md")
+  expect(capped).toContain("https://github.com/someone/tool/commit/0123456")
+
+  const largeFields = agentBrief({ ...task!, title: "t".repeat(5000), doneCriteria: "d".repeat(5000) }, index)
+  expect(largeFields.length).toBeLessThanOrEqual(4000)
+  expect(largeFields).toMatch(/\[Brief truncated\]$/)
+  expect(largeFields).toContain("alpha:TASK — t")
+  expect(largeFields).toContain("Done when: d")
+  expect(largeFields).toContain("alpha:OLDER (Done)")
+  expect(largeFields).toContain("doc:docs/plans.md")
 })

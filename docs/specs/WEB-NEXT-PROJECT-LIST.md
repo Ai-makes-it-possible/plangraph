@@ -19,7 +19,7 @@ The owner's choice of React and TypeScript below `ui/` (D-7467) and the item tex
 The reader's order is kept in browser storage under `plangraph-ui.project-order`. Start order and paused reasons come from `groups.json` (`projects[]`).
 The Rust publisher reads the version 1 Keeper dispositions from the snapshot used to render the plan. It adds a scalar `deployment_status` to each done item and
 `deployment_progress[project]` with `total` and `phases[track]` counts, using `no phase` for an item without a Keeper track.
-Each count has `done` and its partition `merged` (Keeper `pending`), `deployed`, `nothing_to_deploy` and `unknown`. A missing or unreadable disposition counts as unknown.
+Each count has `done` and its partition `merged` (Keeper `pending`), `deployed`, `nothing_to_deploy` and `unknown`. A missing or unreadable disposition counts as unknown. Published projects and tracks with no done items have zero totals.
 Each reader's totals use only the items in their scoped plan. The reader gets the disposition without the underlying installation duties.
 
 ## Call paths

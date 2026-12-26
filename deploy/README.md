@@ -41,7 +41,7 @@ A release is written into a temporary folder below `releases/`, checked, synced,
 
 | Data file | Source |
 | --- | --- |
-| `plan.json` | the plan snapshot inside the rendered page, with `keeper_read_at` after the publisher confirms the snapshot head directly with Keeper, and [deployment progress](../docs/specs/WEB-NEXT-PROJECT-LIST.md#state-and-ownership) from that snapshot |
+| `plan.json` | the plan snapshot inside the rendered page, with `keeper_read_at` after the publisher confirms the snapshot head directly with Keeper, and [deployment progress](../docs/specs/WEB-NEXT-PROJECT-LIST.md#state-and-ownership) from that snapshot, including zero totals for projects and tracks that have items but none done |
 | `groups.json` | the private file named by `PLANGRAPH_WEB_GROUPS` |
 | `agents.json` | `pg-spawnd agents-view --publish`: the list `--write` stored, masked again with the current private-word list and secret redactor |
 | `resource-history.json` | the last 24 hours of existing agent-view readings, loaded when Now opens ([resource history](../docs/specs/WEB-NOW-RESOURCE-HISTORY.md)) |
