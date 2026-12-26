@@ -79,27 +79,32 @@ fn torn(path: &Path) -> Option<String> {
     }
 }
 
-/// Which launcher session record cannot be read, or why their folder cannot be listed. The
-/// lane reader leaves such a record out without saying so. The file's name stays out: it is the
-/// session's.
+/// Name the unreadable launcher session file without printing its absolute path or contents.
 fn unreadable_session(env: &Env, home: &Path) -> Option<String> {
-    let said = |kind: &dyn std::fmt::Display| format!("launcher session record: {kind}");
+    let directory_error = |error: std::io::Error| {
+        format!(
+            "launcher session directory launch/sessions: {}",
+            error.kind()
+        )
+    };
     let entries = match std::fs::read_dir(lanes::sessions_dir(home, env)) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return None,
-        Err(error) => return Some(said(&error.kind())),
+        Err(error) => return Some(directory_error(error)),
     };
     for entry in entries {
-        let path = match entry {
-            Ok(entry) => entry.path(),
-            Err(error) => return Some(said(&error.kind())),
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => return Some(directory_error(error)),
         };
+        let path = entry.path();
         if path
             .extension()
             .is_some_and(|extension| extension == "json")
         {
             if let Some(kind) = torn(&path) {
-                return Some(said(&kind));
+                let name = pg_worker_core::redact::redact(&entry.file_name().to_string_lossy());
+                return Some(format!("launcher session record {name:?}: {kind}"));
             }
         }
     }
@@ -142,11 +147,17 @@ pub(crate) fn local_rows(
     read_only: bool,
     records: Records,
 ) -> Result<Vec<ListedRun>, String> {
-    let roster_failed = Cell::new(false);
-    let roster = || {
-        let rows = lanes::claude_roster(env).ok().flatten();
-        roster_failed.set(rows.is_none());
-        rows
+    let roster_failure = Cell::new(None);
+    let roster = || match lanes::claude_roster(env) {
+        Ok(Some(rows)) => Some(rows),
+        Ok(None) => {
+            roster_failure.set(Some("claude agents --json --all: unreadable"));
+            None
+        }
+        Err(_) => {
+            roster_failure.set(Some("claude agents --json --all: tick_deadline"));
+            None
+        }
     };
     let sessions = lanes::sessions_dir(home, env);
     let lanes = lanes::live_lane_runs(&lanes::Evidence {
@@ -166,11 +177,11 @@ pub(crate) fn local_rows(
         }
     };
     listing.arg("--local");
+    let listing_failed = |error| format!("plangraph.spawner.cli ps --local: {error}");
     let _read_only = match read_only {
-        true => super::read_only_ssh::apply(&mut listing, env)?,
+        true => super::read_only_ssh::apply(&mut listing, env).map_err(listing_failed)?,
         false => None,
     };
-    let listing_failed = |error| format!("spawner listing: {error}");
     let mut listing = output_within(listing, LISTING_CAP).map_err(listing_failed)?;
     let mut ended = BTreeSet::new();
     let unreadable = match records {
@@ -178,7 +189,9 @@ pub(crate) fn local_rows(
         Records::Open { keep } => {
             let own = records::settled(env, home, &Wanted::default(), keep, read_only);
             let ids: BTreeSet<&str> = own.rows.iter().filter_map(run_id).collect();
-            let rows = listing["runs"].as_array_mut().ok_or("ps missing runs")?;
+            let rows = listing["runs"]
+                .as_array_mut()
+                .ok_or_else(|| listing_failed("missing runs".into()))?;
             rows.retain(|row| run_id(row).is_none_or(|id| !ids.contains(id)));
             rows.splice(0..0, own.rows.iter().cloned());
             ended = own.ids;
@@ -188,8 +201,8 @@ pub(crate) fn local_rows(
     };
     lanes::mark_lane_cards(&mut listing, &lanes::lane_cards(&sessions));
     let runs = sources::read_runs(&listing).map_err(listing_failed)?;
-    if roster_failed.get() {
-        return Err("claude session roster: unreadable".into());
+    if let Some(error) = roster_failure.get() {
+        return Err(error.into());
     }
     if let Some(source) = unreadable {
         return Err(source);
@@ -198,9 +211,11 @@ pub(crate) fn local_rows(
         let id = &run.run_id;
         return Err(format!("run {id}: the spawner does not know its state"));
     }
-    let rows = listing["runs"].as_array().ok_or("ps missing runs")?;
+    let rows = listing["runs"]
+        .as_array()
+        .ok_or_else(|| listing_failed("missing runs".into()))?;
     if !rows.iter().all(whole_run) {
-        return Err("spawner listing: a run without its id or state".into());
+        return Err(listing_failed("a run without its id or state".into()));
     }
     // The spawner's row decides for a run it lists: an ended one's open session holds no place.
     let mut listed: BTreeSet<&str> = runs.iter().map(|run| run.run_id.as_str()).collect();

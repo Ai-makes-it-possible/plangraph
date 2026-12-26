@@ -1,14 +1,17 @@
 //! Exercise fleet setup through the installed CLI with a private PATH and registry.
 #![cfg(target_os = "linux")]
-use pg_worker_core::executable_test_support::{write_executable, write_executable_with_mode};
+use pg_worker_core::executable_test_support::write_executable_with_mode;
 use plangraph_cli::deploy_manifest::Manifest;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{
     fs,
     os::unix::fs::{symlink, MetadataExt},
     path::{Path, PathBuf},
-    process::Command,
 };
+
+#[path = "setup_components/fixture.rs"]
+mod fixture;
+use fixture::Fixture;
 
 const DEPLOY: &str = include_str!("../../../deploy/manifest.toml");
 
@@ -73,145 +76,6 @@ const PACKAGES: &str =
     "git gh jq curl ca-certificates build-essential clang pkg-config libssl-dev \
     unzip xz-utils python3 python3-dev python3-venv ripgrep bubblewrap openssh-client";
 const EXECUTABLES: &str = "git gh jq curl cc clang pkg-config unzip xz rg bwrap ssh";
-
-struct Fixture {
-    root: tempfile::TempDir,
-    home: PathBuf,
-    config: PathBuf,
-    bin: PathBuf,
-    drive: PathBuf,
-    dump: PathBuf,
-}
-
-impl Fixture {
-    /// Put home, site projection, work boundary and command doubles in sibling folders.
-    fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path().join("home");
-        let config = root.path().join("config/plangraph");
-        let bin = root.path().join("bin");
-        let drive = root.path().join("drive");
-        let dump = drive.join(SENTINEL);
-        for dir in [&home, &config, &bin, &drive.join("plangraph/worktrees")] {
-            fs::create_dir_all(dir).unwrap();
-        }
-        write_executable(
-            bin.join("dpkg-query"),
-            r#"#!/bin/sh
-printf 'probe %s\n' "${4}" >> "$FIXTURE/calls"
-case "$3" in --) ;; *) exit 9 ;; esac
-if [ -f "$FIXTURE/installed/$4" ]; then printf installed; exit 0; fi
-if [ "$4" = jq ]; then printf config-files; exit 0; fi
-printf '%s\n' setup-fixture-sensitive-sentinel >&2
-exit 1
-"#,
-        );
-        write_executable(
-            bin.join("apt-get"),
-            r#"#!/bin/sh
-printf 'apt %s\n' "$*" >> "$FIXTURE/calls"
-[ "$DEBIAN_FRONTEND" = noninteractive ] && [ "${*##* install -- }" = jq ] || exit 9
-printf '%s\n' setup-fixture-sensitive-sentinel >&2
-printf '%s\n' setup-fixture-sensitive-sentinel
-[ ! -f "$FIXTURE/busy" ] || exit 100
-[ ! -f "$FIXTURE/incomplete" ] || exit 0
-: > "$FIXTURE/installed/jq"
-/bin/mv "$FIXTURE/jq" "$PATH/jq"
-"#,
-        );
-        write_executable(
-            bin.join("mountpoint"),
-            r#"#!/bin/sh
-printf 'mount\n' >> "$FIXTURE/calls"
-[ "$3" = "$FIXTURE/drive" ] && [ ! -f "$FIXTURE/unmounted" ]
-"#,
-        );
-        fs::create_dir(root.path().join("installed")).unwrap();
-        Self {
-            root,
-            home,
-            config,
-            bin,
-            drive,
-            dump,
-        }
-    }
-
-    /// Designate a self entry with optional deployment role and copy setting.
-    fn registry(&self, id: &str, keeper: bool, copy: bool) -> Value {
-        let env = if copy {
-            json!({"PG_KEEPER_BACKUP_DIR": self.dump})
-        } else {
-            json!({})
-        };
-        let mut registry = json!({
-            "version": 1,
-            "self": id,
-            "hosts": [{
-                "id": id, "aliases": ["dell-build"], "transport": "local", "env": env,
-                "os": "linux", "state_dir": self.root.path().join("state"),
-                "caps": {"max_runs": 1, "max_writers": 1, "max_seats": 1, "max_sessions": 1,
-                         "mem_floor_mb": 1024},
-                "warmup": {"warmup_s": 1, "ramp_mb": {}}, "session_mb": 1024,
-                "roles": ["implement"], "repos": {}
-            }]
-        });
-        if keeper {
-            registry["hosts"][0]["env"]["PG_HOST_ROLES"] = json!("keeper");
-        }
-        fs::write(self.config.join("hosts.json"), registry.to_string()).unwrap();
-        fs::write(
-            self.config.join("host-profile.toml"),
-            format!(
-                "host = \"{id}\"\n[[drives]]\npath = {:?}\nroles = [\"worktree\"]\norder = 1\n",
-                self.drive
-            ),
-        )
-        .unwrap();
-        registry
-    }
-
-    /// Install fixture probes for all requirements other than jq.
-    fn satisfy_other_packages(&self) {
-        for package in PACKAGES.split_whitespace().filter(|name| *name != "jq") {
-            fs::write(self.root.path().join("installed").join(package), "").unwrap();
-        }
-        for name in EXECUTABLES.split_whitespace().filter(|name| *name != "jq") {
-            write_executable(self.bin.join(name), "#!/bin/sh\nexit 0\n");
-        }
-        write_executable(self.root.path().join("jq"), "#!/bin/sh\nexit 0\n");
-    }
-
-    /// Invoke the shipped binary with only fixture-owned paths and configuration.
-    fn run(&self, args: &[&str], identity: Option<&str>, code: i32) -> String {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
-        command
-            .env_clear()
-            .env("HOME", &self.home)
-            .env("XDG_CONFIG_HOME", self.config.parent().unwrap())
-            .env("PLANGRAPH_SITE_CONFIG", self.config.join("site.toml"))
-            .env("PATH", &self.bin)
-            .env("FIXTURE", self.root.path())
-            .current_dir(self.root.path())
-            .arg("setup")
-            .args(args);
-        if let Some(id) = identity {
-            command.env("PLANGRAPH_HOST_NAME", id);
-        }
-        let output = command.output().unwrap();
-        for stream in [&output.stdout, &output.stderr] {
-            assert!(!String::from_utf8_lossy(stream).contains(SENTINEL));
-        }
-        let rows = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(output.status.code(), Some(code), "{args:?}: {rows}");
-        rows
-    }
-
-    /// Read recorded subprocesses, including probes made before apt.
-    fn calls(&self) -> String {
-        fs::read_to_string(self.root.path().join("calls")).unwrap_or_default()
-    }
-}
 
 /// Require one exact, sanitized requirement row.
 fn row(rows: &str, expected: &str) {

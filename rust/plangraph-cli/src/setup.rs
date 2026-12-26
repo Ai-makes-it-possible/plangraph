@@ -23,6 +23,7 @@ mod components;
 mod fleet;
 #[path = "setup_opencode.rs"]
 mod opencode;
+pub(crate) mod wsl_interop;
 
 pub const MANIFEST: &str = include_str!("../../../setup/manifest.toml");
 #[derive(Deserialize)]
@@ -65,6 +66,9 @@ pub fn run_selected(
     mode: Mode,
     component: Option<&str>,
 ) -> (i32, Vec<String>) {
+    if component == Some(wsl_interop::COMPONENT) {
+        return wsl_interop::run(mode, true);
+    }
     if component == Some(oversight::COMPONENT) && cfg!(target_os = "linux") {
         return oversight::run(home, mode);
     }
@@ -90,7 +94,11 @@ pub fn run_selected(
     if component.is_some() {
         return fleet.unwrap_or_else(|| run_files(home, manifest, mode, component));
     }
-    let (fleet_code, mut rows) = fleet.unwrap_or_default();
+    // The running host-sync may read the next release's deployment inventory.
+    // Keep the local kernel check with the setup binary so the inventory schema stays compatible.
+    let mut fleet = fleet.unwrap_or_default();
+    wsl_interop::append(mode, &mut fleet);
+    let (fleet_code, mut rows) = fleet;
     let (file_code, file_rows) = run_files(home, manifest, mode, component);
     rows.extend(file_rows);
     // After the files: the environment file it adds to is one of them.

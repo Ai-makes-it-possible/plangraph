@@ -349,7 +349,9 @@ The host profile still restarts services whose environment changed.
 
 After every timer run, including one that installs nothing, `host-sync run`
 lists the running user services that `deploy/manifest.toml` names and whose
-unit files are installed. A service whose main process executes a deleted file,
+unit files are installed. Each WSL host-sync run first warns about an unhealthy
+[`WSLInterop` registration](../../docs/setup-components.md#wsl-executable-interop).
+A service whose main process executes a deleted file,
 or another copy of a manifest binary than the one in `~/.local/bin`, goes
 on a host with the setting through the apply step of
 `--apply-release-restart`:

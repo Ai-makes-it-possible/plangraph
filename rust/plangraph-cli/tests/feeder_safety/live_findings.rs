@@ -284,3 +284,17 @@ fn a_batch_of_started_work_passes_the_public_admission() {
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{output:?}");
 }
+
+/// A failing local writer-list command is named in the scheduled refusal.
+#[test]
+fn a_failed_local_writer_listing_keeps_its_program_and_exit_status() {
+    let feeder = with_policy("");
+    feeder.write("on-inventory", "exit 7\n");
+    let (exit, row) = scheduled(&feeder);
+    assert_eq!(exit, 2, "{row}");
+    assert_eq!(row["reason"], "writers_unreadable", "{row}");
+    let source = row["unreadable_source"].as_str().unwrap();
+    assert!(source.contains("plangraph.spawner.cli ps --local"), "{row}");
+    assert!(source.contains("exit status: 7"), "{row}");
+    assert!(!feeder.at("claims").exists() && !feeder.at("spawns").exists());
+}

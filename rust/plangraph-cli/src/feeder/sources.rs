@@ -1,5 +1,5 @@
 use super::adapters::{claim_env, output, Env, Logins, Transport};
-use super::deadline::{check_source, source_deadline};
+use super::deadline::{check_source, source_deadline, DEADLINE};
 use super::lanes;
 use super::places;
 use super::*;
@@ -291,7 +291,13 @@ pub(super) fn runs(
         true => super::read_only_ssh::apply(&mut listing, env)?,
         false => None,
     };
-    let mut data = output(listing)?;
+    let mut data = output(listing).map_err(|error| {
+        if error == DEADLINE {
+            error
+        } else {
+            format!("plangraph.spawner.cli ps: {error}")
+        }
+    })?;
     let rows = data["runs"].as_array_mut().ok_or("ps missing runs")?;
     // An ended record of this computer is read for a row that another computer lists.
     let mut wanted = Wanted::default();
