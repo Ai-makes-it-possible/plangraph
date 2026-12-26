@@ -36,14 +36,17 @@ from the original sweep, covering both the 60-second sweep interval and the
 60-second publication interval. Future timestamps are refused. The chooser
 requires a matching host-ready report with `ok: true` and preserves sweep
 failures in the refusal. Full hosts and hosts with unknown writer occupancy
-have no open writer places. Stale or unreachable load readings supply no load or rank.
+have no open writer places. The refusal reports missing occupancy evidence,
+including the invalid record when the collector can identify it. Stale or
+unreachable load readings supply no load or rank.
 When several names identify the same host, fractional seconds determine which
 readiness measurement is newest. Only single-component names are used to open
 readiness and fleet files.
 The request seeds memory from the largest configured writer warmup across the
 roster, with a 4 GiB default. Readers learn demand from completed native runs.
 The shared chooser ranks and explains every supplied candidate. The automatic
-spawner decision journal rotates at 4 MiB and keeps one previous segment. The record
+spawner decision journal waits up to one second for concurrent appends, rotates
+at 4 MiB and keeps one previous segment. The record
 also lists registered writer hosts without readings. An available request
 limits proposals to the ranked winner and refuses when no candidate qualifies.
 A missing request remains visible as unavailable placement evidence, with the

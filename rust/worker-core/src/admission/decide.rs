@@ -124,7 +124,11 @@ fn resources(
     let class = request.class;
     let demand = request.demand_on(host);
     if !host.placement_open {
-        return Err("placement closed".into());
+        return Err(host
+            .writer_occupancy_refusal
+            .as_deref()
+            .unwrap_or("placement closed")
+            .into());
     }
     if host.controller && class.heavy() {
         return Err("heavy command refused on controller".into());

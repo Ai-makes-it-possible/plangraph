@@ -7,7 +7,7 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::Path,
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 const USAGE: &str = "usage: pg-spawnd place --json --readings FILE [--log FILE]";
@@ -81,11 +81,8 @@ fn log_route_decision(path: &Path, request: &Request, choice: &Choice) -> Result
         return Err("placement decision exceeds route log limit".into());
     }
     let regular = crate::health_report_rows::regular;
-    let lock = path.with_extension("lock");
-    regular(&lock, false).map_err(|error| error.to_string())?;
-    let _guard = lockfile::try_lock(&lock)
-        .map_err(|error| error.to_string())?
-        .ok_or("placement log is busy")?;
+    let _guard = lockfile::lock_private(&path.with_extension("lock"), Duration::from_secs(1))
+        .map_err(|error| format!("cannot lock placement log: {error}"))?;
     regular(path, false).map_err(|error| error.to_string())?;
     match fs::metadata(path) {
         Ok(metadata) if metadata.len().saturating_add(line_bytes) > ROUTE_LOG_BYTES => {
@@ -145,4 +142,36 @@ fn automatic_route_log_rotates_at_its_limit() {
     assert_eq!(log.lines().count(), 1);
     let row: serde_json::Value = serde_json::from_str(&log).unwrap();
     assert_eq!(row["decision"]["reason"], "queue: no host admits");
+}
+
+/// Keep a second route decision when the first route temporarily holds the journal lock.
+#[cfg(test)]
+#[test]
+fn automatic_route_log_waits_for_a_concurrent_append() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("decisions.jsonl");
+    let request: Request = serde_json::from_value(serde_json::json!({
+        "now":1000, "class":"writer", "demand":{"mem_mb":1024,"cores":1.0}, "hosts":[]
+    }))
+    .unwrap();
+    let choice = decide(&request).unwrap();
+    let guard = lockfile::lock_private(&path.with_extension("lock"), Duration::ZERO).unwrap();
+    append_decision(&path, &decision_line(&request, &choice)).unwrap();
+
+    std::thread::scope(|scope| {
+        let (started, waiting) = std::sync::mpsc::channel();
+        let (done, result) = std::sync::mpsc::channel();
+        let (path, request, choice) = (&path, &request, &choice);
+        scope.spawn(move || {
+            started.send(()).unwrap();
+            done.send(log_route_decision(path, request, choice))
+                .unwrap();
+        });
+        waiting.recv().unwrap();
+        let early = result.recv_timeout(Duration::from_millis(80));
+        drop(guard);
+        assert_eq!(early, Err(std::sync::mpsc::RecvTimeoutError::Timeout));
+        result.recv().unwrap().unwrap();
+    });
+    assert_eq!(fs::read_to_string(path).unwrap().lines().count(), 2);
 }

@@ -54,7 +54,8 @@ fn dry_feed_uses_three_collected_hosts_and_refuses_unknown_readings() {
             disk_pct: Some(12.0),
             runs: 0,
             ready: 0,
-            running_writers: Some(0),
+            running_writers: Some(2),
+            writer_inventory_error: None,
             sessions: Default::default(),
             oom_kill: Some(0),
             top_rss: Vec::new(),
@@ -111,7 +112,8 @@ fn dry_feed_uses_three_collected_hosts_and_refuses_unknown_readings() {
                 "{row}"
             );
             assert_eq!(placement["candidates"][host]["rank"], index + 1, "{row}");
-            assert_eq!(placement["candidates"][host]["running_writers"], 0, "{row}");
+            // The feeder's separate runs fixture is empty, so its fallback would report zero.
+            assert_eq!(placement["candidates"][host]["running_writers"], 2, "{row}");
         }
     };
     available(&tick());
@@ -174,10 +176,11 @@ fn dry_feed_uses_three_collected_hosts_and_refuses_unknown_readings() {
         &registry,
         || at,
         |host| {
-            Ok(observation(
-                &host.id,
-                if host.id == "juniper" { 121 } else { 0 },
-            ))
+            let mut row = observation(&host.id, if host.id == "juniper" { 121 } else { 0 });
+            if host.id == "heather" {
+                row.running_writers = None;
+            }
+            Ok(row)
         },
         ready,
     )
@@ -187,4 +190,11 @@ fn dry_feed_uses_three_collected_hosts_and_refuses_unknown_readings() {
     assert_eq!(row["rank"], Value::Null);
     assert_eq!(row["load_per_core"], Value::Null);
     assert!(row["refusal"].as_str().unwrap().ends_with("s old"), "{row}");
+    let unknown = &stale["placement"]["candidates"]["heather"];
+    assert_eq!(unknown["running_writers"], Value::Null);
+    assert_eq!(unknown["rank"], Value::Null);
+    assert_eq!(
+        unknown["refusal"],
+        "unknown: writer occupancy (sample did not report a count)"
+    );
 }

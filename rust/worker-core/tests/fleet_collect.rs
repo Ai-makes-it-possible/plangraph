@@ -7,6 +7,14 @@ use pg_worker_core::{
 };
 use serde_json::json;
 
+/// A Linux writer host entry for a local command or a simulated peer.
+fn writer_host(state: &std::path::Path, id: &str, transport: &str) -> serde_json::Value {
+    json!({"id":id,"aliases":[],"os":"linux","transport":transport,"roles":["implement"],
+        "state_dir":state,"warmup":{"warmup_s":1,"ramp_mb":{"implement":4096}},
+        "caps":{"max_runs":4,"max_writers":4,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
+        "session_mb":4096,"repos":{}})
+}
+
 /// A probe reply with the previous real counter observation already projected.
 fn observed(host: &str, at: u64) -> Observation {
     Observation {
@@ -31,6 +39,7 @@ fn observed(host: &str, at: u64) -> Observation {
         runs: 1,
         ready: 1,
         running_writers: Some(1),
+        writer_inventory_error: None,
         sessions: ["example-session".to_owned()].into(),
         oom_kill: Some(2),
         top_rss: vec![],
@@ -44,13 +53,10 @@ fn publishes_one_observation_to_bounded_private_history_and_shadow() {
     let dir = state.path().join("fleet");
     std::fs::create_dir(&dir).unwrap();
     let registry = HostRegistry::from_json_str(
-        &json!({"version":1,"self":"fern","hosts":[{
-            "id":"fern","aliases":[],"os":"linux","transport":"local","roles":["implement"],
-            "state_dir":state.path(),"warmup":{"warmup_s":1,"ramp_mb":{"implement":4096}},
-            "caps":{"max_runs":4,"max_writers":4,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
-            "session_mb":4096,"repos":{}
-        }]}).to_string(),
-    ).unwrap();
+        &json!({"version":1,"self":"fern","hosts":[writer_host(state.path(), "fern", "local")]})
+            .to_string(),
+    )
+    .unwrap();
     let path = dir.join("fern.ndjson");
     let history = (1..=HISTORY_SAMPLES)
         .map(|minute| {
@@ -132,12 +138,14 @@ fn publishes_one_observation_to_bounded_private_history_and_shadow() {
         admission::decide(&request_at(now + 61)).unwrap().refusals[0].reason,
         "unknown: readiness 601 s old"
     );
-    let mut registry = registry;
-    registry.hosts[0].writer_places = Some(0);
-    let closed = admission::shadow::read(state.path(), "implement", now + 1, || Ok(registry))
-        .unwrap()
-        .unwrap();
-    assert!(!closed.hosts[0].placement_open);
+    for places in [0, 1] {
+        let mut registry = registry.clone();
+        registry.hosts[0].writer_places = Some(places);
+        let closed = admission::shadow::read(state.path(), "implement", now + 1, || Ok(registry))
+            .unwrap()
+            .unwrap();
+        assert!(!closed.hosts[0].placement_open, "writer limit {places}");
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -157,14 +165,7 @@ fn broken_history_does_not_interrupt_the_round() {
     let dir = state.path().join("fleet");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("fern.ndjson"), "broken history\n").unwrap();
-    let host = |id, transport| {
-        json!({
-            "id":id,"aliases":[],"os":"linux","transport":transport,"roles":["implement"],
-            "state_dir":state.path(),"warmup":{"warmup_s":1,"ramp_mb":{"implement":4096}},
-            "caps":{"max_runs":4,"max_writers":4,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
-            "session_mb":4096,"repos":{}
-        })
-    };
+    let host = |id, transport| writer_host(state.path(), id, transport);
     let registry = HostRegistry::from_json_str(
         &json!({"version":1,"self":"fern",
         "hosts":[host("fern","local"),host("heather","ssh")]})
@@ -175,7 +176,15 @@ fn broken_history_does_not_interrupt_the_round() {
         state.path(),
         &registry,
         || 1000,
-        |host| Ok(observed(&host.id, 1000)),
+        |host| {
+            let mut row = observed(&host.id, 1000);
+            if host.id == "heather" {
+                row.running_writers = None;
+                row.writer_inventory_error =
+                    Some("runs/run-invalid/record.json unreadable or invalid".into());
+            }
+            Ok(row)
+        },
         |_| Err("fixture has no readiness".into()),
     )
     .unwrap_err();
@@ -185,6 +194,12 @@ fn broken_history_does_not_interrupt_the_round() {
         .unwrap()
         .unwrap();
     assert_eq!(request.hosts.len(), 2);
+    assert!(!request.hosts[1].placement_open);
+    let choice = admission::decide(&request).unwrap();
+    assert_eq!(
+        choice.refusals[1].reason,
+        "unknown: writer occupancy (runs/run-invalid/record.json unreadable or invalid)"
+    );
 }
 
 /// Run the installed entry point with one WSL peer reply and one blocked SSH read.
@@ -200,14 +215,7 @@ fn sample_command_uses_registry_wsl_hop_and_bounds_a_slow_read() {
     for dir in [&config, &bin, &state] {
         fs::create_dir_all(dir).unwrap();
     }
-    let host = |id, transport| {
-        json!({
-            "id":id,"aliases":[],"os":"linux","transport":transport,"roles":["implement"],
-            "state_dir":state,"warmup":{"warmup_s":1,"ramp_mb":{"implement":4096}},
-            "caps":{"max_runs":4,"max_writers":4,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
-            "session_mb":4096,"repos":{}
-        })
-    };
+    let host = |id, transport| writer_host(&state, id, transport);
     let mut wsl = host("heather", "ssh");
     wsl["wsl_distro"] = json!("Fixture");
     wsl["ssh_target"] = json!("heather");
@@ -276,6 +284,10 @@ fn sample_command_uses_registry_wsl_hop_and_bounds_a_slow_read() {
         r#"#!/bin/sh
 case "$6" in
     heather)
+        if [ "$7" = 'exec cat -- ~/.local/state/plangraph/host-ready/heather.json' ]; then
+            exec /bin/cat "$HOME/keeper.json"
+        fi
+        if [ "$7" = "cat -- '$HOME/state/fleet/local.json'" ]; then exec /bin/cat "$HOME/peer.json"; fi
         case "${11}" in
             sh)
                 [ "${12}" = "-c" ] || exit 9
@@ -358,9 +370,22 @@ esac
         .unwrap();
     assert!(!down.reachable);
 
-    // A local publication failure still writes the outage and is visible to systemd.
     let mut registry: serde_json::Value =
         serde_json::from_slice(&fs::read(config.join("hosts.json")).unwrap()).unwrap();
+    registry["hosts"].as_array_mut().unwrap().truncate(2);
+    registry["hosts"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("wsl_distro");
+    fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
+    let posix = sample();
+    assert!(posix.status.success(), "{posix:?}");
+    let stdout = String::from_utf8(posix.stdout).unwrap();
+    let peer: serde_json::Value = serde_json::from_str(stdout.lines().nth(1).unwrap()).unwrap();
+    let refusal = peer["readiness_refusal"].as_str().unwrap();
+    assert!(refusal.contains("doctor: failed"), "{refusal}");
+
+    // A local publication failure still writes the outage and is visible to systemd.
     registry["hosts"].as_array_mut().unwrap().truncate(1);
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
     fs::remove_file(state.join("fleet/local.json")).unwrap();

@@ -25,6 +25,8 @@ pub struct HostReading {
     pub placement_open: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running_writers: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer_occupancy_refusal: Option<String>,
     #[serde(default)]
     pub controller: bool,
     #[serde(default)]
@@ -58,6 +60,11 @@ pub(crate) fn nonnegative(value: Option<f64>, name: &str) -> Result<f64, String>
 }
 
 impl HostReading {
+    /// Close full hosts and preserve closures already supplied by the collector or replay.
+    pub(crate) fn apply_writer_capacity(&mut self, capacity: u64) {
+        self.placement_open &= self.running_writers.unwrap_or(0) < capacity;
+    }
+
     /// One line of the readings a placement decision rests on, for the decision log.
     pub(crate) fn inputs(&self) -> String {
         let gib = |bytes: Option<u64>| bytes.map_or("?".into(), |b| (b >> 30).to_string());

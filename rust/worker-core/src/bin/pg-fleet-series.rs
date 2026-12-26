@@ -26,7 +26,7 @@ fn run() -> io::Result<()> {
         }
     }
     let state = fleet_collect::state_path(&home, |key| env::var_os(key));
-    let sample = fleet_collect::collect_local(local, &state);
+    let sample = fleet_collect::collect_local(&registry, &state);
     let local_error = sample.as_ref().err().map(ToString::to_string);
     // Publish the local measurement before beginning remote reads.
     let sample = std::sync::Mutex::new(Some(sample));

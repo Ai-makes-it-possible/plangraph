@@ -32,6 +32,9 @@ pub struct Observation {
     /// Active records holding writer places, absent when the inventory is incomplete.
     #[serde(default)]
     pub running_writers: Option<u64>,
+    /// The run record that prevented the sampler from verifying writer occupancy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer_inventory_error: Option<String>,
     pub sessions: BTreeSet<String>,
     pub oom_kill: Option<u64>,
     pub top_rss: Vec<Rss>,
@@ -157,7 +160,7 @@ pub fn publish(
             serde_json::json!({"host":host.id,"at":now,"reading_at":reading.ts,
             "readiness_at":reading.capabilities.as_ref().map(|ready| ready.checked_at),
             "readiness_refusal":reading.readiness_refusal,
-            "running_writers":reading.running_writers,
+            "running_writers":reading.running_writers,"writer_occupancy_refusal":reading.writer_occupancy_refusal,
             "runs":sample.reachable.then_some(sample.runs),"ready":sample.reachable.then_some(sample.ready),
             "collected":error.is_none(),"reason":error,"history_error":history_error})
         );
@@ -210,12 +213,18 @@ fn project(
         reachable: true,
         ..Sample::default()
     };
-    let reading = HostReading {
+    let writer_occupancy_refusal = row.running_writers.is_none().then(|| {
+        let reason = row
+            .writer_inventory_error
+            .as_deref()
+            .unwrap_or("sample did not report a count");
+        format!("unknown: writer occupancy ({reason})")
+    });
+    let mut reading = HostReading {
         reachable: true,
-        placement_open: row
-            .running_writers
-            .is_some_and(|n| n < host.writer_capacity()),
+        placement_open: writer_occupancy_refusal.is_none(),
         running_writers: row.running_writers,
+        writer_occupancy_refusal,
         mem_total_mb: Some(probe.mem_total_mb),
         mem_available_mb: sample.mem_avail_mb,
         cpus: Some(sample.cores),
@@ -233,6 +242,7 @@ fn project(
         top_rss: Some(sample.top_rss.clone()),
         ..empty_reading(host, ts)
     };
+    reading.apply_writer_capacity(host.writer_capacity());
     (sample, reading)
 }
 

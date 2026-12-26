@@ -65,7 +65,7 @@ pub fn read(
         reading.host_class = host.class;
         reading.mem_floor_mb = reading.mem_floor_mb.max(host.caps.mem_floor_mb);
         if class == RunClass::Writer {
-            reading.placement_open &= reading.running_writers.unwrap_or(0) < host.writer_capacity();
+            reading.apply_writer_capacity(host.writer_capacity());
         }
         true
     });

@@ -155,7 +155,12 @@ fn evaluate(
         let refusal = choice.refusals.iter().find(|item| item.host == host.host).map(|item| &item.reason);
         let rank = choice.ranking.iter().position(|id| id == &host.host).map(|index| index + 1);
         let running_writers = current.and_then(|host| host.running_writers)
-            .or_else(|| runs.map(|runs| occupancy(runs, &host.host, policy) as u64));
+            .or_else(|| {
+                if host.writer_occupancy_refusal.is_some() {
+                    return None;
+                }
+                runs.map(|runs| occupancy(runs, &host.host, policy) as u64)
+            });
         (host_id(&host.host, known), json!({
             "at":host.ts,"load_per_core":load,"free_memory_mb":current.and_then(|host| host.mem_available_mb),
             "build_free_bytes":current.and_then(|host| host.cargo_free_bytes),"running_writers":running_writers,

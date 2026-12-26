@@ -104,6 +104,17 @@ pub fn holds_writer_place(role: &str, status: &str) -> bool {
     !releases_ownership(status) && role != "review" && role != "research"
 }
 
+/// Whether a local record occupies a writer place under the spawner's admission cap.
+pub fn counts_against_writer_cap(row: &Value) -> bool {
+    let text = |key: &str| row[key].as_str().unwrap_or_default();
+    holds_writer_place(text("role"), text("status"))
+        && !matches!(text("status"), "queued" | "unknown" | "stopped")
+        && row["ended"].is_null()
+        && row["writer_place_released"] != true
+        && row["origin_receipt"] != true
+        && row["overflow_remote"] != true
+}
+
 /// Whether a persisted run status releases its item and worktree ownership.
 pub fn releases_ownership(status: &str) -> bool {
     !matches!(status, "limited" | "needs_input" | "orphaned") && is_terminal_status(status)

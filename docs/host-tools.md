@@ -428,8 +428,11 @@ Installation and freshness checks use [fleet setup](setup-components.md).
 
 Each host has a fixed timer delay of up to ten seconds to spread peer reads.
 The collector reports a damaged or locked history and still publishes the
-remaining histories and placement request. Unreadable run records leave writer
-occupancy unknown while the probe and counts from readable records remain available.
+remaining histories and placement request. The collector resolves run host aliases,
+DNS names and former names like the feeder. Legacy records without a host belong
+to the local inventory. The writer count uses the native admission cap's record
+rule. Unreadable records close writer placement and identify the affected record
+while the physical probe and counts from readable records remain available.
 
 
 ### Package host readiness
