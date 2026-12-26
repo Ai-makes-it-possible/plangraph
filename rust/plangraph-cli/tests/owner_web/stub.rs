@@ -59,6 +59,9 @@ pub struct Keeper {
     pub snapshots: usize,
     /// The reading of the saved order is answered only after this long.
     pub order_delay: Option<Duration>,
+    /// The reading of a profile is answered only after this long, or with an error.
+    pub profile_delay: Option<Duration>,
+    pub profile_broken: bool,
     /// The paths asked for, in order.
     pub asked: Vec<String>,
     /// The sequence number each acknowledgement named.
@@ -181,6 +184,12 @@ impl Keeper {
         self.asked.push(path.to_owned());
         match path {
             "/v1/post_message" => self.post(body),
+            "/v1/messages"
+                if self.profile_broken
+                    && query.get("trace_id").is_some_and(|t| t == "owner-profile") =>
+            {
+                Some((500, json!({"error": "internal", "msg": "broken"})))
+            }
             "/v1/messages" => {
                 let since: i64 = query.get("since").map_or(0, |v| v.parse().unwrap());
                 let rows: Vec<&Value> = self
@@ -339,6 +348,9 @@ pub fn answer_keeper(stream: TcpStream, keeper: &Mutex<Keeper>) {
             }
             "/v1/messages" if query.get("trace_id").is_some_and(|t| t == "owner-order") => {
                 keeper.order_delay
+            }
+            "/v1/messages" if query.get("trace_id").is_some_and(|t| t == "owner-profile") => {
+                keeper.profile_delay
             }
             _ => None,
         };

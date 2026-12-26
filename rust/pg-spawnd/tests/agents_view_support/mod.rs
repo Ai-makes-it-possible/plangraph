@@ -51,7 +51,9 @@ pub fn command(home: &Path, search: &str) -> Command {
         .env("PATH", search)
         .env("PLANGRAPH_SPAWN_STATE", home.join("state"))
         .env("PLANGRAPH_OVERFLOW_HOSTS", home.join("overflow.json"))
-        .env("PLANGRAPH_SCRUB_WORDS", home.join("words.txt"));
+        .env("PLANGRAPH_SCRUB_WORDS", home.join("words.txt"))
+        // A folder without processes: the agents of this machine are not the computer's.
+        .env("PLANGRAPH_AGENTS_PROC", home);
     command
 }
 
@@ -110,7 +112,7 @@ pub fn ssh_to(near: &Path, far: &Path, first: &str) -> String {
         "ssh",
         &format!(
             "#!/bin/sh\n[ $# -gt 0 ] || exit 0\n: > '{1}'\nfor last; do :; done\n{first}\nexec env -i HOME='{0}' HOSTNAME=far PATH=\"$PATH\" \
-             PLANGRAPH_SCRUB_WORDS='{0}/words.txt' /bin/sh -c \"$last\"\n",
+             PLANGRAPH_SCRUB_WORDS='{0}/words.txt' PLANGRAPH_AGENTS_PROC='{0}' /bin/sh -c \"$last\"\n",
             far.display(),
             near.join("ssh-started").display()
         ),

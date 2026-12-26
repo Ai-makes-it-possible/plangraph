@@ -3,6 +3,7 @@
 
 use pg_session_resume::engine::Config;
 use pg_session_resume::host::{Host, JobState, Process};
+use pg_session_resume::launch::{Claim, ClaimProcess, Identity};
 use pg_session_resume::record::Record;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -21,6 +22,8 @@ pub struct Fake {
     pub lines: Vec<String>,
     pub fail_run: bool,
     pub job: Option<JobState>,
+    pub resumed_job: Option<String>,
+    pub claude_gone: bool,
     /// pid -> start time of the live processes.
     pub procs: HashMap<u32, u64>,
     /// Every pid is unreadable (the /proc entry cannot be parsed).
@@ -28,6 +31,11 @@ pub struct Fake {
     /// The signalled process does not exit.
     pub survives: bool,
     pub terminated: Vec<(u32, u64)>,
+    pub claims: Vec<Claim>,
+    pub clean: Option<bool>,
+    pub transcript: Option<PathBuf>,
+    pub lane_lock_on_terminate: Option<PathBuf>,
+    pub lane_lock_on_stop_log: Option<(PathBuf, PathBuf)>,
     /// The log cannot be appended to.
     pub log_fails: bool,
     /// Created as a directory while a stop command runs, so the record's next save fails.
@@ -57,6 +65,7 @@ pub struct Fake {
 }
 
 impl Fake {
+    /// Start with an idle, readable runtime and an unchanged checkout.
     pub fn new(now: u64) -> Fake {
         Fake {
             now,
@@ -71,10 +80,17 @@ impl Fake {
                 state: "done".into(),
                 tasks: Some(0),
             }),
+            resumed_job: None,
+            claude_gone: false,
             procs: HashMap::new(),
             proc_unknown: false,
             survives: false,
             terminated: vec![],
+            claims: vec![],
+            clean: Some(true),
+            transcript: None,
+            lane_lock_on_terminate: None,
+            lane_lock_on_stop_log: None,
             log_fails: false,
             block_on_run: None,
             jam_on_run: None,
@@ -125,7 +141,30 @@ impl Host for Fake {
             (_, None) => Process::Gone,
         }
     }
+    /// Record a detached launch attempt without starting a real agent.
+    fn spawn_claim(&mut self, _: &Path, _: &Path, claim: &Claim) -> Result<(), String> {
+        self.claims.push(claim.clone());
+        if self.fail_run {
+            Err("fixture exec failure".into())
+        } else {
+            Ok(())
+        }
+    }
+    /// Model the reading of an exact process identity.
+    fn claim_process(&self, identity: Identity, _: &Claim) -> ClaimProcess {
+        match self.process(identity.pid) {
+            Process::Gone => ClaimProcess::Gone,
+            Process::Unknown => ClaimProcess::Unknown,
+            Process::Live(start) if start == identity.start => ClaimProcess::Matches,
+            Process::Live(_) => ClaimProcess::Reused,
+        }
+    }
+    /// Terminate the fixture process while checking any expected lane lock.
     fn terminate(&mut self, pid: u32, start: u64) -> Result<(), String> {
+        if let Some(path) = &self.lane_lock_on_terminate {
+            use pg_session_resume::lock::{Lock, LockError};
+            assert!(matches!(Lock::try_acquire(path), Err(LockError::Busy)));
+        }
         self.terminated.push((pid, start));
         if self.fail_run || self.survives {
             return Err("still running".into());
@@ -169,6 +208,23 @@ impl Host for Fake {
         self.fresh_activity.set(self.active_after_head);
         self.head.clone()
     }
+    /// Return the simulated checkout cleanliness.
+    fn worktree_clean(&self, _: &Path) -> Option<bool> {
+        self.clean
+    }
+    /// Resolve the fixture's transcript, when set.
+    fn transcript_file(&self, _: &Record) -> Option<PathBuf> {
+        self.transcript.clone()
+    }
+    /// Resolve the current fixture job if the simulated roster has learned it.
+    fn resumed_job_id(&self, _: &Record) -> Option<String> {
+        self.resumed_job.clone()
+    }
+
+    /// Supply the host's independent proof of worker retirement.
+    fn claude_worker_gone(&self, _: &Record) -> bool {
+        self.claude_gone
+    }
     fn activity_ts(&self, _: &Record) -> Option<u64> {
         let n = self.activity_reads.get() + 1;
         self.activity_reads.set(n);
@@ -185,6 +241,13 @@ impl Host for Fake {
     fn log(&mut self, line: &str) -> bool {
         if self.log_fails {
             return false;
+        }
+        if let (Some((lock, record)), true) =
+            (&self.lane_lock_on_stop_log, line.starts_with("event=stop "))
+        {
+            use pg_session_resume::lock::{Lock, LockError};
+            assert!(matches!(Lock::try_acquire(lock), Err(LockError::Busy)));
+            assert_eq!(read(record)["state"], "stopped");
         }
         self.lines.push(line.to_owned());
         if let (Some(p), true) = (&self.block_on_log, line.starts_with("event=stop ")) {
@@ -263,4 +326,27 @@ pub fn stopped_job() -> Option<JobState> {
         state: "stopped".into(),
         tasks: Some(0),
     })
+}
+
+/// Create an empty fixture commit using configuration scoped to the child process.
+pub fn init_git(cwd: &Path) -> String {
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(cwd)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Fixture")
+            .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+            .env("GIT_COMMITTER_NAME", "Fixture")
+            .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-qm", "fixture", "--allow-empty"]);
+    git(&["rev-parse", "HEAD"])
 }

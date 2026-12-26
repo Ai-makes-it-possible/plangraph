@@ -1,10 +1,20 @@
 import { isRaw, list, num, raw, str, strings } from "./check"
-import { LIMIT_MS, loadFile } from "./load"
+import { loadFile, type Loaded } from "./load"
+import type { Colours } from "@/shell/theme"
 
 /** The paths of the service that saves under the owner's login (docs/specs/PG-ANSWER-UI.md). */
-const API = "/next/api"
+export const API = "/next/api"
+export const LOGIN_HEADER = "Plangraph-Login"
 
 export type Delivery = "confirmed" | "unconfirmed"
+
+/** How far a saved answer got to the session that asked. */
+export interface Way {
+  state: "saved" | "delivered" | "taken" | "overseer"
+  /** The asker's role and the time, for `delivered` and `taken`. */
+  to: string | null
+  at: string | null
+}
 
 export interface Answer {
   /** When it was taken; null before, or where the service could not look it up. Absent from the reply to a save and from a service of before. */
@@ -22,6 +32,8 @@ export interface Answer {
   /** The item changed after this answer was given. */
   /** Whether the item changed after it; null where the service has not said. */
   itemChanged: boolean | null
+  /** Absent where the service sends no line to the asker, and for a reader. */
+  way?: Way
 }
 
 /** What the owner answered, in the words stored with it; without them a choice is named by its id. */
@@ -54,6 +66,14 @@ export interface Asked {
   withdrawn?: boolean
 }
 
+/** What a login chose for itself: the shown name, the colours and, for a reader, the order of the projects. */
+export interface Profile {
+  name: string
+  colours: Colours
+  order: string[]
+  seq: number
+}
+
 /** The items that one option of a question frees. */
 export interface LiftList {
   option: string
@@ -63,6 +83,14 @@ export interface LiftList {
 }
 
 export interface OwnerState {
+  /** Whether the service received the login header on the state read. */
+  loginHeader: boolean
+  /** Each is absent where the service names none. */
+  profile?: Profile
+  /** The projects given to a login that reads them and writes nothing but its profile. */
+  reader?: string[]
+  /** The sign-out address of the login proxy. */
+  signOut?: string
   /** The reminders by item key, and the requests for more information; neither answers anything. */
   later?: Map<string, Reminder>
   asked?: Map<string, Asked>
@@ -99,10 +127,35 @@ export const savedKeys = (state: OwnerState) => new Set([...state.answers.keys()
 export type Unread = "missing" | "broken" | "refused"
 export type StateRead = { ok: true; data: OwnerState } | { ok: false; reason: Unread }
 
-type Get = (url: string, init?: RequestInit) => Promise<Response>
+export type Get = (url: string, init?: RequestInit) => Promise<Response>
 
-const flag = (value: unknown) => (typeof value === "boolean" ? value : null)
-const delivery = (value: unknown): Delivery => (value === "confirmed" ? "confirmed" : "unconfirmed")
+export const flag = (value: unknown) => (typeof value === "boolean" ? value : null)
+export const delivery = (value: unknown): Delivery => (value === "confirmed" ? "confirmed" : "unconfirmed")
+
+/** The state of the line about the answer with the number `seq`; nothing of another one. */
+export function wayOf(value: unknown, seq: number): { way?: Way } {
+  const entry = raw(value)
+  const state = (["saved", "delivered", "taken", "overseer"] as const).find((name) => name === entry.state)
+  const to = str(entry.to)
+  // A line that was delivered names who got it.
+  const whole = state !== "delivered" || !!to
+  return state && whole && num(entry.seq) === seq ? { way: { state, to, at: str(entry.at) } } : {}
+}
+
+function readProfile(value: unknown): Profile | null {
+  const p = raw(value)
+  const seq = num(p.seq)
+  if (seq === null) return null
+  const colours = p.colours === "light" || p.colours === "dark" ? p.colours : "system"
+  return { name: str(p.name) ?? "", colours, order: strings(p.order), seq }
+}
+
+/** The address that ends the login and comes back to `page`. */
+export function signOutAt(address: string, page: string): string {
+  const url = new URL(address)
+  url.searchParams.set("rd", page)
+  return url.toString()
+}
 
 export function readState(value: unknown): OwnerState {
   const file = raw(value)
@@ -118,7 +171,10 @@ export function readState(value: unknown): OwnerState {
     const answer = { options: strings(a.options), labels: strings(a.labels), text: typeof a.text === "string" ? a.text : "", login, at, seq }
     return [[key, { ...answer, to: str(a.to), delivery: delivery(a.delivery), itemChanged: flag(a.item_changed), ...(a.taken_at !== undefined && { takenAt: str(a.taken_at) }) }]]
   }
-  const answers = Object.entries(file.answers).flatMap(sent)
+  const ways = raw(file.sent)
+  const answers = Object.entries(file.answers)
+    .flatMap(sent)
+    .map(([key, answer]): [string, Answer] => [key, { ...answer, ...wayOf(ways[key], answer.seq) }])
   const asked = Object.entries(raw(file.asked)).flatMap(([key, entry]): [string, Asked][] => {
     const a = raw(entry)
     const seq = num(a.seq)
@@ -131,6 +187,9 @@ export function readState(value: unknown): OwnerState {
     const [day, seq] = [str(raw(entry).day), num(raw(entry).seq)]
     return seq !== null ? [[key, { day: day ?? "", seq }]] : []
   })
+  const profile = readProfile(file.profile)
+  const signOut = str(file.sign_out)
+  const loginHeader = file.login_header === true
   const unreadable = (Array.isArray(file.unreadable) ? file.unreadable : []).flatMap((entry): [string, number][] => {
     const [key, seq] = [str(raw(entry).key), num(raw(entry).seq)]
     return key && seq !== null ? [[key, seq]] : []
@@ -141,26 +200,36 @@ export function readState(value: unknown): OwnerState {
   })
   return {
     canWrite: file.can_write,
+    loginHeader,
     login: str(file.login),
     answers: new Map(answers),
     unreadable: new Map(unreadable),
     order: { order: strings(order.order), login: str(order.login), at: str(order.at), seq, ...(order.unreadable === true && { unreadable: true }) },
     canUndo: file.can_undo === true,
+    ...(profile && { profile }),
+    ...(isRaw(file.reader) && { reader: strings(file.reader.projects) }),
+    // A link of the page may lead nowhere but to a web address.
+    ...(signOut && /^https?:\/\//.test(signOut) && { signOut }),
     ...(later.length && { later: new Map(later) }),
     ...(asked.length && { asked: new Map(asked) }),
     ...(lists.length && { lists: new Map(lists) }),
   }
 }
 
-export async function loadOwnerState(get: Get = fetch): Promise<StateRead> {
+/** Distinguishes a refused login from an unavailable service on either read route. */
+async function loadAdmitted<T>(path: string, read: (value: unknown) => T, get: Get): Promise<Loaded<T> | { ok: false; reason: "refused" }> {
   let refused = false
-  const result = await loadFile(`${API}/state`, readState, async (url, init) => {
+  const result = await loadFile(`${API}/${path}`, read, async (url, init) => {
     const response = await get(url, init)
     refused = response.status === 401 || response.status === 403
     return response
   })
   return !result.ok && refused ? { ok: false, reason: "refused" } : result
 }
+
+/** Read the current viewer's state and test whether the proxy forwards the login header. */
+export const loadOwnerState = (get: Get = fetch): Promise<StateRead> =>
+  loadAdmitted("state", readState, (url, init) => get(url, { ...init, headers: { [LOGIN_HEADER]: "probe" } }))
 
 /** When and by whom the Keeper recorded the end of an item; the page's data file holds neither. */
 export interface Recorded {
@@ -191,13 +260,14 @@ export interface PastRead {
 }
 
 /** "unread" where the service cannot say the past now; null where there is no service for it. */
-export async function loadHistory(get: Get = fetch): Promise<PastRead | "unread" | null> {
+export async function loadHistory(get: Get = fetch): Promise<PastRead | "unread" | "refused" | null> {
   const read = (value: unknown): PastRead => {
     const { loading, read_at, failed } = raw(value)
     return { items: readHistory(value), loading: loading === true, readAt: str(read_at), failed: failed === true }
   }
-  const result = await loadFile(`${API}/history`, read, get)
+  const result = await loadAdmitted("history", read, get)
   if (result.ok) return result.data
+  if (result.reason === "refused") return "refused"
   return result.reason === "missing" ? null : "unread"
 }
 
@@ -212,6 +282,13 @@ function newest<T extends { seq: number }>(held: Map<string, T> | undefined, rea
   return taken
 }
 
+/** An order that is held, without what a reader is not given any more and with what is given now. */
+function granted(held: Order, read: OwnerState): Order {
+  if (!read.reader) return held
+  const kept = held.order.filter((project) => read.reader!.includes(project))
+  return { ...held, order: [...kept, ...read.order.order.filter((project) => !kept.includes(project))] }
+}
+
 /** A read that shows a lower number than one already held is older than it and is ignored there; both are of one viewer. */
 export function merge(held: OwnerState | null, read: OwnerState): OwnerState {
   if (!held) return read
@@ -219,9 +296,10 @@ export function merge(held: OwnerState | null, read: OwnerState): OwnerState {
   let taken = read
   for (const [key, answer] of held.answers) taken = noteAnswer(taken, key, answer)
   for (const [key, seq] of held.unreadable) taken = noteUnreadable(taken, key, seq)
+  const profile = (held.profile?.seq ?? 0) > (read.profile?.seq ?? 0) ? held.profile : read.profile
   const later = newest(held.later, read.later)
   const asked = newest(held.asked, read.asked)
-  return { ...taken, ...(later && { later }), ...(asked && { asked }), order: older ? held.order : read.order, canUndo: older ? held.canUndo : read.canUndo }
+  return { ...taken, ...(profile && { profile }), ...(later && { later }), ...(asked && { asked }), order: older ? granted(held.order, read) : read.order, canUndo: older ? held.canUndo : read.canUndo }
 }
 
 /** The service has refused a save because the question changed: what is held was not given to the new one. */
@@ -245,154 +323,3 @@ export function noteUnreadable(state: OwnerState, key: string, seq: number): Own
   answers.delete(key)
   return { ...state, answers, unreadable: new Map(state.unreadable).set(key, seq) }
 }
-
-export interface AnswerRequest {
-  request_id: string
-  key: string
-  options: string[]
-  text: string
-  replaces: number
-  /** The digest of the question that was on the page. */
-  shown: string
-  /** The hash of the lift list that was on the page, if one was. */
-  lift_shown?: string
-}
-
-export async function digest(parts: string[]): Promise<string> {
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(parts.join("\u001f")))
-  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("")
-}
-export interface LaterRequest {
-  request_id: string
-  key: string
-  /** `YYYY-MM-DD`, or empty to take the reminder back. */
-  day: string
-  replaces: number
-}
-export interface MoreRequest {
-  request_id: string
-  key: string
-  text: string
-  replaces: number
-  shown: string
-}
-export interface OrderRequest {
-  request_id: string
-  order: string[]
-  replaces: number
-}
-export interface UndoRequest {
-  request_id: string
-  replaces: number
-}
-
-/** What a 409 says is saved now, with `seq` 0 and no value when nothing is. */
-export interface InEffect {
-  /** `options` and `text` for an answer, the list of the projects for an order. */
-  value: unknown
-  login: string | null
-  at: string | null
-  seq: number
-  to: string | null
-  delivery: Delivery
-  /** For an answer: whether the item changed after it; null where the reply does not say. */
-  itemChanged: boolean | null
-  /** The service cannot read what is in effect; `value` is null then. */
-  unreadable: boolean
-}
-
-export type Outcome =
-  | { kind: "saved"; login: string; at: string; seq: number; to: string | null; delivery: Delivery; labels: string[] }
-  | { kind: "refused"; reason: string }
-  /** Something else is in effect by now; the state says what. */
-  | { kind: "conflict"; reason: string; inEffect?: InEffect }
-  /** The question is not the one that was shown; nothing is stored. */
-  | { kind: "changed"; question: Record<string, unknown> }
-  /** It may be saved or not; only the identical request can tell. */
-  | { kind: "unknown" }
-
-export interface Sending {
-  get?: Get
-  /** Called after every attempt whose outcome is not known. */
-  onUnknown?: () => void
-  pauseMs?: number
-  /** The request was sent before and its outcome is not known. */
-  unsure?: boolean
-  /** Once aborted, the request is not sent again. */
-  signal?: AbortSignal
-  /** Called for a reply of 401 or 403. */
-  onShut?: () => void
-}
-
-const REPEATS = 3
-const UNKNOWN: Outcome = { kind: "unknown" }
-
-function inEffect(reply: Record<string, unknown>): InEffect | undefined {
-  const seq = num(reply.seq)
-  if (seq === null) return undefined
-  const known = { itemChanged: flag(reply.item_changed), unreadable: reply.unreadable === true }
-  return { value: reply.value, login: str(reply.login), at: str(reply.at), seq, to: str(reply.to), delivery: delivery(reply.delivery), ...known }
-}
-
-async function once(path: string, body: string, get: Get, unsure: boolean, onShut?: () => void): Promise<Outcome> {
-  let response: Response
-  try {
-    const headers = { "Content-Type": "application/json" }
-    // A redirect could lead to another server, so none is followed.
-    response = await get(`${API}/${path}`, { method: "POST", headers, body, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(LIMIT_MS) })
-  } catch {
-    return UNKNOWN
-  }
-  const shut = response.status === 401 || response.status === 403
-  if (shut) onShut?.()
-  const reply = raw(await response.json().catch(() => null))
-  if (response.ok && reply.saved === true) {
-    const [login, at, seq] = [str(reply.login), str(reply.at), num(reply.seq)]
-    const labels = strings(raw(reply.value).labels)
-    return login && at && seq !== null ? { kind: "saved", login, at, seq, to: str(reply.to), delivery: delivery(reply.delivery), labels } : UNKNOWN
-  }
-  // After an unknown outcome only the service, which says `saved`, can tell that nothing was saved.
-  // A login that is not admitted any more is told nothing about the earlier attempt, and neither is
-  // a path that is not passed on any more.
-  if (reply.unknown === true || (unsure && (reply.saved !== false || shut || response.status === 404))) return UNKNOWN
-  // The login proxy, or a service of before, does not pass this path on.
-  if (response.status === 404) return { kind: "refused", reason: "not switched on yet" }
-  const reason = str(reply.reason)
-  if (response.status === 409 && reply.changed === true && isRaw(reply.question)) return { kind: "changed", question: reply.question }
-  if (response.status === 409) return { kind: "conflict", reason: reason ?? "something else was saved meanwhile", inEffect: inEffect(reply) }
-  if (reply.saved === false) return { kind: "refused", reason: reason ?? "the service gave no reason" }
-  if (response.status >= 400 && response.status < 500) return { kind: "refused", reason: reason ?? "not allowed" }
-  return UNKNOWN
-}
-
-/** Resolves after `ms`, or at once when the signal is aborted; no timer stays behind. */
-const pause = (ms: number, signal?: AbortSignal) =>
-  new Promise<void>((done) => {
-    if (signal?.aborted) return done()
-    const end = () => {
-      clearTimeout(timer)
-      signal?.removeEventListener("abort", end)
-      done()
-    }
-    const timer = setTimeout(end, ms)
-    signal?.addEventListener("abort", end)
-  })
-
-/** Sends a request and repeats it unchanged, with its `request_id`, while the outcome is not known. */
-async function send(path: string, request: object, { get = fetch, onUnknown, onShut, signal, pauseMs = 1000, unsure = false }: Sending): Promise<Outcome> {
-  const body = JSON.stringify(request)
-  for (let attempt = 0; ; attempt++) {
-    if (signal?.aborted) return UNKNOWN
-    const outcome = await once(path, body, get, unsure || attempt > 0, onShut)
-    if (outcome.kind !== "unknown") return outcome
-    onUnknown?.()
-    if (attempt === REPEATS) return outcome
-    await pause(pauseMs, signal)
-  }
-}
-
-export const saveAnswer = (request: AnswerRequest, sending: Sending = {}) => send("answer", request, sending)
-export const saveLater = (request: LaterRequest, sending: Sending = {}) => send("later", request, sending)
-export const saveMore = (request: MoreRequest, sending: Sending = {}) => send("more", request, sending)
-export const saveOrder = (request: OrderRequest, sending: Sending = {}) => send("order", request, sending)
-export const undoOrder = (request: UndoRequest, sending: Sending = {}) => send("undo", request, sending)

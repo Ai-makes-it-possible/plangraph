@@ -52,6 +52,13 @@ fn expected_io() -> libc::c_long {
     }
 }
 
+/// The score property a unit gets: the work score, and never below this process's own.
+fn work_score() -> String {
+    let own = std::fs::read_to_string("/proc/self/oom_score_adj").unwrap();
+    let own: i32 = own.trim().parse().unwrap();
+    format!("OOMScoreAdjust={}", own.max(priority::WORK_OOM_SCORE))
+}
+
 /// Read the tree's pids, assert both processes' priorities and stop the tree.
 fn assert_tree(output: impl Read, nice: i32, io: libc::c_long) {
     let mut line = String::new();
@@ -217,6 +224,8 @@ fn a_parent_already_lower_keeps_its_priority() {
                 "IOSchedulingClass=idle",
                 "-p",
                 "IOSchedulingPriority=7",
+                "-p",
+                work_score().as_str(),
                 "--slice=agent-runs.slice"
             ]
         );
@@ -237,6 +246,8 @@ fn entering_a_class_is_inherited_and_a_unit_names_it() {
                 "IOSchedulingClass=idle",
                 "-p",
                 "IOSchedulingPriority=7",
+                "-p",
+                work_score().as_str(),
                 "--slice=agent-runs.slice"
             ]
         );

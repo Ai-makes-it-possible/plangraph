@@ -51,9 +51,10 @@ commit (any ref, so the evidence run on the train's branch and every later full 
 run. Green when both are green, red when either is red, pending while the latest started attempt of either is not
 concluded; green, red, green on the same commit reads green again without a new commit.
 
-`tools/merge_batch_land.py land`, the keeper's phase finish and the router's `merge-part` call it before
-they merge and refuse an ordinary merge with `main_red`, `main_pending`, `state_unknown` or
-`ref_not_forward_only`. The one exception is a GO row for the exact head with `EXCEPTION:main-red-fix`;
+`tools/merge_batch_land.py land` and the keeper's phase finish call it before they merge and refuse an ordinary
+merge with `main_red`, `main_pending`, `state_unknown` or `ref_not_forward_only` (`merge-part` is retired).
+A red refusal of `--admit` or of the train builder names each blocking run; the word stays the last line of
+`--admit`, and the two merge paths show the word only. The one exception is a GO row for the exact head with `EXCEPTION:main-red-fix`;
 the function honours it only while it answers red at that read (`plangraph main-state --admit --exception
 EXCEPTION:main-red-fix`). It does not waive the batch's own full CI or review requirements. The train builder
 freezes no manifest while main is red or pending.
@@ -73,6 +74,11 @@ Runner or environment trials run on a branch, never on main. Procedure to change
 
 A red trial is repaired on the branch. `deploy/ci-watch/matrix.toml` lists the expected jobs of each tier;
 change it with the workflow.
+
+Merge-queue jobs also require a fresh pool record from the landing host. Each refresh revokes queue eligibility
+from runners whose computer reaches its configured load cutoff or has no usable load reading. A publisher
+without a host registry does not judge load. When the record
+offers no online runner, new merge runs use GitHub's runners. See the [merge-queue runner setup](operations/ci-runners.md#merge-queue-canary-and-pool).
 
 ## Bounded Python CI steps (D-6054)
 

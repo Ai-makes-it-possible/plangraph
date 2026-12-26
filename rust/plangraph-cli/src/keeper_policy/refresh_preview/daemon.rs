@@ -192,9 +192,10 @@ fn run_pass(
             elapsed.as_secs_f64()
         ));
     }
-    if let Some(scope) = &mut scope {
-        scope.retain_ready(&session)?;
-    }
+    let mut moved = match &mut scope {
+        Some(scope) => scope.retain_ready(&session)?,
+        None => Vec::new(),
+    };
     // A failed retry leaves the duty owed and never stops the closes.
     if request.apply {
         if let Err(error) = py.retry_unresolved_duties(&session.server) {
@@ -208,12 +209,12 @@ fn run_pass(
             eprintln!("keeper: merge close snapshot publication failed: {error}");
         }
     }
-    let report = report?;
+    let mut report = report?;
     let mut seeded_from = BTreeMap::new();
     if request.apply {
         let bundle = session.refresh.attr("_bundle")?;
-        if let Some(scope) = scope {
-            scope.verify(&session)?;
+        if let Some(mut scope) = scope {
+            moved.extend(scope.retain_ready(&session)?);
             seeded_from = scope.seeded_from(&ledger);
             scope.settle_applied(
                 &ledger,
@@ -230,16 +231,17 @@ fn run_pass(
                 .chain(report.parts.iter().filter_map(|row| row["key"].as_str()))
                 .map(str::to_owned)
                 .collect();
-            scope::settle_full(
+            moved.extend(scope::settle_full(
                 &session,
                 &bundle,
                 &ledger,
                 &settings.cursor_state,
                 &report.pending,
                 &proven_pending,
-            )?;
+            )?);
         }
     }
+    report.name_moved(moved);
     let mut response = json!({
         "scan": "ready", "elapsed_seconds": elapsed.as_secs_f64(), "within_budget": elapsed < budget,
         "budget_seconds": (!request.full).then_some(budget.as_secs()),

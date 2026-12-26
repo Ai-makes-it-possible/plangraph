@@ -1,0 +1,82 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "TELEMETRY-SETTINGS-AND-SOURCES-FOR-WRITERS-AND-MERGE-TIME": {
+      "outcome": "Page Telemetry shows writers and time to merge from proven sources and names every missing source.",
+      "read_set": [
+        "rust/plangraph-cli/src/throughput/report.rs",
+        "ui/src/components/Trend.tsx"
+      ],
+      "write_set": [
+        "changelog.d/TELEMETRY-SETTINGS-AND-SOURCES-FOR-WRITERS-AND-MERGE-TIME.md",
+        "docs-map.d/043a9314af21640a39f2ad58877154a0b0dacfd6809fa8042cb82cefd7657e12.map",
+        "docs-map.d/07b0ade5fa5ab43d102337808434d1364df29dbebfac04dfc8c7be34ef0555ac.map",
+        "docs-map.d/09e9253ebf11f1bc578bdc32ea29d21367884fea0f50f81761924666f25fc549.map",
+        "docs-map.d/41065f05456d47c3b854bcff9234ee6035f245dac3a8f87f7bfe62c901981128.map",
+        "docs-map.d/5e51cff88c1d4ad74b9b5a69fbcec0a1238534368c8f2706a594fbd937dc0cc1.map",
+        "docs-map.d/623fed5ca26c43578ed240808b51948cc4bfd5b927f835cbad1961055ce4a109.map",
+        "docs-map.d/9d2c7fc841d15741e888def1ac8b7d9cf59228bbe92aa12495e79bec93979b35.map",
+        "docs-map.d/cc350b1f9a9df877f7ab030b0d38eedacf5db8844c5ff4fbfd9f7ca891eca382.map",
+        "docs-map.d/e0f8c4f9b43ac700dceae34f7c240817f7d5934eee717050a9ab28d0e8fd3570.map",
+        "docs-map.d/e4429095b881743fffbc9ea032fdc7af508b60430bc30aa9826e825cc7ab26bd.map",
+        "docs/host-tools.md",
+        "docs/keeper-operations.md",
+        "docs/settings-page.md",
+        "docs/specs/WEB-NOW-RESOURCE-HISTORY.md",
+        "docs/specs/WEB-TELEMETRY-PAGE.md",
+        "docs/throughput-telemetry.md",
+        "rust/pg-spawnd/src/state.rs",
+        "rust/plangraph-cli/src/host_sync_env.rs",
+        "rust/plangraph-cli/src/keeper_policy/merged_pr_batch.rs",
+        "rust/plangraph-cli/src/live_page/web_telemetry.rs",
+        "rust/plangraph-cli/src/live_page/web_telemetry_load.rs",
+        "rust/plangraph-cli/src/live_page/web_telemetry_writers_tests.rs",
+        "rust/plangraph-cli/src/settings_page.rs",
+        "rust/plangraph-cli/src/settings_page/list.rs",
+        "rust/plangraph-cli/src/throughput.rs",
+        "rust/plangraph-cli/src/throughput/closed_items.rs",
+        "rust/plangraph-cli/src/throughput/completions.rs",
+        "rust/plangraph-cli/src/throughput/database.rs",
+        "rust/plangraph-cli/src/throughput/database_hours.rs",
+        "rust/plangraph-cli/src/throughput/landings.rs",
+        "rust/plangraph-cli/src/throughput/page.rs",
+        "rust/plangraph-cli/src/throughput/page_chart.rs",
+        "rust/plangraph-cli/src/throughput/page_merge_time.rs",
+        "rust/plangraph-cli/src/throughput/page_sources.rs",
+        "rust/plangraph-cli/src/throughput/page_tests.rs",
+        "rust/plangraph-cli/src/throughput/runs.rs",
+        "rust/plangraph-cli/src/throughput/sources.rs",
+        "rust/plangraph-cli/tests/host_sync_throughput.rs",
+        "rust/plangraph-cli/tests/throughput_attribution.rs",
+        "rust/plangraph-cli/tests/throughput_attribution/fixture.rs",
+        "rust/plangraph-cli/tests/throughput_attribution/merge_time.rs",
+        "rust/plangraph-cli/tests/throughput_attribution/sources.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/resource_history.rs",
+        "rust/worker-core/src/resource_history/tests.rs",
+        "rust/worker-core/src/spawn_state.rs",
+        "ui/src/data/telemetry.test.ts",
+        "ui/src/data/telemetry.ts",
+        "ui/src/pages/TelemetryPage.tsx",
+        "ui/tests/telemetry.spec.ts",
+        "rust/plangraph-cli/src/live_page/web_telemetry_release_tests.rs",
+        "rust/plangraph-cli/src/live_page/web_data_tests.rs",
+        "rust/plangraph-cli/tests/keeper_merge_refresh/read_only.rs",
+        "rust/plangraph-cli/src/throughput/weekly.rs",
+        "rust/plangraph-cli/src/throughput/weekly_tests.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- throughput live_page settings host_sync_env ci_select && npm --prefix ui run typecheck",
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 200000
+    }
+  }
+}

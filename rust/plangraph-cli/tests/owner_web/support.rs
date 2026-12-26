@@ -76,9 +76,21 @@ impl Web {
 
     /// Start one more service on the same keeper, as after a restart.
     pub fn instance(&self, name: &str, start_order: &str, allow: fn(u32) -> bool) -> PathBuf {
+        self.instance_with(name, start_order, "", allow)
+    }
+
+    /// `instance` with further settings, which stand before the file's tables.
+    pub fn instance_with(
+        &self,
+        name: &str,
+        start_order: &str,
+        extra: &str,
+        allow: fn(u32) -> bool,
+    ) -> PathBuf {
         let socket = self.dir.path().join(format!("{name}.sock"));
         let file = self.dir.path().join(format!("{name}.toml"));
-        let text = config_text(self.dir.path(), &self.url, &socket, start_order);
+        let text =
+            extra.to_owned() + &config_text(self.dir.path(), &self.url, &socket, start_order);
         std::fs::write(&file, text).unwrap();
         let config = Config::load(&file, self.dir.path()).unwrap();
         let listener = bind(&config).unwrap();
@@ -95,7 +107,7 @@ impl Web {
     }
 
     pub fn send(&self, request: &Request) -> (u16, Value) {
-        send(&self.socket, request).expect("the service answered")
+        call(&self.socket, request)
     }
 
     pub fn answer(
@@ -166,9 +178,11 @@ impl Request {
     }
 
     pub fn post(path: &str, body: &Value) -> Self {
+        // The page names the login it made the write for.
         let mut request = Self::get(path)
             .add("Origin", ORIGIN)
-            .add("Content-Type", "application/json");
+            .add("Content-Type", "application/json")
+            .add("Plangraph-Login", OWNER);
         request.method = "POST".into();
         request.body = body.to_string();
         request
@@ -184,9 +198,20 @@ impl Request {
         self
     }
 
-    pub fn with(self, name: &str, value: &str) -> Self {
+    /// With `Remote-User` also the login the write names, as a page of that login does; a test
+    /// for another name sets `Plangraph-Login` after it.
+    pub fn with(mut self, name: &str, value: &str) -> Self {
+        let names = self.headers.iter().any(|(n, _)| n == "Plangraph-Login");
+        if name == "Remote-User" && names {
+            self = self.with("Plangraph-Login", value);
+        }
         self.without(name).add(name, value)
     }
+}
+
+/// Send a request to a particular service instance and require a response.
+pub fn call(socket: &Path, request: &Request) -> (u16, Value) {
+    send(socket, request).expect("the service answered")
 }
 
 /// `None` when the connection closed without a response.

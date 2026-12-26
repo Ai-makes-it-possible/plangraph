@@ -43,3 +43,65 @@ fn boot_resume_reports_missing_ops_and_accepts_an_explicit_roles_file() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
 }
+
+/// The watchdog's call renders the same bytes as a recycle and keeps the output on failure.
+#[test]
+fn restart_prompt_command_uses_the_same_bytes_and_leaves_output_on_failure() {
+    let fixture = tempfile::tempdir().unwrap();
+    let path = |name: &str| fixture.path().join(name);
+    let (original, output) = (path("brief.md"), path("restart.md"));
+    fs::write(
+        &original,
+        "Restart from handoff /a.md. Run `resume-digest` first.\n\
+         Restart from handoff /b.md. Run `plangraph resume-digest --role routing` first.\n\
+         Role: x\nRestart from handoff /example.md is quoted here.\n",
+    )
+    .unwrap();
+    fs::write(path("empty.md"), "").unwrap();
+    fs::write(path("binary.md"), [0xff, 0xfe]).unwrap();
+    let line =
+        "Restart from handoff /new.md. Run `plangraph resume-digest --role routing` first.\n";
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+            .env_clear()
+            .env("HOME", fixture.path())
+            .current_dir(fixture.path())
+            .args(["session-lifecycle", "restart-prompt", "--role", "routing"])
+            .args(["--handoff", "/new.md", "--output", "restart.md"])
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let rendered = |extra: &[&str]| {
+        let out = run(extra);
+        assert!(out.status.success(), "{extra:?}: {out:?}");
+        fs::read_to_string(&output).unwrap()
+    };
+    assert_eq!(
+        rendered(&["--original", "brief.md"]),
+        format!("{line}\nRole: x\nRestart from handoff /example.md is quoted here.\n")
+    );
+    assert_eq!(rendered(&[]), line);
+    assert_eq!(rendered(&["--original", "empty.md"]), line);
+    assert_eq!(rendered(&["--minimal"]), line);
+
+    fs::write(&output, "previous").unwrap();
+    for (extra, code, reason) in [
+        (&["--original", "gone.md"][..], 1, "original_missing"),
+        (&["--original", "binary.md"][..], 1, "original_unreadable"),
+        (&["--original", "."][..], 1, "original_unreadable"),
+        (&["--minimal", "--original", "brief.md"][..], 2, "usage:"),
+        (&["--role", "other"][..], 2, "usage:"),
+        (&["--unknown"][..], 2, "usage:"),
+    ] {
+        let out = run(extra);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(code), "{extra:?}: {stderr}");
+        assert!(stderr.contains(reason), "{extra:?}: {stderr}");
+        assert_eq!(
+            fs::read_to_string(&output).unwrap(),
+            "previous",
+            "{extra:?}"
+        );
+    }
+}

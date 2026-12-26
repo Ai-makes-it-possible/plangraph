@@ -98,11 +98,7 @@ impl Placement {
             .cloned()
             .map(Host)
             .collect();
-        let worker = worker_role.is_some_and(|role| {
-            policy
-                .and_then(|p| p["worker_roles"].as_array())
-                .is_some_and(|roles| roles.iter().any(|candidate| candidate == role))
-        });
+        let worker = worker_role.is_some_and(|role| is_worker_role(policy, role));
         Self {
             local,
             hostname,
@@ -312,6 +308,13 @@ impl Placement {
         let memory = meminfo(&info)?;
         Some(windows.map_or(memory, |windows| memory.min(windows)))
     }
+}
+
+/// Whether the policy lists `role` in `worker_roles`.
+pub(super) fn is_worker_role(policy: Option<&Value>, role: &str) -> bool {
+    policy
+        .and_then(|p| p["worker_roles"].as_array())
+        .is_some_and(|roles| roles.iter().any(|candidate| candidate == role))
 }
 
 pub(super) fn legacy_host(policy_path: &Path, explicit: Option<&str>) -> Result<String, String> {

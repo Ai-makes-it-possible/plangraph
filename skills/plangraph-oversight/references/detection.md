@@ -5,7 +5,8 @@ the action. A signal is a finding: act on it the same beat (fix, re-dispatch, or
 incident on its class item), never wait for the next round to see whether it clears.
 
 An urgent oversight finding also arrives on the bus, as `URGENT <id> <check>` and its
-summary. A line stays due until the bus confirms it, so each run sends it again and it can
+summary; several of one run arrive as one `URGENT <n> lines waiting` message that names
+the command listing them. A line stays due until the bus confirms it, so each run sends it again and it can
 arrive twice; a summary that starts with `recovered:` was still due when its condition ended.
 
 ## Contents
@@ -92,6 +93,16 @@ Work that exists is merged or fixed, not redone.
 
 A run, unit, pull request, merge queue entry or GO request with no state change for two beats is a
 finding. Find what it waits on and unblock it or report who must.
+
+A question to the operator never stops a project. Put it with a default, go on with the default
+where it can be undone, and otherwise with the ready items the question does not touch. When a missing
+answer or a used-up model would leave a project without a writer, that is a standstill: say so to the
+operator at once, with the one question that ends it, and prepare the next batches meanwhile.
+
+An order to start work is no proof that it started. Look for the writer and its first commit or file
+change within 30 minutes; without one, find the cause.
+
+A repair that would have found a standstill by itself goes before all other new work.
 
 Sessions wait more quietly than runs do. In every beat:
 

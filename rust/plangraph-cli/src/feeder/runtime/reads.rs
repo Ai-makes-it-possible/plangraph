@@ -39,6 +39,8 @@ pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Res
         state,
         home,
         o.dry || off,
+        // A dry tick that records nothing stores nothing either.
+        !o.dry || o.record_shadow,
         computer.as_deref().map(|computer| (computer, &policy)),
     )?;
     let claiming = claim_env(env);

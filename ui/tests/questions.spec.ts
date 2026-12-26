@@ -113,6 +113,7 @@ test("answer by keyboard alone; a digit chooses, but not while he types", async 
   await waiting(page).first().getByRole("link").focus()
   await page.keyboard.press("Enter")
   await expect(page.getByTestId("question-view")).toBeVisible()
+  await expect(radio(page, "Green")).toBeEnabled()
   await page.keyboard.press("2")
   await expect(radio(page, "Green")).toBeChecked()
   await page.keyboard.press("1")

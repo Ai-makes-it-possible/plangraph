@@ -222,3 +222,36 @@ fn worker_caps_unchanged() {
     doc["hosts"][0]["caps"]["max_runs"] = json!(0);
     assert!(matches!(parse(&doc), Err(HostsError::NumbersShape(_))));
 }
+
+/// Absent, a computer is held to everything; present, both members are required and only the
+/// four harnesses are names. The schema states the same.
+#[test]
+fn serves_is_optional_whole_and_agrees_with_the_schema() {
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../../docs/schemas/hosts.schema.json")).unwrap();
+    let serves = &schema["$defs"]["serves"];
+    assert_eq!(serves["required"], json!(["harnesses", "gateway"]));
+    assert_eq!(
+        serves["properties"]["harnesses"]["items"]["enum"],
+        json!(Harness::ALL)
+    );
+    let mut doc = fixture();
+    assert!(parse(&doc).unwrap().self_host().serves.is_none());
+    let declared = json!({"harnesses": ["claude", "codex"], "gateway": false});
+    doc["hosts"][0]["serves"] = declared.clone();
+    let registry = parse(&doc).unwrap();
+    let held = registry.self_host().serves.as_ref().unwrap();
+    assert!(held.harnesses.contains(&Harness::Codex));
+    assert!(!held.harnesses.contains(&Harness::Agy));
+    assert!(!held.gateway);
+    assert_eq!(json!(held), declared);
+    for refused in [
+        json!({"harnesses": []}),
+        json!({"gateway": true}),
+        json!({"harnesses": ["gemini"], "gateway": false}),
+        json!({"harnesses": [], "gateway": false, "more": 1}),
+    ] {
+        doc["hosts"][0]["serves"] = refused.clone();
+        assert!(parse(&doc).is_err(), "{refused}");
+    }
+}

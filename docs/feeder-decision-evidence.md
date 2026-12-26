@@ -12,7 +12,7 @@ The [`feeder.shadow` check](operations/oversight-inbox.md#feeder-shadow) compare
 these observations with the writers that run. A feeder writer whose status file is
 on no start row of `feeder/starts.jsonl` raises an urgent finding, and a running
 feeder timer without an observation in the last ten minutes raises its own.
-Such a finding whose urgent line the fleet bus has not confirmed stays open, marked
+Such a finding whose line in an [urgent message](operations/oversight-inbox.md) the fleet bus has not confirmed stays open, marked
 `recovered:`, for up to a day after the condition ends.
 
 ## Placement report
@@ -52,6 +52,8 @@ owner, and missing input identifier. A dependency with missing authority
 uses a null owner. The readiness check acquires no claim for these items.
 For owner-data decisions, Keeper must publish the reviewed prerequisite
 contract in ready and snapshot responses at the same item revision.
+The feeder's discovery reads may take a snapshot up to 60 seconds old; claims and
+admission use the newest graph.
 
 A feeder writer with a clean worktree at its admitted base can put one JSON
 object in its bound status file. Use `schema_version: 1`, `result: "BLOCKED"`,
@@ -123,3 +125,7 @@ outcome cannot be proven stays reserved until a router release.
 
 The flow snapshot counts waiting reviews from the spawner listing through the feeder adapters. The
 rules for stale runs and unlisted hosts are in [flow watchdog](flow-watchdog.md), "Pool use".
+
+Ordered writer decisions include `writer_selection` on the tick, its starts
+and the recorded shadow. See the [model order](writer-feeder.md#writer-model-order)
+for the fields and skip reasons.

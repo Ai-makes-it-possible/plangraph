@@ -1,0 +1,2 @@
+Oversight now reports to the overseer, within about an hour, a project that has ready items and no running writer on any computer, and a state-file question nobody has answered; `[projects.NAME]` and `[sessions_waiting]` in the site file configure it.
+Alarms are delivered without a hand step: a `host-sync` release installs `fleet-msg`, oversight finds the client in the registered checkout or by `[paths] fleet_msg`, sends each role at most one message per run, only counts lines older than a day, and files a missing client as one finding.

@@ -41,10 +41,10 @@ fn propose(
         mut ready,
         snapshot,
         writers_unread,
-    } = sources::runs(env, repo, &state, home, true, here)?;
+    } = sources::runs(env, repo, &state, home, true, false, here)?;
     // A proposal made beside writers it cannot see would offer their files again.
-    if let Some((reason, _)) = writers_unread {
-        return Err(reason.into());
+    if let Some(unread) = writers_unread {
+        return Err(unread.reason.into());
     }
     let parked = selection::prepare_prerequisites(&mut ready, &snapshot, "plangraph")?;
     let (mut ready, mut skipped) = super::prepare_ready(&ready)?;

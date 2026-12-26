@@ -2,7 +2,7 @@
 //! file system or a program that hangs costs neither the agent rows nor the answer of this
 //! computer. The measuring process leads a session of its own, and the collector ends every
 //! process of that session before it goes on, however the measurement ended.
-use super::agent_view_resources::{Configured, Section, Sources, SECTIONS};
+use super::agent_view_resources::{Configured, Section, Sources, MEASURED, SECTIONS};
 use pg_worker_core::host_probe::{probe_load_optional, HostProbe};
 use serde_json::{json, Map, Value};
 use std::{
@@ -19,8 +19,8 @@ use std::{
 const LIMIT: Duration = Duration::from_secs(3);
 
 /// The time of one measurement: never more than a quarter of what the caller of the collection
-/// gives one computer.
-fn budget() -> Duration {
+/// gives one computer. The scan of the process table has the same limit.
+pub(super) fn budget() -> Duration {
     LIMIT.min(super::agent_view_remote::time_limit() / 4)
 }
 
@@ -49,7 +49,7 @@ pub(super) fn report(
         Instant::now() + left,
         Configured::read,
         || probe_load_optional("local", Path::new("/proc")).ok(),
-        &SECTIONS,
+        &MEASURED,
         out,
     )
 }
@@ -138,7 +138,7 @@ fn source(section: &str) -> &str {
 
 /// Whether a failed source is about a number of the computer, not about its agent rows.
 pub(super) fn about_a_number(failed: &Value) -> bool {
-    SECTIONS
+    MEASURED
         .iter()
         .any(|(name, _)| failed["source"] == source(name))
 }
@@ -207,19 +207,52 @@ impl Measurement {
             Some(_) => "timeout",
             None => "unreadable",
         };
-        let late = SECTIONS
+        let late: Vec<_> = MEASURED
             .iter()
-            .filter(|(name, _)| {
-                found
-                    .get(*name)
-                    .is_none_or(|section| section["cut"] == true)
+            .filter(|(name, _)| match found.get(*name) {
+                // Rows of disks may have come ahead; a list that never came is named by `enter`.
+                Some(part) => part["cut"] == true && part.get("rows") != Some(&Value::Null),
+                None => SECTIONS.iter().any(|(number, _)| number == name),
             })
             .map(|(name, _)| json!({"source":source(name),"reason":why}))
             .collect();
+        let disks = found.get_mut("disks").map(|section| section["rows"].take());
         let found = Value::Object(found);
+        let mut numbers = super::agent_view_projection::resources(&found);
+        if let Some(disks) = disks {
+            numbers["disks"] = disks;
+        }
         let drive = found["disk_gb"]["limited_by_drive"].as_str();
         let drive = drive.map(str::to_owned);
-        (super::agent_view_projection::resources(&found), drive, late)
+        (numbers, drive, late)
+    }
+}
+
+/// Put what one measurement found into the entry of this computer. Disks that are missing
+/// are named like a number that is.
+pub(super) fn enter(
+    host: &mut Value,
+    mut numbers: Value,
+    drive: Option<String>,
+    mut late: Vec<Value>,
+) {
+    let disks = numbers
+        .as_object_mut()
+        .and_then(|numbers| numbers.remove("disks"))
+        .unwrap_or_default();
+    if disks.is_null() {
+        let why = late
+            .first()
+            .map_or_else(|| json!("unreadable"), |late| late["reason"].clone());
+        late.push(json!({"source":"disks","reason":why}));
+    }
+    host["resources"] = numbers;
+    host["disks"] = disks;
+    if let Some(drive) = drive {
+        host["limited_by_drive"] = json!(drive);
+    }
+    if let Some(failed) = host["failed_sources"].as_array_mut() {
+        failed.extend(late);
     }
 }
 

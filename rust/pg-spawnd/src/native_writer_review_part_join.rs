@@ -27,8 +27,7 @@ pub(crate) fn verdict(
         if completed_seat_verdict(record, &answer).is_none() {
             continue;
         }
-        let paths: Vec<String> = serde_json::from_value(record["review_group"]["paths"].clone())
-            .map_err(|_| "split seat paths are invalid")?;
+        let paths = read_scope(group, record)?;
         let mut seat = super::review::scoped_review_answer_verdict(
             record,
             crate::review_artifacts::with_sandbox_test_status(record, answer),
@@ -67,6 +66,9 @@ pub(crate) fn verdict(
         .or_else(|| seats.first())
         .cloned()
         .unwrap_or_else(|| json!({}));
+    if let Some(stopped) = group["stopped"].as_str() {
+        result["reason"] = json!(stopped);
+    }
     result["head"] = json!(head);
     result["verdict"] = json!(review);
     result["status"] = json!(if review == "no_verdict" {
@@ -87,4 +89,43 @@ pub(crate) fn verdict(
         result.as_object_mut().unwrap().remove("accepted_at");
     }
     Ok(result)
+}
+
+/// The changed files a seat's `FILES READ:` line may name: those of its part, and of the whole
+/// change for an integration scope that lists none.
+fn read_scope(group: &Value, record: &Value) -> Result<Vec<String>, String> {
+    let paths: Vec<String> = serde_json::from_value(record["review_group"]["paths"].clone())
+        .map_err(|_| "split seat paths are invalid")?;
+    if !paths.is_empty() {
+        return Ok(paths);
+    }
+    Ok(group["manifest"]["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|part| part["paths"].as_array())
+        .flatten()
+        .filter_map(|path| path.as_str().map(str::to_owned))
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    /// A part without files leaves its seat the files of the change, not any file.
+    #[test]
+    fn a_scope_without_files_reads_the_changed_files_of_the_change() {
+        let group =
+            json!({"manifest":{"parts":[{"paths":["a.rs"]},{"paths":["b.rs"]},{"paths":[]}]}});
+        let seat = |paths| json!({"review_group":{"paths":paths}});
+        assert_eq!(
+            super::read_scope(&group, &seat(json!(["b.rs"]))).unwrap(),
+            ["b.rs"]
+        );
+        assert_eq!(
+            super::read_scope(&group, &seat(json!([]))).unwrap(),
+            ["a.rs", "b.rs"]
+        );
+    }
 }

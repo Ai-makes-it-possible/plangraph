@@ -112,10 +112,18 @@ fn link(keeper: &impl Transport, key: &str, refs: &serde_json::Value) -> Result<
         let base_seq = snapshot["head_seq"]
             .as_u64()
             .ok_or("Keeper snapshot lacks the definition sequence")?;
+        let mut fields = serde_json::json!({"design_ref": refs["design_ref"], "note": note});
+        let sources = old_note
+            .lines()
+            .filter(|line| line.starts_with("plan_source: "))
+            .collect::<Vec<_>>();
+        if !sources.is_empty() && sources != [source.as_str()] {
+            fields["replace_note"] = serde_json::Value::Bool(true);
+        }
         keeper.call(
             "apply_ops?fmt=json",
             Some(serde_json::json!({"base_seq": base_seq, "ops": [{
-                "op": "edit", "key": key, "fields": {"design_ref": refs["design_ref"], "note": note}
+                "op": "edit", "key": key, "fields": fields
             }]})),
         )?;
     }
@@ -157,4 +165,47 @@ fn relative_path(path: &str) -> bool {
 /// Accept a full Git object ID for a pinned commit.
 fn full_sha(sha: &str) -> bool {
     sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::link;
+    use crate::feeder::Transport;
+    use serde_json::{json, Value};
+    use std::cell::RefCell;
+
+    struct Fake {
+        note: &'static str,
+        sent: RefCell<Value>,
+    }
+
+    impl Transport for Fake {
+        fn call(&self, _: &str, body: Option<Value>) -> Result<Value, String> {
+            let Some(body) = body else {
+                return Ok(json!({"head_seq":1,
+                    "items":[{"key":"demo:A", "state":"open", "note":self.note}]}));
+            };
+            *self.sent.borrow_mut() = body["ops"][0]["fields"].clone();
+            Ok(json!({}))
+        }
+    }
+
+    #[test]
+    fn a_link_declares_a_replacement_only_when_it_drops_a_line() {
+        let references = json!({"design_ref":"docs/specs/A.md", "plan_source":"plan.yaml#A"});
+        for (note, replaces) in [
+            ("", false),
+            ("kept", false),
+            ("kept\nplan_source: plan.yaml#A", false),
+            ("plan_source: old.yaml#A", true),
+        ] {
+            let keeper = Fake {
+                note,
+                sent: RefCell::default(),
+            };
+            link(&keeper, "demo:A", &references).unwrap();
+            let sent = keeper.sent.borrow();
+            assert_eq!(sent.get("replace_note").is_some(), replaces, "{note}");
+        }
+    }
 }

@@ -21,6 +21,7 @@ fn run(home: &Path, path: &str, args: &[&str]) -> Value {
         .env("PLANGRAPH_SPAWN_STATE", home.join("state"))
         .env("PLANGRAPH_OVERFLOW_HOSTS", home.join("overflow.json"))
         .env("PLANGRAPH_SCRUB_WORDS", home.join("words.txt"))
+        .env("PLANGRAPH_AGENTS_PROC", home)
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");

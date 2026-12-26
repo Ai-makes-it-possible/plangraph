@@ -160,6 +160,7 @@ test("point 4: no arrow at first; the switch shows all of them and is kept", asy
   await all.click()
   await expect.poll(() => linkCount(page)).toBeGreaterThan(5)
   await page.reload()
+  await expect(page.getByTestId("legend")).toBeVisible()
   await expect(all).toHaveCount(phone(page) ? 0 : 1)
   if (phone(page)) await page.getByRole("button", { name: "Show graph" }).click()
   await expect(all).toHaveAttribute("aria-checked", "true")
@@ -199,14 +200,15 @@ test("point 5: decisions wait for nobody, and the signs are explained in words",
   await expect(page.getByTestId("details")).not.toContainText("waits for the owner")
   await app.open("#sel=harbour:G0P0-1")
   await expect(page.getByTestId("details")).toContainText("waits for the owner")
+  if (!phone(page)) await painted(page)
   await noSidewaysOverflow(page)
 })
 
 test("point 6: a phase box shows the title of its own item under the id", async ({ app, page }) => {
   await app.open(`${PROJECT}?open=g0`)
-  if (phone(page)) await touchTargets(page)
   const phase = (name: string) => page.locator(`[data-testid="${phone(page) ? "phase-row" : "phase-node"}"][data-phase="${name}"]`)
   await expect(phase("G0P0").getByTestId("phase-title")).toHaveText("Keep every record of the harbour in one place for good")
+  if (phone(page)) await touchTargets(page)
   await expect(phase("G0P0")).toContainText("G0P0")
   await expect(phase("G0P1").getByTestId("phase-title")).toHaveCount(0)
   if (phone(page)) return
@@ -289,6 +291,7 @@ test("point 7: opening a phase keeps the group's name and the phase in view", as
 test("point 2: nothing but the list itself scrolls, so the toolbar stays", async ({ app, page }) => {
   await app.open(`${PROJECT}?open=g0,g1,g2`)
   await expect(page.getByTestId("legend")).toBeVisible()
+  if (!phone(page)) await painted(page)
   const over = await page.evaluate(() => {
     const main = document.querySelector("main")!
     return [main, ...main.querySelectorAll(":scope > div > div")].map((el) => el.scrollHeight - el.clientHeight)

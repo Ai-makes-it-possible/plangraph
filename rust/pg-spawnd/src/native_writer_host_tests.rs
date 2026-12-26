@@ -250,12 +250,18 @@ fn accept_requires_a_file_read_and_rejects_claimed_toollessness() {
 #[test]
 fn stored_accept_with_changed_path_or_file_line_is_accepted() {
     let dir = tempfile::tempdir().unwrap();
-    for citation in ["Reviewed src/lib.rs", "Reviewed Makefile:12"] {
+    for (citation, verdict) in [
+        ("Reviewed src/lib.rs", "ACCEPT"),
+        ("Reviewed src/lib.rs:12", "ACCEPT"),
+        // A line of a file the change does not touch is no read of it.
+        ("Reviewed Makefile:12", "no_verdict"),
+    ] {
         let text = format!("FILES READ: {citation}\nFINDING none\nVERDICT: ACCEPT\n");
         let _ = &dir;
         assert_eq!(
             review_verdict(&text, "aaaaaaaaaaaaaaaa", &["src/lib.rs".into()])["verdict"],
-            "ACCEPT"
+            verdict,
+            "{citation}"
         );
     }
 }

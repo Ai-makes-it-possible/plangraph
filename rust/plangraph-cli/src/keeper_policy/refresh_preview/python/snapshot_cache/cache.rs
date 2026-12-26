@@ -1,4 +1,8 @@
 //! Elect a committed generation and retain a single completed artifact.
+#[cfg(test)]
+#[path = "cache_tests.rs"]
+mod tests;
+
 use super::views::Views;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,10 +16,37 @@ pub(in crate::keeper_policy) struct Head(pub u64, pub Option<String>, pub Option
 
 pub(in crate::keeper_policy) struct Generation {
     pub head: Head,
+    /// Taken before the builder's reader pinned its database snapshot.
+    pub reader_start: Instant,
     pub body: Vec<u8>,
     pub file: Vec<u8>,
     pub signature: Option<Vec<u8>>,
     pub(in crate::keeper_policy) views: Views,
+}
+
+/// The first head one request saw, which every generation it takes must reach.
+#[derive(Clone)]
+pub(in crate::keeper_policy) struct Required {
+    head: Head,
+    read_at: Instant,
+}
+
+impl Required {
+    pub(in crate::keeper_policy) fn new(head: &Head) -> Self {
+        Self {
+            head: head.clone(),
+            read_at: Instant::now(),
+        }
+    }
+
+    /// Deployment marks have no order of their own, so at one event number only the whole head
+    /// or a reader that started after this request's read is as new as the request.
+    fn reached_by(&self, generation: &Generation) -> bool {
+        let (need, have) = (&self.head, &generation.head);
+        have == need
+            || have.0 > need.0
+            || have.0 == need.0 && have.1 == need.1 && generation.reader_start > self.read_at
+    }
 }
 
 #[derive(Default)]
@@ -65,7 +96,7 @@ impl Cache {
             .is_some_and(|(prior, sampled)| prior.0 > head.0 && *sampled <= start)
     }
 
-    /// Share one in-flight capture, retaining only the newest successful generation.
+    /// Share one in-flight capture.
     pub(in crate::keeper_policy) fn admit(&self, head: &Head) -> Admission<'_> {
         let mut state = self.state.lock().unwrap();
         if let Some((observed, _)) = &state.observed {
@@ -104,16 +135,38 @@ impl Cache {
         })
     }
 
-    /// Resolve a completed wait without opening another reader at the same pinned head.
-    pub(in crate::keeper_policy) fn completed(&self, head: &Head) -> Option<Arc<Generation>> {
+    /// The kept generation, when it is new enough for the request.
+    pub(in crate::keeper_policy) fn completed(
+        &self,
+        required: &Required,
+    ) -> Option<Arc<Generation>> {
+        self.kept(&required.head, |value| required.reached_by(value))
+    }
+
+    /// The kept generation, when its reader started at most `max_age` ago.
+    pub(in crate::keeper_policy) fn recent(
+        &self,
+        head: &Head,
+        max_age: Duration,
+    ) -> Option<Arc<Generation>> {
+        self.kept(head, |value| value.reader_start.elapsed() <= max_age)
+    }
+
+    /// Nothing is served to a reader whose head forks from the observed one; `admit` names it.
+    fn kept(
+        &self,
+        head: &Head,
+        accept: impl FnOnce(&Generation) -> bool,
+    ) -> Option<Arc<Generation>> {
         let state = self.state.lock().unwrap();
-        if state.observed.as_ref().map(|(head, _)| head) != Some(head) {
-            return None;
-        }
+        let forked = state
+            .observed
+            .as_ref()
+            .is_some_and(|(seen, _)| seen.0 == head.0 && seen.1 != head.1);
         state
             .complete
             .as_ref()
-            .filter(|value| &value.head == head)
+            .filter(|value| !forked && accept(value))
             .cloned()
     }
 }
@@ -153,15 +206,16 @@ pub(in crate::keeper_policy) struct Build<'a> {
 }
 
 impl Build<'_> {
-    /// Publish only if no newer committed head was observed during construction.
+    /// Keep the newest successful generation by event number, also when a commit overtook it.
     pub(in crate::keeper_policy) fn finish(mut self, generation: Generation) -> Arc<Generation> {
         let generation = Arc::new(generation);
         let mut state = self.cache.state.lock().unwrap();
-        let retired = if state.observed.as_ref().map(|(head, _)| head) == Some(&generation.head) {
-            state.complete.replace(Arc::clone(&generation))
-        } else {
-            None
-        };
+        let newer = state.complete.as_ref().is_none_or(|kept| {
+            (generation.head.0, generation.reader_start) >= (kept.head.0, kept.reader_start)
+        });
+        let retired = newer
+            .then(|| state.complete.replace(Arc::clone(&generation)))
+            .flatten();
         state.flight = None;
         drop(state);
         self.finished = true;
@@ -189,11 +243,7 @@ use super::{
     timing::measured,
     Object, Python, Raw, Result as BridgeResult,
 };
-use std::{
-    ffi::CStr,
-    io::{BufRead, BufReader},
-    path::Path,
-};
+use std::ffi::CStr;
 
 const OWNER: &CStr = c"plangraph.native_snapshot_cache";
 
@@ -286,91 +336,4 @@ pub(super) fn capture<'py>(
         graph,
         Exception::call(&store.attr("list_bus_hosts")?, &[], &[])?,
     ))
-}
-
-/// Recognize an intact cached pair without loading a second snapshot body into memory.
-fn same_file(path: &Path, mut expected: &[u8]) -> bool {
-    let Ok(file) = std::fs::File::open(path) else {
-        return false;
-    };
-    let mut reader = BufReader::new(file);
-    loop {
-        let Ok(chunk) = reader.fill_buf() else {
-            return false;
-        };
-        if chunk.is_empty() {
-            return expected.is_empty();
-        }
-        if !expected.starts_with(chunk) {
-            return false;
-        }
-        let count = chunk.len();
-        expected = &expected[count..];
-        reader.consume(count);
-    }
-}
-
-/// Publish prepared bytes with the existing signature-first ordering and ticket lock.
-pub(super) fn publish<'py>(
-    py: &'py Python,
-    server: &Object<'py>,
-    publication: &Object<'py>,
-    ticket: &Object<'py>,
-    generation: &Generation,
-) -> SnapshotResult<'py, usize> {
-    let path = py
-        .module("pathlib")?
-        .method("Path", &[&server.attr("config")?.attr("snapshot")?])?;
-    let sign = py.module("plangraph.keeper.snapshot_sign")?;
-    let sig_path = sign.method("sig_path", &[&path])?;
-    let pathname = |path: &Object<'_>| -> BridgeResult<String> {
-        py.decode(&py.module("os")?.method("fspath", &[path])?)
-    };
-    let body_name = pathname(&path)?;
-    let sig_name = pathname(&sig_path)?;
-    py.with(&publication.attr("lock")?, |_| {
-        Ok((|| -> SnapshotResult<'py, usize> {
-            let previous: Option<Head> = publication
-                .attr_or_none("_native_snapshot_head")?
-                .decode_json()?;
-            // At one event number the deployment rows can still differ; the ticket orders those.
-            let older =
-                ticket.decode_json::<i64>()? <= publication.attr("latest")?.decode_json::<i64>()?;
-            if previous.as_ref().is_some_and(|head| {
-                head.0 > generation.head.0 || head.0 == generation.head.0 && older
-            }) {
-                return Ok(0);
-            }
-            let intact = previous.as_ref() == Some(&generation.head)
-                && py.native(|| {
-                    same_file(Path::new(&body_name), &generation.file)
-                        && generation
-                            .signature
-                            .as_ref()
-                            .is_none_or(|sig| same_file(Path::new(&sig_name), sig))
-                });
-            if intact {
-                publication.set("latest", ticket)?;
-                return Ok(0);
-            }
-            let yes = py.module("builtins")?.attr("True")?;
-            Exception::call(
-                &path.attr("parent")?.attr("mkdir")?,
-                &[],
-                &[("parents", &yes), ("exist_ok", &yes)],
-            )?;
-            let writer = measured(
-                &py.module("plangraph.keeper.snapshot_io")?
-                    .attr("_atomic_write")?,
-                "write_ms",
-            )?;
-            if let Some(signature) = &generation.signature {
-                Exception::call(&writer, &[&sig_path, &bytes(py, signature)?], &[])?;
-            }
-            Exception::call(&writer, &[&path, &bytes(py, &generation.file)?], &[])?;
-            publication.set("_native_snapshot_head", &py.json(&generation.head)?)?;
-            publication.set("latest", ticket)?;
-            Ok(generation.file.len())
-        })())
-    })?
 }

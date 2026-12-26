@@ -1,6 +1,6 @@
-import type { Agent, AgentsFile, Amount, Resources } from "@/data/agents"
+import type { Agent, AgentsFile, Amount, Disk, Resources } from "@/data/agents"
 import type { Item, HostSample } from "@/data/plan"
-import { bytes } from "@/lib/format"
+import { bytes, plural } from "@/lib/format"
 import type { ItemIndex } from "./details"
 
 export interface Run {
@@ -13,6 +13,19 @@ export interface Run {
   itemText: string | null
   ageS: number | null
   state: string | null
+  /** It has no record of the spawner: a person or a script started it. */
+  byHand: boolean
+  folder: string | null
+  signS: number | null
+  quiet: boolean
+  /** Its computer did not answer: this is what was last known of it. */
+  old: boolean
+  /** Tells runs of one name apart; a parent is named by it where the collector saw the parent. */
+  id: string | null
+  parentId: string | null
+  parent: string | null
+  /** What it waits for, in words. */
+  wait: string | null
 }
 
 export interface HostCard {
@@ -31,6 +44,7 @@ export interface HostCard {
   /** What limits its disk, in words. */
   limit: string | null
   runs: Run[]
+  disks: { name: string; text: string; watched: boolean }[] | null
 }
 
 export interface Meter {
@@ -43,7 +57,7 @@ export interface Meter {
 const figure = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1))
 
 /** A source named after a number stands for its measurement, not for runs. */
-const NUMBERS = ["cores", "memory", "disk", "places"]
+const NUMBERS = ["cores", "memory", "disk", "places", "disks"]
 
 /** `sample` is what the fleet sample says of this number; it stands in where the use is not measured. `cut` says that the measurement did not end: what is missing then was not read. */
 function meter(label: string, unit: string, { used, allowed, total }: Amount, machine: boolean, sample: string | null = null, cut = false): Meter {
@@ -62,13 +76,16 @@ function meter(label: string, unit: string, { used, allowed, total }: Amount, ma
   return { label, text: main + size, share: used !== null && allowed !== null && allowed > 0 ? Math.min(used / allowed, 1) : null }
 }
 
-export function meters(r: Resources, load: HostCard["load"] = { cpu: null, ram: null, disk: null }, failed: HostCard["failed"] = []): Meter[] {
+export function meters(r: Resources, load: HostCard["load"] = { cpu: null, ram: null, disk: null }, failed: HostCard["failed"] = [], byHand = 0): Meter[] {
+  const places = meter("Places", "places", r.places, false, null, failed.some((f) => f.source === "places"))
+  // Places count the spawner's runs alone, so the agents beside them are said with them.
+  if (byHand) places.text += `, and ${plural(byHand, "agent")} started by hand`
   const cut = (number: string) => failed.some((f) => f.source === number)
   return [
     meter("Cores", "cores", r.cores, true, load.cpu && `${load.cpu} of CPU in use`, cut("cores")),
     meter("Memory", "GB memory", r.memoryGb, true, load.ram && `${load.ram} free`, cut("memory")),
     meter("Disk", "GB disk", r.diskGb, true, load.disk && `${load.disk} free`, cut("disk")),
-    meter("Places", "places", r.places, false, null, cut("places")),
+    places,
   ]
 }
 
@@ -87,7 +104,19 @@ const REASONS: Record<string, string> = {
   invalid: "Something in it is not valid.",
   scrub_words_unavailable: "The list of words to hold back could not be used, so nothing of it is published.",
 }
-const RUNTIMES: Record<string, string> = { claude: "Claude session", opencode: "OpenCode", "spawner-run": "Spawned run" }
+const RUNTIMES: Record<string, string> = { claude: "Claude session", codex: "Codex", opencode: "OpenCode", gemini: "Gemini", agy: "agy", "spawner-run": "Spawned run" }
+
+const WAITS: Record<string, string> = {
+  owner: "an answer of the owner",
+  place: "a free place",
+  review: "a review",
+  run: "a run that it started",
+  tests: "tests",
+  build: "a build",
+  ci: "CI of a pull request",
+  merge_queue: "the merge queue",
+  agents: "its agents",
+}
 
 const words = (code: string) => code.replaceAll("_", " ")
 export const reasonWords = (code: string | null) => (code === null ? "No reason is given." : (REASONS[code] ?? `Reason: ${code}`))
@@ -96,7 +125,7 @@ export const stateWords = (state: string) => {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-function run(agent: Agent, index: ItemIndex): Run {
+function run(agent: Agent, index: ItemIndex, old: boolean): Run {
   const item = agent.item === null ? undefined : (index.byKey.get(agent.item) ?? index.byKey.get(`${agent.project}:${agent.item}`))
   return {
     name: agent.name,
@@ -106,7 +135,22 @@ function run(agent: Agent, index: ItemIndex): Run {
     itemText: item ? null : agent.item,
     ageS: agent.ageS,
     state: agent.state === null ? null : stateWords(agent.state),
+    byHand: agent.startedBy === "hand",
+    folder: agent.folder,
+    signS: agent.signS,
+    quiet: agent.quiet,
+    old,
+    id: agent.id,
+    parentId: agent.parentId,
+    parent: agent.parent,
+    wait: agent.wait === null ? null : (WAITS[agent.wait] ?? words(agent.wait)),
   }
+}
+
+function disk({ name, usedGb, freeGb, totalGb, watched, reason }: Disk) {
+  const known = usedGb !== null && freeGb !== null && totalGb !== null
+  const text = known ? `${figure(usedGb)} GB used, ${figure(freeGb)} GB free of ${figure(totalGb)} GB` : reasonWords(reason)
+  return { name, text, watched }
 }
 
 /**
@@ -139,13 +183,14 @@ export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: I
       load: load(id),
       resources: h.resources,
       limit: h.limitedByDrive && `Limited by drive ${h.limitedByDrive}`,
-      runs: (h.agents ?? []).map((a) => run(a, index)).sort((a, b) => (a.ageS ?? Infinity) - (b.ageS ?? Infinity)),
+      disks: h.disks?.map(disk) ?? null,
+      runs: (h.agents ?? []).map((a) => run(a, index, !h.readable)).sort((a, b) => (a.ageS ?? Infinity) - (b.ageS ?? Infinity)),
     }
   })
   // The fleet part may still use older names, which would show one computer twice.
   for (const { host } of cards.length ? [] : fleet) {
     const reason = file ? "No data about its agents." : "No list of agents."
-    cards.push({ host, readable: false, reason, collectedAt: null, lastContactAt: null, failed: [], partial: false, load: load(host), resources: null, limit: null, runs: [] })
+    cards.push({ host, readable: false, reason, collectedAt: null, lastContactAt: null, failed: [], partial: false, load: load(host), resources: null, limit: null, runs: [], disks: null })
   }
   return cards.sort((a, b) => Number(b.readable) - Number(a.readable) || a.host.localeCompare(b.host))
 }

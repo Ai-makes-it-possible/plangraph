@@ -18,6 +18,7 @@ pub(super) fn dispatch(args: &[String]) -> Option<i32> {
             let args = [&["migrate".to_owned()], rest].concat();
             return Some(plangraph_cli::unit_breaker::delegate(&args));
         }
+        ("settings-export", rest) => return Some(plangraph_cli::settings_page::run(rest)),
         ("overflow-fallback-placement", [head, prefix]) => {
             return Some(overflow_fallback_placement(head, prefix));
         }

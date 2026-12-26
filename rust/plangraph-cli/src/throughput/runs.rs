@@ -1,6 +1,15 @@
-use super::{read_input, timestamp, Arrival, Env, HOUR};
+use super::{
+    read_input,
+    sources::{Source, State},
+    timestamp, Arrival, Env, HOUR,
+};
+use crate::feeder::quota::{observed, stamp_ns};
 use serde_json::Value;
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Default)]
 pub(super) struct Inputs {
@@ -22,12 +31,62 @@ pub(super) struct Accepted<'a> {
     pub tokens: Option<u64>,
 }
 
-fn seconds(value: &Value) -> Option<i64> {
+pub(super) fn seconds(value: &Value) -> Option<i64> {
     value
         .as_f64()
         .filter(|n| n.is_finite())
         .map(|n| n as i64)
         .or_else(|| value.as_str().and_then(|text| timestamp(text).ok()))
+}
+
+/// The run folders the setting names; an empty value or an empty place in the list names none.
+pub(super) fn roots(env: &Env) -> impl Iterator<Item = PathBuf> + '_ {
+    env.get("PLANGRAPH_THROUGHPUT_RUNS")
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .filter(|path| !path.as_os_str().is_empty())
+}
+
+/// Read one run folder's record, with its usage ledger when the collector asks for it.
+fn read_record(
+    entry: &fs::DirEntry,
+    include: &impl Fn(&Value) -> bool,
+    with_usage: bool,
+) -> Result<Option<(String, Value)>, String> {
+    if !entry.file_type().map_err(|e| e.to_string())?.is_dir() {
+        return Ok(None);
+    }
+    let path = entry.path().join("record.json");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let mut record = read_input(&path)?;
+    let Some(id) = record["run_id"].as_str().map(str::to_owned) else {
+        return Ok(None);
+    };
+    if !include(&record) {
+        return Ok(None);
+    }
+    if record["run_kind"] == "native-codex" {
+        if record["origin_receipt"] == true || record["overflow_remote"] == true {
+            return Ok(None);
+        }
+        if with_usage {
+            match fs::read_to_string(entry.path().join("ledger.jsonl")) {
+                Ok(log) => {
+                    let attempts: Vec<Value> = log
+                        .lines()
+                        .map(serde_json::from_str)
+                        .collect::<Result<_, _>>()
+                        .map_err(|e| format!("invalid writer ledger: {e}"))?;
+                    record["throughput_attempts"] = Value::Array(attempts);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    }
+    Ok(Some((id, record)))
 }
 
 fn overlap(start: i64, end: i64, hour: i64, cutoff: i64) -> i64 {
@@ -69,48 +128,11 @@ impl Inputs {
     }
 
     pub fn load(env: &Env) -> Result<Self, String> {
-        let mut inputs = Self::default();
-        for path in env
-            .get("PLANGRAPH_THROUGHPUT_RUNS")
-            .into_iter()
-            .flat_map(std::env::split_paths)
+        let mut inputs = Self::load_records(env, |_| true, true, Err)?;
+        if let Some(path) = env
+            .get("PLANGRAPH_THROUGHPUT_QUOTA")
+            .filter(|p| !p.is_empty())
         {
-            for entry in
-                fs::read_dir(path).map_err(|e| format!("cannot read throughput runs: {e}"))?
-            {
-                let entry = entry.map_err(|e| e.to_string())?;
-                if !entry.file_type().map_err(|e| e.to_string())?.is_dir() {
-                    continue;
-                }
-                let path = entry.path().join("record.json");
-                if !path.is_file() {
-                    continue;
-                }
-                let mut record = read_input(&path)?;
-                let Some(id) = record["run_id"].as_str().map(str::to_owned) else {
-                    continue;
-                };
-                if record["run_kind"] == "native-codex" {
-                    if record["origin_receipt"] == true || record["overflow_remote"] == true {
-                        continue;
-                    }
-                    match fs::read_to_string(entry.path().join("ledger.jsonl")) {
-                        Ok(log) => {
-                            let attempts: Vec<Value> = log
-                                .lines()
-                                .map(serde_json::from_str)
-                                .collect::<Result<_, _>>()
-                                .map_err(|e| format!("invalid writer ledger: {e}"))?;
-                            record["throughput_attempts"] = Value::Array(attempts);
-                        }
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(e) => return Err(e.to_string()),
-                    }
-                }
-                inputs.records.insert(id, record);
-            }
-        }
-        if let Some(path) = env.get("PLANGRAPH_THROUGHPUT_QUOTA") {
             let quota = read_input(Path::new(path))?;
             if !quota.is_array() {
                 return Err("quota snapshot must be an array".into());
@@ -120,7 +142,110 @@ impl Inputs {
         Ok(inputs)
     }
 
-    fn writers(&self) -> impl Iterator<Item = &Value> {
+    /// Load what a tick can read. A record or source it cannot read is left out and named,
+    /// with the age of the newest record as of `now`.
+    pub(super) fn load_for_tick(env: &Env, now: i64) -> (Self, [Source; 2]) {
+        const RECORDS: &str = "writer_records";
+        const QUOTA: &str = "quota";
+        let configured = |name| env.get(name).filter(|value: &&String| !value.is_empty());
+        let mut broken = false;
+        let mut inputs = Self::load_records(
+            env,
+            |_| true,
+            true,
+            |_| {
+                broken = true;
+                Ok(())
+            },
+        )
+        .unwrap_or_default();
+        let newest = inputs
+            .writers()
+            .filter_map(|run| seconds(&run["ended"]).or_else(|| seconds(&run["started"])))
+            .max();
+        let mut records = if roots(env).next().is_none() {
+            Source::new(RECORDS, State::NotSet)
+        } else if inputs.writers().next().is_none() {
+            Source::new(RECORDS, State::Empty)
+        } else {
+            Source::aged(RECORDS, newest, now, 86_400)
+        };
+        if broken {
+            records.state = State::Unreadable;
+            records.last = newest;
+        }
+        let quota = match configured("PLANGRAPH_THROUGHPUT_QUOTA") {
+            None => Source::new(QUOTA, State::NotSet),
+            Some(path) => match read_input(Path::new(path)) {
+                Ok(Value::Array(rows)) if rows.is_empty() => Source::new(QUOTA, State::Empty),
+                Ok(Value::Array(rows)) => {
+                    let newest = rows
+                        .iter()
+                        .filter_map(|row| stamp_ns(observed(row)?))
+                        .filter_map(|ns| i64::try_from(ns.div_euclid(1_000_000_000)).ok())
+                        .max();
+                    inputs.quota = Some(Value::Array(rows));
+                    Source::aged(QUOTA, newest, now, 10_800)
+                }
+                _ => Source::new(QUOTA, State::Unreadable),
+            },
+        };
+        (inputs, [records, quota])
+    }
+
+    /// Read records for the requested cohort without opening each run's usage ledger.
+    pub(super) fn for_heads(
+        env: &Env,
+        heads: &std::collections::BTreeSet<&str>,
+    ) -> Result<Self, String> {
+        if roots(env).next().is_none() {
+            return Err("Spawner run roots are not configured.".into());
+        }
+        Self::load_records(
+            env,
+            |record| {
+                record["final_head"]
+                    .as_str()
+                    .is_some_and(|head| heads.contains(head))
+            },
+            false,
+            Err,
+        )
+    }
+
+    /// Read and deduplicate run records, with usage details when the throughput collector requests them.
+    fn load_records(
+        env: &Env,
+        include: impl Fn(&Value) -> bool,
+        with_usage: bool,
+        mut failed: impl FnMut(String) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        let mut inputs = Self::default();
+        for path in roots(env) {
+            let entries = match fs::read_dir(path) {
+                Ok(entries) => entries,
+                Err(e) => {
+                    failed(format!("cannot read throughput runs: {e}"))?;
+                    continue;
+                }
+            };
+            for entry in entries {
+                let read = entry
+                    .map_err(|e| e.to_string())
+                    .and_then(|entry| read_record(&entry, &include, with_usage));
+                match read {
+                    Ok(Some((id, record))) => {
+                        inputs.records.insert(id, record);
+                    }
+                    Ok(None) => {}
+                    Err(error) => failed(error)?,
+                }
+            }
+        }
+        Ok(inputs)
+    }
+
+    pub(super) fn writers(&self) -> impl Iterator<Item = &Value> {
         self.records.values().filter(|r| {
             r["run_kind"] == "native-codex"
                 && r["origin_receipt"] != true

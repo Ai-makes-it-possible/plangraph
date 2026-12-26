@@ -9,6 +9,11 @@ fn has_codex_rows(rows: &Value) -> bool {
     })
 }
 
+/// Whether the native feeder reads this host's quota instead of the center envelope.
+pub(in crate::feeder) fn native_reads_local(local: Option<&Value>, supplied: Option<f64>) -> bool {
+    supplied.is_some() || local.is_some_and(has_codex_rows)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::feeder) struct StaleQuota(pub String, pub Option<Value>);
 
@@ -64,7 +69,7 @@ pub(in crate::feeder) fn rows_for_host(
     max_age: i64,
     observation_max_age: i64,
 ) -> Result<Option<Value>, StaleQuota> {
-    if supplied.is_some() || local.as_ref().is_some_and(has_codex_rows) {
+    if native_reads_local(local.as_ref(), supplied) {
         return Ok(local);
     }
     center_rows(

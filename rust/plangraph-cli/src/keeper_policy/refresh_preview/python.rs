@@ -4,23 +4,29 @@ mod batch;
 #[cfg(test)]
 pub(super) mod budget_test;
 pub(super) mod claim;
+mod claim_activity;
 #[cfg(all(test, target_os = "linux", target_env = "gnu"))]
 mod close_memory_test;
 mod commit_alias;
 mod daemon;
 mod decision_reads;
 mod delivery;
+mod dep_audit;
 pub(super) mod deployment;
 mod deployment_graph;
 pub(super) mod feeder_backoff;
 mod frozen_apply;
 #[cfg(test)]
 pub(super) mod frozen_apply_tests;
+mod http_errors;
 mod keeper_rules;
 mod lift;
 pub(super) mod merged_open;
+mod moved;
 pub(super) mod named_close;
 mod part_reconcile;
+pub(super) mod pr_list;
+mod project_access;
 mod reconcile;
 #[cfg(test)]
 pub(super) mod reconcile_tests;

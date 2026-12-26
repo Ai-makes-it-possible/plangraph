@@ -1,7 +1,9 @@
 //! Verified landing membership sourced from bounded first-parent forge lookups.
 use super::{
     database::{database_error, query, table_exists},
-    git, plan_items, timestamp, Arrival,
+    git, plan_items,
+    sources::{Source, State},
+    timestamp, Arrival,
 };
 use crate::keeper_policy::merged_pr_batch::read_associations;
 use rusqlite::{params, Connection};
@@ -17,6 +19,26 @@ pub(super) struct Observation {
     sha: String,
     at: i64,
     membership: Result<Value, &'static str>,
+    times: Option<Times>,
+}
+
+/// When one pull request was opened, ready for review and merged.
+struct Times {
+    pr: u64,
+    opened: i64,
+    ready: i64,
+    merged: i64,
+}
+
+/// Read the three times of a verified association; one missing time gives no measurement.
+fn times(pr: &Value) -> Option<Times> {
+    let at = |field: &str| pr[field].as_str().and_then(|value| timestamp(value).ok());
+    Some(Times {
+        pr: pr["number"].as_u64()?,
+        opened: at("opened_at")?,
+        ready: at("ready_at")?,
+        merged: at("merged_at")?,
+    })
 }
 
 /// Establish the branch measured by the protected main queue.
@@ -35,13 +57,17 @@ pub(super) fn collect(
     project: &str,
     reference: &str,
     arrivals: &[Arrival],
+    retries: &[Arrival],
 ) -> Vec<Observation> {
     let answers = if main_reference(reference) {
-        let shas: BTreeSet<_> = arrivals
+        let current: BTreeSet<_> = arrivals.iter().map(|row| row.sha.as_str()).collect();
+        let older: BTreeSet<_> = retries
             .iter()
-            .map(|arrival| arrival.sha.as_str())
+            .map(|row| row.sha.as_str())
+            .filter(|sha| !current.contains(sha))
             .collect();
-        let shas: Vec<_> = shas.into_iter().collect();
+        // The landings of this tick are asked for first, inside the one time budget.
+        let shas: Vec<_> = current.into_iter().chain(older).collect();
         read_associations(
             Path::new("gh"),
             repo,
@@ -55,16 +81,52 @@ pub(super) fn collect(
     };
     arrivals
         .iter()
-        .map(|arrival| Observation {
-            sha: arrival.sha.clone(),
-            at: arrival.at,
-            membership: match answers.get(&arrival.sha) {
-                None => Err("queue_association_unavailable"),
-                Some(row) if row.is_null() => Err("no_merged_pr"),
-                Some(row) => envelope(repo, project, arrival, row),
-            },
+        .chain(retries)
+        .map(|arrival| {
+            let answer = answers.get(&arrival.sha);
+            Observation {
+                sha: arrival.sha.clone(),
+                at: arrival.at,
+                membership: match answer {
+                    None => Err("queue_association_unavailable"),
+                    Some(row) if row.is_null() => Err("no_merged_pr"),
+                    Some(row) => envelope(repo, project, arrival, row),
+                },
+                times: answer.and_then(times),
+            }
         })
         .collect()
+}
+
+/// Whether the forge answered for any commit this tick asked about.
+pub(super) fn state(reference: &str, observations: &[Observation]) -> Source {
+    let failed = |row: &Observation| row.membership == Err("queue_association_unavailable");
+    let state = if !main_reference(reference) {
+        State::NotSet
+    } else if !observations.is_empty() && observations.iter().all(failed) {
+        State::Unreadable
+    } else {
+        State::Ok
+    };
+    Source::new("forge_lookup", state)
+}
+
+/// The newest landings whose lookup failed, to be asked for again.
+pub(super) fn pending(db: &Connection, repo: &str) -> Result<Vec<String>, String> {
+    if !table_exists(db, "throughput_landing_membership_gap").map_err(database_error)? {
+        return Ok(Vec::new());
+    }
+    let rows = query(
+        db,
+        "SELECT landed_sha FROM throughput_landing_membership_gap
+         WHERE repo=?1 AND reason='queue_association_unavailable'
+         ORDER BY observed_at DESC, landed_sha LIMIT 100",
+        repo,
+    )?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| row["landed_sha"].as_str().map(str::to_owned))
+        .collect())
 }
 
 /// Keep original PR and landed identities separate and limit attribution to the observed topology.
@@ -98,11 +160,17 @@ fn envelope(
         _ => ("topology_unknown", None, None),
     };
     let items = items.map(|keys| keys.into_iter().collect::<BTreeSet<_>>());
+    // The review times live beside the envelope, so stored envelopes stay equal to new ones.
+    let mut receipt = pr.clone();
+    if let Some(fields) = receipt.as_object_mut() {
+        fields.remove("opened_at");
+        fields.remove("ready_at");
+    }
     Ok(json!({
         "version":1,"repo":repo,"destination":"refs/heads/main","landed_sha":arrival.sha,
         "source":"protected_queue","mode":mode,"merged_at":pr["merged_at"],"landed_at":at,
         "base_sha":parents.first(),"tested_head":null,"part_count":1,
-        "parts":[{"pr":number,"head":head,"items":items,"commits":commits,"source_receipt":pr}],
+        "parts":[{"pr":number,"head":head,"items":items,"commits":commits,"source_receipt":receipt}],
         "queue_check":null,"queue_check_gap":"queue_check_unobserved",
     }))
 }
@@ -115,6 +183,11 @@ CREATE TABLE IF NOT EXISTS throughput_landing_membership(
 CREATE TABLE IF NOT EXISTS throughput_landing_membership_gap(
     repo TEXT NOT NULL, landed_sha TEXT NOT NULL, observed_at INTEGER NOT NULL,
     reason TEXT NOT NULL, PRIMARY KEY(repo,landed_sha)
+);
+CREATE TABLE IF NOT EXISTS throughput_pr_time(
+    repo TEXT NOT NULL, pr INTEGER NOT NULL, landed_sha TEXT NOT NULL,
+    opened INTEGER NOT NULL, ready INTEGER NOT NULL, merged INTEGER NOT NULL,
+    PRIMARY KEY(repo,pr)
 );";
 
 /// Sort object keys while preserving the ordered part roster and other arrays.
@@ -179,8 +252,14 @@ pub(super) fn store(
         "DELETE FROM throughput_landing_membership_gap
         WHERE repo=?1 AND landed_sha=?2 AND reason!='membership_conflict'",
     )?;
+    let mut time =
+        db.prepare("INSERT OR IGNORE INTO throughput_pr_time VALUES(?1,?2,?3,?4,?5,?6)")?;
     for observation in observations {
         let sha = &observation.sha;
+        // One pull request has one set of times, however often and for however many items.
+        if let Some(t) = &observation.times {
+            time.execute(params![repo, t.pr, sha, t.opened, t.ready, t.merged])?;
+        }
         if legacy.query_row(params![repo, sha], |row| row.get::<_, bool>(0))? {
             gap.execute(params![repo, sha, observation.at, "membership_unknown"])?;
             continue;
@@ -216,29 +295,42 @@ pub(super) fn store(
 
 /// Read immutable envelopes and coverage gaps, including from databases predating the migration.
 pub(super) fn report(db: &Connection, repo: &str) -> Result<(Vec<Value>, Vec<Value>), String> {
+    within(db, repo, i64::MIN, i64::MAX)
+}
+
+/// Read only captured observations in the requested merge-time window.
+pub(super) fn within(
+    db: &Connection,
+    repo: &str,
+    start: i64,
+    until: i64,
+) -> Result<(Vec<Value>, Vec<Value>), String> {
     if !table_exists(db, "throughput_landing_membership").map_err(database_error)? {
         return Ok((Vec::new(), Vec::new()));
     }
     let rows = query(
         db,
-        "SELECT m.envelope,m.digest FROM throughput_landing_membership m
-        WHERE m.repo=?1 AND EXISTS(SELECT 1 FROM throughput_hourly h
+        &format!("SELECT m.envelope,m.digest FROM throughput_landing_membership m
+        WHERE m.repo=?1 AND m.landed_at >= {start} AND m.landed_at < {until} AND EXISTS(SELECT 1 FROM throughput_hourly h
             WHERE h.repo=m.repo AND h.bucket=(m.landed_at/3600)*3600 AND m.landed_at<h.through)
-        ORDER BY m.landed_at,m.landed_sha",
+        ORDER BY m.landed_at,m.landed_sha"),
         repo,
     )?;
     let gaps = query(
         db,
-        "WITH gaps AS (
+        &format!(
+            "WITH gaps AS (
             SELECT g.landed_sha,COALESCE(m.landed_at,g.observed_at) AS observed_at,g.reason
             FROM throughput_landing_membership_gap g
             LEFT JOIN throughput_landing_membership m USING(repo,landed_sha)
             WHERE g.repo=?1
         )
         SELECT g.landed_sha,g.observed_at,g.reason FROM gaps g
-        WHERE EXISTS(SELECT 1 FROM throughput_hourly h
+        WHERE g.observed_at >= {start} AND g.observed_at < {until}
+        AND EXISTS(SELECT 1 FROM throughput_hourly h
             WHERE h.repo=?1 AND h.bucket=(g.observed_at/3600)*3600 AND g.observed_at<h.through)
-        ORDER BY g.observed_at,g.landed_sha",
+        ORDER BY g.observed_at,g.landed_sha"
+        ),
         repo,
     )?;
     let rows = rows

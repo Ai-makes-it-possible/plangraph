@@ -1,0 +1,8 @@
+["plangraph pass run"]
+documentation = "docs/pass-command.md#run"
+
+["plangraph pass wait"]
+documentation = "docs/pass-command.md#wait"
+
+["plangraph pass note"]
+documentation = "docs/pass-command.md#note"

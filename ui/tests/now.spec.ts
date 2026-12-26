@@ -121,3 +121,106 @@ test("WEB-NEXT-NOW: a broken agents.json is said, not shown as an error page", a
   await app.open("#/now")
   await expect(page.locator("main")).toContainText("agents.json could not be read.")
 })
+
+test("WEB-NOW-EVERY-AGENT-KIND: an agent started by hand says so and its place is counted", async ({ app, page }) => {
+  const resources = { cores: {}, memory_gb: {}, disk_gb: {}, places: { used: 2, allowed: 5 } }
+  const agents = [
+    row("host-one", { name: "codex-41", runtime: "codex", state: "running", age_s: 60, started_by: "hand", folder: "build" }),
+    row("host-one", { name: "w1", runtime: "spawner-run", state: "running", age_s: 90, started_by: "spawner" }),
+  ]
+  app.files = { "plan.json": plan(items), "agents.json": { generated_at: stamp(60), hosts: [host("host-one", { agents, resources })] } }
+  await app.open("#/now")
+  const card = page.getByTestId("host-card")
+  const hand = card.getByTestId("run").filter({ hasText: "codex-41" })
+  await expect(hand).toContainText("Codex")
+  await expect(hand).toContainText("Started by hand")
+  await expect(hand).toContainText("Folder build")
+  await expect(card.getByTestId("run").filter({ hasText: "w1" })).not.toContainText("by hand")
+  await expect(card.getByTestId("load")).toContainText("2 of 5 places, and 1 agent started by hand")
+  await noSidewaysOverflow(page)
+})
+
+test("WEB-NOW-EVERY-DISK: a computer with five disks lists them with their number", async ({ app, page }) => {
+  const disk = (name: string, over: Record<string, unknown> = {}) => ({ name, used_gb: 400, free_gb: 550.5, total_gb: 1007, watched: false, reason: null, ...over })
+  const unread = { used_gb: null, free_gb: null, total_gb: null, reason: "denied" }
+  const disks = [disk("/", { watched: true }), disk("C:"), disk("D:"), disk("/mnt/a-very-long-mount-point-name/that-goes-on-and-on-and-on"), disk("H:", unread)]
+  app.files = { "plan.json": plan(items), "agents.json": { generated_at: stamp(60), hosts: [host("host-one", { disks }), host("host-two")] } }
+  await app.open("#/now")
+  const card = page.getByTestId("host-card").filter({ has: page.getByRole("heading", { name: "host-one" }) })
+  await expect(card).toContainText("5 disks")
+  const rows = card.getByTestId("disk")
+  await expect(rows).toHaveCount(5)
+  await expect(rows.nth(0)).toContainText("400 GB used, 550.5 GB free of 1007 GB")
+  await expect(rows.nth(0)).toContainText("watched by admission")
+  await expect(rows.nth(1)).not.toContainText("watched")
+  await expect(rows.nth(4)).toContainText("Reading a file or folder of it is not allowed.")
+  await expect(page.getByTestId("host-card").filter({ hasText: "host-two" }).getByTestId("disk")).toHaveCount(0)
+  await noSidewaysOverflow(page)
+})
+
+test("WEB-NEXT-NOW: a run gives its role and last sign of life, a silent one is marked, kept ones are old", async ({ app, page }) => {
+  const kept = row("host-two", { name: "kept", role: "implement" })
+  app.files = {
+    "plan.json": plan(items),
+    "agents.json": {
+      generated_at: stamp(60),
+      hosts: [
+        host("host-one", {
+          agents: [
+            row("host-one", { name: "silent", role: "implement", sign_s: 1800, quiet: true }),
+            row("host-one", { name: "lively", role: "review", sign_s: 120, quiet: false }),
+            row("host-one", { name: "mute", runtime: "codex" }),
+          ],
+        }),
+        host("host-two", { readable: false, reason: "timeout", collected_at: stamp(3 * 3600), last_contact_at: stamp(3 * 3600), agents: [kept] }),
+      ],
+    },
+  }
+  await app.open("#/now")
+  const run = (name: string) => page.getByTestId("run").filter({ hasText: name })
+  await expect(run("silent")).toContainText("implement")
+  await expect(run("silent").getByTestId("quiet")).toHaveText("No sign of life for 30 min")
+  await expect(run("lively")).toContainText("review")
+  await expect(run("lively")).toContainText("sign of life 2 min before")
+  await expect(run("lively").getByTestId("quiet")).toHaveCount(0)
+  await expect(run("mute")).not.toContainText("sign of life")
+  await expect(run("silent").getByTestId("old")).toHaveCount(0)
+  await expect(run("kept").getByTestId("old")).toHaveText("Old: last known before the computer stopped answering")
+  await noSidewaysOverflow(page)
+})
+
+test("WEB-NOW-TREE-AND-WAIT-REASON: the page draws who started whom across computers and why each waits", async ({ app, page }) => {
+  app.files = {
+    "plan.json": plan(items),
+    "agents.json": {
+      generated_at: stamp(60),
+      hosts: [
+        host("host-one", { agents: [row("host-one", { name: "lane-lead", wait: "agents" })] }),
+        host("host-two", {
+          agents: [
+            row("host-two", { name: "lane-writer", parent: "lane-lead", wait: "tests" }),
+            row("host-two", { name: "lane-left", parent: "lane-gone", wait: "owner" }),
+            row("host-two", { name: "lane-alone" }),
+          ],
+        }),
+      ],
+    },
+  }
+  await app.open("#/now")
+  const trees = page.getByTestId("tree")
+  await expect(trees).toHaveCount(2)
+  const led = trees.filter({ hasText: "lane-lead" })
+  await expect(led.getByTestId("node")).toHaveCount(2)
+  await expect(led.getByTestId("node").nth(1)).toContainText("lane-writer")
+  await expect(led.getByTestId("node").nth(1)).toContainText("host-two")
+  await expect(led.getByTestId("node").nth(1)).toContainText("Waits for tests")
+  const ended = trees.filter({ hasText: "lane-gone" })
+  await expect(ended.getByTestId("node").nth(0)).toContainText("no longer running")
+  await expect(ended.getByTestId("node").nth(1)).toContainText("Waits for an answer of the owner")
+  const run = (name: string) => page.getByTestId("run").filter({ hasText: name })
+  await expect(run("lane-writer")).toContainText("Parent: lane-lead")
+  await expect(run("lane-writer")).toContainText("Waits for tests")
+  await expect(run("lane-alone")).not.toContainText("Parent:")
+  await expect(run("lane-alone")).not.toContainText("Waits for")
+  await noSidewaysOverflow(page)
+})

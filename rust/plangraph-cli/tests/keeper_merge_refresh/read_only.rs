@@ -339,7 +339,7 @@ fn merged_pr_batch_uses_one_forge_call_and_keeps_incomplete_associations_unknown
     let c = "c".repeat(40);
     let head = "d".repeat(40);
     let answer = json!({"data":{"repository":{"nameWithOwner":"example/demo","defaultBranchRef":{"name":"main"},
-        "c0":{"oid":a,"associatedPullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false},"nodes":[{"number":7,"mergedAt":"2026-12-12T00:00:00Z","mergeCommit":{"oid":a},"baseRefName":"main","baseRepository":{"nameWithOwner":"example/demo"},"headRefOid":head}]}},
+        "c0":{"oid":a,"associatedPullRequests":{"totalCount":1,"pageInfo":{"hasNextPage":false},"nodes":[{"number":7,"mergedAt":"2026-12-12T00:00:00Z","createdAt":"2026-12-11T00:00:00Z","timelineItems":{"nodes":[{"createdAt":"2026-12-11T01:00:00Z"}]},"mergeCommit":{"oid":a},"baseRefName":"main","baseRepository":{"nameWithOwner":"example/demo"},"headRefOid":head}]}},
         "c1":{"oid":b,"associatedPullRequests":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]}},
         "c2":{"oid":c,"associatedPullRequests":{"totalCount":20,"pageInfo":{"hasNextPage":true},"nodes":[]}}
     }}});
@@ -361,6 +361,10 @@ fn merged_pr_batch_uses_one_forge_call_and_keeps_incomplete_associations_unknown
         assert_eq!(result["requests"], 1, "{mode}: {result}");
         assert_eq!(result["observations"][&a]["head"]["sha"], head);
         assert_eq!(result["observations"][&a]["number"], 7);
+        // The review times the lookup also reads stay out of the keeper's record.
+        for field in ["opened_at", "ready_at"] {
+            assert!(result["observations"][&a].get(field).is_none(), "{field}");
+        }
         assert_eq!(result["observations"].get(&b), Some(&Value::Null));
         assert!(result["observations"].get(&c).is_none());
     }

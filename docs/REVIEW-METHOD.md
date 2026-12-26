@@ -141,9 +141,29 @@ includes the first finding when one was reported.
 `plangraph review` uses one pinned comparison. The manifest records the base,
 head, scopes, and patch digests. The defaults are 12 changed files, 256 KiB of
 patch bytes, and three attempts per part. Approved families review every scope.
-An integration scope checks changed contracts against callers and readers
-outside their file scopes. Findings are deduplicated and each needs a check
+An integration scope holds only changed files and checks their contracts against
+callers and readers outside their file scopes. An unchanged caller or test that
+reads a changed contract is evidence in the scope of that definition file, never
+a scope of its own; a scope holds at most twelve definition files. Findings are deduplicated and each needs a check
 against the pinned checkout before it is passed to the writer.
+
+A provider answer of HTTP 410 or 401, or one that says the model is deprecated or
+unknown, is permanent. A leg whose model is gone (410, deprecated, unknown) is
+refused for the rest of the writer run: every part takes the next leg, the refused
+attempt does not use up the part's retry budget, and the receipt lists the leg,
+model and answer in `refused_legs`. A review that is not split does the same: the
+seat that met the answer takes the next leg of its route or of its paired slot, and
+a later review of the writer run leaves the refused leg out and lists it under
+`plan.skipped` with the model and the answer. A pinned leg, a request with
+`no_fallthrough` and a route with no other leg end with that answer as the reason
+(`model_gone: MODEL answered: ANSWER`). When three parts that follow each other end
+with the same permanent reason, a split review is stopped: a part with a verdict
+breaks the row. A split review for a native writer run that was cancelled or has
+published is stopped as well (`review_writer_cancelled`, `review_writer_published`),
+also between two seat starts. A stopped review records `stopped` with the reason,
+starts no later part and no spare, never passes, and stays stopped when resumed.
+Seats already running finish on their own. A review that is not split starts its
+seats once and does not watch the writer run.
 
 Item attribution uses the same pinned Git comparison as the review patches.
 Each commit that changes a path must carry one canonical `Plan-Item` trailer

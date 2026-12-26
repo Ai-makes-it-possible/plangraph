@@ -1,10 +1,12 @@
 //! Read the sources of one tick and the facts of each open pull request.
 use super::{
+    checks::{self, Answers, Check},
     git,
-    judge::{Facts, Listed, LostTest},
+    judge::{Facts, Listed, LostTest, Work},
+    pace, parts,
     state::Receipts,
     votes::{self, Records},
-    Ctx, World,
+    Ctx, Items, World,
 };
 use crate::{
     land::main_state::{self, Answer, State},
@@ -21,9 +23,12 @@ use std::{
 pub(super) struct Sources {
     pub receipts: Receipts,
     pub pulls: Vec<listing::Pull>,
-    pub queue: BTreeSet<u64>,
+    /// The numbers in the merge queue, each with its head commit once GitHub built one.
+    pub queue: BTreeMap<u64, Option<String>>,
+    /// The answers of earlier ticks that are still young.
+    pub checks: checks::Cache,
     required: ready::Required,
-    pub known: BTreeSet<String>,
+    pub known: Items,
     records: Records,
     pub main: Answer,
     gate_paths: regex::RegexSet,
@@ -63,7 +68,7 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
         &mut unread,
         ctx.home,
         "merge-queue",
-        listing::merge_queue(world.gh, ctx.slug),
+        listing::merge_queue_heads(world.gh, ctx.slug),
     );
     let required = source(
         &mut unread,
@@ -73,6 +78,7 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
     );
     let known = source(&mut unread, ctx.home, "keeper-items", (world.items)());
     let records = source(&mut unread, ctx.home, "run-records", votes::read(ctx.home));
+    let order = source(&mut unread, ctx.home, "order-file", pace::order(ctx.home));
     let answer = (world.main)();
     let state = match &answer.state {
         State::StateUnknown { failing_read } => Err(failing_read.clone()),
@@ -94,7 +100,7 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
         source(&mut unread, ctx.home, "gate-paths", table)
     });
     match (
-        receipts, pulls, queue, required, known, records, gate_paths, unread,
+        receipts, pulls, queue, required, known, records, order, gate_paths, unread,
     ) {
         (
             Some(receipts),
@@ -103,15 +109,21 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
             Some(required),
             Some(known),
             Some(records),
+            Some(order),
             Some(gate_paths),
             unread,
         ) if unread.is_empty() => {
-            // Oldest first, so a free place goes to the oldest one.
-            pulls.sort_by_key(|pull| pull.rest["number"].as_u64());
+            // The order file first, then oldest first, so a free place goes to the oldest one.
+            pulls.sort_by_key(|pull| {
+                let number = pull.rest["number"].as_u64().unwrap_or_default();
+                let branch = pull.rest["head"]["ref"].as_str().unwrap_or_default();
+                (pace::place(&order, number, branch), number)
+            });
             Ok(Sources {
                 receipts,
                 pulls,
-                queue: queue.into_keys().collect(),
+                queue,
+                checks: checks::Cache::read(&super::state::dir(ctx.home), ctx.now, ctx.repo),
                 required,
                 known,
                 records,
@@ -132,8 +144,9 @@ pub(super) struct Candidate {
     pub facts: Result<Facts, String>,
 }
 
-/// What the first pass read of one head, before the family names are resolved.
+/// What the first pass read of one head: the pull request's own or a part's.
 struct Read {
+    head: String,
     range: git::Range,
     approval: BTreeSet<String>,
 }
@@ -146,85 +159,145 @@ fn read_head(ctx: &Ctx<'_>, sources: &Sources, number: u64, head: &str) -> Resul
     let tip = &sources.main.tip;
     let range = git::range(ctx.repo, number, tip, head)?;
     let approval = crate::review::gate::exact_families(ctx.repo, head, tip).unwrap_or_default();
-    Ok(Read { range, approval })
+    Ok(Read {
+        head: head.to_owned(),
+        range,
+        approval,
+    })
 }
 
-/// Judgeable facts of one head from its range, the reviews and the checks.
-fn facts(
+/// A pull request's head with the parts it joins.
+fn read_pull(
     ctx: &Ctx<'_>,
-    world: &mut World<'_>,
+    sources: &Sources,
+    number: u64,
+    head: &str,
+) -> Result<(Read, Vec<Read>), String> {
+    let own = read_head(ctx, sources, number, head)?;
+    let parts = parts::heads(ctx.repo, &sources.main.tip, head)?
+        .iter()
+        .map(|part| read_head(ctx, sources, number, part))
+        .collect::<Result<_, _>>()?;
+    Ok((own, parts))
+}
+
+impl Read {
+    /// The writer families matter only when somebody reviewed the head.
+    fn reviewed(&self, records: &Records) -> bool {
+        records.reviews.contains_key(&self.head) || !self.approval.is_empty()
+    }
+
+    fn check<'a>(&'a self, kind: &'static str) -> Check<'a> {
+        Check {
+            kind,
+            base: &self.range.merge_base,
+            head: &self.head,
+        }
+    }
+}
+
+/// What a vote has to cover for one head, from its range, the reviews and the local checks.
+fn work(
     sources: &Sources,
     canonical: &HashMap<String, String>,
-    pull: &listing::Pull,
-    head: &str,
-    read: Read,
-) -> Result<Facts, String> {
-    let Read { range, approval } = read;
-    let tip = &sources.main.tip;
-    let body = pull.rest["body"].as_str().unwrap_or_default();
-    let reviews = sources.records.reviews.get(head).map(Vec::as_slice);
-    let reviews = reviews.unwrap_or_default();
-    // The writer families matter only when somebody reviewed the head.
-    let votes = if reviews.is_empty() && approval.is_empty() {
-        Default::default()
+    answers: &Answers,
+    read: &Read,
+    body: &str,
+) -> Result<Work, String> {
+    let reviews = sources.records.reviews.get(&read.head);
+    let votes = if read.reviewed(&sources.records) {
+        let writers: BTreeSet<String> = answers.get(read.check("writers"))?;
+        let reviews = reviews.map(Vec::as_slice).unwrap_or_default();
+        votes::count(reviews, &read.approval, &writers, canonical)
     } else {
-        let writers =
-            writer_families::writer_families(ctx.repo, &range.merge_base, head, &[], ctx.python)?;
-        votes::count(
-            reviews,
-            &approval,
-            &writers.into_iter().collect(),
-            canonical,
-        )
+        Default::default()
     };
-    let ci_green = matches!(
-        ready::gates(world.gh, head, &sources.required)?,
-        ready::Gate::Green(_)
-    );
-    let lost_tests = crate::ci_select::lost_tests(ctx.repo, tip, head)?
-        .into_iter()
-        .map(|(path, name, _)| LostTest { path, name })
-        .collect();
-    let exception = body
-        .lines()
-        .any(|line| line.trim() == "EXCEPTION:main-red-fix")
-        .then_some("EXCEPTION:main-red-fix");
-    Ok(Facts {
-        keys: pull_requests::trailer_items(&range.messages, body),
+    let lost: Vec<(String, String)> = answers.get(read.check("lost"))?;
+    Ok(Work {
+        keys: pull_requests::trailer_items(&read.range.messages, body),
         votes,
-        ci_green,
-        gate_paths: range
+        gate_paths: read
+            .range
             .paths
             .iter()
             .filter(|path| sources.gate_paths.is_match(path))
             .cloned()
             .collect(),
-        lost_tests,
-        main_refused: main_state::admit(&sources.main.state, exception).is_err(),
-        spec_only: ci_docs_only::spec_only_paths(&range.paths),
+        lost_tests: lost
+            .into_iter()
+            .map(|(path, name)| LostTest { path, name })
+            .collect(),
+        since: read.range.since,
     })
 }
 
-/// Every open pull request, oldest first. An error names a source all of them need.
+/// Judgeable facts of one pull request.
+fn facts(
+    world: &mut World<'_>,
+    sources: &Sources,
+    canonical: &HashMap<String, String>,
+    answers: &Answers,
+    pull: &listing::Pull,
+    (own, parts): &(Read, Vec<Read>),
+) -> Result<Facts, String> {
+    let body = pull.rest["body"].as_str().unwrap_or_default();
+    let head = work(sources, canonical, answers, own, body)?;
+    let parts = parts
+        .iter()
+        .map(|part| work(sources, canonical, answers, part, ""))
+        .collect::<Result<_, _>>()?;
+    let ci_green = matches!(
+        ready::gates(world.gh, &own.head, &sources.required)?,
+        ready::Gate::Green(_)
+    );
+    let exception = body
+        .lines()
+        .any(|line| line.trim() == "EXCEPTION:main-red-fix")
+        .then_some("EXCEPTION:main-red-fix");
+    Ok(Facts {
+        head,
+        parts,
+        ci_green,
+        main_refused: main_state::admit(&sources.main.state, exception).is_err(),
+        spec_only: ci_docs_only::spec_only_paths(&own.range.paths),
+    })
+}
+
+/// Every open pull request, in the order of the sources. An error names a source all of them need.
 pub(super) fn candidates(
     ctx: &Ctx<'_>,
     world: &mut World<'_>,
-    sources: &Sources,
+    sources: &mut Sources,
 ) -> Result<Vec<Candidate>, String> {
     let reads: Vec<_> = sources
         .pulls
         .iter()
-        .filter_map(|pull| {
+        .enumerate()
+        .filter_map(|(at, pull)| {
             let number = pull.rest["number"].as_u64()?;
             let head = pull.rest["head"]["sha"].as_str()?;
-            Some((pull, number, head, read_head(ctx, sources, number, head)))
+            Some((
+                at,
+                number,
+                head.to_owned(),
+                read_pull(ctx, sources, number, head),
+            ))
         })
         .collect();
-    let families: BTreeSet<String> = reads
+    let all: Vec<&Read> = reads
         .iter()
-        .filter_map(|(.., head, read)| Some((*head, read.as_ref().ok()?)))
-        .flat_map(|(head, read)| {
-            let seats = sources.records.reviews.get(head).into_iter().flatten();
+        .filter_map(|(.., read)| read.as_ref().ok())
+        .flat_map(|(own, parts)| std::iter::once(own).chain(parts))
+        .collect();
+    let families: BTreeSet<String> = all
+        .iter()
+        .flat_map(|read| {
+            let seats = sources
+                .records
+                .reviews
+                .get(&read.head)
+                .into_iter()
+                .flatten();
             seats
                 .map(|seat| seat.family.clone())
                 .chain(read.approval.iter().cloned())
@@ -236,29 +309,46 @@ pub(super) fn candidates(
         let names: Vec<_> = families.into_iter().collect();
         writer_families::keeper_families(&names, ctx.python)?
     };
+    let wanted = all
+        .iter()
+        .flat_map(|read| {
+            let writers = read
+                .reviewed(&sources.records)
+                .then(|| read.check("writers"));
+            writers.into_iter().chain([read.check("lost")])
+        })
+        .collect();
+    let answers = Answers::resolve(ctx, &mut sources.checks, wanted);
     Ok(reads
         .into_iter()
-        .map(|(pull, number, head, read)| Candidate {
-            number,
-            head: head.to_owned(),
-            listed: Listed {
-                draft: pull.rest["draft"] == true,
-                parked: pull.labels.iter().any(|label| label == "parked"),
-                base_is_main: pull.rest["base"]["ref"] == "main",
-            },
-            facts: read.and_then(|read| facts(ctx, world, sources, &canonical, pull, head, read)),
+        .map(|(at, number, head, read)| {
+            let pull = &sources.pulls[at];
+            Candidate {
+                number,
+                head,
+                listed: Listed {
+                    draft: pull.rest["draft"] == true,
+                    parked: pull.labels.iter().any(|label| label == "parked"),
+                    base_is_main: pull.rest["base"]["ref"] == "main",
+                },
+                facts: read
+                    .and_then(|read| facts(world, sources, &canonical, &answers, pull, &read)),
+            }
         })
         .collect())
 }
 
 /// The queued pull requests that hold a place of the cap. One whose paths are unknown holds one.
-pub(super) fn queued_code(queue: &BTreeSet<u64>, candidates: &[Candidate]) -> BTreeSet<u64> {
+pub(super) fn queued_code(
+    queue: &BTreeMap<u64, Option<String>>,
+    candidates: &[Candidate],
+) -> BTreeSet<u64> {
     let spec_only: BTreeMap<u64, bool> = candidates
         .iter()
         .filter_map(|candidate| Some((candidate.number, candidate.facts.as_ref().ok()?.spec_only)))
         .collect();
     queue
-        .iter()
+        .keys()
         .copied()
         .filter(|number| spec_only.get(number) != Some(&true))
         .collect()

@@ -1,7 +1,7 @@
 use super::{
     arguments::{Arguments, ParseError, USAGE},
     paths::{basename, repr, resolve, var, Paths},
-    placement::{Host, Placement},
+    placement::{is_worker_role, Host, Placement},
     policy::{self, refused_role, Admission},
     remote, restart,
     restart::Restart,
@@ -28,6 +28,8 @@ pub(super) struct Request {
     pub legacy_respawn: bool,
     pub override_cap: Option<Value>,
     pub restart: Option<Restart>,
+    /// Whether the host policy lists the role in `worker_roles`.
+    pub worker: bool,
 }
 
 impl Request {
@@ -48,6 +50,7 @@ impl Request {
             legacy_respawn: false,
             override_cap: None,
             restart: None,
+            worker: false,
         };
         request.reload(paths);
         Some(request)
@@ -180,6 +183,11 @@ pub(super) fn launch(mut args: Vec<String>, paths: &Paths, out: &mut dyn Write) 
     let Some(mut request) = Request::new(args, paths) else {
         return Ok(2);
     };
+    // Read before the restart prompt, which names the window; a failure is reported below.
+    let host_policy = crate::host_policy::load(Some(&policy_path));
+    if let Ok(host_policy) = &host_policy {
+        request.worker = is_worker_role(host_policy.as_ref(), &request.args.role);
+    }
     let numbered = request.numbered_writer_name().is_some();
     if peer_resume && !numbered {
         eprintln!("fleet-launch: forwarded resume requires a numbered writer");
@@ -188,7 +196,7 @@ pub(super) fn launch(mut args: Vec<String>, paths: &Paths, out: &mut dyn Write) 
     if !numbered && !request.prepare(paths, policy.as_ref()) {
         return Ok(2);
     }
-    let host_policy = match crate::host_policy::load(Some(&policy_path)) {
+    let host_policy = match host_policy {
         Ok(policy) => policy,
         Err(error) => {
             eprintln!("fleet-launch: {error}");

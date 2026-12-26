@@ -1,9 +1,9 @@
 # WEB-NEXT-NOW
 
-- plan_source. Batch brief UI-4, item WEB-NEXT-NOW. SHA-256 of the item key 4de73dad58762383ae6e24497c7ce481cb72abfd6e0d86a64f5e61f456710863
-- base commit. b28f2bd044ea504f503ce3db4ed796c3e5d58347
-- card SHA-256. 61a1bf9f774e215cbc35b2ed61a9246e14c9887262f6f05e247635eae9fed847
-- tree SHA-256. 2bda08105f7ceacabcc2a2150b8086258be9ee9e515d78c77063b84def76e190
+- plan_source. Batch brief ui-15, item WEB-NEXT-NOW. SHA-256 of the item key e11425e08c0d456739d7627cd4a493aca11c60308a8ba65298469b604f5ac68b
+- base commit. cfe252b6b449883fa748e2d63a37e3bb1f5846eb
+- card SHA-256. f01aececc468d7c44be48820d9c8cd684fa39e2cacf2a3693d8938ff9c4a270e
+- tree SHA-256. f68a5e216a2893795859c721bcf557028c741770058f9210de9bc02a73c6105d
 - evidence_after_deploy. Open the Now page of the live data and compare one host with the spawner's list.
 
 ## Objective
@@ -12,7 +12,7 @@ The Now page shows what runs on each host and what was not read.
 
 ## Decision sources
 
-The owner's choice of React and TypeScript below `ui/` (D-7467) and the item text of batch UI-4.
+The owner's choice of React and TypeScript below `ui/` (D-7467), the item text of batch UI-4 and its done text as read again in batch ui-15.
 
 ## State and ownership
 
@@ -26,16 +26,25 @@ No state is stored. `agents.json` owns the runs; without it `plan.json.agents_vi
 
 `ui/src/model/details.ts::indexItems` to find items, `ui/src/model/jump.ts::jumpTo` for links, `ui/src/lib/format.ts::duration` for times.
 
+## Silent runs
+
+Added in batch ui-15: the collector publishes the role, the age of the last sign of life and whether it is older than the limit that the watchdog holds that run to (`src/plangraph/spawner/run_watchdog_limits.py`: the minutes of its card when set, else 25 minutes for implement and fix and 20 for the rest, widened by its route leg and by the measured table of its card class). The sign is the last activity of the record; a running writer that has printed nothing is silent since its launch; for a Claude session it is the later of its status and its newest transcript in any project folder. A host that was not read keeps its last runs, marked as old, on its card and in the tree.
+
 ## Tests
 
-`ui/src/model/now.test.ts` (Vitest), `ui/tests/now.spec.ts` (Playwright, three sizes).
+`ui/tests/now.spec.ts` (Playwright, three sizes); `agent_view_signs_tests.rs` for the sign of life and the limits, which it holds to the watchdog's line.
+The silent-writer test launches a real supervised process with plain confinement so it also runs without a systemd user manager.
 
 ## Non-goals
 
-Collecting agent data; steering or stopping agents; history.
+Collecting agent data beyond the two sources; steering or stopping agents; history.
 
 ## Acceptance
 
-One card per host that the agent data names, the fleet data then giving only its load by host id, or else one per host of the fleet data; runs with role or runtime, model, item and link, running time and state; an unread host shows the reason and the age of its last data; failed sources named; a dash where the plan holds no load; a missing or broken file gives a sentence.
+One card per host that the agent data names, the fleet data then giving only its load by host id, or else one per host of the fleet data; runs with role or runtime, model, item and link, running time, state and last sign of life; a silent run is marked; an unread host shows the reason, the age of its last data and its last runs marked old; failed sources named; a missing or broken file gives a sentence.
 
-Written by the implementer together with the change; no separate design review ran.
+Written by the implementer before the code; no separate design review ran.
+
+### Resource history
+
+On Now, each resource card shows the preceding 24 hours, with the observed minimum, median and maximum. Unavailable readings leave gaps. The [resource history contract](WEB-NOW-RESOURCE-HISTORY.md) describes collection and retention.

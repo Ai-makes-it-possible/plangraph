@@ -1,1 +1,1 @@
-rust/plangraph-cli/Cargo.toml -> docs/host-tools.md
+rust/plangraph-cli/Cargo.toml -> docs/host-tools.md, docs/keeper-snapshot-staleness.md

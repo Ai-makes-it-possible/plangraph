@@ -49,7 +49,9 @@ fn the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data() {
         path,
         ".local/state/plangraph/agents-view.json",
         json!({"hosts":[{"host":"far","readable":true,"collected_at":"2026-01-01T00:00:00Z",
-            "agents":[{"name":"remote-worker","item":"proj:OTHER","state":"running"}]}]}),
+            "agents":[{"name":"remote-worker","item":"proj:OTHER","state":"running"}],
+            "disks":[{"name":"/","used_gb":1.0,"free_gb":2.0,"total_gb":3.0,"watched":true,
+                "reason":null}]}]}),
     );
     // No ssh on the search path: the remote host cannot answer.
     let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
@@ -61,6 +63,7 @@ fn the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data() {
         .env("PLANGRAPH_SPAWN_STATE", path.join("state"))
         .env("PLANGRAPH_OVERFLOW_HOSTS", path.join("overflow.json"))
         .env("PLANGRAPH_SCRUB_WORDS", path.join("words.txt"))
+        .env("PLANGRAPH_AGENTS_PROC", path)
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -100,6 +103,14 @@ fn the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data() {
         assert_eq!(hosts[1]["collected_at"], "2026-01-01T00:00:00Z");
         assert_eq!(hosts[1]["agents"][0]["name"], "remote-worker");
         assert_eq!(hosts[1]["agents"][0]["stale"], true);
+        // This computer lists its own disks, the silent one keeps those it had.
+        let own = hosts[0]["disks"].as_array().unwrap();
+        let kept = hosts[1]["disks"].as_array().expect("the kept disks");
+        assert!(!own.is_empty() && kept.len() == 1, "{own:?} {kept:?}");
+        for disk in own.iter().chain(kept) {
+            assert_eq!(keys(disk), listed(&schema, &["disk_fields"]));
+        }
+        assert_eq!(kept[0]["used_gb"], 1.0);
     }
 }
 
@@ -130,6 +141,7 @@ fn a_written_inventory_is_named_in_one_line() {
             .env("PLANGRAPH_SPAWN_STATE", path.join("state"))
             .env("PLANGRAPH_OVERFLOW_HOSTS", path.join("overflow.json"))
             .env("PLANGRAPH_SCRUB_WORDS", path.join("words.txt"))
+            .env("PLANGRAPH_AGENTS_PROC", path)
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");

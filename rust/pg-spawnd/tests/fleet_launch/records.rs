@@ -26,6 +26,7 @@ fn without_timestamp(mut record: Value) -> Value {
     record
 }
 
+/// Check the numbered and role records carry the launch settings sent to Claude.
 pub fn check(launcher: &Launcher) {
     let s = Sandbox::new(launcher);
     for dir in [
@@ -65,6 +66,10 @@ pub fn check(launcher: &Launcher) {
         expected["run_id"] = role["run_id"].clone();
         expected["permission_mode"] = json!("bypassPermissions");
         expected["settings_path"] = json!(s.path("state/launch-settings/caps-110000-170000.json"));
+        expected["disallowed_tools"] =
+            json!("Artifact,SendFeedback,Workflow,ReportFindings,AskUserQuestion");
+        let style = fs::read_to_string(s.path("router/ops/terse-style.txt")).unwrap();
+        expected["append_system_prompt"] = json!(style.trim_end_matches('\n'));
     }
     assert_eq!(without_timestamp(role.clone()), expected);
     let expected_ledger: Value =

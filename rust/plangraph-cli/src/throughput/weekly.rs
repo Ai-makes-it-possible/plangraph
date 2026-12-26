@@ -156,10 +156,7 @@ fn report(
         .get("PLANGRAPH_WEEKLY_OPERATOR_DATA")
         .ok_or("PLANGRAPH_WEEKLY_OPERATOR_DATA missing")?;
     let turns = operator_turn_count(Path::new(data), &window)?;
-    if env
-        .get("PLANGRAPH_THROUGHPUT_RUNS")
-        .is_none_or(|paths| paths.is_empty())
-    {
+    if super::runs::roots(env).next().is_none() {
         return Err("PLANGRAPH_THROUGHPUT_RUNS missing".into());
     }
     let project = env

@@ -373,6 +373,7 @@ impl Reply {
 pub(super) fn http(url: &str, route: &str, token: &str) -> Reply {
     let mut response = super::hooks::http_agent()
         .get(format!("{url}/v1/{route}"))
+        .header("Accept-Encoding", "identity")
         .header("Authorization", format!("Bearer {token}"))
         .call()
         .unwrap();

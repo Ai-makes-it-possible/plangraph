@@ -48,7 +48,15 @@
         "ui/tests/support/fixtures.ts",
         "ui/tests/support/test.ts",
         "ui/tsconfig.json",
-        "ui/vite.config.ts"
+        "ui/vite.config.ts",
+        "rust/plangraph-cli/src/live_page.rs",
+        "rust/plangraph-cli/src/live_page/web.rs",
+        "rust/plangraph-cli/src/live_page/web_stamp.rs",
+        "rust/plangraph-cli/src/live_page/web_readers.rs",
+        "rust/plangraph-cli/src/ci_watch/keeper.rs",
+        "deploy/README.md",
+        "rust/plangraph-cli/src/live_page/web_data_tests.rs",
+        "docs-map.d/1ea9f7aada5fea340003f01fcf19b5ca6d4444ae31b3c6ef5ffec106cd45da86.map"
       ],
       "exports": [],
       "forbid_paths": [

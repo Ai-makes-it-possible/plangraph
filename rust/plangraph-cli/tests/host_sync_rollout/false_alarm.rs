@@ -27,12 +27,17 @@ fn transient_binary_keeper_and_spawn_failures_are_retried() {
     let script = fs::read_to_string(&cargo)
         .unwrap()
         .replace("\r\n", "\n")
-        .replace("fixture-bin", "pg-spawnd");
+        .replace(r#"{"name":"fixture-bin","kind":["bin"]},"#, "")
+        .replace(r#""fixture-bin","#, "");
     let (metadata_script, _) = script.split_once("else\n").unwrap();
     write_executable(cargo, format!("{metadata_script}fi\n"));
     // Seed the build output so the fake Cargo only needs to provide metadata.
     let release = fixture.home.join("target/release");
     fs::create_dir_all(&release).unwrap();
+    write_executable(
+        release.join("plangraph"),
+        fs::read(fixture.home.join("controller-release/plangraph")).unwrap(),
+    );
     write_executable(
         release.join("pg-spawnd"),
         r#"#!/bin/sh

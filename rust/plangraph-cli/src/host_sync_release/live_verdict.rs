@@ -93,6 +93,28 @@ pub(super) struct Unready {
     pub(super) why: String,
     /// The unit's process has not answered, so a starting one may still do so.
     pub(super) absent: bool,
+    /// No daemon gave a receipt at all.
+    silent: bool,
+}
+
+impl Unready {
+    /// Why `unit`, left running, fails the run. A silent daemon whose main process runs a
+    /// replaced program (`replaced` says how) also names why it was not restarted and the
+    /// command that does it.
+    pub(super) fn left(self, unit: &str, replaced: Option<&str>, restarts: bool) -> String {
+        let Some(replaced) = replaced.filter(|_| self.silent) else {
+            return self.why;
+        };
+        let held = if restarts {
+            "it has an open run"
+        } else {
+            "PLANGRAPH_RESTART_STALE_SERVICES=1 is not set"
+        };
+        format!(
+            "{}: it {replaced} and gives no readiness answer; not restarted because {held}; when no run is open: systemctl --user restart {unit}",
+            self.why.trim_end()
+        )
+    }
 }
 
 /// The version the program of process `pid` says of itself, asked of that very file.
@@ -111,7 +133,11 @@ pub(super) fn ready(
     deadline: Instant,
     restarts: bool,
 ) -> Result<Answer, Unready> {
-    let unanswered = |why: String| Unready { why, absent: true };
+    let unanswered = |why: String| Unready {
+        why,
+        absent: true,
+        silent: false,
+    };
     let bin = binary_dir(home).join("pg-spawnd");
     let run = |arg: &str| output(Command::new(&bin).arg(arg), rest(deadline)).map_err(unanswered);
     let version = String::from_utf8_lossy(&run("--version")?.stdout)
@@ -138,10 +164,13 @@ pub(super) fn ready(
             current: main.current,
             version,
         }),
-        Err(Fault::Silent) => Err(unanswered(format!(
-            "not ready: no readiness answer ({}) {said}",
-            reply.status
-        ))),
+        Err(Fault::Silent) => Err(Unready {
+            silent: true,
+            ..unanswered(format!(
+                "not ready: no readiness answer ({}) {said}",
+                reply.status
+            ))
+        }),
         Err(Fault::Foreign) => {
             let from = from.map_or_else(|| "unnamed".into(), |from| from.to_string());
             Err(unanswered(format!(
@@ -157,6 +186,7 @@ pub(super) fn ready(
                 _ => format!("not ready: {said}"),
             },
             absent: false,
+            silent: false,
         }),
     }
 }

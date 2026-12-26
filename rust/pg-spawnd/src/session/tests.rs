@@ -1,6 +1,7 @@
 use super::arguments::{Arguments, ParseError};
 use super::request::{blocked_reason, round_blocked};
 use super::*;
+use serde_json::json;
 
 /// Run Git only in the launch fixture.
 pub(super) fn launch_git(cwd: &Path, args: &[&str]) -> String {
@@ -57,7 +58,8 @@ fn item_body_with_base_line_does_not_set_base() {
     let prompt = cwd.join("prompt");
     std::fs::write(&prompt, format!("{header}\n{input}")).unwrap();
     let (rendered, admitted) =
-        external_run::fresh_prompt_with(&prompt, cwd, |_, _, _| Ok(())).unwrap();
+        external_run::fresh_prompt_with(&prompt, cwd, |_, _, reason| Ok(reason.map(str::to_owned)))
+            .unwrap();
     assert!(rendered.contains("BASE: unresolvable"));
     assert_eq!(admitted["admitted_base"], sha);
     assert_eq!(admitted["item_keys"], json!(["demo:FIXTURE"]));
@@ -83,7 +85,9 @@ fn claude_and_codex_writer_briefs_require_the_same_fast_checks() {
     let prompt = cwd.join("prompt");
     std::fs::write(&prompt, &input).unwrap();
 
-    let (claude, _) = external_run::fresh_prompt_with(&prompt, cwd, |_, _, _| Ok(())).unwrap();
+    let (claude, _) =
+        external_run::fresh_prompt_with(&prompt, cwd, |_, _, reason| Ok(reason.map(str::to_owned)))
+            .unwrap();
     let codex = crate::batch_writer_brief::render_in(&input, cwd).unwrap();
     for brief in [claude.as_str(), codex.as_ref()] {
         assert_eq!(

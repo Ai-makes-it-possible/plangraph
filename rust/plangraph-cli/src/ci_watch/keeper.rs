@@ -58,6 +58,30 @@ pub(crate) struct Http {
     token: String,
 }
 impl Http {
+    /// Confirm a reachable Keeper snapshot without transferring the plan's item descriptions.
+    pub(crate) fn snapshot_head(&self) -> Result<Value> {
+        let mut response = self
+            .agent
+            .get(format!("{}/v1/snapshot", self.base))
+            .query("fmt", "json")
+            .query("blocks", "aliases")
+            .query("fields", "key")
+            .config()
+            .timeout_global(Some(Duration::from_secs(5)))
+            .build()
+            .header("Authorization", format!("Bearer {}", self.token))
+            .call()
+            .map_err(|_| "Keeper snapshot unavailable".to_owned())?;
+        let snapshot: Value = response
+            .body_mut()
+            .read_json()
+            .map_err(|_| "Keeper snapshot unreadable".to_owned())?;
+        if snapshot["head_seq"].as_u64().is_none() || snapshot.get("head").is_none() {
+            return Err("Keeper snapshot has no head".into());
+        }
+        Ok(snapshot)
+    }
+
     fn cancel(&mut self, key: &str, reason: &str) -> Result<Cancellation> {
         let mut response = self
             .agent

@@ -99,7 +99,22 @@ fn a_host_reports_the_limits_that_admission_applies() {
     );
     assert!(resources["disk_gb"]["used"].as_f64().is_some());
 
+    let history = path
+        .join(".local/state/plangraph")
+        .join(pg_worker_core::resource_history::FILE);
+    let before = pg_worker_core::resource_history::read(&history).unwrap();
+    assert_eq!(before.len(), 1);
+    let measurement = &before[0].hosts[data["hosts"][0]["host"].as_str().unwrap()];
+    assert_eq!(measurement.cpu, resources["cores"]["used"].as_f64());
+    assert_eq!(measurement.memory, memory["used"].as_f64());
+
     let published = view(path, "", &["--publish"]);
+    assert_eq!(
+        pg_worker_core::resource_history::read(&history)
+            .unwrap()
+            .len(),
+        1
+    );
     let host = &published["hosts"][0];
     assert_eq!(host["host_id"], "here");
     assert!(seconds(&host["last_contact_at"]) >= seconds(&data["generated_at"]));
@@ -226,6 +241,12 @@ fn the_numbers_of_another_host_come_from_that_host() {
 
     // A host that answers but cannot read its agent sources has still answered.
     fs::remove_dir_all(far.path().join("state/runs")).unwrap();
+    let table = far.path().join("5");
+    fs::create_dir(&table).unwrap();
+    let pipe = std::process::Command::new("mkfifo")
+        .arg(table.join("stat"))
+        .status();
+    assert!(pipe.unwrap().success());
     let data = view(path, &search, &["--json"]);
     let answered = &data["hosts"][1];
     assert_eq!(answered["readable"], false, "{data}");

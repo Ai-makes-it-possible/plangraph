@@ -20,7 +20,7 @@ mod main_freeze_gh_tests;
 #[cfg(test)]
 mod main_freeze_tests;
 pub(crate) mod open_heads;
-mod queue_runs;
+pub(crate) mod queue_runs;
 mod recurrence;
 mod scan;
 mod sweep;

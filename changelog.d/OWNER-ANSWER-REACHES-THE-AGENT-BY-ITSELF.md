@@ -1,0 +1,1 @@
+A saved answer or a finished task reaches the session that asked by itself: five minutes after the save the write service adds one line, without any words of the answer, to that role's pass folder, tells the overseer when nobody takes it, and the page says how far it got. New command `plangraph pass run|wait|note`, new settings `pass_dir` and `overseer_role`.

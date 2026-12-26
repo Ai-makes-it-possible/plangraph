@@ -396,6 +396,12 @@ files = ["claude-daemon.service"]
 not_deployed = "no fleet host is assigned the per-user Claude daemon yet; assign a role before enabling"
 
 [[unit]]
+name = "pg-fleet-revive"
+files = ["pg-fleet-revive.service", "pg-fleet-revive.timer"]
+env_files = ["fleet-revive.env"]
+not_deployed = "installed by plangraph setup apply --component fleet-revive, which also switches the interim units off (docs/setup-components.md)"
+
+[[unit]]
 name = "pg-fleet-lifecycle"
 files = ["pg-fleet-lifecycle.service"]
 not_deployed = "enable with claude-daemon on the controller after configuring fleet ops as documented in docs/SESSION-LIFECYCLE.md"
@@ -437,6 +443,18 @@ package = "plangraph-cli"
 bin = "plangraph"
 hosts = ["all"]
 first_run = "plangraph env check prints the key count"
+
+[[binary]]
+package = "plangraph-cli"
+bin = "handoff-check"
+hosts = ["all"]
+first_run = "handoff-check --version prints its version"
+
+[[binary]]
+package = "plangraph-cli"
+bin = "fleet-msg"
+hosts = ["all"]
+first_run = "fleet-msg status from any folder starts the checkout's client"
 
 [[binary]]
 package = "plangraph-cli"
@@ -681,3 +699,38 @@ kind = { type = "site-presence", requirements = ["land_app.issuer", "land_app.ke
 name = "keeper-dump-folder"
 selector = { platform = "linux", roles = ["keeper"] }
 kind = { type = "directory", setting = "PG_KEEPER_BACKUP_DIR" }
+
+[[setup_component]]
+name = "user-scope-oom"
+selector = { platform = "linux", roles = ["keeper", "worker", "wsl"] }
+kind = { type = "user-scopes-continue" }
+
+[[setup_component]]
+name = "opencode-mcp-off"
+selector = { platform = "linux", roles = ["keeper", "worker", "wsl"] }
+kind = { type = "opencode-mcp-off" }
+
+[[setup_component]]
+name = "opencode-memory"
+selector = { platform = "linux", roles = ["keeper", "worker", "wsl"] }
+kind = { type = "unit-memory", unit = "opencode.service", limit = "3584M" }
+
+[[setup_component]]
+name = "oom-order"
+selector = { platform = "linux", roles = ["keeper"] }
+kind = { type = "earlyoom-avoid" }
+
+[[setup_component]]
+name = "fleet-revive"
+selector = { platform = "linux", roles = ["keeper"] }
+[setup_component.kind]
+type = "user-units"
+family = "pg-fleet-revive"
+# The timer first, so it cannot start the service again.
+replaces = ["plangraph-session-revive.timer", "plangraph-session-revive.service"]
+
+[[unit]]
+name = "plangraph-container-runner"
+owner = "attended-impl"
+files = ["plangraph-container-runner@.service"]
+not_deployed = "docs/operations/ci-runners.md: enabled by hand on one build host per private repository after its configuration is written"

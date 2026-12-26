@@ -26,13 +26,14 @@ mod disk_refusals;
 mod disk_tests;
 mod disk_used;
 mod feeder;
-pub(super) use feeder::known_absences as feeder_error_absences;
+use feeder::known_absences as feeder_error_absences;
 mod feeder_notice;
 #[cfg(test)]
 mod feeder_schedule_tests;
 pub(super) mod feeder_shadow;
 #[cfg(test)]
 mod feeder_tests;
+mod fleet_projection;
 pub(super) mod friction;
 mod host_fleet_share;
 mod host_load;
@@ -62,10 +63,14 @@ mod run_priority;
 mod sessions;
 #[cfg(test)]
 mod sessions_tests;
+pub(super) mod sessions_waiting;
+#[cfg(test)]
+mod sessions_waiting_tests;
 pub(super) mod units;
 #[cfg(test)]
 mod units_tests;
 mod waiting;
+mod wsl_interop;
 pub(super) use alpha::ID as ALPHA_ID;
 pub(super) use host_load::ID as HOST_LOAD_ID;
 
@@ -93,6 +98,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     "integration.unproven",
     "quota.runway",
     "keeper.health",
+    fleet_projection::ID,
     "oversight.stale",
     "oversight.unit",
     units::keeper_runner::ID,
@@ -110,6 +116,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     memory::ID,
     host_load::ID,
     host_fleet_share::ID,
+    wsl_interop::ID,
     ci_variables::ID,
     alpha::ID,
     retirement::ID,
@@ -124,6 +131,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     land_queue::ID,
     ci_waiting::ID,
     merged_open::ID,
+    sessions_waiting::ID,
 ];
 #[cfg(test)]
 pub(super) const META_IDS: &[&str] = &["oversight.blind"];
@@ -173,6 +181,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         memory::ID => memory::evaluate(ctx),
         host_load::ID => host_load::evaluate(ctx),
         host_fleet_share::ID => host_fleet_share::evaluate(ctx),
+        wsl_interop::ID => wsl_interop::evaluate(ctx),
         ci_variables::ID => ci_variables::evaluate(ctx),
         alpha::ID => alpha::evaluate(ctx),
         retirement::ID => retirement::evaluate(ctx),
@@ -182,6 +191,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         waiting::ID => waiting::evaluate(ctx),
         always_failing::ID => always_failing::evaluate(ctx),
         merged_open::ID => merged_open::evaluate(ctx),
+        sessions_waiting::ID => sessions_waiting::evaluate(ctx),
         feeder_shadow::ID => feeder_shadow::evaluate(ctx),
         feeder_notice::ID => feeder_notice::evaluate(ctx),
         "feeder.error" | "feeder.refusal" | "feeder.stuck" | "feeder.silent" | "hold.unowned" => {
@@ -195,6 +205,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         land_queue::ID => land_queue::evaluate(ctx),
         ci_waiting::ID => ci_waiting::evaluate(ctx),
         "keeper.health" => keeper::evaluate(ctx),
+        fleet_projection::ID => fleet_projection::evaluate(ctx),
         "quota.runway" => quota::evaluate(ctx),
         "session.silent" | "session.expected" | "session.ctx" => sessions::evaluate(ctx),
         "bus.unanswered" | "bus.spool" => bus::evaluate(ctx),
@@ -210,6 +221,16 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         units::service_failed::ID => units::service_failed::evaluate(ctx),
         "oversight.stale" => Ok(stale(ctx.heartbeat_age)),
         id => Err(format!("{id} has no evaluator")),
+    }
+}
+
+/// The subjects a reading saw to be over, which end also while something else is unreadable.
+pub(super) fn known_absences<'a>(id: &str, data: &'a Value) -> Vec<&'a str> {
+    match id {
+        feeder_shadow::ID => feeder_shadow::known_absences(data),
+        "feeder.error" => feeder_error_absences(data),
+        sessions_waiting::ID => sessions_waiting::absences(data),
+        _ => Vec::new(),
     }
 }
 

@@ -303,6 +303,7 @@ test("Back to the graph under a resting mouse fades nothing", async ({ app, page
   await pointAt(page, "p:G0P0")
   await expect(page.locator(".box-dim")).not.toHaveCount(0)
   await go(page, "#/now")
+  await expect(page.getByRole("heading", { level: 1, name: "Now" })).toBeAttached()
   await expect(page.getByTestId("graph")).toHaveCount(0)
   await page.goBack()
   await painted(page)

@@ -1,0 +1,1 @@
+- While GPT is rate limited, Claude Sonnet 5.6 starts new writers until 45 percent of the Claude week is used, and GPT starts them again after its reset. Every model may read every repository for reviews and writing unless the owner excludes one.

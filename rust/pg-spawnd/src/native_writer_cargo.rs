@@ -21,7 +21,8 @@ pub(super) fn configure_build(
 
 impl Host {
     /// Take the run's own warm target at the first build entry point and keep it for every later
-    /// round and for a resume. It never waits: no idle pool slot to seed from means a cold start.
+    /// round and for a resume. No idle pool slot to seed from means a cold start; a target another
+    /// process holds is waited for.
     pub(super) fn cargo_slot(&self, pin: &Placement) -> Result<&cargo_pool::SlotLease, String> {
         if let Some(slot) = self.cargo_slot.get() {
             return Ok(slot);
@@ -75,7 +76,10 @@ impl Host {
                     .saturating_sub(super::native_writer::DISK_FLOOR_GB << 30)
             })
             .unwrap_or(0);
-        let lease = cargo_run_target::acquire_run_target(&pin.primary, &self.run_id, budget)
+        let lease = self
+            .wait_for_cargo_lease(&target, || {
+                cargo_run_target::acquire_run_target(&pin.primary, &self.run_id, budget)
+            })
             .map_err(|error| error.to_string())?;
         eprintln!(
             "native writer {} took its Cargo target {}",
@@ -212,7 +216,9 @@ impl Host {
             .arg(self.base_pin())
             .env("PLANGRAPH_STATE_DIR", &self.state)
             .env("PG_FAST_CHECK_RUN_ID", &self.run_id)
-            .env_remove("PG_FAST_CHECK_SLOT_WAIT_S");
+            .env_remove("PG_FAST_CHECK_SLOT_WAIT_S")
+            // The checks run under the control lock and never wait there for a lease.
+            .env(pg_worker_core::cargo_lease_wait::BOUND_ENV, "0");
         self.apply_cargo_target(&mut command)?;
         Ok(command)
     }

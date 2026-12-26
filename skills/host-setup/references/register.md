@@ -104,6 +104,8 @@ Proof (host): `plangraph keeper --as host-<id> whoami` prints `host-<id> | role 
 ## R3 registry files
 
 Fields: `docs/schemas/hosts.schema.json`, example `docs/schemas/examples/hosts.example.json`.
+The optional `serves` limits what the computer's spawner is held to ([readiness](../../../deploy/systemd/README.md));
+add it only once every computer that reads that registry runs a release that knows the field.
 The registry is per host and not in the repository. Two files change; one that exists is backed up and changed in place,
 and an entry with this id is changed, never added twice:
 

@@ -3,8 +3,9 @@
 //! A key is held on one host iff a run record of role implement that has not released its
 //! ownership names it in `item_key`, `item_keys` or (for a record without admitted keys) its
 //! brief. A record whose liveness cannot be decided holds every requested key and refuses
-//! the launch as `lane_unreadable`. The check does not reserve: two dispatches that race are
-//! still not serialized.
+//! the launch as `lane_unreadable`. A writer launch is also held by unmerged remote branches
+//! (`lane_branches`). The check does not reserve: starts are serialized by the Keeper claim
+//! (`lane_claim`), which needs a configured Keeper.
 
 use crate::record_file::{read_json, ReadError};
 use serde_json::Value;
@@ -271,7 +272,17 @@ pub fn refuse_held(keys: &[String], lanes: &[Lane]) -> Result<(), Refusal> {
             lanes
                 .iter()
                 .find(|lane| lane.keys.contains(key))
-                .map(|lane| format!("{key} is held by live lane {} ({})", lane.name, lane.source))
+                .map(|lane| {
+                    let way_out = if lane.source == "branch" {
+                        ", merge or delete that branch to free the key"
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "{key} is held by live lane {} ({}){way_out}",
+                        lane.name, lane.source
+                    )
+                })
         })
         .collect();
     if held.is_empty() {
@@ -319,3 +330,7 @@ pub use crate::lane_launch::{admit_launch, LaunchRequest};
 #[cfg(test)]
 #[path = "lane_guard_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "lane_guard_branch_tests.rs"]
+mod branch_tests;
