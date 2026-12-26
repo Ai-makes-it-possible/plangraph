@@ -21,7 +21,9 @@ function files() {
     reviews: [{ reviewer: "reader-two", family: "other" }],
   })
   items.push(item("harbour", "OLD-1", "cancelled", null, [], { title: "A dropped idea" }))
-  return { "plan.json": plan(items), "groups.json": harbourGroups }
+  return { "plan.json": plan(items, {
+    activity: [{ key: "harbour:OLD-1", type: "cancelled", reason: "The paper mock-up replaced this idea." }],
+  }), "groups.json": harbourGroups }
 }
 
 const at = "#/project/harbour?open=interface&phase=SCREENS&item=SCREEN-1"
@@ -48,10 +50,10 @@ test("WEB-NEXT-DETAILS: an item address shows its facts, links and reviews", asy
   await expect(details).toContainText("reader-two")
   await expect(details).not.toContainText("[object")
   await expect(details).not.toContainText("deeper")
+  // Beside the panel the graph is drawn too; the page is measured once it is there.
+  if (page.viewportSize()!.width >= 640) await painted(page)
   await noSidewaysOverflow(page)
   expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
-  // Beside the panel the graph is drawn too; its controls count once it is there.
-  if (page.viewportSize()!.width >= 640) await painted(page)
   await touchTargets(page)
 
   await details.getByTestId("needed-by").getByRole("link", { name: /PHONE-1/ }).click()
@@ -74,9 +76,62 @@ test("WEB-NEXT-DETAILS: the old address form opens the item, over projects and w
   await app.open("#sel=harbour:OLD-1")
   await expect(page.getByTestId("details")).toContainText("A dropped idea")
   await expect(page.getByTestId("details").getByTestId("state")).toHaveText("Cancelled")
+  await expect(page.getByTestId("details")).toContainText("The paper mock-up replaced this idea.")
+  await page.reload()
+  await expect(page.getByTestId("details")).toHaveAttribute("data-key", "harbour:OLD-1")
+  await expect(page.getByTestId("details")).toContainText("The paper mock-up replaced this idea.")
+  await noSidewaysOverflow(page)
 
   await app.open("#sel=harbour:NOWHERE")
   await expect(page.locator("main")).toContainText("There is no item harbour:NOWHERE in the plan.")
+})
+
+test("WEB-NEXT-DETAILS-REST: every state survives a reload and Back returns to the item list", async ({ app, page }) => {
+  const fixture = files()
+  const long = "unbroken".repeat(90)
+  const states = [["open", "Open"], ["claimed", "Being worked on"], ["in_review", "In review"], ["done", "Done"]] as const
+  const rows = states.map(([state], i) => item("harbour", `STATE-${i}`, state, null, [], {
+    description: i === 1 ? long : `Description of ${state}`,
+    done_criteria: `Check for ${state}`,
+    claimed_by: i === 1 ? "fixture-writer" : undefined,
+    done_at: i === 3 ? "2030-01-03T12:30:00Z" : undefined,
+  }))
+  app.files = { ...fixture, "plan.json": plan([...harbourItems(), ...rows]) }
+  if (page.viewportSize()!.width === 1440) await page.setViewportSize({ width: 1400, height: 900 })
+  const origin = "#/project/harbour?open=other"
+  await app.open(origin)
+  const panel = page.getByTestId("panel")
+  for (const [i, [state, label]] of states.entries()) {
+    const key = `harbour:STATE-${i}`
+    const row = panel.locator(`[data-testid="item-row"][data-key="${key}"]`)
+    await row.click()
+    const details = panel.getByTestId("details")
+    await expect(details).toHaveAttribute("data-key", key)
+    await expect(page).toHaveURL(new RegExp(`phase=no%20phase&item=STATE-${i}$`))
+    const address = page.url()
+    await page.reload()
+    await expect(details).toHaveAttribute("data-key", key)
+    await expect(page).toHaveURL(address)
+    await expect(details.getByTestId("state")).toHaveText(label)
+    if (i !== 1) await expect(details).toContainText(`Description of ${state}`)
+    await expect(details).toContainText(`Check for ${state}`)
+    await expect(details).toContainText("no phase")
+    for (const label of ["Owner", "Review tier", "Estimate"]) {
+      const fact = details.locator("dl > div").filter({ has: page.getByText(label, { exact: true }) })
+      await expect(fact.locator("dd")).toHaveText("Not available")
+    }
+    await expect(details).not.toContainText("[object")
+    if (i === 1) {
+      await expect(details).toContainText(long)
+      await expect(details).toContainText("fixture-writer")
+      expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+    }
+    if (i === 3) await expect(details).toContainText("2030-01-03 12:30")
+    await noSidewaysOverflow(page)
+    await page.goBack()
+    await expect(page).toHaveURL(`${app.base}${origin}`)
+    await expect(row).toHaveAttribute("aria-current", "true")
+  }
 })
 
 test("WEB-NEXT-DETAILS: Back to the list and Escape step out one level at a time", async ({ app, page }) => {
@@ -98,6 +153,39 @@ test("WEB-NEXT-DETAILS: an unknown item of an open phase is named", async ({ app
   app.files = files()
   await app.open("#/project/harbour?phase=SCREENS&item=NOPE")
   await expect(page.getByTestId("details")).toContainText("There is no item harbour:NOPE in the plan.")
+})
+
+test("PG-UI-BRIEF: the item path and recorded choices accompany a read-only agent brief", async ({ app, page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  const items = harbourItems()
+  Object.assign(items.find((row) => row.id === "SCREEN-1")!, {
+    owner: "fixture-owner", review_tier: "high", estimate_h: 2.5,
+    description: "Why: Compare surfaces.\nHow: Draw both patterns.",
+    done_criteria: "Two patterns are drawn.",
+    choices: { options: [{ id: "wood", label: "Wood", consequence: "Matches the doors." }], refs: ["doc:docs/surfaces.md"] },
+    answer: { text: "Use wood" },
+  })
+  app.files = { "plan.json": plan(items), "groups.json": harbourGroups }
+  await app.open(at)
+  const details = page.getByTestId("details")
+  const path = details.getByTestId("item-path")
+  await expect(path).toContainText("harbour")
+  await expect(path).toContainText("Interface")
+  await expect(path).toContainText("SCREENS")
+  for (const words of ["fixture-owner", "high", "2.5 h", "Two patterns are drawn.", "Wood", "Matches the doors.", "Use wood"]) {
+    await expect(details).toContainText(words)
+  }
+  if (page.viewportSize()!.width >= 640) await painted(page)
+  const requests: string[] = []
+  page.on("request", (request) => requests.push(request.url()))
+  await details.getByRole("button", { name: "Copy for an agent" }).click()
+  await expect(details.getByRole("status")).toHaveText("Brief copied.")
+  const brief = await page.evaluate(() => navigator.clipboard.readText())
+  for (const words of ["harbour:SCREEN-1", "Why: Compare surfaces.", "How: Draw both patterns.", "Two patterns are drawn.", "harbour:STORE-1 (Done)", "doc:docs/surfaces.md"]) {
+    expect(brief).toContain(words)
+  }
+  expect(requests).toEqual([])
+  await noSidewaysOverflow(page)
 })
 
 test("WEB-NEXT-DETAILS: a cancelled dependency stands as cancelled and is not waited for", async ({ app, page }) => {

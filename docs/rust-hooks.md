@@ -83,6 +83,10 @@ source file at that cap, even when the pushing checkout exempts the larger file.
 The pre-push fixtures supply the Cargo-built `pg-policy` binary, the full hook tests a stand-in through
 `PG_CHANGELOG_DOCS_BIN`: the changelog check has 60 seconds, too few for the nested Cargo build it would start.
 
+The `git_install` pre-push fixture holds a managed target's exclusive lease and sets
+`PLANGRAPH_CARGO_LEASE_WAIT_SECS=1`, so the hook's refusal of a held lease is seen after one
+second. A caller can only shorten the hook's 30 minute wait.
+
 The `rust/pg-hook/**` rule maps the hook crate to this doc. The shared workspace
 manifest and lock file remain unmapped under the docs map's shared-file policy.
 The commit hook checks the staged tree with CI's Rust docs-map policy. Its test publishes
@@ -304,7 +308,9 @@ Assistant records marked `isSidechain: true` are skipped. Install the matching
 `pg-spawnd` build with the updated hook. A missing reader, timeout or malformed
 reply leaves usage unknown. Strict hook mode still applies to the other checks.
 The [context watchdog pass](SESSION-LIFECYCLE.md#context-watchdog-pass) takes the same
-reading with the same code, inside `pg-spawnd`.
+reading with the same code, inside `pg-spawnd`. The same module finds the transcript of a
+session (`newest_transcript`): the newest file named after the session in any project folder, since
+a worktree switch moves it. The watchdog pass and the agent inventory both use it.
 The context-guard fixtures use nextest's runtime daemon path when run from an archive.
 
 The hook test suite publishes fake executables, the fixture `commit-msg` binary
@@ -387,6 +393,8 @@ The ready test fixtures generate their handoff with the checkout-built Rust CLI.
 The Rust integration test runs the hook directly with an isolated tool path.
 The fleet helper supplies `PLANGRAPH_CI_BIN` to pytest. Local pytest can receive
 that executable or build it from the checkout with Cargo.
+One ready fixture leaves `AUTOOS_HANDOFF_CHECK` unset and finds the built
+[`handoff-check`](fleet-sync.md#handoff-check) on `PATH`, as a host does.
 
 Writer prompt parsing looks for skill frontmatter in the first 12 lines of
 the opening brief and allows a title before it. The Bash wait parser also

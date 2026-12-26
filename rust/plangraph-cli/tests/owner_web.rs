@@ -3,6 +3,8 @@
 
 #[path = "owner_web/commands.rs"]
 mod commands;
+#[path = "owner_web/deliver.rs"]
+mod deliver;
 #[path = "owner_web/doors.rs"]
 mod doors;
 #[path = "owner_web/history.rs"]
@@ -11,10 +13,20 @@ mod history;
 mod keeper;
 #[path = "../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
+#[path = "owner_web/kept.rs"]
+mod kept;
+#[path = "owner_web/kept_parts.rs"]
+mod kept_parts;
 #[path = "owner_web/lists.rs"]
 mod lists;
+#[path = "./owner_web/login_header.rs"]
+mod login_header;
 #[path = "owner_web/notes.rs"]
 mod notes;
+#[path = "owner_web/probe.rs"]
+mod probe;
+#[path = "owner_web/profiles.rs"]
+mod profiles;
 #[path = "owner_web/repeats.rs"]
 mod repeats;
 #[path = "owner_web/replies.rs"]

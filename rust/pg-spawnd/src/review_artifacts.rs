@@ -156,7 +156,7 @@ pub(crate) fn with_sandbox_test_status(record: &Value, review: String) -> String
         None => review,
     }
 }
-/// A native ACCEPT needs a reported repository read and cannot disavow tool access.
+/// A native ACCEPT needs a changed file on its `FILES READ:` line and cannot disavow tool access.
 pub(crate) fn has_repository_evidence(text: &str, paths: &[String]) -> bool {
     static NO_TOOLS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let disavowed = NO_TOOLS
@@ -166,7 +166,7 @@ pub(crate) fn has_repository_evidence(text: &str, paths: &[String]) -> bool {
         .is_match(text);
     !disavowed
         && pg_worker_core::review_split::files_read_text(text)
-            .is_some_and(|files| crate::review_citation::names_file(&files, paths))
+            .is_some_and(|files| crate::review_citation::names_path(&files, paths))
 }
 
 #[cfg(test)]

@@ -4,12 +4,13 @@ import { Progress } from "@/components/Progress"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { GroupsFile } from "@/data/groups"
+import type { DeploymentCounts } from "@/data/deployment"
 import type { Item } from "@/data/plan"
 import type { Owner } from "@/data/useOwner"
 import { plural } from "@/lib/format"
 import { hrefOf, projectRoute } from "@/lib/route"
 import { fullOrder, savedOrder, step } from "@/model/order"
-import { orderRows, projectRows, reorder, type ProjectRow } from "@/model/projects"
+import { deployedText, orderRows, projectRows, reorder, type ProjectRow } from "@/model/projects"
 import { OrderBar } from "./OrderBar"
 import { ProjectMark } from "./ProjectMark"
 import { useOrderEdit } from "./useOrderEdit"
@@ -17,7 +18,10 @@ import { useRowDrag } from "./useRowDrag"
 
 const DASH = "–"
 
-export function ProjectList({ items, groups, owner }: { items: Item[]; groups: GroupsFile; owner: Owner }) {
+/** Show the projects and the Keeper's deployment totals for this plan. */
+export function ProjectList({ items, groups, owner, deployment }: {
+  items: Item[]; groups: GroupsFile; owner: Owner; deployment: Map<string, DeploymentCounts>
+}) {
   const [finished, setFinished] = useState(false)
   const edit = useOrderEdit(owner)
   const refocus = useRef<{ name: string; step: string } | null>(null)
@@ -74,7 +78,7 @@ export function ProjectList({ items, groups, owner }: { items: Item[]; groups: G
         </TableHeader>
         <TableBody className="max-md:flex max-md:flex-col max-md:gap-3">
           {list.map((row, i) => (
-            <Row key={row.name} row={row} move={moves ? controls(row, i) : null} />
+            <Row key={row.name} row={row} deployment={deployment.get(row.name)} move={moves ? controls(row, i) : null} />
           ))}
         </TableBody>
       </Table>
@@ -110,7 +114,9 @@ interface Move {
   step: (by: -1 | 1) => void
 }
 
-function Row({ row, move }: { row: ProjectRow; move: Move | null }) {
+/** Keep deployment availability readable in both the table and the phone cards. */
+function Row({ row, move, deployment }: { row: ProjectRow; move: Move | null; deployment?: DeploymentCounts }) {
+  const deployed = deployedText(deployment, row.done)
   return (
     <TableRow
       data-testid="project-row"
@@ -152,7 +158,7 @@ function Row({ row, move }: { row: ProjectRow; move: Move | null }) {
       <Num label="Open" id="open">{row.open}</Num>
       <Num label="Running" id="running">{row.running}</Num>
       <Num label="Done" id="done">{row.done}</Num>
-      <Num label="Deployed" id="deployed" title="not recorded yet">{DASH}</Num>
+      <Num label="Deployed" id="deployed" title={deployed.summary}>{deployed.label}</Num>
       <Num label="Priority" id="priority">{row.priority ?? DASH}</Num>
       <TableCell className="max-md:col-span-5 max-md:p-0 md:pr-3 md:pl-6">
         <Progress counts={row} number />
@@ -187,11 +193,12 @@ function Row({ row, move }: { row: ProjectRow; move: Move | null }) {
   )
 }
 
+/** The table header doubles as the label in the phone card. */
 function Num({ label, id, title, children }: { label: string; id: string; title?: string; children: ReactNode }) {
   return (
     <TableCell
       data-label={label}
-      className="text-right tabular-nums max-md:p-0 max-md:text-center max-md:text-base max-md:before:block max-md:before:text-xs max-md:before:text-muted-foreground max-md:before:content-[attr(data-label)]"
+      className="text-right tabular-nums max-md:p-0 max-md:text-center max-md:text-sm max-md:whitespace-normal max-md:before:block max-md:before:text-xs max-md:before:text-muted-foreground max-md:before:content-[attr(data-label)]"
     >
       <span data-testid={id} title={title} className={title && "cursor-help text-muted-foreground"}>
         {children}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { noGroups, phaseKey, projectName, resolvePhase, type GroupsFile } from "@/data/groups"
 import type { Failure, Loaded } from "@/data/load"
 import type { Item, PlanFile } from "@/data/plan"
@@ -17,22 +17,36 @@ import { phaseBox } from "@/model/scene"
 import { projectOrder } from "@/model/order"
 import { describeQuestion, questionsOf, reminders, sections, type Question } from "@/model/questions"
 import { ofProject, OTHER, OTHER_NAME, phaseLabel, phaseTitle, placeOf, plainTitle } from "@/model/tree"
-import { NowPage } from "@/pages/NowPage"
-import { ALL_PAST, HistoryPage, type PastView } from "@/pages/HistoryPage"
-import { ProjectList } from "@/pages/ProjectList"
+import { ALL_PAST, type PastView } from "@/pages/pastView"
 import { Colours } from "@/pages/ProjectMark"
-import { ProjectPage } from "@/pages/ProjectPage"
-import { PullsPage } from "@/pages/PullsPage"
-import { QuestionsPage, type QuestionsView } from "@/pages/QuestionsPage"
-import { QuestionView } from "@/pages/QuestionView"
+import type { QuestionsView } from "@/pages/QuestionsPage"
+import { lazyPage } from "@/shell/lazyPage"
 import { Note } from "@/shell/Note"
 import { Search } from "@/shell/Search"
 import { Shell, type Crumb } from "@/shell/Shell"
+import { UserMenu } from "@/shell/UserMenu"
 
-/** Projects › project › group › phase › item; every part but the last is a link. */
+// Each page loads its own script, so that the browser loads only what the opened page needs.
+const DecisionsPage = lazyPage(() => import("@/pages/DecisionsPage").then((m) => m.DecisionsPage))
+const HistoryPage = lazyPage(() => import("@/pages/HistoryPage").then((m) => m.HistoryPage))
+const NowPage = lazyPage(() => import("@/pages/NowPage").then((m) => m.NowPage))
+const ProjectList = lazyPage(() => import("@/pages/ProjectList").then((m) => m.ProjectList))
+const ProjectPage = lazyPage(() => import("@/pages/ProjectPage").then((m) => m.ProjectPage))
+const PullsPage = lazyPage(() => import("@/pages/PullsPage").then((m) => m.PullsPage))
+const QuestionsPage = lazyPage(() => import("@/pages/QuestionsPage").then((m) => m.QuestionsPage))
+const QuestionView = lazyPage(() => import("@/pages/QuestionView").then((m) => m.QuestionView))
+const TelemetryPage = lazyPage(() => import("@/pages/TelemetryPage").then((m) => m.TelemetryPage))
+const SettingsPage = lazyPage(() => import("@/pages/SettingsPage").then((m) => m.SettingsPage))
+
+/** The current page or its breadcrumb trail, with links to parent views. */
 function pathOf(route: Route, groups: GroupsFile, items: Item[]): Crumb[] {
+  if (route.page === "decisions") return route.id === null
+    ? [{ label: "Decisions" }]
+    : [{ label: "Decisions", route: { ...route, id: null } }, { label: route.id }]
   if (route.page === "now") return [{ label: "Now" }]
   if (route.page === "pulls") return [{ label: "Pull requests" }]
+  if (route.page === "telemetry") return [{ label: "Telemetry" }]
+  if (route.page === "settings") return [{ label: "Settings" }]
   if (route.page === "questions") {
     if (route.key === null && route.history) return [{ label: "Questions", route: { page: "questions", key: null } }, { label: "History" }]
     if (route.key === null) return [{ label: "Questions" }]
@@ -82,10 +96,10 @@ export const unavailable = (file: Loaded<unknown> & { ok: false }, what: string,
 
 export function App() {
   const hash = useHash()
-  const data = useData()
   const owner = useOwner()
+  const data = useData(owner.person)
   const published = data.plan?.ok ? data.plan.data : null
-  const { items, learn } = useNewerQuestions(published?.items ?? NO_ITEMS)
+  const { items, learn } = useNewerQuestions(published?.items ?? NO_ITEMS, owner.person, owner.viewer.login)
   // A question that the service has shown to be newer replaces its item here, before anything reads it.
   const plan = useMemo(() => published && { ...published, items }, [published, items])
   const groups = useMemo(() => (data.groups?.ok ? data.groups.data : noGroups()), [data.groups])
@@ -109,8 +123,6 @@ export function App() {
   const colours = useMemo(() => projectColours(plan?.items ?? NO_ITEMS), [plan])
   // Also where the address stays, a chosen search result asks the graph for its card.
   const [picked, setPicked] = useState<{ box: string } | null>(null)
-  const view = useState<QuestionsView>({ project: null, show: "all" })
-  const pastView = useState<PastView>(ALL_PAST)
   const order = owner.state?.order ?? null
   const saved = useMemo(() => (owner.state ? savedKeys(owner.state) : undefined), [owner.state])
   const questions = useMemo(
@@ -120,12 +132,6 @@ export function App() {
   const answers = useAnswers(owner, learn)
   // Until the saved answers have been read once, the number would count answered questions too.
   const waiting = questions && owner.state?.canWrite ? sections(questions, saved, reminders(reminding(owner.state), now)).waiting.length : null
-  /** The question that was open last, while the pages of the questions are. */
-  const cameFrom = useRef<string | null>(null)
-  useEffect(() => {
-    if (route.page !== "questions") cameFrom.current = null
-    else if (route.key !== null) cameFrom.current = route.key
-  }, [route])
   // The old page's address becomes the address of the item in its project.
   const oldKey = route.page === "item" ? route.key : null
   useEffect(() => {
@@ -140,9 +146,12 @@ export function App() {
       waiting={waiting}
       path={pathOf(route, groups, plan?.items ?? NO_ITEMS)}
       generated={plan?.generated ?? null}
+      keeperReadAt={plan?.keeperReadAt ?? null}
       headSeq={plan?.headSeq ?? null}
+      user={<UserMenu key={owner.viewer.login ?? ""} owner={owner} groups={groups} />}
       search={
         <Search
+          key={owner.person}
           items={searched}
           nameOf={(project) => projectName(groups, project)}
           plainOf={(item) => plainTitle(groups, item)}
@@ -155,8 +164,8 @@ export function App() {
         />
       }
     >
-      <div className="flex h-full flex-col">
-        <Page {...{ route, address: hash, picked, data, plan, groups, owner, answers, questions, now, cameFrom, view, pastView }} />
+      <div key={owner.person} className="flex h-full flex-col">
+        <Page {...{ route, address: hash, picked, data, plan, groups, owner, answers, questions, now }} />
       </div>
     </Shell>
     </Colours>
@@ -177,15 +186,29 @@ interface PageProps {
   answers: Answers
   questions: Question[] | null
   now: number
-  cameFrom: RefObject<string | null>
-  /** What the list of questions is narrowed to; it lasts while one of them is open. */
-  view: [QuestionsView, Dispatch<SetStateAction<QuestionsView>>]
-  pastView: [PastView, Dispatch<SetStateAction<PastView>>]
 }
 
-function Page({ route, address, picked, data, plan, groups, owner, answers, questions, now, cameFrom, view, pastView }: PageProps) {
+function Page({ route, address, picked, data, plan, groups, owner, answers, questions, now }: PageProps) {
+  /** What the list of questions is narrowed to; it lasts while one of them is open. */
+  const view = useState<QuestionsView>({ project: null, show: "all" })
+  const pastView = useState<PastView>(ALL_PAST)
+  /** The question that was open last, while the pages of the questions are. */
+  const cameFrom = useRef<string | null>(null)
+  useEffect(() => {
+    if (route.page !== "questions") cameFrom.current = null
+    else if (route.key !== null) cameFrom.current = route.key
+  }, [route])
   const planNote = !data.plan ? "Loading the plan…" : data.plan.ok ? null : unavailable(data.plan, "the plan", "plan.json")
   const unread = plan && plan.unreadable > 0 && <Note>{plan.unreadable} entries of plan.json could not be read and are not shown.</Note>
+  if (route.page === "telemetry") return <TelemetryPage />
+  // The settings come from their own file.
+  if (route.page === "settings") {
+    return (
+      <div className="min-h-0 flex-1 overflow-auto">
+        <SettingsPage />
+      </div>
+    )
+  }
   // The pages of agents and pull requests stand without the plan; only the links to items need it.
   if (route.page === "now" || route.page === "pulls") {
     return (
@@ -211,7 +234,8 @@ function Page({ route, address, picked, data, plan, groups, owner, answers, ques
       {unread}
       <div className="min-h-0 flex-1 overflow-auto">
         {route.page === "project" ? (
-          <ProjectPage key={route.project} address={address} picked={picked} items={plan.items} groups={groups} route={route} answers={owner.state ? savedKeys(owner.state) : undefined} />
+          <ProjectPage key={route.project} address={address} picked={picked} items={plan.items} groups={groups}
+            deployment={plan.deploymentProgress.get(route.project)} route={route} answers={owner.state ? savedKeys(owner.state) : undefined} />
         ) : route.page === "questions" ? (
           route.key === null && route.history ? (
             <HistoryPage items={plan.items} groups={groups} owner={owner} now={now} view={pastView} cameFrom={cameFrom} />
@@ -220,10 +244,12 @@ function Page({ route, address, picked, data, plan, groups, owner, answers, ques
           ) : (
             <OneQuestion itemKey={route.key} questions={questions!} {...{ plan, groups, owner, answers, now }} />
           )
+        ) : route.page === "decisions" ? (
+          <DecisionsPage plan={plan} groups={groups} route={route} />
         ) : route.page === "item" ? (
           !plan.items.some((i) => i.key === route.key) && <Note>There is no item {route.key} in the plan.</Note>
         ) : (
-          <ProjectList items={plan.items} groups={groups} owner={owner} />
+          <ProjectList items={plan.items} groups={groups} owner={owner} deployment={plan.deploymentProgress} />
         )}
       </div>
     </>

@@ -124,7 +124,7 @@ affected preflight. Other refs refuse the flag. On a train push, a missing
 resolver commit and the invalid trailer.
 Private scrub words come from `PLANGRAPH_SCRUB_WORDS` or `~/.config/plangraph/scrub-words.txt`;
 when neither is present, public rules still run but scrub reports SKIP with a reason.
-A public-scrub hit on a published constant in a test fixture (for example a systemd journal MESSAGE_ID or a unit instance name such as `unit@idle`, which has the form of a mail address) or on a fixed public system path in the code (for example the path of PowerShell on Windows) is allowed by one `[[scrub.allow_value]]` entry in `tools/split/scrub_ci.toml` or `tools/split/manifest.toml`. The entry names the file, the rule, the value's sha256 from `--hash-hits` and why the value is public; never split or reword a value to hide it from the scrub.
+A public-scrub hit on a published constant in a test fixture (for example a systemd journal MESSAGE_ID or a unit instance name such as `unit@idle`, which has the form of a mail address), on a reserved public address range that a proxy blocks or on a fixed public system path in the code (for example the path of PowerShell on Windows) is allowed by one `[[scrub.allow_value]]` entry in `tools/split/scrub_ci.toml` or `tools/split/manifest.toml`. The entry names the file, the rule, the value's sha256 from `--hash-hits` and why the value is public; never split or reword a value to hide it from the scrub.
 `PREFLIGHT_TOOLS_DIR` overrides tool paths in direct preflight runs.
 The revision controls `FILESIZE_REQUIRE_BASE`, `NEWCODE_BASE` and `CHANGELOG_BASE`
 are scoped to policy checks. Other families receive none of these controls,
@@ -308,6 +308,8 @@ disk hygiene can reclaim an abandoned run directory after its lease is idle.
 Reproduce speed measurements with `bash tools/measure-test-speed.sh both HEAD`;
 the fixed runner.py sample does not modify files, and the full run uses a 6 GiB
 systemd user scope. Use `affected` or `full` to measure each separately.
+Under `set -o pipefail`, a shell check reads a list as `grep -q PATTERN <<<"$list"`: with a pipe, `grep` closes it at
+the first hit and the check can fail although the line is there.
 
 Rust review record assertions run on every platform; keeper-backed assertions run only on Unix because the keeper imports POSIX `fcntl`.
 Rust review tests also execute keeper evidence and planner routing code. Changes to `src/plangraph/keeper/errors.py`, `src/plangraph/planner/routing.py`, `src/plangraph/planner/measured_down.py`, `src/plangraph/planner/provider_stop.py` and `src/plangraph/routing_support/liveness.py` select Rust CI through the Rust input registry. `rust/pg-spawnd/tests/witness_job_identity.rs` reads the registered contract file `src/plangraph/config/prompt_transport_v1.json`. `rust/plangraph-cli/src/runner/config.rs` tests parse `docs/operations/ci-runners.example.toml`, and `rust/plangraph-cli/tests/site_config.rs` parses the example in `docs/site-config.md`. Both files are registered. `rust/pg-spawnd/tests/ci_step_timeout.rs` reads the registered action `.github/actions/bounded-step/action.yml`. `rust/pg-spawnd/src/role_header.rs` embeds the registered header table `src/plangraph/config/role_headers.json`, and `rust/pg-spawnd/src/round_progress_tests.rs` reads the round setting in the registered `src/plangraph/settings.py`.
@@ -575,7 +577,7 @@ credential shapes and the configured private words run together (the ipv6 loopba
 entry point also runs all these rules. Hook, CI and fast checks share
 `scrub_check.scan_content`; committed checks exclude inherited line occurrences.
 The SSH tests' loopback and documentation-range IPv6 values are scoped by file,
-rule, and SHA-256 in `scrub_ci.toml`.
+rule, and SHA-256 in `scrub_ci.toml`. A public allocator setting in a systemd unit and its test is such a value.
 Record the provenance of each value in an overseer-approved exception. For
 a Git commit ID, identify the recorded commit's role in the fixture. For a
 file path, identify the checked-in input the test reads. Retire an exception

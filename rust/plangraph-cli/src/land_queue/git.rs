@@ -23,12 +23,39 @@ fn run(repo: &Path, args: &[&str]) -> Result<Output, String> {
 }
 
 /// The standard output of a Git command that must succeed.
-fn text(repo: &Path, args: &[&str]) -> Result<String, String> {
+pub(super) fn text(repo: &Path, args: &[&str]) -> Result<String, String> {
     let output = run(repo, args)?;
     if !output.status.success() {
         return Err(format!("git {} failed", args[0]));
     }
     String::from_utf8(output.stdout).map_err(|_| format!("git {}: not UTF-8", args[0]))
+}
+
+/// Whether merging `second` into `first` without any help gives the tree of `commit`.
+pub(super) fn merges_to(
+    repo: &Path,
+    first: &str,
+    second: &str,
+    commit: &str,
+) -> Result<bool, String> {
+    let merged = run(repo, &["merge-tree", "--write-tree", first, second])?;
+    match merged.status.code() {
+        Some(0) => {}
+        // A conflict: somebody resolved it in the commit.
+        Some(1) => return Ok(false),
+        _ => return Err("git merge-tree failed".into()),
+    }
+    let tree = text(repo, &["rev-parse", &format!("{commit}^{{tree}}")])?;
+    Ok(merged.stdout.split(|byte| *byte == b'\n').next() == Some(tree.trim().as_bytes()))
+}
+
+pub(super) fn is_ancestor(repo: &Path, commit: &str, of: &str) -> Result<bool, String> {
+    let output = run(repo, &["merge-base", "--is-ancestor", commit, of])?;
+    match output.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err("git merge-base failed".into()),
+    }
 }
 
 /// Whether the commit is in the checkout.
@@ -56,6 +83,8 @@ pub(crate) struct Range {
     pub merge_base: String,
     pub messages: Vec<String>,
     pub paths: Vec<String>,
+    /// The time of the oldest commit of the range, by its author and committer dates.
+    pub since: Option<i64>,
 }
 
 /// Read the range of pull request `number` from `tip` to `head`, fetching the head when needed.
@@ -67,7 +96,11 @@ pub(crate) fn range(repo: &Path, number: u64, tip: &str, head: &str) -> Result<R
             return Err("the head is not in the fetch".into());
         }
     }
-    let merge_base = text(repo, &["merge-base", tip, head])?.trim().to_owned();
+    let bases = text(repo, &["merge-base", "--all", tip, head])?;
+    let [merge_base] = bases.split_whitespace().collect::<Vec<_>>()[..] else {
+        return Err("the head has no single merge base".into());
+    };
+    let merge_base = merge_base.to_owned();
     let messages = text(
         repo,
         &["log", "-z", "--format=%B", &format!("{merge_base}..{head}")],
@@ -76,9 +109,20 @@ pub(crate) fn range(repo: &Path, number: u64, tip: &str, head: &str) -> Result<R
     .map(str::to_owned)
     .collect();
     let paths = pg_worker_core::ci_docs_only::committed_paths(repo, "pull_request", tip, head)?;
+    let dates = text(
+        repo,
+        &["log", "--format=%at %ct", &format!("{merge_base}..{head}")],
+    )?;
+    let since = dates
+        .split_whitespace()
+        .map(str::parse)
+        .collect::<Result<Vec<i64>, _>>()
+        .ok()
+        .and_then(|times| times.into_iter().min());
     Ok(Range {
         merge_base,
         messages,
         paths,
+        since,
     })
 }

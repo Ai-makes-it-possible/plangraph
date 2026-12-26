@@ -1,0 +1,99 @@
+//! The fleet launch keeps its item claims while its writer may still be running.
+
+use super::sandbox::{Launcher, Sandbox};
+use pg_worker_core::{executable_test_support::write_ready_script, git_test_support};
+use serde_json::json;
+use std::{fs, process::Stdio};
+
+const KEEPER: &str = r#"#!/bin/sh
+test -n "$FIXTURE_ROOT" || exit 0
+cat >/dev/null
+for last do :; done
+printf '%s\n' "$last" >> "$FIXTURE_ROOT/calls"
+case "$last" in
+  */v1/claim*) printf '{"epoch":4}' ;;
+  */v1/show) printf '{"state":"open","work_exists":{"lanes":[]}}' ;;
+  *) printf '{}' ;;
+esac
+"#;
+
+/// Launch one batch writer under a configured Keeper login, after `arrange` shaped the fake
+/// host, and return whether the launch claimed and whether it released.
+fn launch(
+    launcher: &Launcher,
+    exit_code: i32,
+    arrange: impl FnOnce(&Sandbox, &mut std::process::Command),
+) -> (bool, bool) {
+    let s = Sandbox::new(launcher);
+    let git = |args: &[&str]| {
+        let out = git_test_support::command(&s.path("work"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "--allow-empty", "-qm", "fixture"]);
+    let prompt = include_str!("../fixtures/batch-writer-input.txt").replace(
+        "1111111111111111111111111111111111111111",
+        &git(&["rev-parse", "HEAD"]),
+    );
+    fs::write(s.path("prompt"), prompt).unwrap();
+    write_ready_script(&s.path("bin"), "curl", KEEPER);
+    fs::write(s.path("token"), "fixture-token").unwrap();
+    let mut command = s.launch("writer");
+    command
+        .env("PG_URL", "http://127.0.0.1")
+        .env("PG_TOKEN_FILE", s.path("token"));
+    arrange(&s, &mut command);
+    let out = command.output().unwrap();
+    assert_eq!(out.status.code(), Some(exit_code), "{out:?}");
+    let calls = fs::read_to_string(s.path("calls")).unwrap_or_default();
+    (calls.contains("/v1/claim"), calls.contains("/v1/release"))
+}
+
+/// A background job whose session never resolves.
+fn unresolved_job(s: &Sandbox) {
+    fs::write(s.path("child.stdout"), "backgrounded 12345678\n").unwrap();
+    s.write_json(
+        "agents.json",
+        json!([{"id":"12345678","kind":"background","name":"writer-0001",
+                "cwd":s.path("work"),"state":"working"}]),
+    );
+}
+
+pub fn check(launcher: &Launcher) {
+    let stopped = launch(launcher, 2, |s, _| unresolved_job(s));
+    assert_eq!(stopped, (true, true), "a stopped job gives its claim back");
+    let unacknowledged = launch(launcher, 2, |s, _| {
+        unresolved_job(s);
+        fs::write(s.path("stop.rc"), "1").unwrap();
+    });
+    assert_eq!(unacknowledged, (true, false), "the job may still run");
+    let unnamed = launch(launcher, 2, |s, _| {
+        fs::write(s.path("child.stdout"), "backgrounded no-id\n").unwrap();
+        fs::write(s.path("agents.json"), "unfinished JSON").unwrap();
+    });
+    assert_eq!(unnamed, (true, false), "no job was named, so none stopped");
+    // The launcher's own output fails after the session started: at its end when the output
+    // is buffered, at once when it is not.
+    for unbuffered in [false, true] {
+        let unprinted = launch(launcher, 1, |_, command| {
+            let full = fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap();
+            command.stdout(Stdio::from(full));
+            if unbuffered {
+                command.env("PYTHONUNBUFFERED", "1");
+            }
+        });
+        assert_eq!(
+            unprinted,
+            (true, false),
+            "the session is running, unbuffered: {unbuffered}"
+        );
+    }
+    println!("fleet-launch fixture claims::check passed");
+}

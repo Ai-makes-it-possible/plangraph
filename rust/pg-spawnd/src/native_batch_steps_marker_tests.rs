@@ -2,7 +2,22 @@ use super::tests::{args, fixture, git, host, services, ITEMS};
 use super::*;
 use pg_worker_core::executable_test_support::write_private_executable;
 use serde_json::json;
-use std::fs;
+use std::{fs, path::Path};
+
+/// Write the class list a fix round owes for the reviewed head, as a writer does in its turn.
+pub(super) fn write_fix_status(dir: &Path) {
+    let record =
+        commands::read_record(&dir.parent().unwrap().join("runs/run-fixture/record.json")).unwrap();
+    if let Some(head) = record["writer_fix_round"]["reviewed_head"].as_str() {
+        let path = record["writer_status_path"].as_str().unwrap();
+        fs::create_dir_all(Path::new(path).parent().unwrap()).unwrap();
+        fs::write(
+            path,
+            format!("CLASS {head}/1 | fixture | searched: fixture.txt::writer | none\n"),
+        )
+        .unwrap();
+    }
+}
 
 /// The batch fixture at a head whose check is red, its items claimed.
 fn red_batch() -> (tempfile::TempDir, Actions, String) {

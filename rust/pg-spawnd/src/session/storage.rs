@@ -3,6 +3,7 @@ use super::{
     policy::{attended_window, Admission},
     Caps, Request,
 };
+use pg_worker_core::run::record_io::atomic_write_private;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
@@ -307,16 +308,17 @@ pub(super) fn setup(
     paths: &Paths,
     spec: &Value,
     cap: Caps,
+    worker: bool,
     sid: &str,
     name: &str,
 ) -> io::Result<()> {
+    let state_home = var("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| paths.home.join(".local/state"));
     if spec["oom_protect"].as_bool() == Some(true) {
-        let directory = var("OOM_STATE_DIR").map(PathBuf::from).unwrap_or_else(|| {
-            var("XDG_STATE_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| paths.home.join(".local/state"))
-                .join("routing")
-        });
+        let directory = var("OOM_STATE_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| state_home.join("routing"));
         fs::create_dir_all(&directory)?;
         let file = directory.join("oom-protect-sessions");
         let have = match fs::read_to_string(&file) {
@@ -336,18 +338,23 @@ pub(super) fn setup(
     }
     let dir = var("CTX_GUARD_SESSION_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            paths
-                .home
-                .join(".local/state/claude-hooks/ctx-guard-session")
-        });
-    fs::create_dir_all(&dir)?;
-    let temp = dir.join(format!("{sid}.json.tmp"));
-    fs::write(
-        &temp,
-        json!({"handoff": cap.handoff, "hard": cap.hard,
-        "attended_window_s": attended_window(spec.get("attended_window_s"))})
-        .to_string(),
-    )?;
-    fs::rename(temp, dir.join(format!("{sid}.json")))
+        .unwrap_or_else(|| state_home.join("claude-hooks/ctx-guard-session"));
+    let mut guard = json!({"handoff": cap.handoff, "hard": cap.hard,
+        "attended_window_s": attended_window(spec.get("attended_window_s"))});
+    if worker {
+        // A worker compacts and goes on, so the guard gives it no handover order.
+        guard["off"] = json!(true);
+    }
+    let path = dir.join(format!("{sid}.json"));
+    let written = atomic_write_private(&path, guard.to_string().as_bytes());
+    if let Err(error) = &written {
+        if worker {
+            eprintln!(
+                "fleet-launch: warning: context guard override not written: {}",
+                io_text(error, &path)
+            );
+            return Ok(());
+        }
+    }
+    written
 }

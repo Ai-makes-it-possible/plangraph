@@ -7,13 +7,18 @@ mod test_python;
 
 mod adapter;
 mod agent_view;
+mod agent_view_disks;
 mod agent_view_journal;
 mod agent_view_liveness;
 mod agent_view_measure;
+mod agent_view_processes;
+mod agent_view_programs;
 mod agent_view_projection;
 mod agent_view_remote;
 mod agent_view_resources;
+mod agent_view_signs;
 mod agent_view_ssh;
+mod agent_view_waits;
 mod attempt_coverage;
 mod attempt_outcome;
 mod card_sandbox;
@@ -153,6 +158,11 @@ fn main() {
     let mut native_args = std::env::args_os().skip(1);
     if native_args.next().as_deref() == Some(std::ffi::OsStr::new("genconfig")) {
         std::process::exit(pg_worker_core::host_projection_cli::run(native_args));
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("uv-guard")) {
+        std::process::exit(pg_spawnd::uv_guard::run(
+            std::env::args_os().skip(2).collect(),
+        ));
     }
     if std::env::var_os("PG_SPAWND_INSTALLED_LAUNCHER").is_some() {
         // The launcher selects compatibility routing once. Its Python adapter invokes
