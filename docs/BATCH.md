@@ -76,7 +76,9 @@ loads the checkout's Keeper validators through Python. The script uses
 `plangraph` from `PATH` or invokes Cargo when the source checkout is available.
 The checkout's Python runtime must be available on the host.
 Linux and macOS builds record the configured interpreter's shared-library
-directory so hooks can invoke the CLI with a clean environment.
+directory so hooks can invoke the CLI with a clean environment. Every build also
+records its target triple for
+[ready-built release programs](../deploy/systemd/README.md#ready-built-programs).
 Refusals identify the original batch operation. The dry run checks definition
 text lengths, review tiers and the serialized request body before reporting
 the plan. A reachable Keeper validates the batch in a transaction that rolls

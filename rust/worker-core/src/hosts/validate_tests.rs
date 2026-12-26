@@ -71,6 +71,27 @@ fn unknown_class_refused() {
 }
 
 #[test]
+fn build_is_optional_and_knows_only_receive() {
+    let mut doc = fixture();
+    assert_eq!(parse(&doc).unwrap().self_host().build, None);
+    doc["hosts"][0]["build"] = json!("receive");
+    let registry = parse(&doc).unwrap();
+    assert_eq!(registry.self_host().build, Some(Build::Receive));
+    assert_eq!(
+        serde_json::to_value(registry.self_host()).unwrap()["build"],
+        "receive"
+    );
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../../docs/schemas/hosts.schema.json")).unwrap();
+    assert_eq!(
+        schema["$defs"]["hostEntry"]["properties"]["build"]["enum"],
+        json!(["receive"])
+    );
+    doc["hosts"][0]["build"] = json!("compile");
+    assert!(matches!(parse(&doc), Err(HostsError::Parse(_))));
+}
+
+#[test]
 fn inventory_only_host_accepts_zero_caps_and_no_worker_state() {
     let mut doc = fixture();
     doc["self"] = json!("observer.example");

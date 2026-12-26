@@ -45,6 +45,7 @@ pub use release::host_profile_observation;
 #[cfg(target_os = "linux")]
 pub(crate) use release::installed_live;
 pub(crate) use release::live_page_alarm;
+pub(crate) use release::release_set;
 pub(crate) use release::{release_failure, release_recovered, release_reprobe, ReprobeObservation};
 
 const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json [--coverage]] [--open] [--actionable] | ack ID --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check | writers";

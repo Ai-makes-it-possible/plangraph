@@ -32,6 +32,10 @@ mod publication;
 use publication::{publish_release, InstallHost};
 #[path = "host_sync_release/readback.rs"]
 mod readback;
+#[path = "host_sync_release/ready_set.rs"]
+mod ready_set;
+#[path = "host_sync_release/ready_set_keep.rs"]
+pub(super) mod ready_set_keep;
 #[path = "host_sync_release/receipt_health.rs"]
 pub(crate) mod receipt_health;
 use build::publish;
@@ -138,7 +142,7 @@ fn install(repo: &Path, home: &Path, keeper: bool) -> io::Result<()> {
     let head = git(&repo, &["rev-parse", "HEAD"])?;
     let host = InstallHost::local(home, env.host_name.as_deref().unwrap_or("local"));
     if rollout_handoff::has_candidate(&repo, &head)? {
-        return rollout_handoff::install_current(
+        return refresh_main::install_current(
             &repo,
             home,
             env.xdg_config_home.as_deref(),
@@ -146,14 +150,16 @@ fn install(repo: &Path, home: &Path, keeper: bool) -> io::Result<()> {
             host.name,
         );
     }
+    let set = ready_set::for_manual(&repo, home, env.xdg_config_home.as_deref(), &head, keeper)?;
+    let source = set.as_ref().map(ready_set::Set::release);
     install_with(
         &repo,
         &host,
         keeper,
         plan::plan,
-        None,
+        source.as_ref(),
         units::Changes::default(),
-        || claude_hooks::install(&repo, &head, home, None, |_| Ok(())),
+        || claude_hooks::install(&repo, &head, home, source.as_ref(), |_| Ok(())),
     )?;
     super::host_profile::observe_local_release(&repo, home, |_| Ok(()))
 }
@@ -218,6 +224,7 @@ fn install_with<T>(
         )?;
         return Ok((names, observation));
     }
+    ready_set::refuse_compile(home)?;
     let cargo = cargo_path(home, env::var_os("PATH").as_deref());
     let metadata = plan::workspace_metadata(&repo, &cargo)?;
     let (binaries, build_args) = prepare(&metadata, keeper, planner).map_err(io::Error::other)?;

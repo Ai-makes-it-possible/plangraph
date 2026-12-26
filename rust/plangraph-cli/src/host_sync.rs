@@ -131,6 +131,9 @@ pub fn run_cli(args: &[OsString]) -> i32 {
     if matches!(args.first(), Some(flag) if flag == "--release-receipts") {
         return release::fleet::run(&args[1..]);
     }
+    if matches!(args.first(), Some(flag) if flag == release::ready_set_keep::ARG) {
+        return release::ready_set_keep::serve(&args[1..]);
+    }
     if matches!(args.first(), Some(flag) if flag == "--plan-release-restart") {
         return release::plan_restart(&args[1..]);
     }
@@ -147,7 +150,7 @@ pub fn run_cli(args: &[OsString]) -> i32 {
         Ok(options) => options,
         Err(error) => {
             eprintln!("{error}");
-            eprintln!("usage: host-sync [--data-dir PATH] [--bin-dir PATH] | --refresh-main REPO [--with-keeper-backup] | --install-release REPO | --check-release REPO HEAD|--current [--with-keeper-backup] | --clear-bad REPO FULL_HEAD --reason TEXT [CONFIG] | --release-receipts REGISTRY | --plan-release-restart REPO HEAD INVENTORY [--with-keeper-backup] | --apply-release-restart REPO HEAD INVENTORY [--with-keeper-backup] | --install-env FAMILY | --install-env writer-test-postgres [--project PATH] | --serve-writer-test-postgres | --run-writer-test-postgres -- COMMAND... | --install-host-policy SOURCE | --check-protoc | --install-wsl-guard POLICY HOST [--dry-run]");
+            eprintln!("usage: host-sync [--data-dir PATH] [--bin-dir PATH] | --refresh-main REPO [--with-keeper-backup] | --install-release REPO | --check-release REPO HEAD|--current [--with-keeper-backup] | --clear-bad REPO FULL_HEAD --reason TEXT [CONFIG] | --release-receipts REGISTRY | --release-set FULL_HEAD [PROGRAM] | --plan-release-restart REPO HEAD INVENTORY [--with-keeper-backup] | --apply-release-restart REPO HEAD INVENTORY [--with-keeper-backup] | --install-env FAMILY | --install-env writer-test-postgres [--project PATH] | --serve-writer-test-postgres | --run-writer-test-postgres -- COMMAND... | --install-host-policy SOURCE | --check-protoc | --install-wsl-guard POLICY HOST [--dry-run]");
             return 2;
         }
     };

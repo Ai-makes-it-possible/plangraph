@@ -12,6 +12,8 @@ impl Cycle<'_> {
     /// Serialize changes to the host and shared release state for the whole cycle.
     pub(super) fn run(&mut self) -> Result<Option<String>, String> {
         self.config.validate()?;
+        let receives =
+            super::super::ready_set::receives(self.home).map_err(|error| error.to_string())?;
         let config = self.config;
         let repo = &config.repo;
         let state = state_path(self.home);
@@ -112,6 +114,9 @@ impl Cycle<'_> {
         );
         self.step = "canary";
         if config.host != config.canary && !receipt(&shared, &self.sha, &config.canary)? {
+            if receives && !self.dry_run {
+                return self.await_canary_set();
+            }
             return defer(&format!(
                 "waiting for the canary receipt from {}",
                 config.canary
@@ -211,6 +216,7 @@ impl Cycle<'_> {
                     let tree = release["rust_tree"].as_str().unwrap_or_default();
                     self.trace("OK readback", format!("verified local release {tree}"));
                     self.observe_profile();
+                    self.keep_ready_set();
                     return self.finish_cycle(&release);
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
@@ -240,13 +246,26 @@ impl Cycle<'_> {
             );
         }
         self.step = "build-host-release";
-        let source = config
-            .build_host
-            .as_ref()
-            .map(|host| host.release(repo, &self.sha, config.with_keeper_backup))
-            .transpose()
-            .map_err(|error| error.to_string())?
-            .flatten();
+        let set = if receives && !self.dry_run {
+            let Some(set) = self.receive_set()? else {
+                return Ok(None);
+            };
+            Some(set)
+        } else {
+            None
+        };
+        // A receiving host takes programs from its canary only, never from a `build_host`.
+        let source = match &set {
+            Some(set) => Some(set.release()),
+            None => config
+                .build_host
+                .as_ref()
+                .filter(|_| !receives)
+                .map(|host| host.release(repo, &self.sha, config.with_keeper_backup))
+                .transpose()
+                .map_err(|error| error.to_string())?
+                .flatten(),
+        };
         if self.dry_run {
             self.step = "failed-units-before";
             let failed = failed_units(repo)?;
@@ -335,6 +354,8 @@ impl Cycle<'_> {
                 candidate.as_ref(),
             )
         })?;
+        // The set exists before the receipt that lets other hosts ask for it.
+        self.keep_ready_set();
         self.step = "publish-receipt";
         // Clear the failed health cycle before the receipt commits this activation.
         let publish = markers::clear_pending(&shared, &self.sha)

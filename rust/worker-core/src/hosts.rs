@@ -193,6 +193,17 @@ pub struct HostEntry {
     /// Absent: the host is held to every harness and the gateway.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serves: Option<Serves>,
+    /// Where the host's release programs come from; absent: it compiles them itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<Build>,
+}
+
+/// How a host gets release programs without compiling them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Build {
+    /// It installs the set the rollout canary made and starts no compiler.
+    Receive,
 }
 
 /// The whole hosts file.

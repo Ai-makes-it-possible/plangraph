@@ -104,6 +104,16 @@ impl Cycle<'_> {
                 );
             }
             format!("copy verified binaries to {}", bin.display())
+        } else if super::super::ready_set::receives(self.home).map_err(|error| error.to_string())? {
+            self.trace(
+                "PLAN release-set",
+                format!(
+                    "fetch and verify the set of {} from {}; no compiler runs",
+                    self.sha, config.canary
+                ),
+            );
+            hook_install = "install hooks from the received set".to_owned();
+            format!("copy the received binaries to {}", bin.display())
         } else {
             self.trace(
                 "OK build-host-release",

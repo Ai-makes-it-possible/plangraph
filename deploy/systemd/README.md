@@ -711,6 +711,39 @@ success message goes to stderr so the train receives the invocation ID on stdout
 After a native schema migration commits, startup verification can take up to
 180 seconds. A failure names the startup step and reports the committed change.
 
+### Ready-built programs
+
+A host whose entry in the fleet registry `hosts.json` says `"build": "receive"`
+never compiles a release: it installs the programs the rollout canary built.
+`receive` is the only value, and any other stops the release. A host without the
+field builds as before. A receiving host ignores `build_host`. Add the field only
+after every program that reads the registry comes from a release that knows it;
+an earlier one refuses the whole registry.
+
+The canary keeps a set once its release is installed and healthy, before it
+publishes its receipt: `release-sets/<commit>/` in its Plangraph state
+directory, with the programs, the Keeper backup included, and `set.json`, which
+names the commit, the target triple, the GNU C library version and the sha256 of
+each program. It does so only when its registry lists a receiving host, keeps the
+newest three sets and compiles then whatever its own release leaves out. A
+failure is a `keep-release-set` finding on the canary, whose release stays.
+
+The receiving host reads the set over the fleet's SSH route to the canary with
+`plangraph host-sync --release-set <commit> [program]`. It compares the commit,
+the target and the C library (an older library on the canary is accepted), then
+every sha256, before it changes any file. Activation, its checks and rollback
+are those of any release. The release's own CLI runs from the set before the
+change, so a shared library the programs need and the host lacks stops the
+release there. A receiving host takes the same set for `--install-release` and
+for the refresh of its main checkout, with the canary named in `host-sync.json`.
+
+While the canary has no receipt or set for the commit, the cycle prints
+`DEFER host-sync: waiting for the release set` and exits 0. After 60 minutes
+without a usable set it files one `host-sync.release-set` finding and exits 1
+until a set arrives, which clears the finding. A set that does not match files
+the finding at once. The 60 minutes start at the first cycle that found no usable
+set, whichever commit was the tip then.
+
 ## Feeder live starts
 
 `deploy/manifest.toml` lists `pg-feeder` for `keeper` and `worker` hosts: every writer
