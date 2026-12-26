@@ -102,8 +102,8 @@ Live checks after the step. The routes are `GET /next/api/state`, `GET /next/api
      The next state read enables the corresponding controls on the open page.
 
 Evidence that nothing was written is the keeper's raw message list, the same before and after:
-`GET /v1/messages?trace_id=owner-answer` and the same with `owner-order`, `owner-later`, `owner-more` and
-`owner-profile` (past
+`GET /v1/messages?trace_id=owner-answer` and the same with `owner-order`, `owner-later`, `owner-more`,
+`owner-profile` and `owner-setting` (past
 1000 rows go on with `since=`). `plangraph owner answers` shows only the answers in effect and is no such evidence.
 
 The successful checks show that the routes answer, through the proxy and as the owner: `GET /next/api/state` returns

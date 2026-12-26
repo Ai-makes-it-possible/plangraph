@@ -22,10 +22,18 @@ fn policies() -> [Policy; 2] {
 
 #[test]
 fn each_name_and_former_name_finds_its_limit() {
+    let default = Policy::default();
+    for (id, limit) in LIMITS {
+        assert_eq!(writer_limit(id, &default), Some(limit), "{id}");
+    }
     for policy in policies() {
         assert_eq!(policy.max_writers.len(), LIMITS.len());
-        for (id, limit) in LIMITS {
-            assert_eq!(writer_limit(id, &policy), Some(limit), "{id}");
+        for (id, _) in LIMITS {
+            assert_eq!(
+                writer_limit(id, &policy),
+                Some(policy.max_writers[id]),
+                "{id}"
+            );
         }
         for (former, id) in FORMER {
             assert_eq!(canonical_host(former, &policy), id);
@@ -33,7 +41,10 @@ fn each_name_and_former_name_finds_its_limit() {
             assert_eq!(writer_limit(former, &policy), writer_limit(id, &policy));
             assert!(same_host(former, id, &policy), "{former}");
         }
-        assert_eq!(writer_limit("dell.example", &policy), Some(5));
+        assert_eq!(
+            writer_limit("dell.example", &policy),
+            Some(policy.max_writers["dell-build"])
+        );
     }
 }
 
@@ -119,7 +130,11 @@ fn a_listed_id_that_is_a_former_name_resolves_to_the_present_name() {
             add_names(&registry, &mut policy.host_aliases).unwrap();
             for name in ["dell", "box", "dell-build"] {
                 assert_eq!(canonical_host(name, &policy), "dell-build", "{name}");
-                assert_eq!(writer_limit(name, &policy), Some(5), "{name}");
+                assert_eq!(
+                    writer_limit(name, &policy),
+                    Some(policy.max_writers["dell-build"]),
+                    "{name}"
+                );
             }
             assert!(names_of("dell-build", &policy.host_aliases).contains(&"dell".to_owned()));
         }

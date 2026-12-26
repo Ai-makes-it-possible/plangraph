@@ -154,7 +154,9 @@ fn branch_item(folder: &Path) -> Option<String> {
 
 /// The last name of `folder`, with the account name omitted wherever it occurs.
 fn named(folder: &Path, home: &Path) -> Option<String> {
-    let is_home = super::agent_view_disks::personal(folder, home).is_some_and(|(_, own)| own);
+    use super::agent_view_disks::{personal, FolderUse};
+
+    let is_home = personal(folder, home, FolderUse::Process).is_some_and(|(_, own)| own);
     let name = folder.file_name()?.to_str()?;
     (!is_home).then(|| name.to_owned())
 }

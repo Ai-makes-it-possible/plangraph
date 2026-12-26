@@ -6,7 +6,7 @@ import type { AgentsFile } from "@/data/agents"
 import { projectName, type GroupsFile } from "@/data/groups"
 import type { Loaded } from "@/data/load"
 import type { PlanFile } from "@/data/plan"
-import { duration, plural, secondsSince } from "@/lib/format"
+import { secondsSince } from "@/lib/format"
 import { useFormats } from "@/lib/locale"
 import { hrefOf } from "@/lib/route"
 import { useNow } from "@/lib/useNow"
@@ -23,12 +23,13 @@ import { ProjectProgress } from "./ProjectProgress"
 
 /** Join current cards and their published resource history by computer name. */
 export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agents: Loaded<AgentsFile> | undefined; groups: GroupsFile }) {
+  const { duration, number } = useFormats()
   const now = useNow()
   const history = useResourceHistory()
   // Without agents.json the older list inside the plan is all there is.
   const file = agents?.ok ? agents.data : (plan?.agentsView ?? null)
   const index = useMemo(() => indexItems(plan?.items ?? []), [plan])
-  const cards = useMemo(() => hostCards(file, plan?.fleet ?? [], index), [file, plan, index])
+  const cards = useMemo(() => hostCards(file, plan?.fleet ?? [], index, number), [file, plan, index, number])
 
   if (!agents) return <Note>Loading the agents…</Note>
   const failure = agents.ok ? null : agents.reason === "missing" ? "No agents.json." : "agents.json could not be read."
@@ -52,7 +53,7 @@ export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agent
       )}
       {file !== null && file.unreadable > 0 && (
         <p className="text-sm text-warn">
-          {file.unreadable} entries of {agents.ok ? "agents.json" : "the list of agents in plan.json"} could not be read and are not shown.
+          {number(file.unreadable)} entries of {agents.ok ? "agents.json" : "the list of agents in plan.json"} could not be read and are not shown.
         </p>
       )}
       {plan?.fleetUnread && <p className="text-sm text-warn">The hosts named in plan.json could not be read.</p>}
@@ -108,6 +109,7 @@ function Bar({ meter }: { meter: Meter }) {
 }
 
 function Disks({ disks }: { disks: NonNullable<HostCard["disks"]> }) {
+  const { plural } = useFormats()
   return (
     <div className="flex flex-col gap-0.5 text-xs">
       <p className="text-muted-foreground">{plural(disks.length, "disk")}</p>
@@ -128,7 +130,7 @@ function Host({ card, age, contact, groups, history, historyDisks }: {
   card: HostCard; age: number | null; contact: number | null; groups: GroupsFile;
   history: HostHistory | undefined; historyDisks: readonly { name: string }[];
 }) {
-  const { number } = useFormats()
+  const { duration, number } = useFormats()
   return (
     <section data-testid="host-card" className="min-w-0 rounded-xl border bg-card">
       <header className="flex flex-col gap-1 px-3 py-2 not-last:border-b">
@@ -143,7 +145,7 @@ function Host({ card, age, contact, groups, history, historyDisks }: {
         </div>
         {card.resources ? (
           <div data-testid="load" className="flex flex-col gap-1">
-            {meters(card.resources, card.load, card.failed, card.runs.filter((run) => run.byHand).length).map((meter) => (
+            {meters(card.resources, card.load, card.failed, card.runs.filter((run) => run.byHand).length, number).map((meter) => (
               <Bar key={meter.label} meter={meter} />
             ))}
           </div>
@@ -197,6 +199,7 @@ function Host({ card, age, contact, groups, history, historyDisks }: {
 }
 
 function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
+  const { duration } = useFormats()
   return (
     <li data-testid="run" className="flex flex-col gap-1 px-3 py-2">
       <p className="flex flex-wrap items-baseline gap-x-2 text-sm">

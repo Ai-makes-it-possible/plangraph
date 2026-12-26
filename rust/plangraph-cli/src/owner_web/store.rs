@@ -365,9 +365,6 @@ pub(super) fn handle(
         (_, Action::History) => session.history(),
         (Who::Owner, Action::Profile) => session.save_profile(&[], body),
         (Who::Reader(projects), Action::Profile) => session.save_profile(projects, body),
-        (Who::Owner, Action::State) => session
-            .state(who)
-            .map(|reply| session.settings_state(reply)),
         (_, Action::State) => session.state(who),
         _ => Err(refuse(403, "the login may not do this")),
     }

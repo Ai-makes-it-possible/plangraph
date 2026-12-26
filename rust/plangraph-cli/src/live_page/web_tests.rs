@@ -13,6 +13,8 @@ use stubs::{install_npm, make_read_only, open_folder, NPM, SPAWND};
 mod build;
 #[path = "web_jail_tests.rs"]
 mod jail;
+#[path = "web_owner_release_tests.rs"]
+mod owner_release;
 #[path = "web_data_tests.rs"]
 mod switch;
 #[path = "web_telemetry_release_tests.rs"]

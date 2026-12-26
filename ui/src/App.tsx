@@ -4,7 +4,7 @@ import type { Failure, Loaded } from "@/data/load"
 import type { Item, PlanFile } from "@/data/plan"
 import { chosenWords, reminding, savedKeys } from "@/data/owner"
 import { UNREADABLE } from "@/lib/format"
-import { Locale, supportedLocale } from "@/lib/locale"
+import { formats, Locale, supportedLocale } from "@/lib/locale"
 import { useData, type Data } from "@/data/useData"
 import { useNewerQuestions } from "@/data/useNewerQuestions"
 import { useAnswers, type Answers } from "@/data/useAnswers"
@@ -94,6 +94,8 @@ export const unavailable = (file: Loaded<unknown> & { ok: false }, what: string,
 export function App() {
   const hash = useHash()
   const owner = useOwner()
+  const language = owner.state?.profile?.language ?? null
+  const locale = useMemo(() => formats(supportedLocale(language)), [language])
   const data = useData(owner.person)
   const published = data.plan?.ok ? data.plan.data : null
   const { items, learn } = useNewerQuestions(published?.items ?? NO_ITEMS, owner.person, owner.viewer.login)
@@ -137,7 +139,7 @@ export function App() {
     if (item) redirect(jumpTo(item, groups, { page: "projects" }))
   }, [oldKey, plan, data.groups])
   return (
-    <Locale value={supportedLocale(owner.state?.profile?.language ?? null)}>
+    <Locale value={locale}>
     <Colours value={colours}>
     <Shell
       route={route}

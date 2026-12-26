@@ -73,6 +73,8 @@ The owner's `POST /next/api/setting` takes `{request_id, key, value, before, rep
 setting ID in `settings.json`. An integer requests an edit of the shown source value `before`, and a null
 value takes back the request named by `replaces`. The route requires `Plangraph-Login` to match the owner.
 The owner's state includes `editable_settings` with per-key bounds and `settings` with current wish revisions.
+When the wish chain cannot be read, the state has `settings_unreadable` and still includes the bounds.
+An unreadable wish in an otherwise readable chain gives its `seq` and `unreadable: true`.
 An `owner-setting` message to `owner-log` has the setting ID as its key and records the login, time,
 proposed value and previous source value. The publisher opens the repository proposal using that event
 number. [Settings editor](settings-page.md#edit-a-setting)
@@ -89,6 +91,7 @@ number. [Settings editor](settings-page.md#edit-a-setting)
 | `POST order` | `{request_id, order, replaces}` | `{saved: true, value: [project], …}` |
 | `POST undo` | `{request_id, replaces}` | as for the order |
 | `POST profile` | `{request_id, name, colours, order, replaces}` and optional `language`; `order` is empty for the owner | `{saved: true, value: {name, colours, order}, …}` with `language` when stored |
+| `POST setting` | `{request_id, key, value, before, replaces}`; a null `value` takes back the wish | `{saved: true, value, login, at, seq, to, delivery}` |
 
 The service takes one write at a time, so a repeat waits for the request it repeats; run one service per keeper.
 
@@ -137,6 +140,7 @@ Rows of the keeper table `messages`, bodies of version 1.
 | request for information | `owner-more` | item key | as for an answer | `v, kind, login, at, source, words, replaces, epoch, question_sha256` |
 | order | `owner-order` | empty | `owner-log` | `v, kind, login, at, source, order, replaces, previous`, and `undo_of` for an undo |
 | profile | `owner-profile` | the login | `owner-log` | `v, kind, login, at, source, name, colours, order, replaces`, with optional `language` and a `language_chosen` marker when the request supplies it |
+| setting | `owner-setting` | the setting ID | `owner-log` | `v, kind, login, at, source, value, before, replaces` |
 
 A row is the owner's only when `posted_by` and `from` are both `owner-web`, and it counts only when the body
 has exactly these fields. It takes effect only when `replaces` is the number of the row in effect before it,

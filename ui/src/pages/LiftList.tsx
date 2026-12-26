@@ -1,9 +1,10 @@
 import type { LiftList as List } from "@/data/owner"
 import type { Option } from "@/data/plan"
-import { plural } from "@/lib/format"
+import { useFormats } from "@/lib/locale"
 
 /** The items that one option frees: exactly the keys and titles of the list, in its order. */
 export function LiftList({ list, options }: { list: List; options: Option[] }) {
+  const { plural } = useFormats()
   const label = options.find((option) => option.id === list.option)?.label || list.option
   return (
     <section data-testid="lift-list" className="flex flex-col gap-1.5">

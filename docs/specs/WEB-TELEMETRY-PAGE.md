@@ -34,7 +34,7 @@ Every chart can carry a `reason`: its source is not set, empty, unreadable or ol
 Empty throughput charts distinguish an empty hourly store, a store with hourly readings for other repositories only, and a span with no readings for the selected repository. The message includes no repository names.
 
 ## Call paths
-`live_page/web_telemetry.rs` takes the repository for throughput charts from `PLANGRAPH_THROUGHPUT_REPO` in the collector environment file, falling back to the publisher's repository if unset. It puts `telemetry.json` beside `plan.json`. App lazily opens the page at `#/telemetry`. Each chart carries its own age and coverage, offers a table and downloads the selected data as CSV.
+`live_page/web_telemetry.rs` takes the repository for throughput charts from `PLANGRAPH_THROUGHPUT_REPO` in the collector environment file, falling back to the publisher's repository if the override is absent or blank. It puts `telemetry.json` beside `plan.json`. App lazily opens the page at `#/telemetry`. Each chart carries its own age and coverage, offers a table and downloads the selected data as CSV.
 
 ## Reuse
 The throughput ledger and native writer records own measurements. The CI week stays a week. The resource history store is shared with Now. Partial observations are labeled and missing values remain gaps.

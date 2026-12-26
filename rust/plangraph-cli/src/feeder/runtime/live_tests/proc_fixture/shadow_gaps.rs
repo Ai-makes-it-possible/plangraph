@@ -66,9 +66,18 @@ fn a_notice_that_is_no_source_gap_stays_evaluated() {
 /// The shipped writer order preserves the stop at Sol's existing quota floor.
 #[test]
 fn shipped_model_does_not_start_at_the_ceiling() {
-    let shipped = include_str!("../../../../../../../deploy/feeder/policy.toml");
+    let mut shipped: toml::Table = include_str!("../../../../../../../deploy/feeder/policy.toml")
+        .parse()
+        .unwrap();
+    // Keep this fixture focused on the deployed model order and quota floor.
+    shipped.remove("landing_backlog_max");
+    shipped.remove("open_pr_bound");
+    shipped["max_writers"]
+        .as_table_mut()
+        .unwrap()
+        .insert("tower-1".into(), 1.into());
     let mut live = Live::new("tower-1", "");
-    fs::write(&live.options.policy, shipped).unwrap();
+    fs::write(&live.options.policy, toml::to_string(&shipped).unwrap()).unwrap();
     live.options.local_quota = |_, _| {
         Ok(json!([
             {"provider":"codex","window_key":"weekly","remaining_percentage":10,"created_at":TICK}

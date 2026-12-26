@@ -47,9 +47,11 @@ trait Forge {
     fn find(&mut self, seq: i64) -> Result<Option<Pull>, String>;
     fn propose(&mut self, seq: i64, edit: &Revision) -> Result<Proposal, String>;
     fn close(&mut self, pull: &Pull) -> Result<(), String>;
+    fn discard(&mut self, seq: i64, edit: &Revision) -> Result<(), String>;
+    fn configured(&mut self, key: &str) -> Result<Option<u64>, String>;
 }
 
-/// Reconcile one publication. The caller holds the same release lock as the scheduled publisher.
+/// Reconcile one publication under the shared settings ledger lock.
 pub(crate) fn run(
     repo: &str,
     env: &BTreeMap<String, String>,
@@ -73,7 +75,7 @@ pub(crate) fn run(
     result
 }
 
-/// Read the wish chain, then reconcile proposals under the caller's remaining budget.
+/// Read the wish chain and reconcile proposals within this publication's deadline.
 fn reconcile_kept(
     repo: &str,
     env: &BTreeMap<String, String>,
@@ -95,10 +97,10 @@ fn reconcile_kept(
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    let git = github::Github { repo, token };
+    let mut git = github::Github { repo, token };
     let statuses = crate::ci_watch::github::bounded(
         deadline.saturating_duration_since(Instant::now()),
-        || reconcile(&wishes, heads.rows, &mut retired, git),
+        || reconcile(&wishes, heads.rows, &mut retired, &mut git),
     );
     if let Err(error) = crate::atomic::write(ledger, json!(retired).to_string().as_bytes()) {
         eprintln!(
@@ -114,7 +116,7 @@ fn reconcile(
     wishes: &BTreeMap<i64, Row<Wish>>,
     heads: BTreeMap<String, Row<Wish>>,
     retired: &mut BTreeSet<i64>,
-    mut forge: impl Forge,
+    forge: &mut impl Forge,
 ) -> BTreeMap<String, Value> {
     let mut statuses = BTreeMap::new();
     for (key, head) in heads {
@@ -126,39 +128,29 @@ fn reconcile(
         let result = (|| {
             for old in superseded {
                 if !retired.contains(&old.seq) {
-                    if let Some(pull) = forge
-                        .find(old.seq)?
-                        .filter(|pull| pull.state == PullState::Open)
+                    let pull = forge.find(old.seq)?;
+                    if pull
+                        .as_ref()
+                        .is_none_or(|pull| pull.state != PullState::Merged)
                     {
-                        forge.close(&pull)?;
+                        if let Some(edit) = proposal_revision(old, wishes) {
+                            abandon(forge, old.seq, &edit, pull.as_ref())?;
+                        }
                     }
                     retired.insert(old.seq);
                 }
             }
-            let edit = head.body.value.map(|value| Revision {
-                key: key.clone(),
-                before: head.body.before,
-                value,
-            });
-            if let Some(edit) = edit {
+            if let Some(edit) = revision(&head) {
                 if let Err(reason) =
                     policy::target(&key).and_then(|target| target.validate(edit.value))
                 {
                     return Ok(json!({"state": "refused", "reason": reason}));
                 }
-                return placing(&mut forge, head.seq, &edit);
+                return placing(forge, head.seq, &edit);
             }
-            let previous = wishes
-                .get(&head.body.replaces)
-                .and_then(|row| {
-                    Some(Revision {
-                        key: key.clone(),
-                        before: row.body.before,
-                        value: row.body.value?,
-                    })
-                })
+            let previous = replaced_revision(&head, wishes)
                 .ok_or("the request being undone could not be read")?;
-            withdraw(&mut forge, head.seq, head.body.replaces, &previous)
+            withdraw(forge, head.seq, head.body.replaces, &previous)
         })();
         let mut status =
             result.unwrap_or_else(|reason| json!({"state": "unknown", "reason": reason}));
@@ -166,6 +158,52 @@ fn reconcile(
         statuses.insert(key, status);
     }
     statuses
+}
+
+/// Recover the source change requested by a save.
+fn revision(row: &Row<Wish>) -> Option<Revision> {
+    Some(Revision {
+        key: row.key.clone(),
+        before: row.body.before,
+        value: row.body.value?,
+    })
+}
+
+/// Find the original save of this undo in the same setting's chain.
+fn replaced_revision(row: &Row<Wish>, wishes: &BTreeMap<i64, Row<Wish>>) -> Option<Revision> {
+    wishes
+        .get(&row.body.replaces)
+        .filter(|previous| previous.key == row.key)
+        .and_then(revision)
+}
+
+/// Recover the change associated with an event branch.
+fn proposal_revision(row: &Row<Wish>, wishes: &BTreeMap<i64, Row<Wish>>) -> Option<Revision> {
+    revision(row).or_else(|| replaced_revision(row, wishes).map(|edit| edit.inverse()))
+}
+
+impl Revision {
+    /// Change the requested value back to its source value.
+    fn inverse(&self) -> Self {
+        Self {
+            key: self.key.clone(),
+            before: self.value,
+            value: self.before,
+        }
+    }
+}
+
+/// Close an open proposal before removing its unmerged branch.
+fn abandon(
+    forge: &mut impl Forge,
+    seq: i64,
+    edit: &Revision,
+    pull: Option<&Pull>,
+) -> Result<(), String> {
+    if let Some(pull) = pull.filter(|pull| pull.state == PullState::Open) {
+        forge.close(pull)?;
+    }
+    forge.discard(seq, edit)
 }
 
 /// Find the proposal for this event before attempting to create it.
@@ -193,22 +231,19 @@ fn withdraw(
     previous: i64,
     edit: &Revision,
 ) -> Result<Value, String> {
-    match forge.find(previous)? {
-        Some(pull) if pull.state == PullState::Merged => placing(
-            forge,
-            seq,
-            &Revision {
-                key: edit.key.clone(),
-                before: edit.value,
-                value: edit.before,
-            },
-        ),
-        Some(pull) if pull.state == PullState::Open => {
-            forge.close(&pull)?;
-            Ok(json!({"state": "undone"}))
-        }
-        _ => Ok(json!({"state": "undone"})),
+    let pull = forge.find(previous)?;
+    if pull
+        .as_ref()
+        .is_some_and(|pull| pull.state == PullState::Merged)
+    {
+        return placing(forge, seq, &edit.inverse());
     }
+    abandon(forge, previous, edit, pull.as_ref())?;
+    if pull.is_none() && forge.configured(&edit.key)? == Some(edit.value) {
+        return Ok(json!({"state": "refused",
+            "reason": "main already has the requested value and no proposal recorded this change"}));
+    }
+    Ok(json!({"state": "undone"}))
 }
 
 #[cfg(test)]

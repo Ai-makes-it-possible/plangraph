@@ -70,6 +70,16 @@ fn a_disk_name_also_masks_a_deep_account_name() {
     assert_eq!(found[1]["name"], "/work/deep/output");
 }
 
+/// Data mounts keep their distinguishing names under nested media directories.
+#[test]
+fn nested_data_mounts_keep_their_names() {
+    let mounts =
+        "/dev/sda /mnt/media/films ext4 rw 0 0\n/dev/sdb /srv/volumes/media/data ext4 rw 0 0\n";
+    let found = rows(mounts, &[], |_| Ok(size(10, 0, 10)));
+    assert_eq!(found[0]["name"], "films");
+    assert_eq!(found[1]["name"], "data");
+}
+
 #[test]
 fn temporary_system_and_repeated_mounts_are_left_out() {
     let mounts = "rootfs /init rootfs rw 0 0

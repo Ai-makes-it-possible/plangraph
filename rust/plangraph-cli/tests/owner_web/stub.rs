@@ -62,6 +62,8 @@ pub struct Keeper {
     /// The reading of a profile is answered only after this long, or with an error.
     pub profile_delay: Option<Duration>,
     pub profile_broken: bool,
+    /// The settings wish chain returns an error.
+    pub settings_broken: bool,
     /// The paths asked for, in order.
     pub asked: Vec<String>,
     /// The sequence number each acknowledgement named.
@@ -187,6 +189,12 @@ impl Keeper {
             "/v1/messages"
                 if self.profile_broken
                     && query.get("trace_id").is_some_and(|t| t == "owner-profile") =>
+            {
+                Some((500, json!({"error": "internal", "msg": "broken"})))
+            }
+            "/v1/messages"
+                if self.settings_broken
+                    && query.get("trace_id").is_some_and(|t| t == "owner-setting") =>
             {
                 Some((500, json!({"error": "internal", "msg": "broken"})))
             }

@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight, Hand, X } from "lucide-react"
 import { useId } from "react"
 import { countsText, PARTS, Progress } from "@/components/Progress"
+import { useFormats } from "@/lib/locale"
 import { isFinished, type Counts } from "@/model/counts"
 import type { GroupNode, PhaseNode } from "@/model/tree"
 import type { BoxView } from "./Canvas"
@@ -8,30 +9,34 @@ import type { BoxView } from "./Canvas"
 const waitText = (n: number) => `${n === 1 ? "waits" : "wait"} for the owner`
 
 /** A group's counts as its button says them. */
-const said = (c: Counts) => `${countsText(c)}${c.needs ? `, ${c.needs} ${waitText(c.needs)}` : ""}`
+const said = (c: Counts, number: (value: number) => string) =>
+  `${countsText(c, number)}${c.needs ? `, ${number(c.needs)} ${waitText(c.needs)}` : ""}`
 
-export const finishedText = (n: number) => `${n} finished ${n === 1 ? "phase" : "phases"}`
+export const finishedText = (n: number, number: (value: number) => string = String) =>
+  `${number(n)} finished ${n === 1 ? "phase" : "phases"}`
 
 /** How many items wait for the owner; apart from their states. */
 export function Needs({ count, short = false }: { count: number; short?: boolean }) {
+  const { number } = useFormats()
   if (!count) return null
   return (
     <span
       data-testid="needs"
-      title={`${count} ${count === 1 ? "item" : "items"} ${waitText(count)}`}
+      title={`${number(count)} ${count === 1 ? "item" : "items"} ${waitText(count)}`}
       className="relative flex shrink-0 items-center gap-1 rounded-full bg-destructive/12 px-2 py-0.5 text-sm font-semibold whitespace-nowrap text-destructive"
     >
       <Hand className="size-3" aria-hidden />
-      {count}
+      {number(count)}
       <span className={short ? "sr-only" : undefined}> {waitText(count)}</span>
     </span>
   )
 }
 
 function Stat({ value, label, dot }: { value: number; label: string; dot: string }) {
+  const { number } = useFormats()
   return (
     <span className="flex flex-col">
-      <b className="text-xl leading-6 font-bold tabular-nums">{value}</b>
+      <b className="text-xl leading-6 font-bold tabular-nums">{number(value)}</b>
       <span className="flex items-center gap-0.5 text-sm whitespace-nowrap text-muted-foreground">
         <span className={`size-1.5 shrink-0 rounded-full ${dot}`} />
         {label}
@@ -46,6 +51,7 @@ export interface GroupData {
 }
 
 const GroupCard: BoxView = ({ id, data }) => {
+  const { number } = useFormats()
   const { group, toggle } = data as unknown as GroupData
   const { counts } = group
   const about = useId()
@@ -58,7 +64,7 @@ const GroupCard: BoxView = ({ id, data }) => {
       data-hue={group.hue}
       data-quiet={isFinished(counts) || undefined}
       title={group.longName ?? undefined}
-      aria-label={`${group.name}: ${said(counts)}`}
+      aria-label={`${group.name}: ${said(counts, number)}`}
       aria-describedby={group.longName ? about : undefined}
       aria-expanded={false}
       onClick={() => toggle(group.id)}
@@ -87,6 +93,7 @@ const GroupCard: BoxView = ({ id, data }) => {
 }
 
 const Area: BoxView = ({ id, data }) => {
+  const { number } = useFormats()
   const { group, toggle } = data as unknown as GroupData
   const about = useId()
   return (
@@ -95,7 +102,7 @@ const Area: BoxView = ({ id, data }) => {
         type="button"
         data-box={id}
         aria-expanded
-        aria-label={`Close group ${group.name}: ${said(group.counts)}`}
+        aria-label={`Close group ${group.name}: ${said(group.counts, number)}`}
         title={group.longName ?? undefined}
         aria-describedby={group.longName ? about : undefined}
         onClick={() => toggle(group.id)}
@@ -112,7 +119,7 @@ const Area: BoxView = ({ id, data }) => {
           <X className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         </span>
         <span className="flex w-full items-center justify-between gap-2">
-          <span className="min-w-0 text-sm leading-5 text-muted-foreground">{countsText(group.counts)}</span>
+          <span className="min-w-0 text-sm leading-5 text-muted-foreground">{countsText(group.counts, number)}</span>
           <Needs count={group.counts.needs} short />
         </span>
       </button>
@@ -185,6 +192,7 @@ export interface FoldData {
 }
 
 const Fold: BoxView = ({ id, data }) => {
+  const { number } = useFormats()
   const { group, finished, unfolded, toggle } = data as unknown as FoldData
   return (
     <button
@@ -198,7 +206,7 @@ const Fold: BoxView = ({ id, data }) => {
       className="hue-phase flex size-full cursor-pointer items-center gap-2 rounded-lg bg-card pr-2.5 pl-3.5 text-left text-[15px] text-muted-foreground shadow-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
     >
       {unfolded ? <ChevronDown className="size-4 shrink-0" aria-hidden /> : <ChevronRight className="size-4 shrink-0" aria-hidden />}
-      {finishedText(finished)}
+      {finishedText(finished, number)}
     </button>
   )
 }

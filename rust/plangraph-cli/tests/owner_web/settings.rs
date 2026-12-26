@@ -75,3 +75,34 @@ fn only_the_namesake_owner_can_write_settings() {
     }
     assert_eq!(web.keeper().posts, 0);
 }
+
+/// A format the service cannot read keeps the head revision, and a failed scan keeps the bounds.
+#[test]
+fn settings_state_distinguishes_unreadable_rows_from_an_unavailable_chain() {
+    let web = Web::new();
+    assert_eq!(web.send(&edit(1, BATCH, json!(3), 0)).0, 200);
+    {
+        let mut keeper = web.keeper();
+        let mut row = keeper.rows[0].clone();
+        row["body"]["v"] = json!(2);
+        row["body"]["replaces"] = json!(1);
+        keeper.add_row("owner-web", row);
+    }
+    let state = web.state();
+    assert_eq!(
+        state["settings"][BATCH],
+        json!({"seq": 2, "unreadable": true})
+    );
+    assert!(state.get("settings_unreadable").is_none());
+    web.keeper().settings_broken = true;
+    let state = web.state();
+    assert_eq!(state["settings_unreadable"], true);
+    assert!(state.get("settings").is_none());
+    assert_eq!(
+        state["editable_settings"][BATCH],
+        json!({"min": 1, "max": 20})
+    );
+}
+
+#[path = "settings_forge.rs"]
+mod forge;

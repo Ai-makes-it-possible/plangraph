@@ -3,7 +3,8 @@ import { projectName, type GroupsFile } from "@/data/groups"
 import type { Loaded } from "@/data/load"
 import type { Item } from "@/data/plan"
 import type { PullRequest, PullsFile } from "@/data/pulls"
-import { day, duration, secondsSince } from "@/lib/format"
+import { secondsSince } from "@/lib/format"
+import { useFormats } from "@/lib/locale"
 import { hrefOf } from "@/lib/route"
 import { useNow } from "@/lib/useNow"
 import { indexItems, type ItemIndex } from "@/model/details"
@@ -21,6 +22,7 @@ interface Context {
 }
 
 export function PullsPage({ pulls, items, groups }: { pulls: Loaded<PullsFile> | undefined; items: Item[]; groups: GroupsFile }) {
+  const { number } = useFormats()
   const now = useNow()
   const index = useMemo(() => indexItems(items), [items])
   const grouped = useMemo(() => (pulls?.ok ? groupPulls(pulls.data.pullRequests) : []), [pulls])
@@ -36,7 +38,7 @@ export function PullsPage({ pulls, items, groups }: { pulls: Loaded<PullsFile> |
     <div className="mx-auto flex max-w-5xl flex-col gap-4 p-3 sm:p-4">
       <h1 className="sr-only">Pull requests</h1>
       <DataTime file={pulls.data} now={now} />
-      {unreadable > 0 && <p className="text-sm text-warn">{unreadable} entries of pull-requests.json could not be read and are not shown.</p>}
+      {unreadable > 0 && <p className="text-sm text-warn">{number(unreadable)} entries of pull-requests.json could not be read and are not shown.</p>}
       {warnings.map((warning, i) => (
         <p key={i} data-testid="pull-warning" className="text-sm text-warn [overflow-wrap:anywhere]">
           {warningText(warning)}
@@ -46,7 +48,7 @@ export function PullsPage({ pulls, items, groups }: { pulls: Loaded<PullsFile> |
       {grouped.map((group) => (
         <section key={group.waitsFor} className="rounded-xl border bg-card">
           <h2 className="border-b px-3 py-2 text-sm font-bold">
-            {group.title} <span className="font-normal text-muted-foreground">({group.pulls.length})</span>
+            {group.title} <span className="font-normal text-muted-foreground">({number(group.pulls.length)})</span>
           </h2>
           <ul className="divide-y">
             {group.pulls.map((pull) => (
@@ -60,12 +62,13 @@ export function PullsPage({ pulls, items, groups }: { pulls: Loaded<PullsFile> |
 }
 
 function DataTime({ file, now }: { file: PullsFile; now: number }) {
+  const { date, duration } = useFormats()
   const stamp = file.error === null ? file.generatedAt : file.lastGoodAt
   const age = secondsSince(stamp, now)
   if (file.error === null) {
     return <p className="text-xs text-muted-foreground">{age === null ? "Time of this data unknown." : `List as of ${duration(age)} ago.`}</p>
   }
-  const at = day(stamp)
+  const at = date(stamp)
   return (
     <p className="text-sm text-warn">
       The list could not be updated:{" "}
@@ -75,6 +78,7 @@ function DataTime({ file, now }: { file: PullsFile; now: number }) {
 }
 
 function Row({ pull, index, groups, now }: { pull: PullRequest } & Context) {
+  const { duration } = useFormats()
   const age = secondsSince(pull.openedAt, now)
   const title = (
     <>

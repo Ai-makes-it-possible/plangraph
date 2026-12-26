@@ -75,12 +75,20 @@ test("a profile gives the shown name and the colours, also after a reload", asyn
   await expect.poll(() => colour(page)).toBe(dark)
 })
 
-test("a saved profile language formats the date on Now", async ({ app, page }) => {
+test("a saved profile language formats Now dates and telemetry measures", async ({ app, page }) => {
   if (page.viewportSize()?.width === 1440) await page.setViewportSize({ width: 1400, height: 900 })
   const since = 1893588000
   app.files["project-progress.json"] = {
     findings: [{ project: "harbour", cause: "No writer session", since }],
     unread: [],
+  }
+  app.files["telemetry.json"] = {
+    today: 1893542400,
+    charts: [{
+      id: "fixture", title: "Fixture measure", unit: "items", source: "Fixture source",
+      step: 86400, through: since, missing: "No observation", reason: null,
+      series: [{ values: [{ at: 1893542400, value: 1234.5, samples: 1500 }] }],
+    }],
   }
   await app.open("#/settings")
   await page.getByLabel("Profile language for dates and numbers").fill("de-DE")
@@ -91,6 +99,10 @@ test("a saved profile language formats the date on Now", async ({ app, page }) =
   const localized = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(since * 1000)
   await expect(page.getByRole("region", { name: "Project progress" }).locator("time")).toHaveText(`${localized} UTC`)
   await noSidewaysOverflow(page)
+  await page.getByRole("link", { name: "Telemetry", exact: true }).filter({ visible: true }).click()
+  await page.getByText("Data table", { exact: true }).click()
+  await expect(page.getByRole("cell", { name: "1.234,5", exact: true })).toBeVisible()
+  await expect(page.getByRole("cell", { name: "1.500", exact: true })).toBeVisible()
 })
 
 test("a reader sees their projects and keeps their order", async ({ app, page }) => {

@@ -20,6 +20,16 @@ test("Now renders standstills from the granted data file", async ({ app, page })
   await noSidewaysOverflow(page)
 })
 
+test("Now distinguishes absent project progress from unreadable data", async ({ app, page }) => {
+  const response = page.waitForResponse("**/project-progress.json")
+  await app.open("#/now")
+  expect((await response).status()).toBe(404)
+  await expect(page.getByText("Project progress could not be read.")).toHaveCount(0)
+  app.files["project-progress.json"] = { findings: null }
+  await page.reload()
+  await expect(page.getByText("Project progress could not be read.")).toBeVisible()
+})
+
 // As `pg-spawnd agents-view --publish` writes hosts and their rows.
 const row = (host: string, over: Record<string, unknown>) => ({
   host,

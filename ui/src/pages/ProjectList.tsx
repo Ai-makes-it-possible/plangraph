@@ -6,7 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
 import type { Owner } from "@/data/useOwner"
-import { plural } from "@/lib/format"
+import { useFormats } from "@/lib/locale"
 import { hrefOf, projectRoute } from "@/lib/route"
 import { fullOrder, savedOrder, step } from "@/model/order"
 import { orderRows, projectRows, reorder, type ProjectRow } from "@/model/projects"
@@ -18,6 +18,7 @@ import { useRowDrag } from "./useRowDrag"
 const DASH = "–"
 
 export function ProjectList({ items, groups, owner }: { items: Item[]; groups: GroupsFile; owner: Owner }) {
+  const { number, plural } = useFormats()
   const [finished, setFinished] = useState(false)
   const edit = useOrderEdit(owner)
   const refocus = useRef<{ name: string; step: string } | null>(null)
@@ -91,7 +92,7 @@ export function ProjectList({ items, groups, owner }: { items: Item[]; groups: G
         <>
           <Button variant="ghost" className="mt-4 h-10 gap-2" aria-expanded={finished} onClick={() => setFinished(!finished)}>
             {finished ? <ChevronDown /> : <ChevronRight />}
-            Finished projects ({rest.length})
+            Finished projects ({number(rest.length)})
           </Button>
           {finished && <div className="mt-2">{table(rest, "Finished projects", false)}</div>}
         </>
@@ -111,6 +112,7 @@ interface Move {
 }
 
 function Row({ row, move }: { row: ProjectRow; move: Move | null }) {
+  const { number } = useFormats()
   return (
     <TableRow
       data-testid="project-row"
@@ -149,11 +151,11 @@ function Row({ row, move }: { row: ProjectRow; move: Move | null }) {
           </span>
         )}
       </TableCell>
-      <Num label="Open" id="open">{row.open}</Num>
-      <Num label="Running" id="running">{row.running}</Num>
-      <Num label="Done" id="done">{row.done}</Num>
+      <Num label="Open" id="open">{number(row.open)}</Num>
+      <Num label="Running" id="running">{number(row.running)}</Num>
+      <Num label="Done" id="done">{number(row.done)}</Num>
       <Num label="Deployed" id="deployed" title="not recorded yet">{DASH}</Num>
-      <Num label="Priority" id="priority">{row.priority ?? DASH}</Num>
+      <Num label="Priority" id="priority">{row.priority === null ? DASH : number(row.priority)}</Num>
       <TableCell className="max-md:col-span-5 max-md:p-0 md:pr-3 md:pl-6">
         <Progress counts={row} number />
       </TableCell>

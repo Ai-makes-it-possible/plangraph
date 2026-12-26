@@ -27,7 +27,7 @@ export function ProjectProgress() {
   useEffect(() => {
     void loadFile("./project-progress.json", readProgress).then(setFile)
   }, [])
-  if (!file) return null
+  if (!file || (!file.ok && file.reason === "missing")) return null
   if (!file.ok) return <p className="text-xs text-muted-foreground">Project progress could not be read.</p>
   const { findings, unread } = file.data
   if (findings.length === 0 && unread.length === 0) return null

@@ -1,7 +1,5 @@
 import { createContext, useContext } from "react"
-import { instant, stamp } from "./format"
-
-export const Locale = createContext<string | undefined>(undefined)
+import { basicNumber, day, duration, instant, plural, stamp } from "./format"
 
 /** An absent or unsupported saved locale keeps the page's usual formats. */
 export function supportedLocale(value: string | null): string | undefined {
@@ -15,15 +13,35 @@ export function supportedLocale(value: string | null): string | undefined {
 
 /** Format numbers and absolute timestamps for a supported profile language. */
 export function formats(locale?: string) {
+  const integer = locale && new Intl.NumberFormat(locale)
+  const decimal = locale && new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+  const number = (value: number, digits?: number) => {
+    const format = digits === 1 ? decimal : integer
+    return format ? format.format(value) : basicNumber(value, digits)
+  }
+  const measure = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format
+  const calendar = locale && new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" })
+  const clock = locale && new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" })
+  const date = (value: string | null) => {
+    const at = instant(value)
+    if (!value || !locale || !Number.isFinite(at)) return day(value)
+    const format = /^\d{4}-\d\d-\d\d$/.test(value) ? calendar : clock
+    return format ? format.format(at) : day(value)
+  }
   return {
-    number: (value: number) => locale ? Intl.NumberFormat(locale).format(value) : String(value),
-    time: (value: string) => locale && Number.isFinite(instant(value))
-      ? `${Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(instant(value))} UTC`
-      : stamp(value),
+    locale,
+    number,
+    measure,
+    date,
+    time: (value: string) => locale && Number.isFinite(instant(value)) ? `${date(value)} UTC` : stamp(value),
+    duration: (seconds: number) => duration(seconds, number),
+    plural: (n: number, one: string, many?: string) => plural(n, one, many, number),
   }
 }
 
+export const Locale = createContext(formats())
+
 /** Take the formatters from the current login's profile. */
 export function useFormats() {
-  return formats(useContext(Locale))
+  return useContext(Locale)
 }

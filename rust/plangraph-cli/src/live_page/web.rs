@@ -178,11 +178,15 @@ fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Res
     if !web.old && settings_write_enabled(&web.env) && files.contains_key("settings.json") {
         publish_settings(cfg, web, &mut files, &mut faults);
     }
-    if !web.old && web.env.contains_key("PG_TOKEN_FILE") {
+    if web
+        .env
+        .get("PG_TOKEN_FILE")
+        .is_some_and(|path| !path.is_empty())
+    {
         let progress = cfg.state.with_file_name("project-no-progress.json");
         crate::owner_web::progress::publish(&progress, &web.env, &mut files);
     }
-    if let Some(path) = web.readers.as_ref().filter(|_| !web.old) {
+    if let Some(path) = &web.readers {
         faults.extend(web_readers::add(path, &mut files).map(str::to_owned));
     }
     let faults = faults.join("; ");

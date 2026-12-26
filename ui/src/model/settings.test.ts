@@ -90,6 +90,7 @@ describe("the page Settings", () => {
     expect(state({ running: null })).toBe("Waiting")
     expect(state({ running: "3", answered_at: wish.at })).toBe("Waiting")
     expect(state({ running: "4" })).toBe("Waiting")
+    expect(state({ value: "3", running: "4", answered_at: wish.at })).toBe("Waiting")
     expect(state({ running: "4", answered_at: wish.at })).toBe("In force")
   })
 })

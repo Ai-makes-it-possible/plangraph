@@ -94,28 +94,45 @@ impl Github<'_> {
             .any(|row| row["ref"] == format!("refs/heads/{name}")))
     }
 
+    /// Compare the event branch against main to check the scope of its changes.
+    fn compare(&self, name: &str) -> Result<Value, String> {
+        let encoded_name: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
+        self.api(&format!("compare/main...{encoded_name}"), &[])
+    }
+
     /// Verify a resumed branch changes the intended token and has no other changed file.
     fn verify(
         &self,
         name: &str,
         edit: &Revision,
         target: &policy::Target<'_>,
+        compare: &Value,
     ) -> Result<(), String> {
-        let encoded_name: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
-        let compare = self.api(&format!("compare/main...{encoded_name}"), &[])?;
         let only = compare["files"].as_array().is_some_and(|files| {
             files.len() == 1
                 && files[0]["filename"] == policy::FILE
                 && files[0]["status"] == "modified"
         });
+        if !only {
+            return Err("the settings branch has changes outside the requested line".into());
+        }
         let base = compare["merge_base_commit"]["sha"]
             .as_str()
             .ok_or("the forge did not give the comparison base")?;
         let expected = target.change(&self.content(base)?.text, edit.before, edit.value)?;
-        if !only || self.content(name)?.text != expected {
+        if self.content(name)?.text != expected {
             return Err("the settings branch has changes outside the requested line".into());
         }
         Ok(())
+    }
+
+    /// Read the policy pinned to the current commit on main.
+    fn main_policy(&self) -> Result<(String, Content), String> {
+        let head = self.api("git/ref/heads/main", &[])?;
+        let sha = head["object"]["sha"]
+            .as_str()
+            .ok_or("the forge did not name main's commit")?;
+        Ok((sha.into(), self.content(sha)?))
     }
 }
 
@@ -148,13 +165,15 @@ impl Forge for Github<'_> {
     fn propose(&mut self, seq: i64, edit: &Revision) -> Result<Proposal, String> {
         let name = branch(seq);
         let target = policy::target(&edit.key)?;
-        let head = self.api("git/ref/heads/main", &[])?;
-        let sha = head["object"]["sha"]
-            .as_str()
-            .ok_or("the forge did not name main's commit")?;
-        let main = self.content(sha)?;
-        if target.current(&main.text)? == edit.value {
-            return Ok(Proposal::AlreadyThere);
+        let (sha, main) = self.main_policy()?;
+        match target.current(&main.text)? {
+            Some(value) if value == edit.value => return Ok(Proposal::AlreadyThere),
+            None => {
+                return Ok(Proposal::Refused(
+                    "the setting has no integer source line".into(),
+                ))
+            }
+            Some(_) => {}
         }
         if let Err(reason) = target.change(&main.text, edit.before, edit.value) {
             return Ok(Proposal::Refused(reason));
@@ -173,7 +192,7 @@ impl Forge for Github<'_> {
             )?;
         }
         let before = self.content(&name)?;
-        if target.current(&before.text)? != edit.value {
+        if target.current(&before.text)? != Some(edit.value) {
             let after = match target.change(&before.text, edit.before, edit.value) {
                 Ok(after) => after,
                 Err(reason) => return Ok(Proposal::Refused(reason)),
@@ -196,7 +215,7 @@ impl Forge for Github<'_> {
                 ],
             )?;
         }
-        self.verify(&name, edit, &target)?;
+        self.verify(&name, edit, &target, &self.compare(&name)?)?;
         if let Some(existing) = self.find(seq)? {
             return Ok(Proposal::Opened(existing));
         }
@@ -231,5 +250,24 @@ impl Forge for Github<'_> {
             &["-X", "PATCH", "-f", "state=closed"],
         )?;
         Ok(())
+    }
+
+    /// Remove the event branch only if it has no changes or holds only the expected edit.
+    fn discard(&mut self, seq: i64, edit: &Revision) -> Result<(), String> {
+        let name = branch(seq);
+        if !self.head_exists(&name)? {
+            return Ok(());
+        }
+        let compare = self.compare(&name)?;
+        if compare["ahead_by"] != 0 || !compare["files"].as_array().is_some_and(Vec::is_empty) {
+            self.verify(&name, edit, &policy::target(&edit.key)?, &compare)?;
+        }
+        self.api(&format!("git/refs/heads/{name}"), &["-X", "DELETE"])?;
+        Ok(())
+    }
+
+    /// Read main to distinguish an independently set value from an unplaced wish.
+    fn configured(&mut self, key: &str) -> Result<Option<u64>, String> {
+        policy::target(key)?.current(&self.main_policy()?.1.text)
     }
 }

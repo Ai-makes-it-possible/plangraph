@@ -118,13 +118,14 @@ impl Session<'_> {
     }
 
     /// Add only the owner's catalogue and current wishes to the signed-in state.
-    pub(super) fn settings_state(&self, mut reply: Reply) -> Reply {
+    pub(super) fn settings_state(&self, state: &mut Value) {
+        state["editable_settings"] = json!(policy::editable());
         let deadline = self.deadline.checked_sub(REPLY_RESERVE);
         let Some(Ok(chains)) =
             deadline.map(|last| in_effect::<Wish>(self.keeper, None, Some(last)))
         else {
-            reply.1["settings_unreadable"] = json!(true);
-            return reply;
+            state["settings_unreadable"] = json!(true);
+            return;
         };
         note_unreadable(&chains.unreadable);
         let mut settings: Map<String, Value> = chains
@@ -146,8 +147,6 @@ impl Session<'_> {
                 .into_iter()
                 .map(|(key, seq)| (key, json!({"seq": seq, "unreadable": true}))),
         );
-        reply.1["settings"] = settings.into();
-        reply.1["editable_settings"] = json!(policy::editable());
-        reply
+        state["settings"] = settings.into();
     }
 }

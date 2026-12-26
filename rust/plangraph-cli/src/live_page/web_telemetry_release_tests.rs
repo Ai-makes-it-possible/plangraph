@@ -94,7 +94,7 @@ fn telemetry_reads_the_database_project_and_runs_from_the_collector_environment(
     assert_eq!(rounds["computer"], "fixture-node", "{telemetry}");
     assert_eq!(rounds["values"][0]["value"], 3.0);
 
-    // An absent or empty collector file uses the default database, project and publisher repository.
+    // An absent collector file or empty repository override uses the default database, project and publisher repository.
     let default_db = site.path("home/.local/share/plangraph/landing-telemetry.sqlite3");
     fs::create_dir_all(default_db.parent().unwrap()).unwrap();
     fs::write(&default_db, fs::read(site.path("collector db")).unwrap()).unwrap();
@@ -103,7 +103,7 @@ fn telemetry_reads_the_database_project_and_runs_from_the_collector_environment(
     fs::remove_file(site.path(env_file)).unwrap();
     for installed in [false, true] {
         if installed {
-            site.write(env_file, "");
+            site.write(env_file, "PLANGRAPH_THROUGHPUT_REPO=\n");
         }
         let mut files = Files::new();
         assert!(data(&site.cfg, &site.web(), &html, &mut files)

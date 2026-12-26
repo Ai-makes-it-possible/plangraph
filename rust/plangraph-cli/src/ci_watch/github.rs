@@ -72,6 +72,9 @@ pub(crate) fn authenticated_api(token: &str, args: &[&str]) -> Result<Value, Str
         .env_remove("GITHUB_TOKEN")
         .env("GH_TOKEN", token);
     let response = stdout("gh", execute(gh, "gh")?)?;
+    if response.trim().is_empty() && args.windows(2).any(|pair| pair == ["-X", "DELETE"]) {
+        return Ok(Value::Null);
+    }
     serde_json::from_str(&response).map_err(|_| "the forge returned unreadable JSON".into())
 }
 

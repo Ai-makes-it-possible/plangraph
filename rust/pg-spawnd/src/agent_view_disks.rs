@@ -54,24 +54,44 @@ struct Mount {
     all: Vec<PathBuf>,
 }
 
+pub(super) enum FolderUse {
+    Mount,
+    Process,
+}
+
 /// A path's private place and whether its last component is the account name.
-pub(super) fn personal(point: &Path, home: &Path) -> Option<(&'static str, bool)> {
+pub(super) fn personal(
+    point: &Path,
+    home: &Path,
+    use_for: FolderUse,
+) -> Option<(&'static str, bool)> {
     let last = point.file_name()?;
     let home_name = home.file_name();
+    // An ordinary nested mount can be a named data volume. A process directory
+    // immediately below one of the account directories can be someone's home.
+    let direct_account = point.parent().is_some_and(|parent| {
+        matches!(use_for, FolderUse::Process)
+            || ["/home", "/media", "/run/media"]
+                .iter()
+                .any(|root| parent == Path::new(root))
+            || parent.ends_with("Users")
+    });
+    let last_index = point.iter().count() - 1;
     let mut accounts = point
         .iter()
         .zip(point.iter().skip(1))
-        .filter_map(|(parent, user)| {
+        .enumerate()
+        .filter_map(|(index, (parent, user))| {
             let place = match parent.to_str()? {
                 "home" | "Users" => "home",
                 "media" => "media",
                 _ => return None,
             };
-            Some((place, user))
+            Some((place, user, direct_account || index + 1 < last_index))
         })
         .peekable();
-    let place = accounts.peek().map(|(place, _)| *place);
-    if let Some((place, _)) = accounts.find(|(_, user)| *user == last) {
+    let place = accounts.peek().map(|(place, _, _)| *place);
+    if let Some((place, _, _)) = accounts.find(|(_, user, account)| *account && *user == last) {
         return Some((place, true));
     }
     if home_name == Some(last) || (point.starts_with("/root") && last == "root") {
@@ -117,7 +137,7 @@ fn mount(line: &str, home: &Path) -> Option<Mount> {
     if !data || system {
         return None;
     }
-    let name = match (source.get(..2), personal(&point, home)) {
+    let name = match (source.get(..2), personal(&point, home, FolderUse::Mount)) {
         (Some(letter), _) if drive && letter.ends_with(':') => letter.to_owned(),
         (_, Some((place, true))) => place.to_owned(),
         (_, Some((_, false))) => point.file_name()?.to_string_lossy().into_owned(),

@@ -41,7 +41,10 @@ pub(super) fn publish(
             let home = Path::new(home);
             match collector_env(home, env) {
                 Ok(collector) => {
-                    let repo = collector.get(COLLECTOR_REPO_VAR).unwrap_or(&cfg.repo);
+                    let repo = collector
+                        .get(COLLECTOR_REPO_VAR)
+                        .filter(|repo| !repo.trim().is_empty())
+                        .unwrap_or(&cfg.repo);
                     page::read(
                         home,
                         &collector,

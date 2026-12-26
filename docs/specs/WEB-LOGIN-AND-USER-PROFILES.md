@@ -63,6 +63,8 @@ reader gets only the projects given to them.
 - E4 The colours of the profile are set on the page by switching its `prefers-color-scheme` rules.
 - E5 The publisher reads `[readers]` of the file that `PLANGRAPH_WEB_READERS` names and writes
   `plan.json`, `groups.json` and `project-progress.json` under `readers/<login>/` for the granted projects.
+  Both interface modes build these projections. Project progress is available when the publisher has a
+  Keeper token configured. The Now page omits the section when the optional progress file is absent.
   It drops other projects' dependency keys and keeps fleet, agents, decision texts, pull requests
   and graph export in the owner release. An unreadable or invalid readers file gives no reader files
   and an alert.
