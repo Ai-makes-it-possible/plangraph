@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::ffi::c_long;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -20,6 +20,11 @@ pub(super) struct FakeProbe {
     pub slow: BTreeMap<String, Duration>,
     /// Each command and keeper view asked for, with the time limit it was given.
     pub limits: Mutex<Vec<(String, Duration)>>,
+    /// Keeper views answer only once a command was asked for, or fail after this long.
+    pub keeper_waits: Option<Duration>,
+    pub asked: Condvar,
+    /// Effective configuration settings.
+    pub settings: BTreeMap<String, String>,
     /// A directory put in place once a command runs, so that no file can be written there.
     pub obstruct: Option<PathBuf>,
 }
@@ -27,6 +32,17 @@ pub(super) struct FakeProbe {
 impl FakeProbe {
     fn limit(&self, asked: &str, limit: Duration) {
         self.limits.lock().unwrap().push((asked.into(), limit));
+        self.asked.notify_all();
+    }
+
+    /// The same answers for another run; the record of what was asked starts empty.
+    pub fn copy(&self) -> Self {
+        Self {
+            files: self.files.clone(),
+            commands: self.commands.clone(),
+            http: self.http.clone(),
+            ..Self::default()
+        }
     }
 
     pub fn file(&mut self, path: impl Into<PathBuf>, inode: u64, at: i64, data: impl AsRef<[u8]>) {
@@ -42,6 +58,10 @@ impl FakeProbe {
 }
 
 impl Probe for FakeProbe {
+    fn setting(&self, name: &str) -> Option<&str> {
+        self.settings.get(name).map(String::as_str)
+    }
+
     fn file_chunk(
         &self,
         path: &Path,
@@ -113,6 +133,16 @@ impl Probe for FakeProbe {
 
     fn keeper_view(&self, path: &str, limit: Duration) -> Result<Vec<u8>, String> {
         self.limit(path, limit);
+        if let Some(wait) = self.keeper_waits {
+            let alone = |asked: &mut Vec<(String, Duration)>| {
+                asked.iter().all(|(query, _)| query.starts_with("v1/"))
+            };
+            let asked = self.limits.lock().unwrap();
+            let waited = self.asked.wait_timeout_while(asked, wait, alone);
+            if waited.unwrap().1.timed_out() {
+                return Err("no computer was asked meanwhile".into());
+            }
+        }
         self.http_get(path, true)
     }
 

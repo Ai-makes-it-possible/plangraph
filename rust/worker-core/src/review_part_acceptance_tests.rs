@@ -285,6 +285,22 @@ fn split_join_accepts_later_chain_families_without_muse() {
         "seats": [witness(&manifest, 0, "subq", 1), witness(&manifest, 0, "deepseek", 2),
                   witness(&manifest, 1, "subq", 3), sonnet],
     });
+    assert_eq!(
+        validate_review_join(&group, &manifest.head, &[]).unwrap(),
+        SeatVerdict::Pass
+    );
+    // A stopped split review cannot pass, whatever seats it holds, nor can its receipt.
+    let mut stopped = group.clone();
+    stopped["stopped"] = "review_writer_cancelled".into();
+    for receipt in [
+        stopped.clone(),
+        crate::review_split::compact_receipt(&stopped),
+    ] {
+        assert_eq!(
+            validate_review_join(&receipt, &manifest.head, &[]).unwrap(),
+            SeatVerdict::Fail
+        );
+    }
     for kind in ["cli_reported", "native_harness"] {
         for model in [
             "claude-sonnet-5-5",

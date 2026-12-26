@@ -1,6 +1,8 @@
 //! Linux CI host setup and protected repository runner placement.
 mod check;
 mod config;
+#[cfg(target_os = "linux")]
+mod container;
 pub(crate) mod download;
 mod observe;
 mod plan;
@@ -15,7 +17,7 @@ pub(crate) mod waiting_tests;
 
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: plangraph runner plan|install --os linux --count N [--config FILE] | runner check [--count N] [--config FILE] | runner register|unregister --token-file FILE [--config FILE] | runner canary-label SLOT | runner refresh-pool | runner select-pool|select-jobs EVENT_FILE | runner waiting";
+const USAGE: &str = "usage: plangraph runner plan|install --os linux --count N [--config FILE] | runner check [--count N] [--config FILE] | runner register|unregister --token-file FILE [--config FILE] | runner container serve --config FILE | runner canary-label SLOT | runner refresh-pool | runner select-pool|select-jobs EVENT_FILE | runner waiting";
 
 struct Args {
     os: Option<String>,
@@ -65,6 +67,8 @@ pub fn redact_url(url: &str) -> String {
 fn run_inner(home: &Path, args: &[String]) -> Result<i32, String> {
     let (verb, rest) = args.split_first().ok_or(USAGE)?;
     match (verb.as_str(), rest) {
+        #[cfg(target_os = "linux")]
+        ("container", _) => return container::run(rest),
         #[cfg(target_os = "linux")]
         ("register" | "unregister", _) => return repository::run(home, verb == "unregister", rest),
         ("canary-label", [slot]) => return queue::canary(slot),

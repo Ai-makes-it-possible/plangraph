@@ -1,0 +1,1 @@
+- **WEB-NOW-EVERY-AGENT-KIND:** Page Now also lists agents that run without a spawner record (Claude, Codex, OpenCode, Gemini, agy), says which were started by hand and in which folder, and counts them beside the places.

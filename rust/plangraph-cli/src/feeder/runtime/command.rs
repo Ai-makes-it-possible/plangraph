@@ -20,6 +20,7 @@ pub(in crate::feeder) fn options(home: &Path, args: &[String]) -> Result<Options
         clock: || chrono::Utc::now().timestamp(),
         disk_usage: pg_worker_core::disk_runtime::disk_usage,
         local_quota: super::adapters::quota_snapshots,
+        writer_route: writer_order::route,
         landing_backlog: backlog::sample,
         open_pulls: backlog::open_pulls,
         setting: None,

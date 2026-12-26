@@ -56,10 +56,15 @@ fn required_window(hard: u64) -> i128 {
     i128::from(hard) + 50000
 }
 
-pub(super) fn effective_window(hard: u64) -> String {
+/// The compaction window of a launch: a worker role compacts at its handoff cap and goes on;
+/// any other role keeps room for the guard above its hard cap.
+pub(super) fn effective_window(cap: Caps, worker: bool) -> String {
+    if worker {
+        return cap.handoff.to_string();
+    }
     let (raw, tokens) = configured_window();
-    if required_window(hard) > tokens {
-        required_window(hard).to_string()
+    if required_window(cap.hard) > tokens {
+        required_window(cap.hard).to_string()
     } else {
         raw
     }
@@ -70,11 +75,12 @@ pub(super) fn prepare(
     paths: &Paths,
     role: &str,
     cap: Caps,
+    worker: bool,
     write: bool,
 ) -> Result<Settings, String> {
     let lean = paths.ops.join("fleet-settings.json");
-    let (compact, base) = configured_window();
-    let needed = required_window(cap.hard);
+    let compact = effective_window(cap, worker);
+    let fits = worker || required_window(cap.hard) <= configured_window().1;
     let mut doc = load(&lean);
     let cleaned_shared = doc
         .as_mut()
@@ -83,14 +89,15 @@ pub(super) fn prepare(
     let hard = cap.hard.to_string();
     let collector = collector(paths, role)?;
     let shadow = collector.is_some();
-    let pinned = doc.as_ref().map_or(true, |doc| {
+    // An unreadable lean profile cannot be taken to pin a worker's window.
+    let pinned = doc.as_ref().map_or(!worker, |doc| {
         let env = &doc["env"];
         env[HANDOFF] == handoff
             && env[HARD] == hard
             && env[WINDOW] == compact
             && env[IDLE] == compact
     });
-    if needed <= base && pinned && !shadow && !cleaned_shared {
+    if fits && pinned && !shadow && !cleaned_shared {
         return Ok(Settings {
             path: lean,
             compact,
@@ -98,15 +105,12 @@ pub(super) fn prepare(
             collector,
         });
     }
-    let compact = if needed > base {
-        needed.to_string()
-    } else {
-        compact
-    };
     // A role with a collector gets its own file, rewritten at every launch, so
     // its hook neither leaks to roles with the same caps nor is lost on recycle.
     let name = if shadow {
         format!("role-{role}.json")
+    } else if worker {
+        format!("worker-{handoff}-{hard}.json")
     } else {
         format!("caps-{handoff}-{hard}.json")
     };

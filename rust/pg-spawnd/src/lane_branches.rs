@@ -1,0 +1,89 @@
+//! Branch lanes: an unmerged remote branch that carries a key's slug holds that key.
+//!
+//! The refs are those of the launch repository as of its last fetch; nothing is fetched. A
+//! repository whose refs cannot be listed has no branch lanes: run records stay the authority.
+
+use crate::lane_guard::{Lane, LaneSource};
+use pg_worker_core::host_command;
+use std::{path::Path, process::Command, time::Duration};
+
+/// The longest one listing of the remote refs may take.
+const GIT_LIMIT: Duration = Duration::from_secs(10);
+
+/// The lanes of one writer launch: those of `runs`, and the unmerged remote branches of `repo`
+/// other than the launch's own.
+pub(crate) struct WithBranches<'a> {
+    pub runs: &'a dyn LaneSource,
+    pub repo: Option<&'a Path>,
+    /// The full ref the launch pushes to, which never holds its own launch.
+    pub push_ref: Option<&'a str>,
+}
+
+impl LaneSource for WithBranches<'_> {
+    fn lanes(&self, keys: &[String]) -> Vec<Lane> {
+        let mut lanes = self.runs.lanes(keys);
+        if let Some(repo) = self.repo {
+            lanes.extend(branch_lanes(repo, self.push_ref, keys));
+        }
+        lanes
+    }
+}
+
+/// The lowercase words of a key id or branch name.
+fn tokens(value: &str) -> Vec<String> {
+    value
+        .to_lowercase()
+        .split(['/', '-', '_', '.', ':'])
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether the words of the key's id stand in the branch as one unbroken run.
+fn holds(branch: &[String], key: &str) -> bool {
+    let slug = tokens(key.split_once(':').map_or(key, |(_, id)| id));
+    !slug.is_empty() && branch.windows(slug.len()).any(|run| run == slug)
+}
+
+/// One lane for each remote branch, not merged into `origin/main`, that holds some of `keys`.
+/// The branch checked out in `repo` and the branch of `push_ref` are the launch's own.
+fn branch_lanes(repo: &Path, push_ref: Option<&str>, keys: &[String]) -> Vec<Lane> {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(repo).args([
+        "for-each-ref",
+        "--no-merged=origin/main",
+        "--format=%(refname)",
+        "refs/remotes",
+    ]);
+    let listed = host_command::capture(&mut command, GIT_LIMIT);
+    let Some(output) = listed.ok().filter(|output| output.status.success()) else {
+        return Vec::new();
+    };
+    let own = [
+        crate::lane_keeper::current_branch(repo),
+        push_ref
+            .and_then(|name| name.strip_prefix("refs/heads/"))
+            .map(str::to_owned),
+    ];
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|reference| {
+            let name = reference.strip_prefix("refs/remotes/")?;
+            let (_, branch) = name.split_once('/')?;
+            if branch == "HEAD" || own.iter().flatten().any(|own| own == branch) {
+                return None;
+            }
+            let words = tokens(branch);
+            let held: Vec<String> = keys
+                .iter()
+                .filter(|key| holds(&words, key))
+                .cloned()
+                .collect();
+            (!held.is_empty()).then(|| Lane {
+                name: name.to_owned(),
+                keys: held,
+                source: "branch",
+            })
+        })
+        .collect()
+}

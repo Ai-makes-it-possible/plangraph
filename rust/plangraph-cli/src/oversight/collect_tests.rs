@@ -1,7 +1,7 @@
-use super::collect::{collect, notify_transitions, Target};
+use super::collect::{collect, Target};
 use super::finding::{Severity, Signal};
 use super::inbox::{Reading, Store};
-use super::runner::deliver;
+use super::outbox::deliver;
 
 #[test]
 fn unreachable_host_is_a_finding() {
@@ -56,12 +56,13 @@ fn push_only_on_transition() {
         (3, Severity::Urgent),
     ] {
         let urgent = fire(&store, time, severity);
-        let unrecorded = deliver(&store, &urgent, |role, message| {
+        let send = |role: &str, message: &str| {
             assert_eq!(role, "overseer");
             assert!(message.starts_with("URGENT F-"));
             sends += 1;
             Ok(())
-        });
+        };
+        let unrecorded = deliver(&store, &urgent, time, send, &mut |_| ());
         assert!(unrecorded.is_empty());
     }
     assert_eq!(sends, 1);
@@ -72,10 +73,12 @@ fn push_failure_does_not_block_write() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path());
     let urgent = fire(&store, 1, Severity::Urgent);
-    assert_eq!(
-        notify_transitions(&urgent, |_, _| Err("unavailable".into())).len(),
-        1
-    );
+    let mut failures = Vec::new();
+    let refuse = |_: &str, _: &str| Err("unavailable".into());
+    deliver(&store, &urgent, 1, refuse, &mut |line| {
+        failures.push(line.to_owned())
+    });
+    assert_eq!(failures.len(), 1);
     assert_eq!(
         store.read().unwrap().list("overseer", 1)[0].severity,
         Severity::Urgent

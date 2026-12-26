@@ -28,6 +28,10 @@ const REPORTS: [(&str, &str); 5] = [
     ("REFUSED ", REFUSAL),
 ];
 const ALERT: &str = "reported an alert";
+/// The `journalctl` arguments that ask for the entry of the first process. Without access the
+/// system journal answers with nothing, so this has to come back before an empty answer counts.
+pub(in crate::oversight::checks) const SYSTEM_ACCESS: [&str; 5] =
+    ["--system", "-q", "-n", "1", "_PID=1"];
 const REFUSAL: &str = "reported a refusal";
 
 #[derive(Default)]
@@ -197,9 +201,7 @@ fn scope_runs(ctx: &Context<'_>, scope: Scope, units: &[Unit], read: &mut Read) 
     }
     // Without access the system journal answers with nothing, which proves no health.
     if scope == Scope::System {
-        let own = ctx
-            .probe
-            .run("journalctl", &["--system", "-q", "-n", "1", "_PID=1"]);
+        let own = ctx.probe.run("journalctl", &SYSTEM_ACCESS);
         if !own.is_ok_and(|out| !out.stdout.trim().is_empty()) {
             read.problems.push("system journal unreadable".into());
             return;

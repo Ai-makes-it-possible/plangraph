@@ -233,24 +233,75 @@ fn review_tests_evidence_distinguishes_untested_accepts() {
     }
 }
 
+/// A seat that cannot run commands still votes on the head it read; the gap is recorded.
 #[test]
-fn native_sonnet_pass_requires_reported_tests() {
+fn native_sonnet_accept_without_a_test_run_counts_and_records_the_gap() {
     let state = tempfile::tempdir().unwrap();
     let head = "b".repeat(40);
     let paths = ["src/lib.rs".to_owned()];
-    for (summary, expected) in [
-        ("permission denied", "no_verdict"),
-        ("1 passed in 0.1s", "ACCEPT"),
+    for (answer, verdict, gap) in [
+        (
+            "FILES READ: src/lib.rs\nTESTS: none: Bash denied\nVERDICT: ACCEPT",
+            "ACCEPT",
+            Some("none: Bash denied"),
+        ),
+        // A seat that says it had no access is refused, wherever it says so.
+        (
+            "FILES READ: src/lib.rs\nTESTS: none: no shell access, Bash denied\nVERDICT: ACCEPT",
+            "no_verdict",
+            None,
+        ),
+        (
+            "FILES READ: src/lib.rs\nTESTS: none: no tool access at all\nVERDICT: ACCEPT",
+            "no_verdict",
+            None,
+        ),
+        // Only a changed file counts as read, with or without a line number.
+        (
+            "FILES READ: src/unrelated.rs:12\nTESTS: none: Bash denied\nVERDICT: ACCEPT",
+            "no_verdict",
+            None,
+        ),
+        (
+            "FILES READ: src/lib.rs\nVERDICT: ACCEPT",
+            "ACCEPT",
+            Some("none: reviewer supplied no test result"),
+        ),
+        (
+            "FILES READ: src/lib.rs\nTESTS: pytest -q tests/test_fixture.py — 1 passed\nVERDICT: ACCEPT",
+            "ACCEPT",
+            None,
+        ),
+        // No vote counts that did not read the head.
+        (
+            "TESTS: none: Bash denied\nVERDICT: ACCEPT",
+            "no_verdict",
+            None,
+        ),
+        (
+            "FILES READ: src/lib.rs\nI had no tools, so this is from memory.\nVERDICT: ACCEPT",
+            "no_verdict",
+            None,
+        ),
+        (
+            "FILES READ: src/lib.rs\nTESTS: none: no repository access, only the inline diff\nVERDICT: ACCEPT",
+            "no_verdict",
+            None,
+        ),
     ] {
         let record = json!({
             "head_sha": head,
             "host": "fixture",
             "overflow_remote": true,
             "chosen_leg": {"harness":"claude","model":"claude-sonnet-5-5-high"},
-            "stdout_tail": format!("FILES READ: src/lib.rs\nTESTS: pytest -q tests/test_fixture.py — {summary}\nVERDICT: ACCEPT"),
+            "stdout_tail": answer,
         });
-        let verdict = review_record_verdict(state.path(), &record, &head, &paths, None).unwrap();
-        assert_eq!(verdict["verdict"], expected, "{verdict}");
+        let saved = review_record_verdict(state.path(), &record, &head, &paths, None).unwrap();
+        assert_eq!(saved["verdict"], verdict, "{answer}: {saved}");
+        if verdict == "ACCEPT" {
+            assert_eq!(saved["tested"], gap.is_none(), "{saved}");
+            assert_eq!(saved["test_gap"].as_str(), gap, "{saved}");
+        }
     }
 }
 

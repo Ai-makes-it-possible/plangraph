@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 /// Identify refusals that the host can resolve without changing the accepted head.
 pub(super) fn cargo_refusal(failure: &str) -> bool {
     failure.starts_with("cargo push preflight:")
+        || pg_worker_core::cargo_lease_wait::is_spent(failure)
         || failure
             .lines()
             .any(|line| line.trim_start().starts_with("cargo_target_cap:"))
@@ -64,7 +65,7 @@ pub(super) fn retry(
         let started = stage::now();
         let gates = driver.gates();
         stage::record(record, "final_gates", &head, started);
-        gates.map_err(|error| (7, error))?;
+        gates.map_err(|error| (super::exit_of(7, &error), error))?;
         if driver.head().map_err(|error| (7, error))? != head {
             return Err((7, "HEAD changed during publication gates".into()));
         }

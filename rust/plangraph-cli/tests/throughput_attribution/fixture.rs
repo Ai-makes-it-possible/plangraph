@@ -134,7 +134,16 @@ impl Queue {
     /// Render the associations for the exact SHAs the fixture window requests.
     fn forge_for(&self, merge_head: &str, merged_at: &str, linear_commits: u64, shas: &[&String]) {
         let pr = |number, sha: &str, head: &str, at| {
+            // PR 12 spent an hour as a draft; every other one was opened ready for review.
+            let (opened, ready) = match number {
+                12 => (
+                    "2026-11-21T09:00:00Z",
+                    json!([{"createdAt":"2026-11-21T10:10:00Z"}]),
+                ),
+                _ => ("2026-11-21T10:50:00Z", json!([])),
+            };
             json!({"number":number,"mergedAt":at,"baseRefName":"main",
+                "createdAt":opened,"timelineItems":{"nodes":ready},
                 "baseRepository":{"nameWithOwner":REPO},"mergeCommit":{"oid":sha},
                 "headRefOid":head,"commits":{"totalCount":linear_commits}})
         };
@@ -201,6 +210,11 @@ impl Queue {
     /// Read the report from the same landing database.
     pub fn report(&self) -> Value {
         serde_json::from_str(&output(self.cli().args(["report", REPO]))).unwrap()
+    }
+
+    /// A file or folder beside the fixture's database.
+    pub fn path(&self, name: &str) -> std::path::PathBuf {
+        self.root.path().join(name)
     }
 
     /// Open the same database for persisted evidence controls.

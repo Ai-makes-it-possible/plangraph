@@ -68,7 +68,8 @@ recent automatic close refusal or pending evaluation, and a suggested command.
 Any role. Query `key=K`, or the path form `GET /v1/show/K`. Default text. `fmt=json`: the item with `depends_on:[{key,state}]`,
 `unblocks[]`, `evidence[{kind,verified,at,detail,ref}]`, `reviews[{reviewer,
 family}]`, `fixed_by[]`, `run_ids[]`, `created_at`, `done_at`, `reviewed`,
-`merged`, `waits_on_operator` [Show]. `brief=1`: the short brief [Brief]
+`merged`, `waits_on_operator`, `note` when one is stored (the text view prints its
+first line and length in characters) [Show]. `brief=1`: the short brief [Brief]
 (`key,title,state,kind,owner,review_tier,evidence_kinds,priority,depends_on,
 description,done_criteria,note?`). Errors: `404`.
 
@@ -115,6 +116,10 @@ selected item total and the returned count.
 (see Deployment projection). `effective_counts` summarizes the returned items and
 is absent when `blocks` leaves out `items`. A deployment row change is served on
 the next read, although `head_seq` stays the same without an event.
+
+`max_age` (whole seconds, 1 to 600) lets the Keeper answer at once from a kept
+generation whose reader started at most that long ago. See
+[snapshot staleness](../keeper-snapshot-staleness.md).
 
 Blank or unknown arguments are ignored. Repeating a nonblank known argument,
 combining `open` and `closed`, providing an invalid selector, or combining
@@ -218,7 +223,11 @@ there. `200 {key[, spec_notices]}` [EditResult]
 (`{key, priority}` when only `priority` was sent). Only `open` items are
 editable (`400 bad_state`); the router may change `review_tier`/`evidence_kinds`
 of a `claimed`/`in_review` item (this voids earlier verdicts). Lowering a tier
-is router only. Errors: `400 validation|cycle`.
+is router only. A `note` that drops a stored non-empty line (lines counted each
+time, LF and CRLF alike) is refused with the count unless `replace_note: true`;
+`append_note` (never with `note` or `replace_note`) adds text after the stored
+note, which stays byte for byte. The batch `edit` op follows the same rule.
+Errors: `400 validation|cycle|note_would_be_replaced`, `409 conflict`.
 
 ### `POST /v1/set_priority`
 Router. `{key, n}` (integer, `priority` accepted as an alias of `n`).

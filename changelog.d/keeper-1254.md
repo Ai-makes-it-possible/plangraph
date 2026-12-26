@@ -1,0 +1,5 @@
+- Keeper: a snapshot generation that a commit overtook is kept and answers the reads that waited for it. `GET /v1/snapshot` takes `max_age` (1 to 600 seconds), and the feeder's discovery reads use 60.
+- Keeper: a pull request head that any fetched ref holds counts as read. A repository whose open pull request list cannot be read keeps open only the items whose landing it holds, and the reason names the pull request and both commits.
+- Keeper: an edit that drops a stored note line is refused as `note_would_be_replaced` unless it says `replace_note: true`; `append_note` adds text; `show` returns the note.
+- Keeper: a client that resets its connection costs one `client_hangup` journal line, and the oversight reports the Keeper's errors from its info-level journal.
+- Tests: a blocker's inherited priority is proven from the Keeper's `ready` rows to the feeder's pick.

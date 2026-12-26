@@ -12,7 +12,12 @@ fn a_link_in_the_build_output_is_never_served() {
     assert_eq!(site.publish("new"), 0);
     assert_eq!(
         site.release(),
-        ["assets/index-main.js", "index.html", "plan.json"]
+        [
+            "assets/index-main.js",
+            "index.html",
+            "plan.json",
+            "telemetry.json"
+        ]
     );
     assert!(site.alerts()[0].contains("unusable build output"));
 }
@@ -205,7 +210,12 @@ fn a_file_of_another_kind_refuses_the_build_by_its_name() {
         assert_eq!(site.publish("two"), 0, "{name}");
         assert_eq!(
             site.release(),
-            ["assets/index-main.js", "index.html", "plan.json"]
+            [
+                "assets/index-main.js",
+                "index.html",
+                "plan.json",
+                "telemetry.json"
+            ]
         );
         assert!(
             site.alerts().iter().any(|alert| alert.contains(name)),
@@ -219,7 +229,7 @@ fn a_file_of_another_kind_refuses_the_build_by_its_name() {
         "assets/a.css\nassets/b.woff2\nassets/c.svg\nassets/d.png\n",
     );
     assert_eq!(site.publish("one"), 0);
-    assert_eq!(site.release().len(), 7);
+    assert_eq!(site.release().len(), 8);
 }
 
 #[test]

@@ -37,7 +37,7 @@ export function item(
 }
 
 export function plan(items: FixtureItem[] = defaultItems(), extra: Record<string, unknown> = {}) {
-  return { generated: new Date().toISOString(), head_seq: 41, items, fleet: { hosts: [] }, ...extra }
+  return { generated: new Date().toISOString(), keeper_read_at: new Date().toISOString(), head_seq: 41, items, fleet: { hosts: [] }, ...extra }
 }
 
 /** What makes an item of the owner one that waits for the owner. */

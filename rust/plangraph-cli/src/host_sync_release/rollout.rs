@@ -1,8 +1,8 @@
 //! Gate and activate the exact landed release on one host.
-use super::units;
 use super::{
     binary_dir, git, readback, rollout_artifacts::BuildRelease, stamp_path, state_path, InstallHost,
 };
+use super::{controller, units};
 use crate::{atomic, ci_watch::github::Gh, oversight};
 use pg_worker_core::redact;
 use std::{
@@ -140,6 +140,9 @@ impl Cycle<'_> {
         let repo = &config.repo;
         self.step = "binary-health";
         binary_health(repo, bin, names)?;
+        self.step = "controller-path";
+        let whoami = controller::pinned(repo, bin, &config.whoami)?;
+        let spawn = controller::pinned(repo, bin, &config.spawn)?;
         self.step = "keeper-whoami";
         let started = std::time::Instant::now();
         wait_for(
@@ -147,10 +150,10 @@ impl Cycle<'_> {
             KEEPER_START,
             || started.elapsed(),
             std::thread::sleep,
-            |budget| health_within(repo, &config.whoami, budget),
+            |budget| health_within(repo, &whoami, budget),
         )?;
         self.step = "dry-run-spawn";
-        retry(self.step, || spawn_health(repo, &config.spawn))?;
+        retry(self.step, || spawn_health(repo, &spawn))?;
         self.step = "failed-units-after";
         let newly_failed = failed_before.newly_failed(repo, |unit| {
             config

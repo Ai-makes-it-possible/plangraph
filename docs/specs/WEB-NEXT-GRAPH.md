@@ -31,6 +31,7 @@ The owner's words of 23 December, on the grouping (ITEMS-STAND-IN-LOGICAL-GROUPS
 ## State and ownership
 
 The address owns project, open groups, opened finished phases, phase, item and graph switch (`ui/src/lib/route.ts`). `groups.json` owns groups, phases, names, merged phases (`same_as`) and unsorted items; the page holds no list of them. A phase it does not name is counted and listed under "Not sorted yet". A phase entry with `same_as` and a group gives that group to the phase it names, where that one has none of its own, also when no item stands in the phase of the entry. The switch for all links is kept in the browser. Laid out scenes are kept in memory.
+The viewport places each opened or closed group layout before the next paint. An opened group that fits stays whole when the view leaves room for its neighbours. On the phone the group count and deployment summary share a header row when space allows.
 
 ## Call paths
 
@@ -42,7 +43,8 @@ The layered layout with its grid of unlinked boxes, the flow canvas and the item
 
 ## Tests
 
-`ui/src/model/graph.test.ts` (Vitest) and `ui/tests/graph.spec.ts` (Playwright, three sizes), tagged UI-FLOW-MODEL, L1, L2, L3, LAYOUT, NAV, TOGGLE, CONNECTIONS, RUNS, SCALE, TESTS. G1 to G7: `ui/src/model/sorted.test.ts` and `ui/tests/sorted.spec.ts`, also with 14 groups, 100 phases and 3,000 items, where each step is timed until the boxes it asks for are in the visible area and the view is at rest.
+`ui/src/model/graph.test.ts` (Vitest) and `ui/tests/graph.spec.ts` (Playwright, three sizes) cover layout, navigation, filters and scale. The browser test compares the group's button in its first rendered frame and at rest on opening and closing. G1 to G7 also run through the sorted tests with 14 groups, 100 phases and 3,000 items.
+The pinned-name drag case in `ui/tests/review.spec.ts` logs and attaches pointer-down, pointer-up and click targets from window and document capture if the panel fails to open. The trace includes the hit-test target and address.
 
 ## Non-goals
 
@@ -50,6 +52,6 @@ Editing the plan; arrows to other projects in the graph (the item details show t
 
 ## Acceptance
 
-First view shows groups only and no arrow until a box is pointed at, focused or the switch is on, then one per direction; no arrow runs over another box; an item waits for the owner only when unfinished and no decision; after a click the opened group is readable and a neighbour shows; groups open in place and close by name, Close all and Escape; at most 150 items drawn with the hidden count; search jumps; G1 to G7, by keyboard, at 390 px, in light and dark; no overlap; scripts at most 700 kB compressed; with a failing worker a reason and a plain list.
+First view shows groups only and no arrow until a box is pointed at, focused or the switch is on, then one per direction; no arrow runs over another box; an item waits for the owner only when unfinished and no decision; after a click the opened group is readable and a neighbour shows; groups open in place and close by name, Close all and Escape; at most 150 items drawn with the hidden count; search jumps; G1 to G7, by keyboard, at 390 px, in light and dark; no overlap; the scripts a page loads at most 700 kB compressed and all scripts together at most 1 MB; with a failing worker a reason and a plain list.
 
 Written by the implementer together with the change; no separate design review ran.

@@ -1,0 +1,149 @@
+//! The one composer of a recycled session's restart prompt. Lifecycle launches, the launcher's
+//! own preamble and `session-lifecycle restart-prompt` all render through it.
+
+use crate::session::paths::shell_quote;
+use pg_worker_core::run::record_io::atomic_write_private;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+const DIRECTIVE: &str = "Restart from handoff ";
+pub(super) const WINS: &str =
+    "This preamble is current and wins over any older handoff path, caps or window named below.\n";
+const USAGE: &str = "usage: session-lifecycle restart-prompt --role ROLE --handoff PATH [--original PATH | --minimal] --output PATH";
+
+/// The restart line that names `handoff`.
+pub(super) fn directive(role: &str, handoff: &Path) -> String {
+    format!(
+        "{DIRECTIVE}{}. Run `plangraph resume-digest --role {}` first.\n",
+        handoff.display(),
+        shell_quote(role)
+    )
+}
+
+/// `original` from its first substantive line on: without a BOM, leading empty lines, earlier
+/// restart lines and the preamble a launcher generated directly below one.
+pub(super) fn body(original: &str) -> &str {
+    let mut rest = original.strip_prefix('\u{feff}').unwrap_or(original);
+    while !rest.is_empty() {
+        let (line, after) = first_line(rest);
+        if line.trim().is_empty() {
+            rest = after;
+        } else if line.starts_with(DIRECTIVE) {
+            rest = without_preamble(after);
+        } else {
+            break;
+        }
+    }
+    rest
+}
+
+fn first_line(text: &str) -> (&str, &str) {
+    let (line, rest) = text.split_once('\n').unwrap_or((text, ""));
+    (line.strip_suffix('\r').unwrap_or(line), rest)
+}
+
+/// Skip a complete Model, Effort, Caps block and its warning sentence; anything else stays.
+fn without_preamble(text: &str) -> &str {
+    let mut start = text;
+    while !start.is_empty() && first_line(start).0.trim().is_empty() {
+        start = first_line(start).1;
+    }
+    let (model, rest) = first_line(start);
+    let (effort, rest) = first_line(rest);
+    let (caps, rest) = first_line(rest);
+    let generated = model.starts_with("Model: ")
+        && effort.starts_with("Effort: ")
+        && caps.starts_with("Caps: handoff ")
+        && caps.contains(", hard ")
+        && caps.ends_with('.');
+    if !generated {
+        return text;
+    }
+    let (warning, after_warning) = first_line(rest);
+    if warning == WINS.trim_end() {
+        after_warning
+    } else {
+        rest
+    }
+}
+
+/// The restart prompt for `handoff`, with the body of `original` when one is named. A named
+/// original that cannot be read is an error, never an empty body.
+pub(super) fn render(
+    role: &str,
+    handoff: &Path,
+    original: Option<&Path>,
+) -> Result<String, String> {
+    let text = match original {
+        None => String::new(),
+        Some(path) => fs::read_to_string(path).map_err(|error| {
+            let reason = if error.kind() == io::ErrorKind::NotFound {
+                "original_missing"
+            } else {
+                "original_unreadable"
+            };
+            format!("{reason}: {}", path.display())
+        })?,
+    };
+    let mut prompt = directive(role, handoff);
+    let body = body(&text);
+    if !body.is_empty() {
+        prompt.push('\n');
+        prompt.push_str(body);
+    }
+    Ok(prompt)
+}
+
+/// Publish a rendered prompt; a failed write leaves the earlier file.
+pub(super) fn publish(output: &Path, prompt: &str) -> io::Result<()> {
+    atomic_write_private(output, prompt.as_bytes())
+}
+
+/// `session-lifecycle restart-prompt`: the call an external watchdog makes instead of composing.
+pub(super) fn command(args: &[String]) -> i32 {
+    let (mut role, mut handoff, mut original, mut output) = (None, None, None, None);
+    let mut minimal = false;
+    let mut args = args.iter();
+    while let Some(flag) = args.next() {
+        let slot = match flag.as_str() {
+            "--minimal" if !minimal => {
+                minimal = true;
+                continue;
+            }
+            "--role" => &mut role,
+            "--handoff" => &mut handoff,
+            "--original" => &mut original,
+            "--output" => &mut output,
+            _ => return usage(),
+        };
+        match args.next() {
+            Some(value) if slot.is_none() && !value.is_empty() => *slot = Some(value.clone()),
+            _ => return usage(),
+        }
+    }
+    let (Some(role), Some(handoff), Some(output)) = (role, handoff, output) else {
+        return usage();
+    };
+    if minimal && original.is_some() {
+        return usage();
+    }
+    let original = original.map(PathBuf::from);
+    let written = render(&role, Path::new(&handoff), original.as_deref()).and_then(|prompt| {
+        publish(Path::new(&output), &prompt)
+            .map_err(|error| format!("output_unwritable: {output}: {error}"))
+    });
+    match written {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("session-lifecycle: {error}");
+            1
+        }
+    }
+}
+
+fn usage() -> i32 {
+    eprintln!("{USAGE}");
+    2
+}

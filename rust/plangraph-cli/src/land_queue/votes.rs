@@ -1,11 +1,17 @@
 //! The review records of this computer and what they say about one head.
-use super::judge::{sentence_names, Votes};
-use pg_worker_core::{review_split::SeatVerdict, review_text, run::review_signal};
+use super::judge::{sentences, Votes};
+use pg_worker_core::{
+    review_split::{unquoted_lines, SeatVerdict},
+    review_text,
+    run::review_signal,
+};
+use regex::Regex;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
     path::Path,
+    sync::LazyLock,
 };
 
 /// One completed review seat.
@@ -43,14 +49,17 @@ fn review(record: &Value) -> Option<Review> {
     let family = review_text::stated_identity(&record["served_family"])?;
     let answer = review_text::record_answer(record).unwrap_or_default();
     let verdict = review_text::completed_seat_verdict(record, &answer).map(|d| d.verdict());
-    let findings = crate::review::part_report::findings(record);
+    let findings: Vec<_> = crate::review::part_report::findings(record)
+        .into_iter()
+        .filter(|(_, line)| !NO_FINDING.is_match(line))
+        .collect();
     let passed = verdict == Some(SeatVerdict::Pass);
     Some(Review {
         family: family.to_owned(),
         part: record["review_group"].is_object(),
         passed,
         decided: passed || verdict == Some(SeatVerdict::RequestChanges) && !findings.is_empty(),
-        high: findings.iter().any(|(level, _)| level == "HIGH"),
+        high: findings.iter().any(|(level, _)| level == "HIGH") || names_high(&answer),
         answer,
     })
 }
@@ -119,7 +128,54 @@ pub(crate) fn count(
             .any(|seat| outside(&seat.family) && seat.high),
         sentences: clean()
             .filter(|seat| !seat.part || approved && seat.passed)
-            .flat_map(|seat| sentence_names(&seat.answer))
+            .flat_map(|seat| sentences(&seat.answer))
             .collect(),
     }
+}
+
+static HIGH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bHIGH\b").unwrap());
+/// What stands right before a `HIGH` that says there is none.
+static NONE_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)(?:^|[^A-Za-z0-9_.])(?:0|zero|without|not",
+        r"|no(?: (?:new|open|remaining|unresolved|other|further))?",
+        r"|(?:no findings?|none|nothing)(?: (?:of|at|rated|rated at))?)",
+        r"(?: a| any)?[\s`*_(]*$",
+    ))
+    .unwrap()
+});
+/// What stands right after it: `HIGH: none`, `HIGH/MED: 0`, `HIGH-free`.
+static NONE_AFTER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)^[`*_]*(?:-free\b|(?:[-/][A-Za-z]+)*(?: (?:findings?|severity|issues?|count))*",
+        r"[\s:=|*_`]*(?:(?:none|zero|n/a)\b|0(?:[\s,;|)\]*_`]|\.(?:\s|$)|$)",
+        r"|no(?: findings?)?\s*(?:[.,;|)]|$)))",
+    ))
+    .unwrap()
+});
+
+/// A finding line that only says there is none: `HIGH: none`, `MED findings: 0`, `HIGH-free`, a
+/// tally. Anything else after the word makes it a finding, as in `HIGH: none of the callers`.
+static NO_FINDING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)^(?:HIGH|MED|LOW)[`*_]*(?:-free\b|(?:[-/][A-Za-z]+)*",
+        r"(?: (?:findings?|severity|issues?|count))*[\s:=|*_`]*",
+        r"(?:none|zero|n/a|0|no(?: (?:findings?|issues?))?)(?: (?:findings?|found))?)",
+        r"[\s`*_)\]]*(?:$|[.;](?:\s|$)|(?:[,|/]\s*)?(?:HIGH|MED|LOW|NIT)s?\b)",
+    ))
+    .unwrap()
+});
+
+/// A count of findings right after the word: nothing before it takes that back.
+static COUNTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[`*_]*[\s:=|]+[1-9]").unwrap());
+
+/// Whether a review rates something HIGH anywhere outside its quotes: the word, unless the words
+/// around it say that there is none.
+pub(super) fn names_high(answer: &str) -> bool {
+    unquoted_lines(answer).any(|line| {
+        HIGH.find_iter(line).any(|word| {
+            let (before, after) = (&line[..word.start()], &line[word.end()..]);
+            COUNTED.is_match(after) || !NONE_BEFORE.is_match(before) && !NONE_AFTER.is_match(after)
+        })
+    })
 }

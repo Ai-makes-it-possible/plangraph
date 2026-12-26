@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod inventory;
 pub(super) mod journal_runs;
+mod keeper_journal;
 pub(super) mod keeper_runner;
 mod late;
 mod manager;
@@ -219,6 +220,9 @@ pub(super) fn noisy(
             .is_some_and(|result| result != "success")
     {
         return Ok(Vec::new());
+    }
+    if unit.name == keeper_journal::UNIT {
+        return keeper_journal::signals(probe, unit);
     }
     let scope = match unit.scope {
         Scope::User => "--user",

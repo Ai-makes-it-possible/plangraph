@@ -6,6 +6,18 @@ use std::fs::{self, File};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::symlink;
 
+const PINNED_WRITER_WINDOW: &str = concat!(
+    "(planning roles, 700k/800k; the writer\n",
+    "role 900k/950k, operator 2026-11-20: a Claude writer keeps one context up to 1 million tokens instead of restarting at 250k).",
+);
+const WORKER_WINDOW: &str = concat!(
+    "(planning roles, 700k/800k).\n",
+    "A role the host policy lists in worker_roles compacts at its handoff cap instead and goes on in the same session: both\n",
+    "compact variables equal that cap (<state>/launch-settings/worker-<handoff>-<hard>.json), FLEET_COMPACT_WINDOW and the\n",
+    "400000 floor do not apply, and the launch writes <ctx-guard-session dir>/<id>.json with \"off\": true, so the guard gives\n",
+    "no handover order (D-7597).",
+);
+
 #[derive(Deserialize)]
 struct Rejection {
     name: String,
@@ -51,7 +63,12 @@ pub fn check(launcher: &Launcher) {
                     "(`started-unknown <session_name>` when no id resolved) so the watchdog's recycle confirm never matches a later line.",
                 ))
                 .expect("pinned launcher documents its unresolved-session behavior");
-            format!("{before}{resolved}{after}\n")
+            // The one other planned difference: a worker role compacts at its handoff cap.
+            let pinned = format!("{before}{resolved}{after}\n");
+            let (before, after) = pinned
+                .split_once(PINNED_WRITER_WINDOW)
+                .expect("pinned launcher documents the writer window");
+            format!("{before}{WORKER_WINDOW}{after}")
         } else {
             format!("{doc}\n")
         };

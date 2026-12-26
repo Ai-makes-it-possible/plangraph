@@ -108,6 +108,27 @@ fn epoch(text: &str) -> Option<i64> {
         .map(|at| at.timestamp())
 }
 
+/// Report a used-up limit of the writer model to the routing state.
+pub(crate) fn report(state: &std::path::Path, model: &str, limit: &Limit) -> Result<(), String> {
+    let mut argv = vec![
+        "quota-result".into(),
+        "--model".into(),
+        model.into(),
+        "--harness".into(),
+        "codex".into(),
+        "--error".into(),
+        "Error: usage limit reached.".into(),
+    ];
+    if let Some(reset) = limit.reset_epoch {
+        argv.extend(["--reset-at".into(), reset.to_string()]);
+    }
+    match crate::adapter::Adapter(state).run(&argv, std::time::Duration::from_secs(10)) {
+        Ok((0, _, _)) => Ok(()),
+        Ok((code, _, stderr)) => Err(format!("quota-result exit {code}: {stderr}")),
+        Err(_) => Err("quota-result adapter did not run".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

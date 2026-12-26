@@ -1,16 +1,19 @@
 //! Stop at DONE and reap idle sessions (SESSION-AUTO-CLOSE). Every stop writes one log
 //! line; a refusal is logged once per cause.
 
-use crate::agent::claude_stop;
-use crate::contract::{glob_match, parse_status, status_path};
-use crate::host::{Host, Process};
+use crate::contract::{glob_match, parse_status, read_status, status_path};
+use crate::host::Host;
 use crate::persist::{
     drop_pending, pending_path, phase, read_pending, repair_lane_copies, snapshot,
-    write_lane_resume, write_pending, Phase, ATTEMPT, LOGGED, STOPPED,
+    write_lane_resume, write_pending, write_stop_log, Phase, ATTEMPT, LOGGED, STOPPED,
 };
 use crate::record::{load_all, Agent, Record};
 use serde_json::{json, Value};
 use std::path::PathBuf;
+mod reap;
+mod target;
+pub use reap::reap_idle;
+use target::{stop_target, Target};
 
 /// Never stopped (case-insensitive globs on name and session_name): live L1s, routing, planners,
 /// judges and oversight seats. A superset of the Python reaper's list (`session_reap/policy.py`).
@@ -41,11 +44,6 @@ fn allowed(cfg: &Config, rec: &Record) -> bool {
         let n = n.to_lowercase();
         cfg.allow.iter().any(|g| glob_match(&g.to_lowercase(), &n))
     })
-}
-
-fn age(host: &dyn Host, rec: &Record) -> u64 {
-    host.now()
-        .saturating_sub(rec.u64("ts").unwrap_or_else(|| host.now()))
 }
 
 fn one_line(s: &str) -> String {
@@ -81,56 +79,12 @@ fn refuse_once(host: &mut dyn Host, rec: &mut Record, line: &str, why: &str) {
     save(host, rec);
 }
 
-enum Target {
-    /// Run this command to stop the session.
-    Stop(Vec<String>),
-    /// Signal this process (pid and start time) and wait for it to exit.
-    Signal(u32, u64),
-    /// The runtime already stopped it; only the record is missing.
-    AlreadyStopped,
-    /// Leave it running; the string says why.
-    Keep(String),
-}
-
-/// What stopping this session means right now, from the runtime's own state.
-fn stop_target(host: &dyn Host, rec: &Record) -> Target {
-    match rec.agent() {
-        Agent::Claude => match host.job_state(rec) {
-            None => Target::Keep("no-job-state".into()),
-            Some(j) if j.state == "stopped" => Target::AlreadyStopped,
-            Some(j) if j.state != "done" => Target::Keep(format!("job-{}", j.state)),
-            Some(j) => match j.tasks {
-                Some(0) => {
-                    claude_stop(rec).map_or(Target::Keep("no-stop-target".into()), Target::Stop)
-                }
-                Some(_) => Target::Keep("job-has-tasks".into()),
-                None => Target::Keep("job-tasks-unknown".into()),
-            },
-        },
-        Agent::Codex | Agent::OpenCode => {
-            let pid = rec
-                .u64("pid")
-                .filter(|p| *p > 1)
-                .and_then(|p| u32::try_from(p).ok());
-            let (Some(pid), Some(start)) = (pid, rec.u64("pid_start")) else {
-                return Target::Keep("no-process-identity".into());
-            };
-            match host.process(pid) {
-                // gone, or the pid belongs to another process now: nothing of ours to stop
-                Process::Gone => return Target::AlreadyStopped,
-                Process::Live(s) if s != start => return Target::AlreadyStopped,
-                Process::Live(_) => {}
-                Process::Unknown => return Target::Keep("no-runtime-state".into()),
-            }
-            // A model request in flight leaves no child process: only the runtime's own
-            // end-of-turn marker is a positive idle signal.
-            match (host.turn_ended(rec), host.has_children(pid)) {
-                (Some(true), Some(false)) => Target::Signal(pid, start),
-                (None, _) => Target::Keep("no-idle-signal".into()),
-                (_, None) => Target::Keep("no-runtime-state".into()),
-                (Some(false), _) => Target::Keep("turn-open".into()),
-                (_, Some(true)) => Target::Keep("has-children".into()),
-            }
+/// A resumed Claude launch may have been acknowledged before it had a usable roster entry.
+fn refresh_claude_job(host: &dyn Host, rec: &mut Record) {
+    if rec.agent() == Agent::Claude && rec.resume_boundary_ns().is_some() && rec.job_id().is_none()
+    {
+        if let Some(job) = host.resumed_job_id(rec) {
+            rec.set("job_id", json!(job));
         }
     }
 }
@@ -193,8 +147,14 @@ fn drive(
             o.remove("ram_freed_mb");
         }
         rec.set("state", json!("stopped"));
+        rec.set(
+            "lifecycle_seq",
+            json!(resume["sequence"].as_u64().unwrap_or(0)),
+        );
         rec.set("stopped_ts", resume["stopped_ts"].clone());
         rec.set("stop_refused", Value::Null);
+        rec.remove("findings_refused");
+        rec.remove("reap_refused");
         rec.set("resume", resume);
         if !save(host, rec) {
             *failures += 1;
@@ -207,25 +167,8 @@ fn drive(
         }
     }
     if ph != Phase::Logged {
-        let handle = snap["handle"].as_str().unwrap_or_default().to_owned();
-        let at = snap["stopped_ts"].as_u64().unwrap_or(0).to_string();
-        let launch = snap["launch_ts"].as_u64().unwrap_or(0).to_string();
-        let id = [
-            ("handle", handle.as_str()),
-            ("stopped_ts", at.as_str()),
-            ("launch_ts", launch.as_str()),
-        ];
-        if !host.log_has("stop", &id) {
-            let line = format!(
-                "event=stop name={} age_s={} reason={} ram_freed_mb={} handle={handle} stopped_ts={at} launch_ts={launch}",
-                rec.label(),
-                age(host, rec),
-                snap["reason"].as_str().unwrap_or_default(),
-                snap["ram_freed_mb"].as_str().unwrap_or("unknown"),
-            );
-            if !host.log(&line) {
-                return; // the sidecar stays: the next tick appends it
-            }
+        if !write_stop_log(host, rec, snap) {
+            return; // the sidecar stays: the next tick appends it
         }
         if write_pending(rec, snap, LOGGED).is_err() {
             *failures += 1; // the line is out and is known by its identity: never repeated
@@ -242,6 +185,7 @@ fn finish_pending(host: &mut dyn Host, cfg: &Config) -> u32 {
         if !pending_path(&rec).exists() {
             continue;
         }
+        refresh_claude_job(host, &mut rec);
         match read_pending(&rec) {
             Some(mut snap) => drive(host, cfg, &mut rec, &mut snap, &mut failures),
             None => drop_pending(host, &rec, &mut failures), // another launch's, or unreadable
@@ -258,8 +202,27 @@ struct Quiet {
     unknown_is_quiet: bool,
 }
 
+/// A writer confirmed gone needs no idle marker where its launch identity is verifiable.
 fn quiet_enough(host: &dyn Host, rec: &Record, q: Quiet) -> bool {
+    if !q.unknown_is_quiet
+        && match rec.agent() {
+            Agent::Claude => host.claude_worker_gone(rec),
+            _ => {
+                rec.resume_boundary_ns().is_some()
+                    && matches!(stop_target(host, rec), Target::AlreadyStopped)
+            }
+        }
+    {
+        return true;
+    }
     host.activity_ts(rec).map_or(q.unknown_is_quiet, |t| {
+        if !q.unknown_is_quiet
+            && rec
+                .resume_boundary_ns()
+                .is_some_and(|ns| t < ns / 1_000_000_000)
+        {
+            return false;
+        }
         host.now().saturating_sub(t) >= q.secs
     })
 }
@@ -357,41 +320,19 @@ pub fn stop_done(host: &mut dyn Host, cfg: &Config, quiet_s: u64, only: Option<&
             continue;
         }
         let Some(lane) = rec.lane() else { continue };
-        let Ok(text) = std::fs::read_to_string(status_path(&cfg.pr_dir, &lane)) else {
+        let path = status_path(&cfg.pr_dir, &lane);
+        let Ok(text) = read_status(&path, rec.resume_boundary_ns()) else {
             continue;
         };
         let facts = parse_status(&lane, &text);
         let Some(head) = facts.head.filter(|_| facts.done) else {
             continue;
         };
+        refresh_claude_job(host, &mut rec);
         if allowed(cfg, &rec) || !quiet_enough(host, &rec, quiet) {
             continue;
         }
         let args = ("done", Some(head.as_str()), quiet);
-        stop_session(host, cfg, &mut rec, args, &mut failures);
-    }
-    failures
-}
-
-/// Live sessions idle for `idle_s` outside the allowlist; the count as for `stop_done`.
-pub fn reap_idle(host: &mut dyn Host, cfg: &Config) -> u32 {
-    let mut failures = finish_pending(host, cfg) + repair_lane_copies(host, cfg);
-    let quiet = Quiet {
-        secs: cfg.idle_s,
-        unknown_is_quiet: false,
-    };
-    for mut rec in load_all(&cfg.launch_dir) {
-        if rec.stopped() || allowed(cfg, &rec) || !quiet_enough(host, &rec, quiet) {
-            continue;
-        }
-        let head = rec.lane().and_then(|l| {
-            parse_status(
-                &l,
-                &std::fs::read_to_string(status_path(&cfg.pr_dir, &l)).ok()?,
-            )
-            .head
-        });
-        let args = ("idle", head.as_deref(), quiet);
         stop_session(host, cfg, &mut rec, args, &mut failures);
     }
     failures
