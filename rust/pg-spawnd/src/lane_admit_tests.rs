@@ -7,7 +7,7 @@ use std::fs;
 fn admitted_writer_roster_rejects_an_unassigned_start() {
     let state = tempfile::tempdir().unwrap();
     let args = json!({"prompt":"A brief without an item statement", "card":{}});
-    let result = admit_with(state.path(), args.as_object().unwrap(), None, |_, _, _| {
+    let result = admit_with(state.path(), args.as_object().unwrap(), |_, _, _| {
         panic!("an empty roster must be refused before Keeper admission")
     });
     assert_eq!(
@@ -22,20 +22,15 @@ fn admitted_writer_roster_rejects_an_unassigned_start() {
 fn keeper_checks_free_keys_only_after_local_admission() {
     let state = tempfile::tempdir().unwrap();
     let repo = pg_worker_core::git_test_support::main_checkout();
-    let args = json!({"prompt":"### demo:FREE | fixture\n", "card":{"repo":repo.path()}});
+    let args = json!({"prompt":"### demo:FREE | fixture\n", "card":{"repo":repo.path(),"item_key":"demo:EXTRA"}});
     let args = args.as_object().unwrap();
-    let result = admit_with(
-        state.path(),
-        args,
-        Some("demo:EXTRA".into()),
-        |keys, _, _| {
-            assert_eq!(keys, ["demo:FREE", "demo:EXTRA"]);
-            Err(pg_spawnd::lane_guard::Refusal {
-                code: "keeper_lanes_unknown",
-                message: "keeper_lanes_unknown: fixture unavailable".into(),
-            })
-        },
-    );
+    let result = admit_with(state.path(), args, |keys, _, _| {
+        assert_eq!(keys, ["demo:FREE", "demo:EXTRA"]);
+        Err(pg_spawnd::lane_guard::Refusal {
+            code: "keeper_lanes_unknown",
+            message: "keeper_lanes_unknown: fixture unavailable".into(),
+        })
+    });
     let error = result.unwrap_err().into_error_data();
     assert_eq!(error.data.unwrap()["reason"], "keeper_lanes_unknown");
 
@@ -47,7 +42,7 @@ fn keeper_checks_free_keys_only_after_local_admission() {
             .to_string(),
     )
     .unwrap();
-    let result = admit_with(state.path(), args, None, |_, _, _| {
+    let result = admit_with(state.path(), args, |_, _, _| {
         panic!("local collision must stop before consulting Keeper")
     });
     let error = result.unwrap_err().into_error_data();
@@ -105,20 +100,15 @@ fn native_submit_requires_and_keeps_an_explicit_keeper_lane_override() {
         json!({"prompt":"### demo:ONE | fixture", "card":card})
     };
     let admit = |args: Value| {
-        admit_with(
-            state.path(),
-            args.as_object().unwrap(),
-            None,
-            |_, _, reason| {
-                if reason == Some("approved parallel repair") {
-                    return Ok(true);
-                }
-                Err(pg_spawnd::lane_guard::Refusal {
-                    code: "lane_collision",
-                    message: "lane_collision: demo:ONE is held by live lane lane/held".into(),
-                })
-            },
-        )
+        admit_with(state.path(), args.as_object().unwrap(), |_, _, reason| {
+            if reason == Some("approved parallel repair") {
+                return Ok(true);
+            }
+            Err(pg_spawnd::lane_guard::Refusal {
+                code: "lane_collision",
+                message: "lane_collision: demo:ONE is held by live lane lane/held".into(),
+            })
+        })
     };
     let unapproved = args(json!({"lane_override":"forged reason"}));
     let error = admit(unapproved).unwrap_err().into_error_data();
@@ -152,9 +142,7 @@ fn the_push_ref_branch_does_not_refuse_its_own_launch() {
     git(&["update-ref", "refs/remotes/origin/lane/one", &commit]);
     let admit = |card: Value| {
         let args = json!({"prompt":"### demo:ONE | fixture", "card":card});
-        admit_with(state.path(), args.as_object().unwrap(), None, |_, _, _| {
-            Ok(false)
-        })
+        admit_with(state.path(), args.as_object().unwrap(), |_, _, _| Ok(false))
     };
     let own = json!({"repo":repo.path(),"push_ref":"refs/heads/lane/one"});
     assert!(admit(own).is_ok());
@@ -245,7 +233,7 @@ fn postgres_requirement_refuses_destination_before_admission() {
     let subdir = repo.join("docs/specs");
     let args = json!({"prompt":"", "card":{"repo":subdir, "item_keys":["plangraph:ORDINARY","plangraph:plangraph:REQUIRED"],
         "requires_postgres_test_fixture":false}});
-    let result = admit_with(repo, args.as_object().unwrap(), None, |_, _, _| {
+    let result = admit_with(repo, args.as_object().unwrap(), |_, _, _| {
         panic!("required fixture must be checked before Keeper admission")
     });
     let error = result.unwrap_err().into_error_data();
@@ -256,14 +244,14 @@ fn postgres_requirement_refuses_destination_before_admission() {
     for invalid in [json!(repo.join("missing")), json!(7)] {
         let mut invalid_args = args.clone();
         invalid_args["card"]["repo"] = invalid;
-        let result = admit_with(repo, invalid_args.as_object().unwrap(), None, |_, _, _| {
+        let result = admit_with(repo, invalid_args.as_object().unwrap(), |_, _, _| {
             panic!("an invalid checkout must stop before Keeper admission");
         });
         assert!(result.is_err());
     }
     let mut absent = args.clone();
     absent["card"].as_object_mut().unwrap().remove("repo");
-    let result = admit_with(repo, absent.as_object().unwrap(), None, |_, _, _| {
+    let result = admit_with(repo, absent.as_object().unwrap(), |_, _, _| {
         panic!("an unresolved checkout must stop before Keeper admission");
     });
     let error = result.unwrap_err().into_error_data();

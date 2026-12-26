@@ -58,6 +58,8 @@ sample the 5 GiB start floor again after installation, before the first turn.
 An installation or disk refusal ends the run with its reason. A successful
 batch retry clears that reason before the turn. Fresh and resumed turns use the
 same admitted item keys at the commit hook and trailer gate, including approved scope additions.
+Batch lifecycle tests cover disk refusals around worktree creation and the resume number
+recorded after a failed finish.
 
 The Rust worker defaults to main, fetches the base into a per-run ref, refuses
 ancestry behind fetched origin/main, and creates a detached worktree in the

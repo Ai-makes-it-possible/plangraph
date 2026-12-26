@@ -13,6 +13,10 @@ Feeder batch preflight checks the configured spawner state for an existing
 native writer holding any requested item key or the same push ref. A queued
 writer can hold its scope before it receives a writer place.
 
+Admission requires an item named in the launch card or brief. The spawning process's
+`PLANGRAPH_SPAWN_ITEM` does not assign work to the new writer. When the card omits a
+primary item, the first admitted key supplies it for run records.
+
 The shared placement fixture uses the Cargo-built `pg-spawnd` and a temporary
 host profile. It fixes local hardware at one writer place and supplies a
 build-drive mount on debug Linux or a pinned legacy Cargo target on other
