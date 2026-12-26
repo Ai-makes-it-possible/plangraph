@@ -160,22 +160,31 @@ fn log_failure_preserves_the_choice() {
 /// The managed spawn entry point refuses a full fleet and sends a card only once to a free worker.
 #[test]
 fn managed_spawn_uses_live_cpu_placement() {
-    let fleet = Fleet::new(&["worker"]);
+    let fleet = Fleet::new(&["worker", "backup"]);
     let root = fleet.root.path();
     let registry = root.join("config/plangraph/hosts.json");
     let mut hosts: Value = serde_json::from_slice(&fs::read(&registry).unwrap()).unwrap();
     let repo = root.join("checkout");
     fs::create_dir(&repo).unwrap();
+    let extra = root.join("extra-checkout");
+    fs::create_dir(&extra).unwrap();
     let checkout = json!({
         "root":repo, "worktrees_root":root.join("work"), "remote":"origin",
         "import_roots":[], "cache_env":{}
     });
     hosts["public_repos"] = json!(["plangraph"]);
-    for index in 0..2 {
+    for index in 0..3 {
         hosts["hosts"][index]["repos"]["plangraph"] = checkout.clone();
         hosts["hosts"][index]["caps"]["min_free_gb"] = json!(0);
     }
-    hosts["hosts"][0]["caps"]["max_load_per_core"] = json!(0.000001);
+    for index in [0, 2] {
+        hosts["hosts"][index]["repos"]["extra"] = json!({
+            "root":extra, "worktrees_root":root.join("extra-work"), "remote":"origin",
+            "import_roots":[], "cache_env":{}
+        });
+    }
+    hosts["public_repos"] = json!(["plangraph", "extra"]);
+    hosts["hosts"][2]["placement_fallback"] = json!(true);
     fs::write(&registry, hosts.to_string()).unwrap();
 
     let release = root.join(".local/state/plangraph");
@@ -190,7 +199,8 @@ fn managed_spawn_uses_live_cpu_placement() {
     )
     .unwrap();
 
-    fleet.host("origin", 0.0, 0, 0, Some(80 << 30));
+    fleet.host("origin", 48.0, 0, 0, Some(80 << 30));
+    fleet.host("backup", 48.0, 0, 0, Some(80 << 30));
     let ready = root.join(".local/state/plangraph/host-ready");
     fs::create_dir_all(&ready).unwrap();
     pg_worker_core::executable_test_support::write_executable(
@@ -201,11 +211,18 @@ case "$previous" in
   --host-id) exec cat "$FIXTURE_FLEET/$last.json" ;;
 esac
 case "$last" in
-  'mktemp -d') test ! -f "$FIXTURE_FLEET/fail-staging" || exit 1; printf '%s\n' /fixture/staging ;;
+  'mktemp -d')
+    if [ "$previous" = worker ] && [ -f "$FIXTURE_FLEET/fail-staging" ]; then exit 1; fi
+    printf '%s\n' /fixture/staging ;;
   *PLANGRAPH_RECEIPT_*)
-    printf '%s\n' "$previous" >> "$FIXTURE_FLEET/starts"
     begin=$(printf '%s' "$last" | sed -n 's/.*\(PLANGRAPH_RECEIPT_[a-z0-9]*_BEGIN\).*/\1/p')
     end=${begin%_BEGIN}_END
+    if [ "$previous" = worker ] && [ -f "$FIXTURE_FLEET/refuse-start" ]; then
+      printf '%s\n%s\n%s\n' "$begin" '{"run_id":"run-declined","status":"refused","reason":"fixture refused"}' "$end"
+      exit 2
+    fi
+    printf '%s\n' "$previous" >> "$FIXTURE_FLEET/starts"
+    if [ -f "$FIXTURE_FLEET/lose-receipt" ]; then exit 1; fi
     printf '%s\n%s\n%s\n' "$begin" '{"run_id":"run-fixture","status":"running","role":"review"}' "$end"
     ;;
 esac
@@ -215,11 +232,16 @@ esac
         root.join("scp"),
         "#!/bin/sh\nexit 0\n",
     );
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_pg-spawnd"), root.join("pg-spawnd")).unwrap();
+    std::os::unix::fs::symlink(super::spawnd_env::spawnd_binary(), root.join("real-spawnd"))
+        .unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        root.join("pg-spawnd"),
+        "#!/bin/sh\nif [ \"$1\" = probe ]; then exec cat \"$FIXTURE_FLEET/origin.json\"; fi\nif [ \"$5\" = settle ] && [ -f \"$FIXTURE_FLEET/fail-settle\" ]; then echo 'fixture settlement write error' >&2; exit 1; fi\nexec \"$FIXTURE_FLEET/real-spawnd\" \"$@\"\n",
+    );
 
     let spawn = |load, subject: &str| {
         fleet.host("worker", load, 0, 0, Some(80 << 30));
-        for host in ["origin", "worker"] {
+        for host in ["origin", "worker", "backup"] {
             let filename = format!("{host}.json");
             let mut report: Value =
                 serde_json::from_slice(&fs::read(root.join("host-ready").join(&filename)).unwrap())
@@ -234,7 +256,12 @@ esac
             }
             fs::write(ready.join(filename), report.to_string()).unwrap();
         }
-        let card = json!({"repo":repo, "title":subject}).to_string();
+        let source = if subject == "missing-checkout" {
+            &extra
+        } else {
+            &repo
+        };
+        let card = json!({"repo":source, "title":subject}).to_string();
         let fixture = fleet.command(&[]);
         let mut command = super::test_python::command();
         super::test_python::copy_command_env(&fixture, &mut command);
@@ -309,7 +336,7 @@ esac
     let private = spawn(0.0, "private checkout");
     assert!(!private.status.success(), "{private:?}");
     assert!(!root.join("starts").exists(), "{private:?}");
-    hosts["public_repos"] = json!(["plangraph"]);
+    hosts["public_repos"] = json!(["plangraph", "extra"]);
     fs::write(&registry, hosts.to_string()).unwrap();
 
     let fail_staging = root.join("fail-staging");
@@ -317,7 +344,7 @@ esac
     let rejected = spawn(0.0, "admitted");
     assert!(!rejected.status.success(), "{rejected:?}");
     assert!(
-        String::from_utf8_lossy(&rejected.stderr).contains("remote staging failed"),
+        String::from_utf8_lossy(&rejected.stdout).contains("remote staging failed"),
         "{rejected:?}"
     );
     assert!(!root.join("starts").exists());
@@ -337,6 +364,8 @@ esac
         assert_eq!(reservations[reservation]["reservation"]["host"], "worker");
     }
     assert_eq!(fs::read_to_string(root.join("starts")).unwrap(), "worker\n");
+
+    super::managed::check_retry_and_settlement(&fleet, &ledger, spawn);
 }
 
 const SPAWN_FIXTURE: &str = r#"

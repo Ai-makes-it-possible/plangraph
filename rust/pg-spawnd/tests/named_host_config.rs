@@ -181,6 +181,20 @@ fn named_host_policy_install_location_and_session() {
         "{}",
         String::from_utf8_lossy(&allowed.stderr)
     );
+    let registry = root.join("named-registry.json");
+    let missing = session()
+        .env("FLEET_HOST_REGISTRY", &registry)
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(2), "{missing:?}");
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("host registry could not be read"));
+    fs::write(&registry, "{").unwrap();
+    let malformed = session()
+        .env("FLEET_HOST_REGISTRY", &registry)
+        .output()
+        .unwrap();
+    assert_eq!(malformed.status.code(), Some(2), "{malformed:?}");
+    assert!(String::from_utf8_lossy(&malformed.stderr).contains("invalid host registry JSON"));
     let refused = || {
         let output = session()
             .env("FLEET_HOST_POLICY", &policy)

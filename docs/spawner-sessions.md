@@ -181,6 +181,12 @@ placement ID with the launch arguments. The target checks the checkout's
 filesystem and its current memory, CPU, pressure, and release. It records
 that decision under the caller's placement ID.
 
+The session launcher reads `FLEET_HOST_REGISTRY` when set. Otherwise it uses
+`hosts.json` under the Plangraph configuration directory. If the default
+registry is absent, the local launch uses the existing session host policy.
+A configured registry that cannot be read or parsed produces a placement
+refusal. The local probe uses the registry path selected by the launcher.
+
 ## Compaction window of a launched Claude session
 
 `pg-spawnd session` sets both compaction variables. A role in the host policy's `worker_roles`

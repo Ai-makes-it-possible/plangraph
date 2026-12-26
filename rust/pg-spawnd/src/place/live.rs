@@ -148,7 +148,11 @@ pub(super) fn local_probe(id: &str, registry: &HostRegistry) -> Option<HostProbe
 
 /// Enrich standalone probe replies only when the supplied ID is this computer's registry ID.
 pub(crate) fn enrich_probe(probe: &mut HostProbe) {
-    let Ok(registry) = crate::worker_liveness::registry() else {
+    let registry = match std::env::var_os("PLANGRAPH_PROBE_REGISTRY") {
+        Some(path) => HostRegistry::load(Path::new(&path)).map_err(|error| error.to_string()),
+        None => crate::worker_liveness::registry(),
+    };
+    let Ok(registry) = registry else {
         return;
     };
     if registry.self_host().id != probe.host_id {

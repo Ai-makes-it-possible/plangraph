@@ -2,20 +2,13 @@ use super::{
     paths::{shell_quote, var},
     Request,
 };
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use pg_worker_core::{
     admission::{self, live, RunClass},
-    host_command,
-    host_probe::HostProbe,
     hosts::HostRegistry,
     run::record::new_run_id,
 };
 use serde_json::{json, Value};
-use std::{
-    path::Path,
-    process::{Command, Stdio},
-    time::Duration,
-};
+use std::{path::Path, process::Command};
 
 pub(super) struct Placement {
     local: String,
@@ -138,6 +131,8 @@ impl Placement {
         request: &Request,
         is_forwarded: bool,
         forwarded: Option<ForwardedPlacement>,
+        registry_path: Option<&Path>,
+        home: &Path,
     ) -> Result<Selected, String> {
         let mut explicit = request
             .args
@@ -149,8 +144,28 @@ impl Placement {
                 "respawn refused: this host is not in the placement policy and the saved spec names no host (set FLEET_LOCAL_HOST to its policy name)"
             )?.name());
         }
-        let home = std::env::home_dir().ok_or("no home for the placement registry")?;
-        let registry = live::registry(&home)?;
+        let Some(registry_path) = registry_path else {
+            let host = self.named(explicit.unwrap_or(&self.local))?;
+            if forwarded.is_some() || !self.local(&host) {
+                return Err("host registry is required for forwarded placement".into());
+            }
+            if !self.hosts.is_empty() {
+                let floor = host.floor()?;
+                let memory = std::fs::read_to_string("/proc/meminfo")
+                    .ok()
+                    .and_then(|text| pg_worker_core::host_probe::parse_meminfo(&text).ok())
+                    .ok_or("local session memory unknown")?
+                    .mem_available_mb;
+                if memory < floor {
+                    return Err(format!(
+                        "{} below memory floor: {memory} MB available, floor {floor} MB (no queue)",
+                        host.name()
+                    ));
+                }
+            }
+            return Ok(Selected { host, live: None });
+        };
+        let registry = live::registry_at(registry_path, home)?;
         let class = if matches!(request.args.role.as_str(), "orchestrate" | "orchestrator") {
             RunClass::SessionOrchestrate
         } else {
@@ -161,7 +176,7 @@ impl Placement {
             if let Some(name) = explicit {
                 let host = self.named(name)?;
                 if host.last_resort() {
-                    let other = self.select(&registry, class, None, cwd, None);
+                    let other = self.select(&registry, registry_path, class, None, cwd, None);
                     if let Ok(other) = other {
                         if !other.host.last_resort() {
                             let role = &request.args.role;
@@ -172,10 +187,18 @@ impl Placement {
                 }
             }
         }
-        let mut selected = self.select(&registry, class, explicit, cwd, forwarded.as_ref())?;
-        selected.forwarded = is_forwarded;
+        let mut selected = self.select(
+            &registry,
+            registry_path,
+            class,
+            explicit,
+            cwd,
+            forwarded.as_ref(),
+        )?;
+        let live = selected.live.as_mut().expect("registered selection");
+        live.forwarded = is_forwarded;
         if !request.args.dry && !is_forwarded {
-            selected.evidence.run_id = Some(new_run_id());
+            live.evidence.run_id = Some(new_run_id());
         }
         Ok(selected)
     }
@@ -203,6 +226,7 @@ impl Placement {
     fn select(
         &self,
         registry: &HostRegistry,
+        registry_path: &Path,
         class: RunClass,
         explicit: Option<&str>,
         cwd: &Path,
@@ -262,7 +286,7 @@ impl Placement {
             fleet
         };
         let readings = fleet
-            .read(|id| local_probe(id, cwd))
+            .read(|id| live::local_probe(id, Some(cwd), registry_path))
             .map_err(|error| format!("placement_unavailable: {error}"))?;
         let mut request = readings.request(class);
         let choice = if let Some(id) = forwarded.and_then(|evidence| evidence.run_id.as_deref()) {
@@ -291,10 +315,12 @@ impl Placement {
         };
         Ok(Selected {
             host,
-            state,
-            request,
-            evidence,
-            forwarded: forwarded.is_some(),
+            live: Some(selection::LiveSelection {
+                state,
+                request,
+                evidence,
+                forwarded: forwarded.is_some(),
+            }),
         })
     }
 
@@ -310,23 +336,6 @@ impl Placement {
         }
         Err(format!("refused host {name}: unknown host"))
     }
-}
-
-/// Invoke the local probe entry point, including its native writer and drive measurements.
-fn local_probe(id: &str, cwd: &Path) -> Option<HostProbe> {
-    let program =
-        pg_worker_core::env_check::find_cli("pg-spawnd", std::env::var_os("PATH").as_deref())
-            .or_else(|| std::env::current_exe().ok())?;
-    let bytes = host_command::output(
-        Command::new(program)
-            .stdin(Stdio::null())
-            .args(["probe", "--json", "--work-cwd"])
-            .arg(URL_SAFE_NO_PAD.encode(cwd.to_str()?))
-            .args(["--host-id", id]),
-        Duration::from_secs(5),
-    )
-    .ok()?;
-    serde_json::from_slice(&bytes).ok()
 }
 
 /// Whether the policy lists `role` in `worker_roles`.

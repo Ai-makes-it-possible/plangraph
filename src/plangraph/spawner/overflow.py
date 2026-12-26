@@ -823,6 +823,7 @@ def remote_spawn(name, host, card, prompt, options, *, automatic=False, checkout
         if host.get('env_file'):
             spawn_plan['env_file'] = host['env_file']
         spawn_steps = [{'argv': command + options, 'env': env, 'receipt': {'begin': begin, 'end': end}}]
+        if dispatch := host.get('placement_dispatch'): dispatch('arm')
         try:
             result = ssh(' && '.join(commands), steps=spawn_steps, plan=spawn_plan)
         except (OSError, subprocess.SubprocessError):
@@ -841,6 +842,7 @@ def remote_spawn(name, host, card, prompt, options, *, automatic=False, checkout
         except ValueError:
             receipt = None
         if isinstance(receipt, dict) and receipt.get('status') == 'refused':
+            if dispatch: dispatch('decline')
             reason, retained = remote_refusal_fields(
                 receipt, card.get('run_kind') == 'native-codex', SANDBOX_UNAVAILABLE)
             raise RemoteRefusal(reason, receipt=retained)

@@ -475,16 +475,23 @@ reconciling run records. Forwarded sessions carry the origin's placement ID and
 readiness to the target. The target checks its own resources, including Windows
 free physical RAM when required, and records its decision under the same ID.
 Managed seat spawns apply the same live resource checks to the local computer
-and the eligible workers. The origin reserves capacity once and repeated
-identical requests reuse the origin receipt. A failed start releases the
-reservation. The adapter still applies the public-repository allowlist,
-checkout pins and per-leg readiness before dispatch.
+and the eligible workers, using the registry file selected by the adapter.
+A staging error or a confirmed refusal returns the reservation and tries the
+next admissible host. The origin records the dispatch owner's PID and process
+start time so another request can recover a claim whose owner exited before
+dispatch. Retries look for a saved run receipt before attempting recovery.
+A dispatch with uncertain delivery keeps its claim until it can be reconciled.
+Receipt settlement errors leave the saved launch result available to the caller.
+The adapter applies the public-repository allowlist, checkout pins and per-leg
+readiness before dispatch.
 Live choices and refresh requests
 apply the coordinator's worker liveness and maintenance holds.
 
 The probe measures free RAM, CPU and I/O pressure separately, running native
 writers, and free bytes on the selected worktree and Cargo volumes. Existing
 session checkouts use the filesystem that contains their working directory.
+Managed seat and session placement use the same local probe command with the
+registry selected by the caller and the pinned checkout, when supplied.
 The CPU gate uses one-minute load per core and checks CPU pressure when
 available. Host I/O pressure of
 40 percent triggers a disk-busy refusal. A writer’s default

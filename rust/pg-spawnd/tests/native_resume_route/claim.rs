@@ -85,7 +85,7 @@ fn a_resume_whose_key_is_claimed_is_refused_and_leaves_the_run_as_it_was() {
 
 #[test]
 fn a_resume_that_adds_items_starts_on_the_claim_of_its_launch_parent() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_brief("brief marker\nPlan item: demo:FIXTURE");
     let mut prior = fixture.record();
     prior["keeper_parent_principal"] = json!("fixture-parent");
     fs::write(fixture.directory.join("record.json"), prior.to_string()).unwrap();
@@ -108,7 +108,15 @@ fn a_resume_that_adds_items_starts_on_the_claim_of_its_launch_parent() {
     };
     let deadline = Instant::now() + Duration::from_secs(30);
     while released(&calls(&fixture)).is_empty() {
-        assert!(Instant::now() < deadline, "{}", calls(&fixture));
+        if Instant::now() >= deadline {
+            let record = fixture.record();
+            panic!(
+                "Keeper calls:\n{}\nStatus: {}\nHead gate: {}",
+                calls(&fixture),
+                record["status"],
+                record["head_gate"],
+            );
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
     let released = released(&calls(&fixture));

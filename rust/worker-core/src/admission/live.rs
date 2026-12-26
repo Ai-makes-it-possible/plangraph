@@ -1,6 +1,6 @@
 //! The fleet admission entry point and its read-only sweep.
 mod transport;
-pub use transport::{commit, recheck, record_failure};
+pub use transport::{commit, local_probe, recheck, record_failure};
 
 use super::{ledger, Capabilities, Choice, Demand, HostReading, Policy, Request, RunClass};
 use crate::{

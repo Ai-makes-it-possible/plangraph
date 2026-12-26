@@ -81,7 +81,7 @@ impl Fleet {
 
     /// Invoke real placement against the isolated transport and state.
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
+        let mut command = Command::new(spawnd_env::spawnd_binary());
         let path = self.root.path();
         command
             .args(args)
@@ -125,6 +125,10 @@ fn decisions(root: &Path) -> Vec<Value> {
 
 #[path = "place_live/evidence.rs"]
 mod evidence;
+#[path = "place_live/managed.rs"]
+mod managed;
+#[path = "common/spawnd_env.rs"]
+mod spawnd_env;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 

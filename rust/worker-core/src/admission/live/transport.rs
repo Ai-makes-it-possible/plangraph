@@ -15,6 +15,28 @@ use std::{
     time::Duration,
 };
 
+/// Sample the local host using the placement caller's registry and optional pinned checkout.
+pub fn local_probe(id: &str, checkout: Option<&Path>, registry_path: &Path) -> Option<HostProbe> {
+    let program = crate::env_check::find_cli("pg-spawnd", std::env::var_os("PATH").as_deref())
+        .or_else(|| std::env::current_exe().ok())?;
+    let mut command = Command::new(program);
+    command
+        .stdin(Stdio::null())
+        .env("PLANGRAPH_PROBE_REGISTRY", registry_path)
+        .args(["probe", "--json"]);
+    if let Some(checkout) = checkout {
+        command.args(["--work-cwd", &URL_SAFE_NO_PAD.encode(checkout.to_str()?)]);
+    }
+    command.args(["--host-id", id]);
+    let output =
+        host_command::capture_with_stdout_limit(&mut command, Duration::from_secs(5), 32 * 1024)
+            .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&output.stdout).ok()
+}
+
 /// Read a bounded target command. Its own deadline ends it even if the SSH client disappears.
 pub(super) fn remote(host: &HostEntry, checkout: Option<&Path>) -> Option<HostProbe> {
     let route = host.ssh_route()?;

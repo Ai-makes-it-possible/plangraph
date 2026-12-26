@@ -13,19 +13,31 @@ pub(in crate::session) struct ForwardedPlacement {
 
 pub(in crate::session) struct Selected {
     pub host: Host,
+    pub(super) live: Option<LiveSelection>,
+}
+
+pub(super) struct LiveSelection {
     pub(super) state: PathBuf,
     pub(super) request: admission::Request,
-    pub evidence: ForwardedPlacement,
+    pub(super) evidence: ForwardedPlacement,
     pub(super) forwarded: bool,
 }
 
 impl Selected {
+    /// Provide the origin's measured readiness only for a registered selection.
+    pub fn evidence(&self) -> Option<&ForwardedPlacement> {
+        self.live.as_ref().map(|live| &live.evidence)
+    }
+
     /// Re-evaluate the pinned selection under the ledger lock after launch preflight.
     pub fn admit(self) -> Result<Option<Reservation>, String> {
-        let Some(id) = self.evidence.run_id.filter(|_| !self.forwarded) else {
+        let Some(live) = self.live else {
             return Ok(None);
         };
-        let choice = live::commit(&self.state, self.request, &id, None)
+        let Some(id) = live.evidence.run_id.filter(|_| !live.forwarded) else {
+            return Ok(None);
+        };
+        let choice = live::commit(&live.state, live.request, &id, None)
             .map_err(|error| format!("placement_unavailable: {error}"))?;
         if choice.host.is_none() {
             return Err(choice
@@ -34,7 +46,7 @@ impl Selected {
                 .map_or(choice.reason, |row| row.reason.clone()));
         }
         Ok(Some(Reservation {
-            state: self.state,
+            state: live.state,
             id,
             retain: false,
         }))

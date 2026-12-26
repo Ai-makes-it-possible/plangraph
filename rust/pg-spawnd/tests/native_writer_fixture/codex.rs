@@ -6,6 +6,8 @@ if sys.argv[1] == '--version':
 if sys.argv[1] == 'sandbox':
     sys.exit(subprocess.call(sys.argv[sys.argv.index('--') + 1:]))
 prompt = sys.stdin.read()
+assignment = 'Plan item: demo:FIXTURE'
+assigned = assignment in prompt.splitlines()
 typed = '### demo:FIXTURE' in prompt
 if 'sandbox error marker' in prompt:
     print(json.dumps({'type':'thread.started','thread_id':'sandbox-error-session'}))
@@ -17,13 +19,15 @@ if 'resume' in sys.argv:
     assert brief.stat().st_mode & 0o777 == 0o600 and brief.parent == pathlib.Path.cwd().parent
     prompt = brief.read_text()
     original, heading, prompt = prompt.partition('\n\n# Follow-up\n\n')
-    expected = ('brief marker' if 'external fix' in prompt else
+    expected = ('brief marker\n' + assignment if 'Authorized by D-1: demo:ADDED.' in prompt else
+                'brief marker' if 'external fix' in prompt else
                 'brief marker client marker' if 'client marker' in original else
                 'brief marker reject marker\nWhy: fixture item\n# Run values\nNAME: fixture-batch\n')
     assert heading and original == expected, original
+    assigned = assignment in original.splitlines()
     typed = '### demo:FIXTURE' in original
-# A typed batch assigns items, and a commit must name one; a plain brief assigns none.
-trailer = ['-m', 'Plan-Item: demo:FIXTURE'] if typed else []
+# Every fixture commit for an assigned item identifies that item for the head gate.
+trailer = ['-m', 'Plan-Item: demo:FIXTURE'] if typed or assigned else []
 if 'kill marker' in prompt or 'fail marker' in prompt or 'missing marker' in prompt:
     import os, signal
     attempts = pathlib.Path('attempts')

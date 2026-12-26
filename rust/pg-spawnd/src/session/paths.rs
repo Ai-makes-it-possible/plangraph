@@ -30,6 +30,22 @@ impl Paths {
         }
     }
 
+    /// Resolve the launcher registry once, preserving failures for configured paths.
+    pub fn registry(&self) -> Result<Option<PathBuf>, String> {
+        if let Some(path) = env::var_os("FLEET_HOST_REGISTRY") {
+            return if path.is_empty() {
+                Err("host registry configuration: FLEET_HOST_REGISTRY is empty".into())
+            } else {
+                Ok(Some(path.into()))
+            };
+        }
+        let path = pg_worker_core::host_projection::config_dir(&self.home).join("hosts.json");
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            _ => Ok(Some(path)),
+        }
+    }
+
     /// Locate the launch record for one validated numbered session name.
     pub fn session_spec(&self, name: &str) -> PathBuf {
         self.state

@@ -187,6 +187,8 @@ unclaimed; any other refusal or an unreadable answer refuses, override or not.
   back and claims anew; a lapsed claim of a launcher or parent refuses like any other.
 - A failed launch or a run that ends releases the claims the guard took. A stopped
   native writer keeps them for its resume (`lane-claim.json` beside the run record).
+- After a typed scope addition, the head gate checks writer-owned commits from the
+  saved base. Existing commits must carry `Plan-Item` trailers for admitted items.
   A crashed launch leaves them to the lease, and so does a fleet launch whose command
   succeeded, unless its background job's stop was acknowledged. That holds even when the
   launcher cannot print that command's output.

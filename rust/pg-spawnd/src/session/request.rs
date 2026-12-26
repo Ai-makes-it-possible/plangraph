@@ -235,10 +235,16 @@ pub(super) fn launch(mut args: Vec<String>, paths: &Paths, out: &mut dyn Write) 
             Ok(evidence)
         })
         .transpose();
-    let selected = match evidence
-        .map_err(str::to_owned)
-        .and_then(|evidence| placement.choose(&request, forwarded, evidence))
-    {
+    let selected = match evidence.map_err(str::to_owned).and_then(|evidence| {
+        let registry = paths.registry()?;
+        placement.choose(
+            &request,
+            forwarded,
+            evidence,
+            registry.as_deref(),
+            &paths.home,
+        )
+    }) {
         Ok(selected) => selected,
         Err(error) => {
             eprintln!("fleet-launch: {error}");

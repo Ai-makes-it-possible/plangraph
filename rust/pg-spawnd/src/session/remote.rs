@@ -116,7 +116,12 @@ fn send(
     argv.extend(["--host".into(), host.name().into()]);
     argv.extend([
         "--forwarded-placement".into(),
-        serde_json::to_string(&selected.evidence).map_err(|error| error.to_string())?,
+        serde_json::to_string(
+            selected
+                .evidence()
+                .ok_or("missing forwarded placement evidence")?,
+        )
+        .map_err(|error| error.to_string())?,
     ]);
     if let Some(restart) = request.restart.as_ref() {
         argv.extend([
