@@ -1,9 +1,11 @@
 //! What one launch hands to its writer: the status file, the card and the brief.
 use super::*;
 use std::{path::Path, sync::LazyLock};
+use writer_order::Writer;
 
 /// Read the current model ID from the Codex subscription entry in the shipped route catalog.
-fn writer_model() -> &'static str {
+/// The one source of the native writer's model.
+pub(super) fn writer_model() -> &'static str {
     static MODEL: LazyLock<String> = LazyLock::new(|| {
         let catalog: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -21,6 +23,13 @@ fn writer_model() -> &'static str {
 /// Create the native writer card for an individual item.
 pub fn card(item: &Task, repo: &str, review_dir: &str, policy: &Policy) -> Value {
     spawn_card(std::slice::from_ref(item), repo, review_dir, policy)
+}
+
+/// The Writer trailer of a native card: exactly its model and effort.
+fn native_trailer(card: &Value) -> String {
+    let model = card["model"].as_str().expect("feeder card has a model");
+    let effort = card["effort"].as_str().expect("feeder card has an effort");
+    format!("Writer: codex/{model}-{effort} (native-codex spawner run)")
 }
 
 /// The status file of one launch, directly inside the review directory: the file-safe slug of
@@ -121,18 +130,71 @@ pub(super) fn spawn_card(items: &[Task], repo: &str, reviews: &str, policy: &Pol
     }
     c
 }
+/// Where one writer works and reports.
+pub(super) struct Place<'a> {
+    pub repo: &'a str,
+    pub reviews: &'a str,
+    pub status: &'a str,
+    pub host: &'a str,
+}
+/// Bind the exact routed leg to the card and use that same identity in its instructions.
+pub(super) fn launch_text(
+    items: &[Task],
+    place: &Place,
+    policy: &Policy,
+    rules: &str,
+    writer: &Writer,
+) -> (Value, String) {
+    let Place {
+        repo,
+        reviews,
+        status,
+        host,
+    } = *place;
+    let mut card = batch_card(items, repo, reviews, status, policy, host);
+    let native = native_trailer(&card);
+    if writer.leg == WRITER_LEG {
+        let rules = rules.replace("{{writer_trailer}}", &native);
+        return (
+            card,
+            batch_brief(items, &rules, status, &native, &writer.family),
+        );
+    }
+    let trailer = writer.trailer();
+    let fields = card.as_object_mut().expect("spawn card is an object");
+    for native_field in ["run_kind", "push_ref", "effort", "effort_decision"] {
+        fields.remove(native_field);
+    }
+    fields.insert("model".into(), json!(writer.model));
+    if let Some(effort) = &writer.effort {
+        fields.insert("effort".into(), json!(effort));
+    }
+    card["feeder_writer_leg"] = json!(writer.leg);
+    let rules = rules
+        .replace("{{writer_trailer}}", &trailer)
+        .replace(&native, &trailer)
+        .replace("The native worker", "The writer")
+        .replace("native worker", "writer");
+    let assignment = items
+        .iter()
+        .map(|item| brief(item, &rules))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let instructions = format!(
+        "Implement the assigned items in this worktree. Commit your changes and write your batch report to {status}. Review must exclude the {} writer family. Push nothing.\n\n{assignment}",
+        writer.family
+    );
+    (card, instructions)
+}
+
 /// The shared batch writer input (`PLANGRAPH-BATCH-INPUT-V1`) that pg-spawnd renders into the
 /// `# Items` and `# Run values` sections, so a batch gets the batch-writer skill. The native
-/// worker enforces its own fast-check and review policy. The trailer identifies the card's route.
-pub(super) fn batch_brief(items: &[Task], rules: &str, status: &str, card: &Value) -> String {
-    let model = card["model"].as_str().expect("feeder card has a model");
-    let effort = card["effort"].as_str().expect("feeder card has an effort");
-    let trailer = format!("Writer: codex/{model}-{effort} (native-codex spawner run)");
-    let rules = rules.replace("{{writer_trailer}}", &trailer);
+/// worker enforces its own fast-check and review policy. `trailer` identifies the card's route.
+fn batch_brief(items: &[Task], rules: &str, status: &str, trailer: &str, family: &str) -> String {
     if items.len() == 1 {
         return format!(
             "{}\nLane branch: lane/{} - the native worker pushes your accepted head there; commit on the run worktree's detached HEAD and push nothing yourself.\n",
-            brief(&items[0], &rules).trim_end(),
+            brief(&items[0], rules).trim_end(),
             run_name(&items[0].key)
         );
     }
@@ -141,18 +203,18 @@ pub(super) fn batch_brief(items: &[Task], rules: &str, status: &str, card: &Valu
         .map(|t| {
             let title = t.title.lines().next().unwrap_or("").trim();
             json!({"key":t.key, "title":if title.is_empty() { &t.key } else { title },
-                "brief":brief(t, &rules)})
+                "brief":brief(t, rules)})
         })
         .collect();
     let mut trailers: Vec<String> = items
         .iter()
         .map(|t| format!("Plan-Item: {}", t.key))
         .collect();
-    trailers.push(trailer);
+    trailers.push(trailer.into());
     trailers.push("Changelog: a changelog.d/<ITEM>.md fragment, or a Changelog: skip (<reason>) trailer on every commit without one".into());
     let input = json!({"items":named, "run":{
         "name":run_name(&items[0].key), "worktree":"the run worktree (the current directory)",
-        "base":"origin/main at launch", "writer_family":"gpt",
+        "base":"origin/main at launch", "writer_family":family,
         "status_file":status,
         // The native host pushes the accepted head and its receipt itself: no writer push line.
         "push":false,

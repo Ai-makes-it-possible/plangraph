@@ -174,6 +174,18 @@ registration. The Windows watchdog bridge uses the CLI selected by bootstrap,
 even when that executable is outside PATH. The native installer writes the task
 XML and reports Task Scheduler diagnostics when registration fails.
 
+## Compaction window of a launched Claude session
+
+`pg-spawnd session` sets both compaction variables. A role in the host policy's `worker_roles`
+compacts at the handoff cap of its admitted caps and goes on in the same session: the settings file
+is `<state>/launch-settings/worker-<handoff>-<hard>.json` (`role-<role>.json` with a collector), and
+`FLEET_COMPACT_WINDOW` and the 400000 floor do not apply. After the session id is known the launcher
+writes `claude-hooks/ctx-guard-session/<id>.json` below `XDG_STATE_HOME` (else `~/.local/state`),
+mode 0600, with `"off": true`, so the installed guard wrapper gives no handover order; its ready lock
+stays. A failed write warns and keeps the session. A dry run writes nothing and prints the window.
+Every other role keeps the larger of the configured window and hard cap + 50000. A host whose
+settings call `context_guard.py` directly ignores the override.
+
 ## uv in WSL Windows checkouts
 
 The Rust fleet launcher, local seats and native writers set

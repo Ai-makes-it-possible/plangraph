@@ -2,12 +2,17 @@
 use super::{MethodDef, Object, Python, Raw, Result};
 
 mod incident;
+mod note;
 pub(super) mod question;
 
 #[cfg(test)]
 mod fixture;
 #[cfg(test)]
 mod incident_tests;
+#[cfg(test)]
+mod note_tests;
+#[cfg(test)]
+mod priority_inherit_tests;
 #[cfg(test)]
 mod question_tests;
 
@@ -18,7 +23,8 @@ impl Python {
         let class = self.module("plangraph.keeper.store")?.attr("Store")?;
         let bare = class.attr("__new__")?.call(&[&class], &[])?;
         self.bind_spec_prerequisites(&bare)?;
-        self.bind_keeper_rules(&bare)
+        self.bind_keeper_rules(&bare)?;
+        note::install(self)
     }
 
     /// Install the rules that wrap module functions. The create and edit checks run inside

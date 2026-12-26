@@ -1,5 +1,8 @@
+use super::{resume, Driver};
 use regex::Regex;
+use serde_json::{json, Value};
 use std::sync::LazyLock;
+use std::{io::Read, path::Path};
 
 static PROMPT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:^|[\s=;|&(]|\\)read-host(?:[\s;|&)]|$)")
@@ -65,4 +68,92 @@ fn command_problem(line: &str) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Collect outstanding items or report why the writer cannot finish them.
+fn unreported_items(record: &Value) -> Result<Vec<String>, (i32, String)> {
+    let brief = record["manifest"]["brief"].as_str().unwrap_or_default();
+    if crate::role_header::skill_name(brief) != "batch-writer" {
+        return Ok(Vec::new());
+    }
+    let mut declared = pg_spawnd::lane_guard::record_keys(record);
+    let mut status = String::new();
+    if let Some(path) = record["writer_status_path"].as_str() {
+        use pg_spawnd::record_file::{open_record, MAX_RECORD_BYTES};
+        match open_record(Path::new(path)) {
+            Ok(file) => {
+                file.take(MAX_RECORD_BYTES + 1)
+                    .read_to_string(&mut status)
+                    .map_err(|error| (7, format!("writer status: {error}")))?;
+                if status.len() as u64 > MAX_RECORD_BYTES {
+                    return Err((7, "writer status exceeds the file size limit".into()));
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err((7, format!("writer status: {error}"))),
+        }
+    }
+    lint(&status).map_err(|reason| (7, reason))?;
+    for row in status.lines() {
+        let Some((key, detail)) = ["DONE ", "SKIPPED ", "ALREADY DONE "]
+            .into_iter()
+            .find_map(|prefix| row.strip_prefix(prefix))
+            .and_then(|row| row.split_once(' '))
+        else {
+            continue;
+        };
+        if !detail.trim().is_empty() {
+            declared.remove(key);
+        }
+    }
+    let outstanding: Vec<_> = declared.into_iter().collect();
+    if !outstanding.is_empty() {
+        let blocked = status
+            .lines()
+            .filter_map(|row| row.strip_prefix("BLOCKED ").map(str::trim))
+            .find(|reason| !reason.is_empty());
+        if let Some(reason) = blocked {
+            return Err((
+                7,
+                format!(
+                    "batch blocked with {} outstanding: {reason}",
+                    outstanding.join(", ")
+                ),
+            ));
+        }
+    }
+    Ok(outstanding)
+}
+
+/// Continue a batch after a commit or the first time an admitted key needs a status line.
+pub(super) fn continue_batch(
+    driver: &mut impl Driver,
+    record: &mut Value,
+    session: &str,
+    committed: bool,
+) -> Result<bool, (i32, String)> {
+    let open = unreported_items(record)?;
+    if open.is_empty() {
+        return Ok(false);
+    }
+    let next = open.join(", ");
+    let admitted = crate::native_writer_scope::admitted_keys(record);
+    let previous = record["unreported_items"].as_array();
+    let new_admission = open.iter().any(|key| {
+        admitted.contains(key)
+            && !previous.is_some_and(|keys| keys.iter().any(|entry| entry == key.as_str()))
+    });
+    record["unreported_items"] = json!(open);
+    let used = record["batch_continuations"].as_u64().unwrap_or(0);
+    if !(committed || new_admission) || used >= 6 || session.is_empty() {
+        return Err((
+            7,
+            format!("batch incomplete: missing writer status for {next}"),
+        ));
+    }
+    record["batch_continuations"] = json!(used + 1);
+    resume(driver, record, session, &format!(
+        "Continue with {next}. Write and check those items, record DONE or SKIPPED for each item and end your turn."
+    ))?;
+    Ok(true)
 }

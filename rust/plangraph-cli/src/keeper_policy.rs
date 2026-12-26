@@ -15,6 +15,7 @@ mod refresh_observations;
 pub(crate) mod refresh_preview;
 #[cfg(unix)]
 mod spec_gate;
+mod watch_report;
 #[cfg(unix)]
 #[doc(hidden)]
 pub use refresh_preview::deployment::selected_snapshot;

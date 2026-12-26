@@ -75,7 +75,7 @@ and `sample failed:` with the first line of the reason. The daily report carries
 | pg-lane-cleanup.service + .timer | daily `plangraph lane-cleanup --apply` (delete finished branches and close ended probes); needs `lane-cleanup.env` (`PG_GH_REPO`, `PG_LANE_STATE`, `PG_LANE_DELETE_REMOTE`), the site config's App issuer and key file and the App remote; enable the timer only after the dry run was read; see [branch lifetime](../../docs/lane-lifetime.md) | land host |
 | plangraph-container-runner@.service | `plangraph runner container serve` for one private repository per instance ([CI runners](../../docs/operations/ci-runners.md)); not installed by host-sync, enabled by hand after its configuration is written | build host |
 | pg-owner-web.service | `plangraph owner serve`, the owner's write path of the web page. Not activated yet; see [owner web](../../docs/owner-web.md). Needs `~/.config/plangraph/owner-web.toml` (template `owner-web.toml.example`). | keeper host |
-| plangraph-keeper.service | Persistent daemon launched by `plangraph keeper-policy serve-merge-refresh`. Set `PG_KEEPER_PYTHON` for a matching virtualenv. The [Keeper deployment smoke](keeper-deploy.md) checks the new invocation's startup record. The unit has `Restart=always`: the Keeper starts again after any exit that nobody ordered, and `systemctl --user stop` still stops it. On SIGTERM or SIGINT the journal gets one line `keeper: SIGTERM from pid N uid N: COMMAND`. | keeper host |
+| plangraph-keeper.service | Persistent daemon launched by `plangraph keeper-policy serve-merge-refresh` ([Keeper operations](../../docs/keeper-operations.md#scheduled-keeper-merge-close)). Set `PG_KEEPER_PYTHON` for a matching virtualenv. The [Keeper deployment smoke](keeper-deploy.md) checks the new invocation's startup record. The unit has `Restart=always`: the Keeper starts again after any exit that nobody ordered, and `systemctl --user stop` still stops it. On SIGTERM or SIGINT the journal gets one line `keeper: SIGTERM from pid N uid N: COMMAND`. | keeper host |
 | pg-keeper-backup.service + .timer | daily keeper schema dump (restore test, ledger, 14 daily and 8 weekly kept, verified copies on the registry hosts that name a Keeper dump folder); see [keeper backup](../../docs/keeper-backup.md); needs `~/.config/plangraph/keeper-backup.env` (mode 0600, template `keeper-backup.env.example`) | keeper host |
 | plangraph-projector.service | continuous projector run loop (30 s poll): attempts reach the keeper | keeper host |
 | pg-quota-facts@.service + .timer | push the quota snapshot every 5 min to the worker named by the host-link instance; installed, no instance enabled while the feeder is dry; see [publishing](../../docs/writer-feeder.md#publishing-the-quota-snapshot) | keeper host |
@@ -282,6 +282,13 @@ checks that receipt for the same candidate revision before installing. A
 setting and nothing is installed. Each failed binary, Keeper
 whoami, or dry-run spawn probe gets one retry after a short pause. The installed
 `pg-spawnd` runs a read-only state-directory probe within the command timeout.
+Every release receipt must hold the controller programs `plangraph` and
+`pg-spawnd`, and every read-back compares the installed bytes with it and reports
+both paths and digests under `controller`; a receipt without one of them is
+refused. The installed `plangraph` must answer `routing-policy required-seats`
+with `[0,1]` for two test families. A `whoami` or `spawn` probe that names a
+controller program runs the installed one, and the rollout stops when the probe's
+`PATH` reaches another file first (step `controller-path`, restored, no revert).
 Host sync counts a unit failure against rollout health when the unit was running,
 starting or had a previous successful run. It checks the pre-install manager
 and journal state and reports first-start failures separately in the journal.
@@ -553,7 +560,7 @@ rollout, build the entry point with
 The manual installer publishes
 every binary a workspace crate marks in `[package.metadata.plangraph]`
 (`host-binaries`; `optional-host-binaries` for the keeper backup): today
-`pg-spawnd`, `pg-disk-hygiene`, `pg-worktree-sweep`, `plangraph`, `turn-budget-hook`, `pg-telemetry` and `pg-ctx`,
+`pg-spawnd`, `pg-disk-hygiene`, `pg-worktree-sweep`, `plangraph`, `fleet-msg`, `turn-budget-hook`, `pg-telemetry` and `pg-ctx`,
 and a new crate ships by marking itself. It writes them to
 `~/.local/bin` and records the installed Rust tree in
 `${XDG_STATE_HOME:-$HOME/.local/state}/plangraph/release-built-tree`.

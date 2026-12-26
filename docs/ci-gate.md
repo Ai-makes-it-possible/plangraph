@@ -167,8 +167,11 @@ queue run and is no Rust input, and a change of it is not docs only. A registere
 checks or the standalone worker use also runs that suite. A test refuses a page that a
 database test names and the registry does not list. The Rust
 workflow replay checks that the host-install test stays in this partition,
-so the host-install test is registered as a Rust input. The two container files of the
-disposable runner (`setup/runner.Dockerfile`, `setup/proxy.Dockerfile`) are compiled into the CLI and are registered too.
+so the host-install test is registered as a Rust input. The
+guard hook wrapper `tools/hooks/ctx_guard_session.py` is registered too, because
+a fleet launcher test runs it.
+The two container files of the disposable runner (`setup/runner.Dockerfile`,
+`setup/proxy.Dockerfile`) are compiled into the CLI and are registered too.
 
 Every six hours the schedule runs every suite on the default branch. If a
 successful attempt already recorded full coverage of that exact main commit,
@@ -247,7 +250,14 @@ registry at the base. The workflow reads the registry the Rust selector embeds. 
 including spec cards and deploy templates read with `include_str!`, must register those inputs. The tests of the plan
 page and its publisher read page files, graph libraries with their licences, the render examples and
 `docs/keeper-operations.md` this way, so a change to one of them selects Rust. The route test of `owner-web` reads
-`deploy/keeper-proxy/README.md` the same way. Entries support literal paths, one `*`,
+`deploy/keeper-proxy/README.md` the same way, and the setup test of the memory-kill order reads
+`deploy/earlyoom/avoid.regex`.
+The settings-page coverage tests load `configuration/settings-page.toml` from the checkout and the host-profile
+test embeds it, so a change to that file selects Rust.
+The `owner-web` profile tests read `capabilities.d/WEB-LOGIN-AND-USER-PROFILES.toml` to check the profile save
+declaration and `docs/specs/WEB-LOGIN-AND-USER-PROFILES.md` to check which files each login can see and how to
+verify a profile save.
+Entries support literal paths, one `*`,
 or a literal prefix ending in `/**`. Entries prefixed with `worker ` or `postgres ` use literal paths.
 
 The verdict uses the base's [prebuilt policy binary](ci-base-policy.md) when one can be trusted; else it builds `pg-policy` from the event base and calls `--docs-only-gate EVENT BASE HEAD NEEDS_JSON`.

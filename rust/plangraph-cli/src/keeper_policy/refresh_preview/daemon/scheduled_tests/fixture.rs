@@ -107,9 +107,9 @@ impl<'py> Pass<'py> {
 
     /// The same Store over several registered repositories.
     pub(super) fn over(py: &'py Python, repo: &Path, repos: &Value, items: Vec<Value>) -> Self {
-        let harness = Harness::new(py, repo, repos, false);
-        // The daemon installs these at start; the delivery harness does not.
+        // The daemon installs these at start, ahead of the gates of its ready callback.
         py.bind_deployment().unwrap();
+        let harness = Harness::new(py, repo, repos, false);
         let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
         let stub = |value: &Object<'py>| mock.call(&[], &[("return_value", value)]).unwrap();
         let store = &harness.store;

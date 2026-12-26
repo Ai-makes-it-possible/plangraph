@@ -69,6 +69,8 @@ unsafe extern "C" fn report(data: Raw, args: Raw) -> Raw {
             if watched && !apply {
                 let none = builtins.attr("None")?;
                 view.set("_watch_merged_open", &py.select_page(&none)?)?;
+                // The close gate judges this reader's report before the route checks it.
+                view.set("_watch_report", &builtins.attr("True")?)?;
             }
             let args = [&view, &principal, &body, &need];
             let Some(reply) = original.call_preserving_error(&args, || Ok(()))? else {

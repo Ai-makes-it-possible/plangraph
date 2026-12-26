@@ -50,7 +50,10 @@ pub(super) fn batch(report: &Value, count: u64, alert: bool) -> Result<Value, St
               "deployment_pending_count": duties.len(),
               // The oversight alarm on overdue merges reads these two from the state file.
               "merged_open": report["merged_open"],
-              "merged_open_unread": report["merged_open_unread"]}),
+              "merged_open_unread": report["merged_open_unread"],
+              // Named for the reader of the hourly report: what was not read, and what moved on.
+              "unread_projects": report["unread_projects"],
+              "moved_projects": report["moved_projects"]}),
     )
 }
 
@@ -82,9 +85,13 @@ mod tests {
             "deployment_pending": [{"key":"demo:A"}],
             "merged_open": [{"key":"demo:A"}],
             "merged_open_unread": ["demo:B"],
+            "unread_projects": ["cold"],
+            "moved_projects": ["demo"],
         });
         let batch = batch(&report, 2, false).unwrap();
         assert_eq!(batch["merged_open"], report["merged_open"]);
+        assert_eq!(batch["unread_projects"], report["unread_projects"]);
+        assert_eq!(batch["moved_projects"], report["moved_projects"]);
         assert_eq!(batch["merged_open_unread"], report["merged_open_unread"]);
         assert_eq!(batch["deployment_pending_count"], 1);
         assert_eq!(batch["deployment_pending"][0]["key"], "demo:A");

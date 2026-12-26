@@ -5,14 +5,14 @@ use crate::oversight::config::{Config, BUILTIN, RUNNER_PERIOD};
 use crate::oversight::finding::{Remind, Severity, Signal};
 use crate::oversight::inbox::Reading;
 use crate::oversight::probe_fake::FakeProbe;
-use crate::oversight::runner::{record_unrecorded, run_checks, Runtime};
+use crate::oversight::runner::{run_checks, Runtime};
 
 /// A fake client that drains its spool before its own message, as the real one does: a message
 /// to `a-stalled` hangs it, `away` is only queued, `bare` gets no sequence. It notes every
 /// message it takes in `taken`.
 #[cfg(unix)]
 fn fake_client(home: &std::path::Path) {
-    let bin = home.join(".local/bin");
+    let bin = home.join("code/plangraph/tools");
     std::fs::create_dir_all(&bin).unwrap();
     let script = format!(
         "#!/bin/sh\nshift\nif [ \"$1\" = --msg-id ]; then id=$2; to=$4; else id=1f; to=$1; fi\n\
@@ -29,6 +29,36 @@ fn fake_client(home: &std::path::Path) {
         bin.join("fleet-msg"),
         &script,
     );
+}
+
+/// Where the checkout of the fixture home holds the client.
+#[cfg(unix)]
+fn client_of(home: &std::path::Path) -> std::path::PathBuf {
+    home.join("code/plangraph/tools/fleet-msg")
+}
+
+#[cfg(unix)]
+fn runtime(home: &std::path::Path) -> Runtime {
+    Runtime {
+        env: Default::default(),
+        home: home.into(),
+        host: "fixture".into(),
+        roles: Default::default(),
+        config: Config::parse(BUILTIN).unwrap(),
+        probe: std::sync::Arc::new(FakeProbe::default()),
+    }
+}
+
+/// One delivery from the fixture home.
+#[cfg(unix)]
+fn sent(
+    store: &Store,
+    home: &std::path::Path,
+    spool: &std::path::Path,
+    urgent: &[Finding],
+    end: Instant,
+) -> Result<Option<Vec<String>>, String> {
+    delivery(store, &runtime(home), 1, spool, urgent, end, &mut |_| ())
 }
 
 /// The messages the fake client took.
@@ -58,15 +88,16 @@ fn each_recipient_has_its_own_time_and_only_a_receipt_counts() {
         .map(str::to_owned)
         .to_vec();
     let spool = home.path().join("spool");
+    let client = client_of(home.path());
     let end = Instant::now() + Duration::from_secs(75);
-    let mut send = bus(home.path(), &spool, &urgent, end);
+    let mut send = bus(&client, &spool, &urgent, end);
     assert!(send("a-stalled", "line").is_err());
     std::fs::remove_file(spool.join("new.json")).unwrap();
     let queued = send("away", "line").unwrap_err();
     assert_eq!(queued, "fleet-msg queued the line, not sent");
     assert_eq!(send("bare", "line").unwrap_err(), "delivery not confirmed");
     assert_eq!(send("quick", "line"), Ok(()));
-    let mut late = bus(home.path(), &spool, &urgent, Instant::now());
+    let mut late = bus(&client, &spool, &urgent, Instant::now());
     assert!(late("quick", "line").unwrap_err().contains("no time left"));
     assert_eq!(taken(home.path()), "quick 1f\n");
 }
@@ -80,8 +111,9 @@ fn no_command_starts_after_the_end_of_the_run() {
     let store = Store::new(&home.path().join("state"));
     let urgent = fire(&store, 1, Severity::Urgent);
     let spool = home.path().join("spool");
+    let client = client_of(home.path());
     let end = Instant::now() + Duration::from_secs(2);
-    let mut send = bus(home.path(), &spool, &urgent, end);
+    let mut send = bus(&client, &spool, &urgent, end);
     assert_eq!(send("overseer", "line"), Ok(()));
     std::thread::sleep(Duration::from_millis(2100));
     let late = send("overseer", "line").unwrap_err();
@@ -102,7 +134,7 @@ fn an_old_message_to_a_stalled_recipient_holds_back_no_other() {
     let mut urgent = fire(&store, 1, Severity::Urgent);
     urgent[0].to = ["a-stalled", "b-healthy"].map(str::to_owned).to_vec();
     let end = Instant::now() + Duration::from_secs(6);
-    let failed = delivery(&store, home.path(), &spool, &urgent, end).unwrap();
+    let failed = sent(&store, home.path(), &spool, &urgent, end).unwrap();
     assert_eq!(failed, Some(Vec::new()));
     assert!(taken(home.path()).starts_with("b-healthy 1f\n"));
     assert!(spool.join("old.json").exists() && spool.join("new.json").exists());
@@ -121,13 +153,13 @@ fn a_run_that_finds_the_delivery_taken_leaves_every_line_due() {
     let end = || Instant::now() + Duration::from_secs(30);
     let urgent = fire(&store, 1, Severity::Urgent);
     let other = crate::atomic::lock(&store.root.join("delivery")).unwrap();
-    let skipped = delivery(&store, home.path(), &spool, &urgent, end()).unwrap();
+    let skipped = sent(&store, home.path(), &spool, &urgent, end()).unwrap();
     assert_eq!(skipped, None);
     assert_eq!(taken(home.path()), "");
     drop(other);
     let urgent = fire(&store, 2, Severity::Urgent);
     assert_eq!(urgent.len(), 1);
-    delivery(&store, home.path(), &spool, &urgent, end()).unwrap();
+    sent(&store, home.path(), &spool, &urgent, end()).unwrap();
     assert_eq!(taken(home.path()), "overseer 1f\n");
     assert!(fire(&store, 3, Severity::Urgent).is_empty());
 }
@@ -145,7 +177,7 @@ fn the_next_run_delivers_what_a_killed_run_left_behind() {
     let store = Store::new(&home.path().join("state"));
     let kept = std::fs::read(spool.join("kept.json")).unwrap();
     let end = Instant::now() + Duration::from_secs(30);
-    delivery(&store, home.path(), &spool, &[], end).unwrap();
+    sent(&store, home.path(), &spool, &[], end).unwrap();
     assert_eq!(taken(home.path()), "quick left\n");
     assert!(!spool.join("left.json").exists() && !spool.join("oversight/left.json").exists());
     assert_eq!(std::fs::read(spool.join("kept.json")).unwrap(), kept);
@@ -167,8 +199,9 @@ fn a_linked_staging_folder_is_left_alone() {
     let store = Store::new(&home.path().join("state"));
     let urgent = fire(&store, 1, Severity::Urgent);
     let end = Instant::now() + Duration::from_secs(30);
-    delivery(&store, home.path(), &spool, &urgent, end).unwrap();
-    let mut send = bus(home.path(), &spool, &urgent, end);
+    sent(&store, home.path(), &spool, &urgent, end).unwrap();
+    let client = client_of(home.path());
+    let mut send = bus(&client, &spool, &urgent, end);
     let refused = send("overseer", "line").unwrap_err();
     assert_eq!(refused, "the staging folder is not a directory");
     assert!(spool.join("kept.json").exists() && foreign.join("other.json").exists());
@@ -185,11 +218,13 @@ fn a_failed_receipt_write_is_filed_and_the_next_recipient_is_still_tried() {
     let urgent = two_reminders(&store);
     let mut held = None;
     let mut tried = Vec::new();
-    let unrecorded = deliver(&store, &urgent, |role, _| {
+    let mut log = |_: &str| ();
+    let send = |role: &str, _: &str| {
         tried.push(role.to_owned());
         held = (role == "a-first").then(|| crate::atomic::lock(&store.root.join("inbox")).unwrap());
         Ok(())
-    });
+    };
+    let unrecorded = deliver(&store, &urgent, 1, send, &mut log);
     drop(held);
     assert_eq!(tried, ["a-first", "b-second"]);
     assert_eq!(unrecorded.len(), 1, "{unrecorded:?}");
@@ -243,11 +278,12 @@ fn a_receipt_is_stored_before_the_next_recipient_is_tried() {
     let store = Store::new(dir.path());
     let urgent = two_reminders(&store);
     let mut seen = Vec::new();
-    deliver(&store, &urgent, |role, _| {
+    let send = |role: &str, _: &str| {
         let inbox = store.read().unwrap();
         seen.push((role.to_owned(), inbox.list("a-first", 1)[0].told.is_some()));
         Ok(())
-    });
+    };
+    deliver(&store, &urgent, 1, send, &mut |_| ());
     let order = [("a-first", false), ("b-second", true)];
     assert_eq!(seen, order.map(|(role, told)| (role.to_owned(), told)));
 }

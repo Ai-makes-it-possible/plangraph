@@ -112,7 +112,7 @@ pub fn check_text(text: &str) -> Vec<String> {
 }
 
 /// The `## ` sections outside code fences: heading text and the lines up to the next heading.
-fn sections<'a>(lines: &[&'a str]) -> Vec<(String, Vec<&'a str>)> {
+pub(crate) fn sections<'a>(lines: &[&'a str]) -> Vec<(String, Vec<&'a str>)> {
     let mut out: Vec<(String, Vec<&str>)> = Vec::new();
     let mut fenced = false;
     for line in lines {

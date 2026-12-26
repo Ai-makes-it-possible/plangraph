@@ -12,6 +12,7 @@ fn reading(host: &str, free: u64, name: &str) -> Reading {
             name: name.to_owned(),
             rss_mb: 30,
         }],
+        killed: None,
     }
 }
 
@@ -56,4 +57,18 @@ fn spawnd_rss_oversight_ignores_stale_or_replaced_instances() {
     sample.instance.as_mut().unwrap().start_ticks += 1;
     std::fs::write(path, serde_json::to_vec(&sample).unwrap()).unwrap();
     assert!(rss_sample(state.path(), proc_root, 100).is_none());
+}
+
+/// The registry may name this computer by an alias; it is still read without a route.
+#[test]
+fn an_alias_that_names_this_computer_is_read_directly() {
+    let registry = json!({"version": 1, "self": "Here", "hosts": [{
+        "id": "box-a", "aliases": ["here"], "transport": "ssh", "env": {}, "os": "linux",
+        "state_dir": "/tmp/state",
+        "caps": {"max_runs": 1, "max_writers": 1, "max_seats": 1, "max_sessions": 1,
+                 "mem_floor_mb": 1024},
+        "warmup": {"warmup_s": 1, "ramp_mb": {}}, "session_mb": 1024,
+        "roles": ["implement"], "repos": {}}]});
+    let registry = HostRegistry::from_json_str(&registry.to_string()).unwrap();
+    assert_eq!(route(&registry, "box-a"), Ok(Vec::new()));
 }

@@ -74,7 +74,7 @@ deploy manifest. The host profile projects the selected build drive's
 `plangraph/sccache` directory as `SCCACHE_DIR` into `plangraph.env`. Provision
 that directory and stop the previous unmanaged sccache instance before enabling
 the service. Set `SCCACHE_CACHE_SIZE` in that
-file to override the service's `20G` cap, then restart the service.
+file to override the service's `20G` cap, then restart the service. Its compiles are [killed first under memory pressure](../deploy/oom-policy.md#who-is-killed-first).
 The service uses the pinned static binary and requires unprivileged user
 namespaces for the daemon's executable restriction. Host writers and fast
 checks use the build account that owns the service socket.
@@ -572,18 +572,17 @@ names each undelivered alert with the exit code of
 
 ### Oversight handoff
 
-The keeper host runs oversight every minute. The [oversight inbox guide](operations/oversight-inbox.md)
-covers schedules, collection, acknowledgements and the failed-unit baseline.
-The same guide describes `units.service-failed` (one line per failed manifest
-unit) and `keeper.waiting`, which replaced the Python oversight-check unit.
-A failed unit of the manifest is named also when its file is gone, and a forced
-`oversight run --check host.load` neither files nor clears the overflow finding and takes up no line to send.
-On workers, `plangraph oversight run --check feeder.notice` reads persisted feeder
-counters and warns when a current host and notice kind spans 24 hours. See the
-[feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions).
-If the host registry is unreadable, `feeder.error` still reports failure events
-and flags incomplete idle-place coverage. `feeder.silent` and `hold.unowned`
-continue to check the local timer and hold state.
+The keeper host runs oversight every minute. The [oversight inbox guide](operations/oversight-inbox.md) covers
+schedules, collection, acknowledgements and the failed-unit baseline. For `plangraph-keeper.service`, `timer.noisy`
+reads the errors from every journal line. The same guide describes `units.service-failed` (one line per failed
+manifest unit) and `keeper.waiting`, which replaced the Python oversight-check unit.
+[`sessions.waiting`](operations/oversight-inbox.md#sessions-waiting) reports a project that stands still. A failed
+unit of the manifest is named also when its file is gone, and a forced `oversight run --check host.load` neither files
+nor clears the overflow finding and takes up no line to send. On workers, `plangraph oversight run --check
+feeder.notice` reads persisted feeder counters and warns when a current host and notice kind spans 24 hours. See the
+[feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions). If the host registry is unreadable,
+`feeder.error` still reports failure events and flags incomplete idle-place coverage. `feeder.silent` and
+`hold.unowned` continue to check the local timer and hold state.
 
 `feeder.error` also reads the recorded ticks in `feeder/shadow.json`, dry ticks
 included. When every recorded tick has ended in an error for 15 minutes it raises
@@ -638,18 +637,17 @@ finding in the local inbox.
 Train failure attribution can also use named failures in the local CI Watch
 ledger that match a train part's frozen PR and head.
 
-Resume digests can call `plangraph oversight inbox --role overseer --open`.
-The hourly `runs.failure-reasons` check prints daily totals and per-host counts
-from the configured spawner records in that inbox, including for `attended-impl`.
-It reports missing run inventories and invalid terminal records as coverage gaps.
-New fix lanes attach to the experiment's active Keeper goal. The same goal
-registration check is used for the standing main CI goal.
-See the [run failure reasons experiment](specs/RUN-FAILURE-REASONS-WATCHED-AND-FIXED.md)
-for the Keeper item rules and measurement.
-CI Watch sends same-attempt Rust timeout advisories to this inbox after a
-successful CI run. The finding includes the run, attempt and test timings.
-Handoff checks can call `plangraph oversight handoff-check`, which exits 2 and
-prints unresolved findings when friction is unacknowledged or coverage is incomplete.
+Resume digests can call `plangraph oversight inbox --role overseer --open`. The hourly `runs.failure-reasons` check
+prints daily totals and per-host counts from the configured spawner records in that inbox, including for
+`attended-impl`. It reports missing run inventories and invalid terminal records as coverage gaps. New fix lanes
+attach to the experiment's active Keeper goal. The same goal registration check is used for the standing main CI goal.
+See the [run failure reasons experiment](specs/RUN-FAILURE-REASONS-WATCHED-AND-FIXED.md) for the Keeper item rules and
+measurement. CI Watch sends same-attempt Rust timeout advisories to this inbox after a successful CI run. The finding
+includes the run, attempt and test timings. Handoff checks can call `plangraph oversight handoff-check`, which exits 2
+and prints unresolved findings when friction is unacknowledged or coverage is incomplete. The status card of a session
+is checked by the separate release binary [`handoff-check`](fleet-sync.md#handoff-check), which `host-sync` puts on
+`PATH`. The inbox also holds a [live-page alarm](../deploy/README.md#live-page) that could not be delivered, as
+`live-page.alarm-command` or `live-page.keeper-incident`.
 
 For a green PR into main, the inbox and resume digest print
 `READY <pr> <head> since <time>: merge?` after an hour with both exact-head
@@ -805,7 +803,7 @@ expressed as a fraction. Equal scores are ordered by load, then pressure.
 Linux `pg-spawnd serve` includes `rss` and `rss_over_cap` in `plangraph_agent_health`.
 It writes the sample to `spawnd-rss.json` when the state directory exists. It reads VmRSS
 from the serving process and binds the sample to the boot, PID and process start time. The local
-`host.memory` oversight check reports a cap crossing from a fresh sample of that instance.
+`host.memory` oversight check reports a cap crossing from a fresh sample of that instance. It also [names each process killed for memory](../deploy/oom-policy.md#which-process-was-killed).
 
 Set `PG_SPAWND_RSS_CAP_BYTES` in the service environment to the observed steady-state
 byte count when it exceeds the 1,000,000,000-byte default. Set
@@ -938,10 +936,13 @@ folder that is no member is not read. Each registered hook program also carries 
 controller that cannot read a newer candidate's hook settings prints `WARN` and
 leaves that check to the candidate CLI.
 
-Each call of the candidate CLI has a time budget: 540 seconds for activation,
-120 seconds for planning, readback and owner lookup. A call that runs out of
-time names the step, the budget and, on Linux, the last child command seen
-under the candidate CLI.
+One released binary is `fleet-msg`: it runs the fleet bus client that sends [urgent
+lines](operations/oversight-inbox.md), from any folder. A release prints the path of a client that is missing.
+`fleet-msg --version` alone is answered by the released program itself, so the health probe needs no checkout.
+
+Each call of the candidate CLI has a time budget: 540 seconds for activation, 120 seconds for planning, readback and
+owner lookup. A call that runs out of time names the step, the budget and, on Linux, the last child command seen under
+the candidate CLI.
 
 Release recovery and failure observations wait up to ten seconds for inbox
 contention. A timeout leaves the previous findings intact and reports the inbox
@@ -981,3 +982,12 @@ must identify a complete PostgreSQL 16 tool directory.
 `plangraph lane-cleanup --apply` signs the land App's token itself, so a host needs no separate
 GitHub tool for it: the site config's `land_app.issuer` and the App's private key file (mode 0600,
 `land_app.key_file`). The dry run needs neither. Setup and refusals: [lane lifetime](lane-lifetime.md#the-land-app-token).
+
+## Settings files and pages
+
+- `plangraph settings-export` writes the settings in force; see [the page Settings](settings-page.md).
+- `host-sync --install-env throughput` writes `~/.config/plangraph/throughput.env`, including the run
+  folder of the spawner's state folder. A file that exists gets only the run folder, and only when the
+  name is missing. See [throughput telemetry](throughput-telemetry.md).
+- `plangraph-cli` checks a web address of the [owner web settings](owner-web.md#configuration) with the
+  `url` crate, by the rules that a browser applies to it.
