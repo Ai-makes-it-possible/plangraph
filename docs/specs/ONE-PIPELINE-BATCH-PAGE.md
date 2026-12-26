@@ -31,4 +31,6 @@ A local writer receipt is bound to a run record for the controller's own compute
 
 On publication, the first broken stage among Pick through Land requests a Keeper incident for pipeline-plan. The publisher resolves the stage owner from a unique original `plangraph:ONE-PIPELINE-<lane>-` item in the plan. Lane H1 owns Pick, B1 owns Place and claim, B4 owns Write and check and Land, and B3 owns Review. A completed owner can receive a linked Keeper regression. The existing live-page alert ledger remembers delivery by batch. Install and watch and Close display the incident recorded by B6.
 
+The publisher loads the private-word list before delivering pipeline incidents. A masked batch ID uses the same stable alias in the incident, the alert ledger and `batches.json`. The publisher withholds private owner keys and evidence links. An unreadable list holds back both pipeline incidents and batch rows.
+
 The coordinator verifies the live result after the producers and transport land. Use one batch with all eight stages and proof, and another batch with a stored wait reason. The release makes the same input available to the nightly reader without scheduling another collection.

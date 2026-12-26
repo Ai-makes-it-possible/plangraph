@@ -1,1 +1,1 @@
-- Now shows each recent batch on its writer computer with eight receipt stages, proof links and recorded wait reasons.
+- Now shows each recent batch on its writer computer with eight receipt stages, proof links and recorded wait reasons. Pipeline incidents use the same masked batch identifiers as the page.

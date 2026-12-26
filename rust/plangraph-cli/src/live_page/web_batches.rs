@@ -2,7 +2,8 @@
 use super::{web_history, web_release::Files};
 use crate::throughput::batches::{self, Batch, Stage};
 use pg_worker_core::{
-    lane_delete::valid_sha, private_words::PrivateWords, run::record::valid_item_key,
+    lane_delete::valid_sha, private_words::PrivateWords, redact::redact,
+    run::record::valid_item_key,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -13,7 +14,7 @@ use std::{
 
 pub(super) const FILE: &str = "batches.json";
 
-/// Read the same already published plan and fleet labels used by Now.
+/// Publish from the plan and fleet labels used by Now, and apply the mask before reporting faults.
 pub(super) fn publish(
     files: &mut Files,
     env: &BTreeMap<String, String>,
@@ -47,14 +48,21 @@ pub(super) fn publish(
         .into_iter()
         .filter(|row| row.repository == repo)
         .collect();
-    report(&rows, &plan, alarm);
     let words = crate::settings_page::words(env);
+    if let Some(words) = words.as_ref() {
+        report(&rows, &plan, words, alarm);
+    }
     let bytes = data(rows, &plan, &groups, &agents, words.as_ref(), now, reason);
     files.insert(FILE.into(), bytes);
 }
 
-/// Resolve a stage's owner from the plan item for that lane, and deliver the first fault only.
-pub(super) fn report(rows: &[Batch], plan: &Value, mut alarm: impl FnMut(&str, &str, &str)) {
+/// Deliver only the first fault to the lane owner, using the same identifier as the public batch.
+pub(super) fn report(
+    rows: &[Batch],
+    plan: &Value,
+    words: &PrivateWords,
+    mut alarm: impl FnMut(&str, &str, &str),
+) {
     for batch in rows {
         let Some(step) = batch.first_broken() else {
             continue;
@@ -80,14 +88,37 @@ pub(super) fn report(rows: &[Batch], plan: &Value, mut alarm: impl FnMut(&str, &
                         .rsplit_once("-REGRESSION-")
                         .is_some_and(|(_, number)| number.parse::<u64>().is_ok())
             });
-        if let Some(owner) = owners.next().filter(|_| owners.next().is_none()) {
-            let id = format!("pipeline-batch:{}", batch.id);
-            let message = format!("pipeline-plan: batch {} broke at {stage}.", batch.id);
-            alarm(&id, owner, &message);
-        } else {
+        let Some(owner) = owners.next().filter(|_| owners.next().is_none()) else {
             eprintln!("live-page: no unique incident item for pipeline stage {stage}");
+            continue;
+        };
+        let Some(batch_id) = public_batch_id(words, &batch.id) else {
+            continue;
+        };
+        let id = format!("pipeline-batch:{batch_id}");
+        let message = format!("pipeline-plan: batch {batch_id} broke at {stage}.");
+        if [id.as_str(), owner, message.as_str()]
+            .into_iter()
+            .all(|text| allows_public_text(words, text))
+        {
+            alarm(&id, owner, &message);
         }
     }
+}
+
+/// Use a stable alias when the receipt identifier would be masked.
+fn public_batch_id(words: &PrivateWords, id: &str) -> Option<String> {
+    if words.mask(id) == id {
+        return Some(id.into());
+    }
+    let alias = format!("batch-{:x}", Sha256::digest(id.as_bytes()));
+    allows_public_text(words, &alias).then_some(alias)
+}
+
+/// Check configured private words in text built from public keys or verified references.
+/// The generic redactor also masks commit SHAs and the publisher's own batch aliases.
+fn allows_public_text(words: &PrivateWords, text: &str) -> bool {
+    words.mask(text) == redact(text)
 }
 
 /// Retain only public items and known computer labels, with the current private-word policy.
@@ -123,6 +154,7 @@ fn data(
                 .is_some_and(|name| !hidden.contains(name))
         })
         .filter_map(|row| row["key"].as_str())
+        .filter(|key| allows_public_text(words, key))
         .collect();
     let computers: BTreeSet<_> = web_history::hosts(agents)
         .map(|(_, name, _)| name)
@@ -133,15 +165,16 @@ fn data(
         {
             return false;
         }
-        if words.mask(&batch.id) != batch.id {
-            // The general-purpose redactor also masks opaque writer run IDs.
-            batch.id = format!("batch-{:x}", Sha256::digest(batch.id.as_bytes()));
-        }
+        let Some(id) = public_batch_id(words, &batch.id) else {
+            return false;
+        };
+        batch.id = id;
         if !computers.contains(batch.computer.as_str())
             || words.mask(&batch.computer) != batch.computer
         {
             batch.computer.clear();
         }
+        let public_link = |link: String| proof_link(words, &batch.repository, &keys, &link);
         for step in &mut batch.steps {
             step.reason = step
                 .reason
@@ -150,21 +183,15 @@ fn data(
             step.link = step
                 .link
                 .take()
-                .and_then(|link| proof_link(&batch.repository, &keys, &link))
+                .and_then(public_link)
                 .or_else(|| step.at.map(|_| format!("./{FILE}")));
-            step.incident = step
-                .incident
-                .take()
-                .and_then(|link| proof_link(&batch.repository, &keys, &link));
+            step.incident = step.incident.take().and_then(public_link);
             step.proofs.retain_mut(|proof| {
                 let Some(line) = public_text(words, &proof.line) else {
                     return false;
                 };
                 proof.line = line;
-                proof.link = proof
-                    .link
-                    .take()
-                    .and_then(|link| proof_link(&batch.repository, &keys, &link));
+                proof.link = proof.link.take().and_then(public_link);
                 true
             });
         }
@@ -193,13 +220,19 @@ fn public_text(words: &PrivateWords, text: &str) -> Option<String> {
     Some(words.mask(text))
 }
 
-/// Link only to the published snapshot, visible plan items or this repository's GitHub evidence.
-fn proof_link(repo: &str, keys: &BTreeSet<&str>, text: &str) -> Option<String> {
+/// Keep policy-safe links to the snapshot, visible items or this repository's GitHub evidence.
+fn proof_link(
+    words: &PrivateWords,
+    repo: &str,
+    keys: &BTreeSet<&str>,
+    text: &str,
+) -> Option<String> {
     if text == format!("./{FILE}") {
         return Some(text.into());
     }
     if keys.contains(text) && valid_item_key(text) {
-        return Some(format!("#sel={text}"));
+        let link = format!("#sel={text}");
+        return allows_public_text(words, &link).then_some(link);
     }
     let tail = text
         .strip_prefix("https://github.com/")?
@@ -214,7 +247,7 @@ fn proof_link(repo: &str, keys: &BTreeSet<&str>, text: &str) -> Option<String> {
         }
         _ => false,
     };
-    valid.then(|| text.to_owned())
+    (valid && allows_public_text(words, text)).then(|| text.to_owned())
 }
 
 #[cfg(test)]
