@@ -144,17 +144,18 @@
     "KeyOnly": {"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"]},
     "Claim": {"type": "object", "properties": {"key": {"type": "string"}, "epoch": {"type": "integer"}, "lease_until": {"type": "string"}}, "required": ["key", "epoch", "lease_until"]},
     "Heartbeat": {"type": "object", "properties": {"key": {"type": "string"}, "epoch": {"type": "integer"}, "lease_until": {"type": "string"}, "idle_hours": {"type": "number", "minimum": 2}}, "required": ["key", "epoch", "lease_until"]},
-    "ClaimWatchdogRequest": {"type": "object", "properties": {
-      "shadow": {"type": "boolean"}, "after": {"type": "string"},
-      "delivery": {"oneOf": [
-        {"type": "null"},
-        {"type": "object", "properties": {"pending_after": {"type": "integer", "minimum": 0}}, "required": ["pending_after"], "additionalProperties": false},
-        {"type": "object", "properties": {"accepted": {"type": "integer", "minimum": 1}}, "required": ["accepted"], "additionalProperties": false}
-      ]}
-    }, "additionalProperties": false,
-      "if": {"required": ["delivery"], "properties": {"delivery": {"type": "object"}}},
-      "then": {"properties": {"shadow": {"const": false}, "after": {"const": ""}}}
-    },
+    "ClaimWatchdogRequest": {"oneOf": [
+      {"type": "object", "properties": {
+        "shadow": {"type": "boolean"}, "after": {"type": "string"}, "delivery": {"type": "null"}
+      }, "additionalProperties": false},
+      {"type": "object", "required": ["delivery"], "properties": {
+        "shadow": {"type": "boolean", "const": false}, "after": {"const": ""},
+        "delivery": {"type": "object", "oneOf": [
+          {"type": "object", "properties": {"pending_after": {"type": "integer", "minimum": 0}}, "required": ["pending_after"], "additionalProperties": false},
+          {"type": "object", "properties": {"accepted": {"type": "integer", "minimum": 1}}, "required": ["accepted"], "additionalProperties": false}
+        ]}
+      }, "additionalProperties": false}
+    ]},
     "ClaimWatchdogResponse": {"oneOf": [
       {"$ref": "#/$defs/ClaimWatchdogPage"},
       {"$ref": "#/$defs/ClaimWatchdogPending"},
@@ -172,8 +173,9 @@
     "ClaimWatchdogPending": {"type": "object", "required": ["pending"], "properties": {
       "pending": {"type": "array", "maxItems": 50, "items": {"type": "object", "required": ["id", "notice"], "properties": {
         "id": {"type": "integer", "minimum": 1},
-        "notice": {"$ref": "#/$defs/ClaimWatchdogRow", "required": ["epoch", "holder", "last_work", "idle_hours"], "properties": {
-          "action": {"const": "released"}, "alert": {"const": true}, "holder": {"type": "string"},
+        "notice": {"type": "object", "required": ["key", "epoch", "holder", "last_work", "idle_hours", "action", "alert"], "properties": {
+          "key": {"type": "string"}, "epoch": {"type": "integer"}, "holder": {"type": "string"},
+          "action": {"const": "released"}, "alert": {"type": "boolean", "const": true},
           "last_work": {"type": "integer"}, "idle_hours": {"type": "number", "minimum": 6}
         }}
       }}}

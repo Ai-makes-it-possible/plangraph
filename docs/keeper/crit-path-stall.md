@@ -47,14 +47,22 @@ message to the same recipients. At six hours, release is eligible for priorities
 A protected decision can hold an exact epoch with the cell
 `HOLD idle-claim PROJECT:KEY EPOCH UTC-EXPIRY`. A malformed hold naming the claim
 leaves its eligibility unreadable. The release rechecks the live claim and
-repository refs after the external reads. The final protected hold read has a
-250 ms I/O budget inside the transaction. If it times out, the claim stays
-with its current holder and the observation is reported as `hold_unreadable`.
+repository refs after the external reads. Keeper fetches and parses the
+protected decisions at a pinned origin commit outside the request lock. The
+release transaction checks origin's main head with a five-second budget. If
+the head changed or cannot be confirmed, the claim stays with its current
+holder and the observation is reported as `hold_unreadable`.
 Keeper records the incident, release, and any release notice in one transaction
 using the ordinary release's project and track floors.
 
 The scheduled command budgets 20 seconds per run for pending release notice
-requests and sends. A notice stays eligible for retry for 24 hours after
-release. Keeper retains the audit row after expiry. Dispatch uses stable message
-IDs and remembers each successful send in `claim-watchdog.json` beside the
-config. Keeper acknowledges a notice after both recipients' sends are accepted.
+requests, sends, and acknowledgements. If the budget expires, the claim scan
+continues and the command exits nonzero. An interrupted pass saves its last
+attempted notice ID in `claim-watchdog-pending.json` beside the config. The next
+pass resumes after that ID. After reaching the end of the queue, the following
+pass starts with the oldest outstanding notice.
+
+A notice stays eligible for retry for 24 hours after release. Keeper retains
+the audit row after expiry. Dispatch uses stable message IDs and remembers each
+successful send in `claim-watchdog.json` beside the config. Keeper acknowledges
+a notice after both recipients' sends are accepted.

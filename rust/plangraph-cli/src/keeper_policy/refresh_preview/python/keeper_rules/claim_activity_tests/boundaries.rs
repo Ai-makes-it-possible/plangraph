@@ -33,64 +33,6 @@ pub(super) fn release_candidate(py: &Python, fixture: &Fixture<'_>) -> Value {
     claim["epoch"].clone()
 }
 
-static LATE_HOLD: MethodDef = method(c"fixture_late_claim_hold", late_hold);
-static READ_LATE_HOLD: MethodDef = method(c"fixture_read_late_hold", read_late_hold);
-
-/// Read the late hold only if Keeper has tightened the locked I/O budget.
-unsafe extern "C" fn read_late_hold(payload: Raw, args: Raw) -> Raw {
-    invoke(payload, args, |py, rows, _| {
-        let timing = py.module("plangraph.keeper.timing")?;
-        let limit: f64 = timing.method("io_timeout", &[&py.int(8)?])?.decode_json()?;
-        if limit > 0.25 {
-            return Err("late hold exceeded its I/O budget".into());
-        }
-        Ok(Some(rows))
-    })
-}
-
-/// Publish the hold after observation, when the principal is rechecked in the transaction.
-unsafe extern "C" fn late_hold(payload: Raw, args: Raw) -> Raw {
-    invoke(payload, args, |_, payload, args| {
-        let result = payload
-            .tuple_at(0)?
-            .forward_preserving_error(&args, || Ok(()))?;
-        if result.is_some() && payload.tuple_at(1)?.attr("in_transaction")?.truth()? {
-            payload
-                .tuple_at(2)?
-                .set("side_effect", &payload.tuple_at(3)?)?;
-        }
-        Ok(result)
-    })
-}
-
-/// A protected hold appearing after observation keeps the live claim.
-#[test]
-fn claim_activity_watchdog_rechecks_a_late_hold_inside_the_transaction() {
-    let Some(py) = interpreter_for(
-        module_path!(),
-        "claim_activity_watchdog_rechecks_a_late_hold_inside_the_transaction",
-    ) else {
-        return;
-    };
-    let fixture = Fixture::unbound(&py);
-    let decisions = watchdog_fixture(&py, &fixture, true);
-    let epoch = release_candidate(&py, &fixture);
-    let hold = format!(
-        "| D-1 | demo | HOLD idle-claim {KEY} {epoch} 2027-03-01T00:00:00Z | routing | review |"
-    );
-    let rows = py.json(&json!({"D-1":[hold]})).unwrap();
-    let read = py.scoped_callable(&READ_LATE_HOLD, &rows).unwrap();
-    let original = fixture.store.attr("_check_principal").unwrap();
-    let payload = py
-        .arguments(&[&original, &fixture.conn, &decisions, &read])
-        .unwrap();
-    let callback = py.scoped_callable(&LATE_HOLD, &payload).unwrap();
-    fixture.store.set("_check_principal", &callback).unwrap();
-    let digest = watchdog(&py, &fixture, "router", false).unwrap();
-    assert_eq!(digest["idle_claims"][0]["action"], "held");
-    assert_eq!(fixture.show(KEY)["state"], "claimed");
-}
-
 /// Follow the real route cursor across size limits and the same evaluator across an expired budget.
 #[test]
 fn claim_activity_watchdog_visits_each_claim_across_size_and_budget_pages() {

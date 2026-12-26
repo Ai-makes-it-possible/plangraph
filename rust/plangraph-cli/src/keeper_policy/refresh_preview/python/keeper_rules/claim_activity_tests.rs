@@ -9,6 +9,8 @@ const KEY: &str = "demo:LAMPS";
 
 mod boundaries;
 mod episodes;
+mod origin;
+use origin::{git, watchdog_fixture};
 
 /// Set the fixture's clock without altering timers or elapsed time on the host.
 fn clock<'py>(py: &'py Python, fixture: &Fixture<'py>) -> Object<'py> {
@@ -137,95 +139,6 @@ fn keeper_handler<'py>(py: &'py Python, fixture: &Fixture<'py>) -> Object<'py> {
     server.set("store", &fixture.store).unwrap();
     handler.set("server", &server).unwrap();
     handler
-}
-
-/// Supply deterministic local refs and a protected decision read for the daemon bindings.
-fn watchdog_fixture<'py>(py: &'py Python, fixture: &Fixture<'py>, alerts: bool) -> Object<'py> {
-    let config = py
-        .module("types")
-        .unwrap()
-        .method("SimpleNamespace", &[])
-        .unwrap();
-    config
-        .set(
-            "_data",
-            &py.json(&json!({
-                "claim_watchdog":{"alerts":alerts,"release":true,"routing_principal":"router"}
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-    let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
-    let daemon = py.module("plangraph.keeper.daemon").unwrap();
-    let stub = mock
-        .call(&[], &[("return_value", &py.int(0).unwrap())])
-        .unwrap();
-    daemon.set("run", &stub).unwrap();
-    assert_eq!(py.run_daemon(&config, &py.dict().unwrap()), Ok(0));
-
-    let repo = fixture.root.path();
-    git(repo, &["init", "-q", "-b", "main"], START - 1);
-    git(
-        repo,
-        &["commit", "-q", "--allow-empty", "-m", "Base"],
-        START - 1,
-    );
-    let track = repo.join("track");
-    std::fs::create_dir(&track).unwrap();
-    git(&track, &["init", "-q", "-b", "main"], START - 1);
-    git(
-        &track,
-        &["commit", "-q", "--allow-empty", "-m", "Track base"],
-        START - 1,
-    );
-    let context = fixture.store.attr("ctx").unwrap();
-    let adapter = py
-        .module("plangraph.keeper.evidence_git")
-        .unwrap()
-        .attr("GitAdapter")
-        .unwrap();
-    context
-        .set(
-            "git",
-            &adapter
-                .call(
-                    &[&py.json(&json!({"demo":repo,"demo/fixture":track})).unwrap()],
-                    &[],
-                )
-                .unwrap(),
-        )
-        .unwrap();
-    let decisions = mock
-        .call(&[], &[("return_value", &py.dict().unwrap())])
-        .unwrap();
-    let adapter = context.attr("decisions").unwrap();
-    adapter.set("_rows_strict", &decisions).unwrap();
-    adapter
-        .set(
-            "_from_origin",
-            &py.module("builtins").unwrap().attr("True").unwrap(),
-        )
-        .unwrap();
-    decisions
-}
-
-/// Git commits at a controlled time with an identity confined to the child command.
-fn git(path: &std::path::Path, args: &[&str], at: i64) {
-    let date = format!("@{at} +0000");
-    let output = std::process::Command::new("git")
-        .current_dir(path)
-        .env("GIT_AUTHOR_DATE", &date)
-        .env("GIT_COMMITTER_DATE", &date)
-        .args([
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-        ])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
 }
 
 /// Verify the alert threshold, cross-lane work, a dated hold, and the atomic idle release.

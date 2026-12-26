@@ -1,5 +1,5 @@
 //! One read of the decisions per request, taken before the request lock.
-mod head;
+pub(super) mod head;
 
 use super::{
     batch::{invoke, method},

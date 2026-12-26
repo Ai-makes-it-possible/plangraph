@@ -128,3 +128,101 @@ printf '%s\n200\napplication/json\n%s' "$reply" "${#reply}"
     .unwrap();
     assert!(run(false).contains("\"key\":\"demo:NEXT\""));
 }
+
+/// An old notice that uses the remaining budget leaves the next notice first on the next pass.
+#[test]
+fn scheduled_claim_watchdog_resumes_after_a_budget_limited_notice() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let site = root.join("site.toml");
+    fs::write(&site, "[paths]\nfleet_msg = '~/fleet-msg'\n").unwrap();
+    fs::write(root.join("fixture.token"), "fixture").unwrap();
+    // The first empty poll spends enough time to leave less than one send timeout.
+    write_executable(
+        root.join("curl"),
+        r#"#!/bin/sh
+dir=${0%/*}
+case "$*" in
+    *'"pending_after":0'*)
+        if [ ! -e "$dir/polled" ]; then
+            : > "$dir/polled"
+            sleep 14
+            reply='{"pending":[]}'
+        else
+            reply=$(cat "$dir/pending.json")
+        fi;;
+    *'"pending_after":1'*)
+        reply=$(cat "$dir/newer.json");;
+    *'"pending_after":'*)
+        reply='{"pending":[]}';;
+    *'"accepted":2'*)
+        rm -f "$dir/newer.json"
+        printf '%s' '{"pending":[]}' > "$dir/newer.json"
+        reply='{"accepted":2}';;
+    *)
+        reply='{"idle_claims":[{"key":"demo:NEW","action":"released","alert":true}]}';;
+esac
+printf '%s\n200\napplication/json\n%s' "$reply" "${#reply}"
+"#,
+    );
+    write_executable(
+        root.join("fleet-msg"),
+        r#"#!/bin/sh
+dir=${0%/*}
+printf '%s\n' "$6" >> "$dir/attempts"
+case "$6" in demo:OLD*) sleep 30;; esac
+printf '%s\n' 'queued'
+"#,
+    );
+    let notice = |id, key| {
+        json!({"id":id, "notice":{
+            "key":key,"action":"released","alert":true,"epoch":1,"holder":"routing",
+            "last_work":1_800_000_000,"idle_hours":7.0
+        }})
+    };
+    let old = notice(1, "demo:OLD");
+    let new = notice(2, "demo:NEW");
+    fs::write(
+        root.join("pending.json"),
+        json!({"pending":[old, new]}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("newer.json"),
+        json!({"pending":[new]}).to_string(),
+    )
+    .unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args(["keeper-policy", "claim-watchdog", "--config"])
+            .arg(root.join("keeper.json"))
+            .env_clear()
+            .env("HOME", root)
+            .env(
+                "PATH",
+                std::env::join_paths([root, std::path::Path::new("/usr/bin")]).unwrap(),
+            )
+            .env("PG_URL", "http://keeper.invalid")
+            .env("PG_TOKEN_FILE", root.join("fixture.token"))
+            .env("PG_KEEPER_PYTHON", "/usr/bin/true")
+            .env("PLANGRAPH_SITE_CONFIG", &site)
+            .output()
+            .unwrap()
+    };
+    let first = run();
+    assert!(!first.status.success(), "{first:?}");
+    assert!(
+        String::from_utf8_lossy(&first.stderr).contains("pending delivery budget exhausted"),
+        "{first:?}"
+    );
+    let attempts = || fs::read_to_string(root.join("attempts")).unwrap();
+    assert_eq!(attempts().lines().count(), 1, "{}", attempts());
+    let second = run();
+    assert!(second.status.success(), "{second:?}");
+    let attempts = attempts();
+    assert_eq!(attempts.lines().count(), 2, "{attempts}");
+    assert!(
+        attempts.lines().nth(1).unwrap().starts_with("demo:NEW "),
+        "{attempts}"
+    );
+}

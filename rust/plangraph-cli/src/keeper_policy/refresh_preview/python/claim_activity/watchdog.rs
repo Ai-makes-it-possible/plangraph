@@ -7,6 +7,7 @@ use super::{activity, audit, scalar, Log, COMMIT};
 use crate::keeper_policy::claim_activity::{seconds, Activity, Claim, RELEASE_SECONDS};
 use crate::keeper_policy::refresh_preview::python::{
     batch::{invoke, method},
+    decision_reads::head::UNDER_LOCK_SECONDS,
     delivery::refused,
     deployment::query,
     part_reconcile::AUDITED,
@@ -19,7 +20,6 @@ use std::time::{Duration, Instant};
 
 const VERB: &str = "claim_watchdog";
 const CLAIM_BUDGET: Duration = Duration::from_secs(8);
-const HOLD_RECHECK_BUDGET: Duration = Duration::from_millis(250);
 const PAGE_BUDGET: Duration = Duration::from_secs(40);
 const PAGE_SIZE: libc::c_long = 250;
 static WATCH: MethodDef = method(c"native_claim_watchdog", watch);
@@ -153,9 +153,12 @@ pub(in crate::keeper_policy::refresh_preview::python) fn evaluate(
         alerts: alert,
         release: apply,
     };
+    // A live release may also need to confirm the protected origin under the lock.
+    let claim_budget =
+        CLAIM_BUDGET + Duration::from_secs(if apply { UNDER_LOCK_SECONDS as u64 } else { 0 });
     for index in 0..count {
         if index == PAGE_SIZE
-            || (index > 0 && deadline.saturating_duration_since(Instant::now()) < CLAIM_BUDGET)
+            || (index > 0 && deadline.saturating_duration_since(Instant::now()) < claim_budget)
         {
             return Ok(json!({"idle_claims":report,"next_after":after}));
         }
@@ -218,7 +221,7 @@ fn check_claim<'py>(
             || {
                 decisions
                     .as_ref()
-                    .map(|adapter| hold::expiry(py, adapter, &claim))
+                    .map(|adapter| hold::read(py, adapter, &claim))
             },
         )
     });
@@ -264,7 +267,7 @@ fn settle<'py>(
     principal: &Object<'py>,
     seen: &Claim,
     facts: Activity,
-    scanned: &refs::Observation,
+    scanned: &refs::Observation<'_>,
     effects: Effects,
 ) -> Result<Option<&'static str>> {
     let key = py.text(&seen.key)?;
@@ -305,20 +308,17 @@ fn settle<'py>(
     if idle < RELEASE_SECONDS || !claim.high_priority() {
         return Ok(Some("idle"));
     }
-    match &scanned.hold {
-        Some(Ok(Some(expiry))) if *expiry > clock => return Ok(Some("held")),
+    let hold = match &scanned.hold {
+        Some(Ok(hold)) if hold.expiry.is_some_and(|expiry| expiry > clock) => {
+            return Ok(Some("held"))
+        }
         Some(Ok(_)) if !effects.release => return Ok(Some("would_release")),
-        Some(Ok(_)) => {}
+        Some(Ok(hold)) => hold,
         Some(Err(_)) => return Ok(Some("hold_unreadable")),
         None => return Ok(Some("idle")),
-    }
-    let decisions = store.method("_adapter", &[&py.text("decisions")?])?;
-    match refs::bounded(py, Instant::now() + HOLD_RECHECK_BUDGET, || {
-        hold::expiry(py, &decisions, &claim)
-    }) {
-        Ok(Some(expiry)) if expiry > clock => return Ok(Some("held")),
-        Ok(_) => {}
-        Err(_) => return Ok(Some("hold_unreadable")),
+    };
+    if !hold.document.is_current()? {
+        return Ok(Some("hold_unreadable"));
     }
     let (now, clock) = current_time(py, store)?;
     if !claim.live(clock) {

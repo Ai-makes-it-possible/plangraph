@@ -16,7 +16,7 @@ const UNCHECKED: &str = "the decisions could not be checked, send it again";
 const THREE_MOVES: &str = "the decisions changed three times while this request ran, send it again";
 const MOVED_LATE: &str = "the decisions changed while this request ran, send it again";
 /// The limit of the one question asked while the request holds the lock.
-const UNDER_LOCK_SECONDS: i32 = 5;
+pub(in crate::keeper_policy::refresh_preview::python) const UNDER_LOCK_SECONDS: i32 = 5;
 /// The class of this code's own signal, kept where the commit hook finds it.
 const SIGNAL: &str = "_NativeDecisionsMoved";
 
@@ -72,7 +72,7 @@ unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
             }
         }
         match read_at_a_commit(py, &adapter)? {
-            Ok((head, text)) => {
+            Ok(Document { head, text, .. }) => {
                 // The first commit stays: a later read of a newer one counts as moved.
                 scoped(|scope| {
                     scope.head.get_or_insert(head);
@@ -179,11 +179,32 @@ fn within<'py, T>(
     })
 }
 
-type Read<'py> = std::result::Result<(String, Object<'py>), &'static str>;
+/// A protected document and the origin to check before using it for a write.
+pub(in crate::keeper_policy::refresh_preview::python) struct Document<'py> {
+    head: String,
+    pub(in crate::keeper_policy::refresh_preview::python) text: Object<'py>,
+    origin: Beside<'py>,
+}
+
+impl Document<'_> {
+    /// Confirm the observed commit without another fetch or credential lookup.
+    pub(in crate::keeper_policy::refresh_preview::python) fn is_current(&self) -> Result<bool> {
+        let py = self.origin.py;
+        within(py, &py.int(UNDER_LOCK_SECONDS.into())?, |over| {
+            Ok(self
+                .origin
+                .remote_head(over)?
+                .is_ok_and(|head| head == self.head))
+        })
+    }
+}
 
 /// One read of the document and of the commit that holds it, inside the adapter's time limit.
 /// A failure is the name of the origin reader's error for the step that failed.
-fn read_at_a_commit<'py>(py: &'py Python, adapter: &Object<'py>) -> Result<Read<'py>> {
+pub(in crate::keeper_policy::refresh_preview::python) fn read_at_a_commit<'py>(
+    py: &'py Python,
+    adapter: &Object<'py>,
+) -> Result<std::result::Result<Document<'py>, &'static str>> {
     let timing = py.module("plangraph.keeper.timing")?;
     let limit = timing.method("io_timeout", &[&adapter.attr("_read_timeout_s")?])?;
     within(py, &limit, |over| {
@@ -211,7 +232,11 @@ fn read_at_a_commit<'py>(py: &'py Python, adapter: &Object<'py>) -> Result<Read<
         Ok(if over()? {
             Err(UNREAD)
         } else {
-            Ok((head, text))
+            Ok(Document {
+                head,
+                text,
+                origin: at,
+            })
         })
     })
 }
@@ -228,14 +253,14 @@ fn recording_a_refusal(py: &Python) -> Result<bool> {
 
 type Head = std::result::Result<String, (&'static str, &'static str)>;
 
-/// The remote's main now. A failure is the refusal to give: its code and its reason.
-fn remote_head(py: &Python, adapter: &Object<'_>) -> Result<Head> {
-    within(py, &py.int(UNDER_LOCK_SECONDS.into())?, |over| {
-        let at = Beside::new(py, adapter)?;
+impl Beside<'_> {
+    /// The remote's main now, using the environment prepared for this origin.
+    fn remote_head(&self, over: &dyn Fn() -> Result<bool>) -> Result<Head> {
         let ask = ["ls-remote", "origin", "refs/heads/main"];
-        let head = match at.git(&ask, UNDER_LOCK_SECONDS)? {
+        let head = match self.git(&ask, UNDER_LOCK_SECONDS)? {
             // The pattern also matches longer names that end in it.
-            Some(out) => py
+            Some(out) => self
+                .py
                 .decode(&out)?
                 .lines()
                 .find_map(|line| line.strip_suffix("\trefs/heads/main"))
@@ -248,7 +273,7 @@ fn remote_head(py: &Python, adapter: &Object<'_>) -> Result<Head> {
         } else {
             head.ok_or(("evidence_unverified", UNREADABLE))
         })
-    })
+    }
 }
 
 /// Before a request that took the decisions commits, make sure they still stand.
@@ -269,7 +294,10 @@ unsafe extern "C" fn commit(original: Raw, args: Raw) -> Raw {
             // The server holds its adapter for as long as it serves.
             unsafe { (py.0.incref)(address as Raw) };
             let adapter = py.object(address as Raw, "decisions adapter")?;
-            match remote_head(py, &adapter)? {
+            let head = within(py, &py.int(UNDER_LOCK_SECONDS.into())?, |over| {
+                Beside::new(py, &adapter)?.remote_head(over)
+            })?;
+            match head {
                 Err((code, reason)) => return refused(py, code, reason),
                 Ok(now) if now != used => return moved(py),
                 Ok(_) => {}

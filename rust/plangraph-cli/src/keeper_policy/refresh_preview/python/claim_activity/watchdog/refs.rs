@@ -1,5 +1,5 @@
 //! Verify exact Plan-Item trailers against a bounded, pinned set of lane tips.
-use super::{Claim, Object, Python, Result};
+use super::{hold::Hold, Claim, Object, Python, Result};
 use crate::keeper_policy::{deploy_snapshot::objects::trailer_values, is_commit_id};
 use pg_worker_core::host_command::capture_with_stdout_limit;
 use std::{
@@ -9,13 +9,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) struct Observation {
+pub(super) struct Observation<'py> {
     pins: Pins,
     pub(super) commits: BTreeSet<String>,
-    pub(super) hold: Option<Result<Option<i64>>>,
+    pub(super) hold: Option<Result<Hold<'py>>>,
 }
 
-impl Observation {
+impl Observation<'_> {
     /// The same release floors used by the ordinary Keeper release verb.
     pub(super) fn bases(&self) -> &BTreeMap<String, String> {
         &self.pins.bases
@@ -105,15 +105,15 @@ fn pin(py: &Python, git: &Object<'_>, item: &Object<'_>, claim: &Claim) -> Resul
 }
 
 /// Scan immutable tips, check the decision if needed, then verify that the lane tips stayed pinned.
-pub(super) fn observe(
-    py: &Python,
+pub(super) fn observe<'py>(
+    py: &'py Python,
     git: &Object<'_>,
     item: &Object<'_>,
     claim: &Claim,
     acquired: i64,
     deadline: Instant,
-    read_hold: impl FnOnce() -> Option<Result<Option<i64>>>,
-) -> Result<Observation> {
+    read_hold: impl FnOnce() -> Option<Result<Hold<'py>>>,
+) -> Result<Observation<'py>> {
     bounded(py, deadline, || {
         let pinned = pin(py, git, item, claim)?;
         let commits = py.native(|| {
