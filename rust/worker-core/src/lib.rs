@@ -42,6 +42,7 @@ pub mod finalize_promote;
 pub mod finalize_publish;
 pub mod fleet_alarm_delivery;
 pub mod fleet_cap_resolver;
+pub mod fleet_collect;
 pub mod fleet_foundation_tick;
 pub mod fleet_owner_lease;
 pub mod fleet_owner_store;

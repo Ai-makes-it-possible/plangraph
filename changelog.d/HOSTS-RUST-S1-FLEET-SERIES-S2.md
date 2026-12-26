@@ -1,0 +1,3 @@
+- Publish minute fleet histories and shared placement inputs on workers, refusing failed readiness and occupied writer places.
+- Apply the native admission cap's run accounting to fleet placement, report unknown writer occupancy, and preserve decision rows during concurrent journal appends.
+- Monitor the fleet sampler timer at its one-minute cadence.

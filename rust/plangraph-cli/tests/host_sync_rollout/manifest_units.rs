@@ -1,4 +1,6 @@
 use super::*;
+#[path = "fleet_series.rs"]
+mod fleet_series;
 
 /// Publish another fixture revision with a role-scoped service and timer.
 pub(super) fn with_units() -> Fixture {
@@ -7,11 +9,10 @@ pub(super) fn with_units() -> Fixture {
 
 /// Publish the fixture family from the specified directory under deploy.
 fn with_units_in(directory: &str) -> Fixture {
-    let mut fixture = Fixture::new();
-    Fixture::git_at(&fixture.repo, &["merge", "--ff-only", &fixture.tip]);
-    fs::write(
-        fixture.repo.join("deploy/manifest.toml"),
-        format!(
+    deploy_units(
+        directory,
+        "keeper",
+        &format!(
             r#"
 [[unit]]
 name = "pg-feeder"
@@ -22,20 +23,27 @@ hold_file = "observer.off"
 first_run = "observer runs"
 "#
         ),
+        &[
+            (
+                "pg-feeder.service",
+                include_str!("../../../../deploy/systemd/pg-feeder.service"),
+            ),
+            (
+                "pg-feeder.timer",
+                include_str!("../../../../deploy/systemd/pg-feeder.timer"),
+            ),
+        ],
     )
-    .unwrap();
+}
+
+/// Publish a manifest and its units, then set the fixture host's deployment role.
+fn deploy_units(directory: &str, role: &str, manifest: &str, units: &[(&str, &str)]) -> Fixture {
+    let mut fixture = Fixture::new();
+    Fixture::git_at(&fixture.repo, &["merge", "--ff-only", &fixture.tip]);
+    fs::write(fixture.repo.join("deploy/manifest.toml"), manifest).unwrap();
     let dir = fixture.repo.join("deploy").join(directory);
     fs::create_dir_all(&dir).unwrap();
-    for (name, body) in [
-        (
-            "pg-feeder.service",
-            include_str!("../../../../deploy/systemd/pg-feeder.service"),
-        ),
-        (
-            "pg-feeder.timer",
-            include_str!("../../../../deploy/systemd/pg-feeder.timer"),
-        ),
-    ] {
+    for (name, body) in units {
         fs::write(dir.join(name), body).unwrap();
     }
     Fixture::git_at(&fixture.repo, &["add", "deploy"]);
@@ -60,7 +68,7 @@ first_run = "observer runs"
     fs::write(pulls, pr.to_string()).unwrap();
     let config = fixture.home.join(".config/plangraph");
     fs::create_dir_all(&config).unwrap();
-    fs::write(config.join("host-roles"), "keeper\n").unwrap();
+    fs::write(config.join("host-roles"), format!("{role}\n")).unwrap();
     write_systemctl(&fixture);
     fixture.checks(Some("success"));
     fixture

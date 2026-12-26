@@ -177,9 +177,9 @@ from reusing a pre-launch measurement to over-admit.
 Unknown hosts refuse. The facts host must be the spawner's configured host name.
 Policy lookup tries that full name, then the computer's id, then the first DNS
 label ([computer names](#one-name-per-computer)). Keep private full-name overrides
-in a local policy file. Counting uses the same case-insensitive DNS/alias identity
-as admission. Registry IDs/aliases from `~/.config/plangraph/hosts.json` and optional
-policy `[host_aliases]` mappings resolve host names; explicit policy aliases win.
+in a local policy file. Feeder writer counts and fleet occupancy share a case-insensitive
+resolver for registry names, former host names and DNS names. The feeder reads registry aliases
+from `~/.config/plangraph/hosts.json` and gives explicit policy `[host_aliases]` precedence.
 A facts host inconsistent with registry `self` or `PLANGRAPH_HOST_NAME` refuses;
 active writers with no host refuse instead of silently counting zero.
 

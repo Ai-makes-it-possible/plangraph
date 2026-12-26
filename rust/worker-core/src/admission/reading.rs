@@ -4,17 +4,18 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) const MAX_AGE_S: u64 = crate::host_readiness::MAX_AGE_SECS;
 
-pub(crate) fn age(now: u64, ts: u64, name: &str) -> Result<(), String> {
+/// Refuse old or future evidence while keeping the kind of evidence in the diagnostic.
+pub(crate) fn age(now: u64, ts: u64, name: &str, limit: u64) -> Result<(), String> {
     let elapsed = now
         .checked_sub(ts)
         .ok_or_else(|| format!("unknown: future {name}"))?;
-    if elapsed > MAX_AGE_S {
+    if elapsed > limit {
         return Err(format!("unknown: {name} {elapsed} s old"));
     }
     Ok(())
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct HostReading {
     pub host: String,
     #[serde(default)]
@@ -22,6 +23,10 @@ pub struct HostReading {
     pub ts: u64,
     pub reachable: bool,
     pub placement_open: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running_writers: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer_occupancy_refusal: Option<String>,
     #[serde(default)]
     pub controller: bool,
     #[serde(default)]
@@ -44,6 +49,8 @@ pub struct HostReading {
     #[serde(default)]
     pub top_rss: Option<Vec<Rss>>,
     pub capabilities: Option<Capabilities>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readiness_refusal: Option<String>,
 }
 
 pub(crate) fn nonnegative(value: Option<f64>, name: &str) -> Result<f64, String> {
@@ -53,6 +60,11 @@ pub(crate) fn nonnegative(value: Option<f64>, name: &str) -> Result<f64, String>
 }
 
 impl HostReading {
+    /// Close full hosts and preserve closures already supplied by the collector or replay.
+    pub(crate) fn apply_writer_capacity(&mut self, capacity: u64) {
+        self.placement_open &= self.running_writers.unwrap_or(0) < capacity;
+    }
+
     /// One line of the readings a placement decision rests on, for the decision log.
     pub(crate) fn inputs(&self) -> String {
         let gib = |bytes: Option<u64>| bytes.map_or("?".into(), |b| (b >> 30).to_string());
