@@ -72,6 +72,7 @@ fn resumed_host_uses_current_runtime_evidence() {
     let physical = home.join("physical");
     fs::create_dir(&physical).unwrap();
     symlink(&physical, home.join("alias")).unwrap();
+    let physical = physical.canonicalize().unwrap();
     let transcript = transcript_path(&config, physical.to_str().unwrap(), "handle");
     let alias_transcript = transcript_path(&config, home.join("alias").to_str().unwrap(), "handle");
     let mut rec = resumed(&home);
@@ -132,6 +133,12 @@ fn resumed_host_uses_current_runtime_evidence() {
     assert!(!host.claude_worker_gone(&rec));
     publish(json!({"job02":reused}), BOUNDARY + 1);
     assert!(host.claude_worker_gone(&rec));
+    publish(
+        json!({"unidentified":{"pid":70,"procStart":12}}),
+        BOUNDARY + 1,
+    );
+    assert!(!host.claude_worker_gone(&rec));
+    publish(json!({"job02":reused}), BOUNDARY + 1);
     put(
         &host.proc_root.join("91/stat"),
         format!("91 (owner) R {} 18", ["0"; 18].join(" ")),

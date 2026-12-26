@@ -58,8 +58,11 @@ in its own process group. The wrapper holds the stable
 The wrapper syncs its PID and start time in the claim's private JSON sidecar
 before starting the agent. It records that dispatch is about to begin before
 exec. The agent receives the original session handle and validated findings as
-separate arguments. Claude retains saved model, effort, permission mode, MCP
-and settings. Codex retains saved model, effort, sandbox and approval policy.
+separate arguments. Claude retains saved model, effort, permission mode, MCP,
+settings, denied tools and appended system prompt. Legacy records use the fleet
+permission mode and role's tool restrictions when those fields are absent. The
+system prompt is appended when the launch record contains its text. Codex
+retains saved model, effort, sandbox and approval policy.
 A Codex record with Claude-specific settings is refused as
 `unsupported-resume-settings`. A successful exec records
 the child PID and start time and the exact prompt used. If the agent exits
@@ -73,9 +76,12 @@ for the same claim even after releasing the lock.
 `tick` reconciles saved claims and considers the earliest eligible round for the
 newest launch in a stopped lane, even when a predecessor stopped later. A live
 record, pending stop or unresolved claim defers new admission for the lane and
-logs its cause. The stop snapshot, reviewed sidecar, lane status
+logs its cause for the first waiting round without an active claim. Admission
+and findings reaper diagnostics leave the launch record untouched. The stop
+snapshot, reviewed sidecar, lane status
 and checkout HEAD must agree. The wrapper rechecks the original worktree's
-identity and cleanliness before exec. Unreadable launch records defer admission.
+identity and cleanliness before exec. Unreadable launch records defer admission
+and log once until the next successful scan of the launch directory.
 A claim stays on its original host. `--resume-min-available-mib` sets the minimum
 available RAM (default 2048 MiB). Each successful wrapper spawn reserves one
 floor's worth of memory in the current tick while its usage may be catching up.
@@ -86,7 +92,8 @@ Claude and Codex acknowledge with a complete user message in the same transcript
 after the claimed offset. Its joined text must equal the prompt byte for byte.
 OpenCode acknowledges with the wrapper's positive exec receipt for that claim.
 After 60 seconds without a receipt, the tick logs `resume-receipt-pending` for
-an ambiguous claim and continues watching it. After 60 seconds from admission,
+an ambiguous claim and continues watching it. Each distinct receipt diagnostic
+is recorded once per claim. After 60 seconds from admission,
 the tick can retire an unpublished owner or a wrapper that recorded it had not
 started dispatch. The tick takes the same claim lock and rereads the sidecar
 before recording failure, so a delayed wrapper cannot start the retired claim.

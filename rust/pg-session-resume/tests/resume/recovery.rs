@@ -31,37 +31,66 @@ fn absent_owner_receipt_retries_only_after_recovery_and_delay() {
     assert_eq!(t.host.claims[1].round, 1);
 }
 
+/// Only explicit pre-dispatch evidence permits a retry. Pending and legacy execs stay owned.
 #[test]
-fn unpublished_exec_stays_ambiguous_and_reports_once() {
-    let mut t = Trial::new("opencode");
-    t.tick(2048);
-    let id = t.host.claims[0].id.clone();
-    t.sidecar(&id, false);
-    let path = t
-        .rig
-        ._dir
-        .path()
-        .join(format!("launch/resume-claims/{id}.json"));
-    let mut body = common::read(&path);
-    for key in ["child", "launched_at", "launched_ns", "prompt"] {
-        body[key] = Value::Null;
-    }
-    body["spawned"] = json!(false);
-    fs::write(path, body.to_string()).unwrap();
-    for age in [60, 300] {
-        t.host.now = START + age;
+fn unpublished_exec_retries_only_when_the_wrapper_never_dispatched() {
+    for pending in [Some(false), Some(true), None] {
+        let mut t = Trial::new("opencode");
         t.tick(2048);
-        assert_eq!(t.host.claims.len(), 1);
+        let id = t.host.claims[0].id.clone();
+        t.sidecar(&id, false);
+        let dir = t.rig._dir.path().join("launch/resume-claims");
+        let path = dir.join(format!("{id}.json"));
+        let mut body = common::read(&path);
+        for key in ["child", "launched_at", "launched_ns", "prompt"] {
+            body[key] = Value::Null;
+        }
+        body["spawned"] = json!(false);
+        if let Some(pending) = pending {
+            body["exec_pending"] = json!(pending);
+        }
+        fs::write(path, body.to_string()).unwrap();
+
+        let lock = Lock::acquire(&dir.join(format!("{id}.lock"))).unwrap();
+        t.host.now = START + 60;
+        t.tick(2048);
         assert!(t.row()["resume"]["claim"]["failed_at"].is_null());
-    }
-    assert_eq!(
-        t.host
+        assert!(t
+            .host
             .lines
             .iter()
-            .filter(|l| l.contains("reason=exec-outcome-unknown"))
-            .count(),
-        1
-    );
+            .any(|l| l.contains("reason=claim-lock-busy")));
+        drop(lock);
+        t.tick(2048);
+        if pending == Some(false) {
+            assert_eq!(
+                t.row()["resume"]["claim"]["failure"],
+                "wrapper-exited-before-exec"
+            );
+            assert_eq!(t.row()["resume"]["claim"]["failed_at"], START + 60);
+            t.host.now = START + 119;
+            t.tick(2048);
+            assert_eq!(t.host.claims.len(), 1);
+            t.host.now += 1;
+            t.tick(2048);
+            assert_eq!(t.host.claims.len(), 2);
+            assert_ne!(t.host.claims[1].id, id);
+            assert_eq!(t.host.claims[1].round, 1);
+        } else {
+            t.host.now = START + 300;
+            t.tick(2048);
+            assert_eq!(t.host.claims.len(), 1);
+            assert!(t.row()["resume"]["claim"]["failed_at"].is_null());
+            assert_eq!(
+                t.host
+                    .lines
+                    .iter()
+                    .filter(|l| l.contains("reason=exec-outcome-unknown"))
+                    .count(),
+                1
+            );
+        }
+    }
 }
 
 #[test]
@@ -114,6 +143,7 @@ fn newer_launch_wins_even_when_predecessor_stopped_later() {
     assert_eq!(lane_copy(&t.rig)["launch_run"], "run-a");
 }
 
+/// Lane blockers leave live records untouched and diagnose only waiting rounds.
 #[test]
 fn other_rows_with_live_pending_or_claim_evidence_veto_admission() {
     for kind in ["live", "pending-stop", "unresolved-claim"] {
@@ -122,34 +152,60 @@ fn other_rows_with_live_pending_or_claim_evidence_veto_admission() {
         older["session_name"] = json!("other");
         older["ts"] = json!(900);
         older["resume"]["launch_ts"] = json!(900);
+        let legacy_claim = json!({
+            "id":"other-claim", "lane":"lane-a", "round":1, "head":HEAD,
+            "cwd":t.rig.wt, "offset":0, "number":1
+        });
         let path = t.rig.cfg.launch_dir.join("other.json");
         match kind {
             "live" => {
                 older["state"] = json!("running");
                 older.as_object_mut().unwrap().remove("stopped_ts");
+                older["resume"]["claim"] = legacy_claim;
             }
-            "pending-stop" => fs::write(path.with_extension("pending"), "{}").unwrap(),
-            _ => {
-                older["resume"]["claim"] = json!({
-                    "id":"other-claim", "lane":"lane-a", "round":1, "head":HEAD,
-                    "cwd":t.rig.wt, "offset":0, "number":1
-                })
+            "pending-stop" => {
+                older["resume"]["sequence"] = json!(1);
+                let mut stop = older["resume"].clone();
+                stop["phase"] = json!("stopped");
+                stop["reason"] = json!("idle");
+                fs::write(path.with_extension("pending"), stop.to_string()).unwrap();
             }
+            _ => older["resume"]["claim"] = legacy_claim,
         }
         fs::write(&path, older.to_string()).unwrap();
+        write(&t.rig, "lane-a.findings.0000000002.txt", "Later findings.");
         for _ in 0..2 {
             t.tick(2048);
             assert!(t.host.claims.is_empty(), "{kind}");
+            if kind == "unresolved-claim" {
+                assert_eq!(common::read(&path)["resume"]["claim"]["claimed_at"], START);
+                t.host.now += 1;
+            }
         }
-        assert_eq!(
-            t.host
+        let round = if kind == "unresolved-claim" { 2 } else { 1 };
+        let notices: Vec<_> = t
+            .host
+            .lines
+            .iter()
+            .filter(|l| l.contains(&format!("reason=lane-{kind}")))
+            .collect();
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].contains(&format!("round={round} ")));
+        if kind == "pending-stop" {
+            assert_eq!(reap_idle(&mut t.host, &t.rig.cfg), 0);
+            assert!(!path.with_extension("pending").exists());
+            assert!(path.exists());
+            assert!(t
+                .host
                 .lines
                 .iter()
-                .filter(|l| l.contains(&format!("reason=lane-{kind}")))
-                .count(),
-            1
-        );
-        fs::remove_file(path).unwrap();
+                .any(|l| l.starts_with("event=stop name=other ")));
+        } else {
+            if kind == "live" {
+                assert_eq!(common::read(&path), older);
+            }
+            fs::remove_file(path).unwrap();
+        }
         t.tick(2048);
         assert_eq!(t.host.claims.len(), 1);
     }
@@ -171,11 +227,18 @@ fn transcript_receipt_rejects_unreadable_identity_but_accepts_reused_pid() {
     assert_eq!(t.row()["resume"]["round"], 1);
 }
 
+/// A Claude claim awaiting its transcript owns its round even before the roster appears.
 #[test]
 fn a_late_claude_roster_entry_recovers_stop_target() {
     let mut t = Trial::new("claude");
     t.tick(2048);
     t.sidecar(&t.host.claims[0].id, false);
+    t.tick(2048);
+    assert!(!t
+        .host
+        .lines
+        .iter()
+        .any(|line| line.contains("reason=lane-unresolved-claim")));
     t.user(PROMPT);
     t.tick(2048);
     assert!(t.row()["job_id"].is_null());
@@ -237,25 +300,31 @@ fn simultaneous_lane_admissions_reserve_ram() {
         .any(|l| l.contains("lane=lane-b") && l.contains("reason=ram-insufficient")));
 }
 
+/// A repaired scan ends one incident so a later failure gets its own diagnostic.
 #[test]
-fn unreadable_launch_record_defers_without_repeating_the_log() {
+fn unreadable_launch_record_logs_once_per_incident() {
     let mut t = Trial::new("opencode");
-    fs::write(t.rig.cfg.launch_dir.join("bad.json"), "truncated").unwrap();
-    for _ in 0..2 {
+    let bad = t.rig.cfg.launch_dir.join("bad.json");
+    for incidents in [1, 2] {
+        fs::write(&bad, "truncated").unwrap();
+        for _ in 0..2 {
+            assert_eq!(
+                resume_findings(&mut t.host, &t.rig.cfg, t.rig._dir.path(), 2048),
+                1
+            );
+        }
         assert_eq!(
-            resume_findings(&mut t.host, &t.rig.cfg, t.rig._dir.path(), 2048),
-            1
+            t.host
+                .lines
+                .iter()
+                .filter(|l| l.contains("reason=launch-records-unreadable"))
+                .count(),
+            incidents
         );
+        assert!(t.host.claims.is_empty());
+        fs::remove_file(&bad).unwrap();
+        t.tick(u64::MAX);
     }
-    assert_eq!(
-        t.host
-            .lines
-            .iter()
-            .filter(|l| l.contains("reason=launch-records-unreadable"))
-            .count(),
-        1
-    );
-    assert!(t.host.claims.is_empty());
 }
 
 #[test]

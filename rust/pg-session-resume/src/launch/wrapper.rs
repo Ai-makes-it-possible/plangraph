@@ -49,6 +49,17 @@ fn save(path: &Path, sidecar: &ClaimSidecar) -> Result<(), LaunchError> {
     write_durable(path, &json).map_err(|_| "claim-sidecar-write")
 }
 
+/// Sync the ambiguous-exec state before invoking the operation that can deliver the prompt.
+fn dispatch<T>(
+    path: &Path,
+    sidecar: &mut ClaimSidecar,
+    start: impl FnOnce() -> T,
+) -> Result<T, LaunchError> {
+    sidecar.exec_pending = Some(true);
+    save(path, sidecar)?;
+    Ok(start())
+}
+
 /// Write a definite pre-exec failure while still holding the claim lock.
 fn failure(path: &Path, mut sidecar: ClaimSidecar, why: LaunchError) -> Result<(), LaunchError> {
     sidecar.failure = Some(why.to_owned());
@@ -131,24 +142,23 @@ pub fn launch(state: &Path, pr_dir: &Path, id: &str) -> Result<(), LaunchError> 
         Ok(argv) => argv,
         Err(why) => return failure(&path, sidecar, why),
     };
-    // A crash after this sync may have handed the prompt to the harness.
-    sidecar.exec_pending = Some(true);
-    save(&path, &sidecar)?;
-    let Some(launched_ns) = launch_time() else {
-        return failure(&path, sidecar, "launch-clock-unavailable");
-    };
-    let mut child = match Command::new(&argv[0])
-        .args(&argv[1..])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
+    let started = dispatch(&path, &mut sidecar, || {
+        let launched_ns = launch_time().ok_or("launch-clock-unavailable")?;
+        Command::new(&argv[0])
+            .args(&argv[1..])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(|child| (launched_ns, child))
+            .map_err(|error| {
+                eprintln!("pg-session-resume: agent exec: {error}");
+                "agent-exec-failed"
+            })
+    })?;
+    let (launched_ns, mut child) = match started {
         Ok(child) => child,
-        Err(error) => {
-            eprintln!("pg-session-resume: agent exec: {error}");
-            return failure(&path, sidecar, "agent-exec-failed");
-        }
+        Err(why) => return failure(&path, sidecar, why),
     };
     // The unreaped child keeps its PID even when the executable exits immediately.
     let Some(identity) = read_identity(proc_root, child.id()) else {
@@ -170,4 +180,33 @@ pub fn launch(state: &Path, pr_dir: &Path, id: &str) -> Result<(), LaunchError> 
         eprintln!("pg-session-resume: {why}");
     }
     save(&path, &sidecar)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The persisted phase at the dispatch boundary is independent of child scheduling.
+    #[test]
+    fn dispatch_publishes_possible_exec_before_starting_the_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        fs::create_dir_all(claim_dir(state)).unwrap();
+        let id = "fixture-claim";
+        let path = claim_dir(state).join(format!("{id}.json"));
+        let mut sidecar: ClaimSidecar = serde_json::from_value(json!({
+            "claim":id, "lane":"lane-a", "head":"a".repeat(40), "round":1, "cwd":state,
+            "offset":0, "wrapper":{"pid":90,"start":11}, "spawned":false, "exec_pending":false
+        }))
+        .unwrap();
+        save(&path, &sidecar).unwrap();
+        dispatch(&path, &mut sidecar, || {
+            let before_exec = read_claim_sidecar(state, id).unwrap().unwrap();
+            assert_eq!(before_exec.exec_pending, Some(true));
+            assert!(!before_exec.spawned);
+            assert!(before_exec.child.is_none());
+        })
+        .unwrap();
+    }
 }

@@ -63,7 +63,7 @@ impl Launch {
         write(&r, "lane-a.findings.0000000001.head", &format!("{head}\n"));
         write(&r, "lane-a.findings.0000000001.txt", PROMPT);
         let script = "#!/bin/sh\nset -eu\ntest \"$#\" -eq 5 || exit 0\ncp \"$FIXTURE_SIDECAR\" \"$FIXTURE_OUTPUT.owner\"\nprintf '%s\\n' \"$PG_RESUME_CLAIM\" \"$1\" \"$2\" \"$3\" \"$4\" > \"$FIXTURE_OUTPUT.args\"\nprintf '%s' \"$5\" > \"$FIXTURE_OUTPUT\"\n";
-        let gate = "while test -d \"$FIXTURE_DIR\"; do\n  test ! -f \"$FIXTURE_OUTPUT.release\" || exit 7\n  sleep .1\ndone\n";
+        let gate = "left=300\nwhile test \"$left\" -gt 0 && test -d \"$FIXTURE_DIR\"; do\n  test ! -f \"$FIXTURE_OUTPUT.release\" || exit 7\n  sleep .1\n  left=$((left - 1))\ndone\n";
         write_ready_executable(
             &program,
             format!("{script}{}exit 7\n", if hold { gate } else { "" }),
@@ -295,6 +295,7 @@ fn sidecar_has_wrapper_identity_before_child_argv_is_delivered() {
     assert!(owner["wrapper"]["pid"].as_u64().unwrap() > 1);
     assert!(owner["wrapper"]["start"].as_u64().unwrap() > 0);
     assert_eq!(owner["wrapper"], common::read(&launch.sidecar)["wrapper"]);
+    assert_eq!(owner["exec_pending"], true);
     assert_eq!(
         fs::read_to_string(launch.output.with_extension("args")).unwrap(),
         "test-claim\nrun\n--session\nsession\n--\n"

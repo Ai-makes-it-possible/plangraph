@@ -3,6 +3,7 @@
 
 use crate::launch::{Claim, ClaimProcess, Identity};
 use crate::record::Record;
+use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 /// What a Claude Code background job reports in `~/.claude/jobs/<job id>/state.json`.
@@ -77,4 +78,33 @@ pub trait Host {
 pub fn line_has(line: &str, event: &str, fields: &[(&str, &str)]) -> bool {
     let has = |want: String| line.split_whitespace().any(|token| token == want);
     has(format!("event={event}")) && fields.iter().all(|(k, v)| has(format!("{k}={v}")))
+}
+
+/// Log a launch diagnostic once per transition and set of fields, without updating the record.
+pub(crate) fn log_launch_once(
+    host: &mut dyn Host,
+    rec: &Record,
+    event: &str,
+    fields: &[(&str, &str)],
+    detail: &str,
+) -> bool {
+    let name = rec.label();
+    let launch = rec.u64("ts").unwrap_or(0).to_string();
+    let sequence = rec.sequence().to_string();
+    let keys = [
+        ("name", name.as_str()),
+        ("launch_ts", launch.as_str()),
+        ("run", rec.str("run_id").unwrap_or("unknown")),
+        ("sequence", sequence.as_str()),
+    ];
+    let identity: Vec<_> = keys.into_iter().chain(fields.iter().copied()).collect();
+    if host.log_has(event, &identity) {
+        return true;
+    }
+    let mut line = format!("event={event}");
+    for (key, value) in identity {
+        write!(line, " {key}={value}").expect("writing to a String is infallible");
+    }
+    line.push_str(detail);
+    host.log(&line)
 }

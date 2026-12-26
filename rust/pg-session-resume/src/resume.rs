@@ -6,10 +6,10 @@ pub(crate) mod policy;
 mod receipt;
 
 use crate::engine::Config;
-use crate::host::Host;
+use crate::host::{log_launch_once, Host};
 use crate::launch::{valid_claim, Claim};
 use crate::persist::{launch_order, pending_path, repair_lane_copies};
-use crate::record::{load_all_checked, Agent, Record};
+use crate::record::{load_all_checked, write_durable, Agent, Record};
 use crate::transcript::Transcript;
 pub(crate) use receipt::saved_receipt;
 pub use receipt::{settled_receipt, ReceiptKind, SettledReceipt};
@@ -35,7 +35,7 @@ fn durable(host: &mut dyn Host, rec: &Record) -> bool {
     }
 }
 
-/// Publish each attempt event once, including after restarting the tick.
+/// Publish each attempt event and distinct cause once, including after restarting the tick.
 fn event(host: &mut dyn Host, rec: &Record, claim: &Claim, kind: &str, reason: &str) {
     let name = rec.label();
     let launch = rec.u64("ts").unwrap_or(0).to_string();
@@ -43,8 +43,10 @@ fn event(host: &mut dyn Host, rec: &Record, claim: &Claim, kind: &str, reason: &
         ("name", name.as_str()),
         ("launch_ts", launch.as_str()),
         ("claim", claim.id.as_str()),
+        ("reason", reason),
     ];
-    if !host.log_has(kind, &id) {
+    let fields = if reason.is_empty() { &id[..3] } else { &id[..] };
+    if !host.log_has(kind, fields) {
         let why = if reason.is_empty() {
             String::new()
         } else {
@@ -57,28 +59,24 @@ fn event(host: &mut dyn Host, rec: &Record, claim: &Claim, kind: &str, reason: &
     }
 }
 
-/// Deduplicate an admission refusal or a memory deferral until the lane or reason changes.
+/// Deduplicate diagnostics per launch, transition, round and cause without writing the record.
 fn notice(
     host: &mut dyn Host,
-    rec: &mut Record,
+    rec: &Record,
     lane: &str,
     round: u64,
     kind: &str,
     why: &str,
     detail: &str,
 ) -> u32 {
-    let key = format!("{lane}/{round}/{kind}/{why}");
-    if rec.str("resume_notice") == Some(&key) {
-        return 0;
-    }
-    let name = rec.label();
-    if host.log(&format!(
-        "event=resume-{kind} name={name} lane={lane} round={round} reason={why}{detail}"
-    )) {
-        rec.set("resume_notice", json!(key));
-        return u32::from(!durable(host, rec));
-    }
-    1
+    let round = round.to_string();
+    u32::from(!log_launch_once(
+        host,
+        rec,
+        &format!("resume-{kind}"),
+        &[("lane", lane), ("round", &round), ("reason", why)],
+        detail,
+    ))
 }
 
 /// Persist a definite no-exec failure before the retry clock starts.
@@ -229,16 +227,17 @@ fn lane(
         return failed;
     }
     let after = rows.iter().map(Record::resume_round).max().unwrap_or(0);
-    let blocker = rows.iter_mut().find_map(|row| {
+    let attempts: Vec<_> = rows
+        .iter()
+        .map(|row| Attempt::read(row).ok().flatten())
+        .collect();
+    let in_flight = |attempt: &Attempt| attempt.failed_at.is_none();
+    let blocker = rows.iter().zip(&attempts).find_map(|(row, attempt)| {
         let reason = if pending_path(row).exists() {
             "lane-pending-stop"
         } else if !row.stopped() {
             "lane-live"
-        } else if Attempt::read(row)
-            .ok()
-            .flatten()
-            .is_some_and(|a| a.failed_at.is_none())
-        {
+        } else if attempt.as_ref().is_some_and(in_flight) {
             "lane-unresolved-claim"
         } else {
             return None;
@@ -246,16 +245,20 @@ fn lane(
         Some((row, reason))
     });
     if let Some((row, reason)) = blocker {
-        return match policy::first_reserved_round(cfg, lane, after) {
+        let waiting = |round| {
+            !rows.iter().zip(&attempts).any(|(row, attempt)| {
+                row.stopped()
+                    && attempt
+                        .as_ref()
+                        .is_some_and(|attempt| in_flight(attempt) && attempt.claim.round == round)
+            })
+        };
+        return match policy::first_reserved_round(cfg, lane, after, waiting) {
             Some(round) => notice(host, row, lane, round, "deferred", reason, ""),
             None => 0,
         };
     }
-    let attempts: Vec<_> = rows
-        .iter()
-        .filter_map(|row| Attempt::read(row).ok().flatten())
-        .collect();
-    let previous = previous_attempts(rows, &attempts, lane);
+    let previous = previous_attempts(rows, attempts.iter().flatten(), lane);
     let Some((index, rec)) = rows
         .iter()
         .enumerate()
@@ -270,9 +273,7 @@ fn lane(
     }) {
         Ok(Some(pending)) => pending,
         Ok(None) => return 0,
-        Err((round, why)) => {
-            return notice(host, &mut rows[index], lane, round, "refused", why, "")
-        }
+        Err((round, why)) => return notice(host, rec, lane, round, "refused", why, ""),
     };
     let rec = &mut rows[index];
     let number = if let Some(&(number, failed_at)) = previous.get(&pending.0) {
@@ -305,12 +306,21 @@ fn lane(
 
 /// Reconcile existing local claims and start at most one eligible writer per lane.
 pub fn resume_findings(host: &mut dyn Host, cfg: &Config, state: &Path, min_mib: u64) -> u32 {
+    let incident = state.join("launch-records-unreadable");
     let Ok(records) = load_all_checked(&cfg.launch_dir) else {
-        if !host.log_has("resume-refused", &[("reason", "launch-records-unreadable")]) {
-            host.log("event=resume-refused reason=launch-records-unreadable");
+        if !incident.is_file()
+            && host.log("event=resume-refused reason=launch-records-unreadable")
+            && write_durable(&incident, b"").is_err()
+        {
+            host.log("event=resume-diagnostic-failed reason=launch-record-incident-write");
         }
         return 1;
     };
+    let cleared =
+        std::fs::remove_file(&incident).and_then(|()| std::fs::File::open(state)?.sync_all());
+    if cleared.is_err_and(|error| error.kind() != std::io::ErrorKind::NotFound) {
+        host.log("event=resume-diagnostic-failed reason=launch-record-incident-clear");
+    }
     let mut lanes = BTreeMap::<String, Vec<Record>>::new();
     for rec in records {
         if let Some(lane) = rec.lane() {

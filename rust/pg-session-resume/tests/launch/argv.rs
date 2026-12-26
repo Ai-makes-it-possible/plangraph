@@ -2,6 +2,7 @@
 
 use super::*;
 
+/// The real wrapper preserves launch policy and keeps the findings positional.
 #[test]
 fn claude_and_codex_receive_the_original_handle_settings_and_prompt() {
     for (harness, settings, expected) in [
@@ -9,7 +10,9 @@ fn claude_and_codex_receive_the_original_handle_settings_and_prompt() {
             "claude",
             json!({
                 "permission_mode":"bypassPermissions", "model":"fixture-model", "effort":"high",
-                "mcp":"fixture mcp.json", "settings_path":"fixture settings.json"
+                "mcp":"fixture mcp.json", "settings_path":"fixture settings.json",
+                "disallowed_tools":"Artifact,SendFeedback,Workflow,ReportFindings,AskUserQuestion,FixtureTool",
+                "append_system_prompt":"--fixture instructions\nSecond line."
             }),
             vec![
                 "--bg",
@@ -25,8 +28,26 @@ fn claude_and_codex_receive_the_original_handle_settings_and_prompt() {
                 "--mcp-config=fixture mcp.json",
                 "--settings",
                 "fixture settings.json",
+                "--disallowed-tools=Artifact,SendFeedback,Workflow,ReportFindings,AskUserQuestion,FixtureTool",
+                "--append-system-prompt=--fixture instructions\nSecond line.",
                 "--",
                 PROMPT,
+            ],
+        ),
+        (
+            "claude",
+            json!({"session_name":"routing-0042"}),
+            vec![
+                "--bg", "--resume", "session", "--permission-mode", "bypassPermissions",
+                "--disallowed-tools=Artifact,SendFeedback,Workflow,ReportFindings", "--", PROMPT,
+            ],
+        ),
+        (
+            "claude",
+            json!({}),
+            vec![
+                "--bg", "--resume", "session", "--permission-mode", "bypassPermissions",
+                "--disallowed-tools=Artifact,SendFeedback,Workflow,ReportFindings,AskUserQuestion", "--", PROMPT,
             ],
         ),
         (

@@ -174,12 +174,23 @@ impl Record {
 
 /// Open a regular file without letting a FIFO block a Linux lifecycle command.
 pub(crate) fn open_regular(path: &Path) -> std::io::Result<File> {
+    open_regular_with_policy(path, false)
+}
+
+/// Open a findings payload directly, rejecting a symlink in its final component on Linux.
+pub(crate) fn open_regular_no_follow(path: &Path) -> std::io::Result<File> {
+    open_regular_with_policy(path, true)
+}
+
+/// Check the kind of the opened file so replacement of its path cannot change the read.
+fn open_regular_with_policy(path: &Path, _no_follow: bool) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK);
+        let links = if _no_follow { libc::O_NOFOLLOW } else { 0 };
+        options.custom_flags(libc::O_NONBLOCK | links);
     }
     let file = options.open(path)?;
     if !file.metadata()?.is_file() {
@@ -236,7 +247,14 @@ pub fn load_all(dir: &Path) -> Vec<Record> {
 
 /// Before admitting a new writer, retain uncertainty about every unreadable record.
 pub fn load_all_checked(dir: &Path) -> std::io::Result<Vec<Record>> {
-    record_paths(dir)
+    read_listed_records(record_paths(dir))
+}
+
+/// Read a completed listing, skipping entries that disappeared before open.
+fn read_listed_records(
+    paths: impl Iterator<Item = std::io::Result<PathBuf>>,
+) -> std::io::Result<Vec<Record>> {
+    paths
         .filter_map(|path| match path {
             Ok(path) => match read(path.clone()) {
                 Err(error)
@@ -284,4 +302,29 @@ fn read(path: PathBuf) -> std::io::Result<Record> {
         ));
     }
     Ok(Record { path, value })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{read_listed_records, record_paths};
+    use std::{fs, io, os::unix::fs::symlink};
+
+    /// Disappearance after listing releases ownership, while a dangling entry is still unreadable.
+    #[test]
+    fn checked_listing_skips_only_a_record_that_disappeared() {
+        let dir = tempfile::tempdir().unwrap();
+        let removed = dir.path().join("removed.json");
+        let kept = dir.path().join("kept.json");
+        fs::write(&removed, "{}").unwrap();
+        fs::write(&kept, "{}").unwrap();
+        let listed = record_paths(dir.path());
+        fs::remove_file(&removed).unwrap();
+        let rows = read_listed_records(listed).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].path, kept);
+
+        symlink(&removed, dir.path().join("dangling.json")).unwrap();
+        assert!(matches!(read_listed_records(record_paths(dir.path())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound));
+    }
 }

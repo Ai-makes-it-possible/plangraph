@@ -8,12 +8,17 @@ use std::path::{Path, PathBuf};
 
 pub(super) const DEFAULT_MIN_MIB: u64 = 2048;
 
-/// Attach a lane-wide deferral to the first round still waiting for a writer.
-pub(super) fn first_reserved_round(cfg: &Config, lane: &str, after: u64) -> Option<u64> {
+/// Attach a lane-wide deferral to the first unconsumed round without an active claim.
+pub(super) fn first_reserved_round(
+    cfg: &Config,
+    lane: &str,
+    after: u64,
+    waiting: impl Fn(u64) -> bool,
+) -> Option<u64> {
     findings_rounds(&cfg.pr_dir, lane)
         .ok()?
         .into_iter()
-        .find(|round| *round > after)
+        .find(|round| *round > after && waiting(*round))
 }
 
 /// The earliest complete matching pair after the newest round already consumed in the lane.

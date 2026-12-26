@@ -2,6 +2,22 @@
 
 use crate::record::{Agent, Record};
 
+/// Permission mode used by fleet-launch, including launches before the field was saved.
+pub const CLAUDE_FLEET_PERMISSION_MODE: &str = "bypassPermissions";
+
+/// Fleet tool restrictions for a new launch or a legacy record without a saved list.
+pub fn claude_fleet_disallowed_tools(name: &str) -> &'static str {
+    let routing = name == "routing"
+        || name
+            .strip_prefix("routing-")
+            .is_some_and(|seq| seq.len() >= 4 && seq.bytes().all(|byte| byte.is_ascii_digit()));
+    if routing {
+        "Artifact,SendFeedback,Workflow,ReportFindings"
+    } else {
+        "Artifact,SendFeedback,Workflow,ReportFindings,AskUserQuestion"
+    }
+}
+
 /// The stop command for a Claude job: `claude stop` takes the 8-char job id.
 pub fn claude_stop(rec: &Record) -> Option<Vec<String>> {
     let job = rec.job_id()?;
@@ -24,8 +40,14 @@ pub fn resume_cmd(rec: &Record, prompt: &str) -> Result<Vec<String>, &'static st
         .collect();
     match agent {
         Agent::Claude => {
+            let permission = match rec.value.get("permission_mode") {
+                None => CLAUDE_FLEET_PERMISSION_MODE,
+                Some(_) => {
+                    launch_setting(rec, "permission_mode")?.ok_or("invalid-launch-settings")?
+                }
+            };
+            argv.extend(["--permission-mode".into(), permission.to_owned()]);
             for (key, flag) in [
-                ("permission_mode", "--permission-mode"),
                 ("model", "--model"),
                 ("effort", "--effort"),
                 ("mcp", "--mcp-config"),
@@ -40,6 +62,16 @@ pub fn resume_cmd(rec: &Record, prompt: &str) -> Result<Vec<String>, &'static st
                         argv.extend([flag.to_owned(), value.to_owned()]);
                     }
                 }
+            }
+            let deny = launch_setting(rec, "disallowed_tools")?
+                .unwrap_or_else(|| claude_fleet_disallowed_tools(&rec.label()));
+            argv.push(format!("--disallowed-tools={deny}"));
+            if let Some(style) = rec.value.get("append_system_prompt") {
+                let style = style
+                    .as_str()
+                    .filter(|s| !s.contains('\0'))
+                    .ok_or("invalid-launch-settings")?;
+                argv.push(format!("--append-system-prompt={style}"));
             }
         }
         Agent::Codex => {
@@ -62,9 +94,15 @@ pub fn resume_cmd(rec: &Record, prompt: &str) -> Result<Vec<String>, &'static st
                 }
             }
             // A Claude settings file or a Claude permission mode has no Codex translation.
-            if ["permission_mode", "mcp", "settings_path"]
-                .iter()
-                .any(|key| !rec.value[*key].is_null())
+            if [
+                "permission_mode",
+                "mcp",
+                "settings_path",
+                "disallowed_tools",
+                "append_system_prompt",
+            ]
+            .iter()
+            .any(|key| !rec.value[*key].is_null())
             {
                 return Err("unsupported-resume-settings");
             }

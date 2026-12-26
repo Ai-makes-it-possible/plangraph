@@ -65,9 +65,9 @@ impl Attempt {
 }
 
 /// Find the largest known attempt number for this round, even after another round was admitted.
-pub(super) fn previous_attempts(
+pub(super) fn previous_attempts<'a>(
     rows: &[Record],
-    attempts: &[Attempt],
+    attempts: impl Iterator<Item = &'a Attempt>,
     lane: &str,
 ) -> BTreeMap<u64, (u64, u64)> {
     let archived = rows
@@ -81,9 +81,7 @@ pub(super) fn previous_attempts(
                 (old["number"].as_u64()?, old["failed_at"].as_u64()?),
             ))
         });
-    let failed = attempts
-        .iter()
-        .filter_map(|a| Some((a.claim.round, (a.number, a.failed_at?))));
+    let failed = attempts.filter_map(|a| Some((a.claim.round, (a.number, a.failed_at?))));
     let mut result = BTreeMap::new();
     for (round, attempt) in failed.chain(archived) {
         let latest = result.entry(round).or_insert(attempt);

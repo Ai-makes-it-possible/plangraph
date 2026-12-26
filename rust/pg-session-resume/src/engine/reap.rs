@@ -1,12 +1,11 @@
 //! Idle reaping shares a lane lock with findings publication through the stop.
 
 use super::{
-    allowed, finish_pending, quiet_enough, refresh_claude_job, remember_refusal, stop_session,
-    Config, Quiet,
+    allowed, finish_pending, quiet_enough, refresh_claude_job, stop_session, Config, Quiet,
 };
 use crate::contract::{findings_rounds, lane_head, read_findings_pair};
 use crate::deliver::lane_lock;
-use crate::host::Host;
+use crate::host::{log_launch_once, Host};
 use crate::persist::repair_lane_copies;
 use crate::record::{load_all, Record};
 use std::time::Duration;
@@ -15,7 +14,7 @@ use std::time::Duration;
 fn may_reap(
     host: &mut dyn Host,
     cfg: &Config,
-    rec: &mut Record,
+    rec: &Record,
     lane: &str,
     head: Result<&str, &str>,
 ) -> bool {
@@ -38,19 +37,20 @@ fn may_reap(
         }
     }
     if let Some(why) = refused {
-        let line = format!("event=findings-refused name={} why={why}", rec.label());
-        remember_refusal(host, rec, &line, why, "findings_refused");
+        log_launch_once(host, rec, "findings-refused", &[("why", why)], "");
     }
     true
 }
 
 /// Persist one diagnostic for a reaper decision that keeps the session.
-fn skipped(host: &mut dyn Host, rec: &mut Record, why: &str) {
-    let line = format!(
-        "event=stop-skipped name={} reason=idle why={why}",
-        rec.label()
+fn skipped(host: &mut dyn Host, rec: &Record, why: &str) {
+    log_launch_once(
+        host,
+        rec,
+        "stop-skipped",
+        &[("reason", "idle"), ("why", why)],
+        "",
     );
-    remember_refusal(host, rec, &line, why, "reap_refused");
 }
 
 /// Stop live sessions outside the allowlist that are idle and have no eligible findings.
@@ -69,7 +69,7 @@ pub fn reap_idle(host: &mut dyn Host, cfg: &Config) -> u32 {
             continue;
         }
         let Some(lane) = rec.lane() else {
-            skipped(host, &mut rec, "invalid-lane");
+            skipped(host, &rec, "invalid-lane");
             continue;
         };
         // A host with no status directory still needs the stable publication lock.
@@ -79,18 +79,12 @@ pub fn reap_idle(host: &mut dyn Host, cfg: &Config) -> u32 {
         let _lock = match lock {
             Ok(lock) => lock,
             Err(why) => {
-                skipped(host, &mut rec, why);
+                skipped(host, &rec, why);
                 continue;
             }
         };
         let head = lane_head(&cfg.pr_dir, &lane);
-        if may_reap(
-            host,
-            cfg,
-            &mut rec,
-            &lane,
-            head.as_deref().map_err(|why| *why),
-        ) {
+        if may_reap(host, cfg, &rec, &lane, head.as_deref().map_err(|why| *why)) {
             stop_session(
                 host,
                 cfg,

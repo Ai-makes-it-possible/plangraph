@@ -72,15 +72,10 @@ fn save(host: &mut dyn Host, rec: &Record) -> bool {
 /// Log a refusal once per cause: a record that stays refused must not fill the log every tick.
 /// The cause is remembered only after its line is in the log, so a failed append is retried.
 fn refuse_once(host: &mut dyn Host, rec: &mut Record, line: &str, why: &str) {
-    remember_refusal(host, rec, line, why, "stop_refused");
-}
-
-/// Persist a cause for one independent lifecycle decision.
-fn remember_refusal(host: &mut dyn Host, rec: &mut Record, line: &str, why: &str, field: &str) {
-    if rec.str(field) == Some(why) || !host.log(line) {
+    if rec.str("stop_refused") == Some(why) || !host.log(line) {
         return;
     }
-    rec.set(field, json!(why));
+    rec.set("stop_refused", json!(why));
     save(host, rec);
 }
 

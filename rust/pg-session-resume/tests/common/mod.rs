@@ -23,6 +23,7 @@ pub struct Fake {
     pub fail_run: bool,
     pub job: Option<JobState>,
     pub resumed_job: Option<String>,
+    pub claude_gone: bool,
     /// pid -> start time of the live processes.
     pub procs: HashMap<u32, u64>,
     /// Every pid is unreadable (the /proc entry cannot be parsed).
@@ -80,6 +81,7 @@ impl Fake {
                 tasks: Some(0),
             }),
             resumed_job: None,
+            claude_gone: false,
             procs: HashMap::new(),
             proc_unknown: false,
             survives: false,
@@ -217,6 +219,11 @@ impl Host for Fake {
     /// Resolve the current fixture job if the simulated roster has learned it.
     fn resumed_job_id(&self, _: &Record) -> Option<String> {
         self.resumed_job.clone()
+    }
+
+    /// Supply the host's independent proof of worker retirement.
+    fn claude_worker_gone(&self, _: &Record) -> bool {
+        self.claude_gone
     }
     fn activity_ts(&self, _: &Record) -> Option<u64> {
         let n = self.activity_reads.get() + 1;

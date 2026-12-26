@@ -5,6 +5,23 @@ use pg_session_resume::engine::reap_idle;
 use pg_session_resume::lock::Lock;
 use serde_json::json;
 
+/// Without job state, only a verified departure permits a stop before the idle window.
+#[test]
+fn reaping_claude_requires_worker_departure_when_idle_and_job_evidence_are_missing() {
+    let r = rig("writer", json!({"agent":"claude", "job_id":null}));
+    let mut host = Fake::new(3000);
+    host.job = None;
+    host.activity = Some(host.now - 1);
+    assert_eq!(reap_idle(&mut host, &r.cfg), 0);
+    assert_ne!(record(&r, "writer")["state"], "stopped");
+
+    host.claude_gone = true;
+    assert_eq!(reap_idle(&mut host, &r.cfg), 0);
+    assert_eq!(record(&r, "writer")["state"], "stopped");
+    assert!(host.runs.is_empty());
+    assert!(host.terminated.is_empty());
+}
+
 /// Reap defers only for an eligible unconsumed findings pair.
 #[test]
 fn pending_round_keeps_session_from_reaping() {
@@ -36,11 +53,13 @@ fn reap_defers_while_the_publication_lock_is_busy_and_rejects_invalid_lanes() {
     ] {
         let r = rig("writer", json!({"lane": lane}));
         let _lock = Lock::acquire(&r.cfg.pr_dir.join("lane-a.findings.lock")).unwrap();
+        let before = record(&r, "writer");
         let mut host = Fake::new(3000);
         host.activity = Some(1000);
         assert_eq!(reap_idle(&mut host, &r.cfg), 0);
         assert_eq!(reap_idle(&mut host, &r.cfg), 0);
         assert!(host.runs.is_empty());
+        assert_eq!(record(&r, "writer"), before);
         assert_eq!(
             host.lines
                 .iter()

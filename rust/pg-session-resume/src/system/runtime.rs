@@ -34,20 +34,25 @@ pub fn transcript_path(config: &Path, cwd: &str, session_id: &str) -> PathBuf {
 impl System {
     /// Inspect the roster for the exact handle. Stale entries do not name a current job.
     pub(super) fn roster_worker(&self, path: &Path, handle: &str, after: Option<u64>) -> Worker {
-        use std::io::Read;
+        use std::io::{BufReader, Read};
         let Some(file) = open_runtime_file(path, after) else {
             return Worker::Unknown;
         };
         let mut live = None;
-        let Ok(body) = serde_json::from_reader::<_, serde_json::Value>(file.take(8 * 1024 * 1024))
-        else {
+        let Ok(body) = serde_json::from_reader::<_, serde_json::Value>(BufReader::new(
+            file.take(8 * 1024 * 1024),
+        )) else {
             return Worker::Unknown;
         };
         let Some(workers) = body["workers"].as_object() else {
             return Worker::Unknown;
         };
         for (key, worker) in workers {
-            let Some(session) = worker["sessionId"].as_str() else {
+            let Some(session) = worker["sessionId"]
+                .as_str()
+                .filter(|session| !session.is_empty())
+            else {
+                // An unidentified worker could be the handle whose absence we need to prove.
                 return Worker::Unknown;
             };
             if session != handle {

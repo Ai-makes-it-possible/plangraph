@@ -1,7 +1,8 @@
 //! The on-disk findings format shared by the producer, reaper and launch wrapper.
 
 use super::{parse_status, read_status, status_path};
-use std::fs::{self, OpenOptions};
+use crate::record::open_regular_no_follow;
+use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
@@ -76,24 +77,11 @@ pub fn findings_rounds(dir: &Path, lane: &str) -> Result<Vec<u64>, FindingsError
 
 /// Open only a regular file and read at most one byte beyond the limit.
 fn read_regular(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-    }
-    let file = match options.open(path) {
+    let file = match open_regular_no_follow(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "expected regular file",
-        ));
-    }
     let mut bytes = Vec::new();
     file.take(limit + 1).read_to_end(&mut bytes)?;
     Ok(Some(bytes))
