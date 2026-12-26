@@ -3,10 +3,12 @@
 //! status of `host-sync` all ask here.
 use crate::site::config::{expand, SiteConfig};
 use pg_worker_core::hosts::HostRegistry;
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 /// The client's place inside a checkout.
 pub(crate) const CLIENT: &str = if cfg!(windows) {
@@ -61,6 +63,96 @@ pub(crate) fn missing(path: &Path) -> Option<&'static str> {
     }
 }
 
+/// Ask the installed fleet resolver for the live name; an empty, failed or ambiguous read
+/// leaves the alarm in the inbox. The session address is never guessed from a stale alias.
+pub(crate) fn live_overseer(
+    home: &Path,
+    env: &BTreeMap<String, String>,
+    role: &str,
+    end: Instant,
+) -> Result<String, String> {
+    let mut resolver = Command::new(home.join(".local/bin/fleet-name"));
+    resolver.envs(env).env("HOME", home).arg(role);
+    let output = pg_worker_core::host_command::capture_before(
+        &mut resolver,
+        Duration::from_secs(5),
+        Some(end),
+    )
+    .map_err(|error| format!("fleet-name: {error}"))?;
+    let name = std::str::from_utf8(&output.stdout)
+        .unwrap_or_default()
+        .trim();
+    if !output.status.success() || !pg_worker_core::turn_budget::safe_name(name) {
+        return Err(format!("fleet-name returned no live session for {role}"));
+    }
+    Ok(name.into())
+}
+
+/// Extend the configured role's bus route to this pass's live session. Keep the projection
+/// private and leave the installed inventory untouched.
+pub(crate) fn live_inventory(
+    inventory: &Path,
+    role: &str,
+    session: &str,
+) -> Result<Option<tempfile::NamedTempFile>, String> {
+    let path = inventory
+        .canonicalize()
+        .map_err(|_| "fleet bus inventory unreadable")?;
+    let bytes = std::fs::read(&path).map_err(|_| "fleet bus inventory unreadable")?;
+    let mut value: Value =
+        serde_json::from_slice(&bytes).map_err(|_| "invalid fleet bus inventory")?;
+    if !value.is_object() {
+        return Err("invalid fleet bus inventory".into());
+    }
+    let aliases = value["agents"].as_object();
+    let host = |name: &str| {
+        aliases
+            .and_then(|agents| agents.get(name))
+            .and_then(Value::as_str)
+            .or_else(|| {
+                value["hosts"]
+                    .as_array()?
+                    .iter()
+                    .find_map(|entry| entry["host"].as_str().filter(|host| *host == name))
+            })
+            .map(str::to_owned)
+    };
+    let role_host = host(role);
+    if let Some(session_host) = host(session) {
+        if role_host.as_ref().is_some_and(|host| host != &session_host) {
+            return Err("live session conflicts with the configured fleet bus route".into());
+        }
+        return Ok(None);
+    }
+    let role_host = role_host.ok_or("overseer role has no fleet bus route")?;
+    let hosts = value["hosts"]
+        .as_array_mut()
+        .ok_or("fleet bus inventory missing hosts")?;
+    for host in hosts {
+        let key_file = host["key_file"]
+            .as_str()
+            .ok_or("fleet bus host missing key file")?;
+        if Path::new(key_file).is_relative() {
+            let base = path
+                .parent()
+                .ok_or("fleet bus inventory has no directory")?;
+            host["key_file"] = Value::String(base.join(key_file).to_string_lossy().into_owned());
+        }
+    }
+    if value["agents"].is_null() {
+        value["agents"] = serde_json::json!({});
+    }
+    let agents = value["agents"]
+        .as_object_mut()
+        .ok_or("invalid fleet bus aliases")?;
+    agents.insert(session.into(), Value::String(role_host));
+    let mut file =
+        tempfile::NamedTempFile::new().map_err(|_| "cannot stage fleet bus inventory")?;
+    serde_json::to_writer(file.as_file_mut(), &value)
+        .map_err(|_| "cannot write fleet bus inventory")?;
+    Ok(Some(file))
+}
+
 /// The line that names a client that cannot be used.
 pub(crate) fn problem(path: &Path) -> Option<String> {
     missing(path).map(|reason| format!("fleet-msg client {reason} at {}", path.display()))
@@ -79,6 +171,52 @@ pub(crate) fn status(home: &Path) -> Option<String> {
     match path(home, &environment()) {
         Ok(client) => problem(&client),
         Err(error) => Some(format!("fleet-msg client is unknown: {error}")),
+    }
+}
+
+/// Path of the manifest-installed sender in this home.
+fn installed(home: &Path) -> PathBuf {
+    home.join(".local/bin")
+        .join(format!("fleet-msg{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// Supply the sender name from the installed CLI until host-sync installs its standalone binary.
+#[cfg(unix)]
+pub(crate) fn setup_apply(home: &Path) -> Result<(), String> {
+    let wrapper = installed(home);
+    if wrapper.symlink_metadata().is_ok() {
+        return Ok(());
+    }
+    let checkout = path(home, &environment())?;
+    if let Some(error) = problem(&checkout) {
+        return Err(error);
+    }
+    std::fs::create_dir_all(home.join(".local/bin")).map_err(|error| error.to_string())?;
+    let cli = std::env::current_exe().map_err(|error| error.to_string())?;
+    match std::os::unix::fs::symlink(cli, &wrapper) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Name the host and sender when a no-send startup probe fails.
+pub(crate) fn setup_status(home: &Path, host: &str) -> Result<(), String> {
+    let env = environment();
+    let client = path(home, &env).map_err(|error| format!("{host}: {error}"))?;
+    let wrapper = installed(home);
+    if let Some(error) = problem(&wrapper).or_else(|| problem(&client)) {
+        return Err(format!("{host}: {error}"));
+    }
+    let mut command = Command::new(&wrapper);
+    command.env("HOME", home).arg("--help");
+    match pg_worker_core::host_command::capture(&mut command, Duration::from_secs(5)) {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => Err(format!(
+            "{host}: fleet-msg startup exited with {}",
+            output.status
+        )),
+        Err(error) => Err(format!("{host}: fleet-msg cannot start: {error}")),
     }
 }
 

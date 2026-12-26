@@ -13,6 +13,7 @@ pub const DEFAULT_PATH: &str = ".config/plangraph/site.toml";
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct SiteConfig {
+    pub oversight: Oversight,
     pub paths: Paths,
     pub host_run: HostRun,
     pub keeper: Keeper,
@@ -25,6 +26,21 @@ pub struct SiteConfig {
     /// Keeper project name -> its repository and pause, for `sessions.waiting`.
     pub projects: BTreeMap<String, Project>,
     pub sessions_waiting: SessionsWaiting,
+}
+
+/// The site's session role addressed by system alarms.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Oversight {
+    pub overseer_role: String,
+}
+
+impl Default for Oversight {
+    fn default() -> Self {
+        Self {
+            overseer_role: "overseer".into(),
+        }
+    }
 }
 
 /// `[projects.NAME]`: one Keeper project.
@@ -259,6 +275,9 @@ impl SiteConfig {
             format!("site config invalid: {}", msg.lines().next().unwrap_or(""))
         })?;
         config.lab.validate()?;
+        if !pg_worker_core::turn_budget::safe_name(&config.oversight.overseer_role) {
+            return Err("site config invalid: oversight.overseer_role".into());
+        }
         Ok(config)
     }
 

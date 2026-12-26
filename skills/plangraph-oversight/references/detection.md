@@ -150,7 +150,6 @@ limits live in the oversight schedule and can be set in
 
 | Check | Default condition |
 |---|---|
-| `landing.train-age` | Ready PRs are in alpha and no head built by `land-train` has landed in six hours. |
 | `landing.train-provenance` | An open or recently merged train PR lacks a build receipt for its exact head. |
 | `writer.early-end` | Three or more native writers with the same stop reason end before their second turn in an hour. |
 | `writer.review-hold` | A review or waiting writer exceeds its recorded deadline, or one hour from the start of its wait when it has no recorded deadline. |

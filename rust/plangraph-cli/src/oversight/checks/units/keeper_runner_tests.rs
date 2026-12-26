@@ -91,13 +91,13 @@ fn a_keeper_without_a_route_is_reported() {
     assert_eq!(subjects, ["island"]);
 }
 
-/// The alarm goes to the attended session and routing from the hosts that are not the keeper.
+/// The alarm goes to the overseer from the hosts that are not the keeper.
 #[test]
 fn the_watch_runs_off_the_keeper_and_reaches_the_attended_session() {
     let config = config::Config::parse(config::BUILTIN).unwrap();
     let check = config.check.iter().find(|check| check.id == ID).unwrap();
     assert_eq!(check.hosts, ["worker", "wsl"]);
-    assert_eq!(check.to, ["attended-impl", "routing"]);
+    assert_eq!(check.to, ["overseer"]);
     assert_eq!(check.limit, 2);
 }
 

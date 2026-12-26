@@ -69,7 +69,6 @@ pub(super) mod units;
 #[cfg(test)]
 mod units_tests;
 mod waiting;
-pub(super) use alpha::ID as ALPHA_ID;
 pub(super) use host_load::ID as HOST_LOAD_ID;
 
 pub(super) const CHECK_IDS: &[&str] = &[

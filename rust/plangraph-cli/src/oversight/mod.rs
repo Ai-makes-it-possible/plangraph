@@ -6,12 +6,15 @@ mod collect;
 mod config;
 mod finding;
 mod inbox;
+mod journal;
 mod outbox;
 mod probe;
 mod release;
+mod router_alert;
 mod runner;
 mod schedule;
 mod send;
+mod watchdog_log;
 mod writers;
 
 #[cfg(test)]
@@ -77,12 +80,15 @@ fn command(
         return Err(USAGE.into());
     };
     match verb.as_str() {
+        "watchdog-tick" => watchdog_log::tick(home, env, args)?,
+        "router-alert" => router_alert::record(home, env, host, &store, clock.now(), args)?,
         "run" => {
             let forced = match args {
                 [due] if due == "--due" => None,
                 [check, id] if check == "--check" => Some(id.as_str()),
                 _ => return Err(USAGE.into()),
             };
+            let previous = journal::findings(&store, clock.now(), forced)?;
             let runtime = Runtime {
                 config: load_config(env)?,
                 env: env.clone(),
@@ -119,19 +125,9 @@ fn command(
             if let Some(hosts) = report.diagnostic {
                 println!("HOST-LOAD {hosts}");
             }
-            for row in store.read()?.list("overseer", clock.now()) {
-                if !row.is_open() || forced.is_some_and(|id| id != row.check) {
-                    continue;
-                }
-                if row.check == checks::ready::ID
-                    || row.check == checks::ALPHA_ID
-                    || row.check == checks::run_failures::ID
-                    || (row.check == "feeder.error" && row.key.contains(":writer-places:"))
-                {
-                    println!("{}", row.summary);
-                } else if row.check == checks::friction::ID && row.ack.is_none() {
-                    println!("{} {}", row.id, row.summary);
-                }
+            let current = journal::findings(&store, clock.now(), forced)?;
+            for line in journal::changes(&previous, &current, true) {
+                println!("{line}");
             }
         }
         "collect" if args.is_empty() => {

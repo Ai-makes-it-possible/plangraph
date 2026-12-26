@@ -10,7 +10,7 @@ use std::{fs, path::Path};
 
 pub(super) const ID: &str = "retirement.overdue";
 
-/// Read tracked code and the keeper snapshot, then send distinct findings to attended-impl.
+/// Read tracked code and the keeper snapshot, then report distinct findings to the overseer.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let repo = ctx
         .env

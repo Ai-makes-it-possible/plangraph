@@ -46,7 +46,10 @@ fn given(store: &Store, probe: FakeProbe, now: i64, answer: Result<(), String>) 
     let report = checked(store, probe, now).unwrap();
     let mut lines = Vec::new();
     let mut send = |_: &str, message: &str| {
-        let summary = message.splitn(4, ' ').nth(3).unwrap();
+        let detail = message
+            .split_once(" | ")
+            .map_or(message, |(detail, _)| detail);
+        let summary = detail.splitn(4, ' ').nth(3).unwrap();
         if summary.contains("pg-merge-close") {
             lines.push(summary.to_owned());
         }
@@ -69,7 +72,7 @@ const READ: &str = "pg-merge-close.service failed: result exit-code, exit status
 const UNREAD: &str = "pg-merge-close.service failed: cause not read";
 const NONE: [&str; 0] = [];
 const SHOW: &str =
-    "systemctl --user show pg-merge-close.service --property=Result --property=ExecMainCode --property=ExecMainStatus";
+    "systemctl --user show pg-merge-close.service --property=Result --property=ExecMainCode --property=ExecMainStatus --property=InvocationID";
 
 /// The same host with a manager that does not answer for the unit.
 fn unread() -> FakeProbe {
@@ -107,12 +110,20 @@ fn probe() -> FakeProbe {
             (0, String::new()),
         );
     }
+    let invocation = format!("{:032x}", 1);
     probe.commands.insert(
         SHOW.into(),
-        (0, "Result=exit-code\nExecMainStatus=1\n".into()),
+        (
+            0,
+            format!("Result=exit-code\nExecMainStatus=1\nInvocationID={invocation}\n"),
+        ),
     );
     probe.commands.insert(
-        "systemctl --system show pganchor.socket --property=Result --property=ExecMainCode --property=ExecMainStatus"
+        format!("journalctl --user --no-pager --quiet --output=json --output-fields=MESSAGE,PRIORITY --lines=64 _SYSTEMD_INVOCATION_ID={invocation} _SYSTEMD_USER_UNIT=pg-merge-close.service"),
+        (0, String::new()),
+    );
+    probe.commands.insert(
+        "systemctl --system show pganchor.socket --property=Result --property=ExecMainCode --property=ExecMainStatus --property=InvocationID"
             .into(),
         (0, "Result=trigger-limit-hit\n".into()),
     );
@@ -128,7 +139,10 @@ fn a_failed_manifest_unit_alarms_at_the_start_and_once_a_day() {
     let summaries: BTreeSet<_> = first.signals.iter().map(|s| s.summary.as_str()).collect();
     assert_eq!(
         summaries,
-        BTreeSet::from([READ, "pganchor.socket failed: result trigger-limit-hit"])
+        BTreeSet::from([
+            READ,
+            "pganchor.socket failed: result trigger-limit-hit; journal not read"
+        ])
     );
     let state = tempfile::tempdir().unwrap();
     let store = Store::new(state.path());
@@ -149,7 +163,7 @@ fn a_killed_unit_is_named_by_its_signal() {
         ),
     );
     let seen = run(&probe, 1000);
-    let killed = "pg-merge-close.service failed: result signal, signal 9";
+    let killed = "pg-merge-close.service failed: result signal, signal 9; journal not read";
     assert!(seen.signals.iter().any(|signal| signal.summary == killed));
 }
 
@@ -218,7 +232,7 @@ fn a_failed_checkpoint_write_leaves_the_reminder_due() {
     assert!(checked(&store, blocked, 1000).is_err());
     std::fs::remove_dir(checkpoint).unwrap();
     let inbox = store.read().unwrap();
-    assert!(!inbox.list("attended-impl", 1000).is_empty());
+    assert!(!inbox.list("overseer", 1000).is_empty());
     assert_eq!(sent(&store, probe(), 1300), [READ]);
     assert_eq!(sent(&store, probe(), 1600), NONE);
 }
@@ -253,7 +267,7 @@ fn an_older_receipt_does_not_replace_a_newer_one() {
 /// Whether the stored merge-close finding has closed.
 fn closed(store: &Store) -> bool {
     let inbox = store.read().unwrap();
-    let mut rows = inbox.list("attended-impl", 100_000).into_iter();
+    let mut rows = inbox.list("overseer", 100_000).into_iter();
     let row = rows.find(|row| row.summary.contains("pg-merge-close"));
     !row.unwrap().is_open()
 }
@@ -320,7 +334,7 @@ fn slow_reads_stay_inside_the_runner_deadline_and_cost_no_other_unit() {
         (0, "pg-merge-close.service loaded failed failed x\npg-oversight.service loaded failed failed y\n".into()),
     );
     slow.commands.insert(
-        "systemctl --user show pg-oversight.service --property=Result --property=ExecMainCode --property=ExecMainStatus"
+        "systemctl --user show pg-oversight.service --property=Result --property=ExecMainCode --property=ExecMainStatus --property=InvocationID"
             .into(),
         (0, "Result=timeout\nExecMainStatus=0\n".into()),
     );
@@ -344,23 +358,19 @@ fn slow_reads_stay_inside_the_runner_deadline_and_cost_no_other_unit() {
         summaries,
         BTreeSet::from([
             "pg-merge-close.service failed: cause not read",
-            "pg-oversight.service failed: result timeout",
-            "pganchor.socket failed: result trigger-limit-hit",
+            "pg-oversight.service failed: result timeout; journal not read",
+            "pganchor.socket failed: result trigger-limit-hit; journal not read",
         ])
     );
 }
 
-/// The alarm reaches every owner the manifest names.
+/// An incident goes to the site overseer even when the manifest names other fix owners.
 #[test]
-fn every_manifest_owner_receives_the_unit_alarm() {
+fn unit_alarms_address_the_site_overseer_for_owned_units() {
     let manifest = crate::deploy_manifest::Manifest::parse(super::super::MANIFEST).unwrap();
     let config = config::Config::parse(config::BUILTIN).unwrap();
     let check = config.check.iter().find(|check| check.id == ID).unwrap();
-    let units = manifest.unit.iter().filter_map(|unit| unit.owner.as_ref());
-    let binaries = manifest.binary.iter().filter_map(|bin| bin.owner.as_ref());
-    let owners: Vec<_> = units.chain(binaries).collect();
-    assert!(!owners.is_empty());
-    for owner in owners {
-        assert!(check.to.contains(owner), "{owner}");
-    }
+    assert!(manifest.unit.iter().any(|unit| unit.owner.is_some()));
+    assert!(manifest.binary.iter().any(|binary| binary.owner.is_some()));
+    assert_eq!(check.to, ["overseer"]);
 }

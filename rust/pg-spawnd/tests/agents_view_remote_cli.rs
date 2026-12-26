@@ -25,7 +25,14 @@ fn run(home: &Path, path: &str, args: &[&str]) -> Value {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    serde_json::from_slice(&output.stdout).unwrap()
+    let bytes = if args.contains(&"--write") {
+        let journal = std::str::from_utf8(&output.stdout).unwrap();
+        assert!(journal.starts_with("agents-view:") && journal.lines().count() == 1);
+        fs::read(home.join(".local/state/plangraph/agents-view.json")).unwrap()
+    } else {
+        output.stdout
+    };
+    serde_json::from_slice(&bytes).unwrap()
 }
 
 #[test]

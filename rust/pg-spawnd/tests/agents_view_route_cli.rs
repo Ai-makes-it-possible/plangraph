@@ -10,7 +10,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-use support::{command, drive, finished, processes_of, put};
+use support::{collected, command, drive, finished, processes_of, put};
 
 /// Run the collector in `home`, whose `ssh` is `script`, against the one host `entry`.
 /// Returns the printed inventory and what the collector wrote to its journal.
@@ -37,10 +37,7 @@ fn collect_within(
     run.args(["agents-view", "--json"])
         .args(flags)
         .env("PLANGRAPH_AGENTS_TIMEOUT_S", seconds);
-    let output = finished(run);
-    assert!(output.status.success(), "{output:?}");
-    let printed = serde_json::from_slice(&output.stdout).unwrap();
-    (printed, String::from_utf8(output.stderr).unwrap())
+    collected(run)
 }
 
 /// A stand-in for ssh that records its arguments and its input, then answers for the host.

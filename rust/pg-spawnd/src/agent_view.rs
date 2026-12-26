@@ -201,11 +201,11 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     writeln!(
         out,
         "{}",
-        if seen.contains("--json") {
-            data.to_string()
-        } else if seen.contains("--write") {
+        if seen.contains("--write") {
             // The unit's journal: the inventory itself is in the file.
             summary(&data)
+        } else if seen.contains("--json") {
+            data.to_string()
         } else {
             serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?
         }

@@ -170,8 +170,8 @@ plangraph install-router-liveness "$router_session" "$HOME/.config/plangraph/liv
 The installer writes a private config with the selected session and its stamp
 path. Enable the liveness watchdog timer for the router instance. The watchdog
 uses its home directory for relative paths and checks the session's existing
-hourly heartbeat with a 65-minute threshold. Alerts go to routing over the
-fleet bus and to the local alert log.
+hourly heartbeat with a 65-minute threshold. Alerts enter the oversight inbox for
+the site overseer and are also written to the local alert log.
 
 ### 3. Reload systemd Manager Configuration
 

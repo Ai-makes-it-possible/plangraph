@@ -67,7 +67,8 @@ fn the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let journal = std::str::from_utf8(&output.stdout).unwrap();
+    assert!(journal.starts_with("agents-view:") && journal.lines().count() == 1);
     let schema: Value = serde_json::from_str(include_str!(
         "../../../src/plangraph/web/agents_schema.json"
     ))
@@ -76,7 +77,8 @@ fn the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data() {
         &fs::read(path.join(".local/state/plangraph/agents-view.json")).unwrap(),
     )
     .unwrap();
-    for view in [&data, &stored] {
+    {
+        let view = &stored;
         let hosts = view["hosts"].as_array().unwrap();
         assert_eq!(hosts.len(), 2);
         for host in hosts {
@@ -158,6 +160,7 @@ fn a_written_inventory_is_named_in_one_line() {
         "{stored}"
     );
     // The whole inventory is still printed where it is asked for.
-    let printed: Value = serde_json::from_str(&run(&["--write", "--json"])).unwrap();
+    assert_eq!(run(&["--write", "--json"]).lines().count(), 1);
+    let printed: Value = serde_json::from_str(&run(&["--json"])).unwrap();
     assert_eq!(printed["hosts"][0]["host"], "here", "{printed}");
 }

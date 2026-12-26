@@ -167,7 +167,7 @@ fn oversight_unit_faults_reach_routing_and_attended_session() {
     };
     let unrecorded = super::outbox::deliver(&store, &report.urgent, 10_000, send, &mut |_| ());
     assert!(unrecorded.is_empty());
-    for role in ["attended-impl", "routing"] {
+    for role in ["overseer"] {
         let inbox = store.read().unwrap();
         let rows = inbox.list(role, 10_000);
         assert_eq!(rows.len(), 2);
@@ -246,7 +246,7 @@ allowed = {}
     .unwrap();
     assert_eq!(report.checked, 1);
     let inbox = store.read().unwrap();
-    let rows = inbox.list("attended-impl", clock.0);
+    let rows = inbox.list("overseer", clock.0);
     let retirement = rows
         .iter()
         .find(|row| row.check == "retirement.overdue")

@@ -1,7 +1,12 @@
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) const BUILTIN: &str = concat!(include_str!("checks.toml"), include_str!("timers.toml"));
+pub(super) const BUILTIN: &str = concat!(
+    include_str!("checks.toml"),
+    include_str!("checks-keeper.toml"),
+    include_str!("timers.toml")
+);
+pub(super) const RETIRED_ALPHA: &[&str] = &["alpha.intake", "landing.train-age"];
 pub(super) const RUNNER_PERIOD: i64 = 60;
 
 #[derive(Clone, Debug, Deserialize)]
@@ -151,7 +156,12 @@ fn checks_toml_matches_registry() {
     use super::checks::{CHECK_IDS, META_IDS};
     let config = Config::parse(BUILTIN).unwrap();
     let actual: BTreeSet<_> = config.check.iter().map(|row| row.id.as_str()).collect();
-    let expected: BTreeSet<_> = CHECK_IDS.iter().chain(META_IDS).copied().collect();
+    let expected: BTreeSet<_> = CHECK_IDS
+        .iter()
+        .chain(META_IDS)
+        .copied()
+        .filter(|id| !RETIRED_ALPHA.contains(id))
+        .collect();
     assert_eq!(actual, expected);
     for row in config.check {
         assert_eq!(
@@ -207,4 +217,15 @@ fn regular_oversight_schedule_is_complete() {
     ]);
     let missing: Vec<_> = required.difference(&scheduled).collect();
     assert!(missing.is_empty(), "missing regular checks: {missing:?}");
+}
+
+/// The shipped alarm configuration refers to the logical site overseer.
+#[cfg(test)]
+#[test]
+fn shipped_checks_only_address_the_site_overseer() {
+    let config = Config::parse(BUILTIN).unwrap();
+    assert_eq!(config.expected_roles, ["overseer"]);
+    for check in config.check {
+        assert_eq!(check.to, ["overseer"], "{}", check.id);
+    }
 }

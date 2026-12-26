@@ -148,7 +148,7 @@ pub(crate) fn release_reprobe(
     let store = Store::new(&home.join(".local/state/plangraph/oversight"));
     store.edit_for(HOST_SYNC_WAIT, |inbox| {
         let now = SystemClock.now();
-        let to = &["attended-impl".into()];
+        let to = &["overseer".into()];
         for result in results {
             let selector = format!(
                 "host-sync.unit-reprobe:{}:{}",
@@ -221,7 +221,7 @@ fn release_observation(
         check,
         probe: None,
         dedup: "<host>:<check>:<normalized reason>",
-        to: &["attended-impl".into()],
+        to: &["overseer".into()],
         now: SystemClock.now(),
         period: 0,
         clear_after: 1,

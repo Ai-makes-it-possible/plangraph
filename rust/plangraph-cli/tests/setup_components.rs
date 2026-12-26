@@ -1,7 +1,6 @@
 //! Exercise fleet setup through the installed CLI with a private PATH and registry.
 #![cfg(target_os = "linux")]
 use pg_worker_core::executable_test_support::{write_executable, write_executable_with_mode};
-use plangraph_cli::deploy_manifest::Manifest;
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -10,62 +9,8 @@ use std::{
     process::Command,
 };
 
-const DEPLOY: &str = include_str!("../../../deploy/manifest.toml");
-
-/// Setup shares the deployment parser and rejects undeclared shapes and literals.
-#[test]
-fn deployment_manifest_rejects_invalid_setup_components() {
-    let manifest = Manifest::parse(DEPLOY).unwrap();
-    for name in ["linux-packages", "land-app", "keeper-dump-folder"] {
-        assert_eq!(manifest.setup_component(name).unwrap().name, name);
-    }
-    assert!(manifest.setup_component("Land-App").is_none());
-    let declaration = r#"
-[[setup_component]]
-name = "linux-packages"
-selector = { platform = "linux", roles = ["all"] }
-kind = { type = "package", packages = [{ name = "jq", executable = "jq" }] }
-"#;
-    assert!(Manifest::parse(declaration).is_ok());
-    assert!(Manifest::parse(&format!("{declaration}{declaration}")).is_err());
-    for (old, new) in [
-        ("linux-packages", "one-time"),
-        ("linux-packages", "linux--packages"),
-        ("linux-packages", "1-linux-packages"),
-        ("linux-packages", "Linux-packages"),
-        ("platform = \"linux\"", "platform = \"any\""),
-        ("roles = [\"all\"]", "hosts = [\"../coding-vm\"]"),
-        ("roles = [\"all\"]", "roles = [\"implement\"]"),
-        ("roles = [\"all\"]", "roles = []"),
-        ("executable = \"jq\"", "executable = \"/private/file\""),
-        ("executable = \"jq\"", "value = \"fixture-value\""),
-        ("name = \"jq\"", "name = \"--flag\""),
-        ("type = \"package\"", "type = \"command\""),
-        (
-            "type = \"package\"",
-            "type = \"package\", command = \"exec\"",
-        ),
-    ] {
-        let invalid = declaration.replace(old, new);
-        assert!(Manifest::parse(&invalid).is_err(), "{invalid}");
-    }
-    assert!(Manifest::parse(
-        r#"[[setup_component]]
-name = "land-app"
-selector = { platform = "linux", hosts = ["coding-vm"] }
-kind = { type = "site-presence", requirements = ["land_app.installation_id"] }
-"#,
-    )
-    .is_err());
-    assert!(Manifest::parse(
-        r#"[[setup_component]]
-name = "keeper-dump-folder"
-selector = { platform = "linux", roles = ["keeper"] }
-kind = { type = "directory", setting = "PG_KEEPER_BACKUP_DIR", path = "/private/file" }
-"#,
-    )
-    .is_err());
-}
+#[path = "setup_components/manifest.rs"]
+mod manifest;
 
 const SENTINEL: &str = "setup-fixture-sensitive-sentinel";
 const DUMP: &str = "keeper-dump-folder PG_KEEPER_BACKUP_DIR";
@@ -299,6 +244,14 @@ fn apply_repairs_only_missing_components_and_then_skips() {
     fs::remove_file(fixture.config.join("hosts.json")).unwrap();
     fixture.run(&["apply", "--component", "bootstrap-files"], None, 0);
     fixture.registry("ws-build", false, true);
+    for folder in ["code/plangraph/tools", ".local/bin"] {
+        let directory = fixture.home.join(folder);
+        fs::create_dir_all(&directory).unwrap();
+        write_executable(
+            directory.join("fleet-msg"),
+            "#!/bin/sh\n[ \"$1\" = --help ]\n",
+        );
+    }
     let home = snapshot(&fixture.home);
     let rows = fixture.run(&["apply"], None, 0);
     row(&rows, "linux-packages jq installed");

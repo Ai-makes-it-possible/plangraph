@@ -259,6 +259,7 @@ fn an_idle_project_reaches_the_overseer_as_one_message() {
         let store = Store::new(inbox.path());
         let taken = home.join("taken");
         let install = || {
+            crate::oversight::send::fixture_resolver(home, "#!/bin/sh\necho \"$1\"\n");
             let tools = home.join("code/plangraph/tools");
             std::fs::create_dir_all(&tools).unwrap();
             let script = format!(

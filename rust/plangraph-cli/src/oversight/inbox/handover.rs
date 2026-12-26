@@ -15,7 +15,7 @@ impl Inbox {
     /// Whether the line of a finding may still be sent: not once it closed or was acknowledged.
     pub fn wants(&self, id: &str) -> bool {
         let found = self.findings.get(id);
-        found.is_none_or(|finding| finding.is_open() && finding.ack.is_none())
+        found.is_some_and(|finding| finding.is_open() && finding.still_due())
     }
 
     /// The due lines of `host` that `taken` does not hold: of an earlier run that did not hand

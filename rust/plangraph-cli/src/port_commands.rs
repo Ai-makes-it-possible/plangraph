@@ -3,6 +3,15 @@ use pg_worker_core::pytest_postgres;
 
 /// Execute a named bridge with its expected arguments and output format.
 pub(super) fn dispatch(args: &[String]) -> Option<i32> {
+    #[cfg(unix)]
+    if std::env::args_os()
+        .next()
+        .is_some_and(|path| std::path::Path::new(&path).file_name() == Some("fleet-msg".as_ref()))
+    {
+        return Some(plangraph_cli::fleet_client::run(
+            std::env::args_os().skip(1).collect(),
+        ));
+    }
     let command = args.first()?.as_str();
     let rest = &args[1..];
     let result = match (command, rest) {

@@ -631,15 +631,15 @@ To link a fix, copy the finding's `evidence.signature` from the JSON inbox into
 the open keeper item's description or note on a line beginning
 `Friction-Signature: `. The same line in a `plangraph lessons seen` note
 acknowledges a known recurrence. CI Watch's open fix items also cover their
-matching jobs. Use `plangraph oversight ack ID --item KEY` to acknowledge a
-finding in the local inbox.
+matching jobs. A run directory without a readable record is a coverage gap.
+Use `plangraph oversight ack ID --item KEY` to acknowledge a finding in the local inbox.
 
 Train failure attribution can also use named failures in the local CI Watch
 ledger that match a train part's frozen PR and head.
 
 Resume digests can call `plangraph oversight inbox --role overseer --open`. The hourly `runs.failure-reasons` check
-prints daily totals and per-host counts from the configured spawner records in that inbox, including for
-`attended-impl`. It reports missing run inventories and invalid terminal records as coverage gaps. New fix lanes
+reports daily totals and per-host counts from the configured spawner records to
+the overseer inbox. It reports missing run inventories and invalid terminal records as coverage gaps. New fix lanes
 attach to the experiment's active Keeper goal. The same goal registration check is used for the standing main CI goal.
 See the [run failure reasons experiment](specs/RUN-FAILURE-REASONS-WATCHED-AND-FIXED.md) for the Keeper item rules and
 measurement. CI Watch sends same-attempt Rust timeout advisories to this inbox after a successful CI run. The finding
@@ -670,9 +670,8 @@ and `plangraph-claim-heartbeat@.timer`, with a period of 45 minutes. On the keep
 host the same two checks cover each instance of them that the service manager lists.
 A template without an instance reports nothing, and host sync enables none.
 
-The legacy `alpha.intake` check reports writer heads that have waited 15 minutes outside alpha,
-merge conflicts immediately, and red joined checks. Malformed rows make the
-observation incomplete while valid rows still produce findings. The feeder check reports writer places
+Scheduled oversight has retired the alpha intake and train age checks.
+The feeder check still reports writer places
 that have sat idle alongside ready work for 15 minutes. Idle spans under
 different names for one host are joined through any intervening spans. Ticks
 consumed while the registry is unreadable interrupt idle coverage.

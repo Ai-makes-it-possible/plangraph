@@ -29,6 +29,9 @@ hosts = "~/.config/plangraph/hosts.json"              # host registry
 keeper_snapshot = "~/.local/share/plangraph/plan.snapshot.json"
 # fleet_msg = "~/tools/fleet-msg"                     # default: tools/fleet-msg of the checkout
 
+[oversight]
+overseer_role = "overseer"                            # live session role resolved by fleet-name
+
 [host_run]                                            # plangraph host-run
 host = "build-host"                                   # registry id or alias; --host overrides
 repo = "plangraph"                                    # registry repo id = remote main checkout

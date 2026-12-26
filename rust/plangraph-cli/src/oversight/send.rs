@@ -1,10 +1,9 @@
 //! Handing urgent lines to the fleet bus within the time the run has left.
 use super::collect::REMOTE_TIMEOUT;
-use super::config::{Check, RUNNER_PERIOD};
-use super::finding::{one_line, Finding, Severity, Signal};
-use super::inbox::{entries, private_dirs, read_json, Reading, Store};
+use super::finding::Finding;
+use super::inbox::{entries, private_dirs, read_json, Store};
 use super::outbox::{deliver, live, CANNOT_START};
-use super::runner::{blind_check, reading, Runtime};
+use super::runner::Runtime;
 use crate::atomic;
 use pg_worker_core::bus_receipt::receipt_id;
 use pg_worker_core::host_command::output_before;
@@ -13,6 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
+
+mod reports;
+pub(super) use reports::record_unrecorded;
+use reports::{report_client, report_missing_session};
 
 /// No send of a run ends later than this after its start; the unit stops it after 90 s.
 pub(super) const RUN_LIMIT: Duration = Duration::from_secs(75);
@@ -50,8 +53,7 @@ pub(super) fn delivery(
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
         Err(error) => return Err(error.to_string()),
     };
-    // What an earlier run left behind, before any client of this one can drain it.
-    give_back(&spool.join(STAGING), spool);
+    discard_legacy_copies(spool)?;
     let program = crate::fleet_client::path(&runtime.home, &runtime.env).unwrap_or_else(|error| {
         // A config that cannot be read must not silence the lines that say so.
         log(&format!(
@@ -64,137 +66,117 @@ pub(super) fn delivery(
         report_client(store, runtime, now, &program, Some(why), &waiting, log)?;
         return Ok(Some(Vec::new()));
     }
-    // This run sends its lines anew: an older queued copy of them would only repeat them.
-    withdraw(spool);
-    let (mut stopped, mut reached) = (None, BTreeSet::new());
-    let mut bus = bus(&program, spool, &waiting, end);
-    let send = |role: &str, message: &str| {
-        let sent = bus(role, message);
-        match &sent {
-            Ok(()) => {
-                reached.insert(role.to_owned());
+    let mut stopped = None;
+    let site = crate::site::config::SiteConfig::load(&runtime.home).unwrap_or_default();
+    let overseer = site.oversight.overseer_role;
+    let session = waiting
+        .iter()
+        .any(|line| line.to.iter().any(|role| role == "overseer"))
+        .then(|| crate::fleet_client::live_overseer(&runtime.home, &runtime.env, &overseer, end));
+    let mut route_env = runtime.env.clone();
+    let mut projected = None;
+    let session = session.map(|result| {
+        result.and_then(|target| {
+            if let Some(inventory) = runtime
+                .env
+                .get("FLEET_MSG_INVENTORY")
+                .filter(|value| !value.is_empty())
+            {
+                projected =
+                    crate::fleet_client::live_inventory(Path::new(inventory), &overseer, &target)?;
+                if let Some(inventory) = &projected {
+                    route_env.insert(
+                        "FLEET_MSG_INVENTORY".into(),
+                        inventory.path().to_string_lossy().into_owned(),
+                    );
+                }
             }
-            Err(error) if error.starts_with(CANNOT_START) => stopped = Some(error.clone()),
-            Err(_) => {}
+            Ok(target)
+        })
+    });
+    let missing_session = session.as_ref().and_then(|result| result.as_ref().err());
+    report_missing_session(store, runtime, now, missing_session, &overseer)?;
+
+    let mut addressed = waiting.clone();
+    if let Some(Ok(target)) = &session {
+        for line in &mut addressed {
+            for role in &mut line.to {
+                if role == "overseer" {
+                    role.clone_from(target);
+                }
+            }
+        }
+    }
+    let mut bus = bus(&program, spool, &route_env, &addressed, end);
+    let send = |role: &str, message: &str| {
+        let target = match (role, &session) {
+            ("overseer", Some(Ok(target))) => target.as_str(),
+            ("overseer", Some(Err(_))) => return Err(super::outbox::NO_SESSION.into()),
+            _ => role,
+        };
+        let sent = bus(target, message);
+        if let Err(error) = &sent {
+            if error.starts_with(CANNOT_START) {
+                stopped = Some(error.clone());
+            }
         }
         sent
     };
     let unrecorded = deliver(store, &waiting, now, send, log);
-    // A client that could not start leaves only the lines of the roles it did not reach.
-    let left: Vec<_> = waiting
-        .iter()
-        .filter(|line| !line.to.iter().all(|role| reached.contains(role)))
-        .cloned()
-        .collect();
+    let left: Vec<_> = store.read()?.still_owed(&runtime.host, &[]);
     let why = stopped.as_deref();
     report_client(store, runtime, now, &program, why, &left, log)?;
     if why.is_none() {
-        drain(&program, spool, end);
+        drain(&program, spool, &runtime.env, end);
     }
     Ok(Some(unrecorded))
 }
 
-/// One finding and one log line for a client that the waiting lines cannot go out with, however
-/// many they are; a run with a client that works clears the finding.
-fn report_client(
-    store: &Store,
-    runtime: &Runtime,
-    now: i64,
-    program: &Path,
-    why: Option<&str>,
-    waiting: &[Finding],
-    log: &mut dyn FnMut(&str),
-) -> Result<(), String> {
-    let summary = match (why, waiting.first()) {
-        (Some(why), Some(first)) => {
-            let summary = format!(
-                "fleet-msg client at {} on {} {why}; {} lines wait",
-                program.display(),
-                runtime.host,
-                waiting.len()
-            );
-            log(&format!("NOTIFY-FAILED {} {summary}", first.id));
-            Some(summary)
-        }
-        // Nothing to send says nothing about a client that cannot be used.
-        (Some(_), None) => return Ok(()),
-        (None, _) => None,
-    };
-    let signal = summary.map(|text| Signal::new("client", Severity::Warn, &one_line(&text, 300)));
-    let default = Check::meta_blind();
-    let blind = blind_check(&runtime.config, &default);
-    store.edit(|inbox| {
-        let reading = Reading {
-            clear_after: 1,
-            ..reading(&runtime.host, blind, Some("client"), now, 0)
-        };
-        inbox.observe(&reading, signal.into_iter().collect());
-        Ok(())
-    })
-}
-
-/// File the receipts a delivery could not write as a finding of the run; one without any clears it.
-pub(super) fn record_unrecorded(
-    store: &Store,
-    runtime: &Runtime,
-    now: i64,
-    unrecorded: &[String],
-) -> Result<(), String> {
-    let default = Check::meta_blind();
-    let blind = blind_check(&runtime.config, &default);
-    let signals = unrecorded.first().map(|first| {
-        let count = unrecorded.len();
-        let text = format!("oversight delivery: {count} receipt writes failed, {first}");
-        Signal::new("delivery", Severity::Warn, &one_line(&text, 150))
-    });
-    store.edit(|inbox| {
-        let period = RUNNER_PERIOD;
-        let reading = reading(&runtime.host, blind, Some("delivery"), now, period);
-        let change = inbox.observe(&reading, signals.into_iter().collect());
-        // The next run sends it: this one's delivery is over.
-        inbox.owe(&change.urgent);
-        Ok(())
-    })
-}
-
-/// The names of the queued messages that hold lines of ours.
-const QUEUED: &str = "queued.list";
-
-/// Remember what the client only queued, before it moves to the shared spool.
-fn note_queued(staging: &Path) {
-    let messages = entries(staging, false).unwrap_or_default();
-    let names: String = messages
-        .iter()
-        .filter(|path| is_message(path))
-        .filter_map(|path| path.file_name()?.to_str())
-        .map(|name| format!("{name}\n"))
-        .collect();
-    if !names.is_empty() {
-        let list = staging.join(QUEUED);
-        let earlier = std::fs::read_to_string(&list).unwrap_or_default();
-        // Whole or not at all: a cut list would forget the names of earlier copies.
-        let _ = atomic::write(&list, (earlier + &names).as_bytes());
-    }
-}
-
-/// Take our own queued messages out of the shared spool: their lines are still due, so a bus
-/// that stays down holds one copy of each.
-fn withdraw(spool: &Path) {
+/// Discard only copies owned by the old sending path. The inbox still holds their lines.
+fn discard_legacy_copies(spool: &Path) -> Result<(), String> {
     let staging = spool.join(STAGING);
     if displaced(&staging) {
-        return;
+        return Ok(());
     }
-    let list = staging.join(QUEUED);
-    let Ok(names) = std::fs::read_to_string(&list) else {
-        return;
-    };
-    for name in names.lines() {
-        let name = Path::new(name);
-        if name.file_name() == Some(name.as_os_str()) && is_message(name) {
-            let _ = std::fs::remove_file(spool.join(name));
+    for entry in entries(&staging, true)? {
+        if entry
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("attempt-"))
+        {
+            std::fs::remove_dir_all(entry).map_err(|error| error.to_string())?;
         }
     }
-    let _ = std::fs::remove_file(list);
+    for entry in entries(&staging, false)? {
+        if is_message(&entry) {
+            remove_copy(&entry)?;
+        }
+    }
+    let list = staging.join("queued.list");
+    crate::atomic::regular(&list).map_err(|error| error.to_string())?;
+    let names = match std::fs::read_to_string(&list) {
+        Ok(names) => names,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+    };
+    for name in names.lines().map(Path::new) {
+        if name.file_name() == Some(name.as_os_str()) && is_message(name) {
+            remove_copy(&spool.join(name))?;
+        }
+    }
+    remove_copy(&list)
+}
+
+/// A concurrent spool consumer may already have removed the named copy.
+fn remove_copy(path: &Path) -> Result<(), String> {
+    std::fs::remove_file(path)
+        .or_else(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        })
+        .map_err(|error| error.to_string())
 }
 
 /// The sender of one run's urgent lines. No send ends after `end`: a recipient gets at most
@@ -202,6 +184,7 @@ fn withdraw(spool: &Path) {
 pub(super) fn bus<'a>(
     program: &'a Path,
     spool: &'a Path,
+    env: &'a BTreeMap<String, String>,
     urgent: &[Finding],
     end: Instant,
 ) -> impl FnMut(&str, &str) -> Result<(), String> + 'a {
@@ -216,7 +199,7 @@ pub(super) fn bus<'a>(
             share.min(REMOTE_TIMEOUT)
         });
         let began = Instant::now();
-        let result = push(program, spool, role, message, *budget, end);
+        let result = push(program, spool, env, role, message, *budget, end);
         *budget = budget.saturating_sub(began.elapsed());
         result
     }
@@ -227,12 +210,13 @@ pub(super) fn bus<'a>(
 fn client(
     program: &Path,
     staging: &Path,
+    env: &BTreeMap<String, String>,
     args: &[&str],
     limit: Duration,
     end: Instant,
 ) -> Result<String, String> {
     let mut command = Command::new(program);
-    command.args(args).env("FLEET_MSG_SPOOL", staging);
+    command.envs(env).args(args).env("FLEET_MSG_SPOOL", staging);
     if limit.is_zero() || Instant::now() >= end {
         return Err("no time left to send in this run".into());
     }
@@ -246,25 +230,26 @@ fn client(
     Ok(String::from_utf8_lossy(&reply).into_owned())
 }
 
-/// Send only this line. The client drains its spool before it takes a new message, so it gets
-/// the staging folder; what it could only queue there moves to the shared spool.
+/// Give each invocation a private, empty spool. Only the inbox owns the retries of urgent
+/// findings, including if the sender dies before cleaning up its own scratch directory.
 fn push(
     program: &Path,
     spool: &Path,
+    env: &BTreeMap<String, String>,
     role: &str,
     message: &str,
     limit: Duration,
     end: Instant,
 ) -> Result<(), String> {
-    let staging = spool.join(STAGING);
-    if displaced(&staging) {
-        return Err("the staging folder is not a directory".into());
-    }
-    private_dirs(&staging)?;
-    let reply = client(program, &staging, &["send", role, message], limit, end);
-    note_queued(&staging);
-    give_back(&staging, spool);
-    let reply = reply?;
+    let staging = attempt(spool)?;
+    let reply = client(
+        program,
+        staging.path(),
+        env,
+        &["send", role, message],
+        limit,
+        end,
+    )?;
     if receipt_id(&reply).is_some() {
         Ok(())
     } else if reply.split_whitespace().next() == Some("queued") {
@@ -278,8 +263,7 @@ fn push(
 /// sends, so each queued message is sent again under its own id, which the receiver drops when
 /// it already has it, and only a receipt for that id removes it. A recipient that gives none is
 /// not tried again in this pass.
-fn drain(program: &Path, spool: &Path, end: Instant) {
-    let staging = spool.join(STAGING);
+fn drain(program: &Path, spool: &Path, env: &BTreeMap<String, String>, end: Instant) {
     let mut unreached = BTreeSet::new();
     let mut queued = entries(spool, false).unwrap_or_default();
     queued.sort();
@@ -287,9 +271,9 @@ fn drain(program: &Path, spool: &Path, end: Instant) {
         if Instant::now() >= end {
             break;
         }
-        let Some(name) = path.file_name().filter(|_| is_message(&path)) else {
+        if !is_message(&path) {
             continue;
-        };
+        }
         let Ok(Some(entry)) = read_json::<Value>(&path) else {
             continue;
         };
@@ -298,13 +282,14 @@ fn drain(program: &Path, spool: &Path, end: Instant) {
         else {
             continue;
         };
-        if unreached.contains(to) || displaced(&staging) || private_dirs(&staging).is_err() {
+        if unreached.contains(to) {
             continue;
         }
+        let Ok(staging) = attempt(spool) else {
+            break;
+        };
         let args = ["send", "--msg-id", id, "--", to, text];
-        let reply = client(program, &staging, &args, REMOTE_TIMEOUT, end);
-        // The client's own copy of a message that stays queued: the shared one keeps its age.
-        let _ = std::fs::remove_file(staging.join(name));
+        let reply = client(program, staging.path(), env, &args, REMOTE_TIMEOUT, end);
         if reply.is_ok_and(|reply| receipt_id(&reply) == Some(id)) {
             let _ = std::fs::remove_file(&path);
         } else {
@@ -323,17 +308,25 @@ fn is_message(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext == "json")
 }
 
-/// Move the queued messages of the staging folder into the shared spool; one that does not move
-/// now is tried again at the next delivery.
-fn give_back(staging: &Path, shared: &Path) {
-    if displaced(staging) {
-        return;
+/// Create a scratch spool below the oversight directory, never under the shared queue.
+fn attempt(spool: &Path) -> Result<tempfile::TempDir, String> {
+    let staging = spool.join(STAGING);
+    if displaced(&staging) {
+        return Err("the staging folder is not a directory".into());
     }
-    for path in entries(staging, false).unwrap_or_default() {
-        if let Some(name) = path.file_name().filter(|_| is_message(&path)) {
-            let _ = std::fs::rename(&path, shared.join(name));
-        }
-    }
+    private_dirs(&staging)?;
+    tempfile::Builder::new()
+        .prefix("attempt-")
+        .tempdir_in(staging)
+        .map_err(|error| error.to_string())
+}
+
+/// Install a fixture resolver that echoes the requested role.
+#[cfg(all(test, unix))]
+pub(super) fn fixture_resolver(home: &Path, body: &str) {
+    let bin = home.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    pg_worker_core::executable_test_support::write_private_executable(bin.join("fleet-name"), body);
 }
 
 #[cfg(test)]

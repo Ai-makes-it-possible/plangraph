@@ -90,7 +90,13 @@ pub(super) fn run_checks(
     let began = Instant::now();
     let mut pending = BTreeMap::new();
     if let Some(id) = forced {
-        if !checks::CHECK_IDS.contains(&id) {
+        if !checks::CHECK_IDS.contains(&id)
+            || !runtime
+                .config
+                .check
+                .iter()
+                .any(|check| check.id == id && check.period > 0)
+        {
             return Err(format!("unknown scheduled check {id}"));
         }
     }
@@ -156,6 +162,9 @@ pub(super) fn run_checks(
     let default_blind = Check::meta_blind();
     let blind = blind_check(&runtime.config, &default_blind);
     let checkpoints = store.edit(|inbox| {
+        if forced != Some(checks::HOST_LOAD_ID) {
+            inbox.refresh_policy(&runtime.config.check, now);
+        }
         let mut checkpoints = Vec::new();
         for (id, (check, path, mut prior, started)) in pending {
             let result = results.get(id.as_str());

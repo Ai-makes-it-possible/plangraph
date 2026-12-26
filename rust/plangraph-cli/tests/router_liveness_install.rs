@@ -54,9 +54,26 @@ fn hourly_router_heartbeat_stays_quiet_and_a_missed_beat_alerts_once() {
         .join(".local/state/router-liveness")
         .join(format!("{target}.json"));
     fs::create_dir_all(stamp.parent().unwrap()).unwrap();
+    let bin = fixture.0.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    symlink(env!("CARGO_BIN_EXE_plangraph"), bin.join("plangraph")).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        bin.join("fleet-name"),
+        "#!/bin/sh\n[ \"$1\" = lead ] && echo lead-0042\n",
+    );
+    let site = fixture.0.join(".config/plangraph");
+    fs::create_dir_all(&site).unwrap();
+    fs::write(
+        site.join("site.toml"),
+        "[oversight]\noverseer_role = \"lead\"\n",
+    )
+    .unwrap();
     let sender = fixture.0.join("code/plangraph/tools/fleet-msg");
     fs::create_dir_all(sender.parent().unwrap()).unwrap();
-    symlink("/bin/true", sender).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        sender,
+        "#!/bin/sh\nprintf '%s\\n' \"$2\" >> \"$HOME/deliveries\"\necho 'sent 1f seq=7'\n",
+    );
 
     let tick = |age_min: u64| {
         fs::write(
@@ -70,6 +87,10 @@ fn hourly_router_heartbeat_stays_quiet_and_a_missed_beat_alerts_once() {
             .arg(&config)
             .arg("--apply")
             .current_dir(&fixture.0)
+            .env("HOME", &fixture.0)
+            .env("PLANGRAPH_ENV_FILE", fixture.0.join("empty.env"))
+            .env("PLANGRAPH_SITE_CONFIG", site.join("site.toml"))
+            .env("FLEET_MSG_SPOOL", fixture.0.join("spool"))
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
@@ -89,6 +110,8 @@ fn hourly_router_heartbeat_stays_quiet_and_a_missed_beat_alerts_once() {
     }
     assert!(tick(0).contains("episode reset"));
     assert!(tick(70).contains(&format!("{target}: alert")));
+    let deliveries = fs::read_to_string(fixture.0.join("deliveries")).unwrap();
+    assert_eq!(deliveries, "lead-0042\nlead-0042\n");
 }
 
 #[test]

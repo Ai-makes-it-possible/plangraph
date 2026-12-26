@@ -80,7 +80,7 @@ pub fn atomic_write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// [`atomic_write_private`] that asks `check` before it starts and directly before the rename.
 /// On its error nothing is published and no temporary file stays.
-pub(crate) fn atomic_write_private_checked(
+pub fn atomic_write_private_checked(
     path: &Path,
     bytes: &[u8],
     check: &dyn Fn() -> io::Result<()>,

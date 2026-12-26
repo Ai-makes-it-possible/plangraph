@@ -11,6 +11,8 @@ Environment=PG_LANDING_HOSTS=%h/.config/plangraph/hosts.json
 Environment=MALLOC_ARENA_MAX=2
 StateDirectory=plangraph-keeper
 StateDirectoryMode=0700
+# A zero-duration lock acquisition adds no wait to diagnose.
+LogFilterPatterns=~^keeper: lock_wait phase=[^ ]+ waiter=[^ ]+ wait_ms=0( |$)
 ExecStart=%h/.local/bin/plangraph keeper-policy serve-merge-refresh --config %h/.local/share/plangraph/keeper.json --cursor-state %S/plangraph-keeper/merge-close.json
 # Every exit that nobody ordered starts it again; `systemctl --user stop` still stops it.
 Restart=always

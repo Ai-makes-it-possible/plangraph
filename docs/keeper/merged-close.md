@@ -31,8 +31,10 @@ answers `pending` and applies nothing.
 The job still fails on a `failed` refresh status, a refused request, a rejected
 token, a lost reply of the apply request, or a Keeper that does not answer and
 shows no restart. A timed-out proposal request of `reconcile-merged` is the
-exception: it applies nothing and counts as a skipped tick. The full rebuild and
-the preview do not wait.
+exception. It applies nothing and counts as a skipped tick. A proposal needs
+at least one second of the pass budget. Its transport and the watcher file's
+atomic publication both observe the absolute deadline, preserving the previous
+proposal when time runs out. The full rebuild and the preview do not wait.
 
 ## A default branch that moves during a pass
 

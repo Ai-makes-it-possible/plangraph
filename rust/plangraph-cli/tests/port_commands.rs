@@ -80,7 +80,7 @@ print(json.dumps(calls))
     let linux = fixture.path().join("linux");
     let read = |name| std::fs::read_to_string(linux.join(name)).unwrap();
     let service = read("plangraph-stall-watchdog.service");
-    assert!(service.contains("plangraph.spawner.stall_watchdog"));
+    assert!(service.contains("plangraph oversight watchdog-tick"));
     assert!(service.contains(&checkout.display().to_string()));
     assert!(!service.contains(&checkout.join("src/src").display().to_string()));
     assert!(read("plangraph-stall-watchdog.timer").contains("OnUnitActiveSec=120"));

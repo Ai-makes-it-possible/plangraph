@@ -277,7 +277,17 @@ impl Transport for Keeper<'_> {
 }
 impl Transport for SlowKeeper<'_> {
     fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
-        post(self.env, verb, body, self.max_time_secs, None).map_err(|call| call.error)
+        self.call_before(verb, body, None)
+    }
+
+    /// Respect both the curl cap and the caller's absolute process deadline.
+    fn call_before(
+        &self,
+        verb: &str,
+        body: Option<Value>,
+        end: Option<Instant>,
+    ) -> Result<Value, String> {
+        post(self.env, verb, body, self.max_time_secs, end).map_err(|call| call.error)
     }
 }
 /// curl ends with these before it has a connection to send the request on.

@@ -178,3 +178,52 @@ fn the_installed_program_passes_the_health_probe_without_a_checkout() {
     let version = String::from_utf8_lossy(&probe.stdout);
     assert!(version.starts_with("fleet-msg "), "{version}");
 }
+
+/// Setup names the fixture host, repairs a missing launcher and detects a launcher that fails.
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_checks_the_alarm_sender_and_repairs_a_missing_launcher() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let config = home.join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    let registry = serde_json::json!({
+        "version": 1, "self": "fixture",
+        "hosts": [{
+            "id": "fixture", "aliases": [], "transport": "local", "os": "linux",
+            "state_dir": home.join("state"),
+            "caps": {"max_runs":1,"max_writers":1,"max_seats":1,"max_sessions":1,"mem_floor_mb":1024},
+            "warmup": {"warmup_s":1,"ramp_mb":{}}, "session_mb":1024,
+            "roles":["implement"],"repos":{}
+        }]
+    });
+    fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
+    let client = home.join("code/plangraph/tools/fleet-msg");
+    fs::create_dir_all(client.parent().unwrap()).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        &client,
+        "#!/bin/sh\n[ \"$1\" = --help ]\n",
+    );
+    let setup = |verb| {
+        Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .env_clear()
+            .env("HOME", home)
+            .env("PG_HOST_ROLES", "worker")
+            .args(["setup", verb, "--component", "fleet-msg"])
+            .output()
+            .unwrap()
+    };
+    let missing = setup("check");
+    assert_eq!(missing.status.code(), Some(1), "{missing:?}");
+    let report = String::from_utf8_lossy(&missing.stdout);
+    assert!(
+        report.contains("fixture") && report.contains("missing"),
+        "{report}"
+    );
+    assert!(setup("apply").status.success());
+    assert!(setup("check").status.success());
+    pg_worker_core::executable_test_support::write_executable(&client, "#!/missing/interpreter\n");
+    let broken = setup("check");
+    assert_eq!(broken.status.code(), Some(1), "{broken:?}");
+    assert!(String::from_utf8_lossy(&broken.stdout).contains("startup exited"));
+}

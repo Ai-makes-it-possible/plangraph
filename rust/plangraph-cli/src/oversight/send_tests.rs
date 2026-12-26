@@ -12,6 +12,7 @@ use crate::oversight::runner::{run_checks, Runtime};
 /// message it takes in `taken`.
 #[cfg(unix)]
 fn fake_client(home: &std::path::Path) {
+    fixture_resolver(home, "#!/bin/sh\necho \"$1\"\n");
     let bin = home.join("code/plangraph/tools");
     std::fs::create_dir_all(&bin).unwrap();
     let script = format!(
@@ -90,14 +91,15 @@ fn each_recipient_has_its_own_time_and_only_a_receipt_counts() {
     let spool = home.path().join("spool");
     let client = client_of(home.path());
     let end = Instant::now() + Duration::from_secs(75);
-    let mut send = bus(&client, &spool, &urgent, end);
+    let env = BTreeMap::new();
+    let mut send = bus(&client, &spool, &env, &urgent, end);
     assert!(send("a-stalled", "line").is_err());
-    std::fs::remove_file(spool.join("new.json")).unwrap();
+    assert!(!spool.join("new.json").exists());
     let queued = send("away", "line").unwrap_err();
     assert_eq!(queued, "fleet-msg queued the line, not sent");
     assert_eq!(send("bare", "line").unwrap_err(), "delivery not confirmed");
     assert_eq!(send("quick", "line"), Ok(()));
-    let mut late = bus(&client, &spool, &urgent, Instant::now());
+    let mut late = bus(&client, &spool, &env, &urgent, Instant::now());
     assert!(late("quick", "line").unwrap_err().contains("no time left"));
     assert_eq!(taken(home.path()), "quick 1f\n");
 }
@@ -113,7 +115,8 @@ fn no_command_starts_after_the_end_of_the_run() {
     let spool = home.path().join("spool");
     let client = client_of(home.path());
     let end = Instant::now() + Duration::from_secs(2);
-    let mut send = bus(&client, &spool, &urgent, end);
+    let env = BTreeMap::new();
+    let mut send = bus(&client, &spool, &env, &urgent, end);
     assert_eq!(send("overseer", "line"), Ok(()));
     std::thread::sleep(Duration::from_millis(2100));
     let late = send("overseer", "line").unwrap_err();
@@ -121,8 +124,8 @@ fn no_command_starts_after_the_end_of_the_run() {
     assert_eq!(taken(home.path()), "overseer 1f\n");
 }
 
-/// An old message to a stalled recipient in the shared spool keeps no other line out, and a line
-/// only queued still reaches that spool.
+/// An old message to a stalled recipient in the shared spool keeps no other line out, and the inbox
+/// keeps the failed line due.
 #[cfg(unix)]
 #[test]
 fn an_old_message_to_a_stalled_recipient_holds_back_no_other() {
@@ -137,7 +140,8 @@ fn an_old_message_to_a_stalled_recipient_holds_back_no_other() {
     let failed = sent(&store, home.path(), &spool, &urgent, end).unwrap();
     assert_eq!(failed, Some(Vec::new()));
     assert!(taken(home.path()).starts_with("b-healthy 1f\n"));
-    assert!(spool.join("old.json").exists() && spool.join("new.json").exists());
+    assert!(spool.join("old.json").exists() && !spool.join("new.json").exists());
+    assert_eq!(store.read().unwrap().still_owed("fixture", &[]).len(), 1);
     assert!(!spool.join("oversight/new.json").exists());
 }
 
@@ -164,11 +168,11 @@ fn a_run_that_finds_the_delivery_taken_leaves_every_line_due() {
     assert!(fire(&store, 3, Severity::Urgent).is_empty());
 }
 
-/// A run killed after the client wrote its entry: the next run, with nothing urgent of its own,
-/// delivers it under the same id; a message for an unreachable recipient stays as it was.
+/// A run killed after the old client wrote its entry must leave only the inbox copy. A message
+/// separately queued for an unreachable recipient stays under its original ID.
 #[cfg(unix)]
 #[test]
-fn the_next_run_delivers_what_a_killed_run_left_behind() {
+fn the_next_run_discards_staging_copies_and_preserves_the_shared_queue() {
     let home = tempfile::tempdir().unwrap();
     fake_client(home.path());
     let spool = home.path().join("spool");
@@ -178,7 +182,7 @@ fn the_next_run_delivers_what_a_killed_run_left_behind() {
     let kept = std::fs::read(spool.join("kept.json")).unwrap();
     let end = Instant::now() + Duration::from_secs(30);
     sent(&store, home.path(), &spool, &[], end).unwrap();
-    assert_eq!(taken(home.path()), "quick left\n");
+    assert_eq!(taken(home.path()), "");
     assert!(!spool.join("left.json").exists() && !spool.join("oversight/left.json").exists());
     assert_eq!(std::fs::read(spool.join("kept.json")).unwrap(), kept);
     assert!(!spool.join("oversight/kept.json").exists());
@@ -201,7 +205,8 @@ fn a_linked_staging_folder_is_left_alone() {
     let end = Instant::now() + Duration::from_secs(30);
     sent(&store, home.path(), &spool, &urgent, end).unwrap();
     let client = client_of(home.path());
-    let mut send = bus(&client, &spool, &urgent, end);
+    let env = BTreeMap::new();
+    let mut send = bus(&client, &spool, &env, &urgent, end);
     let refused = send("overseer", "line").unwrap_err();
     assert_eq!(refused, "the staging folder is not a directory");
     assert!(spool.join("kept.json").exists() && foreign.join("other.json").exists());
@@ -355,3 +360,7 @@ fn a_lasting_flood_finding_is_sent() {
     let mut due = report.urgent.iter().map(|line| line.check.as_str());
     assert!(due.any(|check| check == "oversight.flood"));
 }
+
+#[cfg(unix)]
+#[path = "send_session_tests.rs"]
+mod session;

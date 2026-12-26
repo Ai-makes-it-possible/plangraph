@@ -1,0 +1,5 @@
+["plangraph oversight router-alert"]
+documentation = "docs/operations/oversight-inbox.md#alarm-delivery"
+
+["plangraph setup check --component fleet-msg"]
+documentation = "docs/setup-components.md"

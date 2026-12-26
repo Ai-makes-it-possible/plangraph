@@ -118,8 +118,9 @@ nothing free, so the free space of the test computer does not decide them.
 The manifest ships `pg-disk-pressure.timer` as a user unit. Every 20 seconds it
 runs `pg-disk-hygiene --sample-pressure`, which samples the root and configured
 worktree, hand-writer and build filesystems by device. A configured mount is
-measured even when its worktree container has yet to be created. Oversight checks the sampler's timer
-for failures and late ticks. Set `PG_DISK_FLOOR_GIB`,
+measured even when its worktree container has yet to be created. The service sets notice as
+its journal ceiling and as the priority for its output. Oversight checks its timer for
+failures and late ticks. Set `PG_DISK_FLOOR_GIB`,
 `PG_DISK_HOLD_GIB`, and `PG_DISK_RESUME_GIB` in the disk hygiene environment
 to override the default 5, 10 and 15 GiB lines. The hold starts at the hold line
 or when two consecutive samples project crossing the floor within ten minutes.

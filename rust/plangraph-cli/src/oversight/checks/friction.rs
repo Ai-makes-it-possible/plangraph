@@ -154,8 +154,7 @@ fn runs(root: &Path, now: i64) -> Result<(Vec<Incident>, usize), String> {
         let path = dir.join("record.json");
         let row = match read_json::<Value>(&path) {
             Ok(Some(row)) => row,
-            Ok(None) => continue,
-            Err(_) => {
+            Ok(None) | Err(_) => {
                 gaps += 1;
                 continue;
             }
@@ -376,8 +375,9 @@ mod run_record_tests {
             fs::create_dir_all(&dir).unwrap();
             fs::write(dir.join("record.json"), row.to_string()).unwrap();
         }
+        fs::create_dir(root.path().join("run-missing-record")).unwrap();
         let (incidents, gaps) = runs(root.path(), 1000).unwrap();
-        assert_eq!(gaps, 4);
+        assert_eq!(gaps, 5);
         let reasons: BTreeSet<_> = incidents.into_iter().map(|(reason, _)| reason).collect();
         assert_eq!(
             reasons,

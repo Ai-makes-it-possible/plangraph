@@ -168,7 +168,7 @@ fn profile_drift_keeps_distinct_messages() {
     super::host_profile_observation(home.path(), "fixture", rows).unwrap();
     let store = super::inbox::Store::new(&home.path().join(".local/state/plangraph/oversight"));
     let inbox = store.read().unwrap();
-    let findings = inbox.list("attended-impl", chrono::Utc::now().timestamp());
+    let findings = inbox.list("overseer", chrono::Utc::now().timestamp());
     assert_eq!(findings.len(), 2);
     assert_ne!(findings[0].id, findings[1].id);
 }

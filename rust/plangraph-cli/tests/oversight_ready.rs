@@ -134,31 +134,36 @@ fn ready_head_waits_an_hour_and_is_reported_once() {
     ];
     let ready_question = format!("READY 1 {ready} since {stamp}: merge?");
     let train_question = format!("READY 6 {train} since {stamp}: merge?");
-    for _ in 0..2 {
-        let pass = command(&["oversight", "run", "--check", "pr.ready"]);
-        assert_eq!(
-            pass.lines()
-                .filter(|line| line.starts_with("ALARM "))
-                .count(),
-            3
-        );
-        assert!(pass.lines().any(|line| line == ready_question), "{pass}");
-        assert!(pass.lines().any(|line| line == train_question), "{pass}");
-        for (head, suffix, _) in &expected {
-            assert!(
-                pass.lines()
-                    .any(|line| line.starts_with(&format!("ALARM {head} "))
-                        && line.ends_with(&format!("min {suffix}"))),
-                "{pass}"
-            );
-        }
+    let pass = command(&["oversight", "run", "--check", "pr.ready"]);
+    let new: Vec<_> = pass
+        .lines()
+        .filter(|line| line.starts_with("FINDING new "))
+        .filter_map(|line| line.splitn(5, ' ').nth(4))
+        .collect();
+    assert_eq!(
+        new.iter().filter(|line| line.starts_with("ALARM ")).count(),
+        3,
+        "{pass}"
+    );
+    assert!(new.contains(&ready_question.as_str()), "{pass}");
+    assert!(new.contains(&train_question.as_str()), "{pass}");
+    for (head, suffix, _) in &expected {
         assert!(
-            pass.lines()
-                .any(|line| line.starts_with(&format!("ALARM {young} "))
-                    && line.contains("acceptance no longer counted")),
+            new.iter()
+                .any(|line| line.starts_with(&format!("ALARM {head} "))
+                    && line.ends_with(&format!("min {suffix}"))),
             "{pass}"
         );
     }
+    assert!(
+        new.iter()
+            .any(|line| line.starts_with(&format!("ALARM {young} "))
+                && line.contains("acceptance no longer counted")),
+        "{pass}"
+    );
+    let repeated = command(&["oversight", "run", "--check", "pr.ready"]);
+    assert!(!repeated.contains("FINDING new "), "{repeated}");
+    assert!(repeated.contains("FINDINGS unchanged=5"), "{repeated}");
     let inbox = command(&["oversight", "inbox", "--open", "--json"]);
     let rows: Vec<Value> = serde_json::from_str(inbox.lines().last().unwrap()).unwrap();
     assert_eq!(rows.len(), 5, "{rows:?}");

@@ -49,25 +49,31 @@ pub(super) fn evaluate_census(
             }
             (signals, Value::Null, unreadable)
         }
-        "session.expected" => (
-            if missing == 0 {
-                expected(
-                    &sessions,
-                    &ctx.config.expected_roles,
-                    ctx.now,
-                    ctx.check.limit,
-                )
+        "session.expected" => {
+            let site = crate::site::config::SiteConfig::load(ctx.home)?;
+            let roles: Vec<_> = ctx
+                .config
+                .expected_roles
+                .iter()
+                .map(|role| {
+                    if role == "overseer" {
+                        site.oversight.overseer_role.clone()
+                    } else {
+                        role.clone()
+                    }
+                })
+                .collect();
+            let signals = if missing == 0 {
+                expected(&sessions, &roles, ctx.now, ctx.check.limit)
             } else {
                 Vec::new()
-            },
-            Value::Null,
-            sessions
+            };
+            let unreadable = sessions
                 .iter()
-                .filter(|session| {
-                    session.activity.is_none() && ctx.config.expected_roles.contains(&session.role)
-                })
-                .count(),
-        ),
+                .filter(|session| session.activity.is_none() && roles.contains(&session.role))
+                .count();
+            (signals, Value::Null, unreadable)
+        }
         "session.ctx" => context(ctx, sessions)?,
         _ => return Err("unknown session check".into()),
     };

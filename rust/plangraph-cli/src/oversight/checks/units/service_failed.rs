@@ -7,7 +7,7 @@ use crate::oversight::finding::{Remind, Signal};
 use crate::oversight::probe::Probe;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub(in crate::oversight::checks) const ID: &str = "units.service-failed";
 /// The command that reads one unit's result ends within this.
@@ -58,10 +58,16 @@ pub(in crate::oversight::checks) fn evaluate(ctx: &Context<'_>) -> Result<Observ
     let mut signals = Vec::new();
     for (key, label, name, _) in &failing {
         let cause = causes.get(key);
-        let said = cause.map_or("cause not read", String::as_str);
+        let said = cause.map_or("cause not read", |(summary, _, _)| summary.as_str());
         let mut signal = Signal::new(key, Severity::Urgent, &format!("{name} failed: {said}"));
-        signal.remind = Some(cause.map_or(Remind::Partial, |_| Remind::Full));
-        signal.evidence = json!({"unit": name, "scope": label});
+        signal.remind = Some(if cause.is_some_and(|(_, full, _)| *full) {
+            Remind::Full
+        } else {
+            Remind::Partial
+        });
+        signal.evidence = json!({"unit": name, "scope": label,
+            "cause": cause.map(|(_, _, reason)| format!("{name}: {reason}")),
+        });
         signals.push(signal);
     }
     Ok(Observation {
@@ -73,7 +79,7 @@ pub(in crate::oversight::checks) fn evaluate(ctx: &Context<'_>) -> Result<Observ
 }
 
 /// Read the causes of the failed units beside each other, so that a slow one holds back no other.
-fn causes(probe: &dyn Probe, failing: &[Failing<'_>]) -> BTreeMap<String, String> {
+fn causes(probe: &dyn Probe, failing: &[Failing<'_>]) -> BTreeMap<String, (String, bool, String)> {
     std::thread::scope(|threads| {
         let reads: Vec<_> = failing
             .iter()
@@ -88,8 +94,9 @@ fn causes(probe: &dyn Probe, failing: &[Failing<'_>]) -> BTreeMap<String, String
     })
 }
 
-/// systemd's result and exit status of the failed unit; `None` when systemd did not answer.
-fn last_result(probe: &dyn Probe, scope: Scope, unit: &str) -> Option<String> {
+/// Read the failed invocation's status and its own last journal error within one read budget.
+fn last_result(probe: &dyn Probe, scope: Scope, unit: &str) -> Option<(String, bool, String)> {
+    let end = Instant::now() + SHOW_LIMIT;
     let manager = match scope {
         Scope::User => "--user",
         Scope::System => "--system",
@@ -101,6 +108,7 @@ fn last_result(probe: &dyn Probe, scope: Scope, unit: &str) -> Option<String> {
         "--property=Result",
         "--property=ExecMainCode",
         "--property=ExecMainStatus",
+        "--property=InvocationID",
     ];
     let output = probe.run_within("systemctl", &args, SHOW_LIMIT).ok()?;
     let state = properties(&output.stdout)
@@ -108,7 +116,79 @@ fn last_result(probe: &dyn Probe, scope: Scope, unit: &str) -> Option<String> {
         .filter(|_| output.code == Some(0))?;
     let field = |name| state.get(name).map(String::as_str);
     let code = field("ExecMainCode");
-    Some(result_cause(field("Result"), code, field("ExecMainStatus")))
+    let result = result_cause(field("Result"), code, field("ExecMainStatus"));
+    let remaining = end.saturating_duration_since(Instant::now());
+    let journal = field("InvocationID")
+        .filter(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .filter(|_| !remaining.is_zero())
+        .and_then(|id| last_error(probe, scope, unit, id, remaining));
+    let summary = match &journal {
+        Some(Some(error)) => format!("{result}; {error}"),
+        Some(None) => result.clone(),
+        None => format!("{result}; journal not read"),
+    };
+    Some((summary, journal.is_some(), result))
+}
+
+/// Select the last error in a bounded journal tail belonging to exactly this unit invocation.
+fn last_error(
+    probe: &dyn Probe,
+    scope: Scope,
+    unit: &str,
+    invocation: &str,
+    limit: Duration,
+) -> Option<Option<String>> {
+    let end = Instant::now() + limit;
+    if scope == Scope::System {
+        let access = probe
+            .run_within("journalctl", &super::journal_runs::SYSTEM_ACCESS, limit)
+            .ok()?;
+        if access.code != Some(0) || access.stdout.trim().is_empty() {
+            return None;
+        }
+    }
+    let (manager, field) = match scope {
+        Scope::User => ("--user", "_SYSTEMD_USER_UNIT"),
+        Scope::System => ("--system", "_SYSTEMD_UNIT"),
+    };
+    let invocation = format!("_SYSTEMD_INVOCATION_ID={invocation}");
+    let unit = format!("{field}={unit}");
+    let args = [
+        manager,
+        "--no-pager",
+        "--quiet",
+        "--output=json",
+        "--output-fields=MESSAGE,PRIORITY",
+        "--lines=64",
+        &invocation,
+        &unit,
+    ];
+    let remaining = end.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return None;
+    }
+    let output = probe.run_within("journalctl", &args, remaining).ok()?;
+    if output.code != Some(0) {
+        return None;
+    }
+    for row in output.stdout.lines().rev() {
+        let row: Value = serde_json::from_str(row).ok()?;
+        let message = row["MESSAGE"].as_str()?;
+        let priority = row["PRIORITY"].as_str()?.parse::<u8>().ok()?;
+        if let Some(error) = message.lines().rev().find(|line| {
+            let lower = line.trim_start().to_ascii_lowercase();
+            priority <= 3
+                || [
+                    "error:", "error ", "fatal:", "panic:", "refused:", "blocked ",
+                ]
+                .iter()
+                .any(|prefix| lower.starts_with(prefix))
+        }) {
+            let safe = pg_worker_core::redact::redact(error);
+            return Some(Some(crate::oversight::finding::one_line(&safe, 120)));
+        }
+    }
+    Some(None)
 }
 
 #[cfg(test)]

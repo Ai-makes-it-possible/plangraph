@@ -62,12 +62,12 @@ fn a_unit_that_ended_with_an_exit_code_is_named() {
         "",
     );
     probe.commands.insert(
-        "systemctl --user show pg-keeper-backup.service --property=Result --property=ExecMainCode --property=ExecMainStatus".into(),
+        "systemctl --user show pg-keeper-backup.service --property=Result --property=ExecMainCode --property=ExecMainStatus --property=InvocationID".into(),
         (0, "Result=exit-code\nExecMainCode=1\nExecMainStatus=2\n".into()),
     );
     assert_eq!(
         alarms(&probe, "keeper", Path::new("/fixture")),
-        ["pg-keeper-backup.service failed: result exit-code, exit status 2"]
+        ["pg-keeper-backup.service failed: result exit-code, exit status 2; journal not read"]
     );
 }
 
@@ -84,4 +84,51 @@ fn a_service_whose_timer_the_owner_holds_is_not_named() {
          pg-merge-close.service loaded inactive dead Merge close\n",
     );
     assert!(alarms(&probe, "keeper", home.path()).is_empty());
+}
+
+/// Only the failed invocation's own journal can supply its error.
+#[test]
+fn failed_unit_carries_bounded_redacted_journal_error_or_the_read_gap() {
+    let mut probe = host(
+        "pg-keeper-backup.service loaded failed failed Keeper dump\n",
+        "",
+    );
+    let show = "systemctl --user show pg-keeper-backup.service --property=Result --property=ExecMainCode --property=ExecMainStatus --property=InvocationID";
+    let invocation = format!("{:032x}", 2);
+    probe.commands.insert(
+        show.into(),
+        (
+            0,
+            format!(
+                "Result=exit-code\nExecMainCode=1\nExecMainStatus=2\nInvocationID={invocation}\n"
+            ),
+        ),
+    );
+    let journal = format!(
+        "journalctl --user --no-pager --quiet --output=json --output-fields=MESSAGE,PRIORITY --lines=64 _SYSTEMD_INVOCATION_ID={invocation} _SYSTEMD_USER_UNIT=pg-keeper-backup.service"
+    );
+    let gap = alarms(&probe, "keeper", Path::new("/fixture"));
+    assert!(gap[0].contains("journal not read"), "{gap:?}");
+    let old = json!({"MESSAGE":"old failure", "PRIORITY":"3"});
+    let latest = json!({"MESSAGE":format!("error: token=\"fixtureSecret\"; {} end of error", "disk write ".repeat(50)), "PRIORITY":"3"});
+    let info = json!({"MESSAGE":"a later informational line", "PRIORITY":"6"});
+    probe
+        .commands
+        .insert(journal, (0, format!("{old}\n{latest}\n{info}\n")));
+    let found = alarms(&probe, "keeper", Path::new("/fixture"));
+    let line = &found[0];
+    assert!(
+        line.contains("exit status 2") && line.contains(pg_worker_core::redact::REDACTED),
+        "{line}"
+    );
+    assert!(
+        !line.contains("fixtureSecret")
+            && !line.contains("old failure")
+            && !line.contains("informational"),
+        "{line}"
+    );
+    let (_, error) = line.split_once("; ").unwrap();
+    assert!(error.contains("disk write"), "{line}");
+    assert!(!error.contains("end of error"), "{line}");
+    assert_eq!(error.chars().count(), 120);
 }

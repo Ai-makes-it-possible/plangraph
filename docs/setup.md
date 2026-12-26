@@ -75,8 +75,8 @@ On Linux, `plangraph setup apply --component pg-oversight` installs
 `pg-oversight.service` and its timer, enables the timer and starts the service
 once. Every minute the installed `plangraph oversight run --due` runs the due
 checks. On the keeper host the check `keeper.waiting` (every 30 minutes) reports
-the rules listed in the [oversight inbox](operations/oversight-inbox.md). Its
-findings reach `attended-impl` and `routing`.
+the rules listed in the [oversight inbox](operations/oversight-inbox.md). The
+site's `[oversight].overseer_role` supplies the recipient's live session.
 The [fleet setup components](setup-components.md) install their user units the same way.
 
 The Python `plangraph-oversight-check` unit is retired (it ran a module outside

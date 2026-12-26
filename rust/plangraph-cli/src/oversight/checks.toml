@@ -1,4 +1,4 @@
-expected_roles = ["orchestrator", "overseer"]
+expected_roles = ["overseer"]
 
 # <host> names the runner, <check> names the evaluated check, and <normalized reason> groups events.
 [[check]]
@@ -8,7 +8,7 @@ algorithm = "threshold"
 period = 120
 hosts = ["worker", "keeper"]
 dedup = "feeder.error:<host>:<normalized reason>"
-to = ["orchestrator", "overseer"]
+to = ["overseer"]
 urgent = 2
 
 [[check]]
@@ -46,7 +46,7 @@ algorithm = "threshold"
 period = 1800
 hosts = ["keeper"]
 dedup = "friction.untracked:<host>:<normalized reason>"
-to = ["orchestrator", "overseer"]
+to = ["overseer"]
 clear_after = 1
 
 [[check]]
@@ -56,7 +56,7 @@ algorithm = "threshold"
 period = 3600
 hosts = ["keeper"]
 dedup = "runs.failure-reasons:<host>:<subject>"
-to = ["attended-impl", "orchestrator", "overseer"]
+to = ["overseer"]
 clear_after = 1
 
 [[check]]
@@ -66,7 +66,7 @@ algorithm = "threshold"
 period = 300
 hosts = ["keeper", "worker"]
 dedup = "pr.ready:<host>:<normalized reason>"
-to = ["orchestrator", "overseer"]
+to = ["overseer"]
 clear_after = 1
 
 [[check]]
@@ -76,17 +76,7 @@ algorithm = "threshold"
 period = 120
 hosts = ["worker", "keeper"]
 dedup = "cargo.queue:<host>:<normalized reason>"
-to = ["orchestrator", "overseer"]
-clear_after = 1
-
-[[check]]
-id = "alpha.intake"
-signal = "writer head outside alpha or a ready host idle for 30 minutes while another is at capacity"
-algorithm = "threshold"
-period = 120
-hosts = ["worker", "keeper"]
-dedup = "alpha.intake:<host>:<normalized reason>"
-to = ["orchestrator", "overseer"]
+to = ["overseer"]
 clear_after = 1
 
 [[check]]
@@ -106,7 +96,7 @@ algorithm = "absence"
 period = 1800
 hosts = ["keeper"]
 dedup = "retirement.overdue:<host>:<subject>"
-to = ["attended-impl"]
+to = ["overseer"]
 clear_after = 1
 
 [[check]]
@@ -116,7 +106,7 @@ algorithm = "threshold"
 period = 120
 hosts = ["worker", "keeper", "wsl"]
 dedup = "cargo.cache:<host>:<normalized reason>"
-to = ["orchestrator", "overseer"]
+to = ["overseer"]
 clear_after = 1
 
 [[check]]
@@ -126,7 +116,7 @@ algorithm = "threshold"
 period = 120
 hosts = ["keeper"]
 dedup = "host.memory:<host>:<subject>"
-to = ["orchestrator", "overseer"]
+to = ["overseer"]
 clear_after = 1
 
 [[check]]
@@ -136,7 +126,7 @@ algorithm = "threshold"
 period = 300
 hosts = ["keeper"]
 dedup = "host.load:<host>:<subject>"
-to = ["orchestrator", "overseer"]
+to = ["overseer"]
 clear_after = 1
 
 [[check]]
@@ -146,7 +136,7 @@ algorithm = "threshold"
 period = 120
 hosts = ["worker", "keeper"]
 dedup = "feeder.refusal:<host>:<reason>"
-to = ["orchestrator"]
+to = ["overseer"]
 limit = 3
 
 [[check]]
@@ -156,7 +146,7 @@ algorithm = "absence"
 period = 600
 hosts = ["worker", "keeper"]
 dedup = "feeder.stuck:<host>:<reason>"
-to = ["orchestrator"]
+to = ["overseer"]
 limit = 30
 
 [[check]]
@@ -166,7 +156,7 @@ algorithm = "absence"
 period = 120
 hosts = ["worker", "keeper"]
 dedup = "feeder.silent:<host>"
-to = ["orchestrator", "overseer"]
+to = ["overseer"]
 limit = 3
 
 [[check]]
@@ -225,7 +215,7 @@ algorithm = "threshold"
 period = 300
 hosts = ["all"]
 dedup = "disk.free:<mount>:<host>"
-to = ["overseer", "orchestrator"]
+to = ["overseer"]
 limit = 5000000000
 urgent = 2000000000
 
@@ -299,7 +289,7 @@ algorithm = "threshold"
 period = 300
 hosts = ["keeper"]
 dedup = "ci.main-red:<workflow>:<job>"
-to = ["orchestrator", "overseer"]
+to = ["overseer"]
 limit = 900
 
 [[check]]
@@ -309,7 +299,7 @@ algorithm = "threshold"
 period = 900
 hosts = ["keeper"]
 dedup = "integration.unproven:<branch>:<sha8>"
-to = ["orchestrator"]
+to = ["overseer"]
 limit = 1800
 
 [[check]]
@@ -319,7 +309,7 @@ algorithm = "rate"
 period = 900
 hosts = ["keeper"]
 dedup = "quota.runway:<pool>"
-to = ["overseer", "orchestrator"]
+to = ["overseer"]
 limit = 10800
 
 [[check]]
@@ -340,7 +330,7 @@ algorithm = "threshold"
 period = 300
 hosts = ["keeper"]
 dedup = "oversight.unit:<subject>:<host>"
-to = ["attended-impl", "routing"]
+to = ["overseer"]
 limit = 1
 
 [[check]]
@@ -350,19 +340,9 @@ algorithm = "absence"
 period = 300
 hosts = ["worker", "wsl"]
 dedup = "oversight.keeper-runner:<subject>"
-to = ["attended-impl", "routing"]
+to = ["overseer"]
 limit = 2
 clear_after = 1
-
-[[check]]
-id = "landing.train-age"
-signal = "ready alpha PRs without a recent verified train landing"
-algorithm = "threshold"
-period = 300
-hosts = ["keeper"]
-dedup = "landing.train-age:<host>:<subject>"
-to = ["attended-impl", "routing"]
-limit = 21600
 
 [[check]]
 id = "landing.train-provenance"
@@ -371,7 +351,7 @@ algorithm = "threshold"
 period = 300
 hosts = ["keeper"]
 dedup = "landing.train-provenance:<host>:<subject>"
-to = ["attended-impl", "routing"]
+to = ["overseer"]
 limit = 21600
 
 [[check]]
@@ -381,7 +361,7 @@ algorithm = "threshold"
 period = 300
 hosts = ["all"]
 dedup = "writer.early-end:<host>:<subject>"
-to = ["attended-impl", "routing"]
+to = ["overseer"]
 limit = 3
 
 [[check]]
@@ -391,174 +371,5 @@ algorithm = "threshold"
 period = 300
 hosts = ["all"]
 dedup = "writer.review-hold:<host>:<subject>"
-to = ["attended-impl", "routing"]
+to = ["overseer"]
 limit = 3600
-
-[[check]]
-id = "landing.ci-per-item"
-signal = "main test runs divided by merged items over 24 hours"
-algorithm = "threshold"
-period = 300
-hosts = ["keeper"]
-dedup = "landing.ci-per-item:<host>:<subject>"
-to = ["attended-impl", "routing"]
-limit = 1
-
-[[check]]
-id = "keeper.close-age"
-signal = "seconds since the last keeper close with priority-ten work open"
-algorithm = "threshold"
-period = 300
-hosts = ["keeper"]
-dedup = "keeper.close-age:<host>:<subject>"
-to = ["attended-impl", "routing"]
-limit = 7200
-
-[[check]]
-id = "feeder.shadow"
-signal = "30-minute comparison of shadow batches and actual writer placements"
-algorithm = "threshold"
-period = 120
-hosts = ["keeper", "worker", "wsl"]
-dedup = "feeder.shadow:<host>:<subject>"
-to = ["overseer"]
-limit = 2
-
-[[check]]
-id = "run.priority"
-signal = "processes of running runs above agent priority"
-algorithm = "threshold"
-period = 300
-hosts = ["all"]
-dedup = "run.priority:<host>:<subject>"
-to = ["overseer"]
-
-[[check]]
-id = "host.fleet_share"
-signal = "the fleet's user slice does not enforce the share of the host profile"
-algorithm = "threshold"
-period = 3600
-hosts = ["all"]
-dedup = "host.fleet_share:<host>:<subject>"
-to = ["overseer"]
-
-[[check]]
-id = "item.review"
-signal = "an item in review for 30 minutes without a review run for its head; it starts one review per head and returns the item to open"
-algorithm = "threshold"
-period = 600
-hosts = ["keeper"]
-dedup = "item.review:<host>:<subject>"
-to = ["attended-impl"]
-clear_after = 1
-
-[[check]]
-id = "keeper.waiting"
-signal = "keeper alarms, overdue questions, projector and burn limits, idle gate work and lanes, operator steps"
-algorithm = "threshold"
-period = 1800
-hosts = ["keeper"]
-dedup = "keeper.waiting:<host>:<subject>"
-to = ["attended-impl", "routing"]
-clear_after = 1
-
-[[check]]
-id = "units.service-failed"
-signal = "a unit of deploy/manifest.toml is failed; one line with systemd's result word and number, daily while it lasts"
-algorithm = "threshold"
-period = 300
-hosts = ["all"]
-dedup = "units.service-failed:<host>:<subject>"
-to = ["attended-impl"]
-
-[[check]]
-id = "checks.always-failing"
-signal = "a unit, route, spawner role or feeder that failed every run for 24 hours, at least four runs"
-algorithm = "threshold"
-period = 3600
-hosts = ["all"]
-dedup = "checks.always-failing:<host>:<subject>"
-to = ["attended-impl"]
-clear_after = 1
-
-[[check]]
-id = "keeper.backup"
-signal = "seconds since the newest verified keeper dump on each host that holds one, or since a host was last read"
-algorithm = "absence"
-period = 1800
-hosts = ["keeper"]
-dedup = "keeper.backup:<host>:<subject>"
-to = ["overseer"]
-clear_after = 1
-limit = 93600
-
-[[check]]
-id = "disk.refusals"
-signal = "three or more native disk_low refusals in an hour while the named filesystem has over 20 GB free"
-algorithm = "threshold"
-period = 300
-hosts = ["all"]
-dedup = "disk.refusals:<host>:<subject>"
-to = ["overseer", "orchestrator"]
-clear_after = 1
-
-[[check]]
-id = "install.current"
-signal = "an installed program that is not the released build, or a release built from an older source than main"
-algorithm = "absence"
-period = 3600
-hosts = ["all"]
-dedup = "install.current:<host>:<subject>"
-to = ["attended-impl"]
-clear_after = 1
-
-[[check]]
-id = "disk.used"
-signal = "the root filesystem above 85% used, with the five largest directories measured on it"
-algorithm = "threshold"
-period = 300
-hosts = ["all"]
-dedup = "disk.used:<host>:<subject>"
-to = ["orchestrator", "overseer"]
-clear_after = 1
-
-[[check]]
-id = "landing.queue"
-signal = "the land-queue tick cannot read a source or does not run"
-algorithm = "absence"
-period = 300
-hosts = ["keeper"]
-to = ["overseer"]
-dedup = "landing.queue:<host>"
-clear_after = 1
-
-[[check]]
-id = "ci.waiting"
-signal = "a CI job that no runner takes, seen twice"
-algorithm = "threshold"
-period = 3600
-hosts = ["keeper"]
-to = ["overseer"]
-dedup = "ci.waiting:<subject>"
-
-[[check]]
-id = "merge.open-overdue"
-signal = "a pull request with a whole Plan-Item has been on main for two hours and its key is still open, claimed or in review"
-algorithm = "threshold"
-period = 600
-hosts = ["keeper"]
-dedup = "merge.open-overdue:<host>:<subject>"
-to = ["overseer", "orchestrator"]
-clear_after = 1
-limit = 7200
-
-[[check]]
-id = "sessions.waiting"
-signal = "open work without a working session, or an unanswered question"
-algorithm = "threshold"
-period = 600
-hosts = ["keeper"]
-dedup = "sessions.waiting:<host>:<subject>"
-to = ["overseer"]
-urgent = 2
-clear_after = 1

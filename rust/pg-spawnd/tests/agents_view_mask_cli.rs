@@ -119,7 +119,10 @@ fn forms(words: &str, project: &str) -> [(&'static str, String); 3] {
              printf '%s' '{answer}'\n"
         ),
     );
-    let printed = view(path, &["--json", "--write"]);
+    let printed = view(path, &["--json"]);
+    let summary = view(path, &["--json", "--write"]);
+    assert!(summary.starts_with("agents-view:") && summary.lines().count() == 1);
+    assert!(!summary.contains(SUFFIX) && !summary.contains(PRIVATE));
     let stored = fs::read_to_string(path.join(STORED)).unwrap();
     let published = view(path, &["--publish"]);
     [

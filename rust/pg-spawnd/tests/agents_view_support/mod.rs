@@ -75,11 +75,36 @@ pub fn finished(mut command: Command) -> Output {
     child.wait_with_output().unwrap()
 }
 
-/// The JSON that `command` prints.
+/// The JSON reported by the command, on disk when a write was requested.
 pub fn printed(command: Command) -> Value {
+    collected(command).0
+}
+
+/// The collected inventory and the diagnostics written to stderr.
+pub fn collected(command: Command) -> (Value, String) {
+    let stored = command.get_args().any(|arg| arg == "--write").then(|| {
+        let home = command
+            .get_envs()
+            .find_map(|(name, value)| (name == "HOME").then_some(value).flatten())
+            .unwrap();
+        Path::new(home).join(".local/state/plangraph/agents-view.json")
+    });
     let output = finished(command);
     assert!(output.status.success(), "{output:?}");
-    serde_json::from_slice(&output.stdout).unwrap()
+    let bytes = if let Some(path) = stored {
+        let journal = std::str::from_utf8(&output.stdout).unwrap();
+        assert!(
+            journal.starts_with("agents-view:") && journal.lines().count() == 1,
+            "{journal}"
+        );
+        fs::read(path).unwrap()
+    } else {
+        output.stdout
+    };
+    (
+        serde_json::from_slice(&bytes).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
 }
 
 /// What `agents-view` prints with `args`.

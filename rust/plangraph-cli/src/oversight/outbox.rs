@@ -1,4 +1,4 @@
-//! The messages a delivery sends: one for each role and run, for the lines that still wait.
+//! Summarize the lines that still wait and record receipts for the lines covered by a send.
 use super::clock::timestamp;
 use super::finding::{one_line, Finding};
 use super::inbox::Store;
@@ -6,6 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// How the error of a client that no send of this run can start begins.
 pub(super) const CANNOT_START: &str = "cannot start";
+
+/// The resolver already reported the absence of a live target.
+pub(super) const NO_SESSION: &str = "no live alarm target";
 
 /// A line that waited longer than this when it would first be sent is only counted.
 const STALE_SECONDS: i64 = 86_400;
@@ -20,9 +23,8 @@ pub(super) fn live(store: &Store, urgent: &[Finding]) -> Result<Vec<Finding>, St
     Ok(waiting.cloned().collect())
 }
 
-/// Send each role the one message of its waiting lines. A message that goes out is the receipt
-/// of all its lines, one that does not leaves all of them due and is logged once. Returns the
-/// receipts that could not be written.
+/// Send one summary per role and cause, leaving every line without a receipt due.
+/// Return the receipts that could not be written.
 pub(super) fn deliver(
     store: &Store,
     urgent: &[Finding],
@@ -37,37 +39,51 @@ pub(super) fn deliver(
     let recipients: BTreeSet<&String> = waiting.iter().flat_map(|line| &line.to).collect();
     let mut failed = BTreeSet::new();
     let mut unrecorded = Vec::new();
-    for role in recipients {
-        let lines: Vec<_> = waiting
-            .iter()
-            .filter(|line| line.to.contains(role))
-            .collect();
-        if let Err(error) = send(role, &message(role, &lines, now)) {
-            // No other send of this run would start either; the caller says so once.
-            if error.starts_with(CANNOT_START) {
-                break;
-            }
-            let more = match lines.len() - 1 {
-                0 => String::new(),
-                count => format!(" (and {count} more lines for {role})"),
+    'recipients: for role in recipients {
+        let mut causes = BTreeMap::<(&str, &str), Vec<&Finding>>::new();
+        for line in waiting.iter().filter(|line| line.to.contains(role)) {
+            let reason = line.evidence["cause"]
+                .as_str()
+                .or_else(|| line.evidence["reason"].as_str())
+                .unwrap_or_default();
+            causes.entry((&line.check, reason)).or_default().push(line);
+        }
+        for ((check, reason), lines) in causes {
+            let cause = if reason.is_empty() {
+                check.to_owned()
+            } else {
+                format!(
+                    "{check}: {}",
+                    one_line(&pg_worker_core::redact::redact(reason), 200)
+                )
             };
-            log(&format!("NOTIFY-FAILED {} {error}{more}", lines[0].id));
-            failed.extend(lines.iter().map(|line| line.id.clone()));
-        }
-        let handed: Vec<_> = waiting
-            .iter()
-            .filter(|line| !failed.contains(&line.id))
-            .filter(|line| line.to.iter().max() == Some(role))
-            .collect();
-        if handed.is_empty() {
-            continue;
-        }
-        let written = store.edit(|inbox| {
-            handed.iter().for_each(|line| inbox.handed_over(line));
-            Ok(())
-        });
-        if let Err(error) = written {
-            unrecorded.push(format!("{role}: {error}"));
+            if let Err(error) = send(role, &message(role, &cause, &lines, now)) {
+                if error.starts_with(CANNOT_START) {
+                    break 'recipients;
+                }
+                if error != NO_SESSION {
+                    log(&format!(
+                        "NOTIFY-FAILED {} {error} ({} for {role})",
+                        lines[0].id,
+                        counted(lines.len())
+                    ));
+                }
+                failed.extend(lines.iter().map(|line| line.id.clone()));
+                continue;
+            }
+            let handed: Vec<_> = lines
+                .into_iter()
+                .filter(|line| !failed.contains(&line.id) && line.to.iter().max() == Some(role))
+                .collect();
+            if !handed.is_empty() {
+                let written = store.edit(|inbox| {
+                    handed.iter().for_each(|line| inbox.handed_over(line));
+                    Ok(())
+                });
+                if let Err(error) = written {
+                    unrecorded.push(format!("{role}: {error}"));
+                }
+            }
         }
     }
     unrecorded
@@ -78,37 +94,28 @@ fn stale(line: &Finding, now: i64) -> bool {
     now.saturating_sub(line.waiting_since()) > STALE_SECONDS
 }
 
-/// The one message of a role: its line as it is when that is the only one, else each check with
-/// its number, its oldest and newest time, and the command that lists the lines.
-fn message(role: &str, lines: &[&Finding], now: i64) -> String {
+/// Describe one cause with the age range of its waiting lines and a link back to the inbox.
+fn message(role: &str, cause: &str, lines: &[&Finding], now: i64) -> String {
     if let [line] = lines {
         if !stale(line, now) {
-            let text = format!("URGENT {} {} {}", line.id, line.check, line.summary);
-            return one_line(&text, 300);
+            let detail = format!("URGENT {} {} {}", line.id, line.check, line.summary);
+            if line.waiting_since() >= now {
+                return one_line(&detail, 300);
+            }
+            let stats = part(cause, lines, now);
+            return one_line(&format!("{detail} | {stats}"), MESSAGE_CHARS);
         }
     }
-    let mut checks = BTreeMap::<&str, Vec<&Finding>>::new();
-    for line in lines {
-        checks.entry(&line.check).or_default().push(line);
-    }
-    let parts: Vec<_> = checks
-        .iter()
-        .map(|(check, lines)| part(check, lines, now))
-        .collect();
+    let summary = part(cause, lines, now);
     let text = format!(
-        "URGENT {} waiting; list: plangraph oversight inbox --role {role} --open --actionable; {}",
-        counted(lines.len()),
-        parts.join("; ")
+        "URGENT {summary}; list: plangraph oversight inbox --role {role} --open --actionable"
     );
     one_line(&text, MESSAGE_CHARS)
 }
 
-/// What a message says about the lines of one check.
-fn part(check: &str, lines: &[&Finding], now: i64) -> String {
+/// Keep details of a single current line, and count older lines without repeating their text.
+fn part(cause: &str, lines: &[&Finding], now: i64) -> String {
     let old = lines.iter().filter(|line| stale(line, now)).count();
-    if let ([line], 0) = (lines, old) {
-        return format!("{check} {}: {}", line.id, one_line(&line.summary, 200));
-    }
     let times = || lines.iter().map(|line| line.waiting_since());
     let stamp = |at: Option<i64>| {
         timestamp(at.unwrap_or(now))
@@ -116,7 +123,7 @@ fn part(check: &str, lines: &[&Finding], now: i64) -> String {
             .to_string()
     };
     let mut text = format!(
-        "{check} {}, oldest {}, newest {}",
+        "{cause} {}, oldest {}, newest {}",
         counted(lines.len()),
         stamp(times().min()),
         stamp(times().max())

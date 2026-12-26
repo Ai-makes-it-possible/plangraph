@@ -91,18 +91,16 @@ fn hundred(store: &Store) -> Vec<Finding> {
 }
 
 #[test]
-fn a_hundred_lines_of_two_checks_and_two_roles_go_as_two_messages() {
+fn a_hundred_lines_of_two_checks_and_two_roles_go_as_four_messages() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path());
     let urgent = hundred(&store);
     let (sends, logs) = run(&store, &urgent, NOW, Ok(()));
-    assert_eq!(sends.len(), 2, "{sends:?}");
-    for (role, message) in &sends {
+    assert_eq!(sends.len(), 4, "{sends:?}");
+    for ((role, message), check) in sends.iter().zip(["a.check", "b.check"].repeat(2)) {
         let list = format!("plangraph oversight inbox --role {role} --open --actionable");
         assert!(message.contains(&list), "{message}");
-        for check in ["a.check 25 lines", "b.check 25 lines"] {
-            assert!(message.contains(check), "{message}");
-        }
+        assert!(message.contains(&format!("{check} 25 lines")), "{message}");
         assert!(
             message.contains("oldest 2027-01-15T07:50Z, newest 2027-01-15T07:50Z"),
             "{message}"
@@ -123,9 +121,9 @@ fn a_line_older_than_a_day_is_counted_and_not_sent() {
     urgent.extend(file(&store, "b.check", "overseer", 1, NOW - 60));
     let (sends, _) = run(&store, &urgent, NOW, Ok(()));
     let message = &sends[0].1;
-    assert_eq!(sends.len(), 1);
+    assert_eq!(sends.len(), 2);
     assert!(!message.contains("thing 0 of a.check"), "{message}");
-    assert!(message.contains("thing 0 of b.check"), "{message}");
+    assert!(sends[1].1.contains("thing 0 of b.check"), "{sends:?}");
     assert!(message.contains("1 older than a day not sent"), "{message}");
     assert!(owed(&store).is_empty());
     let inbox = store.read().unwrap();
@@ -216,6 +214,7 @@ fn a_client_that_cannot_start_is_tried_once() {
 
 /// Where the default checkout of a home holds the client.
 fn client(home: &Path, script: &str) -> PathBuf {
+    super::super::send::fixture_resolver(home, "#!/bin/sh\necho \"$1\"\n");
     let tools = home.join("code/plangraph/tools");
     std::fs::create_dir_all(&tools).unwrap();
     let path = tools.join("fleet-msg");
@@ -286,32 +285,42 @@ fn a_client_that_is_missing_or_cannot_start_is_one_finding_and_one_log_line() {
         client(home.path(), &script);
         let logs = from_home(&store, home.path(), &owed(&store), NOW + 120);
         assert!(logs.is_empty(), "{logs:?}");
-        assert_eq!(std::fs::read_to_string(taken).unwrap().lines().count(), 2);
+        assert_eq!(std::fs::read_to_string(taken).unwrap().lines().count(), 4);
         assert!(owed(&store).is_empty());
         assert!(!client_findings(&store)[0].0, "a working client clears it");
     }
 }
 
+/// Three failed attempts and recovery produce a single receipt and no stale spool copies.
 #[test]
-fn a_bus_that_stays_down_holds_one_queued_copy_for_each_role() {
+fn outage_recovery_uses_only_the_inbox_copy() {
     let (home, inbox) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let store = Store::new(inbox.path());
-    let urgent = hundred(&store);
+    let urgent = file(&store, "a.check", "overseer", 1, NOW - 60);
     client(
         home.path(),
-        "#!/bin/sh\nif [ \"$2\" != --msg-id ]; then\n\
-         printf '{\"msg_id\":\"m%s\",\"to\":\"%s\",\"text\":\"t\",\"created\":1}' $$ \"$2\" \
-         > \"$FLEET_MSG_SPOOL/m$$.json\"\nfi\necho 'queued 1f (will retry)'\n",
+        "#!/bin/sh\nprintf '{\"msg_id\":\"m%s\",\"to\":\"%s\",\"text\":\"t\"}' $$ \"$2\" > \"$FLEET_MSG_SPOOL/m$$.json\"\necho 'queued 1f (will retry)'\n",
     );
     for now in [NOW, NOW + 60, NOW + 120] {
         from_home(&store, home.path(), &urgent, now);
+        assert_eq!(owed(&store).len(), 1);
+        let copies = std::fs::read_dir(home.path().join("spool"))
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"));
+        assert_eq!(copies.count(), 0);
     }
-    let queued = std::fs::read_dir(home.path().join("spool")).unwrap();
-    let copies = queued
-        .flatten()
-        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"));
-    assert_eq!(copies.count(), 2);
-    assert_eq!(owed(&store).len(), 100);
+    let taken = home.path().join("taken");
+    client(home.path(), &format!(
+        "#!/bin/sh\necho \"$*\" >> {}\nif [ \"$2\" = --msg-id ]; then id=$3; else id=1f; fi\necho \"sent $id seq=7\"\n",
+        taken.display()
+    ));
+    from_home(&store, home.path(), &owed(&store), NOW + 180);
+    from_home(&store, home.path(), &owed(&store), NOW + 240);
+    let taken = std::fs::read_to_string(taken).unwrap();
+    assert_eq!(taken.lines().count(), 1, "{taken}");
+    assert!(taken.contains(&urgent[0].id), "{taken}");
+    assert!(owed(&store).is_empty());
 }
 
 /// A config that cannot be read may name another client: the error is said, and the lines still
@@ -339,9 +348,30 @@ fn a_client_gone_after_one_role_counts_only_what_still_waits() {
     client(home.path(), "#!/bin/sh\nrm \"$0\"\necho 'sent 1f seq=7'\n");
     let logs = from_home(&store, home.path(), &urgent, NOW);
     let waiting = owed(&store);
-    assert_eq!(waiting.len(), 50);
+    assert_eq!(waiting.len(), 75);
     assert_eq!(logs.len(), 1, "{logs:?}");
-    assert!(logs[0].contains("50 lines wait"), "{logs:?}");
+    assert!(logs[0].contains("75 lines wait"), "{logs:?}");
     let named = logs[0].split(' ').nth(1).unwrap();
     assert!(waiting.iter().any(|line| line.id == named), "{logs:?}");
+}
+
+/// A waiting backlog sends each cause separately and records every line it covers.
+#[test]
+fn two_hundred_waiting_lines_go_as_two_cause_summaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let mut urgent = file(&store, "a.check", "overseer", 200, NOW - 600);
+    for (group, cause) in urgent.chunks_mut(100).zip(["first cause", "second cause"]) {
+        for line in group {
+            line.evidence["reason"] = serde_json::json!(cause);
+        }
+    }
+    let (sends, logs) = run(&store, &urgent, NOW, Ok(()));
+    assert_eq!(sends.len(), 2, "{sends:?}");
+    for ((_, message), cause) in sends.iter().zip(["first cause", "second cause"]) {
+        assert!(message.contains(&format!("{cause} 100 lines")), "{message}");
+        assert!(message.contains("oldest") && message.contains("newest"));
+    }
+    assert!(logs.is_empty());
+    assert!(owed(&store).is_empty());
 }

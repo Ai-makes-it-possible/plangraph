@@ -34,7 +34,7 @@ fn land_waiting_count_reports_an_empty_acceptance_inventory() {
 
 /// A due run observes the native run records and keeps one alert per cause in each role inbox.
 #[test]
-fn due_operational_writer_alarms_route_to_attended_and_routing() {
+fn due_operational_writer_alarms_route_each_cause_to_the_overseer() {
     let home = tempfile::tempdir().unwrap();
     bus_client(
         home.path(),
@@ -87,32 +87,33 @@ fn due_operational_writer_alarms_route_to_attended_and_routing() {
         assert!(run.status.success(), "{run:?}");
     }
     let deliveries = fs::read_to_string(home.path().join("deliveries")).unwrap();
-    // One message for each role and run holds its lines, and a receipt leaves none to send again.
+    // Each cause has a receipt, and a second due run sends neither again.
     assert_eq!(deliveries.lines().count(), 2, "{deliveries}");
-    for role in ["attended-impl", "routing"] {
-        let to = format!("send {role} URGENT 2 lines waiting; ");
-        let message = deliveries.lines().find(|line| line.starts_with(&to));
-        let message = message.unwrap_or_else(|| panic!("{role}: {deliveries}"));
-        for named in ["writer.early-end", "writer.review-hold"] {
-            assert!(message.contains(named), "{message}");
-        }
-        let output = oversight(home.path(), &["inbox", "--role", role, "--json"]);
-        let rows: Vec<serde_json::Value> =
-            serde_json::from_str(output.lines().last().unwrap()).unwrap();
-        assert_eq!(rows.len(), 2, "{rows:?}");
-        assert!(rows.iter().any(|row| row["check"] == "writer.early-end"
-            && row["evidence"]["runs"]
-                .as_array()
-                .is_some_and(|ids| ids.len() == 3)));
-        assert!(rows.iter().any(|row| row["check"] == "writer.review-hold"
-            && row["evidence"]["run"] == "run-fixture-review"));
+    for named in ["writer.early-end", "writer.review-hold"] {
+        assert!(
+            deliveries
+                .lines()
+                .any(|line| line.starts_with("send overseer URGENT ") && line.contains(named)),
+            "{deliveries}"
+        );
     }
+    let output = oversight(home.path(), &["inbox", "--role", "overseer", "--json"]);
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(output.lines().last().unwrap()).unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows.iter().any(|row| row["check"] == "writer.early-end"
+        && row["evidence"]["runs"]
+            .as_array()
+            .is_some_and(|ids| ids.len() == 3)));
+    assert!(rows.iter().any(|row| row["check"] == "writer.review-hold"
+        && row["evidence"]["run"] == "run-fixture-review"));
 }
 
 /// The observer inspects the configured landing repository even from a fork checkout.
 #[test]
 fn train_provenance_uses_the_landing_repository() {
     let home = tempfile::tempdir().unwrap();
+    bus_client(home.path(), "#!/bin/sh\necho 'sent 1f seq=1'\n");
     write_private_executable(
         home.path().join("git"),
         "#!/bin/sh\ncase \"$*\" in *'remote get-url origin') echo https://example.test/fork/repo.git ;; *) printf '%s\\n' \"$PWD\" ;; esac",
@@ -134,7 +135,7 @@ esac"#,
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    let output = oversight(home.path(), &["inbox", "--role", "attended-impl", "--json"]);
+    let output = oversight(home.path(), &["inbox", "--role", "overseer", "--json"]);
     let rows: Vec<serde_json::Value> =
         serde_json::from_str(output.lines().last().unwrap()).unwrap();
     assert_eq!(rows.len(), 1, "{rows:?}");

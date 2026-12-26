@@ -33,4 +33,10 @@ pub(super) fn bus_client(home: &Path, script: &str) {
         "fleet-msg"
     };
     pg_worker_core::executable_test_support::write_executable(tools.join(name), script);
+    let bin = home.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        bin.join("fleet-name"),
+        "#!/bin/sh\necho \"$1\"\n",
+    );
 }

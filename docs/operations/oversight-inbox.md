@@ -36,9 +36,10 @@ persists or recovers. After recovery, use
 `plangraph oversight ack ID --fix SHA` to record the fix commit.
 
 To inspect one signal, run `plangraph oversight run --check ID`.
-Urgent transitions notify the configured recipient roles through
-`fleet-msg`. Delivery failures appear in the runner journal and the
-finding remains readable from the inbox.
+Urgent transitions notify the site overseer. The scheduled runner journals new, changed and ended
+findings and one unchanged count.
+The shipped schedule leaves out the two checks that read alpha, while feeder idle-capacity
+findings still run.
 
 ## Sessions waiting
 
@@ -167,56 +168,39 @@ system and user units on this host. The command replaces the stored
 baseline after both managers answer successfully. New failures outside
 that baseline produce `units.failed` findings.
 
-`units.service-failed` runs on every host every five minutes. It takes its
-units from `deploy/manifest.toml` and, for each one systemd holds as failed,
-sends `attended-impl` one urgent line with systemd's result word and the exit status
-or signal number for it, never a line that the unit printed: when the
-failure starts and once a day while it lasts, until the finding is
-acknowledged. A manifest entry's `owner` names the role that answers for it;
-every owner must be a recipient of this check.
+`units.service-failed` reads manifest units every five minutes and alarms at the start of a
+failure and daily while it lasts. It shows the systemd result, exit status or signal, and the
+last error found in a bounded journal tail for that invocation. The journal line is redacted
+and capped at 120 characters. A missing invocation or unreadable journal is named as a gap.
+A partial first message can be followed by the full cause when it becomes readable.
 
-The check also covers failed sockets. When systemd does not answer in time, the
-line says `cause not read` and the result follows once it can be read. The
-inventories of the two managers run beside each other, as do the unit reads,
-each unit with its own limit of 8 seconds. A result that has gone out keeps its
-daily rhythm when a later read fails. The time of the last line is part
-of the finding's record: a unit that fails again after its finding closed starts
-fresh.
+## Alarm delivery
 
-Every urgent line, one-time alerts and reminders alike, counts as sent only once
-`fleet-msg` reports it `sent` with a sequence number. A run sends each role at
-most one message. A single line goes as it is; several come with the command that
-lists them and, for each check, its one line or the number of lines with the
-oldest and newest time. A receipt covers every line of the message; without one
-all of them stay due, so a message can arrive more than once. A line whose finding
-is acknowledged or cleared is not sent. A line that has waited more than a day is
-only counted in the message and stays in the inbox. A finding whose line is due
-stays open for up to 24 hours after its condition ended, and its summary then
-starts with `recovered:`. The delivery has a lock of its own: a run that finds it
-taken sends nothing. A receipt that cannot be written is filed as
-`oversight.blind:delivery` and the other recipients are still served. No command
-ends later than 75 seconds after the run started, inside the unit's 90; each
-recipient gets at most 8 seconds and no more than its share of what is left.
+The logical inbox role is `overseer`. The default schedule and the router liveness watchdog
+use the role from `[oversight] overseer_role` in the [site config](../site-config.md).
+`fleet-name` resolves that role afresh to its current session. Without a session, a single
+`oversight.blind:alarm-target` finding names the gap and its urgent lines stay due.
+The configured role's bus route supplies a temporary alias for the resolved session.
+An existing session alias on a different route is a delivery gap.
 
-The client is the file that `[paths] fleet_msg` of the [site config](../site-config.md)
-names, else `tools/fleet-msg` of the registered plangraph checkout, else of
-`[paths] checkout`. A `host-sync` release installs a `fleet-msg` that runs the
-same file from any folder. A client that is missing or cannot start is one
-finding, `oversight.blind:client`, with the host, the path and the number of
-waiting lines, and one log line in each run; no other send of that run is tried
-and every line stays due. The next run with a working client clears it.
-A site config that cannot be read or parsed may name another client: `fleet-msg` and the
-`host-sync` status name the error instead of a client, and the sender logs it and uses the
-client it would use without the file, so that lines still go out.
+The sender takes a delivery lock, groups waiting lines by cause and sends one message per
+cause. A grouped message shows the count and oldest and newest waiting times. A recent
+single finding includes its detail. Lines older than a day contribute only to the count.
+A numeric bus receipt covers the lines in its message. An acknowledged or cleared finding
+is removed from the work to send. A due finding that recovers can stay open for up to a day
+with its summary prefixed by `recovered:`.
 
-The client writes each message into `oversight/` inside the shared spool, so that
-older queued messages do not delay it; one that is only queued moves to the shared
-spool, as does what an earlier run left in `oversight/`. The next run removes the
-copies it queued before it sends their lines anew, so a bus that stays down holds
-one copy for each role. After the last recipient each queued message is sent again
-under its own id with the time that is left, and removed on its receipt. The
-backlog check counts both folders. A link in place of `oversight/` is not
-followed: nothing behind it is moved or deleted, and no line is sent.
+The client gets a private, empty spool for each attempt. The inbox owns urgent retries,
+including when the client only queues a line or times out. Legacy copies recorded by
+oversight are removed before delivery resumes. Other clients' queued messages keep their
+original IDs and are drained with the remaining pass time.
+
+`[paths] fleet_msg` can select the client. The defaults are the registered checkout's
+`tools/fleet-msg` and then the configured checkout's. A missing or unstartable client leaves
+one `oversight.blind:client` finding and the urgent lines stay due. `plangraph setup check`
+names the affected host and exercises the installed wrapper with a local help request.
+The router watchdog records its event with `plangraph oversight router-alert MESSAGE` before
+it tries to send the alarm.
 
 On the keeper host `keeper.waiting` reports:
 
@@ -231,7 +215,7 @@ On the keeper host `keeper.waiting` reports:
 - a projector watermark that is missing or older than 30 minutes;
 - a Claude burn index above 1.0 for the day.
 
-Cancelled items are ignored. Each keeper read has its own limit of 8 seconds and
+Each keeper read has its own limit of 8 seconds and
 runs beside the others; a read that fails leaves the findings of the other reads
 in the inbox. Each git command of the lane scan has a limit of 3 seconds inside a
 scan of 12; a lane that runs into it is `not checked` and the scan goes on. The
@@ -275,7 +259,7 @@ named close record and release receipt count lines are left out, as are a
 within an hour although a fresh reading of the named filesystem shows more than
 20 GB free.
 
-`disk.used` alarms `orchestrator` and `overseer` once while the root filesystem is
+`disk.used` alarms the site overseer once while the root filesystem is
 above 85% used, naming the five largest directories that `pg-disk-hygiene`
 measured on it.
 
@@ -288,8 +272,8 @@ row that gets no answer.
 
 A runner that no longer starts cannot report itself. `oversight.keeper-runner`
 runs on the worker and WSL hosts, reads the heartbeat of every registry host
-whose `env.PG_HOST_ROLES` names `keeper`, and alarms `attended-impl` and
-`routing` after two stale or unreadable samples, then daily. A keeper without a
+whose `env.PG_HOST_ROLES` names `keeper`, and alarms the site overseer
+after two stale or unreadable samples, then daily. A keeper without a
 route counts as unreadable, and so does a reply whose runner line names another
 host than the asked one, by registry id or alias. A host names itself in that line
 by `PLANGRAPH_HOST_NAME` when that is a valid name, else by the canonical id of

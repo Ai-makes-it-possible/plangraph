@@ -80,3 +80,24 @@ fn a_site_config_that_cannot_be_read_is_an_error_not_the_default_client() {
     let said = status(home.path()).unwrap();
     assert!(said.contains(&error), "{said}");
 }
+
+/// A live session inherits its role's service route without editing the original inventory.
+#[test]
+fn live_inventory_uses_the_role_route_and_preserves_relative_key_references() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("inventory.json");
+    let data = serde_json::json!({
+        "hosts": [{"host":"fixture","key_file":"key.fixture"}],
+        "agents":{"lead":"fixture"}
+    });
+    std::fs::write(&file, data.to_string()).unwrap();
+    let projected = live_inventory(&file, "lead", "lead-0042").unwrap().unwrap();
+    let view: Value =
+        serde_json::from_reader(std::fs::File::open(projected.path()).unwrap()).unwrap();
+    assert_eq!(view["agents"]["lead-0042"], "fixture");
+    assert_eq!(
+        view["hosts"][0]["key_file"],
+        dir.path().join("key.fixture").to_str().unwrap()
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), data.to_string());
+}
