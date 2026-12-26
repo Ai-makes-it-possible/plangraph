@@ -139,14 +139,21 @@ impl Snapshot {
     }
 }
 
-/// Give older per-recipient copies the same delivery identity as a current transition.
-pub fn delivery_id(host: &str, device: u64, observed_at: u64, alarm: bool) -> String {
+/// Deduplicate copies of a transition within a live session.
+/// Keeper includes the recipient in its comparison of message content.
+pub fn delivery_id(
+    host: &str,
+    device: u64,
+    observed_at: u64,
+    alarm: bool,
+    session: &str,
+) -> String {
     crate::host_link::disk_alert_id(
         RULE,
         std::time::Duration::new(observed_at, u32::from(alarm)).as_nanos(),
         host,
         device,
-        DESTINATION,
+        &format!("session:{session}"),
     )
 }
 

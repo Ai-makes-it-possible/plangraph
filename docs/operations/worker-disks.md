@@ -138,9 +138,13 @@ cleanup floors. The normal timer still performs periodic maintenance.
 The sampler keeps its latest device readings in
 `disk-build-pressure.json` under `PLANGRAPH_SPAWN_STATE` and queues one host-link
 event for each hold, resume or floor transition. The bridge resolves the live
-session for the site's overseer at delivery. An event stays in the watchdog
-outbox when the session cannot be resolved. Give the sampler, hygiene, builds
-and watchdog the same state directory.
+session for the site's overseer at delivery. Retries and legacy outbox copies
+deduplicate within a session. If the overseer changes before an event's
+receipt is recorded, the new session can receive that transition once as well.
+An upgrade can also replay a transition whose receipt was lost under the
+previous delivery ID.
+An event stays in the watchdog outbox when the session cannot be resolved.
+Give the sampler, hygiene, builds and watchdog the same state directory.
 
 Set `PG_DISK_PAUSE_BUILDS=1` to pause running builds on held work devices. Each
 tick selects the youngest running Cargo build under a verified configured work

@@ -43,7 +43,8 @@ while builds are paused. See the
 and [startup writability probe](../../rust/pg-spawnd/src/host_tools.rs#L73-L78).
 
 The pressure sampler queues its hold, resume and floor transitions in the
-host-link outbox. The bridge uses the live session of the site overseer.
+host-link outbox. The bridge uses the live session of the site overseer and
+deduplicates by transition and session so a pending alert can cross a handover.
 
 Each build run keeps its admitted primary at `<mount>/plangraph/cargo-target`.
 Build slots use the sibling `cargo-target-pool`. Reviews use a private Cargo target

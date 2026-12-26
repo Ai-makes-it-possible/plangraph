@@ -209,10 +209,9 @@ fn deliver(
     }
     let sender = required_env(env_get, "PG_HOST_LINK_SENDER")?;
     let (recipient, msg_id) = if let Some((device, status)) = pressure {
-        (
-            live_disk_overseer(env_get)?,
-            disk_pressure::delivery_id(host, device, since, status == "alarm"),
-        )
+        let recipient = live_disk_overseer(env_get)?;
+        let msg_id = disk_pressure::delivery_id(host, device, since, status == "alarm", &recipient);
+        (recipient, msg_id)
     } else {
         (text("recipient")?.to_owned(), msg_id.to_owned())
     };

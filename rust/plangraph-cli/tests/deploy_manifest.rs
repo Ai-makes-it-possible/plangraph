@@ -77,13 +77,14 @@ fn deploy_manifest_declares_every_path_a_unit_runs_a_binary_from_every_env_file_
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
 }
 
-/// The pressure timer is a user unit and starts the installed hygiene binary on every role.
+/// The user timer starts the installed sampler on every role and retains completion notices.
 #[test]
 fn disk_pressure_manifest_matches_installed_binary_and_user_timer() {
     let repo = repo();
     let service =
         std::fs::read_to_string(repo.join("deploy/systemd/pg-disk-pressure.service")).unwrap();
     assert!(service.lines().any(|line| line == "LogLevelMax=notice"));
+    assert!(service.lines().any(|line| line == "SyslogLevel=notice"));
     let manifest = Manifest::load_from_repo(&repo).unwrap();
     let family = manifest
         .unit

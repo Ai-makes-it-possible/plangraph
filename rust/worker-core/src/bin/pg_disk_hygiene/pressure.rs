@@ -49,6 +49,12 @@ pub(super) fn tick() -> io::Result<()> {
             let enabled = env::var_os("PG_DISK_PAUSE_BUILDS").is_some_and(|value| value == "1");
             disk_pressure::control_builds(&state, &roots, enabled)
         },
+        |at, cleanup_needed| {
+            println!(
+                "{}{at} cleanup_needed={cleanup_needed}",
+                disk_pressure::COMPLETED
+            );
+        },
     )
 }
 
@@ -60,7 +66,7 @@ enum Filesystem {
     Verified(u64),
 }
 
-/// Sample configured boundaries and preserve a hold when a required boundary disappears.
+/// Sample configured boundaries, preserve holds across missing boundaries, and report successful ticks.
 #[allow(clippy::too_many_arguments)]
 fn tick_with(
     state: &Path,
@@ -72,6 +78,7 @@ fn tick_with(
     limits: disk_pressure::Limits,
     request: impl FnOnce() -> io::Result<()>,
     control: impl FnOnce(Vec<PathBuf>) -> io::Result<()>,
+    report_completion: impl FnOnce(u64, bool),
 ) -> io::Result<()> {
     let mut readings: BTreeMap<_, _> = roots
         .into_iter()
@@ -132,10 +139,7 @@ fn tick_with(
     let cleanup = cleanup_needed.then(request).transpose();
     let builds = control(pause_roots);
     cleanup.and(builds)?;
-    println!(
-        "{}{at} cleanup_needed={cleanup_needed}",
-        disk_pressure::COMPLETED
-    );
+    report_completion(at, cleanup_needed);
     Ok(())
 }
 
@@ -262,6 +266,7 @@ mod tests {
                     Ok(())
                 },
                 |_| Ok(()),
+                |_, _| {},
             )
             .unwrap();
         };
@@ -271,5 +276,36 @@ mod tests {
         tick(actual);
         assert_eq!(starts.get(), 1);
         assert!(disk_pressure::require_capacity(fixture.path()).is_ok());
+    }
+
+    /// The journal check must see a completion only if both tick operations succeed.
+    #[test]
+    fn failed_pressure_tick_does_not_report_completion() {
+        let fixture = tempfile::tempdir().unwrap();
+        let state = fixture.path();
+        let limits = disk_pressure::Limits::new(1, 2, 3).unwrap();
+        disk_pressure::record(state, 1, BTreeMap::from([(7, 1)]), limits).unwrap();
+
+        for (cleanup, builds, expected_error) in [
+            (Err("cleanup failed"), Ok(()), "cleanup failed"),
+            (Ok(()), Err("build control failed"), "build control failed"),
+        ] {
+            let completion = Cell::new(false);
+            let error = tick_with(
+                state,
+                [],
+                BTreeMap::new(),
+                vec![],
+                vec![],
+                false,
+                limits,
+                || cleanup.map_err(io::Error::other),
+                |_| builds.map_err(io::Error::other),
+                |_, _| completion.set(true),
+            )
+            .unwrap_err();
+            assert_eq!(error.to_string(), expected_error);
+            assert!(!completion.get(), "{expected_error} was reported complete");
+        }
     }
 }
