@@ -1,3 +1,4 @@
+use crate::review_part_executor::stop;
 use crate::{
     errors::ToolError,
     placement::{self, parameter, Args},
@@ -198,6 +199,15 @@ fn fallback_seats(
                 };
             };
             plan["first_leg"] = leg.clone();
+            // Asked before each launch: a seat that just ended may have refused this leg.
+            let (open, skipped) = stop::open_legs(state, args, &legs);
+            if !open.iter().any(|one| one["id"] == leg["id"]) {
+                if let Some(one) = skipped.iter().find(|one| one["leg"] == leg["id"]) {
+                    let reason = one["reason"].as_str().unwrap_or_default();
+                    push_route_skip(&mut plan, reason, one["refusal_run"].clone());
+                }
+                continue;
+            }
             match crate::seat_admission::reserve_now(state, leg, &plan["seat_admission"]) {
                 Ok(slot) => break (index, slot),
                 Err(skip) => {

@@ -687,3 +687,9 @@ kind = { type = "site-presence", requirements = ["land_app.issuer", "land_app.ke
 name = "keeper-dump-folder"
 selector = { platform = "linux", roles = ["keeper"] }
 kind = { type = "directory", setting = "PG_KEEPER_BACKUP_DIR" }
+
+[[unit]]
+name = "plangraph-container-runner"
+owner = "attended-impl"
+files = ["plangraph-container-runner@.service"]
+not_deployed = "docs/operations/ci-runners.md: enabled by hand on one build host per private repository after its configuration is written"
