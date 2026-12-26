@@ -241,7 +241,10 @@ fn joined_reviews<'a>(
                 continue;
             }
             let group_ids = rows(&row["seat_run_ids"]);
-            let seats = if group_ids.len() > 1 {
+            let comparisons = row["review_comparisons"].as_array();
+            let seats = if let Some(comparisons) = comparisons {
+                comparisons.as_slice()
+            } else if group_ids.len() > 1 {
                 rows(&row["seats"])
             } else {
                 std::slice::from_ref(row)
@@ -257,7 +260,7 @@ fn joined_reviews<'a>(
             {
                 continue;
             }
-            let mut ids = Vec::new();
+            let mut bindings = Vec::new();
             for seat in seats {
                 let Some(id) = seat["run_id"]
                     .as_str()
@@ -265,8 +268,19 @@ fn joined_reviews<'a>(
                 else {
                     continue;
                 };
-                ids.push(id);
-                let evidence = native_review(row["head"].as_str(), seat, index + 1);
+                let seat_head = if comparisons.is_some() {
+                    &seat["head"]
+                } else {
+                    &row["head"]
+                };
+                let Some(seat_head) = seat_head.as_str() else {
+                    continue;
+                };
+                if bindings.iter().any(|&(prior, _)| prior == id) {
+                    continue;
+                }
+                bindings.push((id, seat_head));
+                let evidence = native_review(Some(seat_head), seat, index + 1);
                 native
                     .entry(id)
                     .and_modify(|prior| {
@@ -276,28 +290,29 @@ fn joined_reviews<'a>(
                     })
                     .or_insert(evidence);
             }
-            if ids.len() == seats.len() && row["verdict"] == "ACCEPT" {
+            if bindings.len() == seats.len() && row["verdict"] == "ACCEPT" {
                 let gate = &row["head_acceptance"];
+                let ids: Vec<_> = bindings.iter().map(|&(id, _)| id).collect();
                 if gate["head"] == row["head"] && gate["seat_runs"] == json!(ids) {
                     if let (Some(head), Some(at)) =
                         (row["head"].as_str(), acceptance_time(&gate["accepted_at"]))
                     {
-                        head_candidates.push((head, at, ids));
+                        head_candidates.push((head, at, bindings));
                     }
                 }
             }
         }
     }
     let mut heads = joined_heads;
-    for (head, at, ids) in head_candidates {
-        if !ids.is_empty()
+    for (head, at, bindings) in head_candidates {
+        if !bindings.is_empty()
             && window.contains(&at)
-            && ids.iter().all(|id| {
+            && bindings.into_iter().all(|(id, scoped_head)| {
                 let row = &candidates[id];
                 native.get(id).and_then(Option::as_ref).is_some_and(|seat| {
                     seat.accepted
-                        && head == seat.head
-                        && row.head == Some(head)
+                        && scoped_head == seat.head
+                        && row.head == Some(scoped_head)
                         && row.leg == Some(seat.leg)
                         && !row.keeper_bound
                 })

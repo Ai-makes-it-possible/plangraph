@@ -933,6 +933,7 @@ pub(crate) mod review_group;
 mod review_part_join;
 #[path = "native_writer_review_route.rs"]
 mod review_route;
+pub(crate) use review_route::reader_rank;
 #[path = "native_writer_session.rs"]
 mod session;
 #[cfg(test)]

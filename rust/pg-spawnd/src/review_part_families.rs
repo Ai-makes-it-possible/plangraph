@@ -22,12 +22,30 @@ pub(crate) fn dispatch(
 ) -> Result<Value, ToolError> {
     use pg_worker_core::review_split as core;
     let deadline = std::time::Instant::now() + crate::runs::wait_duration(args.get("wait_seconds"));
-    let seat_plans = repository_seat_plans(route).map_err(|error| {
+    let mut seat_plans = repository_seat_plans(route).map_err(|error| {
         parameter(format!(
             "verdict=MISSING second family: {}",
             error.into_error_data().message
         ))
     })?;
+    // Only the existing qualified chain can produce a joined split receipt.
+    if let Some(order) = args["card"].get("native_writer_review_order") {
+        let order: Vec<String> = serde_json::from_value(order.clone())
+            .map_err(|_| parameter("invalid native writer review order"))?;
+        let names = seat_plans
+            .iter()
+            .filter_map(|plan| plan["first_leg"]["family"].as_str())
+            .chain(order.iter().map(|name| name.trim()))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let families = pg_worker_core::writer_families::keeper_families(&names, &|| {
+            pg_worker_core::writer_families::python_command(None)
+        })
+        .map_err(parameter)?;
+        seat_plans.sort_by_key(|plan| {
+            crate::native_writer_host::reader_rank(&order, &plan["first_leg"], &families)
+        });
+    }
     let (primary, spares) = seat_plans.split_at(REQUIRED_SEATS);
     let dry = args.get("dry_run") == Some(&json!(true));
     let fallback = !dry && args.get("no_fallthrough") != Some(&json!(true));

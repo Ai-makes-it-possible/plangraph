@@ -125,6 +125,9 @@ fn publish(
     let head = request["head"].as_str().ok_or("late review head missing")?;
     let paths = serde_json::from_value::<Vec<String>>(request["changed_paths"].clone())
         .map_err(|e| e.to_string())?;
+    if request["required_review_pair"] == true && !response_live(record) {
+        review_group::require_pair(request["group"].is_object().then_some(record))?;
+    }
     let mut result = if !request["group"].is_null() {
         if response_live(record) {
             return Ok(None);
@@ -146,13 +149,24 @@ fn publish(
         if record["status"] != "completed" {
             return Ok(None);
         }
-        crate::native_writer_host::review_record_verdict(
+        let mut verdict = crate::native_writer_host::review_record_verdict(
             state,
             record,
             head,
             &paths,
             request["expected_leg"].as_str(),
-        )?
+        )?;
+        if let Some(family) = request["reader_family"].as_str() {
+            let writers = serde_json::from_value::<Vec<String>>(request["writer_families"].clone())
+                .map_err(|error| error.to_string())?;
+            verdict["reader_family"] = json!(review_group::checked_reader_family(
+                record,
+                &writers,
+                family,
+                request["python_src"].as_str().map(Path::new),
+            )?);
+        }
+        verdict
     };
     let text = result["text"].as_str().unwrap_or_default();
     let file = pending.with_extension("txt");

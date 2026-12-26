@@ -1,5 +1,6 @@
 //! Receipt handling for the seat group returned by an unpinned native review.
-use super::review::review_record_verdict;
+pub(crate) use super::review::launch::checked_reader_family;
+use super::review::{launch::reviewer_family, review_record_verdict};
 use pg_worker_core::{
     run::record::valid_run_id,
     writer_families::{keeper_family_table, python_command},
@@ -18,6 +19,14 @@ pub(crate) fn seats(group: &Value) -> Result<&[Value], String> {
 pub(crate) fn live(group: &Value) -> bool {
     group["pending_replacement"] == true
         || seats(group).is_ok_and(|seats| seats.iter().any(crate::late_review::live))
+}
+
+/// A settled pair request needs two seats before their individual evidence can count.
+pub(crate) fn require_pair(group: Option<&Value>) -> Result<(), String> {
+    if group.is_some_and(|group| seats(group).is_ok_and(|seats| seats.len() >= 2)) {
+        return Ok(());
+    }
+    Err("review did not return the required independent pair".into())
 }
 
 fn group_id(group: &Value) -> Result<&str, String> {
@@ -247,36 +256,7 @@ pub(crate) fn verdict(
         {
             return Err("review seat belongs to a different group".into());
         }
-        let served = seat["served_family"]
-            .as_str()
-            .filter(|name| pg_worker_core::review_text::known_identity(name));
-        let served = served
-            .map(|name| {
-                canonical
-                    .get(name)
-                    .filter(|family| table.registered.contains(*family))
-                    .ok_or("review seat has an unknown served family")
-            })
-            .transpose()?;
-        let served_model = seat["served_model"]
-            .as_str()
-            .and_then(|name| canonical.get(name))
-            .filter(|family| pg_worker_core::review_text::known_identity(family));
-        if served.is_some_and(|served| writers.contains(served)) {
-            return Err("review seat served family is a writer family".into());
-        }
-        if served_model.is_some_and(|model| writers.contains(model)) {
-            return Err("review seat served model belongs to a writer family".into());
-        }
-        if let (Some(served), Some(model)) = (served, served_model) {
-            if served != model {
-                return Err(
-                    "review seat served family differs from its served model family".into(),
-                );
-            }
-        }
-        // A model witness also identifies the reviewer when the family field is absent.
-        let reviewer = served.or(served_model).unwrap_or(family);
+        let (reviewer, served) = reviewer_family(seat, &table, &writers, family)?;
         if !seen_reviewers.insert(reviewer) {
             return Err(format!("review seats share reviewer family {reviewer}"));
         }

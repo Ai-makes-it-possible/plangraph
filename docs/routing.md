@@ -361,10 +361,33 @@ provider-availability gate for Claude.
 A card with a credential part (`auth` or `secrets`) and a card with
 `required_review_pair` get two families from the required chain (D-7461,
 D-7758, D-7765); with fewer than two admitted families the plan is refused.
-`plangraph review --seats` and the
-review of a native writer run set that field. When the seat's admission slots are full,
-the two weak seats launch as a group. A run with no verdict tries the smart alternates
-first. A leg with health alerts moves behind the healthy seat and smart legs.
+`plangraph review --seats` requests a pair. Native writers use the saved launch
+card's pair setting and risk tags and refuse a single-leg pin on a pair card.
+
+#### Native writer reader settings
+
+Set `native_writer_review` in the spawner's existing
+`$XDG_CONFIG_HOME/plangraph/reliability.json` (default
+`~/.config/plangraph/reliability.json`). For example:
+
+```json
+{"native_writer_review":{"count":2,"order":["anthropic","gemini-4-hydrogen-high","openai"]}}
+```
+
+The writer reads the settings at each review start. The default count is one,
+and an empty order uses the spawner's route order. A pair requested by the
+card or required for a credential part still needs two independent readers.
+The order names families, models or registered legs. Eligible readers omitted
+from the order follow in their admitted order. The witness-backed large-diff
+executor applies the preference within its required two-family chain.
+
+On a mixed-family head the native writer reviews each changed commit in its
+own scope with its writer families excluded. The scopes together cover the
+range from the pinned main base. The writer accepts the head only after each
+scope passes and preserves each seat's reviewed commit in the receipt.
+
+A run with no verdict tries smart alternates first. When admission slots are
+full, the two weak seats launch as a group. Health alerts demote a leg.
 
 A review route that cannot seat its families refuses before any run is queued, base admission or context pack, with `two distinct review families unavailable: seated <families>; missing <family> (<leg>: <skip reason>), ...` (`planner.seats.plan_refusal_reason`).
 For a required pair, the planner takes admitted legs from the D-7340 chain in
