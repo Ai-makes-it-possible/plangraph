@@ -1,0 +1,49 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_deployment_schema.rs	write	yes	B1 B2 X1 X2	S1: migration N, LATEST (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment/admin.rs	write	yes	B1 B2 X1 X2	S1: apply the missing migrations, start check; S2: GO from the table (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment/rehearsal.rs	write	yes	B1 X1	S1: name the versions (changed)
+rust/plangraph-cli/src/land/keeper_schema.rs	write	yes	B1 X1	S1: restart command for LATEST (changed)
+rust/plangraph-cli/src/oversight/checks/keeper.rs	write	yes	B2 X2	S1: accept VERSION to LATEST (changed)
+rust/plangraph-cli/tests/keeper_merge_refresh/deployment/native/migration.rs	write	yes	B1 X1	S1: the GO declares LATEST (changed)
+rust/plangraph-cli/src/feeder/grant.rs	write	yes	B17 X16	S2: source of the grant (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/decision_row.rs	write	yes	B17 X16	S2: the check on given text (changed)
+rust/plangraph-cli/src/state_shadow/local.rs	write	yes	B17 X16	S2: events from the table (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_rows.rs	write	yes	B3 B4 B5 B6 B7 B8 B13	S1: routes and document (new)
+docs-map.d/5706ff3f1504f2c18a1b882cdeba3809ac7bb9fd8fd37b99a421df1570f4076b.map	write	yes	B3 B4 B5 B6 B7 B8 B13	docs map of decision_rows.rs (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs	write	yes	B5	S1: share the route binding (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	B5 B9	S1: install (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	B5 B9	S1: install (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	yes	B13	S2: configuration key (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_reads.rs	write	yes	B9 B10	S2: source of the request (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_reads/head.rs	write	yes	B9 B10	S2: source of the document (changed)
+rust/plangraph-cli/src/decision_ledger.rs	write	yes	B3 B11 B12	S1 and S3: commands, client, write (new)
+docs-map.d/3308c4f4e638fe7dbdb779da93ba43b3cc31c71a63612e74c8f19b1fefe74de5.map	write	yes	B3 B11 B12	docs map of decision_ledger.rs (new)
+rust/plangraph-cli/src/decision_ledger_tests.rs	write	yes	X11 X12 X16	S2 and S3: tests (new)
+docs-map.d/f46b66f64d28703aa75dfef37d2f46f31c1829557cfa07f43d750dc925f04b34.map	write	yes	X11 X12 X16	docs map of decision_ledger_tests.rs (new)
+rust/plangraph-cli/src/decision_record.rs	write	yes	B11	S3: write through the ledger (changed)
+rust/plangraph-cli/src/land/finish_data.rs	write	yes	B11 B14	S3 (changed)
+rust/plangraph-cli/src/land/finish.rs	write	yes	B11 B14	S3 (changed)
+rust/plangraph-cli/src/land/finish_resume.rs	write	yes	B11 B14	S3 (changed)
+rust/plangraph-cli/src/land/go_publish.rs	write	yes	B11 B14	S3 (changed)
+rust/plangraph-cli/src/land/go_publish_stale.rs	write	yes	B11 B14	S3 (changed)
+rust/plangraph-cli/src/land/go_land.rs	write	yes	B11 B14	S3 (changed)
+rust/plangraph-cli/src/land/go_collect_cli.rs	write	yes	B12	S2 (changed)
+rust/plangraph-cli/src/omniroute_go.rs	write	yes	B12	S2 (changed)
+rust/plangraph-cli/src/oversight/checks/retirement.rs	write	yes	B12	S2 (changed)
+rust/plangraph-cli/src/main.rs	write	yes	E1	S1: dispatch (changed)
+rust/plangraph-cli/src/lib.rs	write	yes	E1	S1: modules (changed)
+rust/plangraph-cli/tests/keeper_decision_rows.rs	write	yes	X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 X13 X15	tests (new)
+docs-map.d/f43d62442043b76a9e7397a075ce65faa5c081dd8439e3d5cb3fed4c96ccfdc9.map	write	yes	X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 X13 X15	docs map of keeper_decision_rows.rs (new)
+docs/decision-record.md	write	yes	B15	commands, switch and way back (changed)
+capabilities.d/RT-P2-DECISIONS.toml	write	yes	E1	capability (new)
+changelog.d/RT-P2-DECISIONS.md	write	yes	E1	changelog (new)
+src/plangraph/keeper/evidence_decisions.py	read	yes	B1	reference
+src/plangraph/keeper/store_decision_close.py	read	yes	B1	reference
+src/plangraph/keeper/store_runs.py	read	yes	B1	reference
+src/plangraph/spawner/base_fresh.py	read	yes	B1	reference
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment/undeployed.rs	read	yes	B1	reference
+rust/plangraph-cli/src/land/finish_row.rs	read	yes	B1	reference
+rust/plangraph-cli/src/land/go_statement.rs	read	yes	B1	reference
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/route.rs	read	yes	B1	reference
+rust/plangraph-cli/src/decision_record/repo.rs	read	yes	B1	reference
+rust/plangraph-cli/tests/keeper_decision_reads/world.rs	read	yes	B1	reference

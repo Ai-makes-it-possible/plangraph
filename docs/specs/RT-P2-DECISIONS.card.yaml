@@ -1,0 +1,84 @@
+{
+ "project": "plangraph",
+ "prerequisites": [
+  {
+   "kind": "held_at_dispatch",
+   "value": false
+  },
+  {
+   "kind": "item",
+   "key": "plangraph:Q-CTX-DROWS"
+  }
+ ],
+ "cards": {
+  "RT-P2-DECISIONS": {
+   "outcome": "Decision rows are written to and read from the Keeper database when decision_source is keeper; the log is an export with identical bytes; the default stays log.",
+   "read_set": [
+    "src/plangraph/keeper/evidence_decisions.py",
+    "src/plangraph/keeper/store_decision_close.py",
+    "src/plangraph/keeper/store_runs.py",
+    "src/plangraph/spawner/base_fresh.py",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment/undeployed.rs",
+    "rust/plangraph-cli/src/land/finish_row.rs",
+    "rust/plangraph-cli/src/land/go_statement.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/route.rs",
+    "rust/plangraph-cli/src/decision_record/repo.rs",
+    "rust/plangraph-cli/tests/keeper_decision_reads/world.rs"
+   ],
+   "write_set": [
+    "rust/plangraph-cli/src/keeper_deployment_schema.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment/admin.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment/rehearsal.rs",
+    "rust/plangraph-cli/src/land/keeper_schema.rs",
+    "rust/plangraph-cli/src/oversight/checks/keeper.rs",
+    "rust/plangraph-cli/tests/keeper_merge_refresh/deployment/native/migration.rs",
+    "rust/plangraph-cli/src/feeder/grant.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/decision_row.rs",
+    "rust/plangraph-cli/src/state_shadow/local.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_rows.rs",
+    "docs-map.d/5706ff3f1504f2c18a1b882cdeba3809ac7bb9fd8fd37b99a421df1570f4076b.map",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_reads.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_reads/head.rs",
+    "rust/plangraph-cli/src/decision_ledger.rs",
+    "docs-map.d/3308c4f4e638fe7dbdb779da93ba43b3cc31c71a63612e74c8f19b1fefe74de5.map",
+    "rust/plangraph-cli/src/decision_ledger_tests.rs",
+    "docs-map.d/f46b66f64d28703aa75dfef37d2f46f31c1829557cfa07f43d750dc925f04b34.map",
+    "rust/plangraph-cli/src/decision_record.rs",
+    "rust/plangraph-cli/src/land/finish_data.rs",
+    "rust/plangraph-cli/src/land/finish.rs",
+    "rust/plangraph-cli/src/land/finish_resume.rs",
+    "rust/plangraph-cli/src/land/go_publish.rs",
+    "rust/plangraph-cli/src/land/go_publish_stale.rs",
+    "rust/plangraph-cli/src/land/go_land.rs",
+    "rust/plangraph-cli/src/land/go_collect_cli.rs",
+    "rust/plangraph-cli/src/omniroute_go.rs",
+    "rust/plangraph-cli/src/oversight/checks/retirement.rs",
+    "rust/plangraph-cli/src/main.rs",
+    "rust/plangraph-cli/src/lib.rs",
+    "rust/plangraph-cli/tests/keeper_decision_rows.rs",
+    "docs-map.d/f43d62442043b76a9e7397a075ce65faa5c081dd8439e3d5cb3fed4c96ccfdc9.map",
+    "docs/decision-record.md",
+    "capabilities.d/RT-P2-DECISIONS.toml",
+    "changelog.d/RT-P2-DECISIONS.md"
+   ],
+   "exports": [],
+   "forbid_paths": [
+    "capabilities.toml"
+   ],
+   "smoke_checks": [
+    "git diff --check"
+   ],
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_decision_rows",
+   "heldout_check": null,
+   "window_class": "256k",
+   "risk_tags": [
+    "live-step"
+   ],
+   "estimate_tokens": 330000
+  }
+ }
+}
