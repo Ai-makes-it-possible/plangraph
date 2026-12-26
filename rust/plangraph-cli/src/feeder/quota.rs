@@ -7,7 +7,7 @@ pub(super) mod booked;
 mod center;
 pub(super) mod native_merge;
 pub(super) mod native_observation;
-pub(super) use center::{rows_for_host, StaleQuota};
+pub(super) use center::{native_reads_local, rows_for_host, StaleQuota};
 /// Read the first non-null alias supplied by the producer.
 pub(crate) fn field<'a>(r: &'a Value, names: &[&str]) -> Option<&'a Value> {
     names.iter().find_map(|n| r.get(n).filter(|v| !v.is_null()))
@@ -191,6 +191,7 @@ pub(crate) fn remaining_for(rows: &Value, target: &str, now: i64, max_age: i64) 
 pub(super) struct AccountQuota {
     pub fresh: Option<f64>,
     pub incomplete: bool,
+    pub stale: bool,
 }
 
 /// Keep the lowest fresh window and track incomplete data separately for each account.
@@ -200,7 +201,7 @@ pub(super) fn account_quota(
     now: i64,
     max_age: i64,
 ) -> BTreeMap<String, AccountQuota> {
-    let mut latest: BTreeMap<(&str, &str), (i64, Option<f64>)> = BTreeMap::new();
+    let mut latest: BTreeMap<(&str, &str), (i64, Option<f64>, bool)> = BTreeMap::new();
     let mut accounts = BTreeMap::<String, AccountQuota>::new();
     for r in rows.as_array().into_iter().flatten() {
         let Some((provider, account)) = identity(r) else {
@@ -217,18 +218,16 @@ pub(super) fn account_quota(
             accounts.entry(account.into()).or_default().incomplete = true;
             continue;
         };
-        let q = if now.saturating_sub(at) > max_age {
-            None
-        } else {
-            remaining_percent(r)
-        };
-        let value = latest.entry((account, window)).or_insert((at, q));
+        let stale = now.saturating_sub(at) > max_age;
+        let q = (!stale).then(|| remaining_percent(r)).flatten();
+        let value = latest.entry((account, window)).or_insert((at, q, stale));
         if at >= value.0 {
-            *value = (at, q);
+            *value = (at, q, stale);
         }
     }
-    for ((name, _), (_, remaining)) in latest {
+    for ((name, _), (_, remaining, stale)) in latest {
         let account = accounts.entry(name.into()).or_default();
+        account.stale |= stale;
         if let Some(remaining) = remaining {
             account.fresh = Some(
                 account

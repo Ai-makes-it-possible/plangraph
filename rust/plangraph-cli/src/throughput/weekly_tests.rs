@@ -110,6 +110,13 @@ fn fixture_computes_each_metric_and_stores_the_same_report_twice() {
         ("PLANGRAPH_WEEKLY_CI_USD_PER_MINUTE".into(), "0.5".into()),
     ]);
     let out = report(&db, &env, &Fixture, &mut Fixture, repo, start, end).unwrap();
+    // A list of nothing but separators names no run folder, so it counts no seats at all.
+    let mut none = env.clone();
+    none.insert("PLANGRAPH_THROUGHPUT_RUNS".into(), ":".into());
+    assert_eq!(
+        report(&db, &none, &Fixture, &mut Fixture, repo, start, end).unwrap_err(),
+        "PLANGRAPH_THROUGHPUT_RUNS missing"
+    );
     let metrics = &out["metrics"];
     for (name, expected) in [
         ("cost_per_landed_item", 4.5),

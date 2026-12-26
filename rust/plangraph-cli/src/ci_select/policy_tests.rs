@@ -122,6 +122,8 @@ fn ci_select_selection_golden() {
                 | "vendor/cytoscape.min.js"
                 // plangraph-cli devstack_script runs the dev stack script.
                 | "tools/devstack.sh"
+                // The fleet launcher test runs the guard wrapper.
+                | "tools/hooks/ctx_guard_session.py"
         ) {
             // These paths gained Rust coverage after the Python snapshot.
             expected[2] = true;

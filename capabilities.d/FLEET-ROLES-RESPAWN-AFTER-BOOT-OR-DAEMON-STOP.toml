@@ -1,0 +1,14 @@
+["pg-spawnd session-lifecycle revive"]
+documentation = "docs/SESSION-LIFECYCLE.md#restart-pass-for-required-roles"
+
+["plangraph setup apply --component user-scope-oom"]
+documentation = "docs/setup-components.md"
+
+["plangraph setup apply --component opencode-mcp-off"]
+documentation = "docs/setup-components.md"
+
+["plangraph setup apply --component opencode-memory"]
+documentation = "docs/setup-components.md"
+
+["plangraph setup apply --component fleet-revive"]
+documentation = "docs/setup-components.md"

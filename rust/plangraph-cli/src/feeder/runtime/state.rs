@@ -1,8 +1,10 @@
 //! Local writer tick lock and append-only live event log.
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
+
+pub(super) use crate::feeder::no_progress::raise_no_progress;
 
 #[cfg(unix)]
 pub(super) fn lock(state: &Path) -> Result<File, String> {
@@ -38,12 +40,5 @@ pub(super) fn exit_code(row: &Value) -> i32 {
         2
     } else {
         0
-    }
-}
-
-/// Give adapter failures the finding used by feeder oversight.
-pub(super) fn raise_no_progress(row: &mut Value) {
-    if row["error"] == true {
-        row["finding"] = json!("no_progress");
     }
 }

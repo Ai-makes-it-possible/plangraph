@@ -57,7 +57,7 @@ See [MiMo seats](operations/spawner-mimo-seats.md) for seat timeout retries and 
 A review card with an empty diff fails once with `empty_diff` before any leg.
 
 ### Writer result finalization
-Managed Git attribution and publication are described in the [writer launch guide](operations/spawner-writer-launch.md#managed-git-hooks). Every writer clone also needs its [clone hooks](operations/spawner-writer-launch.md#writer-clone-hooks). The publication policy build uses the native writer's build-drive floor, including the default cap on an unprofiled mount.
+Managed Git attribution and publication are described in the [writer launch guide](operations/spawner-writer-launch.md#managed-git-hooks). Every writer clone also needs its [clone hooks](operations/spawner-writer-launch.md#writer-clone-hooks). The publication policy build uses the native writer's build-drive floor, including the default cap on an unprofiled mount. Publication and the settings export find the private-word list through one resolver, `worker-core::private_words`.
 Terminal saves dispatch review verdicts to the keeper:
 - `verdict.json` audits outcomes; `verdict.delivered` stops replay.
 - Invalid evidence, missing keys, unwitnessed families and unparseable verdicts skip.

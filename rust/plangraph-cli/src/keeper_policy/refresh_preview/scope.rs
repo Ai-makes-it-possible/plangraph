@@ -156,22 +156,15 @@ impl Selection {
             .collect()
     }
 
-    /// Require each selected history to match the default tip the finished builder indexed.
-    pub(super) fn verify(&self, session: &Session<'_>) -> Result<()> {
-        let valid = self.ready_projects(session)?;
-        if let Some(project) = self.pins.keys().find(|project| !valid.contains(*project)) {
-            return Err(format!(
-                "merge scope tip for {project} differs from the completed index"
-            ));
-        }
-        Ok(())
-    }
-
-    /// Keep independent repos eligible after a peer could not finish indexing.
-    pub(super) fn retain_ready(&mut self, session: &Session<'_>) -> Result<()> {
-        let projects = self.ready_projects(session)?;
-        self.pins.retain(|project, _| projects.contains(project));
+    /// Keep the repositories whose completed index is still their default tip, and name those
+    /// whose branch moved on. A moved repository is evaluated again by the next pass.
+    pub(super) fn retain_ready(&mut self, session: &Session<'_>) -> Result<Vec<String>> {
         if self.pins.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (ready, moved) = self.ready_projects(session)?;
+        self.pins.retain(|project, _| ready.contains(project));
+        if self.pins.is_empty() && moved.is_empty() {
             return Err("no scoped repositories finished with a verified tip".into());
         }
         self.keys = self
@@ -179,34 +172,42 @@ impl Selection {
             .values()
             .flat_map(|(_, _, scope)| scope.keys.iter().cloned())
             .collect();
-        Ok(())
+        Ok(moved)
     }
 
-    fn ready_projects(&self, session: &Session<'_>) -> Result<BTreeSet<String>> {
+    /// Split the pins into those that match their index and default tip and those that moved.
+    fn ready_projects(&self, session: &Session<'_>) -> Result<(BTreeSet<String>, Vec<String>)> {
         let py = session.py;
         let bundle = session.refresh.attr("_bundle")?;
         let warmed = bundle.method("get", &[&py.text("_warmed")?])?;
-        let mut ready = BTreeSet::new();
+        let (mut ready, mut moved) = (BTreeSet::new(), Vec::new());
         for (project, (repo, reference, scope)) in &self.pins {
             let index = warmed.method("get", &[&py.text(project)?])?;
-            if index.truth()?
-                && index
+            let target = if index.truth()? {
+                index
                     .method("get", &[&py.text("target")?])?
                     .decode_json::<Option<String>>()?
-                    .as_deref()
-                    == Some(&scope.tip)
-                && py
-                    .native(|| {
-                        merge_scope::pin(repo, reference, Instant::now() + Duration::from_secs(5))
-                    })
-                    .is_ok_and(|tip| tip == scope.tip)
-            {
-                ready.insert(project.clone());
             } else {
-                eprintln!("merge scope candidate index or tip unavailable for {project}");
+                None
+            };
+            let tip = target.as_ref().and_then(|_| {
+                py.native(|| {
+                    merge_scope::pin(repo, reference, Instant::now() + Duration::from_secs(5))
+                })
+                .ok()
+            });
+            match (target, tip) {
+                (Some(target), Some(tip)) if target == scope.tip && tip == scope.tip => {
+                    ready.insert(project.clone());
+                }
+                (Some(_), Some(_)) => {
+                    eprintln!("merge scope {project}: its branch moved; the next pass takes it");
+                    moved.push(project.clone());
+                }
+                _ => eprintln!("merge scope candidate index or tip unavailable for {project}"),
             }
         }
-        Ok(ready)
+        Ok((ready, moved))
     }
 
     /// Announce the verified candidate interval and retained work for every repository.
@@ -302,92 +303,9 @@ pub(super) fn eligible<'py>(
         && states.method("__contains__", &[&state])?.truth()?)
 }
 
-/// Seed or repair cursors from the actual repos a full completed pass has pinned.
-pub(super) fn settle_full(
-    session: &Session<'_>,
-    bundle: &Object<'_>,
-    ledger: &Ledger,
-    path: &Path,
-    pending: &BTreeSet<String>,
-    proven_pending: &BTreeSet<String>,
-) -> Result<()> {
-    let py = session.py;
-    let git = session
-        .server
-        .attr("store")?
-        .method("_adapter", &[&py.text("git")?])?;
-    let warmed = bundle.method("get", &[&py.text("_warmed")?])?;
-    let projects: Vec<String> = py
-        .module("builtins")?
-        .method("list", &[&warmed.method("keys", &[])?])?
-        .decode_json()?;
-    let mut scopes = BTreeMap::new();
-    let mut attributed = BTreeSet::new();
-    for project in projects {
-        let name = py.text(&project)?;
-        let index = warmed.method("get", &[&name])?;
-        let tip: Option<String> = index.method("get", &[&py.text("target")?])?.decode_json()?;
-        let Some(tip) = tip else { continue };
-        let repository = PathBuf::from(py.decode(&git.method("repo_path", &[&name])?)?);
-        let reference = py.decode(&git.method("repo_ref", &[&name])?)?;
-        let current = py.native(|| {
-            merge_scope::pin(
-                &repository,
-                &reference,
-                Instant::now() + Duration::from_secs(5),
-            )
-        })?;
-        if current != tip {
-            return Err(format!("merge scope full rebuild tip moved for {project}"));
-        }
-        let before = ledger
-            .repositories()
-            .get(&project)
-            .map_or(tip.as_str(), |cursor| &cursor.tip);
-        let commits = index.method("get", &[&py.text("commits")?])?;
-        let names: BTreeSet<String> = py
-            .module("builtins")?
-            .method("list", &[&commits.method("keys", &[])?])?
-            .decode_json()?;
-        let already_pending = ledger.repositories().get(&project);
-        let unresolved: BTreeSet<_> = pending
-            .iter()
-            .filter(|key| {
-                let bare = key.split_once(':').map_or(key.as_str(), |(_, bare)| bare);
-                names.contains(*key)
-                    || names.contains(bare)
-                    || proven_pending.contains(*key)
-                    || already_pending.is_some_and(|repo| repo.unresolved.contains(*key))
-            })
-            .cloned()
-            .collect();
-        attributed.extend(unresolved.iter().cloned());
-        scopes.insert(
-            project,
-            merge_scope::Scope {
-                cursor: before.to_owned(),
-                tip,
-                keys: unresolved,
-            },
-        );
-    }
-    if scopes.is_empty() {
-        return Err("full merge refresh has no verified repository tips".into());
-    }
-    // Revision hints and refusals before repository resolution need not
-    // appear in any trailer index. Keep them available to the next scoped
-    // pass even if only a subset of the warmed repositories is then ready.
-    let unattributed = pending.difference(&attributed).cloned();
-    for scope in scopes.values_mut() {
-        scope.keys.extend(unattributed.clone());
-    }
-    ledger.commit(
-        path,
-        scopes
-            .iter()
-            .map(|(project, scope)| (project.as_str(), scope)),
-    )
-}
+#[path = "scope/full.rs"]
+mod full;
+pub(super) use full::settle_full;
 
 #[cfg(test)]
 pub(super) mod tests;

@@ -1,4 +1,8 @@
-use super::{runs::Inputs, Arrival, Hour, HOUR};
+use super::{
+    runs::Inputs,
+    sources::{self, Source},
+    Arrival, Hour,
+};
 use rusqlite::{params, types::ValueRef, Connection, OpenFlags, TransactionBehavior};
 use serde_json::{json, Map, Value};
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
@@ -13,7 +17,18 @@ pub(super) struct Landing {
     pub mode: Option<String>,
 }
 
+/// What the Keeper snapshot of one tick can say about closed items.
+pub(super) struct Items {
+    /// Whether the snapshot was read; without it the collected hours keep no item count.
+    pub known: bool,
+    /// Counts for earlier hours that were collected without a snapshot.
+    pub older: BTreeMap<i64, u64>,
+}
+
 pub(super) const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS throughput_items_gap (
+    repo TEXT NOT NULL, bucket INTEGER NOT NULL, PRIMARY KEY(repo,bucket)
+);
 CREATE TABLE IF NOT EXISTS throughput_hourly (
     repo TEXT NOT NULL, bucket INTEGER NOT NULL, through INTEGER NOT NULL,
     commits INTEGER NOT NULL, items_closed INTEGER NOT NULL, PRIMARY KEY(repo,bucket)
@@ -130,8 +145,16 @@ impl Db {
         check_landing_schema(&self.open(OpenFlags::SQLITE_OPEN_READ_ONLY)?)
     }
 
+    /// Return the latest collected cutoff, including when the collector has yet to write.
     pub fn through(&self, repo: &str) -> Result<Option<i64>, String> {
-        let connection = self.open(OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Self::observed_through(&self.open(OpenFlags::SQLITE_OPEN_READ_ONLY)?, repo)
+    }
+
+    /// Read the collector cutoff from an already-open snapshot.
+    pub(super) fn observed_through(
+        connection: &Connection,
+        repo: &str,
+    ) -> Result<Option<i64>, String> {
         let exists = connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='throughput_hourly')",
             [], |row| row.get::<_, bool>(0),
@@ -180,6 +203,11 @@ impl Db {
             .map_err(database_error)
     }
 
+    /// Landings still waiting for a successful pull request lookup.
+    pub fn pending_lookups(&self, repo: &str) -> Result<Vec<String>, String> {
+        super::landings::pending(&self.open(OpenFlags::SQLITE_OPEN_READ_ONLY)?, repo)
+    }
+
     /// Store one collection with its membership and quota evidence in a single transaction.
     pub fn store(
         &self,
@@ -191,9 +219,10 @@ impl Db {
             &[super::landings::Observation],
             &[super::completions::Release],
         ),
-        inputs: &Inputs,
+        (inputs, items, sources): (&Inputs, &Items, &mut Vec<Source>),
     ) -> Result<(), String> {
         let first = hours.first_key_value().ok_or("no throughput hours")?.0;
+        let earliest = items.older.keys().next().unwrap_or(first).min(first);
         let mut connection = self.open(OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -201,7 +230,12 @@ impl Db {
         check_landing_schema(&transaction)?;
         transaction.execute_batch(SCHEMA).map_err(database_error)?;
         Self::migrate_legacy(&transaction).map_err(database_error)?;
-        Self::write_hours(&transaction, repo, end, hours, inputs).map_err(database_error)?;
+        Self::write_hours(&transaction, repo, end, hours, inputs, items.known)
+            .map_err(database_error)?;
+        Self::fill_items(&transaction, repo, &items.older).map_err(database_error)?;
+        sources.push(sources::weekly_ci(&transaction, repo, end)?);
+        sources::store(&transaction, repo, chrono::Utc::now().timestamp(), sources)
+            .map_err(database_error)?;
         super::subscriptions::store(&transaction, repo, *first..end, inputs.quota_rows())
             .map_err(database_error)?;
         super::landings::store(&transaction, repo, queue).map_err(database_error)?;
@@ -217,7 +251,7 @@ impl Db {
             GROUP BY repo,date(bucket,'unixepoch')
             ON CONFLICT(repo,day) DO UPDATE SET observed_seconds=excluded.observed_seconds,
             commits=excluded.commits,items_closed=excluded.items_closed",
-                params![repo, first, end - 1],
+                params![repo, earliest, end - 1],
             )
             .map_err(database_error)?;
         transaction.commit().map_err(database_error)
@@ -248,61 +282,6 @@ impl Db {
                 "INSERT OR IGNORE INTO throughput_quota_window(repo,bucket,through,provider,account,window,reset,remaining)
                  SELECT repo,bucket,through,provider,'','',NULL,remaining FROM throughput_quota_hourly;",
             )?;
-        }
-        Ok(())
-    }
-
-    fn write_hours(
-        connection: &Connection,
-        repo: &str,
-        end: i64,
-        hours: &BTreeMap<i64, Hour>,
-        inputs: &Inputs,
-    ) -> rusqlite::Result<()> {
-        let mut hour = connection.prepare("INSERT INTO throughput_hourly VALUES(?1,?2,?3,?4,?5)
-            ON CONFLICT(repo,bucket) DO UPDATE SET through=excluded.through, commits=excluded.commits,
-            items_closed=excluded.items_closed WHERE excluded.through >= throughput_hourly.through")?;
-        let mut writer = connection.prepare("INSERT INTO throughput_writer_hourly VALUES(?1,?2,?3,?4,?5,?6,?7)
-            ON CONFLICT(repo,bucket,host) DO UPDATE SET through=excluded.through,running=excluded.running,
-            measured=excluded.measured,active=excluded.active WHERE excluded.through >= throughput_writer_hourly.through")?;
-        let mut quota = connection.prepare(
-            "INSERT INTO throughput_quota_window VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
-            ON CONFLICT(repo,bucket,provider,account,window) DO UPDATE SET through=excluded.through,
-            reset=excluded.reset,remaining=excluded.remaining
-            WHERE excluded.through >= throughput_quota_window.through",
-        )?;
-        for (&bucket, value) in hours {
-            let through = end.min(bucket + HOUR);
-            hour.execute(params![
-                repo,
-                bucket,
-                through,
-                value.commits,
-                value.items_closed
-            ])?;
-            for (host, time) in inputs.writer_time(bucket, through) {
-                writer.execute(params![
-                    repo,
-                    bucket,
-                    through,
-                    host,
-                    time.running,
-                    time.measured,
-                    time.active
-                ])?;
-            }
-            for row in inputs.quota(through - 1) {
-                quota.execute(params![
-                    repo,
-                    bucket,
-                    through,
-                    row.provider,
-                    row.account,
-                    row.window,
-                    row.reset,
-                    row.remaining
-                ])?;
-            }
         }
         Ok(())
     }

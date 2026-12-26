@@ -18,7 +18,9 @@ Actions reader. The JSON on stdout contains the same report as the
 
 Every ratio records its sample size and yields null when its denominator is
 zero. The command reports a missing input, an incomplete CI attempt, or missing
-throughput coverage as an error.
+throughput coverage as an error. An empty `PLANGRAPH_THROUGHPUT_RUNS`, or a list
+of nothing but separators, counts as missing; an empty place between two run
+roots is skipped.
 
 The Monday 03:00 UTC timer reads the normal Keeper settings in `plangraph.env`
 and the landing database and run roots in `throughput.env`. Set the following

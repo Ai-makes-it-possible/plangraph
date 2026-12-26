@@ -19,6 +19,9 @@ mod compiler_cache;
 #[path = "setup_components.rs"]
 mod components;
 #[cfg(target_os = "linux")]
+#[path = "setup_fleet.rs"]
+mod fleet;
+#[cfg(target_os = "linux")]
 #[path = "setup_fleet_series.rs"]
 mod fleet_series;
 #[path = "setup_opencode.rs"]

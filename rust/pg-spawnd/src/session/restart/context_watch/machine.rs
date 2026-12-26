@@ -1,6 +1,9 @@
 //! The pass on a real computer: other computers over SSH, transcripts and the router's inbox.
 
-use super::{HostView, WatchHost};
+use super::{
+    daemon::{self, Daemon, LIST_COMMAND},
+    Background, HostView, WatchHost,
+};
 use crate::session::{
     paths::{shell_quote, var},
     placement::name_is_local,
@@ -8,6 +11,7 @@ use crate::session::{
     restart::{
         cli::{process_start, Machine},
         lifecycle::{row_is_live, Ctx, Host},
+        successor::{self, Outcome},
     },
 };
 use pg_worker_core::{host_command, host_policy_copy::FILENAME};
@@ -22,7 +26,6 @@ use std::{
 
 /// The longest one other computer may delay the pass.
 const LIST_TIMEOUT: Duration = Duration::from_secs(20);
-const LIST_COMMAND: &str = "claude agents --json --all";
 
 /// Whether every element is a session row: one that names a session and says whether it runs
 /// (`status` for an interactive session, `state` for a background one). A list with anything
@@ -48,16 +51,19 @@ pub(super) fn check_daemon_roster(path: &Path) -> io::Result<Value> {
             )))
         }
     };
-    let named = |worker: &Value| worker["pid"].as_i64().is_some_and(|pid| pid > 0);
     serde_json::from_slice::<Value>(&bytes)
         .ok()
         .map(|mut doc| doc["workers"].take())
-        .filter(|workers| {
-            workers
-                .as_object()
-                .is_some_and(|all| all.values().all(named))
-        })
+        .filter(names_processes)
         .ok_or_else(|| io::Error::other("daemon roster malformed"))
+}
+
+/// Whether a roster's `workers` is a table in which every worker names its process.
+pub(super) fn names_processes(workers: &Value) -> bool {
+    let named = |worker: &Value| worker["pid"].as_i64().is_some_and(|pid| pid > 0);
+    workers
+        .as_object()
+        .is_some_and(|all| all.values().all(named))
 }
 
 /// Ask one computer for its sessions. SSH's own failure and silence are "unreachable";
@@ -68,13 +74,7 @@ fn list(destination: &str) -> Result<HostView, String> {
     let mut command = host_command::ssh(destination).map_err(|error| fault(&error))?;
     command.arg(format!("bash -lc {}", shell_quote(LIST_COMMAND)));
     Ok(match process::capture(&mut command, None, LIST_TIMEOUT) {
-        Ok(out) if out.status.success() => serde_json::from_slice::<Vec<Value>>(&out.stdout)
-            .ok()
-            .filter(|rows| session_rows(rows))
-            .map_or_else(
-                || HostView::Unverifiable("no session list in the answer".into()),
-                HostView::Rows,
-            ),
+        Ok(out) if out.status.success() => daemon::answer(&out.stdout),
         Ok(out) if out.status.code() == Some(255) => HostView::Unreachable("ssh failed".into()),
         Ok(out) => HostView::Unverifiable(format!("session list command: {}", out.status)),
         Err(error) if error.kind() == io::ErrorKind::TimedOut => {
@@ -91,29 +91,17 @@ struct Observed<'a> {
     ops: &'a Path,
     /// This computer's fleet host name.
     local: &'a str,
-    /// The daemon's workers as of the latest session list.
+    /// What the lifecycle steps need to start a successor.
+    ctx: &'a Ctx,
+    /// The daemon's workers and what they say, as of the latest session list.
     workers: RefCell<Value>,
+    background: RefCell<Background>,
 }
 
 impl Observed<'_> {
     /// The newest transcript of a session: a worktree switch moves it between project folders.
     fn transcript(&self, session_id: &str) -> Option<(SystemTime, PathBuf)> {
-        if session_id.is_empty()
-            || !session_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
-            return None;
-        }
-        fs::read_dir(self.machine.config.join("projects"))
-            .ok()?
-            .flatten()
-            .filter_map(|project| {
-                let path = project.path().join(format!("{session_id}.jsonl"));
-                let info = fs::symlink_metadata(&path).ok().filter(|m| m.is_file())?;
-                Some((info.modified().ok()?, path))
-            })
-            .max()
+        crate::context_usage::newest_transcript(&self.machine.config, session_id)
     }
 }
 
@@ -127,8 +115,27 @@ impl WatchHost for Observed<'_> {
         }
         // Read after the rows, so a worker started meanwhile is not missed, and kept:
         // `is_running` judges the rows against this one checked copy.
-        *self.workers.borrow_mut() = check_daemon_roster(&self.machine.daemon_roster())?;
+        let proc_root = var("PLANGRAPH_PROC_ROOT").unwrap_or_else(|| "/proc".into());
+        let (workers, background) =
+            match daemon::judge(&self.machine.daemon_roster(), Path::new(&proc_root)) {
+                Daemon::Workers(workers) => (workers, Background::Known),
+                Daemon::Gone => (Value::Null, Background::NoDaemon),
+                Daemon::Silent(why) => (Value::Null, Background::Silent(why)),
+                Daemon::Broken(why) => return Err(io::Error::other(why)),
+            };
+        *self.workers.borrow_mut() = workers;
+        *self.background.borrow_mut() = background;
         Ok(rows)
+    }
+
+    /// What `sessions` found of the daemon.
+    fn background(&self) -> Background {
+        self.background.borrow().clone()
+    }
+
+    /// The successor step that `ready` runs.
+    fn recycle(&self, marker: &Path) -> Outcome {
+        successor::run(self.machine, self.ctx, marker)
     }
 
     /// Whether the daemon or the process table shows the session running.
@@ -231,7 +238,9 @@ pub(in crate::session::restart) fn main(
         machine,
         ops,
         local: &ctx.host,
+        ctx,
         workers: RefCell::default(),
+        background: RefCell::default(),
     };
     let report = super::pass(&observed, &watch, apply);
     for line in &report.lines {

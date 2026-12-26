@@ -15,6 +15,8 @@ const ARTIFACT_RECEIPT_ENV: &str = "PLANGRAPH_RELEASE_ARTIFACT_RECEIPT";
 mod build;
 #[path = "host_sync_release/claude_hooks.rs"]
 mod claude_hooks;
+#[path = "host_sync_release/controller.rs"]
+mod controller;
 #[path = "host_sync_release/fleet.rs"]
 pub(crate) mod fleet;
 #[cfg(target_os = "linux")]
@@ -329,6 +331,9 @@ pub(super) fn run(args: &[OsString]) -> i32 {
                     }
                 }
                 println!("{}", crate::site::check::host_sync_line(&home));
+                if let Some(line) = crate::fleet_client::status(&home) {
+                    println!("{line}");
+                }
             }
             0
         }

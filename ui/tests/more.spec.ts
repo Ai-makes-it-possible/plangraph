@@ -27,6 +27,14 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 const row = (page: Page, key: string) => page.locator(`[data-testid="question"][data-key="${key}"]`)
 const dayField = (page: Page) => page.getByLabel("Later, remind me on")
 const count = (page: Page) => page.getByTestId("waiting-count")
+/**
+ * Leaves for the list and waits until it stands: the app reads the address when it hears of the
+ * change, so one that is set back before that leaves the form as it was.
+ */
+const toList = async (app: { open: (hash: string) => Promise<void> }, page: Page) => {
+  await app.open("#/questions")
+  await expect(page.getByRole("heading", { level: 1, name: "Questions" })).toBeVisible()
+}
 const open = async (app: { open: (hash: string) => Promise<void> }, page: Page) => {
   await app.open(`#/questions/${COLOUR}`)
   await expect(page.getByTestId("question-view")).toBeVisible()
@@ -64,10 +72,10 @@ test("a reminder is no answer: it leaves the list until its day and can be taken
   expect(service.answers).toEqual({})
   await app.open("#/questions")
   await expect(count(page)).not.toHaveText(before!)
-  await expect(page.getByRole("list", { name: "Waiting for your answer" }).locator(`[data-key="${COLOUR}"]`)).toHaveCount(0)
   // The part it is in stands open on the way back from it.
   await expect(button(page, "Later (1)")).toHaveAttribute("aria-expanded", "true")
   await expect(row(page, COLOUR)).toContainText("Remind me on 2099-05-04")
+  await expect(page.getByRole("list", { name: "Waiting for your answer" }).locator(`[data-key="${COLOUR}"]`)).toHaveCount(0)
   await row(page, COLOUR).getByRole("link").click()
   await button(page, "Take it back").click()
   await expect(page.getByTestId("reminder")).toHaveCount(0)
@@ -211,7 +219,7 @@ test("a reminder and a request with no known outcome stay for their item and are
   await button(page, "Set reminder").click()
   await expect(button(page, "Try again")).toBeEnabled({ timeout: 15_000 })
   // Away to another page and back.
-  await app.open("#/questions")
+  await toList(app, page)
   await open(app, page)
   await expect(status).toHaveText("Not confirmed yet")
   await expect(dayField(page)).toHaveValue("2099-05-04")
@@ -248,7 +256,7 @@ test("a late reply ends only its own request, and a newer one keeps its words an
   await open(app, page)
   await dayField(page).fill("2099-05-04")
   await button(page, "Set reminder").click()
-  await app.open("#/questions")
+  await toList(app, page)
   await open(app, page)
   await button(page, "Try again").click()
   await expect(page.getByTestId("not-yet-status")).toHaveText("Saved")
@@ -262,7 +270,7 @@ test("a late reply ends only its own request, and a newer one keeps its words an
   release()
   // A saved reply has the state read anew.
   await expect.poll(() => service.reads).toBeGreaterThan(reads)
-  await app.open("#/questions")
+  await toList(app, page)
   await open(app, page)
   await expect(words).toHaveValue("Which of the two signs?")
   await expect(button(page, "Try again")).toBeEnabled()

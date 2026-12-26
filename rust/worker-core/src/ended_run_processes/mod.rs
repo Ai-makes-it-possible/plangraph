@@ -7,6 +7,8 @@ mod orphan;
 mod ownership;
 mod policy;
 #[cfg(test)]
+mod probe_clock_tests;
+#[cfg(test)]
 mod probe_tests;
 mod probes;
 mod processes;
@@ -128,7 +130,7 @@ fn pass(
                 for process in snapshot.processes.values().filter(|p| {
                     p.stat.group == group && !p.stat.exited() && p.path(policy).is_some()
                 }) {
-                    event(process, &snapshot, None).emit(output, "protected", Some(reason));
+                    event(process, &snapshot, None).emit(output, "protected", Some(&reason));
                 }
             }
         }

@@ -151,17 +151,8 @@ pub(super) fn scrub_words(
 
 /// Locate the default vocabulary for a host, honoring its XDG config directory.
 pub fn default_scrub_words(home: Option<&Path>) -> Option<PathBuf> {
-    let xdg = std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty());
-    if home.is_none() && xdg.is_none() {
-        return None;
-    }
-    Some(
-        crate::host_projection::config_dir_with_xdg(
-            home.unwrap_or_else(|| Path::new("")),
-            xdg.as_deref(),
-        )
-        .join("scrub-words.txt"),
-    )
+    let xdg = std::env::var_os("XDG_CONFIG_HOME");
+    crate::private_words::PrivateWords::path(None, home, xdg.as_deref())
 }
 
 /// Require a readable regular policy file.

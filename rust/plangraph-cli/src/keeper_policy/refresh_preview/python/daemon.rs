@@ -42,6 +42,7 @@ impl Python {
         self.bind_store_rules()?;
         let store = self.module("plangraph.keeper.store")?.attr("Store")?;
         self.bind_spec_gate(&store, &config.attr("_data")?)?;
+        super::http_errors::install(self)?;
         self.call_daemon(config, &self.daemon_ready(settings)?)
     }
 
@@ -161,6 +162,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         super::lift::install(py, &raw.decode_json()?)?;
         super::request_rss::install(py)?;
         super::decision_reads::install(py)?;
+        super::pr_list::install(py)?;
         let settings: Value = settings.decode_json()?;
         if let Some(path) = settings["ready_file"].as_str() {
             let (host, port): (String, u16) = server.attr("server_address")?.decode_json()?;

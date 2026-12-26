@@ -1,5 +1,6 @@
 //! Accumulate the verified dispositions from successive Keeper close pages.
 use super::{scope, Object, Result, Session};
+use crate::keeper_policy::merge_refresh::TIP_CHANGED;
 use crate::keeper_policy::refresh_preview::python::scheduled_close;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,6 +50,15 @@ impl Pages {
             self.errors.extend(errors.clone());
         }
         Ok(())
+    }
+
+    /// Name each repository that waits for the next pass; a page's own reason stays.
+    pub(super) fn name_moved(&mut self, moved: Vec<String>) {
+        for project in moved {
+            self.errors
+                .entry(project)
+                .or_insert_with(|| TIP_CHANGED.into());
+        }
     }
 }
 

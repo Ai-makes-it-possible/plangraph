@@ -1,4 +1,6 @@
-//! Cancel merge runs whose queue branch GitHub has already deleted.
+//! Cancel runs whose result is thrown away. `ci-watch` cancels merge runs whose queue branch GitHub
+//! has already deleted; the land queue tick adds its own kinds to the same two readings, send-once
+//! receipts and re-reading.
 #[cfg(test)]
 #[path = "queue_runs_tests.rs"]
 mod tests;
@@ -8,6 +10,7 @@ use super::{
     read, save, Result,
 };
 use crate::atomic;
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -49,20 +52,46 @@ fn settled(sent: &Sent, id: u64, now: i64) -> bool {
         .is_some_and(|sent| sent.is_none_or(|at| now - at < AGAIN))
 }
 
-/// A running merge run with neither its queue branch nor a queue entry for its commit.
-struct Orphan {
-    pr: u64,
-    created: Option<i64>,
+/// A running run whose result nobody will use.
+pub(crate) struct Orphan {
+    pub pr: u64,
+    pub head: String,
+    pub created: Option<i64>,
+    pub why: &'static str,
 }
 
-/// One reading of GitHub: the orphans, and every merge run still listed as running.
-struct Reading {
-    orphans: BTreeMap<u64, Orphan>,
-    listed: BTreeSet<u64>,
+/// One reading of GitHub: the orphans, and every run read that is still listed as running.
+pub(crate) struct Reading {
+    pub orphans: BTreeMap<u64, Orphan>,
+    pub listed: BTreeSet<u64>,
+}
+
+/// What became of one orphan.
+pub(crate) enum Stop {
+    /// A dry pass would cancel it.
+    Would,
+    Stopped,
+    Failed(String),
+}
+
+/// What one pass cancels for, and where it keeps its receipts.
+pub(crate) struct Job<'a> {
+    pub repo: &'a str,
+    pub dir: &'a Path,
+    pub dry: bool,
+    pub now: i64,
+    /// Read once more right before each cancel.
+    pub each: bool,
+}
+
+/// When GitHub says a run was created.
+pub(crate) fn created(run: &Value) -> Option<i64> {
+    let at = run["created_at"].as_str()?;
+    Some(chrono::DateTime::parse_from_rfc3339(at).ok()?.timestamp())
 }
 
 /// Read the runs before the branches, so a listed run's branch was made before the branch list.
-fn reading(gh: &mut impl Github, repo: &str) -> Result<Reading> {
+pub(crate) fn merge_reading(gh: &mut dyn Github, repo: &str) -> Result<Reading> {
     let mut running = Vec::new();
     for status in ["queued", "in_progress"] {
         running.extend(gh.pages(
@@ -107,11 +136,13 @@ fn reading(gh: &mut impl Github, repo: &str) -> Result<Reading> {
             let commits = crate::pull_requests::merge_queue_commits(gh, repo)?;
             for (id, pr, _, sha, run) in queued {
                 if !commits.contains(sha) {
-                    let created = run["created_at"]
-                        .as_str()
-                        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-                        .map(|at| at.timestamp());
-                    orphans.insert(id, Orphan { pr, created });
+                    let orphan = Orphan {
+                        pr,
+                        head: sha.to_owned(),
+                        created: created(run),
+                        why: "its queue branch and queue entry are gone",
+                    };
+                    orphans.insert(id, orphan);
                 }
             }
         }
@@ -130,33 +161,62 @@ pub(super) fn cancel_gone(
     wait: impl FnOnce(Duration),
 ) -> Vec<String> {
     let mut rows = Vec::new();
-    if let Err(error) = pass(gh, repo, dir, dry, now, wait, &mut rows) {
+    let job = Job {
+        repo,
+        dir,
+        dry,
+        now,
+        each: false,
+    };
+    let find = |gh: &mut dyn Github| merge_reading(gh, repo);
+    let mut tell = |id: u64, run: &Orphan, stop: Stop| {
+        let age = run.created.map_or_else(
+            || "an unknown time".into(),
+            |created| format!("{} min", (now - created).max(0) / 60),
+        );
+        let line = format!(
+            "merge run {id} of pull request #{} after {age}: {}",
+            run.pr, run.why
+        );
+        rows.push(match stop {
+            Stop::Would => format!("would cancel {line}"),
+            Stop::Stopped => format!("cancelled {line}"),
+            Stop::Failed(error) => format!("cancel of merge run {id} failed: {error}"),
+        });
+    };
+    if let Err(error) = cancel_twice(gh, &job, wait, find, &mut tell) {
         rows.push(format!("merge runs left alone: {error}"));
     }
     rows
 }
 
-/// Read twice, then cancel each run once, writing each cancel to `dir` before it is sent.
-fn pass(
-    gh: &mut impl Github,
-    repo: &str,
-    dir: &Path,
-    dry: bool,
-    now: i64,
+/// Read twice a minute apart, then cancel each run both readings name, once, writing each cancel
+/// to the receipts before it is sent.
+pub(crate) fn cancel_twice(
+    gh: &mut dyn Github,
+    job: &Job<'_>,
     wait: impl FnOnce(Duration),
-    rows: &mut Vec<String>,
+    find: impl Fn(&mut dyn Github) -> Result<Reading>,
+    tell: &mut dyn FnMut(u64, &Orphan, Stop),
 ) -> Result<()> {
+    let &Job {
+        repo,
+        dir,
+        dry,
+        now,
+        each,
+    } = job;
     let started = Instant::now();
     let ledger = dir.join("cancelled-queue-runs.json");
     // Checkouts may spell one GitHub repository with different letter case.
     let key = repo.to_ascii_lowercase();
-    let first = github::bounded(REQUESTS, || reading(gh, repo))?;
+    let first = github::bounded(REQUESTS, || find(gh))?;
     let sent = stored(&ledger)?.remove(&key).unwrap_or_default();
     if first.orphans.keys().all(|id| settled(&sent, *id, now)) {
         return Ok(());
     }
     wait(APART);
-    let second = github::bounded(REQUESTS, || reading(gh, repo))?;
+    let second = github::bounded(REQUESTS, || find(gh))?;
     // Dry runs do not create even a lock file or directory.
     let _lock = if dry {
         None
@@ -175,17 +235,15 @@ fn pass(
         if settled(&sent, *id, now) || !first.orphans.contains_key(id) {
             continue;
         }
-        let age = run.created.map_or_else(
-            || "an unknown time".into(),
-            |created| format!("{} min", (now - created).max(0) / 60),
-        );
-        let line = format!(
-            "merge run {id} of pull request #{} after {age}: \
-             its queue branch and queue entry are gone",
-            run.pr
-        );
         if dry {
-            rows.push(format!("would cancel {line}"));
+            tell(*id, run, Stop::Would);
+            continue;
+        }
+        if each
+            && !github::bounded(REQUESTS, || find(gh))?
+                .orphans
+                .contains_key(id)
+        {
             continue;
         }
         // Written first, so a lost reply or a killed pass is not sent again at once.
@@ -193,14 +251,14 @@ fn pass(
         keep(&sent)?;
         match github::bounded(REQUESTS, || gh.run_verb(*id, "cancel")) {
             Ok(()) => {
-                rows.push(format!("cancelled {line}"));
+                tell(*id, run, Stop::Stopped);
                 sent.insert(*id, None);
             }
             Err(error) => {
-                rows.push(format!("cancel of merge run {id} failed: {error}"));
                 if error.starts_with("refused:") {
                     sent.remove(id);
                 }
+                tell(*id, run, Stop::Failed(error));
             }
         }
         keep(&sent)?;

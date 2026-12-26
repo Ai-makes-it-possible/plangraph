@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+#[path = "host_sync_rollout/controller.rs"]
+mod controller;
 #[path = "host_sync_rollout/false_alarm.rs"]
 mod false_alarm;
 #[path = "host_sync_rollout/first_cycle.rs"]
@@ -151,19 +153,7 @@ esac
             fixture.tools.join("fixture-spawn"),
             "#!/bin/sh\nif [ -e \"$HOME/broken\" ]; then echo fixture failure >&2; exit 1; fi\n",
         );
-        write_executable(
-            fixture.tools.join("cargo"),
-            r#"#!/bin/sh
-set -eu
-if [ "$1" = metadata ]; then
-  printf '{"packages":[{"name":"fixture","metadata":{"plangraph":{"host-binaries":["fixture-bin"]}},"targets":[{"name":"fixture-bin","kind":["bin"]}]}]}\n'
-else
-  mkdir -p "$CARGO_TARGET_DIR/release"
-  printf '#!/bin/sh\n# candidate\nexit 0\n' > "$CARGO_TARGET_DIR/release/fixture-bin"
-  chmod 755 "$CARGO_TARGET_DIR/release/fixture-bin"
-fi
-"#,
-        );
+        controller::write_cargo(&fixture.tools, &fixture.home);
         fixture.configure("first", "first");
         fixture
     }
@@ -215,6 +205,10 @@ fi
             .env("CARGO_TARGET_DIR", self.home.join("target"))
             .env("PLANGRAPH_CARGO_TARGET_DIR", self.home.join("target"))
             .env("PATH", &self.tools)
+            .env(
+                "PYTHONPATH",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../../src"),
+            )
             .current_dir(self.temp.path())
             .args(args)
             .output()

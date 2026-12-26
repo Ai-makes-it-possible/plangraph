@@ -30,9 +30,29 @@ struct Selector {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum SetupKind {
-    Package { packages: Vec<Package> },
-    SitePresence { requirements: Vec<SiteRequirement> },
-    Directory { setting: String },
+    Package {
+        packages: Vec<Package>,
+    },
+    SitePresence {
+        requirements: Vec<SiteRequirement>,
+    },
+    Directory {
+        setting: String,
+    },
+    UserScopesContinue {},
+    OpencodeMcpOff {},
+    /// Operator input that needs root: earlyoom has to avoid the Keeper.
+    EarlyoomAvoid {},
+    /// `unit` and `limit` are the defaults; the registry entry's settings win.
+    UnitMemory {
+        unit: String,
+        limit: String,
+    },
+    /// A user unit family, and the units it replaces once its timer is active.
+    UserUnits {
+        family: String,
+        replaces: Vec<String>,
+    },
     FleetSeries,
 }
 
@@ -149,8 +169,39 @@ impl SetupKind {
             }
             Self::Directory { setting } => setting == DIR_SETTING,
             Self::FleetSeries => true,
+            Self::UserScopesContinue {} | Self::OpencodeMcpOff {} | Self::EarlyoomAvoid {} => true,
+            Self::UnitMemory { unit, limit } => service_unit(unit) && memory_size(limit),
+            Self::UserUnits { family, replaces } => {
+                letter_led(family, b"-")
+                    && distinct(replaces)
+                    && replaces
+                        .iter()
+                        .all(|unit| unit_name(unit, ".timer") || unit_name(unit, ".service"))
+            }
         }
     }
+}
+
+/// A plain unit file name of one type, without a path.
+fn unit_name(value: &str, suffix: &str) -> bool {
+    value.len() <= 128
+        && value.strip_suffix(suffix).is_some_and(|stem| {
+            stem.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && stem
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.@-".contains(&b))
+        })
+}
+
+/// A service a drop-in may be written for.
+pub(crate) fn service_unit(value: &str) -> bool {
+    unit_name(value, ".service")
+}
+
+/// A systemd memory size: digits with an optional K, M, G or T.
+pub(crate) fn memory_size(value: &str) -> bool {
+    let digits = value.strip_suffix(['K', 'M', 'G', 'T']).unwrap_or(value);
+    !digits.is_empty() && digits.len() <= 15 && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Check that a declaration lists each requirement or selector once.

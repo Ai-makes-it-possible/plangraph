@@ -5,6 +5,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{fs, io, path::Path, sync::LazyLock};
 
+/// The configured repository and the other name GitHub answers with.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Renamed {
+    pub setting: String,
+    pub answered: String,
+    #[serde(default)]
+    pub alerted: bool,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct State {
@@ -19,6 +28,11 @@ pub(super) struct State {
     pub stuck_incident: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stuck_command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repository_renamed: Option<Renamed>,
+    /// This follow got an answer under the configured repository name.
+    #[serde(skip)]
+    own_name_seen: bool,
 }
 
 impl State {
@@ -42,6 +56,8 @@ impl State {
             behind_since: value["behind_since"].as_f64(),
             stuck_incident: field("stuck_incident"),
             stuck_command: field("stuck_command"),
+            repository_renamed: Renamed::deserialize(&value["repository_renamed"]).ok(),
+            own_name_seen: false,
         }
     }
 
@@ -111,6 +127,59 @@ pub(super) fn green(cfg: &Config, commit: &str, data: &Value) -> bool {
     })
 }
 
+/// Whether the commit is green, or the other repository name the answer carries. GitHub forwards
+/// a renamed repository, so such an answer never attests the configured one.
+fn attested(
+    cfg: &Config,
+    runner: &impl Effects,
+    state: &mut State,
+    commit: &str,
+    token: &str,
+) -> Result<bool, String> {
+    let Some(data) = runner.runs(commit, token) else {
+        return Ok(false);
+    };
+    let names = data["workflow_runs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|run| run["repository"]["full_name"].as_str());
+    for name in names {
+        if name != cfg.repo {
+            return Err(name.to_owned());
+        }
+        state.own_name_seen = true;
+    }
+    Ok(green(cfg, commit, &data))
+}
+
+/// Name both repositories in the result and the ledger, and alarm once until delivered.
+fn renamed(
+    cfg: &Config,
+    runner: &impl Effects,
+    state: &mut State,
+    answered: String,
+    tip: &str,
+) -> Value {
+    let setting = cfg.repo.clone();
+    let alerted = state.repository_renamed.as_ref().is_some_and(|known| {
+        known.alerted && known.setting == setting && known.answered == answered
+    });
+    let alerted = alerted
+        || runner.alert(&format!(
+            "plangraph live page: PLANGRAPH_REPO is {setting} but GitHub answers for {answered}; no commit counts as green until the setting names it"
+        ));
+    let mut result = outcome("failed", "repository_renamed", Some(tip));
+    result["setting"] = json!(setting);
+    result["answered"] = json!(answered);
+    state.repository_renamed = Some(Renamed {
+        setting,
+        answered,
+        alerted,
+    });
+    result
+}
+
 /// Keep the existing one-line follow response shape.
 pub(super) fn outcome(action: &str, reason: &str, commit: Option<&str>) -> Value {
     json!({"action": action, "reason": reason, "sha": commit})
@@ -143,6 +212,10 @@ pub(super) fn follow(cfg: &Config, runner: &impl Effects, now: f64) -> io::Resul
         }
         _ => outcome("kept", "git_failed", None),
     };
+    // One answer under another name outweighs every answer under the configured one.
+    if state.own_name_seen && result["reason"] != "repository_renamed" {
+        state.repository_renamed = None;
+    }
     if result["action"] == "moved" {
         let head = result["sha"]
             .as_str()
@@ -174,14 +247,14 @@ fn advance(
     now: f64,
 ) -> io::Result<Value> {
     if tip == current {
-        if runner
-            .runs(current, token)
-            .is_some_and(|runs| green(cfg, current, &runs))
-        {
-            state.record(current, now);
-            return Ok(outcome("kept", "up_to_date", Some(current)));
-        }
-        return Ok(outcome("kept", "up_to_date_not_green", Some(current)));
+        return Ok(match attested(cfg, runner, state, current, token) {
+            Ok(true) => {
+                state.record(current, now);
+                outcome("kept", "up_to_date", Some(current))
+            }
+            Ok(false) => outcome("kept", "up_to_date_not_green", Some(current)),
+            Err(answered) => renamed(cfg, runner, state, answered, current),
+        });
     }
     if runner
         .git(&["merge-base", "--is-ancestor", current, tip])
@@ -199,10 +272,11 @@ fn advance(
         if commit == current && state.green_sha.as_deref() == Some(current) {
             break;
         }
-        if !runner
-            .runs(commit, token)
-            .is_some_and(|runs| green(cfg, commit, &runs))
-        {
+        let green = match attested(cfg, runner, state, commit, token) {
+            Ok(green) => green,
+            Err(answered) => return Ok(renamed(cfg, runner, state, answered, tip)),
+        };
+        if !green {
             if commit == current {
                 break;
             }
