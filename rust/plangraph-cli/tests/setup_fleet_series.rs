@@ -5,7 +5,11 @@ use pg_worker_core::{
     fleet_series::{self, Sample},
 };
 use serde_json::json;
-use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+use std::{
+    fs,
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    process::Command,
+};
 
 /// Setup installs and enables the manifest timer, and names the host with stale or missing evidence.
 #[test]
@@ -35,7 +39,7 @@ printf '%s\n' "$*" >> "$CALLS"
 [ "$1" = --user ] || exit 9
 case "$2" in
     daemon-reload|enable|start) exit 0 ;;
-    is-enabled) [ -f "$HOME/.config/systemd/user/pg-fleet-series.timer" ]; exit $? ;;
+    is-enabled|is-active) [ -f "$HOME/.config/systemd/user/pg-fleet-series.timer" ]; exit $? ;;
     *) exit 9 ;;
 esac
 "#,
@@ -83,6 +87,28 @@ esac
     assert!(fs::read_to_string(root.path().join("systemctl-calls"))
         .unwrap()
         .contains("--user enable --now pg-fleet-series.timer"));
+
+    // A repeat apply of the same release rewrites neither the executable nor the unit files.
+    let stamps = || {
+        let mut files: Vec<_> = fs::read_dir(&systemd)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .chain([program.clone()])
+            .map(|path| {
+                let meta = fs::metadata(&path).unwrap();
+                (path, meta.ino(), meta.ctime(), meta.ctime_nsec())
+            })
+            .collect();
+        files.sort();
+        files
+    };
+    let installed = stamps();
+    let repeated = setup("apply");
+    assert!(repeated.status.success(), "{repeated:?}");
+    assert_eq!(stamps(), installed);
+    assert!(String::from_utf8(repeated.stdout)
+        .unwrap()
+        .contains("fern pg-fleet-series .local/bin/pg-fleet-series ok"));
 
     let timer = systemd.join("pg-fleet-series.timer");
     let saved_timer = fs::read(&timer).unwrap();

@@ -39,6 +39,11 @@ period = 120
 checks = ["timer.failed", "timer.late"]
 
 [[timer]]
+unit = "pg-fleet-series.timer"
+period = 60
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
 unit = "pg-host-link.timer"
 period = 60
 checks = ["timer.failed", "timer.late"]

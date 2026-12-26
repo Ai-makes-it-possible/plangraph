@@ -1,5 +1,8 @@
 //! Install the fleet sampler shipped beside the release CLI and inspect its published evidence.
-use super::{oversight::configure_units, Mode};
+use super::{
+    oversight::{configure_units, systemctl},
+    Mode,
+};
 use crate::atomic;
 use pg_worker_core::{admission, fleet_collect, fleet_series, hosts::HostRegistry};
 use std::{env, fs, io, os::unix::fs::PermissionsExt, path::Path};
@@ -34,7 +37,13 @@ pub(super) fn run(
         }
     }
     if eligible_to_apply {
-        if let Err(error) = configure_units(home, mode, &mut rows, COMPONENT, &SOURCES) {
+        let unchanged = rows.iter().all(|row| row.ends_with(" ok"));
+        if let Some(current) = (mode == Mode::Apply && unchanged)
+            .then(|| running_units(home))
+            .flatten()
+        {
+            rows.extend(current);
+        } else if let Err(error) = configure_units(home, mode, &mut rows, COMPONENT, &SOURCES) {
             report.0 = 2;
             rows.push(format!("{COMPONENT} {error}"));
         }
@@ -49,6 +58,16 @@ pub(super) fn run(
     report
         .1
         .extend(rows.into_iter().map(|row| format!("{here} {row}")));
+}
+
+/// The unit rows when the timer already runs these files: that apply takes no unit lock.
+fn running_units(home: &Path) -> Option<Vec<String>> {
+    let mut rows = Vec::new();
+    configure_units(home, Mode::Check, &mut rows, COMPONENT, &SOURCES).ok()?;
+    let running = rows.iter().all(|row| row.ends_with(" skipped"))
+        && matches!(systemctl(&["is-active", "--quiet", SOURCES[1].0]), Ok(true))
+        && matches!(systemctl(&["daemon-reload"]), Ok(true));
+    running.then_some(rows)
 }
 
 /// Install a staged release executable, using the same binary path the service invokes.
@@ -69,7 +88,8 @@ fn install_program(home: &Path, mode: Mode) -> io::Result<&'static str> {
             ))
         };
     }
-    if installed && fs::canonicalize(&source)? == fs::canonicalize(&target)? {
+    // Identical content is already installed, so a repeat apply replaces nothing.
+    if installed && fs::read(&source)? == fs::read(&target)? {
         return Ok("ok");
     }
     if mode == Mode::Apply {

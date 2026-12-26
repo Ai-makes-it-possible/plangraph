@@ -221,11 +221,19 @@ fn row(rows: &str, expected: &str) {
     );
 }
 
+/// Register a host that takes no writer work, which keeps the fleet sampler out of scope.
+/// `setup_fleet_series.rs` covers that component on writer hosts.
+fn register_without_writers(fixture: &Fixture, id: &str, keeper: bool, copy: bool) {
+    let mut registry = fixture.registry(id, keeper, copy);
+    registry["hosts"][0]["roles"] = json!(["review"]);
+    fs::write(fixture.config.join("hosts.json"), registry.to_string()).unwrap();
+}
+
 /// Empty home reports every miss, and the site probe observes metadata only.
 #[test]
 fn empty_home_reports_each_missing_requirement() {
     let fixture = Fixture::new();
-    fixture.registry("coding-vm", true, true);
+    register_without_writers(&fixture, "coding-vm", true, true);
     let rows = fixture.run(&["check"], Some("DELL-BUILD"), 1);
     for package in PACKAGES.split_whitespace() {
         row(&rows, &format!("linux-packages {package} missing"));
@@ -287,7 +295,7 @@ fn snapshot(root: &Path) -> Vec<FileSnapshot> {
 #[test]
 fn apply_repairs_only_missing_components_and_then_skips() {
     let fixture = Fixture::new();
-    fixture.registry("ws-build", false, true);
+    register_without_writers(&fixture, "ws-build", false, true);
     fixture.satisfy_other_packages();
     let rows = fixture.run(&["apply", "--dry-run"], None, 0);
     row(&rows, "linux-packages jq would-install");
@@ -298,7 +306,7 @@ fn apply_repairs_only_missing_components_and_then_skips() {
     assert!(!fixture.calls().contains("apt "));
     fs::remove_file(fixture.config.join("hosts.json")).unwrap();
     fixture.run(&["apply", "--component", "bootstrap-files"], None, 0);
-    fixture.registry("ws-build", false, true);
+    register_without_writers(&fixture, "ws-build", false, true);
     let home = snapshot(&fixture.home);
     let rows = fixture.run(&["apply"], None, 0);
     row(&rows, "linux-packages jq installed");
