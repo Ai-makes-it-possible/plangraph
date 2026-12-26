@@ -183,6 +183,23 @@ fn pool_refresh_nearly_expired_is_published_once() {
     );
 }
 
+/// A default shadow tick with an expiring offer and full settings skips the publisher.
+#[test]
+fn pool_refresh_skips_shadow_ticks() {
+    let site = pool_site(480);
+    let output = site
+        .tick_command(PUBLISHER)
+        .env_remove("PG_LAND_QUEUE_MODE")
+        .output()
+        .unwrap();
+    let record = site.record(&output);
+    assert_eq!(record["mode"], "shadow");
+    assert_eq!(record["unreadable"], json!([]));
+    let calls = forge_calls(&site);
+    assert!(!calls.contains("variable "), "{calls}");
+    assert!(!calls.contains("actions/runners"), "{calls}");
+}
+
 /// A fresh offer needs no refresh, and absent settings need no GitHub pool read.
 #[test]
 fn pool_refresh_skips_fresh_offers_and_unconfigured_hosts() {

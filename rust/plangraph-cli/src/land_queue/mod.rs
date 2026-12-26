@@ -220,6 +220,7 @@ fn keeper_items(keeper: &dyn Transport) -> Result<Items, String> {
 }
 
 /// Run one tick against GitHub, the Keeper and the checkout in the working directory.
+/// Renew a configured runner pool after landing work in act mode.
 fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
     let repo = std::env::current_dir().map_err(|_| "working directory unavailable")?;
     let slug = pull_requests::repository(env, &repo)?;
@@ -280,7 +281,7 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
         println!("run {} {} {}", row["run"], row["outcome"], row["reason"]);
     }
     println!("unreadable: {}", record["unreadable"]);
-    if ctx.unread.is_empty() {
+    if ctx.act && ctx.unread.is_empty() {
         crate::runner::queue::refresh_due(home, env, &mut gh).unwrap_or_else(|error| {
             eprintln!("land-queue: pool refresh: {}", public(&error, home));
         });

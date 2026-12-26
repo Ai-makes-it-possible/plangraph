@@ -11,7 +11,8 @@ Without `PG_LAND_QUEUE_MODE=act` the tick is the shadow: it enqueues nothing and
 would do to `~/.local/state/plangraph/land-queue/shadow.jsonl`. Switching after the shadow day is
 one line in `~/.config/plangraph/land-queue.env`, template
 `deploy/systemd/land-queue.env.example`. The token of the unit must then be able to queue.
-See [merge-queue runner pool settings](operations/ci-runners.md#merge-queue-canary-and-pool)
+In act mode the tick can also renew the runner pool. See
+[merge-queue runner pool settings](operations/ci-runners.md#merge-queue-canary-and-pool)
 for the optional publisher settings in that environment file.
 
 Pull requests are judged oldest number first; [the order file](#order-and-pace) can put some
