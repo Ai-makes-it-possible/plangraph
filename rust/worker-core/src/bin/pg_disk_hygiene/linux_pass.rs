@@ -279,12 +279,16 @@ pub(super) fn execute_with(
     watchdog::stage("diagnostics");
     let diagnostic_start = (budget.clock)();
     if diagnostic_start < end {
+        let review_fallback = legacy_primary.as_deref().and_then(|primary| {
+            pg_worker_core::cargo_cache::review_fallback_primary(primary, home)
+        });
         shared.extend(mounted.into_iter().map(|row| row.primary));
         pg_worker_core::disk_watermark::record_configured(
             state,
             roots,
             pg_worker_core::disk_watermark::CargoTargets {
                 shared: &shared,
+                review_fallback: review_fallback.as_deref(),
                 live: &live_targets,
                 cap_bytes: cap,
             },

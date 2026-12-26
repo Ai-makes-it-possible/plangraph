@@ -61,7 +61,14 @@ fn installed_route(repo: &Path, home: &Path, keeper: bool) -> io::Result<Option<
     let stamp = super::stamp_path(&super::state_path(home), keeper);
     let receipt = match ReleaseReceipt::read(&stamp) {
         Ok(receipt) => receipt,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+            ) =>
+        {
+            return Ok(None)
+        }
         Err(error) => return Err(error),
     };
     let head = receipt.activated_head();
@@ -184,18 +191,14 @@ pub(super) fn install(
     if hooks.binaries.is_empty() {
         return Ok(());
     }
-    let previous = if hooks.route.is_some() {
-        installed_route(&repo, home, keeper)?
-    } else {
-        None
-    };
+    let previous = || installed_route(&repo, home, keeper);
     if let Some(source) = source.filter(|source| covers_hooks(&hooks.binaries, &source.receipt)) {
         return publish(
             &hooks,
             home,
             source.bin,
             Some(&source.receipt),
-            previous.as_ref(),
+            previous,
             before_publish,
         );
     }
@@ -210,14 +213,7 @@ pub(super) fn install(
             &plan::build_args(&binaries),
             |artifacts| {
                 build::verify_artifacts(artifacts, &binaries)?;
-                publish(
-                    &hooks,
-                    home,
-                    artifacts,
-                    None,
-                    previous.as_ref(),
-                    before_publish,
-                )
+                publish(&hooks, home, artifacts, None, previous, before_publish)
             },
         )
     })
@@ -229,7 +225,7 @@ fn publish(
     home: &Path,
     artifacts: &Path,
     receipt: Option<&ReleaseReceipt>,
-    previous: Option<&Value>,
+    previous: impl FnOnce() -> io::Result<Option<Value>>,
     mut before_publish: impl FnMut(&[PathBuf], Option<SettingsUndo>) -> io::Result<()>,
 ) -> io::Result<()> {
     let settings = hooks
@@ -267,7 +263,91 @@ fn publish(
         println!("RELEASE INSTALLED {}", path.display());
     }
     if let Some((settings, route)) = settings.zip(hooks.route.as_ref()) {
-        settings.publish(route, previous, |undo| before_publish(&[], Some(undo)))?;
+        settings.publish(route, |undo| before_publish(&[], Some(undo)))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fs, user_settings::Update, Value};
+    use serde_json::json;
+
+    /// Make a settings document containing the supplied SendMessage registrations.
+    fn routes(hooks: Vec<Value>) -> Value {
+        json!({"hooks": {"PreToolUse": [{"matcher": "SendMessage", "hooks": hooks}]}})
+    }
+
+    /// Rollback puts back the prior owned command while retaining the user's other edits.
+    #[test]
+    fn restore_replaced_registration_preserves_unrelated_edits() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(".claude/settings.json");
+        fs::create_dir(path.parent().unwrap()).unwrap();
+        let previous = json!({"type": "command", "command": "pg-hook message-route old"});
+        let next =
+            json!({"type": "command", "command": "pg-hook message-route", "onFailure": "block"});
+        let original = routes(vec![previous.clone()]);
+        fs::write(&path, original.to_string()).unwrap();
+        let update = Update::prepare(home.path(), &next, || Ok(Some(previous))).unwrap();
+        let mut saved = None;
+        update
+            .publish(&next, |undo| {
+                saved = Some(undo);
+                Ok(())
+            })
+            .unwrap();
+        drop(update);
+
+        let mut edited = routes(vec![next]);
+        edited["theme"] = json!("dark");
+        fs::write(&path, edited.to_string()).unwrap();
+        saved.unwrap().restore().unwrap();
+        let mut expected = original;
+        expected["theme"] = json!("dark");
+        let restored: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(restored, expected);
+    }
+
+    /// Two message-route commands make the registration ambiguous.
+    #[test]
+    fn duplicate_routes_are_refused_without_editing_the_file() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(".claude/settings.json");
+        fs::create_dir(path.parent().unwrap()).unwrap();
+        let route =
+            json!({"type": "command", "command": "pg-hook message-route", "onFailure": "block"});
+        let original = routes(vec![route.clone(), route.clone()]).to_string();
+        fs::write(&path, &original).unwrap();
+        let error = Update::prepare(home.path(), &route, || {
+            panic!("duplicate routes have no owner")
+        })
+        .err()
+        .expect("duplicate route");
+        assert!(error
+            .to_string()
+            .contains("duplicate Claude message-route registration"));
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+    }
+
+    /// An edit made after journaling aborts publication and preserves the new settings.
+    #[test]
+    fn changed_settings_are_refused_before_publication() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(".claude/settings.json");
+        let route =
+            json!({"type": "command", "command": "pg-hook message-route", "onFailure": "block"});
+        let update = Update::prepare(home.path(), &route, || {
+            panic!("there is no route to replace")
+        })
+        .unwrap();
+        let edited = r#"{"theme":"dark"}"#;
+        let error = update
+            .publish(&route, |_| fs::write(&path, edited))
+            .unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("Claude settings changed during release update"));
+        assert_eq!(fs::read_to_string(path).unwrap(), edited);
+    }
 }

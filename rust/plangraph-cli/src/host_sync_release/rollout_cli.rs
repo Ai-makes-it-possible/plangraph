@@ -124,7 +124,7 @@ fn run_cycle(args: &[OsString]) -> i32 {
                     "configuration",
                     &error,
                 ) {
-                    super::inbox_missed("configuration", &error);
+                    error.report();
                 }
             }
             return 1;
@@ -225,7 +225,7 @@ impl Cycle<'_> {
         }
         if let Err(error) = oversight::installed_live(self.home, host, &self.sha, error.as_deref())
         {
-            eprintln!("FAIL host-sync inbox: {error}");
+            error.report();
         }
     }
 }

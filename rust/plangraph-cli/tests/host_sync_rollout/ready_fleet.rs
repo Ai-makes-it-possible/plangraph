@@ -169,7 +169,7 @@ HOME="$HOME/../canary" exec "{}" "$@"
     }
 
     /// Act as the canary, in its home and under its policy, then turn back to the receiving host.
-    fn as_canary<T>(&mut self, act: impl FnOnce(&Self) -> T) -> T {
+    pub(super) fn as_canary<T>(&mut self, act: impl FnOnce(&Self) -> T) -> T {
         let receiver = std::mem::replace(&mut self.fixture.home, self.canary.clone());
         self.fixture.configure("first", "first");
         let result = act(self);
@@ -203,6 +203,11 @@ HOME="$HOME/../canary" exec "{}" "$@"
     /// Where the canary keeps its sets.
     pub(super) fn sets(&self) -> PathBuf {
         self.canary.join(".local/state/plangraph/release-sets")
+    }
+
+    /// The canary's marker for a failed keep or prune.
+    pub(super) fn keep_marker(&self) -> PathBuf {
+        self.sets().with_file_name("keep-release-set-failed")
     }
 
     /// The set the canary keeps for the tip.
@@ -307,4 +312,42 @@ HOME="$HOME/../canary" exec "{}" "$@"
         args.extend(options);
         self.fixture.command(&args)
     }
+}
+
+/// A receiving host keeps its refusal status even when its scoped finding cannot be written.
+#[test]
+fn a_receiver_reports_busy_inbox_for_a_refused_set() {
+    let mut fleet = Fleet::new();
+    fleet.build();
+    fs::write(fleet.set().join("set.json"), "{").unwrap();
+    assert_eq!(fleet.fixture.run().status.code(), Some(1));
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .open(
+            fleet
+                .fixture
+                .home
+                .join(".local/state/plangraph/oversight/inbox.plangraph-lock"),
+        )
+        .unwrap();
+    lock.lock().unwrap();
+    let output = fleet.fixture.run();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("WAIT host-sync inbox: busy"), "{stderr}");
+    assert!(!stderr.contains("FAIL host-sync inbox"), "{stderr}");
+    assert_eq!(fleet.findings().len(), 1);
+    assert!(!fleet.compiled());
+}
+
+/// A receiver downloads and verifies only the programs selected for its role.
+#[test]
+fn a_receiver_does_not_read_the_unselected_keeper_program() {
+    let mut fleet = Fleet::new();
+    fleet.build();
+    fs::remove_file(fleet.set().join("pg-keeper-backup")).unwrap();
+    let output = fleet.fixture.run();
+    assert!(output.status.success(), "{output:?}");
+    assert!(!fleet.installed("pg-keeper-backup").exists());
+    assert!(!fleet.compiled());
 }

@@ -183,14 +183,7 @@ impl Wanted<'_> {
     /// Keep one finding for as long as this host cannot take a set.
     fn refuse(&self, reason: &str) -> io::Error {
         let reason = redact::redact(reason);
-        if let Err(error) = mark(self.home, MARKER) {
-            eprintln!("WARN release set marker: {error}");
-        }
-        if let Err(error) =
-            oversight::release_set(self.home, self.host, STEP, self.sha, Some(reason.as_str()))
-        {
-            eprintln!("FAIL host-sync inbox: {error}");
-        }
+        report_failure(self.home, self.host, STEP, MARKER, self.sha, &reason);
         io::Error::other(reason.to_string())
     }
 
@@ -270,7 +263,7 @@ impl Wanted<'_> {
             .collect())
     }
 
-    /// Check identity before any program is read, then every program's digest.
+    /// Check identity before any program is read, then each selected program's digest.
     fn fetch(&self) -> Result<Set, Failure> {
         let wrong = |error: io::Error| Failure::Wrong(error.to_string());
         let state = state_path(self.home);
@@ -338,17 +331,48 @@ pub(super) fn settle(home: &Path, host: &str, sha: &str) {
     close(home, host, STEP, MARKER, sha);
 }
 
-/// Close the finding of `step` if `marker` stands for one; the inbox is not touched otherwise.
-/// A failed inbox write leaves the marker for the next cycle.
+/// Publish the finding even when the rollout state cannot currently hold its marker.
+pub(super) fn report_failure(
+    home: &Path,
+    host: &str,
+    step: &str,
+    marker: &str,
+    sha: &str,
+    reason: &str,
+) {
+    if let Err(error) = mark(home, marker) {
+        eprintln!("WARN release set marker: {error}");
+    }
+    if let Err(error) = oversight::release_set(home, host, step, sha, Some(reason)) {
+        error.report();
+    }
+}
+
+/// Close the finding named by the marker or discover a markerless one without taking the lock.
 pub(super) fn close(home: &Path, host: &str, step: &str, marker: &str, sha: &str) {
     let marker = state_path(home).join(marker);
-    if !marker.exists() {
+    let marked = marker.is_file();
+    if !marked {
+        match oversight::release_set_open(home, host, step) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => {
+                error.report();
+                return;
+            }
+        }
+    }
+    if let Err(error) = oversight::release_set(home, host, step, sha, None) {
+        error.report();
         return;
     }
-    let closed = oversight::release_set(home, host, step, sha, None)
-        .and_then(|()| fs::remove_file(marker).map_err(|error| error.to_string()));
-    if let Err(error) = closed {
-        eprintln!("FAIL host-sync inbox: {error}");
+    if marked {
+        match fs::remove_file(&marker) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                eprintln!("WARN release set marker: {error}");
+            }
+            _ => {}
+        }
     }
 }
 

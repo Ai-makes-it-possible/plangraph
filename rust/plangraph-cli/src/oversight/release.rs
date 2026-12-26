@@ -1,10 +1,11 @@
 //! Host release and profile observations for the attended inbox.
 use super::finding::{Severity, Signal};
-use super::{inbox, Clock, Store, SystemClock};
+use super::{inbox, inbox::ObservationError, Clock, Store, SystemClock};
 use std::path::Path;
 use std::time::Duration;
 
 const HOST_SYNC_WAIT: Duration = Duration::from_secs(10);
+const ATTENDED: &str = "attended-impl";
 
 /// Deliver one release finding per host, revision and step, counting repeat observations.
 pub(crate) fn release_failure(
@@ -13,7 +14,7 @@ pub(crate) fn release_failure(
     sha: &str,
     step: &str,
     error: &str,
-) -> Result<(), String> {
+) -> Result<(), ObservationError> {
     let subject = format!("{sha}:{step}");
     let mut signal = Signal::new(&subject, Severity::Warn, &format!("{sha} {step}: {error}"));
     signal.evidence = serde_json::json!({"host": host, "sha": sha, "step": step, "error": error});
@@ -27,7 +28,7 @@ pub(crate) fn installed_live(
     host: &str,
     sha: &str,
     error: Option<&str>,
-) -> Result<(), String> {
+) -> Result<(), ObservationError> {
     let signals = error
         .map(|error| {
             let mut signal = Signal::new("installed-not-live", Severity::Warn, error);
@@ -53,7 +54,7 @@ pub(crate) fn release_set(
     step: &str,
     sha: &str,
     error: Option<&str>,
-) -> Result<(), String> {
+) -> Result<(), ObservationError> {
     let signals = error
         .map(|error| {
             let mut signal = Signal::new(step, Severity::Warn, error);
@@ -73,6 +74,17 @@ pub(crate) fn release_set(
     )
 }
 
+/// Find a release-set observation that was published while its local marker was unavailable.
+pub(crate) fn release_set_open(
+    home: &Path,
+    host: &str,
+    step: &str,
+) -> Result<bool, ObservationError> {
+    release_store(home)
+        .has_open_check(ATTENDED, host, &format!("host-sync.{step}"))
+        .map_err(ObservationError::from)
+}
+
 /// Close release failure findings and close any prior reader finding on verified readback.
 pub(crate) fn release_recovered(
     home: &Path,
@@ -80,7 +92,7 @@ pub(crate) fn release_recovered(
     reader_current: bool,
     sha: &str,
     recovered_units: &[String],
-) -> Result<(), String> {
+) -> Result<(), ObservationError> {
     let signals = recovered_units
         .iter()
         .map(|unit| {
@@ -109,11 +121,11 @@ pub(crate) fn release_recovered(
 }
 
 /// Publish worker profile drift without fencing an otherwise healthy binary release.
-pub fn host_profile_observation(
+pub(crate) fn host_profile_observation(
     home: &Path,
     host: &str,
     findings: Vec<String>,
-) -> Result<(), String> {
+) -> Result<(), ObservationError> {
     let signals = findings
         .into_iter()
         .map(|message| {
@@ -171,11 +183,11 @@ pub(crate) fn release_reprobe(
     home: &Path,
     host: &str,
     results: &[ReprobeObservation],
-) -> Result<(), String> {
-    let store = Store::new(&home.join(".local/state/plangraph/oversight"));
+) -> Result<(), ObservationError> {
+    let store = release_store(home);
     store.edit_for(HOST_SYNC_WAIT, |inbox| {
         let now = SystemClock.now();
-        let to = &["attended-impl".into()];
+        let to = &[ATTENDED.into()];
         for result in results {
             let selector = format!(
                 "host-sync.unit-reprobe:{}:{}",
@@ -230,7 +242,12 @@ pub(crate) fn live_page_alarm(
         .into_iter()
         .collect();
     let check = format!("live-page.{destination}");
-    release_observation(home, host, &check, signals, true, false)
+    release_observation(home, host, &check, signals, true, false).map_err(|error| error.to_string())
+}
+
+/// The release observations live in the oversight inbox even when rollout uses XDG state.
+fn release_store(home: &Path) -> Store {
+    Store::new(&home.join(".local/state/plangraph/oversight"))
 }
 
 /// Apply a release observation through the shared finding lifecycle.
@@ -241,14 +258,14 @@ fn release_observation(
     signals: Vec<Signal>,
     complete: bool,
     host_sync: bool,
-) -> Result<(), String> {
-    let store = Store::new(&home.join(".local/state/plangraph/oversight"));
+) -> Result<(), ObservationError> {
+    let store = release_store(home);
     let reading = inbox::Reading {
         host,
         check,
         probe: None,
         dedup: "<host>:<check>:<normalized reason>",
-        to: &["attended-impl".into()],
+        to: &[ATTENDED.into()],
         now: SystemClock.now(),
         period: 0,
         clear_after: 1,
@@ -260,6 +277,6 @@ fn release_observation(
     if host_sync {
         store.edit_for(HOST_SYNC_WAIT, edit)
     } else {
-        store.edit(edit)
+        store.observe(edit)
     }
 }

@@ -23,6 +23,22 @@ pub(crate) fn cargo_target(path: &Path) -> bool {
             .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
 }
 
+/// Find real nested Cargo targets while excluding Cargo's own profile and output directories.
+#[cfg(target_os = "linux")]
+pub(crate) fn nested_dirs(root: &Path) -> Vec<std::path::PathBuf> {
+    const PROFILES: [&str; 5] = ["debug", "release", "tmp", "doc", "package"];
+    let Ok(entries) = fs::read_dir(root) else {
+        return vec![];
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter(|entry| !PROFILES.iter().any(|name| entry.file_name() == *name))
+        .map(|entry| entry.path())
+        .filter(|path| cargo_target(path))
+        .collect()
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn is_preflight_target(path: &Path) -> bool {
     path.file_name()

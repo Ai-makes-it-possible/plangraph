@@ -44,15 +44,13 @@ fn runs_on(built: &str, local: &str) -> bool {
         || matches!((version(built), version(local)), (Some(built), Some(local)) if built <= local)
 }
 
-/// A name that stays one file of the binary directory and one word of the command to the canary;
-/// `release` is the receipt of a staged release.
+/// A name that stays one file of the binary directory and one word of the command to the canary.
 fn is_program_name(name: &str) -> bool {
     let stem = name
         .strip_suffix(std::env::consts::EXE_SUFFIX)
         .unwrap_or(name);
     !stem.is_empty()
         && !stem.starts_with('-')
-        && stem != "release"
         && stem
             .chars()
             .all(|char| char.is_ascii_alphanumeric() || char == '-' || char == '_')
@@ -60,7 +58,7 @@ fn is_program_name(name: &str) -> bool {
 
 /// Refuse a set of another revision, another machine or a newer C library, or one that names
 /// a file that is no program.
-pub(super) fn check_identity(index: &Index, head: &str) -> Result<(), String> {
+pub(in super::super) fn check_identity(index: &Index, head: &str) -> Result<(), String> {
     let (target, local) = (env!("PLANGRAPH_TARGET"), c_library());
     if index.schema != 1 {
         return Err(format!("the set has the unknown schema {}", index.schema));

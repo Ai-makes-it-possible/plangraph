@@ -141,7 +141,7 @@ fn record_measurements<'a>(
     cargo: Option<&Allocations>,
 ) -> io::Result<Vec<String>> {
     let mut roots = BTreeMap::new();
-    let mut live_only = BTreeSet::new();
+    let mut split_for_growth = BTreeSet::new();
     let mut seen = HashSet::new();
     let mut complete = true;
     for (path, transient) in paths {
@@ -157,7 +157,7 @@ fn record_measurements<'a>(
             complete = false;
         } else if seen.insert((meta.dev(), meta.ino())) {
             if transient {
-                live_only.insert(path.clone());
+                split_for_growth.insert(path.clone());
             }
             roots.insert(path, meta.dev());
         }
@@ -186,7 +186,7 @@ fn record_measurements<'a>(
         });
         let live = cargo.is_some_and(|cargo| cargo.is_live(path));
         if let Some(bytes) = cached
-            .filter(|_| !overlaps && !live_only.contains(path))
+            .filter(|_| !overlaps && !split_for_growth.contains(path))
             .and_then(|row| row.bytes)
             .or_else(|| allocated(path, device, &roots, live, room).ok())
         {
@@ -234,7 +234,7 @@ fn record_measurements<'a>(
         ));
     }
     if complete && !measured.is_empty() && measured.len() == roots.len() {
-        let growth = allocations::stable_growth(measured, &live_only);
+        let growth = crate::disk_growth::fold_nested(measured, &split_for_growth);
         match crate::disk_growth::record(&state.join("disk-growth.json"), now, growth, room) {
             Ok(mut growth) => events.append(&mut growth),
             Err(error) => events.push(format!("disk growth unavailable: {error}")),
@@ -275,7 +275,7 @@ pub fn record_configured(
             allocations
                 .paths
                 .iter()
-                .map(|path| (path.as_path(), allocations.live_only(path))),
+                .map(|path| (path.as_path(), allocations.fold_growth(path))),
         )
         .filter(|(path, _)| {
             path.metadata()

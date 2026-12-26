@@ -47,19 +47,85 @@ fn route_invocation(command: &str) -> bool {
     let Some(words) = shlex::split(command) else {
         return false;
     };
-    let executable =
-        |word: &str, name: &str| Path::new(word).file_name().is_some_and(|bin| bin == name);
-    match words.as_slice() {
-        [shell, flag, script, _, _] if executable(shell, "sh") && flag == "-c" => {
-            let invocation = script.rsplit(';').next().and_then(shlex::split);
-            invocation.is_some_and(|argv| {
-                matches!(argv.as_slice(), [exec, program, mode, ..]
-                    if exec == "exec" && program == "$1" && mode == "message-route")
-            })
+    route_words(&words)
+}
+
+/// Recognize simple executable invocations through the wrappers used in user settings.
+fn route_words(mut words: &[String]) -> bool {
+    while let Some((program, args)) = words.split_first() {
+        match Path::new(program)
+            .file_name()
+            .and_then(|name| name.to_str())
+        {
+            Some("pg-hook") => return args.first().is_some_and(|arg| arg == "message-route"),
+            Some("exec") => words = args,
+            Some("env") => {
+                let args = wrapper_arguments(
+                    args,
+                    &["-", "-i", "--ignore-environment"],
+                    &["-u", "--unset"],
+                );
+                let assignments = args
+                    .iter()
+                    .take_while(|word| {
+                        word.split_once('=').is_some_and(|(key, _)| {
+                            !key.is_empty()
+                                && key
+                                    .bytes()
+                                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                        })
+                    })
+                    .count();
+                words = &args[assignments..];
+            }
+            Some("timeout") => {
+                let args = wrapper_arguments(
+                    args,
+                    &["--foreground", "--preserve-status", "--verbose", "-v"],
+                    &["-k", "--kill-after", "-s", "--signal"],
+                );
+                words = args.get(1..).unwrap_or_default();
+            }
+            Some("sh" | "bash") => {
+                let [flag, script, positional @ ..] = args else {
+                    return false;
+                };
+                if !matches!(flag.as_str(), "-c" | "-lc" | "-cl") {
+                    return false;
+                }
+                let Some(argv) = script.rsplit(';').next().and_then(shlex::split) else {
+                    return false;
+                };
+                return (positional.len() >= 2
+                    && matches!(argv.as_slice(), [exec, program, mode, ..]
+                        if exec == "exec" && program == "$1" && mode == "message-route"))
+                    || route_words(&argv);
+            }
+            _ => return false,
         }
-        [program, mode, ..] => executable(program, "pg-hook") && mode == "message-route",
-        _ => false,
     }
+    false
+}
+
+/// Skip recognized wrapper options and their operands to find the wrapped command.
+fn wrapper_arguments<'a>(mut args: &'a [String], flags: &[&str], values: &[&str]) -> &'a [String] {
+    while let Some((arg, rest)) = args.split_first() {
+        if arg == "--" {
+            return rest;
+        }
+        if flags.contains(&arg.as_str())
+            || arg
+                .split_once('=')
+                .is_some_and(|(key, _)| values.contains(&key))
+        {
+            args = rest;
+        } else if values.contains(&arg.as_str()) {
+            args = rest.get(1..).unwrap_or_default();
+        } else {
+            break;
+        }
+    }
+    args
 }
 
 /// Find one SendMessage route and refuse duplicates, misplaced entries and malformed groups.
@@ -155,12 +221,16 @@ fn manual_registration(existing: &Value, command: &Value) -> bool {
 }
 
 /// Update a release-owned entry in place, or insert it among the existing sibling hooks.
-fn merge(settings: &mut Value, command: &Value, previous: Option<&Value>) -> io::Result<bool> {
+fn merge(
+    settings: &mut Value,
+    command: &Value,
+    previous: impl FnOnce() -> io::Result<Option<Value>>,
+) -> io::Result<bool> {
     if let Some(((group, index), existing)) = registration(settings)? {
         if existing == command {
             return Ok(false);
         }
-        if Some(existing) != previous && !manual_registration(existing, command) {
+        if !manual_registration(existing, command) && previous()?.as_ref() != Some(existing) {
             return Err(io::Error::other(
                 "incompatible Claude message-route registration",
             ));
@@ -204,6 +274,8 @@ fn unchanged(path: &Path, expected: Option<&str>) -> io::Result<()> {
 pub(super) struct Update {
     _lock: File,
     path: PathBuf,
+    before: Option<String>,
+    after: Option<String>,
 }
 
 impl Update {
@@ -211,7 +283,7 @@ impl Update {
     pub(super) fn prepare(
         home: &Path,
         command: &Value,
-        previous: Option<&Value>,
+        previous: impl FnOnce() -> io::Result<Option<Value>>,
     ) -> io::Result<Self> {
         let path = settings_path(home)?;
         let parent = path.parent().expect("Claude settings parent");
@@ -220,29 +292,37 @@ impl Update {
             .canonicalize()?
             .join(path.file_name().expect("settings file"));
         let lock = atomic::lock(&path)?;
-        merge(&mut document(read(&path)?.as_deref())?, command, previous)?;
-        Ok(Self { _lock: lock, path })
+        let before = read(&path)?;
+        let mut settings = document(before.as_deref())?;
+        let after = if merge(&mut settings, command, previous)? {
+            Some(encode(&settings)?)
+        } else {
+            None
+        };
+        Ok(Self {
+            _lock: lock,
+            path,
+            before,
+            after,
+        })
     }
 
-    /// Merge again after binary installation and journal the exact update before writing it.
+    /// Journal the planned edit after binary installation and publish it if the file is unchanged.
     pub(super) fn publish(
         &self,
         command: &Value,
-        previous: Option<&Value>,
         journal: impl FnOnce(Undo) -> io::Result<()>,
     ) -> io::Result<()> {
-        let before = read(&self.path)?;
-        let mut settings = document(before.as_deref())?;
-        if merge(&mut settings, command, previous)? {
-            let after = encode(&settings)?;
+        if let Some(after) = &self.after {
+            unchanged(&self.path, self.before.as_deref())?;
             journal(Undo {
                 path: self.path.clone(),
-                before: before.clone(),
+                before: self.before.clone(),
                 after: after.clone(),
                 command: command.clone(),
             })?;
             atomic::write_keeping_permissions_checked(&self.path, after.as_bytes(), || {
-                unchanged(&self.path, before.as_deref())
+                unchanged(&self.path, self.before.as_deref())
             })?;
         }
         verify_at(&self.path, command)
@@ -259,6 +339,25 @@ pub(in crate::host_sync::release) struct Undo {
 }
 
 impl Undo {
+    /// The resolved destination the older rollback journal must also capture.
+    pub(in crate::host_sync::release) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Require the legacy fallback to cover the exact original settings bytes or their absence.
+    pub(in crate::host_sync::release) fn check_backup(
+        &self,
+        copy: Option<&Path>,
+    ) -> io::Result<()> {
+        let contents = copy.map(fs::read_to_string).transpose()?;
+        if contents != self.before {
+            return Err(io::Error::other(
+                "Claude settings changed during release update; retry",
+            ));
+        }
+        Ok(())
+    }
+
     /// Restore exact original bytes when possible, or undo just the release's command.
     pub(in crate::host_sync::release) fn restore(&self) -> io::Result<()> {
         let _lock = atomic::lock(&self.path)?;

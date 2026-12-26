@@ -268,7 +268,7 @@ fn report(home: &Path, host: &str, result: io::Result<Option<Vec<String>>>) {
             eprintln!("DRIFT {finding}");
         }
         if let Err(error) = crate::oversight::host_profile_observation(home, host, findings) {
-            eprintln!("DRIFT cannot record host profile observation: {error}");
+            error.report();
         }
     }
 }

@@ -1,8 +1,7 @@
 //! The rollout steps around ready-built programs: the canary keeps them, a receiving host takes them.
 use super::super::ready_set::{self, Set, Wanted};
 use super::super::ready_set_keep;
-use super::{inbox_missed, Cycle};
-use crate::oversight;
+use super::Cycle;
 use pg_worker_core::redact;
 
 impl Cycle<'_> {
@@ -60,14 +59,6 @@ impl Cycle<'_> {
             "FAIL host-sync {} {} {STEP}: {error}",
             config.host, self.sha
         );
-        // The mark goes down first, so that no finding stands without one to close it.
-        if let Err(missed) = ready_set::mark(self.home, MARKER) {
-            eprintln!("WARN release set marker: {missed}");
-        }
-        if let Err(missed) =
-            oversight::release_set(self.home, &config.host, STEP, &self.sha, Some(&error))
-        {
-            inbox_missed(STEP, &missed);
-        }
+        ready_set::report_failure(self.home, &config.host, STEP, MARKER, &self.sha, &error);
     }
 }

@@ -1,5 +1,5 @@
 //! Keep the programs of a release on the canary for the hosts that do not compile, and serve them.
-use super::ready_set::format::{c_library, Index, INDEX};
+use super::ready_set::format::{c_library, check_identity, Index, INDEX};
 use super::ready_set::{programs, registry};
 use super::{
     binary_dir, executable, publish, rollout_handoff, stamp_path, state_path, Env, ReleaseReceipt,
@@ -39,13 +39,16 @@ pub(super) fn keep(repo: &Path, home: &Path, sha: &str, keeper: bool) -> io::Res
         return Ok(());
     }
     let destination = sets(home).join(sha);
-    if destination.join(INDEX).is_file() {
-        return Ok(());
-    }
     let release = ReleaseStamp::from_revision(repo, sha)?;
     let installed = ReleaseReceipt::load(&stamp_path(&state_path(home), keeper), &release)?;
     if installed.activated_head() != release.head {
         return Err(io::Error::other("the installed release is not this one"));
+    }
+    // A receiving Keeper host also needs programs this canary's own release may leave out.
+    let mut absent = programs(repo, sha, home, true)?;
+    absent.retain(|(_, name)| !installed.binaries.contains_key(&executable(name)));
+    if covers(&destination, &installed, &absent) {
+        return prune(home, &destination);
     }
     fs::create_dir_all(sets(home))?;
     let staging = tempfile::Builder::new()
@@ -58,9 +61,6 @@ pub(super) fn keep(repo: &Path, home: &Path, sha: &str, keeper: bool) -> io::Res
         let digest = publish(&binary_dir(home).join(name), &copy, Some(&record.sha256))?;
         digests.insert(name.clone(), digest);
     }
-    // A receiving Keeper host needs the programs this canary's own release may leave out.
-    let mut absent = programs(repo, sha, home, true)?;
-    absent.retain(|(_, name)| !installed.binaries.contains_key(&executable(name)));
     if !absent.is_empty() {
         let built =
             rollout_handoff::stage_build(repo, home, staging.path(), &release, |_, _| Ok(absent))?;
@@ -83,20 +83,42 @@ pub(super) fn keep(repo: &Path, home: &Path, sha: &str, keeper: bool) -> io::Res
         fs::remove_dir_all(&destination)?;
     }
     fs::rename(staging.path(), &destination)?;
-    prune(home)
+    prune(home, &destination)
 }
 
-/// Remove all but the newest sets.
-fn prune(home: &Path) -> io::Result<()> {
+/// Older canaries may have kept only the programs their own CLI could list.
+fn covers(destination: &Path, installed: &ReleaseReceipt, absent: &[super::plan::Binary]) -> bool {
+    let Ok(bytes) = fs::read(destination.join(INDEX)) else {
+        return false;
+    };
+    let Ok(index) = serde_json::from_slice::<Index>(&bytes) else {
+        return false;
+    };
+    check_identity(&index, installed.activated_head()).is_ok()
+        && installed
+            .binaries
+            .iter()
+            .all(|(name, record)| index.programs.get(name) == Some(&record.sha256))
+        && absent
+            .iter()
+            .all(|(_, name)| index.programs.contains_key(&executable(name)))
+        && index
+            .programs
+            .keys()
+            .all(|name| super::is_executable(&destination.join(name)))
+}
+
+/// Retain the set being served for this release and the two newest other sets.
+fn prune(home: &Path, current: &Path) -> io::Result<()> {
     let mut kept = Vec::new();
     for entry in fs::read_dir(sets(home))? {
         let entry = entry?;
-        if entry.file_name().to_str().is_some_and(object_id) {
+        if entry.path() != current && entry.file_name().to_str().is_some_and(object_id) {
             kept.push((entry.metadata()?.modified()?, entry.path()));
         }
     }
     kept.sort();
-    for (_, path) in kept.iter().rev().skip(KEPT) {
+    for (_, path) in kept.iter().rev().skip(KEPT - 1) {
         fs::remove_dir_all(path)?;
     }
     Ok(())

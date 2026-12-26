@@ -240,6 +240,49 @@ pub(super) struct Store {
     pub root: PathBuf,
 }
 
+/// Lock contention is retryable; storage and observation failures carry their own error.
+#[derive(Debug)]
+pub(crate) enum ObservationError {
+    Busy,
+    Failed(String),
+}
+
+impl From<String> for ObservationError {
+    /// Keep persistence failures distinct from lock contention.
+    fn from(error: String) -> Self {
+        Self::Failed(error)
+    }
+}
+
+impl std::fmt::Display for ObservationError {
+    /// Preserve the error text used by callers that propagate an inbox failure.
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Busy => out.write_str("inbox lock is held: contention deadline expired"),
+            Self::Failed(error) => out.write_str(error),
+        }
+    }
+}
+
+impl ObservationError {
+    /// Classify the bounded acquisition before read or publication can return a storage error.
+    fn lock(error: io::Error) -> Self {
+        if error.kind() == io::ErrorKind::WouldBlock {
+            Self::Busy
+        } else {
+            Self::Failed(error.to_string())
+        }
+    }
+
+    /// Report an observation without changing the release outcome.
+    pub(crate) fn report(&self) {
+        match self {
+            Self::Busy => eprintln!("WAIT host-sync inbox: busy ({self})"),
+            Self::Failed(_) => eprintln!("FAIL host-sync inbox: {self}"),
+        }
+    }
+}
+
 impl Store {
     pub fn new(root: &Path) -> Self {
         Self { root: root.into() }
@@ -260,8 +303,46 @@ impl Store {
         Ok(inbox)
     }
 
+    /// Check the open scope without acquiring the inbox write lock or reading cleared rows.
+    pub(super) fn has_open_check(
+        &self,
+        role: &str,
+        host: &str,
+        check: &str,
+    ) -> Result<bool, String> {
+        let prefix = format!("{check}-");
+        let root = self.root.join("inbox").join(role).join("open");
+        let mut inbox = Inbox::default();
+        for path in entries(&root, false)? {
+            let matches_check = path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_prefix("F-"))
+                .and_then(|name| name.split_once('-'))
+                .is_some_and(|(_, scope)| scope.starts_with(&prefix));
+            if matches_check {
+                load_finding(&path, &mut inbox)?;
+            }
+        }
+        Ok(inbox
+            .findings
+            .values()
+            .any(|finding| finding.is_open() && finding.host == host && finding.check == check))
+    }
+
     /// Edit the inbox within its ordinary atomic write lock budget.
     pub fn edit<T>(&self, edit: impl FnOnce(&mut Inbox) -> Result<T, String>) -> Result<T, String> {
+        self.observe(edit).map_err(|error| match error {
+            ObservationError::Busy => io::Error::from(io::ErrorKind::WouldBlock).to_string(),
+            ObservationError::Failed(message) => message,
+        })
+    }
+
+    /// Use the ordinary write-lock budget while preserving a typed observation result.
+    pub(super) fn observe<T>(
+        &self,
+        edit: impl FnOnce(&mut Inbox) -> Result<T, String>,
+    ) -> Result<T, ObservationError> {
         self.edit_with(atomic::lock, edit)
     }
 
@@ -270,19 +351,8 @@ impl Store {
         &self,
         wait: std::time::Duration,
         edit: impl FnOnce(&mut Inbox) -> Result<T, String>,
-    ) -> Result<T, String> {
-        self.edit_with(
-            |path| {
-                atomic::lock_for(path, wait).map_err(|error| {
-                    if error.kind() == std::io::ErrorKind::WouldBlock {
-                        std::io::Error::other("inbox lock is held: contention deadline expired")
-                    } else {
-                        error
-                    }
-                })
-            },
-            edit,
-        )
+    ) -> Result<T, ObservationError> {
+        self.edit_with(|path| atomic::lock_for(path, wait), edit)
     }
 
     /// Hold one lock across inbox read, edit and publication.
@@ -290,9 +360,9 @@ impl Store {
         &self,
         lock: impl FnOnce(&Path) -> std::io::Result<fs::File>,
         edit: impl FnOnce(&mut Inbox) -> Result<T, String>,
-    ) -> Result<T, String> {
+    ) -> Result<T, ObservationError> {
         private_dirs(&self.root)?;
-        let _lock = lock(&self.root.join("inbox")).map_err(|e| e.to_string())?;
+        let _lock = lock(&self.root.join("inbox")).map_err(ObservationError::lock)?;
         let mut inbox = self.read()?;
         let before = inbox.findings.clone();
         let result = edit(&mut inbox)?;
@@ -310,7 +380,7 @@ impl Store {
                         match fs::remove_file(old_path) {
                             Ok(()) => (),
                             Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-                            Err(error) => return Err(error.to_string()),
+                            Err(error) => return Err(error.to_string().into()),
                         }
                     }
                 }

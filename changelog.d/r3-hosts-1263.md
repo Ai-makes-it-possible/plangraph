@@ -2,3 +2,6 @@
 - Install, upgrade and verify the pinned SendMessage route hook in user Claude settings during host releases. Roll back the release command while preserving intervening settings edits.
 - Exercise the SendMessage registration in both shared and generated fleet launch profiles.
 - Report per-target and per-device Cargo allocation breaches against the shared pool budget. Keep growth totals stable when nested live targets enter or leave the process inventory.
+- Verify cached release sets against the installed receipt and retry pruning before clearing the canary's finding. Recover markerless findings and report inbox lock contention as a wait.
+- Record a file backup alongside the command-aware Claude settings undo so older release controllers can roll back the activation.
+- Account for idle nested Cargo targets and review fallback slots separately, and carry comparable growth totals across older baselines.

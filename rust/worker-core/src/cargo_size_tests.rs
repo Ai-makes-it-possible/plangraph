@@ -223,6 +223,7 @@ fn the_hygiene_pass_stores_the_size_of_every_shared_cache() {
             &state,
             [],
             crate::disk_watermark::CargoTargets {
+                review_fallback: None,
                 shared: std::slice::from_ref(&target),
                 live: &[],
                 cap_bytes: u64::MAX,

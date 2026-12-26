@@ -540,8 +540,10 @@ manifest paths before the checkout advances. The programs also land in
 `--install-release` installs the hooks for the supplied checkout and applies
 `configuration/hosts/<self>.toml` when the registered local profile exists.
 `--check-release` checks both the hook executables and the pinned blocking SendMessage entry in
-`~/.claude/settings.json`, including linked dotfiles. The hook stage journals its settings edit
-before publication so rollback can preserve settings changed during activation.
+`~/.claude/settings.json`, including linked dotfiles. Before publication the hook stage
+journals both the original file or its absence and the specific command edit. An older
+controller can restore the full file from the journal. A controller that reads the
+command edit can also preserve settings changed during activation.
 
 Host sync stages the candidate CLI and verifies its release digest before
 asking it to plan and activate the candidate. The installed candidate also
@@ -727,16 +729,21 @@ publishes its receipt: `release-sets/<commit>/` in its Plangraph state
 directory, with every program its release installed, the Keeper backup included,
 and `set.json`, which names the commit, the target triple, the GNU C library
 version and the sha256 of each program. It does so only when its registry lists a
-receiving host, keeps the newest three sets and compiles then whatever its own
-release leaves out. A failure files one `host-sync.keep-release-set` finding on
-the canary, whose release stays; a later cycle that keeps the set clears it.
+receiving host, and compiles whatever its own release leaves out. Before reusing
+a set, the canary checks that it covers the installed receipt. Each cycle prunes
+to the current set and the two newest other sets. A failure files one
+`host-sync.keep-release-set` finding on the canary while its release stays
+installed. A later cycle clears the finding after it has kept the set and
+finished pruning, even if the earlier cycle could not write its local marker.
+Inbox lock contention is reported as `WAIT host-sync inbox: busy`.
 
 The receiving host reads the set over the fleet's SSH route to the canary with
 `plangraph host-sync --release-set <commit> [program]`. It compares the commit,
-the target and the C library (an older library on the canary is accepted), then
-every sha256, before it changes any file. It takes every program of the set, also
-a hook only a newer release's CLI can list; a host without a Keeper leaves the
-Keeper's own programs out. Activation, its checks and rollback
+the target and the C library (an older library on the canary is accepted). It selects
+the programs for its role, including hooks only a newer release's CLI can list. A
+host without a Keeper leaves the Keeper's own programs out. It downloads the
+selected programs and verifies their sha256 digests before activation.
+Activation, its checks and rollback
 are those of any release. The release's own CLI runs from the set before the
 change, so a shared library the programs need and the host lacks stops the
 release there. A receiving host takes the same set for `--install-release` and

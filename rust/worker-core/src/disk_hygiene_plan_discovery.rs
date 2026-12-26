@@ -633,23 +633,9 @@ impl Layout<'_> {
     }
 }
 
-/// Profile and output directories of a Cargo target root, never a nested target.
-const PROFILES: [&str; 5] = ["debug", "release", "tmp", "doc", "package"];
-const LEGACY_REVIEW_TARGET: &str = "plangraph-review-shared-cargo-target";
+use crate::private_targets::nested_dirs;
 
-/// Cargo targets nested in a target root: real directories with their own target markers.
-fn nested_dirs(root: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(root) else {
-        return vec![];
-    };
-    entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter(|entry| !PROFILES.iter().any(|name| entry.file_name() == *name))
-        .map(|entry| entry.path())
-        .filter(|path| crate::private_targets::cargo_target(path))
-        .collect()
-}
+const LEGACY_REVIEW_TARGET: &str = "plangraph-review-shared-cargo-target";
 /// Scratch younger than this stays, also under disk pressure.
 const IDLE_SCRATCH: Duration = Duration::from_secs(1800);
 /// Scratch and nested targets idle this long go also without disk pressure.

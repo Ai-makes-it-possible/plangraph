@@ -203,7 +203,7 @@ impl Cycle<'_> {
         }
         if let Err(error) = oversight::release_reprobe(self.home, &self.config.host, &observations)
         {
-            eprintln!("FAIL host-sync inbox: {error}");
+            error.report();
         }
     }
 
@@ -280,8 +280,11 @@ impl Cycle<'_> {
         }
         // A contended inbox must preserve the proven result even if the release changes.
         evidence.save(self.home)?;
-        oversight::release_reprobe(self.home, &self.config.host, &observations)
-            .map_err(|error| format!("inbox: {error}"))?;
+        if let Err(error) = oversight::release_reprobe(self.home, &self.config.host, &observations)
+        {
+            error.report();
+            return Err(format!("inbox: {error}"));
+        }
         evidence.probes.retain(|probe| probe.delivery.is_none());
         evidence.save(self.home)
     }

@@ -1,4 +1,5 @@
 //! Measure shared Cargo slots and live private targets against the pool budget for each device.
+use crate::disk_growth::Measurements;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
@@ -10,37 +11,58 @@ use std::{
 /// Cargo allocations known to this hygiene pass, with its configured per-slot cap.
 pub struct CargoTargets<'a> {
     pub shared: &'a [PathBuf],
+    /// The review-only pool used when the configured primary is under a temporary root.
+    pub review_fallback: Option<&'a Path>,
     pub live: &'a [PathBuf],
     pub cap_bytes: u64,
 }
-
-pub(super) type Measurements = BTreeMap<PathBuf, (u64, u64)>;
 
 pub(super) struct Allocations {
     pub(super) paths: BTreeSet<PathBuf>,
     live: BTreeSet<PathBuf>,
     shared: BTreeSet<PathBuf>,
+    growth_roots: BTreeSet<PathBuf>,
     cap_bytes: u64,
     device_caps: BTreeMap<u64, u64>,
 }
 
 impl Allocations {
-    /// Canonicalize pool and target paths and count each shared slot or review budget once.
+    /// Resolve pool roots, including those whose primary has yet to be created.
     pub(super) fn resolve(input: CargoTargets<'_>) -> Self {
         use crate::cargo_pool::{existing_pool_slots, is_review_slot, DEFAULT_POOL_SLOTS};
 
+        let resolve = |path: &Path| {
+            path.canonicalize()
+                .ok()
+                .or_else(|| crate::workspace_launch::resolved(path).ok())
+        };
         let primaries: BTreeSet<_> = input
             .shared
             .iter()
-            .map(|path| path.canonicalize().unwrap_or_else(|_| path.clone()))
+            .filter_map(|path| resolve(path))
             .collect();
+        let fallback = input.review_fallback.and_then(resolve);
+        let pools = primaries
+            .iter()
+            .map(|path| (path, false))
+            .chain(fallback.iter().map(|path| (path, true)));
         let mut shared = BTreeSet::new();
+        let mut growth_roots = BTreeSet::new();
         let mut review = BTreeSet::new();
         let mut device_caps = BTreeMap::<u64, u64>::new();
-        for primary in primaries {
-            for slot in existing_pool_slots(&primary) {
-                let Ok(meta) = slot.metadata() else { continue };
+        for (primary, review_only) in pools {
+            for slot in existing_pool_slots(primary) {
                 let is_review = is_review_slot(&slot);
+                if review_only && !is_review {
+                    continue;
+                }
+                let Ok(slot) = slot.canonicalize() else {
+                    continue;
+                };
+                let Ok(meta) = slot.metadata() else { continue };
+                if !review_only {
+                    growth_roots.insert(slot.clone());
+                }
                 if shared.insert(slot) {
                     let slots = if is_review {
                         if review.insert((meta.dev(), primary.clone())) {
@@ -56,6 +78,25 @@ impl Allocations {
                 }
             }
         }
+        let mut nested_roots = BTreeSet::new();
+        for primary in &primaries {
+            for target in crate::private_targets::nested_dirs(primary) {
+                let Ok(meta) = target.metadata() else {
+                    continue;
+                };
+                // Idle run targets are reclaimed whole by the pool policy. Split them out
+                // of the primary's walk, and charge them only if a process holds them.
+                let run_target = target
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(crate::run::record::valid_run_id);
+                if !run_target && shared.insert(target.clone()) {
+                    let cap = device_caps.entry(meta.dev()).or_default();
+                    *cap = cap.saturating_add(input.cap_bytes);
+                }
+                nested_roots.insert(target);
+            }
+        }
         let live: BTreeSet<_> = input
             .live
             .iter()
@@ -67,9 +108,10 @@ impl Allocations {
             })
             .collect();
         Self {
-            paths: shared.union(&live).cloned().collect(),
+            paths: shared.union(&live).cloned().chain(nested_roots).collect(),
             live,
             shared,
+            growth_roots,
             cap_bytes: input.cap_bytes,
             device_caps,
         }
@@ -79,7 +121,7 @@ impl Allocations {
     pub(super) fn breaches(&self, samples: &Measurements) -> Vec<String> {
         let mut devices = BTreeMap::<u64, (u64, bool, Vec<Value>)>::new();
         for (path, &(device, bytes)) in samples {
-            if !self.paths.contains(path) {
+            if !self.shared.contains(path) && !self.live.contains(path) {
                 continue;
             }
             let (known, oversized, targets) = devices.entry(device).or_default();
@@ -115,36 +157,15 @@ impl Allocations {
             .collect()
     }
 
-    /// A target observed only while held may disappear from the list between passes.
-    pub(super) fn live_only(&self, path: &Path) -> bool {
-        self.live.contains(path) && !self.shared.contains(path)
+    /// Fold diagnostic-only roots into a measured parent to preserve growth attribution.
+    pub(super) fn fold_growth(&self, path: &Path) -> bool {
+        !self.growth_roots.contains(path)
     }
 
     /// Cargo may remove directories from an active target during measurement.
     pub(super) fn is_live(&self, path: &Path) -> bool {
         self.live.contains(path)
     }
-}
-
-/// Credit live-only nested roots back to their nearest persistent root for growth comparisons.
-pub(super) fn stable_growth(
-    mut samples: Measurements,
-    live_only: &BTreeSet<PathBuf>,
-) -> Measurements {
-    for target in live_only {
-        let Some((device, bytes)) = samples.get(target).copied() else {
-            continue;
-        };
-        let parent = target.ancestors().skip(1).find(|parent| {
-            !live_only.contains(*parent) && samples.get(*parent).is_some_and(|row| row.0 == device)
-        });
-        if let Some(parent) = parent {
-            let parent_bytes = &mut samples.get_mut(parent).expect("sampled root").1;
-            *parent_bytes = parent_bytes.saturating_add(bytes);
-            samples.remove(target);
-        }
-    }
-    samples
 }
 
 #[cfg(test)]
@@ -162,10 +183,23 @@ fn live_target_growth_stays_with_its_configured_root() {
     fs::write(target.join(".rustc_info.json"), "{}").unwrap();
     let artifact = target.join("debug/artifact");
     fs::write(&artifact, vec![1; 1 << 20]).unwrap();
+    let allocated = || {
+        [
+            root.as_path(),
+            target.as_path(),
+            artifact.as_path(),
+            &target.join("debug"),
+            &target.join(".rustc_info.json"),
+        ]
+        .into_iter()
+        .map(|path| path.metadata().unwrap().blocks() * 512)
+        .sum::<u64>()
+    };
     let pass = |now, live: bool| {
         let observed = [target.clone()];
         let cargo = Allocations::resolve(CargoTargets {
             shared: &[],
+            review_fallback: None,
             live: if live { &observed } else { &[] },
             cap_bytes: u64::MAX,
         });
@@ -182,11 +216,40 @@ fn live_target_growth_stays_with_its_configured_root() {
         .unwrap()
     };
     assert!(pass(100, false).is_empty());
-    fs::write(artifact, vec![1; 5 << 20]).unwrap();
+    let before = allocated();
+    fs::write(&artifact, vec![1; 5 << 20]).unwrap();
+    let added = allocated() - before;
     let active = pass(101, true);
     assert_eq!(active.len(), 1, "{active:?}");
-    assert!(active[0].contains("added_bytes=4194304"), "{active:?}");
+    assert!(
+        active[0].contains(&format!("added_bytes={added} ")),
+        "{active:?}"
+    );
     assert!(pass(102, false).is_empty());
+}
+
+/// An existing slot remains measurable when its primary is missing beneath a symlinked parent.
+#[cfg(test)]
+#[test]
+fn cargo_slot_below_a_missing_primary_is_canonical() {
+    let temp = tempfile::tempdir().unwrap();
+    let real = temp.path().join("real");
+    let alias = temp.path().join("alias");
+    let slot = real.join("target-pool/slot-1");
+    fs::create_dir_all(&slot).unwrap();
+    std::os::unix::fs::symlink(&real, &alias).unwrap();
+    let cargo = Allocations::resolve(CargoTargets {
+        shared: &[alias.join("target")],
+        review_fallback: None,
+        live: &[],
+        cap_bytes: 100,
+    });
+    let device = slot.metadata().unwrap().dev();
+    let events = cargo.breaches(&BTreeMap::from([(
+        slot.canonicalize().unwrap(),
+        (device, 101),
+    )]));
+    assert_eq!(events.len(), 1, "{events:?}");
 }
 
 /// Count one root's exclusive allocated bytes, tolerating removals inside active targets.

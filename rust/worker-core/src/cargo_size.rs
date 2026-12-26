@@ -257,6 +257,28 @@ pub(crate) fn walk(
     Ok(())
 }
 
+/// A directory removed after its metadata was read is expected only in a live walk.
+#[cfg(test)]
+#[test]
+fn walk_tolerates_a_vanishing_target_subdirectory_only_when_live() {
+    let root = tempfile::tempdir().unwrap();
+    let child = root.path().join("debug");
+    let walk_once = |live| {
+        fs::create_dir(&child).unwrap();
+        walk(root.path(), &|| true, live, &mut |path, _| {
+            if path == child {
+                fs::remove_dir(path).unwrap();
+            }
+            true
+        })
+    };
+    assert!(walk_once(true).is_ok());
+    assert_eq!(
+        walk_once(false).unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
+}
+
 /// Allocated file bytes under `root`, each inode once, links not followed.
 fn allocated_bytes(root: &Path) -> io::Result<u64> {
     allocated_bytes_seeing(root, &|| true, |_| {})

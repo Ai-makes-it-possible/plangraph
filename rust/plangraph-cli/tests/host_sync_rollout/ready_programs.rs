@@ -86,6 +86,122 @@ fn a_set_the_canary_cannot_keep_is_a_finding_until_it_is_kept() {
     assert!(fleet.set().join("set.json").is_file());
 }
 
+/// A set published before a failed prune must still be pruned before recovery is reported.
+#[test]
+fn a_cached_set_retries_failed_pruning() {
+    let mut fleet = Fleet::new();
+    fs::create_dir_all(fleet.sets()).unwrap();
+    let old = ['a', 'b', 'c'].map(|name| fleet.sets().join(name.to_string().repeat(40)));
+    fs::write(&old[0], "").unwrap();
+    for path in &old[1..] {
+        fs::create_dir(path).unwrap();
+    }
+    for (index, path) in old.iter().enumerate() {
+        fs::File::open(path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(index as u64))
+            .unwrap();
+    }
+    fleet.canary_cycle();
+    assert!(fleet.set().join("set.json").is_file());
+    assert_eq!(fleet.canary_findings().len(), 1);
+    fleet.canary_cycle();
+    assert_eq!(fleet.canary_findings().len(), 1);
+    fs::remove_file(&old[0]).unwrap();
+    fs::create_dir(&old[0]).unwrap();
+    fs::File::open(&old[0])
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    fleet.canary_cycle();
+    assert!(!old[0].exists());
+    assert_eq!(fs::read_dir(fleet.sets()).unwrap().count(), 3);
+    assert!(fleet.canary_findings().is_empty());
+}
+
+/// The canary can clear an observed failure even if its state directory could not store a marker.
+#[test]
+fn a_canary_closes_a_failure_without_its_marker() {
+    let mut fleet = Fleet::new();
+    fleet.block_sets();
+    let marker = fleet.keep_marker();
+    std::os::unix::fs::symlink(marker.with_extension("missing"), &marker).unwrap();
+    let output = fleet.as_canary(|fleet| fleet.fixture.run());
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("WARN release set marker"));
+    assert_eq!(fleet.canary_findings().len(), 1);
+    fs::remove_file(marker).unwrap();
+    fs::remove_file(fleet.sets()).unwrap();
+    fleet.canary_cycle();
+    assert!(fleet.canary_findings().is_empty());
+}
+
+/// A busy inbox is a wait during keep failure and during recovery, which is retried.
+#[test]
+fn a_canary_reports_busy_inbox_during_keep_failure_and_recovery() {
+    let mut fleet = Fleet::new();
+    fleet.block_sets();
+    fleet.canary_cycle();
+    assert_eq!(fleet.canary_findings().len(), 1);
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .open(
+            fleet
+                .sets()
+                .with_file_name("oversight")
+                .join("inbox.plangraph-lock"),
+        )
+        .unwrap();
+    lock.lock().unwrap();
+    for recovered in [false, true] {
+        if recovered {
+            fs::remove_file(fleet.sets()).unwrap();
+        }
+        let output = fleet.as_canary(|fleet| fleet.fixture.run());
+        assert!(output.status.success(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("WAIT host-sync inbox: busy"), "{stderr}");
+        assert!(!stderr.contains("FAIL host-sync inbox"), "{stderr}");
+        assert!(fleet.keep_marker().exists());
+        assert_eq!(fleet.canary_findings().len(), 1);
+    }
+    drop(lock);
+    fleet.canary_cycle();
+    assert!(fleet.canary_findings().is_empty());
+    assert!(!fleet.keep_marker().exists());
+}
+
+/// A cached set created by the old canary must be rebuilt from the installed receipt.
+#[test]
+fn a_cached_set_is_rebuilt_when_it_omits_an_installed_hook() {
+    let mut fleet = Fleet::new();
+    fleet.canary_cycle();
+    fleet.install_on_canary("newer-hook");
+    assert!(fleet.index()["programs"]["newer-hook"].is_null());
+    fleet.build();
+    assert!(fleet.index()["programs"]["newer-hook"].is_string());
+    let output = fleet.fixture.run();
+    assert!(output.status.success(), "{output:?}");
+    assert!(fleet.installed("newer-hook").is_file());
+    assert!(!fleet.compiled());
+}
+
+/// A program called release can coexist with the staged receipt release.json.
+#[test]
+fn a_receiving_host_accepts_an_executable_named_release() {
+    let mut fleet = Fleet::new();
+    fleet.block_sets();
+    fleet.canary_cycle();
+    fleet.install_on_canary("release");
+    fs::remove_file(fleet.sets()).unwrap();
+    fleet.build();
+    assert!(fleet.index()["programs"]["release"].is_string());
+    let output = fleet.fixture.run();
+    assert!(output.status.success(), "{output:?}");
+    assert!(fleet.installed("release").is_file());
+    assert!(!fleet.compiled());
+}
+
 /// A program the canary installed that its CLI does not list, as a newer release's hook is,
 /// is kept and reaches the receiving host.
 #[test]

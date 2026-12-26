@@ -297,7 +297,8 @@ a replaced directory counts as unmeasured: the command answers 0, names the
 target unmeasured on stderr, and the disk floor alone decides the start.
 
 Only the disk hygiene pass stores a size, every 30 minutes, for every shared
-cache the configuration names and its pool slots. A removal drops the stored size
+cache the configuration names and its pool slots. Its live allocation walk allows
+a Cargo directory to disappear between reading metadata and opening it. A removal drops the stored size
 directly before the deletion runs (one that runs out of time first, its journal
 sync included, keeps both the folder and the size), so the target counts as unmeasured until the next pass. A
 removal whose reset cannot be recorded (record lock not free, disk full) is

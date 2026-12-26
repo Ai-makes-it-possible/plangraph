@@ -102,10 +102,12 @@ pressured overlapping invocation is measured.
 The timer emits an alert when a monitored filesystem is used strictly above 85%. The alert
 lists up to five configured directories by allocated bytes.
 The Cargo cap diagnostic sums measured shared caches and live private targets on each device.
-Its budget is one cap per ordinary shared slot plus the fixed review allowance for each
-pool with review slots on the device. With no shared slots on the device, the budget is one
+Its budget is one cap per ordinary shared slot and separately capped nested target, plus
+one fixed review allowance per pool with review slots on the device. The fallback
+review pool counts when review seats use it in place of a shared target under a temp
+directory. With no shared slots on the device, the budget is one
 target cap. It counts aliases once and also reports individual targets above their cap.
-Growth samples credit live nested targets to their configured parent so a build starting
+Growth samples credit separately measured nested targets to their configured parent so a build starting
 or ending preserves the parent's measurement scope.
 An incomplete sample can establish a breach using known bytes.
 `disk-watermarks.json` keeps one row per crossed device, keyed by device, with the time it was

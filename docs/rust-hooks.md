@@ -183,8 +183,11 @@ blocks the message if the executable is missing or the hook fails. Host sync ins
 executable, merges the pinned entry into user settings, and checks both in release readback.
 Host sync uses `~/.claude/settings.json` for both timer and interactive runs, following
 an existing dotfile link. An upgrade accepts the exact entry from the installed release
-or the documented guarded command without `onFailure`. Rollback preserves intervening
-settings edits and reverses the release's command if it is still present.
+or the documented guarded command without `onFailure`. It recognizes conflicting routes
+wrapped in `bash -c`, `env` or `timeout` and refuses the conflicting registration.
+Rollback reverses the release's command if it is still present, preserving intervening
+settings edits. An older release controller restores the original file or its absence
+using the journal's file list.
 Fleet launch preserves the entry from the data repository's fleet settings in shared and
 generated profiles. Before deploying both registrations, verify one effective hook in a canary.
 `rust/pg-hook/tests/settings_registration.rs` runs the registered commands.

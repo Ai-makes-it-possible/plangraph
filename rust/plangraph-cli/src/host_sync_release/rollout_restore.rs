@@ -6,6 +6,7 @@ use super::super::unit_files::unit_destination;
 use super::super::units::{restore_activation, UndoActivation};
 use super::{git, health_checks::command, recovery_receipt, stamp_path, state_path, Config};
 use crate::atomic;
+use pg_worker_core::run::record_io::create_private_dir;
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsStr,
@@ -160,11 +161,12 @@ impl Snapshot {
         if dir.exists() {
             fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         }
-        fs::create_dir(&dir).map_err(|e| e.to_string())?;
+        create_private_dir(&dir).map_err(|e| e.to_string())?;
         let state = state_path(home);
         let stamp = stamp_path(&state, keeper);
         for path in [stamp.clone(), stamp.with_extension("json")] {
-            snapshot.capture(path)?;
+            let backup = snapshot.backup(path)?;
+            snapshot.files.push(backup);
         }
         snapshot.save()?;
         Ok(snapshot)
@@ -243,17 +245,30 @@ impl Snapshot {
     ) -> Result<(), String> {
         for path in paths {
             if !self.files.iter().any(|backup| backup.target == *path) {
-                self.capture(path.clone())?;
+                let backup = self.backup(path.clone())?;
+                self.files.push(backup);
             }
         }
         self.save()
     }
 
-    /// Save the exact settings mutation before publishing the release-owned command.
+    /// Save the legacy file backup and the command-aware undo in the same journal write.
     pub(in crate::host_sync::release) fn capture_settings(
         &mut self,
         settings: super::super::claude_hooks::SettingsUndo,
     ) -> Result<(), String> {
+        let path = settings.path();
+        if let Some(backup) = self.files.iter().find(|backup| backup.target == path) {
+            settings
+                .check_backup(backup.copy.as_deref())
+                .map_err(|e| e.to_string())?;
+        } else {
+            let backup = self.backup(path.to_path_buf())?;
+            settings
+                .check_backup(backup.copy.as_deref())
+                .map_err(|e| e.to_string())?;
+            self.files.push(backup);
+        }
         self.settings = Some(settings);
         self.save()
     }
@@ -330,7 +345,17 @@ impl Snapshot {
             return Err("checkout moved outside the host rollout transaction".into());
         }
         restore_activation(&self.activation).map_err(|error| error.to_string())?;
+        let settings_result = self.settings.as_ref().map_or(Ok(()), |settings| {
+            settings.restore().map_err(|error| error.to_string())
+        });
         for backup in &self.files {
+            if self
+                .settings
+                .as_ref()
+                .is_some_and(|settings| settings.path() == backup.target)
+            {
+                continue;
+            }
             if let Some(link) = &backup.link {
                 #[cfg(not(unix))]
                 return Err(format!(
@@ -349,16 +374,13 @@ impl Snapshot {
                 remove(&backup.target)?;
             }
         }
-        if let Some(settings) = &self.settings {
-            settings.restore().map_err(|error| error.to_string())?;
-        }
         if self.restore_profile {
             restore_profile().map_err(|error| error.to_string())?;
         } else if self.reload {
             reload(&self.repo)?;
         }
         super::super::projections::refresh(home).map_err(|e| e.to_string())?;
-        Ok(())
+        settings_result
     }
 
     /// Remove the journal before removing the copies it references.
@@ -382,7 +404,7 @@ impl Snapshot {
     }
 
     /// Capture a file or its absence, without following a symlink.
-    fn capture(&mut self, target: PathBuf) -> Result<(), String> {
+    fn backup(&self, target: PathBuf) -> Result<FileBackup, String> {
         atomic::regular(&target).map_err(|e| format!("{}: {e}", target.display()))?;
         let backup = self.directory().join(self.files.len().to_string());
         let copy = match atomic::copy(&target, &backup) {
@@ -390,12 +412,11 @@ impl Snapshot {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error.to_string()),
         };
-        self.files.push(FileBackup {
+        Ok(FileBackup {
             target,
             copy,
             link: None,
-        });
-        Ok(())
+        })
     }
 
     /// Persist the complete restore record before replacing its target files.
@@ -476,6 +497,28 @@ fn profile_rollback_restores_generated_files_before_restarting_units() {
         })
         .unwrap();
     assert!(checked.get());
+
+    let mut restored = restored;
+    let settings = root.join("settings.json");
+    restored.settings = Some(
+        serde_json::from_value(serde_json::json!({
+            "path": settings, "before": null, "after": "{}", "command": {}
+        }))
+        .unwrap(),
+    );
+    fs::write(&settings, "{ edited").unwrap();
+    fs::write(previous, "candidate").unwrap();
+    let checked = std::cell::Cell::new(false);
+    let error = restored
+        .restore_with(root, root, || {
+            checked.set(true);
+            assert_eq!(fs::read_to_string(previous).unwrap(), "old");
+            Ok(())
+        })
+        .unwrap_err();
+    assert!(error.contains("invalid Claude user settings"), "{error}");
+    assert!(checked.get());
+    assert_eq!(fs::read_to_string(settings).unwrap(), "{ edited");
 }
 
 #[test]
