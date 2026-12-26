@@ -42,6 +42,9 @@ The write service's `pass_dir` is a path and is shown as hidden; its `overseer_r
 default `overseer`. The host profile limit `fleet_share.allowed_cpus` stands with the other fleet
 share limits and shows `no limit` where a host leaves it unset.
 
+The host registry's `build` key stands under Builds. `receive` says that a computer installs releases
+another computer built and compiles none ([Ready-built programs](../deploy/systemd/README.md#ready-built-programs)).
+
 A computer's own file is read where its service reads it: below `XDG_CONFIG_HOME` for a source with
 `xdg = true`, from the variable of `named_by` where that is set, else from the home.
 
