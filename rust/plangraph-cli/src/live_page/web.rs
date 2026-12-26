@@ -243,6 +243,7 @@ fn published_agents(web: &Web) -> Option<Vec<u8>> {
 }
 
 /// Find the same spawner in an interactive shell and in a service with a reduced PATH.
+/// The installed fallback requires a nonempty home directory.
 pub(super) fn spawner_inventory(
     home: Option<&Path>,
     mut run: impl FnMut(&Path) -> io::Result<std::process::Output>,
@@ -250,6 +251,7 @@ pub(super) fn spawner_inventory(
     match run(Path::new("pg-spawnd")) {
         // A service unit may lack the folder that host-sync installs into.
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let home = home.filter(|path| !path.as_os_str().is_empty());
             run(&home.ok_or(error)?.join(".local/bin/pg-spawnd"))
         }
         output => output,

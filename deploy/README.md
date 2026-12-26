@@ -53,7 +53,9 @@ A release is written into a temporary folder below `releases/`, checked, synced,
 
 The reader files are of no use until the web server picks them by the signed-in name and refuses a reader every other file: without that step each login still gets the whole plan. The step is in `docs/specs/WEB-LOGIN-AND-USER-PROFILES.md`, "Hand-over". A file of readers that cannot be used gives no reader files and one alert.
 
-The publisher uses `PG_TOKEN_FILE` from `render.env` to confirm the Keeper read and records it beside its private state. If the read fails, the publisher logs the reason and the same plan head retains its previous read time. A head with no confirmed read shows “Last check unknown”. The build stamp tooltip gives the snapshot generation timestamp as the last plan change.
+The publisher uses `PG_TOKEN_FILE` from `render.env` to confirm the Keeper read and records it beside its private state. If the read fails, the publisher logs the reason and the same plan head retains its previous read time. A head with no confirmed read shows “Last check unknown”. The build stamp tooltip gives the snapshot generation timestamp as the last plan change. The publisher records the groups source file's modification time as `source_modified_at` in `groups.json`.
+
+The publisher tries `$HOME/.local/bin/pg-spawnd` after a PATH lookup miss only when HOME is set and nonempty.
 
 A missing input file is left out where its consumer supports omission. Telemetry retains its chart definitions and names missing sources. A file that is no JSON object is left out and alerted, as is `agents.json` when that publication step fails. Without a readable `plan.json` with its items the interface is not switched. A source that is a link or no regular file refuses the release. Nothing else from `$PLANGRAPH_OUT` or from the build reaches a release.
 

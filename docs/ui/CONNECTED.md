@@ -11,10 +11,11 @@ To check ages, save the deployment's JSON files while signed in as owner and pas
 directory of saved files as `--data-dir DIR`. Use files from one release. The command
 verifies anonymous refusal before reading each local copy. With this option it also
 runs `pg-spawnd agents-view --json` and compares that collection with the saved
-inventory. The comparison reports missing or unreadable hosts even when only one
-inventory names them. Live runs started after that host's published reading are
-reported separately. Paired rows of unknown liveness are reported separately from
-running matches.
+inventory. If PATH lookup fails, the checker tries `$HOME/.local/bin/pg-spawnd`
+only when HOME is set and nonempty. The comparison reports missing or unreadable
+hosts even when only one inventory names them. Live runs started after that host's
+published reading are reported separately. Paired rows of unknown liveness are
+reported separately from running matches.
 
 The plan's Keeper read and the agents' collection have a 15-minute limit. Other files
 have a 24-hour limit. The checker uses the groups source file time, the last successful
@@ -22,6 +23,7 @@ pull-request refresh, the knowledge export time, the settings and telemetry proj
 times, and the last resource history observation. A pull-request collector error
 fails even if the last successful refresh is recent. Inspect telemetry chart coverage
 and source warnings in the signed-in page.
+The release test checks the copied groups file against its source modification time.
 
 | Connection | Check | Test or operator observation |
 | --- | --- | --- |

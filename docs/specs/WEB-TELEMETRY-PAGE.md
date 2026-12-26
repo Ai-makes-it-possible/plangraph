@@ -34,6 +34,7 @@ Every chart can carry a `reason`: its source is not set, empty, unreadable or ol
 ## Call paths
 live_page/web_telemetry.rs puts telemetry.json beside plan.json. App lazily opens the page at #/telemetry. Each chart carries its own age and coverage, offers a table and downloads the selected data as CSV.
 The connection audit reads the projection's `generated_at` Unix timestamp. Individual sources report their own freshness on the charts.
+The release test checks that this timestamp falls within the publication run.
 
 ## Reuse
 The throughput ledger and native writer records own measurements. The CI week stays a week. The resource history store is shared with Now. Partial observations are labeled and missing values remain gaps.

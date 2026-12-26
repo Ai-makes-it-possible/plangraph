@@ -109,16 +109,12 @@ pub fn browser(explicit: Option<PathBuf>) -> io::Result<PathBuf> {
     if let Some(path) = explicit.or_else(|| env::var_os("PLANGRAPH_BROWSER").map(PathBuf::from)) {
         return Ok(path);
     }
-    let cache = env::var_os("PLAYWRIGHT_BROWSERS_PATH")
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default()
-                .join(".cache/ms-playwright")
-        });
-    fs::read_dir(cache)
+    let cache = playwright_cache(
+        env::var_os("PLAYWRIGHT_BROWSERS_PATH").map(PathBuf::from),
+        env::var_os("HOME").map(PathBuf::from),
+    );
+    cache
+        .and_then(|path| fs::read_dir(path).ok())
         .into_iter()
         .flatten()
         .flatten()
@@ -145,6 +141,37 @@ pub fn browser(explicit: Option<PathBuf>) -> io::Result<PathBuf> {
                 "Chromium headless shell is required. Use --browser PATH or PLANGRAPH_BROWSER.",
             )
         })
+}
+
+/// Resolve the Playwright cache override or the user's standard cache directory.
+fn playwright_cache(configured: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    configured
+        .filter(|path| !path.as_os_str().is_empty())
+        .or_else(|| {
+            home.filter(|path| !path.as_os_str().is_empty())
+                .map(|path| path.join(".cache/ms-playwright"))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Missing or empty HOME leaves no default browser cache to try.
+    #[test]
+    fn playwright_cache_requires_an_override_or_nonempty_home() {
+        for home in [None, Some(PathBuf::new())] {
+            assert_eq!(playwright_cache(None, home.clone()), None);
+            assert_eq!(
+                playwright_cache(Some(PathBuf::from("configured-cache")), home),
+                Some(PathBuf::from("configured-cache"))
+            );
+        }
+        assert_eq!(
+            playwright_cache(Some(PathBuf::new()), Some(PathBuf::from("fixture-home"))),
+            Some(PathBuf::from("fixture-home/.cache/ms-playwright"))
+        );
+    }
 }
 
 /// Browser launch options shared by the standalone CLI and the renderer test.

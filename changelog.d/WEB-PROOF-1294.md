@@ -1,1 +1,2 @@
 - Audit anonymous access and signed-in release evidence before retiring the old page. Check data freshness against its sources, compare fleet snapshots, and run prebuilt project-fit and browser save checks in CI.
+- Verify the source clocks in published JSON and skip home-relative executable fallbacks when HOME is empty or unset.

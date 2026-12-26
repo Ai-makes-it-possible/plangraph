@@ -216,12 +216,13 @@ mod tests {
             }
         }
     }
-}
-/// The deployed check compares the same URL serialization as the browser.
-#[test]
-fn deployed_url_normalizes_host_and_default_port() {
-    let base = deployed_url("https://EXAMPLE.invalid:443/next/").unwrap();
-    assert_eq!(base.as_str(), "https://example.invalid/next/");
-    assert!(deployed_url("https://owner@example.invalid/next/").is_err());
-    assert!(deployed_url("https://example.invalid/other/").is_err());
+
+    /// The deployed check compares the same URL serialization as the browser.
+    #[test]
+    fn deployed_url_normalizes_host_and_default_port() {
+        let base = deployed_url("https://EXAMPLE.invalid:443/next/").unwrap();
+        assert_eq!(base.as_str(), "https://example.invalid/next/");
+        assert!(deployed_url("https://owner@example.invalid/next/").is_err());
+        assert!(deployed_url("https://example.invalid/other/").is_err());
+    }
 }

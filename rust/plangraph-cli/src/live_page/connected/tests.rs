@@ -32,7 +32,7 @@ fn missing_or_stale_data_is_bad() {
     assert_eq!(age(Some(now - 60), now, DAY), Ok(60));
 }
 
-/// Every documented data file needs a usable object and a fresh timestamp.
+/// Every documented data file needs a usable object and its own fresh timestamp.
 #[test]
 fn each_data_file_fails_when_missing_invalid_or_old() {
     let now = 1_800_000_000;
@@ -42,19 +42,19 @@ fn each_data_file_fails_when_missing_invalid_or_old() {
             .to_rfc3339()
     };
     for &(_, path) in CHECKS.iter().filter(|(_, path)| path.ends_with(".json")) {
-        let payload = |time| {
-            let timestamp = stamp(time);
-            let generated = if path == "telemetry.json" {
-                json!(time)
-            } else {
-                json!(timestamp)
+        let payload = |time: i64| {
+            let value = match path {
+                "plan.json" => json!({"keeper_read_at": stamp(time), "items": []}),
+                "agents.json" => json!({"generated_at": stamp(time)}),
+                "groups.json" => json!({"source_modified_at": time}),
+                "pull-requests.json" => json!({"last_good_at": stamp(time), "error": null}),
+                "settings.json" => json!({"generated_at": stamp(time)}),
+                "kg-export.json" => json!({"generated": stamp(time)}),
+                "resource-history.json" => json!({"last_observed_at": time}),
+                "telemetry.json" => json!({"generated_at": time}),
+                _ => panic!("missing data fixture for {path}"),
             };
-            json!({"generated_at": generated, "keeper_read_at": timestamp,
-                "last_good_at": timestamp, "generated": timestamp, "source_modified_at": time,
-                "last_observed_at": time,
-                "error": null, "items": []})
-            .to_string()
-            .into_bytes()
+            value.to_string().into_bytes()
         };
         let mut reply = reply(200, "application/json");
         reply.bytes = payload(now);
@@ -193,6 +193,21 @@ fn fleet_collection_uses_the_installed_spawner_fallback() {
         ]
     );
     assert!(result.unwrap().contains("across 1 hosts"));
+}
+
+/// An empty HOME gives the fleet collector no installation directory to try.
+#[test]
+fn fleet_collection_skips_home_fallback_when_home_is_empty() {
+    use std::{io, path::Path};
+    let error = agents::collect(&Value::Null, Some(Path::new("")), |cmd| {
+        assert_eq!(cmd.get_program(), "pg-spawnd");
+        Err(io::ErrorKind::NotFound.into())
+    })
+    .unwrap_err();
+    assert_eq!(
+        error,
+        format!("spawner inventory unavailable: {}", io::ErrorKind::NotFound)
+    );
 }
 
 /// Missing parity or a skipped connection blocks retirement.
