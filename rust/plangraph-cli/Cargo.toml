@@ -73,4 +73,3 @@ pyo3-build-config = { version = "0.27", features = ["resolve-config"] }
 
 [features]
 systemd-tests = []
-web-save-proof = []

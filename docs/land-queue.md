@@ -74,7 +74,7 @@ votes out, and only reviews of the joined head count.
 Two code pull requests enter the queue without looking at anything. A third enters once one of
 them has a merge run that ended, or that lists all its jobs as placed with fewer than 10 left:
 the suite selection is done, every unfinished job runs, and none of them is one other jobs wait
-for, such as the build of the web check executables. At most 3 code pull requests are queued.
+for. At most 3 code pull requests are queued.
 
 `~/.config/plangraph/land-queue.order` sorts the candidates: one pull request number (without
 `#`) or head branch per line, `#` starts a comment. Listed ones come first, in that order. It

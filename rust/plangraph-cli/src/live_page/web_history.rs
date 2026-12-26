@@ -83,9 +83,7 @@ pub(super) fn project(frames: &[Frame], inventory: &Value, now: i64) -> Value {
             .collect();
         history.push(json!({"index":index,"host":name,"cpu":cpu,"memory":memory,"disks":disks}));
     }
-    let last_observed = slots.values().map(|frame| frame.at).max();
-    json!({"start":start,"step":SLOT,"generated_at":inventory["generated_at"],
-           "last_observed_at":last_observed,"hosts":history})
+    json!({"start":start,"step":SLOT,"generated_at":inventory["generated_at"],"hosts":history})
 }
 
 /// Serialize a side file within the hard limit; the UI can name a refused projection.

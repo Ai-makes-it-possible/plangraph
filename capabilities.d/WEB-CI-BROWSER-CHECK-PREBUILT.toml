@@ -1,8 +1,0 @@
-["pg-page-check --next-dir"]
-documentation = "docs/TESTING.md"
-
-["pg-page-check --next-url"]
-documentation = "docs/TESTING.md"
-
-["plangraph ci ui-check fit"]
-documentation = "docs/ci-gate.md#interface-checks"

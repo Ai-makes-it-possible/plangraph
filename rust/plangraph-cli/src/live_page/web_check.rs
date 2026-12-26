@@ -48,27 +48,18 @@ pub(super) fn refusal(files: &Files) -> Option<String> {
 
 /// The first file that `name` names by address and that is not among `files`.
 pub(super) fn missing(files: &Files, name: &str) -> Option<String> {
-    references(files, name)
-        .into_iter()
-        .find(|target| !files.contains_key(target))
-}
-
-/// Local dependencies of an HTML, JS or CSS file in the build.
-pub(super) fn references(files: &Files, name: &str) -> Vec<String> {
-    let Some((bytes, (_, extension))) = files.get(name).zip(name.rsplit_once('.')) else {
-        return Vec::new();
-    };
-    let text = String::from_utf8_lossy(bytes);
-    let (pattern, text) = match extension {
+    let text = String::from_utf8_lossy(files.get(name)?);
+    let (pattern, text) = match name.rsplit_once('.')?.1 {
         "html" => (&IN_PAGE, SCRIPT_BODY.replace_all(&text, "$1</script>")),
         "js" => (&IN_SCRIPT, text),
         "css" => (&IN_STYLE, text),
-        _ => return Vec::new(),
+        _ => return None,
     };
-    pattern
+    let lacking = pattern
         .captures_iter(&text)
         .filter_map(|found| target(name, found.iter().skip(1).flatten().next()?.as_str()))
-        .collect()
+        .find(|target| !files.contains_key(target));
+    lacking
 }
 
 /// The build file an address in `from` leads to; `None` for what is no file of the build.

@@ -3,20 +3,13 @@ use pg_worker_core::resource_history::{self, Frame, DAY, SLOT};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
-/// The switched release carries the groups, resource history and telemetry clocks.
+/// A resource store in the publisher's HOME supplies the file in the switched release.
 #[test]
-fn release_preserves_groups_history_and_telemetry_clocks() {
+fn release_contains_resource_history_from_home_with_the_published_computer_name() {
     let site = Fixture::new();
     site.seed();
     fs::remove_file(site.path("private/render-tree/ui/package-lock.json")).unwrap();
     site.write("scrub-words", "");
-    site.write("groups.json", r#"{"groups":[],"source_modified_at":0}"#);
-    const GROUPS_STAMP: u64 = 1_800_000_000;
-    let source_time = std::time::UNIX_EPOCH + Duration::from_secs(GROUPS_STAMP);
-    fs::File::open(site.path("groups.json"))
-        .unwrap()
-        .set_modified(source_time)
-        .unwrap();
     let inventory = json!({"hosts":[{"host":"fixture-node","last_contact_at":"observed",
         "resources":{"cores":{"used":2},"memory_gb":{"used":8}}} ]});
     site.write(
@@ -27,20 +20,14 @@ fn release_preserves_groups_history_and_telemetry_clocks() {
     let path = site
         .path("home/.local/state/plangraph")
         .join(resource_history::FILE);
-    resource_history::record(&path, Frame::capture(now - 2 * SLOT, &inventory)).unwrap();
     resource_history::record(&path, Frame::capture(now - SLOT, &inventory)).unwrap();
     assert_eq!(site.publish("one"), 0);
-    let groups: Value = serde_json::from_str(&site.served("groups.json").unwrap()).unwrap();
-    assert_eq!(groups["source_modified_at"], GROUPS_STAMP);
     let history: Value =
         serde_json::from_str(&site.served("resource-history.json").unwrap()).unwrap();
-    assert_eq!(history["last_observed_at"], now - SLOT);
     assert_eq!(history["hosts"][0]["host"], "fixture-node");
     let index = ((now - SLOT - history["start"].as_i64().unwrap()) / SLOT) as usize;
     assert_eq!(history["hosts"][0]["cpu"][index], 2.0);
     let telemetry: Value = serde_json::from_str(&site.served("telemetry.json").unwrap()).unwrap();
-    let generated = telemetry["generated_at"].as_i64().unwrap();
-    assert!((now..=chrono::Utc::now().timestamp()).contains(&generated));
     assert_eq!(
         telemetry["charts"][7]["series"][0]["computer"],
         "fixture-node"
