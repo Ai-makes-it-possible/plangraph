@@ -91,6 +91,46 @@ impl DevTools {
         Ok(())
     }
 
+    /// Run the read-only check once the requested document has loaded.
+    pub(super) fn evaluate_when_loaded(
+        &mut self,
+        url: &url::Url,
+        probe: &str,
+        end: Instant,
+    ) -> io::Result<Vec<String>> {
+        let at = serde_json::to_string(url.as_str())?;
+        let expression = format!(
+            "(location.origin + location.pathname) === {at} && document.readyState !== 'loading'"
+        );
+        loop {
+            let ready = self.call(
+                "Runtime.evaluate",
+                json!({"expression": expression, "returnByValue": true}),
+                end,
+            )?;
+            if ready["result"]["value"] == true {
+                break;
+            }
+            if Instant::now() >= end {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "deployed /next/ did not load",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let result = self.call(
+            "Runtime.evaluate",
+            json!({
+                "expression": probe, "returnByValue": true, "awaitPromise": true
+            }),
+            end,
+        )?;
+        serde_json::from_value(result["result"]["value"].clone()).map_err(|error| {
+            io::Error::other(format!("React probe did not return faults: {error}"))
+        })
+    }
+
     /// Send trusted pointer and keyboard input to the page.
     pub(super) fn input(&mut self, action: &Value, end: Instant) -> io::Result<()> {
         match action["kind"].as_str() {

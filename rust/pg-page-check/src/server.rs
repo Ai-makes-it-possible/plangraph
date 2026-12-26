@@ -51,6 +51,15 @@ impl Server {
         ))
     }
 
+    /// Serve the React fixture at the same directory mount as the deployed SPA.
+    pub(super) fn next_url(&self) -> io::Result<String> {
+        Ok(format!(
+            "http://{}{}/next/",
+            self.listener.local_addr()?,
+            self.prefix
+        ))
+    }
+
     /// Wait for the result or report the last probe step seen before failure.
     pub(super) fn collect(
         &mut self,
@@ -135,14 +144,22 @@ impl Server {
             .next()
             .and_then(|path| path.strip_prefix(&self.prefix))
             .and_then(|path| path.strip_prefix('/'));
+        let path = match path.and_then(|path| path.strip_prefix("next/")) {
+            Some("") => Some("index.html"),
+            Some(file) => Some(file),
+            None => path,
+        };
         let reply = match (method, path) {
             ("GET", Some("index.html")) => Some((
                 "text/html; charset=utf-8",
                 fs::read(root.join("index.html"))?,
             )),
-            ("GET", Some("kg-export.json")) => {
-                Some(("application/json", fs::read(root.join("kg-export.json"))?))
+            ("GET", Some(path @ ("kg-export.json" | "plan.json" | "groups.json")))
+                if root.join(path).is_file() =>
+            {
+                Some(("application/json", fs::read(root.join(path))?))
             }
+            ("GET", Some(path)) if path.starts_with("assets/") => asset(root, path)?,
             ("GET", Some(path))
                 if matches!(
                     path.split('?').next(),
@@ -213,6 +230,34 @@ impl Server {
         connection
             .write_all(&body)
             .map_err(|error| io::Error::other(format!("writing probe response: {error}")))
+    }
+}
+
+/// A hashed React asset is a single filename below the staged assets directory.
+fn asset(root: &Path, path: &str) -> io::Result<Option<(&'static str, Vec<u8>)>> {
+    let Some(name) = path.strip_prefix("assets/") else {
+        return Ok(None);
+    };
+    if name.is_empty()
+        || name.starts_with('.')
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+    {
+        return Ok(None);
+    }
+    let mime = match name.rsplit_once('.').map(|(_, suffix)| suffix) {
+        Some("js") => "text/javascript",
+        Some("css") => "text/css",
+        Some("woff2") => "font/woff2",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        _ => return Ok(None),
+    };
+    match fs::read(root.join(path)) {
+        Ok(bytes) => Ok(Some((mime, bytes))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 

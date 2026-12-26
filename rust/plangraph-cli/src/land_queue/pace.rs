@@ -15,11 +15,12 @@ pub(super) const WORKFLOW: &str = ".github/workflows/tests.yml";
 const SELECT: &str = "Select suites for this change";
 /// The jobs of the test workflow that later jobs wait for: while one is unfinished, GitHub does
 /// not list all jobs of the run yet.
-pub(super) const FEEDS: [&str; 4] = [
+pub(super) const FEEDS: [&str; 5] = [
     SELECT,
     "Fleet projection helper (one release build)",
     "Rust workspace on Linux: fmt, clippy, tests",
     "Compile PostgreSQL integration fixtures",
+    "Build the web check executables",
 ];
 
 /// Whether the merge run of one queued commit leaves room for another entry.

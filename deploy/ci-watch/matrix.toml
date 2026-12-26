@@ -78,8 +78,10 @@
 
 # Jobs no tier requires: the policy binary publisher, transitional Windows jobs for runs whose comparison
 # base still uses the Python gate, and the compile half of the PostgreSQL fixtures, which only a merge run starts.
+# The browser and UI jobs enforce their web-tools prerequisite whenever either is selected.
 [optional]
 "Publish the CI policy binary" = "policy"
+"Build the web check executables" = "web-tools"
 "Compile PostgreSQL integration fixtures" = "postgres-fixtures"
 "Rust spawner and worker core tests on Windows" = "rust-windows"
 "Rust pg-worker-core tests on Windows" = "rust-windows"
