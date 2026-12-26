@@ -37,6 +37,8 @@ pub(in crate::host_sync::release) struct Snapshot {
     base: String,
     sha: String,
     files: Vec<FileBackup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settings: Option<super::super::claude_hooks::SettingsUndo>,
     reload: bool,
     #[serde(default)]
     activation: Vec<UndoActivation>,
@@ -147,6 +149,7 @@ impl Snapshot {
             base: base.into(),
             sha: sha.into(),
             files: Vec::new(),
+            settings: None,
             reload: false,
             activation: Vec::new(),
             restore_profile: false,
@@ -246,6 +249,15 @@ impl Snapshot {
         self.save()
     }
 
+    /// Save the exact settings mutation before publishing the release-owned command.
+    pub(in crate::host_sync::release) fn capture_settings(
+        &mut self,
+        settings: super::super::claude_hooks::SettingsUndo,
+    ) -> Result<(), String> {
+        self.settings = Some(settings);
+        self.save()
+    }
+
     /// Mark a profile projection before writing files or restarting workers.
     pub(in crate::host_sync::release) fn capture_profile(
         &mut self,
@@ -336,6 +348,9 @@ impl Snapshot {
             } else {
                 remove(&backup.target)?;
             }
+        }
+        if let Some(settings) = &self.settings {
+            settings.restore().map_err(|error| error.to_string())?;
         }
         if self.restore_profile {
             restore_profile().map_err(|error| error.to_string())?;

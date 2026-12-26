@@ -29,7 +29,7 @@ fn release_installs_message_route_once_and_reports_drift() {
     Fixture::git_at(&fixture.repo, &["merge", "--ff-only", &fixture.tip]);
     let settings = fixture.home.join(".claude/settings.json");
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
-    let unrelated = json!({"type": "command", "command": "other-hook"});
+    let unrelated = json!({"type": "command", "command": "other-hook > message-route.log"});
     let original = json!({"theme": "dark", "hooks": {"PreToolUse": [
         {"matcher": "SendMessage", "hooks": [unrelated.clone()]}
     ]}});
@@ -123,4 +123,98 @@ exit 14
         assert_eq!(fs::read_to_string(settings).ok().as_deref(), prior);
         assert_eq!(fs::read_to_string(bin).unwrap(), previous);
     }
+}
+
+/// The release upgrades the documented manual registration through a dotfile link.
+#[test]
+fn release_migrates_manual_route_in_linked_settings() {
+    let (fixture, group) = message_route();
+    Fixture::git_at(&fixture.repo, &["merge", "--ff-only", &fixture.tip]);
+    let settings = fixture.home.join(".claude/settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let target = fixture.home.join("linked-settings.json");
+    let mut old = group.clone();
+    old["hooks"][0].as_object_mut().unwrap().remove("onFailure");
+    fs::write(&target, json!({"hooks": {"PreToolUse": [old]}}).to_string()).unwrap();
+    std::os::unix::fs::symlink(&target, &settings).unwrap();
+    let output = fixture.command_with(
+        &[("CLAUDE_CONFIG_DIR", "other-config")],
+        &[
+            "host-sync",
+            "--install-release",
+            fixture.repo.to_str().unwrap(),
+        ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert!(settings.is_symlink());
+    assert!(!fixture.temp.path().join("other-config").exists());
+    let installed: Value = serde_json::from_slice(&fs::read(&target).unwrap()).unwrap();
+    assert_eq!(installed["hooks"]["PreToolUse"], json!([group]));
+}
+
+/// A registered command from the installed release can be upgraded in place.
+#[test]
+fn release_upgrades_the_installed_message_route() {
+    let (fixture, mut group) = message_route();
+    let repo = fixture.repo.to_str().unwrap();
+    Fixture::git_at(&fixture.repo, &["merge", "--ff-only", &fixture.tip]);
+    let install = || fixture.command(&["host-sync", "--install-release", repo]);
+    let output = install();
+    assert!(output.status.success(), "{output:?}");
+    let original = group["hooks"][0]["command"].as_str().unwrap();
+    group["hooks"][0]["command"] = json!(original.replace("$HOME/", "${HOME}/"));
+    group["hooks"][0]["timeout"] = json!(10);
+    fs::write(
+        fixture.repo.join(".claude/settings.json"),
+        json!({"hooks": {"PreToolUse": [group.clone()]}}).to_string(),
+    )
+    .unwrap();
+    Fixture::git_at(&fixture.repo, &["add", ".claude/settings.json"]);
+    Fixture::git_at(
+        &fixture.repo,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "upgrade route command",
+        ],
+    );
+    let output = install();
+    assert!(output.status.success(), "{output:?}");
+    let settings: Value =
+        serde_json::from_slice(&fs::read(fixture.home.join(".claude/settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(settings["hooks"]["PreToolUse"], json!([group]));
+}
+
+/// A failed release removes its registration while preserving changes made during health checks.
+#[test]
+fn rollout_preserves_concurrent_message_route_settings_edits() {
+    let (fixture, group) = message_route();
+    fixture.checks(Some("success"));
+    let edited = json!({"theme": "changed", "hooks": {"PreToolUse": [group]}});
+    write_executable(
+        fixture.tools.join("fixture-spawn"),
+        format!(
+            r#"#!/bin/sh
+set -eu
+test -s "$HOME/.claude/settings.json"
+cat > "$HOME/edited-settings" <<'SETTINGS'
+{edited}
+SETTINGS
+mv "$HOME/edited-settings" "$HOME/.claude/settings.json"
+exit 14
+"#,
+        ),
+    );
+    let output = fixture.run();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("dry-run-spawn"));
+    let settings: Value =
+        serde_json::from_slice(&fs::read(fixture.home.join(".claude/settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(settings, json!({"theme": "changed"}));
 }

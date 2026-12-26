@@ -6,6 +6,7 @@ use super::{readback, Env};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     fs::File,
@@ -111,6 +112,17 @@ fn work_action(active_runs: &Option<Vec<String>>) -> &'static str {
     }
 }
 
+/// Group inventory arguments by the unit name systemctl uses.
+fn unit_name(unit: &str) -> Cow<'_, str> {
+    match unit.rsplit_once('.').map(|(_, suffix)| suffix) {
+        Some(
+            "service" | "scope" | "slice" | "target" | "socket" | "device" | "mount" | "automount"
+            | "swap" | "timer" | "path",
+        ) => Cow::Borrowed(unit),
+        _ => Cow::Owned(format!("{unit}.service")),
+    }
+}
+
 /// Plan inventory restarts, holding Keeper for its guarded release path.
 fn plan(
     repo: &Path,
@@ -142,7 +154,13 @@ fn plan(
             )));
         }
         let action = match process.checkout.canonicalize() {
-            _ if process.unit.as_deref() == Some(KEEPER_UNIT) => "hold_keeper_rollout_only",
+            _ if process
+                .unit
+                .as_deref()
+                .is_some_and(|unit| unit_name(unit) == KEEPER_UNIT) =>
+            {
+                "hold_keeper_rollout_only"
+            }
             Err(_) => "hold_unknown_checkout",
             Ok(_) if !process.checkout.is_absolute() => "hold_unknown_checkout",
             Ok(checkout) if checkout != repo => "refuse_checkout",
@@ -163,22 +181,25 @@ fn plan(
 /// a drained or held process is not restarted, because the restart would stop that process.
 /// Returns whether every attempted restart succeeded.
 fn apply(rows: &mut [PlanRow], restarter: &mut dyn Restarter) -> bool {
-    let mut units: BTreeMap<&str, bool> = BTreeMap::new();
+    let mut units = BTreeMap::new();
     for row in rows.iter() {
         if let Some(unit) = row.process.unit.as_deref() {
-            *units.entry(unit).or_insert(true) &= row.action == "restart";
+            *units.entry(unit_name(unit)).or_insert(true) &= row.action == "restart";
         }
     }
     let outcomes: BTreeMap<String, Result<(), String>> = units
         .into_iter()
         .filter(|(_, restartable)| *restartable)
-        .map(|(unit, _)| (unit.to_owned(), restarter.restart(unit)))
+        .map(|(unit, _)| {
+            let result = restarter.restart(&unit);
+            (unit.into_owned(), result)
+        })
         .collect();
     let mut clean = true;
     for row in rows.iter_mut() {
         row.result = Some(match (row.action, row.process.unit.as_deref()) {
             ("restart", None) => "hold_no_restart_path".into(),
-            ("restart", Some(unit)) => match outcomes.get(unit) {
+            ("restart", Some(unit)) => match outcomes.get(unit_name(unit).as_ref()) {
                 Some(Ok(())) => "restarted".into(),
                 Some(Err(error)) => {
                     clean = false;

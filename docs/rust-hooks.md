@@ -181,6 +181,10 @@ through the guarded form `sh -c 'test -x "$1" || exit 1; exec "$1" <mode>'
 _ "$HOME/.local/share/plangraph/hooks/pg-hook"`. The `onFailure: block` setting
 blocks the message if the executable is missing or the hook fails. Host sync installs the
 executable, merges the pinned entry into user settings, and checks both in release readback.
+Host sync uses `~/.claude/settings.json` for both timer and interactive runs, following
+an existing dotfile link. An upgrade accepts the exact entry from the installed release
+or the documented guarded command without `onFailure`. Rollback preserves intervening
+settings edits and reverses the release's command if it is still present.
 Fleet launch preserves the entry from the data repository's fleet settings in shared and
 generated profiles. Before deploying both registrations, verify one effective hook in a canary.
 `rust/pg-hook/tests/settings_registration.rs` runs the registered commands.

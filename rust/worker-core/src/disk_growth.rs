@@ -13,6 +13,8 @@ const BYTES_PER_HOUR: u64 = 10 << 30;
 struct Sample {
     at: u64,
     entries: BTreeMap<PathBuf, (u64, u64)>,
+    #[serde(default)]
+    stable_roots: bool,
 }
 
 #[derive(Serialize)]
@@ -48,8 +50,13 @@ pub(crate) fn record(
     if previous.as_ref().is_some_and(|old| old.at >= at) {
         return Ok(Vec::new());
     }
-    let sample = Sample { at, entries };
-    if let Some(old) = previous {
+    let sample = Sample {
+        at,
+        entries,
+        stable_roots: true,
+    };
+    // Earlier samples split out targets only while Cargo held them.
+    if let Some(old) = previous.filter(|old| old.stable_roots) {
         let seconds = at - old.at;
         let mut growing = BTreeMap::<u64, Vec<Directory>>::new();
         for (path, &(device, bytes)) in &sample.entries {

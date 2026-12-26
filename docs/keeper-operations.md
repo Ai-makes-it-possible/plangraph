@@ -580,7 +580,8 @@ query the selected Python's version in a subprocess. On a mismatch, both exit
 before embedded startup and print
 `python_version_mismatch linked=<major.minor> keeper=<major.minor>` on stderr.
 Verify the restarted invocation's journal for `keeper: native merge refresh installed` before comparing scan counts.
-Generic `host-sync` restart inventory commands report `hold_keeper_rollout_only` for the Keeper unit.
+Generic `host-sync` restart inventory commands report `hold_keeper_rollout_only` for both
+`plangraph-keeper` and `plangraph-keeper.service` in the supplied inventory.
 
 `pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the Keeper system credential.
 Its apply waits out a refresh of the merge index, see

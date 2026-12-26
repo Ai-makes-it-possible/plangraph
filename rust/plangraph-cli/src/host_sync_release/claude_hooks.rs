@@ -12,6 +12,7 @@ use std::{
 
 #[path = "claude_settings.rs"]
 mod user_settings;
+pub(super) use user_settings::Undo as SettingsUndo;
 
 #[derive(Default)]
 struct Hooks {
@@ -51,8 +52,27 @@ fn discover(repo: &Path, head: &str, home: &Path) -> io::Result<Hooks> {
         .map_err(io::Error::other)?;
     Ok(Hooks {
         binaries,
-        route: user_settings::candidate(&settings)?,
+        route: user_settings::pinned(&settings, true)?,
     })
+}
+
+/// Trust a previous registration only when it comes from the host's installed release receipt.
+fn installed_route(repo: &Path, home: &Path, keeper: bool) -> io::Result<Option<Value>> {
+    let stamp = super::stamp_path(&super::state_path(home), keeper);
+    let receipt = match ReleaseReceipt::read(&stamp) {
+        Ok(receipt) => receipt,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let head = receipt.activated_head();
+    if !super::object_id(head) {
+        return Err(io::Error::other("invalid installed release revision"));
+    }
+    if git(repo, &["ls-tree", "--name-only", head, "--", SETTINGS_PATH])?.is_empty() {
+        return Ok(None);
+    }
+    let settings = git(repo, &["show", &format!("{head}:{SETTINGS_PATH}")])?;
+    user_settings::pinned(&settings, false)
 }
 
 /// Check every executable and the release-owned user hook registration.
@@ -155,20 +175,27 @@ pub(super) fn install(
     repo: &Path,
     head: &str,
     home: &Path,
+    keeper: bool,
     source: Option<&BuildRelease<'_>>,
-    before_publish: impl FnOnce(&[PathBuf]) -> io::Result<()>,
+    before_publish: impl FnMut(&[PathBuf], Option<SettingsUndo>) -> io::Result<()>,
 ) -> io::Result<()> {
     let repo = repo.canonicalize()?;
     let hooks = discover(&repo, head, home)?;
     if hooks.binaries.is_empty() {
         return Ok(());
     }
+    let previous = if hooks.route.is_some() {
+        installed_route(&repo, home, keeper)?
+    } else {
+        None
+    };
     if let Some(source) = source.filter(|source| covers_hooks(&hooks.binaries, &source.receipt)) {
         return publish(
             &hooks,
             home,
             source.bin,
             Some(&source.receipt),
+            previous.as_ref(),
             before_publish,
         );
     }
@@ -183,7 +210,14 @@ pub(super) fn install(
             &plan::build_args(&binaries),
             |artifacts| {
                 build::verify_artifacts(artifacts, &binaries)?;
-                publish(&hooks, home, artifacts, None, before_publish)
+                publish(
+                    &hooks,
+                    home,
+                    artifacts,
+                    None,
+                    previous.as_ref(),
+                    before_publish,
+                )
             },
         )
     })
@@ -195,20 +229,15 @@ fn publish(
     home: &Path,
     artifacts: &Path,
     receipt: Option<&ReleaseReceipt>,
-    before_publish: impl FnOnce(&[PathBuf]) -> io::Result<()>,
+    previous: Option<&Value>,
+    mut before_publish: impl FnMut(&[PathBuf], Option<SettingsUndo>) -> io::Result<()>,
 ) -> io::Result<()> {
     let settings = hooks
         .route
         .as_ref()
-        .map(|route| user_settings::Update::prepare(home, route))
+        .map(|route| user_settings::Update::prepare(home, route, previous))
         .transpose()?;
-    let mut paths: Vec<_> = hooks.binaries.keys().cloned().collect();
-    if let Some(path) = settings
-        .as_ref()
-        .and_then(user_settings::Update::destination)
-    {
-        paths.push(path.to_path_buf());
-    }
+    let paths: Vec<_> = hooks.binaries.keys().cloned().collect();
     for path in &paths {
         crate::atomic::regular(path)?;
     }
@@ -231,14 +260,14 @@ fn publish(
             Ok((path, artifacts.join(name), expected))
         })
         .collect::<io::Result<Vec<_>>>()?;
-    before_publish(&paths)?;
+    before_publish(&paths, None)?;
     for (path, source, expected) in artifacts {
         fs::create_dir_all(path.parent().unwrap())?;
         build::publish(&source, path, expected)?;
         println!("RELEASE INSTALLED {}", path.display());
     }
     if let Some((settings, route)) = settings.zip(hooks.route.as_ref()) {
-        settings.publish(route)?;
+        settings.publish(route, previous, |undo| before_publish(&[], Some(undo)))?;
     }
     Ok(())
 }

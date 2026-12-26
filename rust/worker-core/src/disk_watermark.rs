@@ -1,9 +1,11 @@
 //! Sample configured build, worktree and scratch directories at each disk crossing above 85% used.
-use crate::disk_hygiene::{display_path, HygieneReport, KeptPath};
-use crate::host_link::enqueue_disk_hygiene;
+use crate::{
+    disk_hygiene::{display_path, HygieneReport, KeptPath},
+    host_link::enqueue_disk_hygiene,
+};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs, io,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
@@ -11,8 +13,8 @@ use std::{
 
 #[path = "disk_watermark_allocations.rs"]
 mod allocations;
-use allocations::Allocations;
 pub use allocations::CargoTargets;
+use allocations::{allocated, Allocations};
 
 /// The alert names this many of the largest roots (rule 9.23).
 const TOP_CONSUMERS: usize = 5;
@@ -91,31 +93,10 @@ fn observe(
     crossed
 }
 
-fn allocated(
-    path: &Path,
-    device: u64,
-    roots: &BTreeMap<PathBuf, u64>,
-    room: &impl Fn() -> bool,
-) -> io::Result<u64> {
-    let mut seen = HashSet::new();
-    let mut bytes = 0u64;
-    crate::cargo_size::walk(path, &|| room(), false, &mut |candidate, meta| {
-        if meta.dev() != device
-            || (candidate != path && roots.contains_key(candidate))
-            || ((meta.is_dir() || meta.nlink() > 1) && !seen.insert(meta.ino()))
-        {
-            return false;
-        }
-        bytes = bytes.saturating_add(meta.blocks().saturating_mul(512));
-        true
-    })?;
-    Ok(bytes)
-}
-
 /// Save active watermark events and return only the newly crossed devices.
 fn record_crossings<'a>(
     state: &Path,
-    paths: impl IntoIterator<Item = &'a Path>,
+    paths: impl IntoIterator<Item = (&'a Path, bool)>,
     room: &impl Fn() -> bool,
     kept: &[KeptPath],
     cargo: &Allocations,
@@ -138,13 +119,21 @@ pub(crate) fn record_sampled<'a>(
     room: &impl Fn() -> bool,
     kept: &[KeptPath],
 ) -> io::Result<Vec<String>> {
-    record_measurements(state, paths, now, sample, room, kept, None)
+    record_measurements(
+        state,
+        paths.into_iter().map(|path| (path, false)),
+        now,
+        sample,
+        room,
+        kept,
+        None,
+    )
 }
 
 /// Measure each root once and use its result for watermark, growth and Cargo cap diagnostics.
 fn record_measurements<'a>(
     state: &Path,
-    paths: impl IntoIterator<Item = &'a Path>,
+    paths: impl IntoIterator<Item = (&'a Path, bool)>,
     now: u64,
     sample: impl Fn(&Path) -> io::Result<(u64, u64)>,
     room: &impl Fn() -> bool,
@@ -152,9 +141,10 @@ fn record_measurements<'a>(
     cargo: Option<&Allocations>,
 ) -> io::Result<Vec<String>> {
     let mut roots = BTreeMap::new();
+    let mut live_only = BTreeSet::new();
     let mut seen = HashSet::new();
     let mut complete = true;
-    for path in paths {
+    for (path, transient) in paths {
         let Ok(path) = path.canonicalize() else {
             complete = false;
             continue;
@@ -166,6 +156,9 @@ fn record_measurements<'a>(
         if !meta.is_dir() {
             complete = false;
         } else if seen.insert((meta.dev(), meta.ino())) {
+            if transient {
+                live_only.insert(path.clone());
+            }
             roots.insert(path, meta.dev());
         }
     }
@@ -191,11 +184,11 @@ fn record_measurements<'a>(
         let cached = kept.iter().find(|row| {
             row.path == *path && row.device == Some(device) && !row.bytes_is_lower_bound
         });
-        let cargo_target = cargo.is_some_and(|cargo| cargo.contains(path));
+        let live = cargo.is_some_and(|cargo| cargo.is_live(path));
         if let Some(bytes) = cached
-            .filter(|_| !overlaps && !cargo_target)
+            .filter(|_| !overlaps && !live_only.contains(path))
             .and_then(|row| row.bytes)
-            .or_else(|| allocated(path, device, &roots, room).ok())
+            .or_else(|| allocated(path, device, &roots, live, room).ok())
         {
             measured.insert(path.clone(), (device, bytes));
         }
@@ -241,7 +234,8 @@ fn record_measurements<'a>(
         ));
     }
     if complete && !measured.is_empty() && measured.len() == roots.len() {
-        match crate::disk_growth::record(&state.join("disk-growth.json"), now, measured, room) {
+        let growth = allocations::stable_growth(measured, &live_only);
+        match crate::disk_growth::record(&state.join("disk-growth.json"), now, growth, room) {
             Ok(mut growth) => events.append(&mut growth),
             Err(error) => events.push(format!("disk growth unavailable: {error}")),
         }
@@ -274,12 +268,16 @@ pub fn record_configured(
     let shared = cargo.shared;
     let allocations = Allocations::resolve(cargo);
     let roots = configured_paths(worktrees, &[], scratch);
-    let paths = allocations
-        .paths
+    let paths = roots
         .iter()
-        .chain(&roots)
-        .map(PathBuf::as_path)
-        .filter(|path| {
+        .map(|path| (path.as_path(), false))
+        .chain(
+            allocations
+                .paths
+                .iter()
+                .map(|path| (path.as_path(), allocations.live_only(path))),
+        )
+        .filter(|(path, _)| {
             path.metadata()
                 .is_ok_and(|meta| report.devices.contains_key(&meta.dev()))
         });

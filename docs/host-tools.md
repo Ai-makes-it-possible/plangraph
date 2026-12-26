@@ -797,6 +797,7 @@ the reaper leaves the checkout in place. An unavailable registry leaves the
 rest of the maintenance pass and its disk diagnostics available.
 
 Disk hygiene records complete directory measurements in `disk-growth.json`.
+An active Cargo target nested under a configured root contributes to that root's growth across passes.
 It raises a growth alarm when a device gains more than 10 GiB per hour across
 the measured directories. The alarm includes the five largest increases.
 A malformed sample is replaced by the next complete measurement.

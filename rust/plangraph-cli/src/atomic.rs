@@ -148,15 +148,32 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// Replace a file that other readers share (a tracked file): the replacement keeps the
 /// existing file's permissions instead of the private temp file's 0600.
 pub fn write_keeping_permissions(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_keeping_permissions_checked(path, bytes, || Ok(()))
+}
+
+/// Revalidate the destination immediately before publishing the synced replacement.
+pub(crate) fn write_keeping_permissions_checked(
+    path: &Path,
+    bytes: &[u8],
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    regular(path)?;
     let permissions = match fs::metadata(path) {
         Ok(metadata) => Some(metadata.permissions()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
-    write_with(path, bytes, |file| match permissions {
-        Some(permissions) => file.set_permissions(permissions),
-        None => Ok(()),
-    })
+    stage_replacement_checked(
+        path,
+        |file| {
+            file.write_all(bytes)?;
+            if let Some(permissions) = permissions {
+                file.set_permissions(permissions)?;
+            }
+            Ok(())
+        },
+        check,
+    )
 }
 
 #[cfg(unix)]
@@ -223,6 +240,15 @@ pub(crate) fn stage_replacement(
     path: &Path,
     prepare: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<()> {
+    stage_replacement_checked(path, prepare, || Ok(()))
+}
+
+/// Stage and sync a replacement, then check the destination before renaming.
+fn stage_replacement_checked(
+    path: &Path,
+    prepare: impl FnOnce(&mut File) -> io::Result<()>,
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("missing parent"))?;
@@ -234,6 +260,7 @@ pub(crate) fn stage_replacement(
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     prepare(file.as_file_mut())?;
     file.as_file().sync_all()?;
+    check()?;
     file.persist(path).map_err(|e| e.error)?;
     #[cfg(unix)]
     File::open(parent)?.sync_all()?;

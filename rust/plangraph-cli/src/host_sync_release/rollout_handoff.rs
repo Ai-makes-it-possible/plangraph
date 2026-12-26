@@ -84,8 +84,12 @@ pub(super) fn publish_release<T>(
         return Err(io::Error::other("activation requires clean release inputs"));
     }
     stage("install-hooks");
-    claude_hooks::install(repo, head, host.home, source, |paths| {
-        snapshot.capture_paths(paths).map_err(io::Error::other)
+    claude_hooks::install(repo, head, host.home, keeper, source, |paths, settings| {
+        match settings {
+            Some(settings) => snapshot.capture_settings(settings),
+            None => snapshot.capture_paths(paths),
+        }
+        .map_err(io::Error::other)
     })?;
     stage("advance");
     git(repo, &["merge", "--ff-only", head])?;

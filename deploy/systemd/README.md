@@ -539,7 +539,9 @@ manifest paths before the checkout advances. The programs also land in
 `~/.local/bin` with the other release binaries for a release with a candidate.
 `--install-release` installs the hooks for the supplied checkout and applies
 `configuration/hosts/<self>.toml` when the registered local profile exists.
-`--check-release` checks both the hook executables and the pinned blocking SendMessage entry in user Claude settings.
+`--check-release` checks both the hook executables and the pinned blocking SendMessage entry in
+`~/.claude/settings.json`, including linked dotfiles. The hook stage journals its settings edit
+before publication so rollback can preserve settings changed during activation.
 
 Host sync stages the candidate CLI and verifies its release digest before
 asking it to plan and activate the candidate. The installed candidate also

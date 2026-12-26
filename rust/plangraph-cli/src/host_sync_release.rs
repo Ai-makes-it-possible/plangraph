@@ -159,7 +159,7 @@ fn install(repo: &Path, home: &Path, keeper: bool) -> io::Result<()> {
         plan::plan,
         source.as_ref(),
         units::Changes::default(),
-        || claude_hooks::install(&repo, &head, home, source.as_ref(), |_| Ok(())),
+        || claude_hooks::install(&repo, &head, home, keeper, source.as_ref(), |_, _| Ok(())),
     )?;
     super::host_profile::observe_local_release(&repo, home, |_| Ok(()))
 }
