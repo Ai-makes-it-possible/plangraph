@@ -7,15 +7,17 @@ rust/plangraph-cli/src/oversight/checks/keeper.rs	write	yes	B2 X2	S1: accept VER
 rust/plangraph-cli/tests/keeper_merge_refresh/deployment/native/migration.rs	write	yes	B1 X1	S1: the GO declares LATEST (changed)
 rust/plangraph-cli/src/feeder/grant.rs	write	yes	B17 X16	S2: source of the grant (changed)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/decision_row.rs	write	yes	B17 X16	S2: the check on given text (changed)
-rust/plangraph-cli/src/state_shadow/local.rs	write	yes	B17 X16	S2: events from the table (changed)
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_rows.rs	write	yes	B3 B4 B5 B6 B7 B8 B13	S1: routes and document (new)
+rust/plangraph-cli/src/state_shadow/local.rs	write	yes	B17 B19 X16 X17	S2: events from the table and rollback bookmark (changed)
+rust/plangraph-cli/src/state_shadow/mod.rs	write	yes	B19 X18	S2: bookmark handoff and journal restart check (changed)
+rust/plangraph-cli/src/state_shadow/sources.rs	write	yes	B19 X17 X18	S2: select the decision source with the resolved configuration (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_rows.rs	write	yes	B3 B4 B5 B6 B7 B8 B13	S1: verify protected import, render from the full base and guard authority (new)
 docs-map.d/5706ff3f1504f2c18a1b882cdeba3809ac7bb9fd8fd37b99a421df1570f4076b.map	write	yes	B3 B4 B5 B6 B7 B8 B13	docs map of decision_rows.rs (new)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs	write	yes	B5	S1: share the route binding (changed)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	B5 B9	S1: install (changed)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	B5 B9	S1: install (changed)
 rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	yes	B13	S2: configuration key (changed)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_reads.rs	write	yes	B9 B10	S2: source of the request (changed)
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_reads/head.rs	write	yes	B9 B10	S2: source of the document (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_reads/head.rs	write	yes	B3 B4 B9 B10	S1: reuse the protected Git reader; S2: compare both fields at commit (changed)
 rust/plangraph-cli/src/decision_ledger.rs	write	yes	B3 B11 B12	S1 and S3: commands, client, write (new)
 docs-map.d/3308c4f4e638fe7dbdb779da93ba43b3cc31c71a63612e74c8f19b1fefe74de5.map	write	yes	B3 B11 B12	docs map of decision_ledger.rs (new)
 rust/plangraph-cli/src/decision_ledger_tests.rs	write	yes	X11 X12 X16	S2 and S3: tests (new)
@@ -32,18 +34,22 @@ rust/plangraph-cli/src/omniroute_go.rs	write	yes	B12	S2 (changed)
 rust/plangraph-cli/src/oversight/checks/retirement.rs	write	yes	B12	S2 (changed)
 rust/plangraph-cli/src/main.rs	write	yes	E1	S1: dispatch (changed)
 rust/plangraph-cli/src/lib.rs	write	yes	E1	S1: modules (changed)
-rust/plangraph-cli/tests/keeper_decision_rows.rs	write	yes	X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 X13 X15	tests (new)
+rust/plangraph-cli/tests/keeper_decision_rows.rs	write	yes	X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 X13 X15	S1 and S2: route, startup, switch and concurrent import tests (new)
 docs-map.d/f43d62442043b76a9e7397a075ce65faa5c081dd8439e3d5cb3fed4c96ccfdc9.map	write	yes	X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 X13 X15	docs map of keeper_decision_rows.rs (new)
-docs/decision-record.md	write	yes	B15	commands, switch and way back (changed)
+docs/decision-record.md	write	yes	B13 B15 B19	S3: commands, switch and rollback procedure (changed)
+docs/state-shadow.md	write	yes	B19	S2: bookmark handoff and rollback repair (changed)
 capabilities.d/RT-P2-DECISIONS.toml	write	yes	E1	capability (new)
 changelog.d/RT-P2-DECISIONS.md	write	yes	E1	changelog (new)
-src/plangraph/keeper/evidence_decisions.py	read	yes	B1	reference
-src/plangraph/keeper/store_decision_close.py	read	yes	B1	reference
-src/plangraph/keeper/store_runs.py	read	yes	B1	reference
+src/plangraph/keeper/evidence_decisions.py	read	yes	B5	decision-cell close and retirement grammars
+src/plangraph/keeper/store_decision_close.py	read	yes	B3 B5 B9 B10	protected main proof and whole-row close grammar
+src/plangraph/keeper/store_close.py	read	yes	B5	named close target resolution
+src/plangraph/keeper/store_runs.py	read	yes	B5	operator and GO scope grammars
+src/plangraph/keeper/store_waiver.py	read	yes	B5	legacy GO target grammar
 src/plangraph/spawner/base_fresh.py	read	yes	B1	reference
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment/undeployed.rs	read	yes	B1	reference
 rust/plangraph-cli/src/land/finish_row.rs	read	yes	B1	reference
 rust/plangraph-cli/src/land/go_statement.rs	read	yes	B1	reference
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/route.rs	read	yes	B1	reference
 rust/plangraph-cli/src/decision_record/repo.rs	read	yes	B1	reference
-rust/plangraph-cli/tests/keeper_decision_reads/world.rs	read	yes	B1	reference
+rust/plangraph-cli/tests/keeper_decision_reads/world.rs	read	yes	B10	real remote and commit synchronization fixture
+rust/plangraph-cli/src/state_shadow/journal.rs	read	yes	B19	atomic bookmark and event persistence
