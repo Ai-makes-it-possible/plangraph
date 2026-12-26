@@ -4,7 +4,7 @@ use std::env;
 use super::command::append;
 
 /// Job name, the outputs of which any one starts it, and whether it also needs a full run.
-const JOBS: [(&str, &[&str], bool); 12] = [
+const JOBS: [(&str, &[&str], bool); 13] = [
     (
         "Fleet projection helper (one release build)",
         &["pytest", "pytest-postgres"],
@@ -12,6 +12,7 @@ const JOBS: [(&str, &[&str], bool); 12] = [
     ),
     ("Python tests, general", &["pytest"], false),
     ("UI tests in headless Chromium", &["browser"], false),
+    ("Build the web check executables", &["browser", "ui"], false),
     (
         "Build PostgreSQL integration fixtures",
         &["pytest-postgres"],

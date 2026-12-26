@@ -41,9 +41,9 @@ The shared-helper test stages `pg-spawnd`, `plangraph`, `pg-policy` and `pg-plac
 configured release target. The exposure test verifies that the Python jobs receive the staged
 `plangraph` and `pg-policy` paths. The B15 priority replay checks stable batch selection
 and compile admission against saved records.
-The job `ui` runs the tests of `ui/` through `plangraph ci ui-check`
-([interface checks](ci-gate.md#interface-checks)). It installs the Python test dependencies as the
-browser job does, for the list of Chromium's system packages.
+The `ui` and `browser` jobs take `pg-page-check` from `web-tools`. The first UI shard
+also runs the full browser save test against the jailed build, a disposable PostgreSQL
+and Keeper. See [interface checks](ci-gate.md#interface-checks).
 
 The gateway transport tests judge Windows launcher names by the CLI lookup's
 default `PATHEXT` suffixes, so they run on every platform.
@@ -419,7 +419,7 @@ The live-page gate, export, alert, and setup fixtures run under `cargo test -p p
 
 ## Plan page viewport check
 
-Use `pg-page-check --page FILE [--browser PATH] [--width N --height N] [--no-sandbox] [--timeout-s N]` to check a rendered plan page using the vendored graph libraries built into the checker. The checker accepts both the public CDN addresses and the publisher’s versioned local script addresses. The command defaults to 1600×1000 and reports one line per fault. It uses a private loopback address and waits 60 seconds plus 15 seconds per project, unless `--timeout-s` supplies a different wall-clock limit. A timeout reports the last step reached. Use `--no-sandbox` on a host where Chromium cannot start with its sandbox enabled. Set `PLANGRAPH_BROWSER` or install the Playwright Chromium headless shell to select a browser.
+Use `pg-page-check --next-dir DIR --plan FILE --groups FILE --project NAME` on a built SPA and invented data, or `pg-page-check --next-url URL --project NAME` after rollout. CI checks 1600×1000, 1024×768 and 390×844, with a failing result for empty, offscreen or horizontally scrolling graphs. Use `pg-page-check --page FILE [--browser PATH] [--width N --height N] [--no-sandbox] [--timeout-s N]` to check a rendered plan page using the vendored graph libraries built into the checker. The checker accepts both the public CDN addresses and the publisher’s versioned local script addresses. The command defaults to 1600×1000 and reports one line per fault. It uses a private loopback address and waits 60 seconds plus 15 seconds per project, unless `--timeout-s` supplies a different wall-clock limit. A timeout reports the last step reached. Use `--no-sandbox` on a host where Chromium cannot start with its sandbox enabled. Set `PLANGRAPH_BROWSER` or install the Playwright Chromium headless shell to select a browser.
 
 From `rust/`, run `cargo test -p pg-page-check -- --include-ignored` to render the generated snapshot and check 1600×1000, 1024×768, and 390×844. Set `PLANGRAPH_BROWSER_NO_SANDBOX=1` on a host that requires `--no-sandbox`. The check sends clicks and keys through Chromium's DevTools pipe. It exercises compact addresses, table and Activity controls, Back and Forward, visible dependency arrows, and a readable selection after reload.
 

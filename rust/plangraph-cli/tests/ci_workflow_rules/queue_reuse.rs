@@ -88,8 +88,8 @@ fn select(
     (job_outputs("select", &step_outputs("sel", written)), log)
 }
 
-/// Whether a top-level conjunct of the condition requires a flag the selection set to false.
-/// A parenthesized group decides nothing here, and an alternative beside the conjuncts refuses.
+/// Every top-level alternative must require a flag set to false.
+/// Unknown conditions, including parenthesized groups, never establish a skip.
 fn skipped(condition: &str, outputs: &BTreeMap<String, String>) -> bool {
     let inner = condition.strip_prefix("${{");
     let inner = inner.and_then(|text| text.strip_suffix("}}"));
@@ -111,14 +111,15 @@ fn skipped(condition: &str, outputs: &BTreeMap<String, String>) -> bool {
             depth == 0 && c != ')'
         })
         .collect();
-    !top.contains("||")
-        && top.split("&&").any(|part| {
+    top.split("||").all(|alternative| {
+        alternative.split("&&").any(|part| {
             part.trim()
                 .strip_prefix("needs.select.outputs.")
                 .and_then(|part| part.strip_suffix(" == 'true'"))
                 .and_then(|flag| outputs.get(flag))
                 .is_some_and(|value| value == "false")
         })
+    })
 }
 
 /// Replay ci-gate's verdict and summary line over a push whose suites were all skipped.
@@ -203,6 +204,11 @@ fn a_push_of_a_passed_merge_group_commit_skips_every_suite_and_the_gate_names_th
     assert!(skipped(wrapped, &outputs));
     let either = "${{ !cancelled() || needs.select.outputs.rust == 'true' }}";
     assert!(!skipped(either, &outputs));
+    let both = "needs.select.outputs.browser == 'true' || needs.select.outputs.ui == 'true'";
+    assert!(skipped(both, &outputs));
+    let mut ui_only = outputs.clone();
+    ui_only.insert("ui".into(), "true".into());
+    assert!(!skipped(both, &ui_only));
     let summary = gate(&outputs);
     assert!(summary.contains(PROOF), "{summary}");
 }

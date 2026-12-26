@@ -2,6 +2,8 @@
 
 #[path = "live_page/config.rs"]
 mod config;
+#[cfg(unix)]
+mod connected;
 #[path = "live_page/export.rs"]
 mod export;
 #[path = "live_page/publish.rs"]
@@ -216,6 +218,18 @@ fn sha(value: &str) -> Option<&str> {
 
 /// Dispatch the live page operations with one result line for each audit.
 pub fn run(args: &[String]) -> i32 {
+    #[cfg(unix)]
+    if let [verb, rest @ ..] = args {
+        if verb == "connected" {
+            return match connected::run(rest) {
+                Ok(ok) => i32::from(!ok),
+                Err(reason) => {
+                    eprintln!("live-page connected: {reason}");
+                    1
+                }
+            };
+        }
+    }
     if let [verb, program, rest @ .., message] = args {
         if verb == "alert" {
             return i32::from(!invoke_alert(program, rest, message));
@@ -225,7 +239,9 @@ pub fn run(args: &[String]) -> i32 {
         [command, flag, _] if command == "publish" && flag == "--page" => command.as_str(),
         [command] if matches!(command.as_str(), "follow" | "check" | "export") => command.as_str(),
         _ => {
-            eprintln!("plangraph live-page follow|check|export|publish --page FILE");
+            eprintln!(
+                "plangraph live-page follow|check|export|publish --page FILE|connected URL COMMIT"
+            );
             return 2;
         }
     };

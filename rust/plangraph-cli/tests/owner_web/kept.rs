@@ -1,7 +1,7 @@
-//! WEB-SAVE-PROOF: a saved answer is kept, over the whole way that we own. Run by hand, since it
-//! needs the built page, a Chromium, PostgreSQL server tools and psycopg in one place:
-//! `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web -- --ignored --exact kept::a_save_is_kept --nocapture`
-use super::kept_parts::{relay, Keeper, Proxy, Service, CONFIG_ENV};
+//! WEB-SAVE-PROOF: a saved answer is kept over the whole way that we own.
+//! It needs the built page, Chromium, PostgreSQL server tools and psycopg:
+//! `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --features web-save-proof --test owner_web -- --exact kept::a_save_is_kept --nocapture`
+use super::kept_parts::{plangraph, relay, Keeper, Proxy, Service, CONFIG_ENV};
 use super::support::{config_text, own_uid, secret, send, Request};
 use plangraph_cli::owner_web::{bind, serve, Config};
 use serde_json::{json, Value};
@@ -102,7 +102,7 @@ fn the_binary_closes_others(root: &Path, text: &str) {
         .replace("proxy_uid = 4000000", &format!("proxy_uid = {other}"))
         .replace("service.sock", "binary.sock");
     std::fs::write(&file, text).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+    let mut child = plangraph()
         .args(["owner", "serve", "--config"])
         .arg(&file)
         .env("HOME", root)
@@ -124,8 +124,12 @@ fn the_binary_closes_others(root: &Path, text: &str) {
     assert!(reply.is_none(), "{reply:?}");
 }
 
+/// Verify that the browser's acknowledged answer survives Keeper and service interruptions.
 #[test]
-#[ignore = "by hand: needs a browser, the built page and PostgreSQL"]
+#[cfg_attr(
+    not(feature = "web-save-proof"),
+    ignore = "needs the page, Chromium and PostgreSQL"
+)]
 fn a_save_is_kept() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_owned();
@@ -150,7 +154,11 @@ fn a_save_is_kept() {
     std::fs::write(&config, &text).unwrap();
     the_binary_closes_others(&root, &text);
 
-    let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui");
+    let ui = std::env::var_os("OWNER_WEB_KEPT_UI").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui"),
+        PathBuf::from,
+    );
+    let report = root.join("playwright.json");
     let login = Arc::new(Mutex::new("owner".to_owned()));
     let mut service = Service::new(config, socket.clone());
     let keeper = Arc::new(Mutex::new(keeper));
@@ -179,11 +187,22 @@ fn a_save_is_kept() {
             "node_modules/@playwright/test/cli.js",
             "test",
             "--project=kept",
+            "--reporter=list,json",
         ])
         .current_dir(&ui)
         .env("OWNER_WEB_KEPT_BASE", &origin)
+        .env("PLAYWRIGHT_JSON_OUTPUT_FILE", &report)
         .status()
         .expect("node runs the browser's part");
     assert!(status.success(), "the browser's part failed");
+    let results: Value = serde_json::from_slice(&std::fs::read(report).unwrap()).unwrap();
+    assert_eq!(
+        results["stats"]["expected"], 1,
+        "expected one passing browser test"
+    );
+    assert_eq!(
+        results["stats"]["skipped"], 0,
+        "the browser test was skipped"
+    );
     drop(keeper);
 }

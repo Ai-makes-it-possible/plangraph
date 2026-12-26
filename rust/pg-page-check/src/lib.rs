@@ -3,6 +3,8 @@
 #[cfg(unix)]
 mod devtools;
 #[cfg(unix)]
+pub mod next;
+#[cfg(unix)]
 mod probe;
 #[cfg(unix)]
 mod server;
@@ -107,10 +109,15 @@ pub fn browser(explicit: Option<PathBuf>) -> io::Result<PathBuf> {
     if let Some(path) = explicit.or_else(|| env::var_os("PLANGRAPH_BROWSER").map(PathBuf::from)) {
         return Ok(path);
     }
-    let cache = env::var_os("HOME")
+    let cache = env::var_os("PLAYWRIGHT_BROWSERS_PATH")
+        .filter(|path| !path.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_default()
-        .join(".cache/ms-playwright");
+        .unwrap_or_else(|| {
+            env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_default()
+                .join(".cache/ms-playwright")
+        });
     fs::read_dir(cache)
         .into_iter()
         .flatten()
@@ -195,23 +202,7 @@ pub fn check_with_options(
 
     let mut server = server::Server::bind()?;
     let mut command = Command::new(browser);
-    command.args([
-        "--headless",
-        "--disable-gpu",
-        "--disable-background-networking",
-    ]);
-    if options.no_sandbox {
-        command.arg("--no-sandbox");
-    }
-    command
-        .arg(format!("--window-size={width},{height}"))
-        .arg(format!(
-            "--user-data-dir={}",
-            scratch.path().join("profile").display()
-        ))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    configure_browser(&mut command, scratch.path(), width, height, options);
     let mut browser = devtools::Browser::launch(&mut command)
         .map_err(|error| Error::other(format!("run Chromium {}: {error}", browser.display())))?;
     let timeout = options.timeout.unwrap_or(Duration::from_secs(60));
@@ -228,6 +219,34 @@ pub fn check_with_options(
             .map(|limit| limit.saturating_sub(started.elapsed())),
         |input, end| browser.devtools.input(input, end),
     )
+}
+
+/// Apply the same Chromium isolation and dimensions to both page probes.
+#[cfg(unix)]
+fn configure_browser(
+    command: &mut Command,
+    scratch: &Path,
+    width: u32,
+    height: u32,
+    options: &Options,
+) {
+    command.args([
+        "--headless",
+        "--disable-gpu",
+        "--disable-background-networking",
+    ]);
+    if options.no_sandbox {
+        command.arg("--no-sandbox");
+    }
+    command
+        .arg(format!("--window-size={width},{height}"))
+        .arg(format!(
+            "--user-data-dir={}",
+            scratch.join("profile").display()
+        ))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
 }
 
 /// The probe requires Chromium's Unix descriptor-based DevTools pipe.

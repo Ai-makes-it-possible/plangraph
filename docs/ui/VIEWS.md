@@ -153,3 +153,29 @@ runs it at 1440x900, 1024x768 and 390x844 unless the line names a size.
 
 - Shows: text size, theme, node budget and other toggles. Every toggle shown has an effect; a toggle without one is removed.
 - [V-SET-1] Changing a setting does not reset the graph (no collapse, no viewport change).
+
+## Legacy view and address inventory
+
+The old page codec also accepts these fields in the query string. Selection and a
+specific project can carry over independently of the old tab. A missing entry keeps
+the old publisher switch available.
+
+<!-- old-view-inventory -->
+| Old view | Old address | New view | Test |
+| --- | --- | --- | --- |
+| Graph | `#pg=graph`, `#v=graph`, `fp=`, `op=`, `oph=` | Projects and `#/project/<project>` | `graph.spec.ts`, `route.test.ts` |
+| Graph expansion state | `gc=`, `cph=`, `cpr=`, `ex=` | missing | missing |
+| Graph filters | `fpr=`, `fph=`, `fst=`, `fow=`, `fop=`, `fl=`, `em=`, `mm=` | One project carries across from `fpr=`. Other old filters are missing. | missing |
+| Sidebar | `sb=`, `so=` | missing | missing |
+| Table | `#v=table`, `#pg=table`, `t_*` | missing | missing |
+| Needs you | `#pg=needs`, `n_*` | missing | missing |
+| Activity | `#pg=activity`, `a_*` | missing | missing |
+| Progress | `#pg=progress` | missing | missing |
+| Hosts | `#pg=hosts` | `#/now` | `now.spec.ts`, `route.test.ts` |
+| Agents | `#pg=agents` | `#/now` | `now.spec.ts`, `route.test.ts` |
+| Knowledge | `#pg=knowledge` | missing | missing |
+| Settings | `#pg=settings` | `#/settings`, legacy tab address missing | missing |
+| Details | `#sel=<key>` or `?sel=<key>` | Item within its project | `details.spec.ts`, `route.test.ts` |
+| Decisions | Decision details in the old plan | missing | missing |
+| Global search | `#q=<text>` | Search is available, legacy search address missing | missing |
+| Unqualified start | `/`, `/plan-cdn.html`, empty hash | `/next/` | `connected::tests::old_address_requires_a_page_or_exact_redirect` |

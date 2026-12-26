@@ -17,7 +17,12 @@ use std::{
     time::Duration,
 };
 
-const USAGE: &str = "usage: plangraph ci ui-check [install|browser|test] [--shard I/N]";
+#[path = "web_ui_fit.rs"]
+mod fit;
+#[path = "web_ui_kept.rs"]
+mod save;
+
+const USAGE: &str = "usage: plangraph ci ui-check [install|browser|test|fit|kept] [--shard I/N]";
 /// The host permits user namespaces to this path only.
 const BWRAP: &str = "/usr/bin/bwrap";
 const PROBE_LIMIT: Duration = Duration::from_secs(60);
@@ -58,6 +63,8 @@ pub(super) enum Step {
     Install,
     Browser,
     Test,
+    Kept,
+    Fit,
 }
 
 /// Which steps to run, and which slice of the browser tests.
@@ -115,6 +122,8 @@ pub(super) fn request(args: &[String]) -> Result<Request, String> {
         ["install"] => vec![Step::Install],
         ["browser"] => vec![Step::Browser],
         ["test"] => vec![Step::Test],
+        ["kept"] if shard.is_none() => vec![Step::Kept],
+        ["fit"] if shard.is_none() => vec![Step::Fit],
         _ => return Err(USAGE.into()),
     };
     Ok(Request { steps, shard })
@@ -218,9 +227,19 @@ pub(super) fn check(request: &Request, place: &Place) -> Result<(), String> {
                 in_jail(&jail, true, node, &[PLAYWRIGHT, "install", "chromium"])?;
             }
             Step::Test => tests(&mut jail, &work, request.shard)?,
+            Step::Kept => save::kept(&mut jail, &tree)?,
+            Step::Fit => fit::check(&mut jail)?,
         }
     }
     Ok(())
+}
+
+/// Resolve a CI input folder before binding it into the jail.
+fn proof_dir(name: &str) -> Result<PathBuf, String> {
+    env::var_os(name)
+        .and_then(|value| fs::canonicalize(value).ok())
+        .filter(|path| path.is_dir())
+        .ok_or_else(|| format!("{name} must name a readable folder"))
 }
 
 /// The sentence of a jail that cannot be made.

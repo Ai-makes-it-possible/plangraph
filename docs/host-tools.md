@@ -97,7 +97,7 @@ commands fail with a cache connection or startup error. The launchers use the
 checkout root to normalize paths in Rust cache keys. `SCCACHE_BASEDIRS` can
 override that root or supply absolute roots for direct Cargo commands. A crate
 that embeds its Cargo manifest or build output paths keeps those paths in its
-cache key.
+cache key. The owner-web save fixture uses the `web-save-proof` feature and the staged CLI in CI.
 `plangraph oversight run --check cargo.cache` reports hits, misses, hit rate
 and error counters for the local service since it started. A missing connection
 raises `oversight.blind`. An error count above zero opens a cache finding.

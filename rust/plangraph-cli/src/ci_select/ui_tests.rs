@@ -177,6 +177,25 @@ fn ci_select_ui_change_selects_no_other_suite_and_no_local_run() {
     assert!(!selection::budget(None, [true; 8])[UI]);
 }
 
+/// The browser save proof must reach the existing required UI job from all its callers.
+#[test]
+fn ci_select_ui_reaches_the_real_save_path_and_rejects_a_failed_proof() {
+    for path in [
+        "ui/src/data/send.ts",
+        "rust/plangraph-cli/src/owner_web/requests.rs",
+        "src/plangraph/keeper/store_answer.py",
+        "src/plangraph/keeper/store_messages.py",
+        "rust/plangraph-cli/tests/owner_web/kept.rs",
+        "rust/pg-page-check/src/next.rs",
+    ] {
+        assert!(select(&[path])[UI], "{path}");
+    }
+    assert_eq!(
+        gate::problems(&needs(false, true, Some("failure")), false, "pull_request"),
+        ["ui: failure"],
+    );
+}
+
 /// Every job green, with the interface selected or not and its job ending as given.
 fn needs(full: bool, selected: bool, result: Option<&str>) -> Value {
     let mut outputs = json!({"full": full.to_string()});

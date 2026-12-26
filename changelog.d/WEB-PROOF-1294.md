@@ -1,0 +1,1 @@
+- Audit the deployed web interface and fleet inventory before retiring the old page, and run prebuilt project-fit and browser save checks in CI.

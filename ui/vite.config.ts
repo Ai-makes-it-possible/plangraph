@@ -13,10 +13,16 @@ function commit() {
   }
 }
 
+const build = process.env.PLANGRAPH_BUILD_SHA || commit()
+
 export default defineConfig({
   base: "./",
-  plugins: [react(), tailwindcss()],
-  define: { __BUILD__: JSON.stringify(process.env.PLANGRAPH_BUILD_SHA || commit()) },
+  plugins: [react(), tailwindcss(), {
+    name: "plangraph-build-stamp",
+    /** Expose the same build revision to anonymous HTTP checks and the rendered shell. */
+    transformIndexHtml: () => [{ tag: "meta", attrs: { name: "plangraph-build", content: build } }],
+  }],
+  define: { __BUILD__: JSON.stringify(build) },
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),

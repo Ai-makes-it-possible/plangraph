@@ -4,7 +4,7 @@
 - base commit. cfe252b6b449883fa748e2d63a37e3bb1f5846eb
 - card SHA-256. 87ab947a123313208fa7de4f534f9ba534950ddf4b9f24b3bc4f69cdad6bf887
 - tree SHA-256. dfe1550031a29cb2f4d4103f760e7f8ff14c8816e169ec5c44ea10aea6e8c3e5
-- evidence_after_deploy. A save through the real login on the live page is not proven.
+- evidence_after_deploy. The owner repeats a save through the deployed login after rollout.
 
 ## Objective
 
@@ -18,12 +18,12 @@ and is read back by the command an agent uses.
 
 ## Tests
 
-- E1, E2 `rust/plangraph-cli/tests/owner_web/kept.rs`, run by hand:
-  `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web -- --ignored --exact kept::a_save_is_kept --nocapture`.
+- E1, E2 `rust/plangraph-cli/tests/owner_web/kept.rs`, run in the first UI shard and locally:
+  `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --features web-save-proof --test owner_web -- --exact kept::a_save_is_kept --nocapture`.
   Real browser, built page, a test proxy that does what `deploy/keeper-proxy/nginx.conf` does, the service
   behind its unix socket as a process of its own, the real keeper daemon on a scratch PostgreSQL.
-- E1 Why by hand: it needs the built page, a Chromium, PostgreSQL server tools and psycopg in one job, which
-  the Rust jobs of CI do not have.
+- E1 The UI shard runs the prebuilt executable with its checked dist and Chromium. The fixture
+  starts its own PostgreSQL and Keeper inside the existing build jail.
 - E2 One part cannot be the installed command: `plangraph owner serve` admits only a peer of another user id,
   and a second user id needs root. The test serves with the library's `bind` and `serve` and admits its own
   user; it also starts the real binary on the same configuration and sees that it closes the test's user.

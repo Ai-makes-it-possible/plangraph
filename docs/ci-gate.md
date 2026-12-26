@@ -71,9 +71,9 @@ runs in the first PostgreSQL shard. After a failed helper both are skipped and
 ### Interface checks
 
 The `ui` job runs the type check, unit tests, build and browser tests of `ui/`
-when a change touches `ui/` or a file of the list `UI_FILES` in
-`ci_select/selection.rs`: `.github/workflows/tests.yml`, the jail and command the
-job runs, and the files the tests of `ui/` read outside it. A test of the
+when a change reaches UI source, browser checks, the owner service or the Keeper
+behind a save. The path rules and `UI_FILES` in `ci_select/selection.rs` also include
+the workflow, jail, PostgreSQL fixture and files the interface tests read. A test of the
 selector searches `ui/` for paths that lead out and fails when the list lacks
 one; a change of `ui/` alone runs that test first in the merge queue. A pull
 request and a merge group with a narrowed selection select the job by the same
@@ -99,8 +99,8 @@ when the browser report is not of the slice that was asked for. Skipped tests do
 not count. Without Linux's bubblewrap there is no check: on
 Windows the command says so and ends with 1.
 
-The first pull request with this job is judged by a base gate that does not know
-it; the step `Gate (jobs added beside the suites)` requires it there.
+Both browser jobs download the checker built by `web-tools`. The first UI shard
+also runs `plangraph ci ui-check fit` on the checked build and `plangraph ci ui-check kept` with disposable PostgreSQL. Both use the same offline build jail.
 
 ### PR repository guards
 
