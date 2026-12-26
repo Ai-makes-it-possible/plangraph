@@ -225,7 +225,7 @@ fn row(rows: &str, expected: &str) {
 #[test]
 fn empty_home_reports_each_missing_requirement() {
     let fixture = Fixture::new();
-    fixture.registry("coding-vm", true, true);
+    non_writer::register(&fixture, "coding-vm", true, true);
     let rows = fixture.run(&["check"], Some("DELL-BUILD"), 1);
     for package in PACKAGES.split_whitespace() {
         row(&rows, &format!("linux-packages {package} missing"));
@@ -287,7 +287,7 @@ fn snapshot(root: &Path) -> Vec<FileSnapshot> {
 #[test]
 fn apply_repairs_only_missing_components_and_then_skips() {
     let fixture = Fixture::new();
-    fixture.registry("ws-build", false, true);
+    non_writer::register(&fixture, "ws-build", false, true);
     fixture.satisfy_other_packages();
     let rows = fixture.run(&["apply", "--dry-run"], None, 0);
     row(&rows, "linux-packages jq would-install");
@@ -298,7 +298,7 @@ fn apply_repairs_only_missing_components_and_then_skips() {
     assert!(!fixture.calls().contains("apt "));
     fs::remove_file(fixture.config.join("hosts.json")).unwrap();
     fixture.run(&["apply", "--component", "bootstrap-files"], None, 0);
-    fixture.registry("ws-build", false, true);
+    non_writer::register(&fixture, "ws-build", false, true);
     let home = snapshot(&fixture.home);
     let rows = fixture.run(&["apply"], None, 0);
     row(&rows, "linux-packages jq installed");
@@ -341,7 +341,7 @@ fn apply_repairs_only_missing_components_and_then_skips() {
     assert!(fixture.dump.symlink_metadata().unwrap().is_symlink());
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 
-    fixture.registry("coding-vm", true, false);
+    non_writer::register(&fixture, "coding-vm", true, false);
     for (component, requirement) in [
         ("keeper-dump-folder", "PG_KEEPER_BACKUP_DIR"),
         ("land-app", "land_app.key_file"),
@@ -356,7 +356,7 @@ fn apply_repairs_only_missing_components_and_then_skips() {
 fn unknown_host_does_not_touch_home() {
     let fixture = Fixture::new();
     let registry_path = fixture.config.join("hosts.json");
-    let registry = fixture.registry("ws-build", false, true);
+    let registry = non_writer::register(&fixture, "ws-build", false, true);
     let mut unknown = registry.clone();
     unknown["self"] = json!("coding-vm");
     let mut inventory = registry.clone();
@@ -396,3 +396,5 @@ fn unknown_host_does_not_touch_home() {
         }
     }
 }
+#[path = "setup_components/non_writer.rs"]
+mod non_writer;

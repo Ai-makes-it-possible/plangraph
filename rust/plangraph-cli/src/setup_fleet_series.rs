@@ -1,6 +1,12 @@
 //! Install the fleet sampler shipped beside the release CLI and inspect its published evidence.
 use super::{oversight::configure_units, Mode};
-use crate::atomic;
+use crate::{
+    atomic,
+    deploy_manifest::{
+        systemd::{HostSystemctl, Properties, Systemctl},
+        Scope,
+    },
+};
 use pg_worker_core::{admission, fleet_collect, fleet_series, hosts::HostRegistry};
 use std::{env, fs, io, os::unix::fs::PermissionsExt, path::Path};
 
@@ -26,6 +32,7 @@ pub(super) fn run(
     let mut rows = Vec::new();
     let program = install_program(home, mode);
     let eligible_to_apply = mode != Mode::Apply || program.is_ok();
+    let program_current = matches!(program, Ok("ok"));
     match program {
         Ok(status) => rows.push(format!("{COMPONENT} .local/bin/{COMPONENT} {status}")),
         Err(error) => {
@@ -33,7 +40,9 @@ pub(super) fn run(
             rows.push(format!("{COMPONENT} program {error}"));
         }
     }
-    if eligible_to_apply {
+    if eligible_to_apply
+        && !(mode == Mode::Apply && program_current && units_current(home, &mut rows))
+    {
         if let Err(error) = configure_units(home, mode, &mut rows, COMPONENT, &SOURCES) {
             report.0 = 2;
             rows.push(format!("{COMPONENT} {error}"));
@@ -49,6 +58,29 @@ pub(super) fn run(
     report
         .1
         .extend(rows.into_iter().map(|row| format!("{here} {row}")));
+}
+
+/// Skip activation only when the installed units and the systemd manager agree.
+fn units_current(home: &Path, rows: &mut Vec<String>) -> bool {
+    let mut checked = Vec::new();
+    if configure_units(home, Mode::Check, &mut checked, COMPONENT, &SOURCES).is_err()
+        || checked.iter().any(|row| row.ends_with(" drift"))
+        || !SOURCES.iter().all(|(unit, _)| {
+            HostSystemctl.show(Scope::User, unit).is_ok_and(|text| {
+                let props = Properties::parse(&text);
+                props.get("NeedDaemonReload") == Some("no")
+                    && if unit.ends_with(".timer") {
+                        props.get("ActiveState") == Some("active")
+                    } else {
+                        props.get("Result") == Some("success")
+                    }
+            })
+        })
+    {
+        return false;
+    }
+    rows.extend(checked);
+    true
 }
 
 /// Install a staged release executable, using the same binary path the service invokes.
@@ -69,16 +101,26 @@ fn install_program(home: &Path, mode: Mode) -> io::Result<&'static str> {
             ))
         };
     }
-    if installed && fs::canonicalize(&source)? == fs::canonicalize(&target)? {
+    if installed && same_program(&source, &target)? {
         return Ok("ok");
     }
     if mode == Mode::Apply {
         fs::create_dir_all(target.parent().expect("program directory"))?;
         let _lock = atomic::lock(&target)?;
+        if executable(&target)? && same_program(&source, &target)? {
+            return Ok("ok");
+        }
         let mut input = fs::File::open(source)?;
         atomic::publish_executable_with(&target, |file| io::copy(&mut input, file).map(|_| ()))?;
     }
     Ok(if installed { "updated" } else { "installed" })
+}
+
+/// A staged release may contain a separate copy of the installed executable.
+fn same_program(source: &Path, target: &Path) -> io::Result<bool> {
+    Ok(fs::canonicalize(source)? == fs::canonicalize(target)?
+        || fs::metadata(source)?.len() == fs::metadata(target)?.len()
+            && fs::read(source)? == fs::read(target)?)
 }
 
 /// An absent executable is drift. Unsafe or unreadable paths are an error.

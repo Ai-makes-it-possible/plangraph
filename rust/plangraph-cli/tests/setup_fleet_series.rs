@@ -5,7 +5,11 @@ use pg_worker_core::{
     fleet_series::{self, Sample},
 };
 use serde_json::json;
-use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+use std::{
+    fs,
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    process::Command,
+};
 
 /// Setup installs and enables the manifest timer, and names the host with stale or missing evidence.
 #[test]
@@ -34,8 +38,13 @@ fn setup_fleet_series_installs_and_checks_every_worker() {
 printf '%s\n' "$*" >> "$CALLS"
 [ "$1" = --user ] || exit 9
 case "$2" in
-    daemon-reload|enable|start) exit 0 ;;
-    is-enabled) [ -f "$HOME/.config/systemd/user/pg-fleet-series.timer" ]; exit $? ;;
+    daemon-reload|start) exit 0 ;;
+    enable) : > "$CALLS.enabled"; : > "$CALLS.active" ;;
+    is-enabled)
+        [ -f "$CALLS.enabled" ] && [ -f "$HOME/.config/systemd/user/pg-fleet-series.timer" ] ;;
+    show)
+        printf '%s\n' NeedDaemonReload=no Result=success
+        if [ -f "$CALLS.active" ]; then printf '%s\n' ActiveState=active; fi ;;
     *) exit 9 ;;
 esac
 "#,
@@ -80,11 +89,48 @@ esac
     assert!(fs::read_to_string(systemd.join("pg-fleet-series.service"))
         .unwrap()
         .contains("ExecStart=%h/.local/bin/pg-fleet-series sample"));
-    assert!(fs::read_to_string(root.path().join("systemctl-calls"))
+    let calls = || fs::read_to_string(root.path().join("systemctl-calls")).unwrap();
+    let initial_calls = calls();
+    assert!(initial_calls.contains("--user enable --now pg-fleet-series.timer"));
+
+    let timer = systemd.join("pg-fleet-series.timer");
+    let service = systemd.join("pg-fleet-series.service");
+    let snapshot = || {
+        [&program, &service, &timer].map(|path| {
+            let meta = fs::metadata(path).unwrap();
+            (meta.ino(), meta.ctime(), meta.ctime_nsec())
+        })
+    };
+    let installed = snapshot();
+    let repeated = setup("apply");
+    assert!(repeated.status.success(), "{repeated:?}");
+    assert_eq!(
+        snapshot(),
+        installed,
+        "repeat apply rewrote installed files"
+    );
+    let repeated_calls = calls();
+    let added = repeated_calls.strip_prefix(&initial_calls).unwrap();
+    assert!(
+        added.lines().all(|line| {
+            line.starts_with("--user is-enabled ") || line.starts_with("--user show ")
+        }),
+        "repeat apply changed unit state: {added}"
+    );
+
+    fs::remove_file(root.path().join("systemctl-calls.active")).unwrap();
+    let restarted = setup("apply");
+    assert!(restarted.status.success(), "{restarted:?}");
+    assert_eq!(
+        snapshot(),
+        installed,
+        "timer repair rewrote installed files"
+    );
+    assert!(calls()
+        .strip_prefix(&repeated_calls)
         .unwrap()
         .contains("--user enable --now pg-fleet-series.timer"));
 
-    let timer = systemd.join("pg-fleet-series.timer");
     let saved_timer = fs::read(&timer).unwrap();
     fs::remove_file(&timer).unwrap();
     let missing = setup("check");
