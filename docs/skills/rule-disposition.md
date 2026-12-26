@@ -72,8 +72,8 @@ role card.
 | R-batch-01 | card | role card: batch | [Batch formation and ownership](../../skills/phase-batch-orchestration/SKILL.md#form-the-batch). |
 | R-batch-02 | card | role card: batch | [Batch brief](../../skills/phase-batch-orchestration/SKILL.md#form-the-batch) and [Run values](../../skills/batch-writer/SKILL.md). |
 | R-batch-03 | card | role card: batch | [Writer gates](../../skills/batch-writer/SKILL.md#when-all-items-are-committed). |
-| R-batch-04 | card | role card: batch | [Writer repair limit](../../skills/batch-writer/SKILL.md#when-all-items-are-committed) and [deployed admission backstop](../native-writer-progress-admission.md). |
-| R-batch-05 | card | role card: batch | [Independent review policy](../../skills/batch-writer/SKILL.md#review-policy). |
+| R-batch-04 | card | role card: batch | [Batch-writer repair limit and runner ceiling](../../skills/batch-writer/SKILL.md#when-all-items-are-committed). |
+| R-batch-05 | card | role card: batch | [Counted queue review](../landing-train.md) and [independent review policy](../../skills/batch-writer/SKILL.md#review-policy). |
 | R-batch-06 | card | role card: batch | Bind writer ACCEPT or REQUEST_CHANGES to the full head SHA. The review skill holds the current seat formats and the G3 switch to one Rust grammar. |
 | R-batch-07 | card | role card: batch | D-5946 disk floor 5 GB, stop 2 GB |
 | R-batch-08 | card | role card: batch | D-5952 spawner host placement, no local launcher |
@@ -82,7 +82,7 @@ role card.
 | R-batch-11 | card | role card: batch | Report the event and evidence in the same beat. The orchestrator deduplicates against existing lessons and assigns the fix. |
 | R-batch-12 | card | role card: batch | [Live proof, closure and cleanup](../../skills/phase-batch-orchestration/SKILL.md#land-and-prove). |
 | R-batch-14 | code | rust/pg-policy/tests/plan_item_trailers.rs::part_description_flags_every_key_missing_a_commit_trailer | D-6054 warn for every named key without a writer trailer |
-| R-batch-15 | card | role card: batch | D-6054 plan-order dry-run proof before DONE |
+| R-batch-15 | card | role card: batch | D-6054 plan-order dry-run before DONE, with live proof or an eligible no-deploy close. |
 | R-batch-16 | card | role card: batch | facts-first briefs; measured 2026-12-05 package runs |
 | R-batch-17 | card | role card: batch | [Review deltas and unchanged coverage](../../skills/batch-writer/SKILL.md#review-policy). |
 | R-batch-18 | card | role card: batch | [Writer gates](../../skills/batch-writer/SKILL.md#when-all-items-are-committed) and [landing evidence](../../skills/phase-batch-orchestration/SKILL.md#land-and-prove). |

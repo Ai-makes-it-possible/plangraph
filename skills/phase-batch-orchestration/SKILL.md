@@ -51,9 +51,9 @@ for spec depth, evidence and the remaining fields.
 | --- | --- | --- |
 | Pick | `plangraph feed` | Item keys, wish, reason and card |
 | Place and claim | `pg-spawnd` admission | Computer, repository, branch, claim epochs and run ID |
-| Write and check | `pg-spawnd batch-steps` | Exact head, gate results and saved step |
+| Write and check | A batch card binds `batch_steps` for `pg-spawnd batch-steps`. An ordinary feeder launch starts an `implement` worker without that binding, so its driver runs the later steps. | Exact head, gate results and saved step |
 | Review | Coordinator and `pg-spawnd` | Head-bound votes under the applicable review path |
-| Land | `batch-steps` and `plangraph land-queue` via GitHub's queue | PR, head, merge commit and time |
+| Land | `plangraph land-queue` counts only votes from families that wrote nothing in the head. A mixed GPT and Claude head with reciprocal votes goes through the attended session's `plangraph land-train queue-admit`. | PR, head, merge commit and time |
 | Install and watch | `plangraph-host-sync` | Receipt, check result and watch time for each goal and computer |
 | Close or reopen | Keeper close gate | Merged, installed, proof missing or done |
 | Show | Plan page | One line per batch with proof or why it waits |
@@ -81,13 +81,15 @@ sooner. A refusal is a blocker with its saved reason.
 
 Follow AGENTS.md for guarded paths and queue capacity. Run required CI through the production
 pull request and the merge queue. A red pull request leaves the queue for repair on its branch.
-Hold ordinary admissions until the latest main test run is completed green at the tip. A GO row naming the exact head
-and `EXCEPTION:main-red-fix` can admit a repair with its own green CI and review. Apply the
+Hold ordinary admissions until the latest main test run is completed green at the tip. A red-main repair needs
+an exact-head GO row, green CI and review. For `land-queue`, put `EXCEPTION:main-red-fix` on its own line
+in the pull request body. Apply the
 [checkpoint size check](../../docs/checkpoints/checkpoint-size.md) when packaging trial checkpoints.
 
-Close only after the real chain runs and each goal has recorded live proof on each computer
-where it runs. Pass the installation and watch receipts to Keeper's close gate, including on
-manual and decision-row closes. Preserve proof still missing as a visible wait. Reopen when
+An authorized named merge-close can mark the item done while deployment is pending.
+Settle deployment separately with installation and live-watch proof for each goal on
+each computer where it runs. See [Keeper deployment state](../../docs/specs/KEEPER-STATE-DEPLOYED.md).
+Preserve proof still missing as a visible wait. Reopen when
 the proof fails. Run one real small batch end to end every night. The first fault stops new
 batches of that chain and goes first in the day's work. Repair it in the program that owns
 the failing step before admitting further work on the chain.

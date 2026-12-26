@@ -65,7 +65,7 @@ Isolated seats use the launcher's open and done lesson extracts without fetching
 10. On REQUEST_CHANGES: fix every confirmed HIGH and MED finding together or refute it
     with evidence, following "Fix round". Stop after three repair rounds and report unresolved
     findings to the overseer, both in the writer's REVIEW_CMD loop and in coordinated repair.
-    Otherwise repeat step 7 within ROUND_CAP. Native driver and feeder admission caps at 8 and can refuse sooner.
+    Otherwise repeat step 7 within ROUND_CAP. The `batch-steps` loop can reach 8 reviews (7 fixes), and admission can refuse sooner.
     After ACCEPT make no further commit.
 
 ## Review policy
@@ -78,9 +78,9 @@ Isolated seats use the launcher's open and done lesson extracts without fetching
 - First question of each reading: does the real path call it from the trigger to the visible
   result, and is the old way gone? Name the caller as `path::Symbol`. Uncalled code and
   duplicate implementations are HIGH unless the brief names the part that connects or removes them.
-- Follow [AGENTS.md](../../AGENTS.md#branches-and-landing) for independent votes. Route Muse Ember,
-  then Gemini with quota, then Claude Sonnet 5.6 high for GPT changes or GPT 6.2 Sol for
-  Claude changes. Skip unavailable legs. Cover the whole diff and every guarded path.
+- Follow [AGENTS.md](../../AGENTS.md#branches-and-landing) for votes. For manual selection, route Muse Ember,
+  then Gemini with quota, then Claude Sonnet 5.6 high for GPT changes or GPT 6.2 Sol for Claude changes, skipping unavailable legs,
+  while counted split review uses [its own seat chain](../../rust/worker-core/src/review_part_acceptance.rs). Cover the whole diff and every guarded path.
   Credit hand-resolved merges to their resolver. Bind votes to the exact head.
 
 ## Never

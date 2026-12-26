@@ -8,10 +8,10 @@ R-batch-02: Render the brief and run values from the batch-writer skill.
   (why: fixed fields let the driver check completion; source: skills/batch-writer/SKILL.md)
 R-batch-03: Use the batch-writer gates.
   (why: check the candidate before accepting it; source: skills/batch-writer/SKILL.md)
-R-batch-04: Follow the batch-writer repair limit. The deployed driver has a separate ceiling of 8.
-  (why: admission can refuse earlier; source: docs/native-writer-progress-admission.md)
-R-batch-05: Use `plangraph review` for counted independent review under the batch-writer policy.
-  (why: exact-head evidence travels with the candidate; source: skills/batch-writer/SKILL.md)
+R-batch-04: Follow the [batch-writer repair limit](../../batch-writer/SKILL.md#when-all-items-are-committed).
+  (why: the coordinator owns the repair limit; source: skills/batch-writer/SKILL.md)
+R-batch-05: Use `plangraph land-train review-queued` for counted split review and `plangraph review` for ordinary review.
+  (why: counted review needs a joined receipt; source: rust/plangraph-cli/src/land/review_retry.rs)
 R-batch-06: Use the review skill's exact-head verdict format.
   (why: bind review evidence to the head it covers; source: skills/review/SKILL.md)
 R-batch-07: Admit runs only with at least 5 GB free on `/` on every host; stop running writers at 2 GB free, with no percentage threshold.
@@ -83,7 +83,7 @@ R-batch-14: Every writer commit fixing or implementing keeper items carries one
   --item-text PART.txt`; CI reads the PR title/body from the GitHub event.
   Coverage policy: `rust/pg-policy/src/plan_items.rs`, called by `tools/ci_commit_gate.py`.
   (why: parent-only trailers prevent close-merged proof; source: D-6054)
-R-batch-15: After the live proof is recorded, run `pg close-merged KEY GO-D-ID`
-  without `--apply` for every item being reported DONE. Require a proposed transition
-  to done. On refusal report the key and exact refusal reason.
+R-batch-15: Preview `pg close-merged KEY GO-D-ID` without `--apply` before reporting an item DONE.
+  An item without a `Live:` clause may close with a valid `no deploy needed:` declaration or a docs-only landed diff.
+  Other items need live proof. Require a proposed transition to done and report the key and exact reason on refusal.
   (why: merged fixes need verifiable keeper evidence; source: D-6054)
