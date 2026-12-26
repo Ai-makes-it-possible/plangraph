@@ -293,7 +293,8 @@ files and notes/PR/CI metadata, rendering string done criteria as plain text and
 `run_kind` to `native-codex` and `base_ref` to `refs/heads/main`; it also includes
 repo, item key, review directory, files and the policy token estimate. Successful prompts
 and cards remain in private `launch-*` directories beside the event log for the
-asynchronous spawner. If the launcher never starts, or returns a definitive
+asynchronous spawner. The card names the epochs the feeder holds in `claim_epochs`, so the
+[lane guard](native-writer-progress-admission.md#claim-before-start) starts under them. If the launcher never starts, or returns a definitive
 refusal or final failure, the feeder releases only the epochs this attempt
 claimed. Failed compensation is recorded in the event.
 Receipts are parsed before exit codes. Valid queued (exit 5) and unknown (exit 1)
@@ -745,6 +746,8 @@ back to WSL memory with its usual floor.
 The configured per-host writer cap bounds live RAM and CPU-based slots. The
 capacity line reports the effective limit and the decision's `limits` object
 reports the configured cap, provider quota reading and floor, and landing backlog.
+The spawn card carries the cap as `writer_cap`, and the spawner checks it again
+under its own lock against [every writer of the computer](placement-rules.md#native-writer-places).
 
 The CLI checks native batch scope through `pg-spawnd native-writer-policy
 duplicate-batch` before placement. The read-only check refuses a batch with

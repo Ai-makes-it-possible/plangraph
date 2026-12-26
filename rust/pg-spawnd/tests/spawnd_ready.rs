@@ -3,6 +3,8 @@
 #[path = "common/binary.rs"]
 mod binary;
 mod common;
+#[path = "spawnd_ready/serves.rs"]
+mod serves;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 

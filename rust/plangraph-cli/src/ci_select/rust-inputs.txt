@@ -171,6 +171,8 @@ deploy/systemd/plangraph-agents-view.timer
 docs/setup.md
 setup/manifest.toml
 setup/placement-rules.schema.toml
+setup/proxy.Dockerfile
+setup/runner.Dockerfile
 src/plangraph/web/agents_schema.json
 src/plangraph/web/page_stamp.js
 src/plangraph/config/prompt_transport_v1.json
