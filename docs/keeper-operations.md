@@ -300,6 +300,25 @@ these refusals and exit 2. Other validation failures still refuse atomically;
 `kp check` prints `CANCELLED-GATE-DEP <gate> -> <dependency>` for gates and goals,
 including frozen ones. JSON exposes `cancelled_gate_deps`; `--strict` exits 1.
 
+### Batch graph reads
+
+The native Keeper installs the batch hooks before accepting HTTP requests.
+An eligible `apply_ops` reads the committed graph while the HTTP request lock
+is free. The first oversight check confirms a prefetched refusal once against
+current rows before recording a denial. The write transaction checks the
+snapshot position before the second oversight check. If it changed, the daemon
+compares item values and dependency pairs in SQL and reloads affected keys. If the
+position is unavailable, it reads the graph under the lock. The batch
+refreshes affected item and dependency rows as writes occur. A savepoint
+rollback invalidates the rows changed by that operation so the next operation
+reads their restored state. Slice creation's read-only parent lookup keeps
+the held graph available. The final validation still runs before commit.
+
+The `request_timing` line for `apply_ops` includes `changes` and
+`whole_item_reads`. The read count includes a discarded snapshot and any
+other whole item reads during that request. An unsupported `Idempotency-Key`
+is refused before the graph reader opens.
+
 ### Claude Code review witnesses
 
 Install the Rust `pg-seat-evidence` binary alongside the keeper. Attach evidence
