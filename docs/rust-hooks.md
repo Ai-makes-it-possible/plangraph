@@ -281,7 +281,8 @@ pushing checkout's Python interpreter remains available to launch preflight.
 Rust regressions in `pg-policy`'s `pushed_tree` integration target exercise these
 paths by feeding the real hook Git's ref records from isolated repositories.
 
-See [context guard transcript usage](guard-hooks.md#context-guard-transcript-usage).
+See [context guard transcript usage](guard-hooks.md#context-guard-transcript-usage) and the
+[coordinator's recovery budget and handover limits](guard-hooks.md#coordinator-compaction-hooks).
 
 ## Detached HEAD audit
 

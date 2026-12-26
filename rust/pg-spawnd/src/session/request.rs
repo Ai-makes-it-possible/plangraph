@@ -203,6 +203,10 @@ pub(super) fn launch(mut args: Vec<String>, paths: &Paths, out: &mut dyn Write) 
                 return Ok(2);
             }
         };
+        if request.compaction.is_none() && request.args.option("state-file").is_some() {
+            eprintln!("fleet-launch: --state-file requires a compacting role");
+            return Ok(2);
+        }
     }
     let numbered = request.numbered_writer_name().is_some();
     if peer_resume && !numbered {

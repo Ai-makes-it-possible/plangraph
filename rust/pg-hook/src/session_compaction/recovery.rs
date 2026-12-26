@@ -8,8 +8,9 @@ use std::{
 };
 
 const READ_LIMIT: u64 = 64 * 1024;
-const SECTION_LIMIT: usize = 6 * 1024;
-const NAME_LIMIT: usize = 1024;
+// Leave room below 10,000 bytes for the JSON envelope, paths and notices.
+const SECTION_LIMIT: usize = 3800;
+const NAME_LIMIT: usize = 512;
 
 /// Name both sources before adding available text, so truncation cannot hide either file.
 pub(super) fn context(record: Option<&Value>) -> String {
@@ -19,7 +20,7 @@ pub(super) fn context(record: Option<&Value>) -> String {
     let brief = record["prompt_file"].as_str();
     let state = record["state_file"].as_str();
     let mut text = format!(
-        "After compaction, recover your open orders. Brief: {:?}. Now state: {:?}.",
+        "After compaction, recover your open orders. Brief: {}. Now state: {}.",
         name(brief),
         name(state)
     );
@@ -36,20 +37,20 @@ pub(super) fn context(record: Option<&Value>) -> String {
                     Some(body.as_str())
                 };
                 if let Some(section) = section {
-                    text.push_str(&format!("\n\n{label}\n{}", bounded(section, SECTION_LIMIT)));
-                    if section.len() > SECTION_LIMIT || clipped && body.ends_with(section) {
+                    let excerpt = bounded(section, SECTION_LIMIT);
+                    text.push_str(&format!("\n\n{label}\n{excerpt}"));
+                    if excerpt.len() < section.len() || clipped && body.ends_with(section) {
                         text.push_str("\n[truncated]");
                     }
+                } else if clipped {
+                    text.push_str("\nNow heading not found in the first 64 KiB [truncated]. Read the state file for the rest.");
                 } else {
-                    text.push_str(&format!(
-                        "\n{label} heading unavailable in {:?}.",
-                        name(Some(path))
-                    ));
+                    text.push_str("\nNow heading unavailable in the state file.");
                 }
             }
             Err(error) => text.push_str(&format!(
-                "\n{label} file {:?} unavailable: {error}.",
-                name(Some(path))
+                "\n{label} file unavailable: {}.",
+                bounded(&error.to_string(), 256)
             )),
         }
     }
@@ -129,12 +130,32 @@ fn fence_marker(line: &str) -> Option<(u8, usize)> {
     (width >= 3).then_some((mark, width))
 }
 
-/// Shorten UTF-8 at a character boundary within a byte budget.
-fn bounded(text: &str, limit: usize) -> &str {
-    &text[..text.floor_char_boundary(limit.min(text.len()))]
+/// Shorten text at a character boundary within its JSON string byte budget.
+fn bounded(text: &str, mut limit: usize) -> &str {
+    for (offset, ch) in text.char_indices() {
+        let size = match ch {
+            '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+            '\0'..='\u{1f}' => 6,
+            _ => ch.len_utf8(),
+        };
+        let Some(remaining) = limit.checked_sub(size) else {
+            return &text[..offset];
+        };
+        limit = remaining;
+    }
+    text
 }
 
 /// Show a bounded path or the missing field.
-fn name(path: Option<&str>) -> &str {
-    path.map_or("(not configured)", |path| bounded(path, NAME_LIMIT))
+fn name(path: Option<&str>) -> String {
+    let Some(path) = path else {
+        return "(not configured)".into();
+    };
+    let display = format!("{path:?}");
+    let excerpt = bounded(&display, NAME_LIMIT);
+    if excerpt.len() < display.len() {
+        format!("{excerpt}…\"")
+    } else {
+        display
+    }
 }

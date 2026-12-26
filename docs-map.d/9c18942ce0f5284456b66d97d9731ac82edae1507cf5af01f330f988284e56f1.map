@@ -1,1 +1,1 @@
-rust/pg-hook/src/secret_read_case.rs -> docs/rust-hooks.md
+rust/pg-hook/src/secret_read_case.rs -> docs/guard-hooks.md

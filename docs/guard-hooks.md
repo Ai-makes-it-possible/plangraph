@@ -35,14 +35,17 @@ the executable. The [launcher profile](spawner-sessions.md#compaction-window-of-
 registers it for `SessionStart` with source `compact` and for `PostToolUse`.
 
 After compaction the hook names both source files and returns the brief and the Markdown
-`Now` section from the state file, up to 6 KiB each. A missing file or section is named in
-the response and the session continues.
+`Now` section from the state file in a single JSON response under 10,000 bytes. Both
+excerpts have their own share of the budget, including JSON escapes. The response identifies
+missing files and sections, and reports when the `Now` heading lies outside its 64 KiB read window.
 
 PostToolUse uses `pg-spawnd context-usage TRANSCRIPT --compactions CURSOR_JSON` to read
-context fill and incrementally count complete `compact_boundary` system rows. It orders
-handover when either launch limit is reached and reports unreadable evidence. Reaching the
-hard cap still emits the hard-cap warning and the ready command. PreToolUse still checks
-the ready lock.
+context fill and incrementally count complete `compact_boundary` system rows. The reader
+skips malformed and oversized rows, retains the count of readable boundaries and reports
+the gaps. An unfinished scan exposes a lower bound that can establish a reached limit.
+The hook announces each newly reached limit and new evidence diagnostics. A recent direct
+operator turn holds PostToolUse notices for the launch's attendance window. The hard-cap
+warning and ready command apply outside that window. PreToolUse still checks the ready lock.
 
 ## Session hook installation
 

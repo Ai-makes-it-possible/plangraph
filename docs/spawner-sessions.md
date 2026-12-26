@@ -186,14 +186,18 @@ When `FLEET_HOST_POLICY` selects a host policy file, use that file for role memb
 and compaction limits. Opt in by listing the role in `worker_roles` and adding an object under
 `compacting_roles` keyed by role. An empty object selects five compactions and 24 hours.
 Set positive integer `max_compactions` or `max_age_s` to override either limit.
-Set `state_file` in that object or pass `--state-file PATH` with the launch. The explicit
+Set `state_file` in that object or pass `--state-file PATH` with the launch of an opted-in role.
+The launcher refuses the flag for roles without a compaction profile. The explicit
 argument takes precedence, followed by the saved launch record on respawn and then the policy.
-Relative state paths resolve against the session's working directory.
+Relative state paths resolve against the session's working directory. The recorded age starts
+at launch, stays with the same session ID on resume, and starts fresh for a successor.
 
 The coordinator profile is `<state>/launch-settings/compacting-<role>.json`. It registers
 the [compaction hooks](guard-hooks.md#coordinator-compaction-hooks) and binds their private
 session override to the numbered launch record. Use `ctx_guard_session.py` for the existing
 ready lock. The session override suppresses that wrapper's PostToolUse guidance.
+Hosts that register `context_guard.py` directly ignore this override and still issue the legacy
+handover orders. Register `ctx_guard_session.py` to honor the override.
 Workers without a `compacting_roles` entry still compact in place with the wrapper off.
 A failed override write warns for those workers and fails the launch command for a coordinator.
 

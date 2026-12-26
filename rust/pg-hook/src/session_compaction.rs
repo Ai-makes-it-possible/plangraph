@@ -1,5 +1,6 @@
 //! Post-compaction recovery and handover guidance for opted-in Claude launches.
 
+mod attendance;
 mod recovery;
 
 use serde_json::{json, Value};
@@ -11,7 +12,10 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use pg_worker_core::run::record_io::atomic_write_private;
+use pg_worker_core::{
+    lockfile::{lock_private, LockError},
+    run::{record_file::open_record, record_io::atomic_write_private},
+};
 
 const INPUT_LIMIT: u64 = 1024 * 1024;
 const RECORD_LIMIT: u64 = 256 * 1024;
@@ -64,11 +68,8 @@ pub fn run(directory: &Path, input: impl Read, mut output: impl Write) -> io::Re
 /// Read a small JSON document from a regular file.
 fn read_json(path: &Path) -> Value {
     let result = || -> io::Result<Value> {
-        if !fs::metadata(path)?.is_file() {
-            return Err(io::Error::other("record is not a regular file"));
-        }
         let mut bytes = Vec::new();
-        fs::File::open(path)?
+        open_record(path)?
             .take(RECORD_LIMIT + 1)
             .read_to_end(&mut bytes)?;
         if bytes.len() as u64 > RECORD_LIMIT {
@@ -112,15 +113,39 @@ fn post_tool(
     guard: &Value,
     record: Option<&Value>,
 ) -> Option<String> {
+    // Parallel tool events must advance one cursor and publish each notice once.
+    let lock_path = directory.join(format!("{sid}.compaction.lock"));
+    let _lock = match lock_private(&lock_path, Duration::from_secs(3)) {
+        Ok(lock) => Some(lock),
+        Err(LockError::Timeout) => return None,
+        Err(error) => {
+            eprintln!("session-compaction: cannot lock notice state: {error}");
+            None
+        }
+    };
     let evidence = usage(directory, sid, event);
+    let notice_path = directory.join(format!("{sid}.compaction-notice.json"));
+    let guard_state = state_home().map(|path| path.join("autoos/ctx-guard"));
+    let warning = guard_state
+        .as_ref()
+        .map(|path| path.join(format!("{sid}.json")));
+    if let Some(state) = &guard_state {
+        let lease = state.join(format!("{sid}.attended.json"));
+        if attendance::refresh(&lease, event, guard) {
+            let _ = fs::remove_file(notice_path);
+            if let Some(warning) = warning {
+                let _ = fs::remove_file(warning);
+            }
+            return None;
+        }
+    }
+    let previous = read_json(&notice_path);
     let mut diagnostics = Vec::new();
     let mut reasons = Vec::new();
     let usage = evidence.as_ref().ok();
     let fill = usage.and_then(|usage| usage["fill"].as_u64());
     let hard = guard["hard"].as_u64().filter(|&hard| hard > 0);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok();
-    let warning =
-        state_home().map(|state| state.join("autoos/ctx-guard").join(format!("{sid}.json")));
     let record = record.unwrap_or(&Value::Null);
     let hard_reached = fill.zip(hard).filter(|(ctx, hard)| ctx >= hard);
     let mut hard_warning = false;
@@ -144,12 +169,19 @@ fn post_tool(
         let _ = fs::remove_file(warning);
     }
     let limits = &record["compaction_limits"];
-    let count = usage.and_then(|usage| usage["count"].as_u64());
+    let exact = usage.and_then(|usage| usage["count"].as_u64());
+    let lower = usage.and_then(|usage| usage["count_lower_bound"].as_u64());
+    let count = exact.or(lower);
+    let mut over_count = previous["over_count"] == true;
     if let Some((count, limit)) = count.zip(positive(&limits["max_compactions"])) {
         if count >= limit {
             reasons.push(format!("{count} compactions (limit {limit})"));
+            over_count = true;
+        } else if exact.is_some() {
+            over_count = false;
         }
-    } else {
+    }
+    if exact.zip(positive(&limits["max_compactions"])).is_none() {
         let cause = match &evidence {
             Ok(usage) => usage["count_error"]
                 .as_str()
@@ -159,11 +191,16 @@ fn post_tool(
         };
         diagnostics.push(format!("Compaction count unavailable: {cause}."));
     }
+    if let Some(gap) = usage.and_then(|usage| usage["count_gap"].as_str()) {
+        diagnostics.push(format!("Compaction count may be low: {gap}."));
+    }
     let age = now
         .zip(positive(&record["started_at"]))
         .and_then(|(now, start)| now.as_secs().checked_sub(start));
+    let mut over_age = previous["over_age"] == true;
     if let Some((age, limit)) = age.zip(positive(&limits["max_age_s"])) {
-        if age >= limit {
+        over_age = age >= limit;
+        if over_age {
             reasons.push(format!("session age {age}s (limit {limit}s)"));
         }
     } else {
@@ -173,7 +210,19 @@ fn post_tool(
     if fill.is_none() || hard.is_none() {
         diagnostics.push("Context fill or hard cap unavailable.".into());
     }
-    if hard_warning || !reasons.is_empty() {
+    let notices = json!({"over_count":over_count, "over_age":over_age, "diagnostics":diagnostics});
+    if notices != previous {
+        if let Err(error) = atomic_write_private(&notice_path, notices.to_string().as_bytes()) {
+            eprintln!("session-compaction: cannot save notice state: {error}");
+        }
+    }
+    if let Some(seen) = previous["diagnostics"].as_array() {
+        diagnostics.retain(|line| !seen.iter().any(|item| item == line.as_str()));
+    }
+    if hard_warning
+        || over_count && previous["over_count"] != true
+        || over_age && previous["over_age"] != true
+    {
         let marker = if let Some((ctx, hard)) = hard_reached {
             reasons.insert(0, format!("ctx={}k >= {}k", ctx / 1000, hard / 1000));
             "HARD-CAP"
@@ -217,10 +266,8 @@ fn handoff(marker: &str, reason: &str, record: &Value) -> String {
     let target = destination
         .and_then(|path| shlex::try_quote(path).ok())
         .unwrap_or_else(|| "<handoff-path>".into());
-    let display = destination.unwrap_or("your private handoff path");
-    format!("{marker} {reason}: at the next natural stop, write your handoff to {display}, \
-        then run `python3 {guard} ready {target}` (and SendMessage RECYCLE-READY <path> to your parent if your brief says so). \
-        Card: fleet-handoff skill format (Goal, Keeper, Done, In flight, Planned, Open, Traps, Drill-down; \
-        max 40 lines, next to the handoff as <stem>.card.md); run `handoff-check <card> --log` before ready. \
-        If you are a subagent, finish your task and report; this does not apply to you.")
+    format!(
+        "{marker} {reason}: follow the fleet-handoff skill for your handoff, card and closeout. \
+        After `handoff-check <card> --log` passes, run `python3 {guard} ready {target}`."
+    )
 }

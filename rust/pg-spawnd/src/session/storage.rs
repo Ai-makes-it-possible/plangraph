@@ -367,7 +367,7 @@ pub(super) fn setup(
     let mut guard = json!({"handoff": cap.handoff, "hard": cap.hard,
         "attended_window_s": attended_window(spec.get("attended_window_s"))});
     if worker {
-        // Compaction roles own their PostToolUse guidance through the launch profile.
+        // Workers compact in place. Opted-in workers get guidance from their launch hooks.
         guard["off"] = json!(true);
     }
     let managed = spec.get("compaction_limits").is_some();

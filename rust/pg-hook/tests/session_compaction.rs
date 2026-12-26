@@ -14,6 +14,14 @@ struct Fixture {
     reader: PathBuf,
 }
 
+/// Return the current epoch second for a launch record.
+fn epoch() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
 impl Fixture {
     /// Install a private launch record and a reader fixture with the real reader's wire shape.
     fn new() -> Self {
@@ -23,7 +31,13 @@ impl Fixture {
         let reader = root.join("reader");
         pg_worker_core::executable_test_support::write_private_executable(
             &reader,
-            "#!/bin/sh\nprintf '%s' \"$FIXTURE_USAGE\"\n",
+            concat!(
+                "#!/bin/sh\n",
+                "[ \"$#\" = 4 ] && [ \"$1\" = context-usage ] && ",
+                "[ \"$2\" = \"$FIXTURE_TRANSCRIPT\" ] && [ \"$3\" = --compactions ] || exit 2\n",
+                "printf '%s' \"$4\" > \"$FIXTURE_CURSOR_ARG\"\n",
+                "printf '%s' \"$FIXTURE_USAGE\"\n"
+            ),
         );
         fs::write(
             root.join("fixture.json"),
@@ -55,8 +69,8 @@ impl Fixture {
         self.directory.path()
     }
 
-    /// Call the actual hook binary with one Claude event and decode its single response.
-    fn call(&self, event: &str, source: &str, usage: Value) -> Option<String> {
+    /// Call the actual hook binary with one Claude event and return its wire response.
+    fn wire(&self, event: &str, source: &str, usage: Value) -> Vec<u8> {
         let mut child = Command::new(env!("CARGO_BIN_EXE_pg-hook"))
             .arg("session-compaction")
             .arg(self.path())
@@ -64,6 +78,8 @@ impl Fixture {
             .env("XDG_STATE_HOME", self.path())
             .env("PLANGRAPH_TEST_FLEET_SPAWND", &self.reader)
             .env("FIXTURE_USAGE", usage.to_string())
+            .env("FIXTURE_TRANSCRIPT", self.path().join("transcript.jsonl"))
+            .env("FIXTURE_CURSOR_ARG", self.path().join("cursor-arg.json"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -82,10 +98,16 @@ impl Fixture {
             output.status.success() && output.stderr.is_empty(),
             "{output:?}"
         );
-        if output.stdout.is_empty() {
+        output.stdout
+    }
+
+    /// Decode the hook's single response.
+    fn call(&self, event: &str, source: &str, usage: Value) -> Option<String> {
+        let output = self.wire(event, source, usage);
+        if output.is_empty() {
             return None;
         }
-        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let result: Value = serde_json::from_slice(&output).unwrap();
         assert_eq!(result["hookSpecificOutput"]["hookEventName"], event);
         Some(
             result["hookSpecificOutput"]["additionalContext"]
@@ -100,19 +122,22 @@ impl Fixture {
 #[test]
 fn coordinator_guard_checks_limits_independently() {
     let fixture = Fixture::new();
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+    let now = epoch();
     let post = |count, fill| fixture.call("PostToolUse", "", json!({"fill": fill, "count": count}));
     fixture.launch(json!(now - 86100));
     assert!(post(4, 219999).is_none());
-    let count = post(5, 10000).unwrap();
+    let [first, second] = std::thread::scope(|scope| {
+        let first = scope.spawn(|| post(5, 10000));
+        let second = post(5, 10000);
+        [first.join().unwrap(), second]
+    });
+    assert_ne!(first.is_some(), second.is_some());
+    let count = first.or(second).unwrap();
     assert!(count.starts_with("HANDOFF-NOW 5 compactions (limit 5)"));
     assert!(count.contains(" ready handoff.md"));
     assert!(count.contains("handoff-check <card> --log"));
     assert_eq!(count.matches("HANDOFF-NOW").count(), 1);
-    assert_eq!(post(5, 10000).unwrap(), count);
+    assert!(post(5, 10000).is_none());
     fixture.launch(json!(now - 86400));
     assert!(post(0, 10000)
         .unwrap()
@@ -123,6 +148,7 @@ fn coordinator_guard_checks_limits_independently() {
         .starts_with("HARD-CAP ctx=220k >= 220k"));
     assert!(post(0, 220001).is_none());
     assert_eq!(post(5, 220001).unwrap().matches("HARD-CAP").count(), 1);
+    assert!(post(5, 220001).is_none());
     assert!(post(0, 190000).is_none());
     assert!(post(0, 220000).unwrap().starts_with("HARD-CAP"));
 }
@@ -133,15 +159,83 @@ fn coordinator_guard_names_unknown_inputs() {
     let fixture = Fixture::new();
     fixture.launch(Value::Null);
     let usage = json!({"fill": 190000, "count_error": "malformed transcript record"});
-    let context = fixture.call("PostToolUse", "", usage).unwrap();
+    let context = fixture.call("PostToolUse", "", usage.clone()).unwrap();
     assert!(context.contains("Compaction count unavailable: malformed transcript record"));
     assert!(context.contains("Session start time"));
     assert!(!context.contains("HANDOFF-NOW"));
+    assert!(fixture.call("PostToolUse", "", usage).is_none());
     let context = fixture
-        .call("PostToolUse", "", json!({"count": 5}))
+        .call(
+            "PostToolUse",
+            "",
+            json!({"count_lower_bound": 5, "count_error":"transcript scan still in progress",
+            "count_gap":"skipped 1 malformed and 0 oversized transcript rows"}),
+        )
         .unwrap();
     assert!(context.starts_with("HANDOFF-NOW 5 compactions"));
     assert!(context.contains("Context fill or hard cap unavailable"));
+    assert!(context.contains("Compaction count may be low: skipped 1 malformed"));
+    assert!(context.contains("transcript scan still in progress"));
+}
+
+/// The hook sends the persisted cursor, including scanner state it does not interpret.
+#[test]
+fn coordinator_guard_round_trips_reader_cursor() {
+    let fixture = Fixture::new();
+    fixture.launch(json!(epoch()));
+    let read = |name| {
+        serde_json::from_slice::<Value>(&fs::read(fixture.path().join(name)).unwrap()).unwrap()
+    };
+    let cursor = json!({"offset": 33554432, "count": 4, "discarding": true});
+    let next = json!({"offset": 33555000, "count": 5, "discarding": false});
+    let first = fixture.call(
+        "PostToolUse",
+        "",
+        json!({"fill":1,"count":4,"cursor":cursor}),
+    );
+    assert!(first.is_none());
+    assert_eq!(read("cursor-arg.json"), Value::Null);
+    assert_eq!(read("fixture.compaction-scan.json"), cursor);
+    let second = fixture.call("PostToolUse", "", json!({"fill":1,"count":5,"cursor":next}));
+    assert!(second.unwrap().starts_with("HANDOFF-NOW"));
+    assert_eq!(read("cursor-arg.json"), cursor);
+    assert_eq!(read("fixture.compaction-scan.json"), next);
+}
+
+/// A direct operator turn suppresses handover, and expiration re-arms the notice.
+#[test]
+fn coordinator_guard_honors_operator_attendance() {
+    let fixture = Fixture::new();
+    fixture.launch(json!(epoch() - 86400));
+    let row = |source, age| {
+        json!({
+            "type":"user", "promptSource":source, "turnOrigin":"human", "origin":{"kind":"human"},
+            "message":{"role":"user", "content":"Operator order"},
+            "timestamp":chrono::DateTime::from_timestamp((epoch() - age) as i64, 0).unwrap().to_rfc3339(),
+        })
+    };
+    let transcript = fixture.path().join("transcript.jsonl");
+    let post = || fixture.call("PostToolUse", "", json!({"fill":220000,"count":5}));
+    let launch = row("sdk", 0);
+    let usage = json!({"type":"assistant", "message":{"usage":{"input_tokens":220000}}});
+    fs::write(&transcript, format!("{launch}\n{usage}\n")).unwrap();
+    assert!(post().unwrap().starts_with("HARD-CAP"));
+    let marker = fixture
+        .path()
+        .join("autoos/ctx-guard/fixture.attended.json");
+    let mut notification = row("typed", 0);
+    notification["message"]["content"] = json!("<system-reminder> automated notice");
+    fs::write(&transcript, format!("{launch}\n{notification}\n{usage}\n")).unwrap();
+    assert!(post().is_none());
+    assert!(!marker.exists());
+    let typed = row("typed", 0);
+    fs::write(&transcript, format!("{launch}\n{typed}\n{usage}\n")).unwrap();
+    assert!(post().is_none());
+    assert!(marker.is_file());
+    let old = row("typed", 1801);
+    fs::write(&transcript, format!("{launch}\n{old}\n{usage}\n")).unwrap();
+    assert!(post().unwrap().starts_with("HARD-CAP"));
+    assert!(!marker.exists());
 }
 
 /// Compact events reload the current orders and bound both files independently.
@@ -172,4 +266,39 @@ fn coordinator_recovers_brief_and_now_on_each_compaction() {
     let missing = start("compact").unwrap();
     assert!(missing.contains("brief.md") && missing.contains("unavailable"));
     assert!(missing.contains("Next order"));
+}
+
+/// Both large sources fit the serialized output budget, including JSON escapes.
+#[test]
+fn coordinator_recovery_bounds_the_whole_hook_response() {
+    let fixture = Fixture::new();
+    fixture.launch(json!(1));
+    fs::write(
+        fixture.path().join("brief.md"),
+        format!("Brief order\n{}", "x".repeat(14000)),
+    )
+    .unwrap();
+    fs::write(
+        fixture.path().join("state.md"),
+        format!("## Now\nNow order\n{}", "\"\\\t".repeat(5000)),
+    )
+    .unwrap();
+    let wire = fixture.wire("SessionStart", "compact", Value::Null);
+    assert!(wire.len() < 10000, "{} bytes", wire.len());
+    let response: Value = serde_json::from_slice(&wire).unwrap();
+    let context = response["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(context.contains("Brief order") && context.contains("Now order"));
+    assert_eq!(context.matches("[truncated]").count(), 2);
+    fs::write(
+        fixture.path().join("state.md"),
+        format!("## History\n{}\n## Now\nLate order\n", "x".repeat(65536)),
+    )
+    .unwrap();
+    let late = fixture
+        .call("SessionStart", "compact", Value::Null)
+        .unwrap();
+    assert!(late.contains("Now heading not found in the first 64 KiB"));
+    assert!(late.contains("state.md"));
 }

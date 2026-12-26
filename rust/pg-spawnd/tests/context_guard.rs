@@ -174,7 +174,7 @@ fn fix_bhxe_context_guard_prefers_the_archived_daemon() {
     assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
-/// The reader counts real complete boundaries, resumes its cursor, and refuses unknown counts.
+/// The reader counts complete boundaries across appends, interruptions and rotation.
 #[test]
 fn coordinating_context_usage_counts_complete_boundaries() {
     use serde_json::{json, Value};
@@ -212,8 +212,29 @@ fn coordinating_context_usage_counts_complete_boundaries() {
     assert_eq!(read(&complete["cursor"])["count"], 5);
     file.write_all(b"{broken}\n").unwrap();
     let broken = read(&complete["cursor"]);
-    assert_eq!(broken["count"], Value::Null);
-    assert_eq!(broken["count_error"], "malformed transcript record");
+    assert_eq!(broken["count"], 5);
+    assert_eq!(
+        broken["count_gap"],
+        "skipped 1 malformed and 0 oversized transcript rows"
+    );
+    file.write_all(boundary.as_bytes()).unwrap();
+    let resumed = read(&broken["cursor"]);
+    assert_eq!(resumed["count"], 6);
+    assert_eq!(resumed["count_gap"], broken["count_gap"]);
+
+    // The row crosses a whole scan budget. Its suffix cannot be counted as a row.
+    file.write_all(&vec![b'x'; 33 * 1024 * 1024]).unwrap();
+    file.write_all(boundary.as_bytes()).unwrap();
+    file.write_all(boundary.as_bytes()).unwrap();
+    let draining = read(&resumed["cursor"]);
+    assert_eq!(draining["count_error"], "transcript scan still in progress");
+    assert_eq!(draining["count_lower_bound"], 6);
+    let drained = read(&draining["cursor"]);
+    assert_eq!(drained["count"], 7);
+    assert_eq!(
+        drained["count_gap"],
+        "skipped 1 malformed and 1 oversized transcript rows"
+    );
 
     let replacement = temp.path().join("replacement");
     fs::write(&replacement, boundary).unwrap();

@@ -1,7 +1,13 @@
 //! A worker role compacts at its handoff cap and gets no handover order from the guard.
 use super::sandbox::{Launcher, Sandbox, SID};
 use serde_json::{json, Value};
-use std::{fs, io::Write, path::Path, process::Stdio};
+use std::{
+    fs,
+    io::Write,
+    path::Path,
+    process::Stdio,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 const KEYS: [&str; 4] = [
     "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
@@ -11,7 +17,7 @@ const KEYS: [&str; 4] = [
 ];
 
 /// Every test of this module, under the name the harness lists and runs it by.
-pub(super) const TESTS: [(&str, fn()); 8] = [
+pub(super) const TESTS: [(&str, fn()); 10] = [
     (
         "compaction::coordinator_uses_policy_and_installs_hooks",
         coordinator_uses_policy_and_installs_hooks,
@@ -43,6 +49,14 @@ pub(super) const TESTS: [(&str, fn()); 8] = [
     (
         "compaction::a_worker_restart_prompt_is_checked_against_the_worker_window",
         a_worker_restart_prompt_is_checked_against_the_worker_window,
+    ),
+    (
+        "compaction::coordinator_launch_keeps_state_and_session_age",
+        coordinator_launch_keeps_state_and_session_age,
+    ),
+    (
+        "compaction::state_file_requires_a_compaction_profile",
+        state_file_requires_a_compaction_profile,
     ),
 ];
 
@@ -259,4 +273,75 @@ fn coordinator_uses_policy_and_installs_hooks() {
         json!({"max_compactions": 5, "max_age_s": 86400})
     );
     assert_eq!(record["state_file"], json!(s.path("work/orders.md")));
+}
+
+/// Read the current epoch second, as serialized in launch records.
+fn epoch() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+/// Launch, resume in place, and start a successor through the normal launcher.
+fn coordinator_launch_keeps_state_and_session_age() {
+    let s = sandbox("writer", 180_000, 220_000);
+    let mut policy = s.json("hosts.json");
+    policy["compacting_roles"]["writer"] = json!({"state_file":"policy.md"});
+    s.write_json("hosts.json", policy);
+    let launch = |args: &[&str]| {
+        let out = s.launch("writer").args(args).output().unwrap();
+        assert!(out.status.success(), "{}", s.normalize(&out.stderr));
+        s.json("state/launch/writer.json")
+    };
+    let fresh = epoch();
+    let mut first = launch(&["--state-file", "caller.md"]);
+    assert_eq!(first["state_file"], json!(s.path("work/caller.md")));
+    assert!((fresh..=epoch()).contains(&first["started_at"].as_u64().unwrap()));
+    let name = first["session_name"].as_str().unwrap().to_owned();
+    let numbered = format!("state/launch/sessions/{name}.json");
+    first["started_at"] = json!(42);
+    s.write_json(&numbered, first);
+    let resumed = launch(&["--respawn", "--session", &name]);
+    assert_eq!(resumed["session_id"], SID);
+    assert_eq!(resumed["started_at"], 42);
+    assert_eq!(resumed["state_file"], json!(s.path("work/caller.md")));
+    let explicit = launch(&["--respawn", "--session", &name, "--state-file", "new.md"]);
+    assert_eq!(explicit["state_file"], json!(s.path("work/new.md")));
+    let mut without_state = explicit;
+    without_state.as_object_mut().unwrap().remove("state_file");
+    s.write_json(&numbered, without_state);
+    let fallback = launch(&["--respawn", "--session", &name]);
+    assert_eq!(fallback["state_file"], json!(s.path("work/policy.md")));
+
+    // A role-level respawn starts a new ID from the saved handoff.
+    let successor = "98765432-1234-1234-1234-123456789abc";
+    let handoff = s.path("work/handoff.md");
+    fs::write(&handoff, "# Fixture handoff\n").unwrap();
+    fs::write(
+        s.path("work/handoff.card.md"),
+        format!("# writer card · {name} · 2026-11-22T05:00Z\n"),
+    )
+    .unwrap();
+    fs::write(s.path("child.stdout"), format!("{successor}\n")).unwrap();
+    let fresh = epoch();
+    let next = launch(&["--respawn", "--handoff", handoff.to_str().unwrap()]);
+    assert_eq!(next["session_id"], successor);
+    assert!((fresh..=epoch()).contains(&next["started_at"].as_u64().unwrap()));
+    assert_eq!(next["state_file"], fallback["state_file"]);
+}
+
+/// An inapplicable state file is refused before starting the role.
+fn state_file_requires_a_compaction_profile() {
+    let s = sandbox("writer", 180_000, 220_000);
+    let out = s
+        .launch("writer")
+        .args(["--state-file", "caller.md"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{}", s.normalize(&out.stderr));
+    assert!(s
+        .normalize(&out.stderr)
+        .contains("--state-file requires a compacting role"));
+    s.no_launch();
 }
