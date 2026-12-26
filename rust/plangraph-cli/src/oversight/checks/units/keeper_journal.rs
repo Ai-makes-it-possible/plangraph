@@ -38,18 +38,24 @@ struct Reader {
     traceback: bool,
     /// The next Traceback belongs to the one before it.
     chained: bool,
-    found: BTreeMap<String, i64>,
+    found: BTreeMap<String, Logged>,
+}
+
+struct Logged {
+    count: i64,
+    latest_micros: Option<i64>,
 }
 
 impl Reader {
-    fn line(&mut self, line: &str) {
+    /// Group a journal line with its traceback or normalized warning.
+    fn line(&mut self, line: &str, micros: Option<i64>) {
         let indented = line.starts_with(char::is_whitespace) || line.is_empty();
         if self.traceback {
             // The first line at the margin after the frames names the exception.
             if !indented {
                 self.traceback = false;
                 if !std::mem::take(&mut self.chained) {
-                    self.record(&format!("Traceback: {line}"));
+                    self.record(&format!("Traceback: {line}"), micros);
                 }
             }
         } else if line.starts_with("Traceback (most recent call last)") {
@@ -59,14 +65,27 @@ impl Reader {
         {
             self.chained = true;
         } else if !indented && !routine(line) {
-            self.record(line);
+            self.record(line, micros);
         }
     }
 
-    fn record(&mut self, text: &str) {
+    /// Keep the newest timestamp only when every occurrence has a readable time.
+    fn record(&mut self, text: &str, micros: Option<i64>) {
         let text = normalize(text);
         if !text.is_empty() {
-            *self.found.entry(text).or_default() += 1;
+            self.found
+                .entry(text)
+                .and_modify(|logged| {
+                    logged.count += 1;
+                    logged.latest_micros = logged
+                        .latest_micros
+                        .zip(micros)
+                        .map(|(left, right)| left.max(right));
+                })
+                .or_insert(Logged {
+                    count: 1,
+                    latest_micros: micros,
+                });
         }
     }
 }
@@ -118,7 +137,10 @@ pub(super) fn signals(probe: &dyn Probe, unit: &Unit) -> Result<Vec<Signal>, Str
             // The manager's own lines about the unit are other checks' business.
             if row["SYSLOG_IDENTIFIER"] != "systemd" {
                 if let Some(message) = row["MESSAGE"].as_str() {
-                    reader.line(message);
+                    let micros = row["__REALTIME_TIMESTAMP"]
+                        .as_str()
+                        .and_then(|value| value.parse().ok());
+                    reader.line(message, micros);
                 }
             }
             Ok(())
@@ -127,7 +149,8 @@ pub(super) fn signals(probe: &dyn Probe, unit: &Unit) -> Result<Vec<Signal>, Str
     Ok(reader
         .found
         .into_iter()
-        .map(|(text, count)| {
+        .map(|(text, logged)| {
+            let count = logged.count;
             let hash = format!("{:x}", Sha256::digest(text.as_bytes()));
             let mut signal = Signal::new(
                 &unit.name,
@@ -137,6 +160,9 @@ pub(super) fn signals(probe: &dyn Probe, unit: &Unit) -> Result<Vec<Signal>, Str
             signal.subject = format!("{}:{}", unit.name, &hash[..12]);
             signal.key = Some(format!("timer.noisy:{}:{}", unit.key(), &hash[..12]));
             signal.evidence = json!({"unit": unit.name, "count": count, "text": text});
+            if let Some(micros) = logged.latest_micros {
+                signal.evidence["latest_micros"] = json!(micros);
+            }
             signal
         })
         .collect())

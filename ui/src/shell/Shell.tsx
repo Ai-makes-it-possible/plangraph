@@ -1,4 +1,4 @@
-import { Activity, ChartNoAxesCombined, CircleHelp, FolderKanban, GitPullRequest, Settings } from "lucide-react"
+import { Activity, ChartNoAxesCombined, CircleHelp, ClipboardList, FolderKanban, GitPullRequest, Settings } from "lucide-react"
 import { Fragment, type ReactNode } from "react"
 import { hrefOf, type Route } from "@/lib/route"
 import { ProjectMark } from "@/pages/ProjectMark"
@@ -18,6 +18,7 @@ export interface Crumb {
 const PAGES = [
   { label: "Projects", route: { page: "projects" }, icon: FolderKanban },
   { label: "Questions", route: { page: "questions", key: null }, icon: CircleHelp },
+  { label: "Decisions", route: { page: "decisions", id: null }, icon: ClipboardList },
   { label: "Now", route: { page: "now" }, icon: Activity },
   { label: "Pull requests", route: { page: "pulls" }, icon: GitPullRequest },
   { label: "Telemetry", route: { page: "telemetry" }, icon: ChartNoAxesCombined },
@@ -41,11 +42,12 @@ function PageLinks({ current, waiting, className, link }: LinksProps) {
         <a
           key={label}
           href={hrefOf(route)}
+          title={label}
           aria-current={active === route.page ? "page" : undefined}
           className={`${link} rounded-lg font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-[current=page]:bg-muted aria-[current=page]:text-foreground`}
         >
           <Icon className="size-4 shrink-0 max-sm:size-5" aria-hidden />
-          <span className="sm:max-lg:sr-only">{label}</span>
+          <span className="sm:max-xl:sr-only">{label}</span>
           {route.page === "questions" && waiting !== null && (
             <span
               data-testid="question-count"
@@ -128,7 +130,7 @@ export function Shell({
       <PageLinks
         current={route.page}
         waiting={waiting}
-        className="grid grid-cols-6 gap-0.5 border-t bg-card px-1 py-1 sm:hidden"
+        className="grid grid-cols-7 gap-0.5 border-t bg-card px-1 py-1 sm:hidden"
         link="relative flex h-12 flex-col items-center justify-center gap-0.5 text-center text-[11px] leading-tight"
       />
     </div>

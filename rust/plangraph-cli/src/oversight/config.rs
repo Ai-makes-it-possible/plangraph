@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) const BUILTIN: &str = concat!(
     include_str!("checks.toml"),
     include_str!("checks-keeper.toml"),
+    include_str!("host_checks.toml"),
     include_str!("timers.toml")
 );
 pub(super) const RETIRED_ALPHA: &[&str] = &["alpha.intake", "landing.train-age"];

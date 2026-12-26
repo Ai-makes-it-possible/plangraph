@@ -1,6 +1,8 @@
 //! Corroborate canary jobs with the runner inventory, then publish the short-lived pool.
+use super::load::{self, LoadReading, LoadRejection};
 use super::{pool_label, Admitted, Gh, Github, Pool, Value, POOL_VARIABLE, TTL};
 use crate::ci_watch::github::command;
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const WORKFLOW: &str = ".github/workflows/ci-queue-support.yml";
@@ -12,11 +14,18 @@ pub(super) const CANARY_JOB: &str = "Queue Linux runner canary (prerequisites 2)
 const INVENTORY: &str = "actions/runners?per_page=100";
 
 pub(super) trait PoolWriter: Github {
+    /// Read the current load of the computers backing these authenticated labels; `None` without a host list.
+    fn load_readings(&mut self, labels: &[&str]) -> Option<BTreeMap<String, LoadReading>>;
     fn label(&mut self, id: u64, label: &str, add: bool) -> Result<(), String>;
     fn publish(&mut self, pool: &Pool) -> Result<(), String>;
 }
 
 impl PoolWriter for Gh {
+    /// Sample the runner computers through the landing host's fleet registry.
+    fn load_readings(&mut self, labels: &[&str]) -> Option<BTreeMap<String, LoadReading>> {
+        load::read(labels)
+    }
+
     /// Change just the shared label, preserving the per-runner canary label.
     fn label(&mut self, id: u64, label: &str, add: bool) -> Result<(), String> {
         let path = format!("repos/{}/actions/runners/{id}/labels", self.repo);
@@ -69,9 +78,33 @@ struct Proof {
 pub(super) struct Observation {
     pub pool: Pool,
     pub unavailable: Vec<u64>,
+    pub excluded: Vec<Excluded>,
+    /// False where the publisher has no host list and admits by canary alone.
+    pub load_judged: bool,
 }
 
-/// Revoke stray eligibility before activation, and publish only authenticated readback.
+impl Observation {
+    /// A refresh fails when a pinned runner is missing, a load reading is, or an enabled pool has
+    /// no enrollment. Load alone empties the pool without a failure.
+    pub(super) fn failed(&self, enabled: bool) -> bool {
+        !self.unavailable.is_empty()
+            || self
+                .excluded
+                .iter()
+                .any(|row| matches!(row.reason, LoadRejection::LoadUnavailable))
+            || (enabled && self.pool.runners.is_empty() && self.excluded.is_empty())
+    }
+}
+
+#[derive(Serialize)]
+pub(super) struct Excluded {
+    runner_id: u64,
+    label: String,
+    #[serde(flatten)]
+    reason: LoadRejection,
+}
+
+/// Reconcile eligibility using authenticated canaries and fresh load, then publish readback.
 pub(super) fn refresh(
     api: &mut impl PoolWriter,
     repo: u64,
@@ -107,31 +140,59 @@ pub(super) fn refresh(
         return Err("multiple canary proofs name the same slot or registration".into());
     }
     let before = inventory(api)?;
+    let qualified: Vec<_> = proofs
+        .iter()
+        .filter(|proof| matches(proof, &before))
+        .collect();
+    let labels: Vec<_> = qualified.iter().map(|p| p.label.as_str()).collect();
+    let observed_at = now();
+    let load = api.load_readings(&labels);
+    let mut eligible = Vec::new();
+    let mut excluded = Vec::new();
+    for proof in qualified {
+        let rejection = load
+            .as_ref()
+            .and_then(|load| load::rejection(load.get(&proof.label)));
+        if let Some(reason) = rejection {
+            excluded.push(Excluded {
+                runner_id: proof.runner,
+                label: proof.label.clone(),
+                reason,
+            });
+        } else {
+            eligible.push(proof);
+        }
+    }
+    // Jobs of an earlier hand-out may still wait for the label. When load leaves no other runner,
+    // the qualified runners keep it for those jobs; the empty record gives them no new ones.
+    let keeps = |id: u64| {
+        eligible.iter().any(|p| p.runner == id)
+            || (eligible.is_empty() && excluded.iter().any(|row| row.runner_id == id))
+    };
     for (id, runner) in &before {
-        if has_label(runner, shared)
-            && !proofs
-                .iter()
-                .any(|p| p.runner == *id && matches(p, &before))
-        {
+        if has_label(runner, shared) && !keeps(*id) {
             api.label(*id, shared, false)?;
         }
     }
-    for proof in &proofs {
-        if matches(proof, &before) && !has_label(&before[&proof.runner], shared) {
+    for proof in &eligible {
+        if !has_label(&before[&proof.runner], shared) {
             api.label(proof.runner, shared, true)?;
         }
     }
     let after = inventory(api)?;
     if after.iter().any(|(id, runner)| {
-        has_label(runner, shared) && !proofs.iter().any(|p| p.runner == *id && matches(p, &after))
+        has_label(runner, shared)
+            && !(keeps(*id) && proofs.iter().any(|p| p.runner == *id && matches(p, &after)))
     }) {
         return Err("queue pool label still appears on an unqualified registration".into());
     }
     let mut runners = Vec::new();
     let mut unavailable = Vec::new();
     for proof in &proofs {
-        let admitted = matches(proof, &after) && has_label(&after[&proof.runner], shared);
-        let online = admitted && after[&proof.runner]["status"] == "online";
+        let current = after.get(&proof.runner).filter(|_| matches(proof, &after));
+        let admitted = current.is_some_and(|runner| has_label(runner, shared))
+            && eligible.iter().any(|p| p.runner == proof.runner);
+        let online = current.is_some_and(|runner| runner["status"] == "online");
         if admitted {
             runners.push(Admitted {
                 id: proof.runner,
@@ -139,11 +200,10 @@ pub(super) fn refresh(
                 canary_job_id: proof.job,
             });
         }
-        if !online {
+        if !online || (!admitted && !excluded.iter().any(|row| row.runner_id == proof.runner)) {
             unavailable.push(proof.runner);
         }
     }
-    let observed_at = now();
     let pool = Pool {
         canary_version: CANARY_VERSION,
         repository_id: repo,
@@ -153,7 +213,12 @@ pub(super) fn refresh(
         runners,
     };
     api.publish(&pool)?;
-    Ok(Observation { pool, unavailable })
+    Ok(Observation {
+        pool,
+        unavailable,
+        excluded,
+        load_judged: load.is_some(),
+    })
 }
 
 /// Accept only a successful attempt of the exact same-repository canary workflow on main.

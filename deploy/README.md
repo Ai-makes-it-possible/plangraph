@@ -41,7 +41,7 @@ A release is written into a temporary folder below `releases/`, checked, synced,
 
 | Data file | Source |
 | --- | --- |
-| `plan.json` | the plan snapshot inside the rendered page, with `keeper_read_at` after the publisher confirms the snapshot head directly with Keeper |
+| `plan.json` | the plan snapshot inside the rendered page, with `keeper_read_at` after the publisher confirms the snapshot head directly with Keeper, and [deployment progress](../docs/specs/WEB-NEXT-PROJECT-LIST.md#state-and-ownership) from that snapshot, including zero totals for projects and tracks that have items but none done |
 | `groups.json` | the private file named by `PLANGRAPH_WEB_GROUPS` |
 | `agents.json` | `pg-spawnd agents-view --publish`: the list `--write` stored, masked again with the current private-word list and secret redactor |
 | `resource-history.json` | the last 24 hours of existing agent-view readings, loaded when Now opens ([resource history](../docs/specs/WEB-NOW-RESOURCE-HISTORY.md)) |
@@ -49,7 +49,7 @@ A release is written into a temporary folder below `releases/`, checked, synced,
 | `pull-requests.json` | `$PLANGRAPH_OUT/pull-requests.json`, written by its own timer |
 | `kg-export.json` | `$PLANGRAPH_OUT/kg-export.json`, beside `plan-cdn.html` |
 | `settings.json` | the settings in force, from `configuration/settings-page.toml` and the running services ([settings page](../docs/settings-page.md)) |
-| `readers/<login>/plan.json`, `groups.json` | for each login of `[readers]` in the file that `PLANGRAPH_WEB_READERS` names (`owner-web.toml`, or a file with only that table): the fields the page reads, of that login's projects only |
+| `readers/<login>/plan.json`, `groups.json` | for each login of `[readers]` in the file that `PLANGRAPH_WEB_READERS` names (`owner-web.toml`, or a file with only that table): the fields the page reads, with deployment dispositions and totals computed from that login's own project rows |
 
 The reader files are of no use until the web server picks them by the signed-in name and refuses a reader every other file: without that step each login still gets the whole plan. The step is in `docs/specs/WEB-LOGIN-AND-USER-PROFILES.md`, "Hand-over". A file of readers that cannot be used gives no reader files and one alert.
 

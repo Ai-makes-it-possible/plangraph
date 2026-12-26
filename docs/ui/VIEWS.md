@@ -117,10 +117,9 @@ runs it at 1440x900, 1024x768 and 390x844 unless the line names a size.
 ## 7. Decisions
 
 - Purpose: the decision log: what was decided, by whom, when and what it touches.
-- Shows: one row per D-row: id, text, attribute human or agent, actor, time, linked items (each a link), superseded or edited
-  marker.
-- Does: filter by attribute, project and time; search the text; edit a decision (operator only, `plangraph:PG-DEC-EDIT-NOTICE`).
-- [V-DEC-1] Attribute and actor come from keeper decision records (`plangraph:PG-DEC-ATTRIBUTION`), not from heuristics in the page.
+- Shows: one row per published D-row at `#/decisions` with id, text, attribution, actor, time and links to its published items. Each decision has its own address at `#/decisions/<id>`.
+- Filters for project, who decided, inclusive UTC dates and text search are in the address. Edited and superseded markers appear when recorded. Editing is tracked by `plangraph:PG-DEC-EDIT-NOTICE`.
+- [V-DEC-1] `plan.json` can supply `decisions[]` records with `id`, `attribute` (`human` or `agent`), `actor`, `timestamp` and linked item keys in `items`. Citations from published evidence and answers and text from `decision_text` are also listed. Attribution says “Not recorded” when the field is absent. A citation timestamp is labeled as evidence. Keeper record publication and backfill remain with `plangraph:PG-DEC-ATTRIBUTION`.
 - [V-DEC-2] An edit shows the previous text, the editor and the time (hash-chained event); agents that read the item see the
   changed-since marker.
 - [V-DEC-3] Without the operator principal, the edit control is not shown.

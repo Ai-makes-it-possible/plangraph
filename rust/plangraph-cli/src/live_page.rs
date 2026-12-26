@@ -18,6 +18,9 @@ mod web_build;
 #[path = "live_page/web_check.rs"]
 mod web_check;
 #[cfg(unix)]
+#[path = "live_page/web_deployment.rs"]
+mod web_deployment;
+#[cfg(unix)]
 #[path = "live_page/web_history.rs"]
 mod web_history;
 #[cfg(unix)]

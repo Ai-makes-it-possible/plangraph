@@ -234,11 +234,20 @@ pub(super) fn register_child(state: &Path, name: &str, spec: &Value) {
     }
 }
 
+/// Effective Claude flags whose values must survive a findings resume.
+pub(super) struct ClaudeLaunchSettings<'a> {
+    pub mcp: &'a Path,
+    pub path: &'a Path,
+    pub disallowed_tools: &'a str,
+    pub append_system_prompt: &'a str,
+}
+
+/// Publish the role record and the immutable identity of this numbered launch.
 pub(super) fn publish(
     request: &Request,
     paths: &Paths,
     admission: &Admission,
-    (mcp, settings): (&Path, &Path),
+    settings: ClaudeLaunchSettings<'_>,
     name: &str,
     seq: u64,
     (lifecycle, sid): (&crate::external_run::Registered, Option<&str>),
@@ -247,7 +256,7 @@ pub(super) fn publish(
     let mut spec = request.spec.clone();
     if spec.as_object().unwrap().is_empty() {
         spec = json!({
-            "cwd": args.cwd, "mcp": mcp, "prompt_file": resolve(Path::new(&args.prompt)), "children": [],
+            "cwd": args.cwd, "prompt_file": resolve(Path::new(&args.prompt)), "children": [],
         });
     }
     for key in super::arguments::METADATA {
@@ -283,8 +292,10 @@ pub(super) fn publish(
     spec["model"] = json!(args.model);
     spec["effort"] = json!(args.effort);
     spec["permission_mode"] = json!(super::resume_contract::PERMISSION_MODE);
-    spec["mcp"] = json!(mcp);
-    spec["settings_path"] = json!(settings);
+    spec["mcp"] = json!(settings.mcp);
+    spec["settings_path"] = json!(settings.path);
+    spec["disallowed_tools"] = json!(settings.disallowed_tools);
+    spec["append_system_prompt"] = json!(settings.append_system_prompt);
     spec["ts"] = json!(timestamp());
     spec["name"] = json!(args.role);
     spec["session_name"] = json!(name);

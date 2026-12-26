@@ -12,6 +12,8 @@ struct Request {
     costs: Costs,
     view: &'static str,
     outcome: &'static str,
+    gzip: bool,
+    encoding: &'static str,
     retry: bool,
     required: Option<Required>,
 }
@@ -53,13 +55,13 @@ impl Costs {
         } else {
             "error"
         };
-        self.emit("snapshot_file_timing", "file", outcome);
+        self.emit("snapshot_file_timing", "file", outcome, "");
     }
 
     /// Emit only fixed labels and numeric measurements.
-    fn emit(&self, event: &str, view: &str, outcome: &str) {
+    fn emit(&self, event: &str, view: &str, outcome: &str, encoding: &str) {
         eprintln!(
-            "keeper: {event} outcome={outcome} view={view} cache={} serve_ms={} hold_ms={} build_ms={} encode_ms={} bytes={}",
+            "keeper: {event} outcome={outcome} view={view} cache={} serve_ms={} hold_ms={} build_ms={} encode_ms={} bytes={}{encoding}",
             self.cache, self.start.elapsed().as_millis(), self.hold.as_millis(),
             self.build.as_millis(), self.encode.as_millis(), self.bytes
         );
@@ -96,6 +98,11 @@ pub(super) fn require(head: Option<Required>) {
 /// Record the effective validated response view.
 pub(super) fn view(label: &'static str) {
     update(|request| request.view = label);
+}
+
+/// Mark the encoding of the native success payload before it crosses the dispatch seam.
+pub(super) fn representation(gzip: bool) {
+    update(|request| request.gzip = gzip);
 }
 
 /// Return the original request start for committed head observations.
@@ -184,14 +191,19 @@ unsafe extern "C" fn request(original: Raw, args: Raw) -> Raw {
             costs: Costs::new(),
             view: "full",
             outcome: "error",
+            gzip: false,
+            encoding: " encoding=identity",
             retry: false,
             required: None,
         }));
         let result = dispatch(py, &handler, &original, &args);
         if let Some(request) = REQUEST.take() {
-            request
-                .costs
-                .emit("snapshot_serve_timing", request.view, request.outcome);
+            request.costs.emit(
+                "snapshot_serve_timing",
+                request.view,
+                request.outcome,
+                request.encoding,
+            );
         }
         result
     })
@@ -240,19 +252,29 @@ unsafe extern "C" fn json(original: Raw, args: Raw) -> Raw {
         if builtins.method("type", &[&body])?.value != builtins.attr("bytes")?.value {
             return Ok(forward(&original, &args, ptr::null_mut()));
         }
-        let text = REQUEST.with_borrow(|request| {
-            request
-                .as_ref()
-                .is_some_and(|request| request.view == "text")
+        let (text, gzip) = REQUEST.with_borrow(|request| {
+            let request = request.as_ref().unwrap();
+            (request.view == "text", request.gzip)
         });
         let mime = if text {
             "text/plain; charset=utf-8"
         } else {
             "application/json; charset=utf-8"
         };
-        handler
-            .attr("_send")?
-            .call_preserving_error(&[&args.tuple_at(1)?, &body, &py.text(mime)?], || Ok(()))
+        let headers = if gzip {
+            &[("Vary", "Accept-Encoding"), ("Content-Encoding", "gzip")][..]
+        } else {
+            &[("Vary", "Accept-Encoding")][..]
+        };
+        handler.attr("_send")?.call_preserving_error(
+            &[
+                &args.tuple_at(1)?,
+                &body,
+                &py.text(mime)?,
+                &py.json(&headers)?,
+            ],
+            || Ok(()),
+        )
     })
 }
 
@@ -291,7 +313,14 @@ unsafe extern "C" fn send(original: Raw, args: Raw) -> Raw {
         let result = original.forward_preserving_error(&args, || {
             let started = handler.attr_or_none("_sent")?.truth()?;
             if started {
-                update(|request| request.costs.bytes = bytes);
+                update(|request| {
+                    request.costs.bytes = bytes;
+                    request.encoding = if status == 200 && request.gzip {
+                        " encoding=gzip"
+                    } else {
+                        " encoding=identity"
+                    };
+                });
             }
             Ok(())
         })?;

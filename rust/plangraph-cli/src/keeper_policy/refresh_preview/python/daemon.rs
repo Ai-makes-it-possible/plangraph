@@ -43,6 +43,9 @@ impl Python {
         let store = self.module("plangraph.keeper.store")?.attr("Store")?;
         self.bind_spec_gate(&store, &config.attr("_data")?)?;
         super::http_errors::install(self)?;
+        super::project_access::install(self, &store)?;
+        super::dep_audit::install(self, &store)?;
+        super::claim_activity::install(self, &store, &config.attr("_data")?)?;
         self.call_daemon(config, &self.daemon_ready(settings)?)
     }
 

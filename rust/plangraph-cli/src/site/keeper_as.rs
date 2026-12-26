@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+mod deps;
 mod router_write;
+pub(super) use deps::dependency;
 pub(super) use router_write::{evidence, lift};
 
 pub const TIMEOUT_EXIT: i32 = 124;
@@ -200,15 +202,15 @@ pub fn plan(
 
 /// Recognize verbs that use native deployment adapters when their interpreter supports it.
 fn deployment_verb(args: &[String]) -> bool {
-    deployment_read_verb(args)
+    compatibility_client_verb(args)
         || matches!(client_verb(args).0, [admin, verb, ..]
             if admin == "admin" && matches!(verb.as_str(), "import" | "export"))
 }
 
-/// Identify reads that can safely run through the compatibility client.
-pub(crate) fn deployment_read_verb(args: &[String]) -> bool {
+/// Identify verbs that can still run through the frozen compatibility client.
+pub(crate) fn compatibility_client_verb(args: &[String]) -> bool {
     matches!(client_verb(args).0, [verb, ..]
-        if matches!(verb.as_str(), "show" | "ready" | "blocked" | "critical" | "alerts" | "digest"))
+        if matches!(verb.as_str(), "show" | "ready" | "blocked" | "critical" | "alerts" | "digest" | "whoami" | "heartbeat-batch"))
 }
 
 /// Run with inherited stdio; kill at the timeout.

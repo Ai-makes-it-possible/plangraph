@@ -3,6 +3,7 @@
 //! interop), less a Windows floor. On failure the caller uses WSL memory alone and
 //! can still report a fresh cached Windows reading alongside the failure notice.
 use super::{deadline::source_deadline, Env};
+pub(super) use crate::setup::wsl_interop::is_wsl;
 use pg_worker_core::host_command;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -47,12 +48,6 @@ pub(super) struct WindowsRam {
     pub free_bytes: u64,
     /// `live` for a fresh read, `cached` for the last value after a failed read.
     pub source: &'static str,
-}
-
-/// WSL shows in the kernel version string (`microsoft`) and sets `WSL_INTEROP` in sessions.
-pub(super) fn is_wsl(proc_version: &str, interop: Option<&str>) -> bool {
-    interop.is_some_and(|v| !v.is_empty())
-        || proc_version.to_ascii_lowercase().contains("microsoft")
 }
 
 /// `FreePhysicalMemory` is reported in KiB.
