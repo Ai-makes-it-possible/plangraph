@@ -1,1 +1,1 @@
-rust/worker-core/tests/fleet_collect.rs -> docs/host-tools.md
+rust/worker-core/tests/fleet_collect.rs -> docs/fleet-series.md
