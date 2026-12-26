@@ -117,9 +117,15 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     }
     let path = directory.join("record.json");
     let owner = crate::writer_control::supervisor_guard(&path)?;
-    let request = commands::read_record(&args.request)?;
+    let (request, request_digest) = crate::native_writer_scope::read_request(&args.request)?;
     let mut record = commands::read_record(&path)?;
+    if !record["native_request_sha256"].is_null()
+        && record["native_request_sha256"] != request_digest
+    {
+        return Err("native-request.json changed after batch admission".into());
+    }
     validate_identity(&request, &record, id, args, &path)?;
+    record["native_request_sha256"] = json!(request_digest);
 
     let card = &request["card"];
     let pins = &card["batch_steps"];

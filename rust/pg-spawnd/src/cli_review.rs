@@ -22,6 +22,7 @@ pub(crate) use pg_worker_core::review_completion::cleanup_owner_can_finish;
 
 #[path = "review_route.rs"]
 mod route;
+pub(crate) use route::{comparison_seat, reader_rank};
 pub(crate) use route::{eligible, kind, select, DIRECT_SONNET_MODEL, NO_LEG, SONNET_HIGH_MODEL};
 pub(crate) fn cwd(
     args: &Args,
@@ -108,7 +109,7 @@ pub(crate) fn prepare(
         let gitdir = git(&launch.cwd, &["rev-parse", "--absolute-git-dir"])?;
         let own = std::fs::read_to_string(Path::new(&gitdir).join("fast-checks").join(&head))
             .is_ok_and(|text| stamp::text_is_green(&text, &head));
-        if !own && !stamp::green(&launch.cwd, &head) {
+        if !own && !stamp::green(&launch.cwd, &head) && card["native_review_local"] != true {
             return Err(parameter("CLI review requires fast-checks stamp for HEAD"));
         }
     }
@@ -118,7 +119,11 @@ pub(crate) fn prepare(
         .ok_or_else(|| parameter("missing review prompt"))?;
     pg_spawnd::batch_writer_brief::ensure_expanded(old).map_err(parameter)?;
     crate::pre_review::require_review_shell(launch, leg)?;
-    let dispatch = Dispatch::new(&launch.cwd, head, reference)?;
+    let dispatch = if card["native_review_local"] == true && card["native_review_remerge"] == true {
+        Dispatch::with_remerge(&launch.cwd, head, reference, true)?
+    } else {
+        Dispatch::new(&launch.cwd, head, reference)?
+    };
     let access = if leg["harness"] == "agy" {
         launch.argv.extend([
             "--settings".into(),
@@ -149,7 +154,7 @@ pub(crate) fn prepare(
 
 #[path = "cli_review_checkout.rs"]
 mod checkout;
-pub(crate) use checkout::{finish_checkout, isolate};
+pub(crate) use checkout::{disposable, finish_checkout, isolate};
 
 fn read_log(record: &RunRecord) -> std::io::Result<String> {
     let path = record.path().with_file_name("live.log");
@@ -327,8 +332,9 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
     if let Some(gap) = crate::review_test_evidence::gap(&text).filter(|_| verdict == "pass") {
         // A native writer's driver runs the checks itself; other callers need the seat's run.
         let state = record.path().ancestors().nth(3);
-        if state.is_some_and(|state| crate::review_test_evidence::driver_started(state, card, head))
-        {
+        if state.is_some_and(|state| {
+            crate::review_test_evidence::driver_started_on_owner(state, card, head)
+        }) {
             record.set("test_gap", json!(gap));
         } else if crate::review_test_evidence::required(leg) {
             record.set("stdout_tail", json!(text));
@@ -338,8 +344,11 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
             return;
         }
     }
-    let paths =
-        crate::review_citation::diff_paths(Path::new(cwd), value["review_base"].as_str(), head);
+    let paths = if binding["remerge"] == true {
+        crate::review_citation::remerge_paths(Path::new(cwd), head)
+    } else {
+        crate::review_citation::diff_paths(Path::new(cwd), value["review_base"].as_str(), head)
+    };
     if verdict == "pass" && !crate::review_citation::names_file(&text, &paths) {
         record.set("stdout_tail", json!(text));
         record.set("verdict", json!("no_verdict"));

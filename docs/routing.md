@@ -381,23 +381,19 @@ The order names families, models or registered legs. Eligible readers omitted
 from the order follow in their admitted order. The witness-backed large-diff
 executor applies the preference within its required two-family chain.
 
-A malformed settings file stops the review instead of lowering the reader count.
-On a mixed-family head, GPT reads the commits written by other families, and a
-different family reads GPT's commits. Each assignment excludes all of its
-authors. Contiguous commits with the same authors share a comparison. When a
-reciprocal review must check out an intermediate commit that conflicts with main,
-a verified review bundle lets a registered worker check that scope against the
-owner's observed upstream. Commits reachable from the checked upstream and mechanical merges add no assignment.
-Merge resolutions use the remerge diff to verify changed-file citations.
-Each reader checks the assignment's interactions with the combined change. An
-oversize or omitted diff goes through the two-family split review, including
-its integration scope. The review receipt keeps each comparison's seat, head,
-and verdict. A delta round can retain accepted comparisons with identical bounds
-on the same observed main. A request for changes survives a later assignment's deferral.
+A malformed settings file stops the review. On a mixed head with GPT and Claude
+commits, GPT reads Claude's commits and Claude reads GPT's commits. Contiguous
+commits with the same authors share a comparison and every writer of that range
+is excluded. The second reader also excludes the first reader's family.
+Conflicting intermediate comparisons stay on the writer's computer. The remerge
+diff supplies the merge resolution and determines whether that comparison contains
+changes. Commits reachable from the checked upstream and mechanical merges add
+no assignment. A request for changes survives a later assignment's deferral.
 
-On a follow-up, the prompt includes the previous findings and the writer's
-status evidence. Reviewers cite their disposition for each earlier HIGH or MED
-they resolved. The head remains in review while any such finding is unanswered.
+On a follow-up, the bounded brief includes the writer's status evidence. Each
+answer is parsed before joining, and comparisons run again for the new round.
+Reviewers cite their disposition for each earlier HIGH or MED they resolved.
+The head remains in review while any such finding is unanswered.
 
 A run with no verdict tries smart alternates first. When admission slots are
 full, the two weak seats launch as a group. Health alerts demote a leg.

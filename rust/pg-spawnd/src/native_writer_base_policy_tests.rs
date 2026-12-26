@@ -12,6 +12,12 @@ fn writer_launch_policy_empty_base_uses_main() {
             "refs/heads/main",
         );
     }
+    let rewritten =
+        json!({"base_ref":"refs/heads/plangraph-placement/0123456789abcdef0123456789abcdef"});
+    assert_eq!(
+        writer_base(&rewritten, &json!({"lane_admitted":true})).unwrap(),
+        "refs/heads/main"
+    );
 }
 
 /// A routine main launch is allowed and an alternate base still needs a reason.

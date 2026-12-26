@@ -16,7 +16,7 @@ mod push;
 #[path = "native_writer_quota.rs"]
 pub(crate) mod quota;
 #[path = "native_writer_review_record.rs"]
-mod review_record;
+pub(crate) mod review_record;
 #[path = "native_writer_round.rs"]
 pub(crate) mod rounds;
 pub(crate) use review_record::{record_head_acceptance, record_review};
@@ -528,7 +528,11 @@ fn lifecycle(
     // Worktree creation can consume disk after placement admitted this host.
     admit_disk(driver)?;
     record["base_admitted"] = json!(true);
-    if let Some(base) = record["base_sha"].as_str().map(str::to_owned) {
+    if let Some(base) = record["base_sha"]
+        .as_str()
+        .filter(|_| saved_session.is_none() || record["pipeline_progress"].is_null())
+        .map(str::to_owned)
+    {
         stage::reached(record, stage::Reached::Admitted, &base);
     }
     driver.save(record).map_err(|e| (6, e))?;

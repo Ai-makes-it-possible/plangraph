@@ -271,7 +271,7 @@ fn ordered_seat_plans(
         let families =
             pg_worker_core::writer_families::keeper_families(&names, python).map_err(parameter)?;
         seat_plans.sort_by_key(|plan| {
-            crate::native_writer_host::reader_rank(&order, &plan["first_leg"], &families)
+            crate::cli_review::reader_rank(&order, &plan["first_leg"], &families)
         });
     }
     Ok(seat_plans)

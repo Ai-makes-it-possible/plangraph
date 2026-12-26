@@ -20,6 +20,10 @@ pub trait StepActions {
     fn write(&mut self, worktree: &str, brief: &str) -> Result<Write, String>;
     fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String>;
     fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String>;
+    /// A scheduling wait leaves the saved review step open for the next invocation.
+    fn review_wait(&self) -> Option<(&str, f64)> {
+        None
+    }
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String>;
     fn push(&mut self, head: &str, stamp: &str, review: &str) -> Result<Push, String>;
     fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String>;

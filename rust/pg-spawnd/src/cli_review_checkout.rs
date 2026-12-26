@@ -17,50 +17,7 @@ pub(crate) fn isolate(
     let Some(head) = head.filter(|_| leg["harness"] == "agy") else {
         return Ok(None);
     };
-    let source = launch.cwd.to_string_lossy().into_owned();
-    let populate = |checkout: &Path| {
-        let destination = checkout.to_string_lossy();
-        let git_error =
-            |error: ToolError| std::io::Error::other(error.into_error_data().message.into_owned());
-        git(
-            &launch.cwd,
-            &[
-                "clone",
-                "--shared",
-                "--no-checkout",
-                "--",
-                &source,
-                &destination,
-            ],
-        )
-        .map_err(git_error)?;
-        git(checkout, &["checkout", "--detach", head]).map_err(git_error)?;
-        git(checkout, &["remote", "remove", "origin"]).map_err(git_error)?;
-        if pg_worker_core::seat_pool::verify_review_head(checkout, head).is_err()
-            || !git(checkout, &["remote"]).map_err(git_error)?.is_empty()
-        {
-            return Err(std::io::Error::other(
-                "review clone does not match stamped HEAD",
-            ));
-        }
-        Ok(())
-    };
-    let prefix = "plangraph-agy-review-";
-    let clone = if let Some(run_id) = run_id {
-        Disposable::create(
-            &launch.cwd,
-            Owner {
-                kind: CheckoutKind::Review,
-                run_id: Some(run_id),
-                item_keys: &[],
-            },
-            prefix,
-            populate,
-        )
-    } else {
-        Disposable::temporary(prefix, populate)
-    }
-    .map_err(|error| parameter(error.to_string()))?;
+    let clone = disposable(&launch.cwd, head, run_id)?;
     // D-6054: headless permission globs cannot reliably constrain commands.
     // Allow commands only after switching to a remote-free disposable clone.
     let settings = launch
@@ -87,6 +44,58 @@ pub(crate) fn isolate(
     launch.argv = isolated;
     launch.cwd = clone.path().into();
     Ok(Some(clone))
+}
+
+/// Open a remote-free disposable clone at the exact comparison commit.
+pub(crate) fn disposable(
+    repo: &Path,
+    head: &str,
+    run_id: Option<&str>,
+) -> Result<Disposable, ToolError> {
+    let populate = |checkout: &Path| {
+        let source = repo.to_string_lossy();
+        let destination = checkout.to_string_lossy();
+        let git_error =
+            |error: ToolError| std::io::Error::other(error.into_error_data().message.into_owned());
+        git(
+            repo,
+            &[
+                "clone",
+                "--shared",
+                "--no-checkout",
+                "--",
+                &source,
+                &destination,
+            ],
+        )
+        .map_err(git_error)?;
+        git(checkout, &["checkout", "--detach", head]).map_err(git_error)?;
+        git(checkout, &["remote", "remove", "origin"]).map_err(git_error)?;
+        if pg_worker_core::seat_pool::verify_review_head(checkout, head).is_err()
+            || !git(checkout, &["remote"]).map_err(git_error)?.is_empty()
+        {
+            return Err(std::io::Error::other(
+                "review clone does not match exact HEAD",
+            ));
+        }
+        Ok(())
+    };
+    let prefix = "plangraph-agy-review-";
+    if let Some(run_id) = run_id {
+        Disposable::create(
+            repo,
+            Owner {
+                kind: CheckoutKind::Review,
+                run_id: Some(run_id),
+                item_keys: &[],
+            },
+            prefix,
+            populate,
+        )
+    } else {
+        Disposable::temporary(prefix, populate)
+    }
+    .map_err(|error| parameter(error.to_string()))
 }
 
 /// Release the clone after terminal provenance checks and after the reviewer group is empty.

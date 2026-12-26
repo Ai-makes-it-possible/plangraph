@@ -1,6 +1,33 @@
 //! Native review record fields shared by legacy and batch writer execution.
 use serde_json::{json, Value};
 
+/// Combine each answer's parsed protocol and quote the raw evidence by seat.
+pub(crate) fn joined_answers(head: &str, verdict: &str, rows: &[Value]) -> String {
+    use std::{collections::BTreeSet, fmt::Write};
+    let mut text = String::new();
+    let mut seen = BTreeSet::new();
+    for row in rows {
+        for line in
+            pg_worker_core::review_split::unquoted_lines(row["text"].as_str().unwrap_or_default())
+        {
+            if (pg_worker_core::review_text::finding_head(line).is_some()
+                || line.starts_with("FINDING-RESOLVED "))
+                && seen.insert(line)
+            {
+                let _ = writeln!(text, "{line}");
+            }
+        }
+    }
+    for row in rows {
+        let _ = writeln!(text, "\nReview seat {} ({})", row["run_id"], row["leg"]);
+        for line in row["text"].as_str().unwrap_or_default().lines() {
+            let _ = writeln!(text, "> {line}");
+        }
+    }
+    let _ = writeln!(text, "\nHEAD: {head}\nVERDICT: {verdict}");
+    text
+}
+
 /// Save the latest review and its per-seat witness status in the round history.
 pub(crate) fn record_review(record: &mut Value, review: Value) {
     record["review_rounds"] = json!(record["review_rounds"].as_u64().unwrap_or(0) + 1);
@@ -87,4 +114,157 @@ pub(crate) fn record_head_acceptance(record: &mut Value, head: &str) -> bool {
         return true;
     }
     false
+}
+
+/// Parse an independent answer's finding counts and guarded-path statement.
+pub(crate) fn seat_evidence(text: &str) -> Value {
+    use pg_worker_core::run::chain_record::Counts;
+    let mut counts = Counts::default();
+    let mut guarded = None;
+    for line in pg_worker_core::review_split::unquoted_lines(text) {
+        if let Some((severity, _)) = pg_worker_core::review_text::finding_head(line) {
+            match severity {
+                "HIGH" | "P1" => counts.high += 1,
+                "MED" | "P2" => counts.med += 1,
+                "LOW" => counts.low += 1,
+                _ => {}
+            }
+        }
+        if let Some(sentence) = line
+            .strip_prefix("GUARDED PATHS: ")
+            .filter(|text| !text.is_empty())
+        {
+            guarded = Some(pg_worker_core::redact::redact(sentence));
+        }
+    }
+    json!({"findings":counts,"guarded_path_sentence":guarded})
+}
+
+/// Write the vote owned by this review step in the writer's chain directory.
+pub(crate) fn save_vote(
+    state: &std::path::Path,
+    repo: &std::path::Path,
+    writer: &Value,
+    head: &str,
+    result: &Value,
+) -> Result<(), String> {
+    use pg_worker_core::run::chain_record::{self, Item, Range, Run, Seat, Vote, WaitingSeat};
+    let basis = &writer["review_base"];
+    let writer_id = writer["run_id"]
+        .as_str()
+        .ok_or("vote needs its writer run id")?;
+    let repository = pg_worker_core::lane_repo::destination(repo, "origin")?.path;
+    let item_keys = writer["item_keys"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_else(|| std::slice::from_ref(&writer["item_key"]));
+    let items = item_keys
+        .iter()
+        .filter_map(|key| key.as_str())
+        .map(|key| Item {
+            key: key.into(),
+            revision: writer["item_revisions"][key].as_u64(),
+        })
+        .collect();
+    let run = Run {
+        batch_id: writer["pick_id"].as_str().unwrap_or(writer_id).into(),
+        writer_run_id: writer_id.into(),
+        repository,
+        items,
+    };
+    let range = |row: &Value| Range {
+        base: row["comparison_base"]
+            .as_str()
+            .or_else(|| basis["diff_base"].as_str())
+            .unwrap_or_default()
+            .into(),
+        head: row["comparison_head"]
+            .as_str()
+            .or_else(|| row["head"].as_str())
+            .unwrap_or(head)
+            .into(),
+    };
+    let mut seats = Vec::new();
+    let mut pending = vec![result];
+    while let Some(row) = pending.pop() {
+        let nested = row["review_comparisons"]
+            .as_array()
+            .or_else(|| row["seats"].as_array());
+        if let Some(rows) = nested {
+            pending.extend(rows.iter().rev());
+        } else if let (Some(computer), Some(id), Some(family), Some(verdict)) = (
+            row["host"].as_str(),
+            row["run_id"].as_str(),
+            row["reader_family"].as_str(),
+            row["verdict"].as_str(),
+        ) {
+            if matches!(verdict, "ACCEPT" | "REQUEST_CHANGES") {
+                let evidence = &row["vote_evidence"];
+                seats.push(Seat {
+                    computer: computer.into(),
+                    run_id: id.into(),
+                    served_family: family.into(),
+                    range: range(row),
+                    verdict: verdict.into(),
+                    findings: serde_json::from_value(evidence["findings"].clone())
+                        .unwrap_or_default(),
+                    guarded_path_sentence: evidence["guarded_path_sentence"]
+                        .as_str()
+                        .map(str::to_owned),
+                });
+            }
+        }
+    }
+    let mut waiting = Vec::new();
+    for row in [result, &result["incomplete_review"]] {
+        if row["status"] == "deferred_to_batch_seat" {
+            let next_try = row["next_try"]
+                .as_f64()
+                .and_then(|seconds| {
+                    chrono::DateTime::from_timestamp_millis((seconds * 1000.0) as i64)
+                })
+                .unwrap_or_else(|| chrono::Utc::now() + chrono::Duration::minutes(1));
+            waiting.push(WaitingSeat {
+                range: range(row),
+                position: row["position"].as_u64().unwrap_or(1) as u8,
+                reason: pg_worker_core::redact::redact(
+                    row["reason"]
+                        .as_str()
+                        .unwrap_or("waiting for an admitted reader"),
+                ),
+                next_try,
+            });
+        }
+    }
+    let (status, reason) = match result["verdict"].as_str() {
+        Some("ACCEPT") if waiting.is_empty() && !seats.is_empty() => ("accepted", None),
+        Some("REQUEST_CHANGES") => (
+            "request_changes",
+            Some("reviewer findings require a disposition"),
+        ),
+        _ if !waiting.is_empty() => ("waiting", Some(waiting[0].reason.as_str())),
+        _ => (
+            "refused",
+            Some(
+                result["reason"]
+                    .as_str()
+                    .unwrap_or("a complete vote is unavailable"),
+            ),
+        ),
+    };
+    let status = status.to_owned();
+    let reason = reason.map(pg_worker_core::redact::redact);
+    chain_record::write(
+        state,
+        run,
+        status,
+        reason,
+        Vote {
+            exact_head: head.into(),
+            basis: basis.clone(),
+            seats,
+            waiting,
+        },
+    )
+    .map_err(|error| format!("write chain vote: {error}"))
 }

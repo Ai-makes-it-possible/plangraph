@@ -41,23 +41,34 @@ pub(crate) fn diff_paths(cwd: &Path, base: Option<&str>, head: &str) -> Vec<Stri
 
 /// Paths changed by a two-parent merge's own resolution, even when it retained the first parent's blob.
 pub(crate) fn remerge_paths(cwd: &Path, head: &str) -> Vec<String> {
+    checked_remerge_paths(cwd, head).unwrap_or_default()
+}
+
+/// Measure the same two-parent remerge diff used by the review prompt.
+pub(crate) fn checked_remerge_paths(
+    cwd: &Path,
+    head: &str,
+) -> Result<Vec<String>, crate::errors::ToolError> {
     if head.starts_with('-') {
-        return Vec::new();
+        return Err(crate::placement::parameter("invalid remerge head"));
     }
-    let output = crate::cli_review::git(
+    crate::cli_review::git(
         cwd,
         &[
+            "--no-replace-objects",
             "show",
             "--format=",
             "--remerge-diff",
             "--name-only",
             "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
             "-z",
             head,
             "--",
         ],
-    );
-    git_paths(output.unwrap_or_default())
+    )
+    .map(git_paths)
 }
 
 /// Decode paths emitted by Git's NUL-delimited modes.

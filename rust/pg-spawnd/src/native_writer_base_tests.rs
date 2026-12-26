@@ -1,19 +1,8 @@
 use super::*;
 
+/// Run fixture Git commands with the test's own configuration roots.
 fn git_in(dir: &Path, args: &[&str]) -> String {
-    output(
-        Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args([
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.invalid",
-            ])
-            .args(args),
-    )
-    .unwrap()
+    output(pg_worker_core::git_test_support::command(dir).args(args)).unwrap()
 }
 
 /// A host over a clone whose `origin` has only `main`; `lane/local` exists in the clone alone.
@@ -336,7 +325,9 @@ fn native_review_base_gate_binds_the_writer_record_to_one_head() {
     let main = git_in(&host.repo, &["rev-parse", "HEAD"]);
 
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
-    let output = crate::test_python::command()
+    let mut python = crate::test_python::command();
+    pg_worker_core::git_test_support::configure(&mut python, dir.path());
+    let output = python
         .env("PYTHONPATH", src)
         .args(["-c", r#"
 import asyncio, sys

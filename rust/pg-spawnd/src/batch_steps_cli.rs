@@ -187,6 +187,11 @@ enum ReceiptOutcome {
     FixRoundsExhausted {
         rounds: u32,
     },
+    WaitingForReview {
+        head: String,
+        reason: String,
+        next_try_ms: i64,
+    },
     NotSaved {
         step_index: usize,
         reason: String,
@@ -216,6 +221,18 @@ impl ReceiptOutcome {
                 },
             ),
             Outcome::FixRoundsExhausted { rounds } => (5, Self::FixRoundsExhausted { rounds }),
+            Outcome::WaitingForReview {
+                head,
+                reason,
+                next_try_ms,
+            } => (
+                0,
+                Self::WaitingForReview {
+                    head,
+                    reason,
+                    next_try_ms,
+                },
+            ),
             Outcome::NotSaved { step_index, reason } => (6, Self::NotSaved { step_index, reason }),
             Outcome::Invalid {
                 step,

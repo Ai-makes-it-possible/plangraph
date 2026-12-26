@@ -59,7 +59,7 @@ An installation or disk refusal ends the run with its reason. A successful
 batch retry clears that reason before the turn. Fresh and resumed turns use the
 same admitted item keys at the commit hook and trailer gate, including approved scope additions.
 
-The Rust worker defaults to main, fetches the base into a per-run ref, refuses
+The Rust worker defaults to the forge's main, pins it in a per-run ref, refuses
 ancestry behind fetched origin/main, and creates a detached worktree in the
 run state directory under `runs/<run-id>/worktree`, outside the repository. It runs gpt-6.2-sol
 with the brief on stdin and defaults to high effort. Before the first turn, and again after a
@@ -85,7 +85,8 @@ D-7758. [Feeder model and effort](writer-feeder.md#writer-model-and-effort)
 The run record's `pipeline_progress` names the furthest verified stage and its
 candidate `head`, from `admitted` and `writing` through `committed`,
 `gates_passed`, `reviewed` and `pushed`. `gates_passed` refers to the pre-review
-gates. Review deferral can leave the process `completed` at `gates_passed`, and
+gates. A resumed writer keeps the milestone it reached on the saved head.
+Review deferral can leave the process `completed` at `gates_passed`, and
 an accepted run without a push target can end at `reviewed`. Terminal collection
 also records the last observed head locally.
 
@@ -143,12 +144,14 @@ upstream ref and checks the destination SHA against the writer's Git pin. If mai
 advances during admission, the worker prepares the basis again.
 Later review prompts list the writer's fix commits in first-parent order, excluding
 commits brought in by integration merges.
-The worker requests the Muse and SubQ seats through the spawner CLI (role
-`review`, one `--writer-family` per family in the Writer trailers of base..head plus the
-served writer model's family, read by `pg_worker_core::writer_families`, the reader
-`plangraph review` shares). Admission can run the review on the writer's host
-without a worker registry entry if the host has enough disk and RAM and its
-placement policy allows worker runs. The diff card binds the exact commits.
+The worker requests an independent seat for each comparison. The launch card's
+paths, write set, risk tags and verified request digest travel with the review
+card. Each receipt binds the exact writer head, comparison range, items, reader
+constraints and seat position. A completed receipt stays recoverable while the
+writer publishes its vote to `chain/vote.json` in the run directory. The vote
+records seat identities, covered ranges, findings and review availability.
+`batch-steps` records a review wait and its next retry without consuming a
+failure attempt.
 
 An automatic review group checks assigned families against the full writer-family set.
 When every seat lacks a parseable verdict, the group reports `NOREVIEW` and

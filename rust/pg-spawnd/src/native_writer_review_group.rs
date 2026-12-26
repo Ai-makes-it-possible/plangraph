@@ -139,41 +139,6 @@ fn read_records(state: &Path, ids: &[String]) -> Result<Vec<Value>, String> {
         .collect()
 }
 
-pub(crate) fn attached(state: &Path, record: &Value) -> Result<Option<Value>, String> {
-    let fallback = &record["seat_fallback"];
-    if fallback.is_null() {
-        return Ok(None);
-    }
-    if fallback["incomplete"] == true
-        || fallback["status"] == "failed" && fallback["seat_group"].is_null()
-    {
-        return Err(format!(
-            "review fallback did not start both seats: {fallback}"
-        ));
-    }
-    group_id(fallback)?;
-    let ids = if let Some(ids) = fallback["runs"].as_array() {
-        serde_json::from_value::<Vec<String>>(json!(ids))
-            .map_err(|_| "review fallback did not report valid run ids")?
-    } else {
-        fallback["groups"]
-            .as_array()
-            .ok_or("review fallback did not report its seats")?
-            .iter()
-            .map(|slot| {
-                slot["run_id"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .ok_or("review fallback did not report a run id")
-            })
-            .collect::<Result<Vec<_>, _>>()?
-    };
-    let mut group = fallback.clone();
-    group["seats"] = json!(read_records(state, &ids)?);
-    group["replaced_run"] = record["run_id"].clone();
-    Ok(Some(group))
-}
-
 /// Combine exact-head seat verdicts after checking the route and excluding writer families.
 pub(crate) fn verdict(
     state: &Path,
@@ -302,23 +267,11 @@ pub(crate) fn verdict(
     } else {
         "no_verdict"
     };
-    let mut text = verdicts
-        .iter()
-        .map(|result| {
-            format!(
-                "Review seat {} ({})\n{}",
-                result["run_id"],
-                result["leg"],
-                result["text"].as_str().unwrap_or_default().trim_end()
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    if multiple {
-        text.push_str(&format!("\n\nHEAD: {head}\nVERDICT: {outcome}\n"));
+    let text = if multiple {
+        crate::native_writer::review_record::joined_answers(head, outcome, &verdicts)
     } else {
-        text = verdicts[0]["text"].as_str().unwrap_or_default().to_owned();
-    }
+        verdicts[0]["text"].as_str().unwrap_or_default().to_owned()
+    };
     let mut result = verdicts[0].clone();
     result["verdict"] = json!(outcome);
     result["text"] = json!(text);

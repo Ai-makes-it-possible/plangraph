@@ -14,8 +14,6 @@ mod join;
 pub(super) mod launch;
 #[path = "native_writer_review_scopes.rs"]
 mod scopes;
-#[path = "native_writer_review_transfer.rs"]
-mod transfer;
 use scopes::Comparison;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -386,11 +384,40 @@ impl Host {
             Some((prev, text)) => prompt.push_str(&format!("The previous review judged head {prev}. Review the whole change {base}..{head} from the recorded destination and check that every earlier HIGH and MED finding is fixed or refuted with evidence.\n----- previous review -----\n{text}\n----- end of previous review -----\n")),
             None => prompt.push_str(&format!("The diff is base {base}..head {head}.\n")),
         }
-        prompt.push_str(&format!("{REVIEW_OUTPUT_SECTION}Name each finding as file:line and end it with ` - ENTRY POINT path:line` naming the caller or command that triggers the defect. Include one TEST-GAMING: line and a FILES READ: line using the seat's required formats. If a command is refused, write `TESTS: none: <what was refused>` and vote on the head you read: the driver runs the affected checks on it and records the gap. A vote without access to the repository or to tools does not count. End with the line HEAD: {head} and then the line VERDICT: ACCEPT or VERDICT: REQUEST_CHANGES.\n"));
+        prompt.push_str(&format!("{REVIEW_OUTPUT_SECTION}Name each finding as file:line and end it with ` - ENTRY POINT path:line` naming the caller or command that triggers the defect. If the comparison touches guarded paths, include GUARDED PATHS: followed by what is added and why only that addition can get through. Include one TEST-GAMING: line and a FILES READ: line using the seat's required formats. If a command is refused, write `TESTS: none: <what was refused>` and vote on the head you read: the driver runs the affected checks on it and records the gap. A vote without access to the repository or to tools does not count. End with the line HEAD: {head} and then the line VERDICT: ACCEPT or VERDICT: REQUEST_CHANGES.\n"));
         Ok(prompt)
     }
     /// Review the checked range in disposable spawner workspaces and join every required verdict.
     pub(super) fn review_run(
+        &mut self,
+        head: &str,
+        previous: Option<&Value>,
+    ) -> Result<Value, String> {
+        let result = self.review_round_result(head, previous);
+        if let Ok(writer) = crate::records::read_record_file(&self.record_path) {
+            if writer["run_kind"] == "native-codex" && writer["review_base"]["head"] == head {
+                let failure;
+                let evidence = match &result {
+                    Ok(result) => result,
+                    Err(reason) => {
+                        failure = json!({"status":"refused","reason":reason});
+                        &failure
+                    }
+                };
+                crate::native_writer::review_record::save_vote(
+                    &self.state,
+                    &self.repo,
+                    &writer,
+                    head,
+                    evidence,
+                )?;
+            }
+        }
+        result
+    }
+
+    /// Run a round before projecting its seats into the chain.
+    fn review_round_result(
         &mut self,
         head: &str,
         previous: Option<&Value>,
@@ -486,10 +513,6 @@ impl Host {
             &[super::WRITER_MODEL],
             &trusted_python,
         )?;
-        let gpt_wrote_head = commits
-            .per_commit
-            .iter()
-            .any(|(sha, families)| sha == head && families.contains("openai"));
         let (families, mut scopes) = self.review_commit_scopes(base, head, &upstream, commits)?;
         let max_min = 60_u32;
         let brief_keys = context::item_keys(&self.brief);
@@ -507,6 +530,13 @@ impl Host {
         }
         if let Some(item) = item {
             card["item_key"] = json!(item);
+        }
+        card["native_review_items"] = writer
+            .get("item_keys")
+            .cloned()
+            .unwrap_or_else(|| json!(brief_keys));
+        if let Some(reader_owner) = writer.get("host").filter(|host| host.is_string()) {
+            card["native_review_owner"] = reader_owner.clone();
         }
         let folder = self
             .record_path
@@ -547,14 +577,8 @@ impl Host {
         let versioned =
             pg_worker_core::writer_families::render_review_brief(&context, "", &trusted_python)?;
         let mixed = !scopes.is_empty();
-        let mut split = pg_worker_core::review_split::needs_review_parts(&self.cwd, base, head)?;
-        for scope in &scopes {
-            split |= pg_worker_core::review_split::needs_review_parts(
-                &self.cwd,
-                &scope.base,
-                &scope.head,
-            )?;
-        }
+        let split =
+            !mixed && pg_worker_core::review_split::needs_review_parts(&self.cwd, base, head)?;
         if split {
             card["diff_ref"]["base"] = json!(base);
             if readers.ordered() {
@@ -562,13 +586,10 @@ impl Host {
             }
             card["review_criteria_digest"] =
                 json!(pg_worker_core::review_split::digest(self.brief.as_bytes()));
-            if let Some(previous) = previous {
-                card["review_previous_head"] = previous["head"].clone();
-            }
             let mut prompt =
                 self.review_prompt((base, base), head, prev, &families, &versioned, &skill)?;
             if let Some((_, text)) = prev {
-                findings::append_protocol(&mut prompt, text, &writer)?;
+                findings::append_protocol(&mut prompt, text);
             }
             let group = pg_worker_core::review_split::dispatch_review_parts(
                 &self.cwd,
@@ -601,38 +622,21 @@ impl Host {
                 commits: Vec::new(),
             });
         }
-        let prior_scope_receipts = previous.filter(|prior| {
-            mixed
-                && diff_base != head
-                && prior["head"] == diff_base
-                && !checked.is_null()
-                && writer["reviews"].as_array().is_some_and(|reviews| {
-                    reviews.iter().rev().any(|row| {
-                        row["run_id"] == prior["run_id"]
-                            && row["head"] == diff_base
-                            && row["review_base"]["observed_main"] == checked["observed_main"]
-                    })
-                })
-        });
         let mut results = Vec::new();
         for scope in &scopes {
-            if let Some(reused) = prior_scope_receipts.and_then(|previous| {
-                join::reuse_comparison(
-                    previous,
-                    &scope.base,
-                    &scope.head,
-                    super::review_route::requires_pair(&card),
-                )
-            }) {
-                results.push(reused);
-                continue;
-            }
             let mut scoped_card = card.clone();
-            // Use the checked final tree for interacting scopes when the assigned family can be
-            // admitted there. The spawner also fences the final commit's authors itself.
-            let checked_scope = !checked.is_null()
-                && (!gpt_wrote_head || scope.families.iter().any(|family| family == "openai"));
-            let admission_head = if checked_scope { head } else { &scope.head };
+            let admission_head = &scope.head;
+            let local = mixed
+                && !checked.is_null()
+                && (scope.merge
+                    || checked["observed_main"].as_str().is_some_and(|main| {
+                        !pg_worker_core::git::merges_cleanly(
+                            &self.cwd,
+                            main,
+                            &scope.head,
+                            std::time::Duration::from_secs(10),
+                        )
+                    }));
             let mut prompt = self.review_prompt(
                 (if mixed { &scope.base } else { base }, &scope.base),
                 &scope.head,
@@ -642,29 +646,18 @@ impl Host {
                 &skill,
             )?;
             if mixed {
-                if !checked_scope {
-                    scoped_card["diff_ref"]["base"] = json!(scope.base);
-                    scoped_card["diff_ref"]["head"] = json!(scope.head);
-                    scoped_card
-                        .as_object_mut()
-                        .unwrap()
-                        .remove("native_writer_run");
-                    scoped_card["native_review_driver"] = json!(self.run_id);
-                    scoped_card["native_review_ticket"] = json!(
-                        crate::review_test_evidence::issue_ticket(&folder, &scope.head)
-                            .map_err(|error| format!("review ticket: {error}"))?
-                    );
+                scoped_card["diff_ref"]["base"] = json!(scope.base);
+                scoped_card["diff_ref"]["head"] = json!(scope.head);
+                scoped_card["native_review_exact_head"] = json!(head);
+                scoped_card["native_review_remerge"] = json!(scope.merge);
+                if !local && (scope.head != head || scope.base != diff_base) {
+                    let card = scoped_card.as_object_mut().unwrap();
+                    card.remove("native_writer_run");
+                    card.remove("item_key");
+                    card.insert("native_review_driver".into(), json!(self.run_id));
                 }
-                if self.lab.enabled && !checked_scope {
+                if self.lab.enabled {
                     self.lab_review_card(&mut scoped_card, &scope.base, &scope.head)?;
-                }
-                if admission_head != scope.head {
-                    let closing = format!("End with the line HEAD: {}", scope.head);
-                    prompt = prompt.replacen(
-                        &closing,
-                        &format!("End with the line HEAD: {admission_head}"),
-                        1,
-                    );
                 }
                 let change = if scope.merge {
                     format!(
@@ -683,16 +676,30 @@ impl Host {
                 prompt = prompt.replacen(TOOLS_ONLY_CLOSE, &format!("{note}{TOOLS_ONLY_CLOSE}"), 1);
             }
             if let Some((_, text)) = prev {
-                findings::append_protocol(&mut prompt, text, &writer)?;
+                findings::append_protocol(&mut prompt, text);
             }
-            let mut paths = if scope.merge {
+            let paths = if scope.merge {
                 crate::review_citation::remerge_paths(&self.cwd, &scope.head)
             } else {
-                Vec::new()
+                crate::review_citation::diff_paths(&self.cwd, Some(&scope.base), &scope.head)
             };
-            if paths.is_empty() {
-                paths =
-                    crate::review_citation::diff_paths(&self.cwd, Some(&scope.base), &scope.head);
+            if scope.merge {
+                let configured = scoped_card["paths"]
+                    .as_array()
+                    .or_else(|| scoped_card["write_set"].as_array());
+                let paths: Vec<_> = configured
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .chain(paths.iter().map(String::as_str))
+                    .collect();
+                scoped_card["paths"] = json!(paths);
+            }
+            if mixed {
+                scoped_card["native_review_ticket"] = json!(
+                    crate::review_test_evidence::issue_ticket(&folder, &scope.head)
+                        .map_err(|error| format!("review ticket: {error}"))?
+                );
             }
             let result = self.review_comparison(
                 Comparison {
@@ -700,15 +707,7 @@ impl Host {
                     range: (&scope.base, &scope.head),
                     admission_head,
                     paths: &paths,
-                    portable_origin: (mixed
-                        && !checked_scope
-                        && !self.lab.private(Some(&self.repo))
-                        && matches!(
-                            checked["mode"].as_str(),
-                            Some("current" | "rebased" | "clean")
-                        ))
-                    .then(|| checked["observed_main"].as_str())
-                    .flatten(),
+                    local,
                     families: &scope.families,
                     readers: &readers,
                     prompt: &prompt,
@@ -732,14 +731,6 @@ impl Host {
                     let mut result =
                         scopes::finish_partial(head, results, other, &self.reviews, &tag, mixed)?;
                     if let Some((_, text)) = prev {
-                        if result["status"] == "deferred_to_batch_seat"
-                            && crate::native_writer::high_med(text) > 0
-                        {
-                            return Err(
-                                "review deferred with earlier HIGH or MED findings still open"
-                                    .into(),
-                            );
-                        }
                         findings::preserve(&mut result, text, &self.reviews, &tag)?;
                     }
                     return Ok(result);
@@ -825,6 +816,7 @@ pub(super) fn scoped_review_answer_verdict(
         }
     }
     verdict["files_read"] = json!(pg_worker_core::review_split::files_read_text(&text));
+    verdict["vote_evidence"] = crate::native_writer::review_record::seat_evidence(&text);
     verdict["run_id"] = record["run_id"].clone();
     verdict["leg"] = chosen["id"].clone();
     verdict["harness"] = chosen["harness"].clone();

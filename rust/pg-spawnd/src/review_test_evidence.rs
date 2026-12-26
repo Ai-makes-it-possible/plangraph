@@ -1,5 +1,5 @@
 use pg_worker_core::run::record::{new_run_id, run_dir, valid_run_id};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::Path;
 
 /// The start of the name of a review ticket in a native writer's run folder.
@@ -9,7 +9,7 @@ const TICKET: &str = "review-ticket-";
 /// Returns the file name, which the review card carries.
 pub(crate) fn issue_ticket(folder: &Path, head: &str) -> std::io::Result<String> {
     let name = format!("{TICKET}{}", new_run_id());
-    std::fs::write(folder.join(&name), head)?;
+    pg_worker_core::run::record_io::atomic_write_private(&folder.join(&name), head.as_bytes())?;
     Ok(name)
 }
 
@@ -34,6 +34,159 @@ pub(crate) fn driver_started(state: &Path, card: &Value, head: &str) -> bool {
                 && record["ended"].is_null()
         })
         && std::fs::read_to_string(folder.join(ticket)).is_ok_and(|named| named == head)
+}
+
+/// Validate a ticket locally or ask the registered computer that issued it.
+pub(crate) fn driver_started_on_owner(state: &Path, card: &Value, head: &str) -> bool {
+    if driver_started(state, card, head) {
+        return true;
+    }
+    let (Some(owner), Some(run), Some(ticket)) = (
+        card["native_review_owner"].as_str(),
+        card["native_writer_run"]
+            .as_str()
+            .or_else(|| card["native_review_driver"].as_str()),
+        card["native_review_ticket"].as_str(),
+    ) else {
+        return false;
+    };
+    if !valid_run_id(run)
+        || !ticket.strip_prefix(TICKET).is_some_and(valid_run_id)
+        || !pg_worker_core::lane_delete::valid_sha(head)
+    {
+        return false;
+    }
+    let Ok(registry) = crate::worker_liveness::registry() else {
+        return false;
+    };
+    let Some(host) = registry
+        .resolve(owner)
+        .filter(|host| host.id != registry.self_host().id)
+    else {
+        return false;
+    };
+    if !host
+        .id
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+    {
+        return false;
+    }
+    let Ok(mut command) = crate::worker_liveness::remote(host) else {
+        return false;
+    };
+    command.args([
+        "pg-spawnd",
+        "review-ticket-owner",
+        host.id.as_str(),
+        run,
+        ticket,
+        head,
+    ]);
+    crate::adapter::run_command(command, std::time::Duration::from_secs(10)).is_ok_and(
+        |(code, bytes, _)| {
+            code == 0
+                && serde_json::from_slice::<Value>(&bytes).is_ok_and(|reply| {
+                    reply == json!({"owner":host.id,"run_id":run,"ticket":ticket,"head":head})
+                })
+        },
+    )
+}
+
+/// Verify an exact ticket against this computer's live, locally owned writer.
+pub(crate) fn owner(args: &[String], out: &mut dyn std::io::Write) -> Result<(), String> {
+    let [owner, run, ticket, head] = args else {
+        return Err("review-ticket-owner needs the owner, run, ticket and head".into());
+    };
+    let registry = crate::worker_liveness::registry()?;
+    let host = registry.self_host();
+    if &host.id != owner || !pg_worker_core::lane_delete::valid_sha(head) {
+        return Err("review ticket reached a different owner or has an invalid head".into());
+    }
+    let state = if host.state_dir.is_empty() {
+        crate::state::resolve_state(None, |key| std::env::var_os(key))?
+    } else {
+        host.state_dir.clone().into()
+    };
+    let writer = crate::records::read_local_record(&state, run)
+        .map_err(|_| "review ticket writer unavailable")?;
+    if pg_worker_core::run::review_signal::is_origin_copy(&writer)
+        || writer["host"]
+            .as_str()
+            .and_then(|name| registry.resolve(name))
+            .map(|host| &host.id)
+            != Some(owner)
+        || !driver_started(
+            &state,
+            &json!({"native_writer_run":run,"native_review_ticket":ticket}),
+            head,
+        )
+    {
+        return Err("review ticket did not match an owner record".into());
+    }
+    writeln!(
+        out,
+        "{}",
+        json!({"owner":owner,"run_id":run,"ticket":ticket,"head":head})
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// Admit a local comparison only against its owner's exact checked writer head.
+pub(crate) fn admit_local_scope(
+    state: &Path,
+    card: &Value,
+) -> Result<(), crate::errors::ToolError> {
+    use crate::{cli_review::git, placement::parameter};
+    let refuse = || parameter("native comparison does not match the owner's checked head");
+    let diff = &card["diff_ref"];
+    let (Some(run), Some(repo), Some(base), Some(head), Some(exact)) = (
+        card["native_writer_run"].as_str(),
+        diff["repo"].as_str(),
+        diff["base"].as_str(),
+        diff["head"].as_str(),
+        card["native_review_exact_head"].as_str(),
+    ) else {
+        return Err(refuse());
+    };
+    if ![base, head, exact]
+        .into_iter()
+        .all(pg_worker_core::lane_delete::valid_sha)
+        || !driver_started(state, card, head)
+    {
+        return Err(refuse());
+    }
+    let dir = run_dir(state, run).map_err(|_| refuse())?;
+    let writer = crate::records::read_record_file(&dir.join("record.json"))?;
+    let basis = &writer["review_base"];
+    let repo = Path::new(repo);
+    if writer["base_admitted"] != true
+        || writer["run_id"] != run
+        || writer["role"] != "implement"
+        || writer["overflow_remote"] == true
+        || writer["origin_receipt"] == true
+        || writer["final_head"] != exact
+        || basis["head"] != exact
+        || writer["repo"].as_str().map(Path::new) != Some(repo)
+        || !["review_ready", "fast_checks"].into_iter().any(|field| {
+            let checks = &writer[field];
+            checks["head"] == exact
+                && checks["status"] == "passed"
+                && checks["review_base"] == *basis
+        })
+    {
+        return Err(refuse());
+    }
+    let main = basis["observed_main"]
+        .as_str()
+        .filter(|sha| pg_worker_core::lane_delete::valid_sha(sha))
+        .ok_or_else(refuse)?;
+    if git(repo, &["rev-parse", "--verify", "refs/remotes/origin/main"])? != main {
+        return Err(parameter("base_stale: native review upstream changed"));
+    }
+    git(repo, &["merge-base", "--is-ancestor", base, head])?;
+    git(repo, &["merge-base", "--is-ancestor", head, exact])?;
+    Ok(())
 }
 
 /// Return the last standalone test report, ignoring Markdown examples.

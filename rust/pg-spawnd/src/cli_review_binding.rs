@@ -15,6 +15,16 @@ pub(crate) struct Dispatch {
 
 impl Dispatch {
     pub fn new(cwd: &Path, head: String, reference: &Value) -> Result<Self, ToolError> {
+        Self::with_remerge(cwd, head, reference, false)
+    }
+
+    /// Bind an ordinary diff or the actual resolution of a two-parent merge.
+    pub fn with_remerge(
+        cwd: &Path,
+        head: String,
+        reference: &Value,
+        remerge: bool,
+    ) -> Result<Self, ToolError> {
         let binding = reference
             .get("base_sha")
             .or_else(|| reference.get("base"))
@@ -32,7 +42,7 @@ impl Dispatch {
                         &format!("{base}^{{commit}}"),
                     ],
                 )?;
-                binding(cwd, &base, &head)
+                binding(cwd, &base, &head, remerge)
             })
             .transpose()?;
         Ok(Self { head, binding })
@@ -59,7 +69,14 @@ impl Dispatch {
             .as_ref()
             .and_then(|binding| binding["base_sha"].as_str());
         let inline_diff = leg["harness"] == "claude";
+        let remerge = self
+            .binding
+            .as_ref()
+            .is_some_and(|binding| binding["remerge"] == true);
         let range = base.filter(|_| !inline_diff).map_or_else(String::new, |base| {
+            if remerge {
+                return format!(" Review the merge resolution using `git --no-replace-objects show --format= --remerge-diff {head} --`.");
+            }
             format!(" Review the full diff using `git --no-replace-objects diff --no-ext-diff --no-textconv {base} {head} --`.")
         });
         let prompt = format!("{access}Read-only repository review of HEAD {head}.{range} Open callers and tests; never edit. Do not run background commands; wait for every command to finish before deciding. Name at least one reviewed path from the diff or a file:line in your review. End with exactly VERDICT: PASS or VERDICT: FAIL, then TEST_GAMING: no or TEST_GAMING: yes. Report findings before the verdict.\n\n{original}");
@@ -67,8 +84,7 @@ impl Dispatch {
             return Ok(prompt);
         };
         // Sonnet's Bash policy is scoped to tests. Supply the bound diff directly.
-        let child = diff_command(&launch.cwd)
-            .args(["--patch", "--submodule=short", base, head, "--"])
+        let child = patch_command(&launch.cwd, base, head, remerge)
             .spawn()
             .map_err(|_| parameter("review diff unavailable"))?;
         let cap = crate::prompt::diff_cap(leg);
@@ -97,7 +113,7 @@ pub(super) fn matches(cwd: &Path, head: &str, expected: &Value) -> bool {
     expected["head_sha"].as_str() == Some(head)
         && expected["base_sha"]
             .as_str()
-            .and_then(|base| binding(cwd, base, head).ok())
+            .and_then(|base| binding(cwd, base, head, expected["remerge"] == true).ok())
             .as_ref()
             == Some(expected)
 }
@@ -137,11 +153,56 @@ fn diff_command(cwd: &Path) -> Command {
     command
 }
 
-fn binding(cwd: &Path, base: &str, head: &str) -> Result<Value, ToolError> {
+/// Build the exact patch used for inline delivery and remerge verification.
+fn patch_command(cwd: &Path, base: &str, head: &str, remerge: bool) -> Command {
+    if !remerge {
+        let mut command = diff_command(cwd);
+        command.args(["--patch", "--submodule=short", base, head, "--"]);
+        return command;
+    }
+    let mut command = workspace_resolver::git_command(cwd);
+    command
+        .args([
+            "--no-replace-objects",
+            "show",
+            "--format=",
+            "--remerge-diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            head,
+            "--",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    command
+}
+
+/// Digest the Git comparison before delivery and again on completion.
+fn binding(cwd: &Path, base: &str, head: &str, remerge: bool) -> Result<Value, ToolError> {
     let invalid = || parameter("review diff unavailable");
     let is_sha = |value: &str| value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit());
     if !is_sha(base) || !is_sha(head) {
         return Err(invalid());
+    }
+    if remerge {
+        let child = patch_command(cwd, base, head, true)
+            .spawn()
+            .map_err(|_| invalid())?;
+        let patch =
+            crate::prompt_git::collect_diff(child, 16 * 1024 * 1024, Duration::from_secs(10))
+                .map_err(|_| invalid())?;
+        if patch.is_empty() {
+            return Err(invalid());
+        }
+        return Ok(json!({"base_sha":base,"head_sha":head,"remerge":true,
+            "diff_sha256":format!("{:x}", Sha256::digest(patch))}));
     }
     let child = diff_command(cwd)
         .args(["--raw", "--abbrev=40", "-z", base, head, "--"])

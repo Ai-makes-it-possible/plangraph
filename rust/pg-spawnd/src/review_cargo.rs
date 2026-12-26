@@ -20,6 +20,7 @@ const TARGET: &str = "CARGO_TARGET_DIR";
 pub(crate) struct PreparedLaunch {
     pub spec: LaunchSpec,
     pub cargo_target: Option<PendingTarget>,
+    pub review_checkout: Option<pg_worker_core::work_copies::Disposable>,
 }
 
 impl From<LaunchSpec> for PreparedLaunch {
@@ -28,6 +29,7 @@ impl From<LaunchSpec> for PreparedLaunch {
         Self {
             spec,
             cargo_target: None,
+            review_checkout: None,
         }
     }
 }

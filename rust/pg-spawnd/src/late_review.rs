@@ -52,15 +52,37 @@ fn remove(path: &Path) -> Result<(), String> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option<Value>, String> {
+    recover_receipt(state, pending, head, false)
+}
+
+/// Keep a completed scope receipt durable across recovery and publication of the vote.
+pub(crate) fn recover_scoped(
+    state: &Path,
+    pending: &Path,
+    head: &str,
+) -> Result<Option<Value>, String> {
+    recover_receipt(state, pending, head, true)
+}
+
+/// Recover a receipt, with optional retention for votes committed by the writer driver.
+fn recover_receipt(
+    state: &Path,
+    pending: &Path,
+    head: &str,
+    retain: bool,
+) -> Result<Option<Value>, String> {
     let _lock = receipt_lock(pending)?;
     let ready = pending.with_extension("ready.json");
     if let Some(result) = read_pending(&ready)? {
         if result["head"] != head {
             return Err("late review head mismatch".into());
         }
-        remove(pending)?;
-        remove(&ready)?;
+        if !retain {
+            remove(pending)?;
+            remove(&ready)?;
+        }
         return Ok(Some(result));
     }
     let Some(request) = read_pending(pending)? else {
@@ -79,7 +101,13 @@ pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option
     if response_live(&record) {
         return Ok(Some(pending_result(&request)));
     }
-    finish_pending(state, pending, &request, &record, None)
+    finish_pending(
+        state,
+        pending,
+        &request,
+        &record,
+        retain.then_some(ready.as_path()),
+    )
 }
 
 fn response_live(record: &Value) -> bool {
@@ -110,6 +138,7 @@ fn read_run(state: &Path, request: &Value) -> Result<Value, String> {
 pub(crate) fn pending_result(request: &Value) -> Value {
     json!({
         "status":"review_running","head":request["head"],"run_id":request["run_id"],
+        "comparison_pair":request["comparison_pair"],
         "expected_end":request["expected_end"],
         "reason":format!("review_running: {} expected end {} (Unix time)",
             request["run_id"], request["expected_end"])
@@ -125,6 +154,12 @@ fn publish(
     let head = request["head"].as_str().ok_or("late review head missing")?;
     let paths = serde_json::from_value::<Vec<String>>(request["changed_paths"].clone())
         .map_err(|e| e.to_string())?;
+    if request["scope_request"] == true
+        && !request["group"].is_null()
+        && review_group::seats(record)?.len() != 1
+    {
+        return Err("one comparison request cannot recover a seat group".into());
+    }
     if request["required_review_pair"] == true && !response_live(record) {
         review_group::require_pair(request["group"].is_object().then_some(record))?;
     }
@@ -170,6 +205,7 @@ fn publish(
         }
         verdict
     };
+    result["comparison_pair"] = request["comparison_pair"].clone();
     let text = result["text"].as_str().unwrap_or_default();
     let file = pending.with_extension("txt");
     let artifact = if result["verdict"] == "no_verdict" {
@@ -190,11 +226,20 @@ fn finish_pending(
     ready: Option<&Path>,
 ) -> Result<Option<Value>, String> {
     // Unusable evidence must not prevent a fresh run for this head.
-    let result = publish(state, pending, request, record).unwrap_or(None);
+    let mut result = publish(state, pending, request, record).unwrap_or(None);
+    if request["scope_request"] == true
+        && result.as_ref().is_some_and(|row| {
+            !matches!(row["verdict"].as_str(), Some("ACCEPT" | "REQUEST_CHANGES"))
+        })
+    {
+        result = None;
+    }
     if let (Some(result), Some(ready)) = (&result, ready) {
         save_pending(ready, result)?;
     }
-    discard(pending, request)?;
+    if result.is_none() || request["scope_request"] != true {
+        discard(pending, request)?;
+    }
     Ok(result)
 }
 
@@ -243,7 +288,9 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     loop {
         {
             let _lock = receipt_lock(pending)?;
-            if read_pending(pending)?.as_ref() != Some(&request) {
+            if pending.with_extension("ready.json").is_file()
+                || read_pending(pending)?.as_ref() != Some(&request)
+            {
                 return Ok(());
             }
             let record = match read_run(state, &request) {
@@ -321,6 +368,24 @@ mod tests {
         assert_eq!(result["run_id"], "run-fixture");
         assert_eq!(result["verdict"], "ACCEPT");
         assert!(recover(dir.path(), &pending, "abc").unwrap().is_none());
+    }
+
+    /// A process that recovers the vote can die before saving the writer record.
+    #[test]
+    fn native_review_recovery_does_not_consume_a_finished_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let pending = dir.path().join("review-digest.json");
+        let ready = pending.with_extension("ready.json");
+        let receipt = json!({"head":"abc","run_id":"run-fixture","verdict":"ACCEPT"});
+        save_pending(&ready, &receipt).unwrap();
+        for _ in 0..2 {
+            assert_eq!(
+                recover_scoped(dir.path(), &pending, "abc").unwrap(),
+                Some(receipt.clone())
+            );
+        }
+        assert!(ready.is_file());
+        assert!(recover_scoped(dir.path(), &pending, "other").is_err());
     }
     #[test]
     fn failed_run_with_accept_text_retires_without_a_verdict() {

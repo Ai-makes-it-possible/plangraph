@@ -46,6 +46,15 @@ fn check_with(args: &Args, repos: &BTreeMap<String, RepoEntry>) -> Result<(), To
     ) else {
         return Ok(());
     };
+    if args["card"]["native_review_local"] == true && args["card"]["native_review_remerge"] == true
+    {
+        let paths = crate::review_citation::checked_remerge_paths(Path::new(repo), head)?;
+        return if paths.is_empty() {
+            Err(empty(base, head))
+        } else {
+            Ok(())
+        };
+    }
     let mut cmd = workspace_resolver::git_command(Path::new(repo));
     cmd.args([
         "--literal-pathspecs",

@@ -132,6 +132,9 @@ pub(crate) fn execute(
     if first.as_deref() == Some("result-owner") {
         return crate::result_owner::execute(args.as_slice(), out);
     }
+    if first.as_deref() == Some("review-ticket-owner") {
+        return crate::review_test_evidence::owner(args.as_slice(), out);
+    }
     if first.as_deref() == Some("fleet-snapshot") && args.len() == 0 {
         return writeln!(out, "{}", crate::fleet_snapshot::run()?)
             .map_err(|_| "fleet output failed".into());

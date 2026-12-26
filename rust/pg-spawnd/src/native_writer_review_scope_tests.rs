@@ -1,10 +1,13 @@
 use super::*;
-use std::path::PathBuf;
+use std::{fs, path::PathBuf};
 
 const ROUTE: &str = r#"{"legs":[
     {"id":"fixture-google","model":"gemini-fixture","family":"google","tool_mode":"tools"},
     {"id":"fixture-openai","model":"gpt-fixture","family":"openai","tool_mode":"tools"},
     {"id":"fixture-anthropic","model":"claude-fixture","family":"anthropic","tool_mode":"tools"}
+],"review_seats":[
+    {"id":"fixture-google","family":"google"},
+    {"id":"fixture-anthropic","family":"anthropic"}
 ]}"#;
 
 const SPAWNER: &str = r#"
@@ -33,14 +36,11 @@ if [ "$verb" = route ]; then
         short) printf 'two distinct review families unavailable: seated none\n' >&2; exit 2 ;;
         partial)
             case "$exclusions " in *" anthropic "*) printf '{"legs":[],"skipped":[{"reason":"quota"}]}\n'; exit ;; esac ;;
-        portable)
-            case "$exclusions " in
-                *" anthropic "*) case "$card" in *'"review_bundle"'*) ;; *) exit 2 ;; esac ;;
-            esac ;;
     esac
     printf '%s\n' "$route"
     exit
 fi
+leg=${leg:-fixture-google}
 family=${leg#fixture-}
 printf '%s %s %s%s\n' "$head" "$base" "$leg" "$exclusions" >> "$trace"
 case "$exclusions " in *" $family "*) exit 9 ;; esac
@@ -54,7 +54,7 @@ verdict=ACCEPT
 finding=''
 served="$family"
 case "$mode:$family" in
-    fallback:anthropic) status=failed; reason=quota_limited ;;
+    fallback:anthropic) status=failed; reason=harness_limit ;;
     wrong-family:anthropic) served=google ;;
     writer-family:anthropic) served=openai ;;
     partial:anthropic) verdict=REQUEST_CHANGES; finding='FINDING: MED change.txt:1 fixture - ENTRY POINT change.txt:1\n' ;;
@@ -173,6 +173,7 @@ fn native_review_settings_and_commit_scopes() {
         ],
     );
     config_mode("overflow");
+    settings(1, &[]);
     review(&gpt, &[format!("{gpt} {base} fixture-google openai")]);
     config_mode("");
 
@@ -248,10 +249,9 @@ fn native_review_settings_and_commit_scopes() {
     )
     .unwrap();
     config_mode("short");
-    assert!(host
-        .review_run(&gpt, None)
-        .unwrap_err()
-        .contains("required independent pair"));
+    let waiting = host.review_run(&gpt, None).unwrap();
+    assert_eq!(waiting["status"], "deferred_to_batch_seat");
+    assert!(waiting["next_try"].is_number());
 
     settings(1, &["anthropic", "google"]);
     fs::write(&record_path, json!({"review_epoch":13}).to_string()).unwrap();
@@ -313,8 +313,8 @@ fn native_review_settings_and_commit_scopes() {
     assert_eq!(combined["verdict"], "ACCEPT");
     assert_eq!(combined["review_comparisons"][0]["comparison_head"], gpt);
     assert_eq!(combined["review_comparisons"][1]["comparison_head"], claude);
-    assert_eq!(combined["review_comparisons"][0]["head"], merged);
-    assert_eq!(combined["review_comparisons"][1]["head"], merged);
+    assert_eq!(combined["review_comparisons"][0]["head"], gpt);
+    assert_eq!(combined["review_comparisons"][1]["head"], claude);
     assert_eq!(fs::read_to_string(&trace).unwrap().lines().count(), 2);
 
     let command = |args: &[&str]| {
@@ -350,14 +350,20 @@ fn native_review_settings_and_commit_scopes() {
         .to_string(),
     )
     .unwrap();
-    config_mode("portable");
-    fs::write(&trace, "").unwrap();
-    let portable = host.review_run(&merge_fix, None).unwrap();
-    assert_eq!(portable["verdict"], "ACCEPT", "{portable}");
-    assert!(portable["accepted_at"].is_string());
-    assert_eq!(portable["review_comparisons"][1]["comparison_head"], claude);
-    assert_eq!(portable["review_comparisons"][1]["head"], claude);
-    assert_eq!(fs::read_to_string(&trace).unwrap().lines().count(), 3);
+    let mut args = json!({"role":"review", "card":{
+        "diff_ref":{"repo":host.repo,"base":claude,"head":merge_fix}
+    }})
+    .as_object()
+    .unwrap()
+    .clone();
+    assert!(crate::empty_diff::check(&args).is_err());
+    args.get_mut("card").unwrap()["native_review_local"] = json!(true);
+    args.get_mut("card").unwrap()["native_review_remerge"] = json!(true);
+    assert!(crate::empty_diff::check(&args).is_ok());
+    assert_eq!(
+        crate::review_citation::remerge_paths(&host.repo, &merge_fix),
+        ["change.txt"]
+    );
 
     fs::write(host.cwd.join("change.txt"), "large fixture\n".repeat(500)).unwrap();
     host.git(&["add", "change.txt"]).unwrap();
@@ -369,7 +375,29 @@ fn native_review_settings_and_commit_scopes() {
     let large = host.git(&["rev-parse", "HEAD"]).unwrap();
     fs::write(&record_path, json!({"review_epoch":16}).to_string()).unwrap();
     fs::write(&trace, "").unwrap();
-    let error = host.review_run(&large, None).unwrap_err();
+    let mixed_large = host.review_run(&large, None).unwrap();
+    assert_eq!(mixed_large["verdict"], "ACCEPT");
+    assert_eq!(
+        mixed_large["review_comparisons"][0]["reader_family"],
+        "anthropic"
+    );
+    assert_eq!(
+        mixed_large["review_comparisons"][1]["reader_family"],
+        "openai"
+    );
+    let large_tree = host
+        .git(&["rev-parse", &format!("{large}^{{tree}}")])
+        .unwrap();
+    let pure = commit_tree(&[
+        "commit-tree",
+        &large_tree,
+        "-p",
+        &gpt,
+        "-m",
+        "large change\n\nWriter: gpt-6.2-sol",
+    ]);
+    fs::write(&trace, "").unwrap();
+    let error = host.review_run(&pure, None).unwrap_err();
     assert!(
         error.contains("fixture split supervisor reached"),
         "{error}"

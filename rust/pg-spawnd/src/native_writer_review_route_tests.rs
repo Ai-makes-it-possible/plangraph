@@ -48,6 +48,10 @@ fn native_review_preserves_the_launch_cards_seat_policy() {
         (json!({}), false),
         (json!({"required_review_pair":true}), true),
         (json!({"risk_tags":["auth"]}), false),
+        (
+            json!({"paths":["src/auth/token.rs"],"write_set":["src/auth"]}),
+            false,
+        ),
     ] {
         fs::write(&request, json!({"card":card}).to_string()).unwrap();
         let (_, digest) = crate::native_writer_scope::read_request(&request).unwrap();
@@ -60,6 +64,9 @@ fn native_review_preserves_the_launch_cards_seat_policy() {
         let routed = &result["causes"][0];
         assert_eq!(routed["required_review_pair"], required, "{routed}");
         assert_eq!(routed["risk_tags"], card["risk_tags"], "{routed}");
+        assert_eq!(routed["paths"], card["paths"], "{routed}");
+        assert_eq!(routed["write_set"], card["write_set"], "{routed}");
+        assert_eq!(routed["native_request_sha256"], digest);
     }
     fs::write(&host.record_path, "{}").unwrap();
     assert_eq!(
@@ -126,9 +133,12 @@ fn native_review_preflight_leaves_placement_open_after_local_pair_shortage() {
     let shortage = "two distinct review families unavailable: seated none; missing google";
     assert!(matches!(
         preview(shortage, false).unwrap(),
-        ReviewPreview::Placement
+        ReviewPreview::Placement(_)
     ));
-    assert!(preview(shortage, true).unwrap_err().contains(shortage));
+    assert!(
+        matches!(preview(shortage, true).unwrap(), ReviewPreview::Deferred(result)
+        if result["reason"] == shortage)
+    );
     let refusal = "base_stale: cannot prove the reviewed commits";
     assert!(preview(refusal, false).unwrap_err().contains(refusal));
 }
@@ -154,12 +164,13 @@ fn native_review_credential_order_stays_inside_the_admitted_pair() {
         "review_seats":[leg("fixture-gpt","openai"),leg("fixture-claude","anthropic")]});
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let python = || pg_worker_core::writer_families::python_command(Some(&root));
-    let pins = readers.pins(&plan, &[], true, &python).unwrap();
+    let pins = crate::cli_review::comparison_seat(&plan, &[], None, true, readers.order(), &python)
+        .unwrap();
     assert_eq!(
         pins,
         [
-            ("fixture-claude".into(), "anthropic".into()),
-            ("fixture-gpt".into(), "openai".into()),
+            ("fixture-claude", "anthropic".into()),
+            ("fixture-gpt", "openai".into()),
         ]
     );
 }

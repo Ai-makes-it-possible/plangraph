@@ -286,6 +286,11 @@ impl StepActions for Actions {
         if let Ok(head) = self.host.head() {
             self.record["final_head"] = json!(head);
         }
+        if code == 0 && self.review_wait().is_some() {
+            self.record["status"] = json!("waiting");
+            self.record["status_line"] = json!("DEFERRED");
+            return self.host.save(&self.record);
+        }
         self.record["status"] = json!(if code == 0 { "completed" } else { "failed" });
         self.record["ended"] = json!(pg_worker_core::run::finalize::now());
         self.host.save(&self.record)
@@ -348,10 +353,18 @@ impl StepActions for Actions {
     }
 
     fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String> {
+        self.record
+            .as_object_mut()
+            .unwrap()
+            .remove("batch_review_wait");
         self.renew()?;
         self.clean_head(Some(head))?;
         self.stamp(head, Some(stamp))?;
         let run = self.review_run(head, stamp)?;
+        if run["status"] == "deferred_to_batch_seat" {
+            self.record["batch_review_wait"] = run;
+            return Err("waiting for a review seat".into());
+        }
         let id = run["run_id"]
             .as_str()
             .filter(|id| valid_run_id(id))
@@ -389,6 +402,12 @@ impl StepActions for Actions {
             verdict,
             review: id,
         })
+    }
+
+    /// Report availability to the runner without recording a failed review attempt.
+    fn review_wait(&self) -> Option<(&str, f64)> {
+        let wait = &self.record["batch_review_wait"];
+        Some((wait["reason"].as_str()?, wait["next_try"].as_f64()?))
     }
 
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String> {

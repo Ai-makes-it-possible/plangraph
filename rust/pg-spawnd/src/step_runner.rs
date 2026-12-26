@@ -62,6 +62,12 @@ pub enum Outcome {
     FixRoundsExhausted {
         rounds: u32,
     },
+    /// Review seats currently cannot accept this work.
+    WaitingForReview {
+        head: String,
+        reason: String,
+        next_try_ms: i64,
+    },
     /// The sink could not keep the list; resuming would lose the rows after the last save.
     NotSaved {
         step_index: usize,
@@ -330,6 +336,20 @@ impl Runner {
                     }
                 }
             };
+            if let Step::Review {
+                head,
+                result: ResultOf::Failed { .. },
+                ..
+            } = &step
+            {
+                if let Some((reason, next)) = actions.review_wait() {
+                    return Outcome::WaitingForReview {
+                        head: head.clone(),
+                        reason: reason.into(),
+                        next_try_ms: (next * 1000.0) as i64,
+                    };
+                }
+            }
             let ended = clock().max(started);
             let row = StepAttempt {
                 step,

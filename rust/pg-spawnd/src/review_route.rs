@@ -118,6 +118,83 @@ fn remove_retired_review_legs(plan: &mut Value) {
     }
 }
 
+/// Resolve exact models and leg IDs, or a short family name through Keeper's aliases.
+pub(crate) fn reader_rank(
+    order: &[String],
+    leg: &Value,
+    canonical: &std::collections::HashMap<String, String>,
+) -> usize {
+    order
+        .iter()
+        .position(|name| {
+            let name = name.trim();
+            let exact = [leg["id"].as_str(), leg["model"].as_str()]
+                .into_iter()
+                .flatten()
+                .any(|value| value.eq_ignore_ascii_case(name));
+            let family = leg["family"]
+                .as_str()
+                .and_then(|family| canonical.get(family));
+            exact
+                || (name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+                    && family.is_some()
+                    && family == canonical.get(name))
+        })
+        .unwrap_or(order.len())
+}
+
+/// Select alternatives for one comparison seat from the planner's admitted route.
+pub(crate) fn comparison_seat<'a>(
+    plan: &'a Value,
+    excluded: &[String],
+    required: Option<&str>,
+    paired: bool,
+    order: &[String],
+    python: &dyn Fn() -> std::process::Command,
+) -> Result<Vec<(&'a str, String)>, String> {
+    let admitted = plan["legs"].as_array().map_or(&[][..], Vec::as_slice);
+    let membership = plan["review_seats"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let legs: Vec<_> = admitted
+        .iter()
+        .filter(|leg| {
+            leg["tool_mode"] == "tools"
+                && (required.is_some()
+                    || !paired
+                    || membership.iter().any(|seat| seat["id"] == leg["id"]))
+        })
+        .collect();
+    let names = legs
+        .iter()
+        .filter_map(|leg| leg["family"].as_str())
+        .chain(excluded.iter().map(String::as_str))
+        .chain(order.iter().map(|name| name.trim()))
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let canonical = pg_worker_core::writer_families::keeper_families(&names, python)?;
+    let excluded = excluded
+        .iter()
+        .filter_map(|family| canonical.get(family))
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut candidates: Vec<_> = legs
+        .into_iter()
+        .filter_map(|leg| {
+            let family = canonical.get(leg["family"].as_str()?)?;
+            if excluded.contains(family) || required.is_some_and(|needed| family != needed) {
+                return None;
+            }
+            let id = leg["id"].as_str()?;
+            Some((reader_rank(order, leg, &canonical), id, family.clone()))
+        })
+        .collect();
+    candidates.sort_by_key(|(rank, _, _)| *rank);
+    Ok(candidates
+        .into_iter()
+        .map(|(_, id, family)| (id, family))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -6,7 +6,9 @@ use std::{collections::BTreeSet, path::Path};
 
 /// Preserve the exact comparison head in a deferral while reporting the whole writer head.
 pub(super) fn overall_status(mut result: Value, head: &str) -> Value {
-    result["comparison_head"] = result["head"].clone();
+    if result["comparison_head"].is_null() {
+        result["comparison_head"] = result["head"].clone();
+    }
     result["head"] = json!(head);
     result
 }
@@ -31,35 +33,17 @@ pub(super) fn finish_partial(
         };
         Ok(joined)
     } else {
-        other.map(|result| overall_status(result, head))
+        other.map(|mut result| {
+            let mut receipts = results;
+            if let Some(seats) = result["review_comparisons"].as_array_mut() {
+                receipts.append(seats);
+            }
+            if !receipts.is_empty() {
+                result["review_comparisons"] = json!(receipts);
+            }
+            overall_status(result, head)
+        })
     }
-}
-
-/// Keep complete independent receipts for an identical comparison in an ancestor round.
-pub(super) fn reuse_comparison(
-    previous: &Value,
-    base: &str,
-    head: &str,
-    pair: bool,
-) -> Option<Value> {
-    let seats: Vec<_> = previous["review_comparisons"]
-        .as_array()?
-        .iter()
-        .filter(|seat| seat["comparison_head"] == head && seat["comparison_base"] == base)
-        .collect();
-    let primary = *seats.first()?;
-    if seats.len() < if pair { 2 } else { 1 }
-        || seats
-            .iter()
-            .any(|seat| seat["verdict"] != "ACCEPT" || seat["head"] != primary["head"])
-    {
-        return None;
-    }
-    let mut result = primary.clone();
-    result["review_comparisons"] = json!(seats);
-    result["tested"] = json!(seats.iter().all(|seat| seat["tested"] == true));
-    result["text"] = json!(format!("Previously accepted comparison {base}..{head}."));
-    Some(result)
 }
 
 /// Combine complete commit scopes or independent configured seats into a writer verdict.
@@ -121,6 +105,8 @@ pub(super) fn join_comparisons(
                 .unwrap_or(result);
             receipts.push(
                 json!({"head":result["head"], "run_id":id, "leg":seat["leg"],
+                "host":seat["host"], "reader_family":seat["reader_family"],
+                "vote_evidence":seat["vote_evidence"],
                 "verdict":seat["verdict"], "accepted_at":seat["accepted_at"],
                 "comparison_base":seat.get("comparison_base").filter(|value| !value.is_null())
                     .unwrap_or(&result["comparison_base"]),
@@ -141,19 +127,7 @@ pub(super) fn join_comparisons(
     } else {
         "REQUEST_CHANGES"
     };
-    let sections = results
-        .iter()
-        .map(|row| {
-            format!(
-                "Review comparison {} ({})\n{}",
-                row["head"],
-                row["leg"],
-                row["text"].as_str().unwrap_or_default().trim_end()
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let text = format!("{sections}\n\nHEAD: {head}\nVERDICT: {verdict}\n");
+    let text = crate::native_writer::review_record::joined_answers(head, verdict, &results);
     let path = reviews.join(format!("{tag}-comparisons.txt"));
     atomic_write_private(&path, text.as_bytes()).map_err(|error| error.to_string())?;
     let gaps = results
@@ -183,19 +157,18 @@ pub(super) fn join_comparisons(
     )
 }
 
-/// Reuse requires the same comparison and the current number of passing receipts.
 #[test]
-fn native_review_reuses_only_the_exact_accepted_comparison() {
-    let mut prior = json!({"review_comparisons":[
-        {"comparison_head":"scope","comparison_base":"base","head":"prior",
-         "run_id":"run-first","leg":"fixture","verdict":"ACCEPT"}]});
-    assert!(reuse_comparison(&prior, "other-base", "scope", false).is_none());
-    assert!(reuse_comparison(&prior, "base", "scope", true).is_none());
-    let reused = reuse_comparison(&prior, "base", "scope", false).unwrap();
-    assert_eq!(reused["head"], "prior");
-    assert_eq!(reused["review_comparisons"][0]["run_id"], "run-first");
-    prior["review_comparisons"][0]["verdict"] = json!("REQUEST_CHANGES");
-    assert!(reuse_comparison(&prior, "base", "scope", false).is_none());
+fn native_review_extracts_findings_before_joining_seats() {
+    let dir = tempfile::tempdir().unwrap();
+    let finding = "FINDING: MED src.rs:8 error - ENTRY POINT main.rs:3";
+    let first = json!({"head":"head","run_id":"run-first","verdict":"ACCEPT","text":"VERDICT: ACCEPT\n```"});
+    let second =
+        json!({"head":"head","run_id":"run-second","verdict":"REQUEST_CHANGES","text":finding});
+    let joined = join_comparisons("head", vec![first, second], dir.path(), "joined", true).unwrap();
+    assert!(
+        pg_worker_core::review_split::unquoted_lines(joined["text"].as_str().unwrap())
+            .any(|line| line == finding)
+    );
 }
 
 /// A compound receipt keeps each seat's evidence even when the overall review must reject.
@@ -221,4 +194,46 @@ fn native_review_partial_verdict_keeps_request_changes_and_evidence() {
     assert!(joined["accepted_at"].is_null());
     let passed = join_comparisons("left", vec![accepted], dir.path(), "accept", true).unwrap();
     assert_eq!(passed["accepted_at"], 12);
+}
+/// Preserve votes already read and make the outstanding seat retryable.
+pub(super) fn comparison_wait(
+    reviews: &Path,
+    comparison: &super::scopes::Comparison<'_>,
+    index: usize,
+    results: Vec<Value>,
+    mut waiting: Value,
+) -> Result<Value, String> {
+    let reason = waiting["reason"]
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| waiting["causes"][0]["reason"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| "no admitted reader available for comparison".into());
+    let next = waiting["expected_end"]
+        .as_f64()
+        .or_else(|| {
+            waiting["causes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|cause| {
+                    ["limited_until", "reset_at", "next_try"]
+                        .iter()
+                        .find_map(|field| cause[field].as_f64())
+                })
+                .min_by(f64::total_cmp)
+        })
+        .unwrap_or_else(|| pg_worker_core::run::finalize::now() + 60.0);
+    waiting["status"] = json!("deferred_to_batch_seat");
+    waiting["reason"] = json!(reason);
+    waiting["next_try"] = json!(next);
+    waiting["comparison_base"] = json!(comparison.range.0);
+    waiting["position"] = json!(index + 1);
+    finish_partial(
+        comparison.admission_head,
+        results,
+        Ok(waiting),
+        reviews,
+        comparison.tag,
+        false,
+    )
 }

@@ -296,7 +296,11 @@ pub(crate) fn native_spawn(state: &Path, args: &Args) -> Result<Value, ToolError
         return Err(parameter("native-codex requires implement role"));
     }
     crate::native_writer_host::check_launch_card(&args["card"]).map_err(parameter)?;
-    spawn_adapter(state, args, Vec::new())
+    let mut args = args.clone();
+    if args["card"]["base_ref"].as_str().is_none_or(str::is_empty) {
+        args.get_mut("card").unwrap()["base_ref"] = Value::from("refs/heads/main");
+    }
+    spawn_adapter(state, &args, Vec::new())
 }
 
 /// Explicit writer checkouts use the same admission and SSH transfer as the spawn CLI.

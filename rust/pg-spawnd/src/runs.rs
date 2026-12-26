@@ -64,13 +64,27 @@ impl Runs {
             Err(error) => return crate::round_progress::record_refusal(state, host, args, error),
         };
         let dry = args.get("dry_run") == Some(&json!(true));
+        let local_scope = role == "review" && args["card"]["native_review_local"] == true;
         let cwd =
             std::env::current_dir().map_err(|_| internal("could not read current directory"))?;
         let leg = plan["first_leg"].clone();
         let shadow = args["card"]["review_shadow_for"]
             .as_str()
             .filter(|_| role == "review");
-        let cwd = if let Some(head) = shadow {
+        let checkout = if local_scope {
+            crate::review_test_evidence::admit_local_scope(state, &args["card"])?;
+            let diff = &args["card"]["diff_ref"];
+            Some(crate::cli_review::disposable(
+                Path::new(diff["repo"].as_str().unwrap()),
+                diff["head"].as_str().unwrap(),
+                (!dry).then_some(run_id.as_str()),
+            )?)
+        } else {
+            None
+        };
+        let cwd = if let Some(checkout) = &checkout {
+            checkout.path().to_path_buf()
+        } else if let Some(head) = shadow {
             let checkout = args["card"]["review_checkout"]
                 .as_str()
                 .map(PathBuf::from)
@@ -92,7 +106,13 @@ impl Runs {
             "prompt":args["prompt"],"card":args["card"],"cwd":cwd.to_string_lossy(),"state":state.to_string_lossy()
         });
         let mut launch = launch_adapter(state, &mut launch_req)?.into();
-        if role == "review" && shadow.is_none() {
+        if local_scope && launch.spec.cwd != cwd {
+            return Err(internal(
+                "native review launch moved the disposable checkout",
+            ));
+        }
+        launch.review_checkout = checkout;
+        if role == "review" && shadow.is_none() && !local_scope {
             if let Some(scopes) = crate::review_part_scope::plan(args, &leg, &launch.spec)? {
                 drop(launch);
                 drop(admission);
@@ -111,7 +131,16 @@ impl Runs {
                 );
             }
         }
-        let review = crate::prompt::prepare_launch(args, &leg, &mut launch.spec, dry)?;
+        let mut review = crate::prompt::prepare_launch(args, &leg, &mut launch.spec, dry)?;
+        if local_scope && review.is_none() {
+            let diff = &args["card"]["diff_ref"];
+            review = Some(crate::cli_review::Dispatch::with_remerge(
+                &launch.spec.cwd,
+                diff["head"].as_str().unwrap().into(),
+                diff,
+                args["card"]["native_review_remerge"] == true,
+            )?);
+        }
         crate::launch::verify_review_head(&launch_req, review.as_ref())?;
         let mut args = args.clone();
         args.insert(
@@ -166,6 +195,7 @@ impl Runs {
         let PreparedLaunch {
             spec: mut launch,
             cargo_target,
+            review_checkout,
         } = launch.into();
         let lab = crate::lab::Lab::load_or_warn();
         if lab.enabled {
@@ -387,6 +417,7 @@ impl Runs {
                 followup,
                 gateway,
             );
+            finish = crate::cli_review::finish_checkout(finish, review_checkout);
             if role == "review" {
                 finish = crate::review_cargo::finishing(
                     state,

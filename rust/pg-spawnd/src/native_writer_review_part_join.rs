@@ -2,7 +2,7 @@
 use pg_worker_core::review_split::{compact_receipt, validate_review_join, SeatVerdict};
 use pg_worker_core::review_text::{completed_seat_verdict, record_answer};
 use serde_json::{json, Value};
-use std::{collections::BTreeSet, path::Path};
+use std::path::Path;
 
 /// Verify the family matrix, preserving the normal native writer evidence fields.
 pub(crate) fn verdict(
@@ -20,8 +20,6 @@ pub(crate) fn verdict(
     let group = &hydrated;
     let joined = validate_review_join(group, head, writers)?;
     let mut seats = Vec::new();
-    let mut seen = BTreeSet::new();
-    let mut merged = Vec::new();
     for record in group["seats"].as_array().into_iter().flatten() {
         let answer = record_answer(record).unwrap_or_default();
         if completed_seat_verdict(record, &answer).is_none() {
@@ -37,19 +35,7 @@ pub(crate) fn verdict(
             &paths,
             record["chosen_leg"]["id"].as_str(),
         )?;
-        let text = seat["text"].as_str().unwrap_or("");
-        let retained = text
-            .lines()
-            .filter(|line| {
-                crate::pre_review::finding_description(line).is_none()
-                    || seen.insert((*line).trim().to_owned())
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        merged.push(format!(
-            "Review seat {} ({})\n{retained}",
-            seat["run_id"], seat["leg"]
-        ));
+        seat["reader_family"] = record["served_family"].clone();
         seat["served_family"] = record["served_family"].clone();
         seat["served_model"] = record["served_model"].clone();
         seat["witness_kind"] = record["witness_kind"].clone();
@@ -79,12 +65,11 @@ pub(crate) fn verdict(
     result["seat_group"] = group["seat_group"].clone();
     result["seat_run_ids"] = json!(seats.iter().map(|seat| &seat["run_id"]).collect::<Vec<_>>());
     result["tested"] = json!(!seats.is_empty() && seats.iter().all(|seat| seat["tested"] == true));
+    result["text"] = json!(crate::native_writer::review_record::joined_answers(
+        head, review, &seats
+    ));
     result["seats"] = json!(seats);
     result["review_parts_receipt"] = compact_receipt(group);
-    result["text"] = json!(format!(
-        "{}\n\nHEAD: {head}\nVERDICT: {review}\n",
-        merged.join("\n\n")
-    ));
     if review != "ACCEPT" {
         result.as_object_mut().unwrap().remove("accepted_at");
     }

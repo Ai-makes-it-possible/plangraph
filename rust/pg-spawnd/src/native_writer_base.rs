@@ -76,6 +76,10 @@ impl Host {
             "origin",
             "+refs/heads/main:refs/remotes/origin/main",
         ])?;
+        if self.base_ref == "refs/heads/main" {
+            let main = self.repo_git(&["rev-parse", "--verify", ORIGIN_MAIN])?;
+            return self.repo_git(&["update-ref", pin, &main]).map(drop);
+        }
         self.pin_ref(&self.base_ref, pin)
     }
 

@@ -2,7 +2,7 @@
 use super::Host;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{collections::BTreeSet, path::Path, process::Command};
+use std::{path::Path, process::Command};
 
 #[derive(serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -71,88 +71,12 @@ impl ReaderSettings {
         }
         Ok(())
     }
-
-    /// Rank admitted repository legs, preserving planner membership on credential cards.
-    pub(super) fn pins(
-        &self,
-        plan: &Value,
-        writers: &[String],
-        credential: bool,
-        python: &dyn Fn() -> Command,
-    ) -> Result<Vec<(String, String)>, String> {
-        let legs: Vec<_> = plan["legs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|leg| leg["tool_mode"] == "tools")
-            .filter(|leg| {
-                !credential
-                    || plan["review_seats"]
-                        .as_array()
-                        .is_some_and(|seats| seats.iter().any(|seat| seat["id"] == leg["id"]))
-            })
-            .collect();
-        let names = legs
-            .iter()
-            .filter_map(|leg| leg["family"].as_str())
-            .chain(writers.iter().map(String::as_str))
-            .map(str::to_owned)
-            .chain(self.order.iter().map(|name| name.trim().to_owned()))
-            .collect::<Vec<_>>();
-        let table = pg_worker_core::writer_families::keeper_family_table(&names, python)?;
-        let excluded: BTreeSet<_> = writers
-            .iter()
-            .filter_map(|writer| table.canonical.get(writer))
-            .collect();
-        let mut ranked = legs
-            .into_iter()
-            .filter_map(|leg| {
-                let family = table.canonical.get(leg["family"].as_str()?)?;
-                if excluded.contains(family) {
-                    return None;
-                }
-                let id = leg["id"].as_str()?;
-                Some((reader_rank(&self.order, leg, &table.canonical), family, id))
-            })
-            .collect::<Vec<_>>();
-        ranked.sort_by_key(|&(rank, _, _)| rank);
-        Ok(ranked
-            .into_iter()
-            .map(|(_, family, id)| (id.to_owned(), family.clone()))
-            .collect())
-    }
 }
-
-/// Resolve exact models and leg IDs, or a short family name through Keeper's aliases.
-pub(crate) fn reader_rank(
-    order: &[String],
-    leg: &Value,
-    canonical: &std::collections::HashMap<String, String>,
-) -> usize {
-    order
-        .iter()
-        .position(|name| {
-            let name = name.trim();
-            let exact = [leg["id"].as_str(), leg["model"].as_str()]
-                .into_iter()
-                .flatten()
-                .any(|value| value.eq_ignore_ascii_case(name));
-            let family = leg["family"]
-                .as_str()
-                .and_then(|family| canonical.get(family));
-            exact
-                || (name.bytes().all(|byte| byte.is_ascii_alphanumeric())
-                    && family.is_some()
-                    && family == canonical.get(name))
-        })
-        .unwrap_or(order.len())
-}
-
 #[derive(Debug)]
 pub(super) enum ReviewPreview {
     Routed(Value),
     Deferred(Value),
-    Placement,
+    Placement(Value),
 }
 
 /// A credential review or an explicitly requested pair requires independent readers.
@@ -189,8 +113,13 @@ impl Host {
         let launch = &request["card"];
         card["required_review_pair"] =
             json!(launch["required_review_pair"] == true || readers.count == 2);
-        if let Some(tags) = launch["risk_tags"].as_array() {
-            card["risk_tags"] = json!(tags.iter().filter_map(Value::as_str).collect::<Vec<_>>());
+        for field in ["risk_tags", "paths", "write_set"] {
+            if let Some(value) = launch.get(field) {
+                card[field] = value.clone();
+            }
+        }
+        if let Some(digest) = writer.get("native_request_sha256") {
+            card["native_request_sha256"] = digest.clone();
         }
         Ok(())
     }
@@ -227,13 +156,16 @@ impl Host {
             let stderr = String::from_utf8_lossy(&output.stderr);
             // A local planner cannot attest to seat availability on the eventual worker.
             // Spawn places the same card and checks its seating policy on the chosen host.
-            if movable
-                && output.status.code() == Some(2)
+            if output.status.code() == Some(2)
                 && stderr.lines().any(|line| {
                     line.starts_with("two distinct review families unavailable: seated ")
                 })
             {
-                return Ok(ReviewPreview::Placement);
+                return Ok(if movable {
+                    ReviewPreview::Placement(json!({"reasons":["required_review_pair"]}))
+                } else {
+                    ReviewPreview::Deferred(json!({"head":head,"reason":stderr.trim()}))
+                });
             }
             return Err(format!(
                 "review route preview failed ({}):\nstdout: {}\nstderr: {}",
@@ -255,7 +187,7 @@ impl Host {
             return Ok(ReviewPreview::Routed(plan));
         }
         if plan["placement"]["overflow_remote"] == true {
-            return Ok(ReviewPreview::Placement);
+            return Ok(ReviewPreview::Placement(plan));
         }
         let causes = plan["skipped"]
             .as_array()
@@ -264,6 +196,72 @@ impl Host {
         Ok(ReviewPreview::Deferred(
             json!({"status":"deferred_to_batch_seat","head":head,"causes":causes}),
         ))
+    }
+
+    /// Ask the proposed worker for its admitted route before sending the comparison.
+    pub(super) fn placed_review_route(
+        &self,
+        placement: &Value,
+        card: &Value,
+        paths: &[String],
+        families: &[String],
+    ) -> Result<Option<Value>, String> {
+        let Some(name) = placement["host"].as_str() else {
+            return Ok(None);
+        };
+        let registry = crate::worker_liveness::registry()?;
+        let Some(worker) = registry.resolve(name).filter(|worker| {
+            worker.remote_placement
+                && !worker.orchestration_only
+                && worker.id != registry.self_host().id
+        }) else {
+            return Ok(None);
+        };
+        let repository = pg_worker_core::lane_repo::destination(&self.repo, "origin")?;
+        let Some(repo) = registry
+            .public_repos
+            .iter()
+            .filter_map(|id| worker.repo(id))
+            .find(|repo| {
+                pg_worker_core::lane_repo::parse(&repo.remote).as_ref() == Some(&repository)
+            })
+        else {
+            return Ok(None);
+        };
+        let mut proposed = card.clone();
+        let fields = proposed
+            .as_object_mut()
+            .ok_or("review card is unreadable")?;
+        fields.remove("diff_ref");
+        let changes = fields
+            .get("paths")
+            .or_else(|| fields.get("write_set"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .chain(paths.iter().map(String::as_str))
+            .collect::<Vec<_>>();
+        fields.insert("paths".into(), json!(changes));
+        fields.insert("repo".into(), json!(repo.root));
+        let input = json!({"role":"review","card":proposed,"writer_families":families});
+        let mut command = crate::worker_liveness::remote(worker)?;
+        command.args(["pg-spawnd", "review-route"]);
+        let (code, bytes, last) = crate::adapter::run_command_input(
+            command,
+            std::time::Duration::from_secs(30),
+            Some(&input.to_string()),
+        )
+        .map_err(|error| error.into_error_data().message.into_owned())?;
+        if code != 0 {
+            if last.contains("two distinct review families unavailable") {
+                return Ok(None);
+            }
+            return Err(format!("placed review route refused: {last}"));
+        }
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|error| error.to_string())
     }
 }
 /// Optional card pin with the same audited reason bar as other explicit legs.

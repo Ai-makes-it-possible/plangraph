@@ -262,6 +262,8 @@ pub(super) fn writer_attempt(
                 });
                 record["review_status"] = json!(REVIEW_DEFERRED);
                 record["review_causes"] = review["causes"].clone();
+                record["review_next_try"] = review["next_try"].clone();
+                record["review_wait_reason"] = review["reason"].clone();
                 record["status_line"] = json!("DEFERRED");
                 return Ok(0);
             }

@@ -48,7 +48,7 @@ pub(crate) fn registry() -> Result<HostRegistry, String> {
         .map_err(|_| "fleet host registry unavailable or invalid".into())
 }
 
-fn remote(host: &HostEntry) -> Result<Command, String> {
+pub(crate) fn remote(host: &HostEntry) -> Result<Command, String> {
     let route = host.ssh_route().ok_or("worker has no SSH route")?;
     let mut command = host_command::ssh(&route).map_err(|_| "worker SSH route is invalid")?;
     if let Some(distro) = host.wsl_distro.as_deref() {

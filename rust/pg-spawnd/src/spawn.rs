@@ -323,7 +323,12 @@ pub(crate) fn spawn(
     let admitted = crate::card_sandbox::check(args)
         .and_then(|()| crate::leg_ref::admit(&crate::leg_ref::AdapterCatalog::new(state), args))
         .and_then(|a| validate(&a).map(|()| a))
-        .and_then(|a| crate::empty_diff::check(&a).map(|()| a));
+        .and_then(|a| {
+            if role == "review" && a["card"]["native_review_local"] == true {
+                crate::review_test_evidence::admit_local_scope(state, &a["card"])?;
+            }
+            crate::empty_diff::check(&a).map(|()| a)
+        });
     let admitted = match admitted {
         Ok(args) => args,
         Err(error) => {
@@ -337,8 +342,23 @@ pub(crate) fn spawn(
     admitted.remove(crate::seat_fallback::FLAG);
     admitted.remove(crate::seat_fallback::SELECTED_GROUP);
     let args = &admitted;
-    let plan: Value = serde_json::from_str(&placement::route(state, args)?)
+    let mut plan: Value = serde_json::from_str(&placement::route(state, args)?)
         .map_err(|_| ToolError::Internal("route adapter returned invalid output".into()))?;
+    if role == "review" && args["card"]["native_review_local"] == true {
+        let selected = args
+            .get("leg")
+            .and_then(Value::as_str)
+            .ok_or_else(|| parameter("native comparison needs one admitted leg"))?;
+        let leg = plan["legs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|leg| leg["id"] == selected && leg["tool_mode"] == "tools")
+            .cloned()
+            .ok_or_else(|| parameter("not_served_on_host: native comparison leg unavailable"))?;
+        plan["first_leg"] = leg.clone();
+        plan["legs"] = json!([leg]);
+    }
     let leg = &plan["first_leg"];
     if !plan["legs"].is_array()
         || !leg.is_object()

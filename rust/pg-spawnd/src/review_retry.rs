@@ -477,6 +477,7 @@ fn advance(
     let crate::launch::PreparedLaunch {
         spec: mut launch,
         cargo_target,
+        review_checkout: _,
     } = prepared_launch;
     let mut metadata = json!({"cwd":launch.cwd});
     let mut plan = value["plan"].clone();

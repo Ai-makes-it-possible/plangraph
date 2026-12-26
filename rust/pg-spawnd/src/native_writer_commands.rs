@@ -65,12 +65,13 @@ fn writer_base(record: &Value, card: &Value) -> Result<String, String> {
         .strip_prefix("refs/heads/plangraph-placement/")
         .is_some_and(|name| name.len() == 32 && name.bytes().all(|byte| byte.is_ascii_hexdigit()))
         && card["lane_admitted"] == true;
-    if base == MAIN_BASE
-        || placement
-        || card["base_reason"]
-            .as_str()
-            .is_some_and(|why| !why.trim().is_empty())
-    {
+    let explicit = card["base_reason"]
+        .as_str()
+        .is_some_and(|why| !why.trim().is_empty());
+    if placement && !explicit {
+        return Ok(MAIN_BASE.into());
+    }
+    if base == MAIN_BASE || explicit {
         Ok(base.into())
     } else {
         Err(format!(
