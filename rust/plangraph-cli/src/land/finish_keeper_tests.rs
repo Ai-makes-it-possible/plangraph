@@ -2,7 +2,7 @@
 use super::*;
 use crate::decision_ledger::Recorded;
 
-/// An unchanged retired GO carried in an import cannot be appended as a new decision.
+/// A new note cannot restore a withdrawn imported GO, while a different head can be approved.
 #[test]
 fn keeper_finish_refuses_to_republish_an_imported_withdrawn_go() {
     let fx = fixture();
@@ -22,11 +22,14 @@ fn keeper_finish_refuses_to_republish_an_imported_withdrawn_go() {
         "{LOG}| D-7171 | plangraph | {cell} |\n\
          | D-7172 | plangraph | Withdraws D-7170 and D-7171. |\n"
     );
+    let mut retry = args(&fx, true);
+    retry.note = Some("rollout verified again".into());
+    retry.by = "another operator".into();
     assert_eq!(
         finish_keeper(
-            &args(&fx, true),
+            &retry,
             &mut host,
-            || Ok(document),
+            || Ok(document.clone()),
             |_, _, _| panic!("Keeper finish attempted to republish a withdrawn GO"),
         )
         .unwrap_err(),
@@ -34,6 +37,19 @@ fn keeper_finish_refuses_to_republish_an_imported_withdrawn_go() {
     );
     assert!(!host.called(&["evidence"]));
     assert!(!host.called(&["merge-close"]));
+
+    let report = finish_keeper(
+        &retry,
+        &mut host,
+        || Ok(document.replace(HEAD, PREVIOUS)),
+        |_, _, cell| {
+            assert!(cell.contains(&format!("GO-HEAD {HEAD}")));
+            Ok(Recorded { id: 7173, seq: 42 })
+        },
+    )
+    .unwrap();
+    assert_eq!(report[0], "D-7173 in the Keeper seq 42");
+    assert!(host.called(&["merge-close"]));
 }
 
 /// A withdrawn GO with incorrect merge proof gives way to its active replacement.

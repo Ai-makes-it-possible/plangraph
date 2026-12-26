@@ -1,6 +1,6 @@
 use super::*;
 
-/// Protected main refuses to republish a withdrawn GO under a fresh D-id.
+/// A new note cannot restore a withdrawn GO, while a different head can be approved.
 #[test]
 fn log_finish_refuses_withdrawal_list_without_a_correction() {
     let fx = fixture();
@@ -13,15 +13,25 @@ fn log_finish_refuses_withdrawal_list_without_a_correction() {
         )
     });
     let refs = sh_git(&fx.origin, &["show-ref"]);
+    let mut retry = args(&fx, true);
+    retry.note = Some("rollout verified again".into());
+    retry.by = "another operator".into();
     let mut host = Fake::new();
     assert_eq!(
-        finish(&args(&fx, true), &mut host).unwrap_err(),
+        finish(&retry, &mut host).unwrap_err(),
         "D-7171 is withdrawn or superseded"
     );
     for effect in ["push", "POST", "PUT", "evidence", "merge-close"] {
         assert!(!host.called(&[effect]), "{effect}");
     }
     assert_eq!(sh_git(&fx.origin, &["show-ref"]), refs);
+
+    land_on_main(&fx, row::DECISIONS_LOG, |log| log.replace(HEAD, PREVIOUS));
+    let report = finish(&retry, &mut host).unwrap();
+    assert!(report[0].starts_with("APPLY D-7173 GO #1347"));
+    assert!(report[1].contains(&format!("GO-HEAD {HEAD}")));
+    assert!(host.called(&["push"]));
+    assert!(host.called(&["merge-close"]));
 }
 
 /// Changed CI evidence can produce a corrected GO after withdrawal of the old proof.
@@ -61,20 +71,27 @@ fn log_finish_uses_the_active_correction() {
     assert!(!host.called(&["push"]));
 }
 
-/// A pending GO can be withdrawn on main or in the pending branch document.
+/// A withdrawal applies to the GO on either branch and permits renumbering an unrelated collision.
 #[test]
-fn log_finish_refuses_withdrawal_list_for_a_pushed_row() {
-    for protected in [true, false] {
+fn log_finish_resolves_withdrawal_list_for_a_pushed_row() {
+    for (on_main, unrelated) in [(true, true), (true, false), (false, false)] {
         let fx = fixture();
+        let preview = finish(&args(&fx, false), &mut Fake::new()).unwrap();
+        let row = preview[1].strip_prefix("row: ").unwrap();
         let mut first = Fake::new();
         first.data_checks = Outcome::Timeout {
             detail: "fixture leaves the row pending".into(),
         };
         assert!(finish(&args(&fx, true), &mut first).is_err());
         let withdrawal = "| D-7172 | plangraph | Withdraws D-7170 and D-7171. |";
-        if protected {
+        if on_main {
             land_on_main(&fx, row::DECISIONS_LOG, |log| {
-                format!("{log}| D-7171 | plangraph | other |\n{withdrawal}\n")
+                let retired_row = if unrelated {
+                    "| D-7171 | plangraph | other |"
+                } else {
+                    row
+                };
+                format!("{log}{retired_row}\n{withdrawal}\n")
             });
         } else {
             sh_git(&fx.data, &["fetch", "-q", "origin", BRANCH]);
@@ -90,8 +107,16 @@ fn log_finish_refuses_withdrawal_list_for_a_pushed_row() {
         }
         let refs = sh_git(&fx.origin, &["show-ref"]);
         let mut host = Fake::new();
+        if unrelated {
+            host.open_pr = Some((BRANCH, 893));
+            let report = finish(&args(&fx, true), &mut host).unwrap();
+            assert!(report[0].starts_with("APPLY D-7173 GO #1347"));
+            assert!(host.called(&["POST", "head=land/d7173-go-1347"]));
+            assert!(host.called(&["PATCH", "repos/o/router-data/pulls/893", "state=closed"]));
+            continue;
+        }
         let error = finish(&args(&fx, true), &mut host).unwrap_err();
-        let expected = if protected {
+        let expected = if on_main {
             "D-7171 is withdrawn or superseded"
         } else {
             "carries no GO row"

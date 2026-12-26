@@ -15,6 +15,24 @@ pub(crate) fn statement(cell: &str) -> Option<&str> {
     ruling(cell).1
 }
 
+/// Split a finished GO statement into its subject, merge commit and CI proof.
+pub(super) fn merge_proof(statement: &str) -> Option<(&str, &str, &str)> {
+    let (subject, proof) = statement.split_once(" merged as ")?;
+    let (merge, ci) = proof.split_once(" (CI ")?;
+    Some((subject, merge, ci))
+}
+
+/// Identify a finished approval by its pull request, head, merge commit and CI run.
+pub(super) fn finished_approval<'a>(
+    cell: &'a str,
+    repo: &str,
+) -> Option<(u64, String, &'a str, u64)> {
+    let (subject, merge, ci) = merge_proof(statement(cell)?)?;
+    let (pr, head) = binding(subject, repo)?;
+    let run = ci.split_ascii_whitespace().next()?.parse().ok()?;
+    Some((pr, head, merge, run))
+}
+
 /// Ignore only the clock prefix on finished-train GO rows.
 pub(crate) fn publication_cell(cell: &str) -> &str {
     let (prefix, statement) = ruling(cell);

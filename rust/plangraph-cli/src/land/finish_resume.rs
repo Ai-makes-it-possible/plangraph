@@ -51,18 +51,17 @@ pub(super) fn log_stage(
     {
         return Ok((decision, cell, Stage::Merged));
     }
-    let stale = match pushed_row(host, &f.data_repo, f.pr, landed)? {
-        Some((decision, _, _)) if retired.contains(&decision) => {
-            return Err(format!("D-{decision} is withdrawn or superseded"));
+    let stale = if let Some((decision, cell, stage)) = pushed_row(host, &f.data_repo, f.pr, landed)?
+    {
+        refuse_retired_cell(log, &retired, landed, &cell)?;
+        match stage {
+            Stage::Pushed { branch, .. } if taken(log, changelog, decision) => {
+                Some((decision, branch))
+            }
+            stage => return Ok((decision, cell, stage)),
         }
-        Some((decision, _, Stage::Pushed { branch, .. })) if taken(log, changelog, decision) => {
-            Some((decision, branch))
-        }
-        Some(pending) => {
-            refuse_retired_cell(log, &retired, landed, &pending.1)?;
-            return Ok(pending);
-        }
-        None => None,
+    } else {
+        None
     };
     let time = host.time();
     let go = landed.go(f, &time);
@@ -77,7 +76,7 @@ pub(super) fn log_stage(
     Ok((decision, cell, stage))
 }
 
-/// A fresh timestamp or D-id cannot restore an otherwise identical retired finished GO.
+/// Refuse to publish approval for the same PR, head, merge and CI run as a retired GO.
 fn refuse_retired_cell(
     text: &str,
     retired: &BTreeSet<u64>,
@@ -87,7 +86,9 @@ fn refuse_retired_cell(
     if retired.is_empty() {
         return Ok(());
     }
-    let cell = go_statement::publication_cell(cell);
+    let Some(approval) = go_statement::finished_approval(cell, &landed.slug) else {
+        return Ok(());
+    };
     for line in text.lines() {
         let Some((id, scope)) = decision_ledger::row_cells(line) else {
             continue;
@@ -100,7 +101,9 @@ fn refuse_retired_cell(
             && line
                 .split('|')
                 .nth(3)
-                .is_some_and(|old| go_statement::publication_cell(old.trim()) == cell)
+                .and_then(|old| go_statement::finished_approval(old.trim(), &landed.slug))
+                .as_ref()
+                == Some(&approval)
         {
             return Err(format!("D-{id} is withdrawn or superseded"));
         }
@@ -132,9 +135,8 @@ pub(super) fn find_row<'a>(
             .min_by_key(|&(_, _, _, mapped)| mapped);
     row.map(|(id, cell, statement, _)| {
         let merge = &landed.merge;
-        if !statement
-            .split_once(" merged as ")
-            .is_some_and(|(_, proof)| proof.starts_with(&format!("{merge} (CI ")))
+        if go_statement::merge_proof(statement)
+            .is_none_or(|(_, recorded_merge, _)| recorded_merge != merge)
         {
             return Err(format!(
                 "PR #{pr}: saved GO row merge mismatch in D-{id} (expected {merge})"

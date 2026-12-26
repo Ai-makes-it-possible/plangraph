@@ -91,7 +91,8 @@ Its project cell must be the repository name, such as `project`, or the full
 `POST /v1/decision_rows` with `kind = "go"`. For a corrected finished GO with
 changed evidence, first withdraw or supersede the earlier GO in a decision row.
 On retry, `land-train finish` and `go-publish` use active GOs and refuse to
-restore a withdrawn GO through the Git log or a retired Keeper receipt. A list
+restore a withdrawn GO through the Git log or a retired Keeper receipt. Finish
+checks the withdrawn approval's PR, head, merge commit and CI run. A list
 in a withdrawal retires every named earlier decision, including live feeder
 grants, named merge-close grants, and idle-claim holds. A scoped writer needs
 authority over each decision in the list.
