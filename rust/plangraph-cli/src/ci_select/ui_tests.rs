@@ -186,13 +186,31 @@ fn ci_select_ui_reaches_the_real_save_path_and_rejects_a_failed_proof() {
         "src/plangraph/keeper/store_answer.py",
         "src/plangraph/keeper/store_messages.py",
         "rust/plangraph-cli/tests/owner_web/kept.rs",
+        "rust/plangraph-cli/tests/owner_web.rs",
+        "rust/worker-core/src/test_postgres.rs",
+        "rust/test_support/keeper_postgres.rs",
+        "rust/test_support/python.rs",
+        "rust/test_support/cargo_manifest.rs",
+        "tools/pgtest.py",
+        "src/plangraph/fleet_bus/contract.py",
+        "src/plangraph/inbox/routes.py",
+        "src/plangraph/__init__.py",
+        "src/plangraph/_loaded_identity.py",
+        "src/plangraph/views.py",
+        "src/plangraph/views_graph.py",
+        "deploy/keeper-proxy/nginx.conf",
         "rust/pg-page-check/src/next.rs",
     ] {
         assert!(select(&[path])[UI], "{path}");
     }
+    let [.., selected, full] = select(&["rust/test_support/python.rs"]);
     assert_eq!(
-        gate::problems(&needs(false, true, Some("failure")), false, "pull_request"),
-        ["ui: failure"],
+        gate::problems(
+            &needs(full, selected, Some("failure")),
+            full,
+            "pull_request"
+        ),
+        ["ui: failure"]
     );
 }
 

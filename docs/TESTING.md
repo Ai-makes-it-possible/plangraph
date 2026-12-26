@@ -42,8 +42,9 @@ configured release target. The exposure test verifies that the Python jobs recei
 `plangraph` and `pg-policy` paths. The B15 priority replay checks stable batch selection
 and compile admission against saved records.
 The `ui` and `browser` jobs take `pg-page-check` from `web-tools`. The first UI shard
-also runs the full browser save test against the jailed build, a disposable PostgreSQL
-and Keeper. See [interface checks](ci-gate.md#interface-checks).
+also runs the browser probe against an off-screen fixture and runs the full browser
+save test against the jailed build, a disposable PostgreSQL and Keeper. See
+[interface checks](ci-gate.md#interface-checks).
 
 The gateway transport tests judge Windows launcher names by the CLI lookup's
 default `PATHEXT` suffixes, so they run on every platform.

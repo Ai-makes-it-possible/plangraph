@@ -54,7 +54,10 @@ fn browser_chromium_provisioning_is_independent_of_tests() {
     assert_eq!(tests["with"]["seconds"], json!(585));
     assert_eq!(
         tests["with"]["command"],
-        json!("python -m pytest -q tests/browser -m browser")
+        json!(concat!(
+            "python -m pytest -q tests/browser -m browser\n",
+            "echo \"PAGE_PROBE_STARTED=$EPOCHSECONDS\" >> \"$GITHUB_ENV\"\n"
+        ))
     );
     assert!(tests["if"].is_null() && tests["continue-on-error"].is_null());
 

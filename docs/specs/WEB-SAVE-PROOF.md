@@ -23,7 +23,8 @@ and is read back by the command an agent uses.
   Real browser, built page, a test proxy that does what `deploy/keeper-proxy/nginx.conf` does, the service
   behind its unix socket as a process of its own, the real keeper daemon on a scratch PostgreSQL.
 - E1 The UI shard runs the prebuilt executable with its checked dist and Chromium. The fixture
-  starts its own PostgreSQL and Keeper inside the existing build jail.
+  starts its own PostgreSQL and Keeper inside the existing build jail. The launcher confirms the
+  proof is present and active before running it and streams diagnostics within the same deadline.
 - E2 One part cannot be the installed command: `plangraph owner serve` admits only a peer of another user id,
   and a second user id needs root. The test serves with the library's `bind` and `serve` and admits its own
   user; it also starts the real binary on the same configuration and sees that it closes the test's user.

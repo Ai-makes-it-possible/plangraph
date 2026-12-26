@@ -51,11 +51,11 @@ fn run() -> Result<Vec<String>, Box<dyn std::error::Error>> {
                 &pg_page_check::browser(browser)?, project, width, height, &options)?);
         }
         (Some(_), None, None, None, None, None) => {}
-        _ => return Err("usage: pg-page-check --page FILE | --next-dir DIR --plan FILE --groups FILE --project NAME | --next-url URL --project NAME".into()),
+        _ => return Err("usage: pg-page-check (--page FILE | --next-dir DIR --plan FILE --groups FILE --project NAME | --next-url URL --project NAME) [--browser PATH] [--width PX] [--height PX] [--no-sandbox] [--timeout-s N]".into()),
     }
     #[cfg(not(unix))]
     let _ = (dist, deployed, plan, groups, project);
-    let page = page.ok_or("usage: pg-page-check --page FILE")?;
+    let page = page.ok_or("usage: pg-page-check --page FILE [--browser PATH] [--width PX] [--height PX] [--no-sandbox] [--timeout-s N]")?;
     Ok(pg_page_check::check_with_options(
         &page,
         &pg_page_check::browser(browser)?,

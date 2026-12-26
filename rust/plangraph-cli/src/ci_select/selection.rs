@@ -35,6 +35,8 @@ fn reaches_ui(path: &str) -> bool {
         "rust/plangraph-cli/tests/owner_web/",
         "rust/worker-core/src/test_postgres",
         "src/plangraph/keeper/",
+        "src/plangraph/fleet_bus/",
+        "src/plangraph/inbox/",
     ]
     .iter()
     .any(|prefix| path.starts_with(prefix))
@@ -44,7 +46,14 @@ fn reaches_ui(path: &str) -> bool {
             "rust/plangraph-cli/Cargo.toml"
                 | "rust/plangraph-cli/tests/owner_web.rs"
                 | "rust/test_support/keeper_postgres.rs"
+                | "rust/test_support/python.rs"
+                | "rust/test_support/cargo_manifest.rs"
                 | "deploy/keeper-proxy/nginx.conf"
+                | "src/plangraph/__init__.py"
+                | "src/plangraph/_loaded_identity.py"
+                | "src/plangraph/views.py"
+                | "src/plangraph/views_graph.py"
+                | "tools/pgtest.py"
         )
 }
 

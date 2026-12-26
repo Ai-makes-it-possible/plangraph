@@ -172,7 +172,7 @@ fn made(path: PathBuf) -> Result<PathBuf, String> {
 fn copy_head(repo: &Path, tree: &Path) -> Result<(), String> {
     match fs::remove_dir_all(tree) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            return Err(format!("cannot remove the last copy ({})", error.kind()))
+            return Err(format!("cannot remove the last copy ({})", error.kind()));
         }
         _ => {}
     }
@@ -206,7 +206,7 @@ pub(super) fn check(request: &Request, place: &Place) -> Result<(), String> {
         return Err("no copy of the interface here: run the install step first".into());
     }
     let browsers = made(place.browsers.clone())?;
-    let sha = git(&tree, &["rev-parse", "--short", "HEAD"]).map_err(|error| error.to_string())?;
+    let sha = git(&tree, &["rev-parse", "HEAD"]).map_err(|error| error.to_string())?;
     let mut jail = Jail {
         bwrap: &place.bwrap,
         tool: &tool,
@@ -214,7 +214,7 @@ pub(super) fn check(request: &Request, place: &Place) -> Result<(), String> {
         home: made(work.join("home"))?,
         packages: made(work.join("packages"))?,
         path: &place.path,
-        sha: &sha,
+        sha: &sha[..10],
         extra: Extra::default(),
     };
     jail.probe(PROBE_LIMIT).map_err(reason)?;

@@ -1,1 +1,1 @@
-- Audit the deployed web interface and fleet inventory before retiring the old page, and run prebuilt project-fit and browser save checks in CI.
+- Audit anonymous access and signed-in release evidence before retiring the old page. Check data freshness against its sources, compare fleet snapshots, and run prebuilt project-fit and browser save checks in CI.

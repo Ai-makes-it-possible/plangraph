@@ -69,6 +69,20 @@ pub enum Page<'a> {
     Deployed(&'a str),
 }
 
+/// Validate the deployed URL and serialize it as Chromium will see it.
+fn deployed_url(base: &str) -> io::Result<url::Url> {
+    let invalid = || io::Error::other("use a credential-free https URL ending in /next/");
+    let url = url::Url::parse(base).map_err(|_| invalid())?;
+    if !base.starts_with("https://")
+        || !base.ends_with("/next/")
+        || base.contains(['?', '#', '@'])
+        || !url.path().ends_with("/next/")
+    {
+        return Err(invalid());
+    }
+    Ok(url)
+}
+
 /// Use the same browser, exact viewports and process cleanup for both generations.
 pub fn check(
     page: Page<'_>,
@@ -91,7 +105,12 @@ pub fn check(
     let scratch = Scratch::new()?;
     let mut command = Command::new(executable);
     super::configure_browser(&mut command, scratch.path(), width, height, options);
-    let mut browser = Browser::launch(&mut command)?;
+    let mut browser = Browser::launch(&mut command).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("run Chromium {}: {error}", executable.display()),
+        )
+    })?;
     let end = Instant::now() + timeout;
     let url = |base: &str| format!("{base}#/project/{route}");
     match page {
@@ -131,16 +150,11 @@ pub fn check(
             )
         }
         Page::Deployed(base) => {
-            if !base.starts_with("https://")
-                || !base.ends_with("/next/")
-                || base.contains(['?', '#', '@'])
-            {
-                return Err(io::Error::other(
-                    "use a credential-free https URL ending in /next/",
-                ));
-            }
-            browser.devtools.navigate(&url(base), width, height, end)?;
-            browser.devtools.evaluate_when_loaded(base, PROBE, end)
+            let base = deployed_url(base)?;
+            browser
+                .devtools
+                .navigate(&url(base.as_str()), width, height, end)?;
+            browser.devtools.evaluate_when_loaded(&base, PROBE, end)
         }
     }
 }
@@ -202,4 +216,12 @@ mod tests {
             }
         }
     }
+}
+/// The deployed check compares the same URL serialization as the browser.
+#[test]
+fn deployed_url_normalizes_host_and_default_port() {
+    let base = deployed_url("https://EXAMPLE.invalid:443/next/").unwrap();
+    assert_eq!(base.as_str(), "https://example.invalid/next/");
+    assert!(deployed_url("https://owner@example.invalid/next/").is_err());
+    assert!(deployed_url("https://example.invalid/other/").is_err());
 }

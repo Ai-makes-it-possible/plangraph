@@ -6,7 +6,7 @@ mod http;
 mod tests;
 
 use http::{libraries, refused, require, Site};
-use std::{collections::BTreeSet, time::Duration};
+use std::{collections::BTreeSet, path::PathBuf};
 use url::Url;
 
 #[cfg(test)]
@@ -14,7 +14,6 @@ const CONNECTED: &str = include_str!("../../../../docs/ui/CONNECTED.md");
 const VIEWS: &str = include_str!("../../../../docs/ui/VIEWS.md");
 const DAY: i64 = 86400;
 const FLEET_AGE: i64 = 900;
-const HOSTS: [&str; 3] = ["tower-1", "ws-build", "dell-build"];
 const CHECKS: &[(&str, &str)] = &[
     ("start", ""),
     ("libraries", ""),
@@ -46,7 +45,7 @@ const CHECKS: &[(&str, &str)] = &[
     ("phone", ""),
 ];
 
-/// Markdown inventory rows with a pipe immediately followed by an ASCII letter.
+/// Read the inventory's pipe-delimited Markdown rows, skipping its headers and separators.
 fn table(doc: &str) -> impl Iterator<Item = Vec<&str>> {
     doc.lines().filter_map(|line| {
         let row: Vec<_> = line
@@ -91,10 +90,19 @@ fn address(text: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-/// Parse the read-only command and emit one line per connection.
-pub(super) fn run(args: &[String]) -> Result<bool, String> {
+struct Audit {
+    base: Url,
+    commit: String,
+    links: Vec<Url>,
+    data_dir: Option<PathBuf>,
+    observed: BTreeSet<String>,
+    retire: bool,
+}
+
+/// Validate the command arguments before performing any requests.
+fn parse(args: &[String]) -> Result<Audit, String> {
     let [base, commit, options @ ..] = args else {
-        return Err("usage: plangraph live-page connected URL COMMIT [--link URL] [--observe NAME] [--retire-old]".into());
+        return Err("usage: plangraph live-page connected URL COMMIT [--link URL] [--data-dir DIR] [--observe NAME] [--retire-old]".into());
     };
     let base = address(base)?;
     if base.path() != "/next/"
@@ -106,6 +114,7 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
         );
     }
     let mut links = Vec::new();
+    let mut data_dir = None;
     let mut observed = BTreeSet::new();
     let mut retire = false;
     let mut remaining = options.iter();
@@ -114,9 +123,14 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
             "--link" => links.push(address(
                 remaining.next().ok_or("missing linking page URL")?,
             )?),
+            "--data-dir" if data_dir.is_none() => {
+                data_dir = Some(PathBuf::from(
+                    remaining.next().ok_or("missing signed-in data directory")?,
+                ));
+            }
             "--observe" => {
                 let item = remaining.next().ok_or("missing observed connection name")?;
-                if manual(item).is_none() || !observed.insert(item.as_str()) {
+                if observation(item).is_none() || !observed.insert(item.clone()) {
                     return Err("invalid or duplicate operator observation".into());
                 }
             }
@@ -124,27 +138,61 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
             _ => return Err("unknown or duplicate connected flag".into()),
         }
     }
-    let site = Site {
+    Ok(Audit {
         base,
-        agent: ureq::Agent::config_builder()
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(10)))
-            .build()
-            .into(),
+        commit: commit[..10].to_ascii_lowercase(),
+        links,
+        data_dir,
+        observed,
+        retire,
+    })
+}
+
+/// Run the anonymous checks and return the CLI status.
+pub(super) fn run(args: &[String]) -> i32 {
+    let parsed = match parse(args) {
+        Ok(parsed) => parsed,
+        Err(reason) => {
+            eprintln!("live-page connected: {reason}");
+            return 2;
+        }
     };
+    match audit(parsed, |line| println!("{line}")) {
+        Ok(ok) => i32::from(!ok),
+        Err(reason) => {
+            eprintln!("live-page connected: {reason}");
+            1
+        }
+    }
+}
+
+/// Check each connection once. An edge refusal leaves the signed-in checks for the owner.
+fn audit(
+    Audit {
+        base,
+        commit,
+        links,
+        data_dir,
+        observed,
+        retire,
+    }: Audit,
+    mut emit: impl FnMut(String),
+) -> Result<bool, String> {
+    let site = Site::new(base);
     let start = site.get("", true).and_then(|reply| {
+        if reply.protected() {
+            return Ok(None);
+        }
         require(&reply, "text/html")?;
         if !String::from_utf8_lossy(&reply.bytes).contains("id=\"root\"") {
             return Err("the React start page has no root element".into());
         }
-        Ok(reply.bytes)
+        Ok(Some(reply.bytes))
     });
     let assets = start
         .as_ref()
         .map_err(Clone::clone)
-        .and_then(|body| libraries(&site, body));
+        .and_then(|body| body.as_ref().map(|body| libraries(&site, body)).transpose());
     let mut fleet_read = None;
     let mut bad = false;
     let mut all_ok = true;
@@ -152,17 +200,27 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
         let result = match id {
             "start" => start
                 .as_ref()
-                .map(|_| "/next/ serves the React start page".into())
-                .map_err(Clone::clone),
-            "libraries" | "container" => assets.clone(),
+                .map_err(Clone::clone)
+                .and_then(|body| match body {
+                    Some(_) => Err("the React start page is accessible without a login".into()),
+                    None => Ok(None),
+                }),
+            "libraries" | "container" => assets.clone().and_then(needs_private),
             "build" => start
                 .as_ref()
                 .map_err(Clone::clone)
-                .and_then(|body| build_revision(body, &commit[..10])),
+                .and_then(|body| {
+                    body.as_ref()
+                        .map(|body| build_revision(body, &commit))
+                        .transpose()
+                })
+                .and_then(needs_private),
             "old-root" | "old-page" => site.old(target),
             "project-links" if links.is_empty() => {
                 all_ok = false;
-                println!("{id}: not testable from here (no referring pages supplied)");
+                emit(format!(
+                    "{id}: not testable from here (no referring pages supplied)"
+                ));
                 continue;
             }
             "project-links" => site.links(&links),
@@ -177,30 +235,36 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
                     .expect("fixed API address");
                 site.read(&url, target, false)
                     .and_then(|reply| refused(reply.status))
-                    .map(|()| format!("{target} /next/api/{route} returned 401"))
+                    .map(|()| Some(format!("{target} /next/api/{route} returned 401")))
             }
-            _ if target.ends_with(".json") => site.data(target).map(|(value, reason)| {
+            _ if target.ends_with(".json") => site.data(target, data_dir.as_deref()).map(|data| {
                 if id == "agents" {
-                    fleet_read = Some(agents::fleet(&value));
+                    fleet_read = Some(
+                        data.as_ref()
+                            .map(|(value, _)| agents::fleet(value))
+                            .transpose(),
+                    );
                 }
-                reason
+                data.map(|(_, reason)| reason)
             }),
-            _ if observed.contains(id) => Ok("operator observation supplied".into()),
-            _ => {
-                all_ok = false;
-                println!(
-                    "{id}: not testable from here ({})",
-                    manual(id).expect("manual check reason")
-                );
-                continue;
-            }
+            _ => Ok(None),
         };
         match result {
-            Ok(reason) => println!("{id}: ok ({reason})"),
+            Ok(Some(reason)) => emit(format!("{id}: ok ({reason})")),
+            Ok(None) if observed.contains(id) => {
+                emit(format!("{id}: ok (operator observation supplied)"));
+            }
+            Ok(None) => {
+                all_ok = false;
+                emit(format!(
+                    "{id}: not testable from here ({})",
+                    observation(id).expect("manual check reason")
+                ));
+            }
             Err(reason) => {
                 bad = true;
                 all_ok = false;
-                println!("{id}: bad ({})", reason.replace(['\r', '\n'], " "));
+                emit(format!("{id}: bad ({})", reason.replace(['\r', '\n'], " ")));
             }
         }
     }
@@ -211,9 +275,17 @@ pub(super) fn run(args: &[String]) -> Result<bool, String> {
                 .map_or("", |(_, rows)| rows),
             all_ok,
         )?;
-        println!("old-page retirement: ok");
+        emit("old-page retirement: ok".into());
     }
     Ok(!bad)
+}
+
+/// An anonymous content check can explain an exposure but cannot pass it.
+fn needs_private(checked: Option<String>) -> Result<Option<String>, String> {
+    match checked {
+        Some(detail) => Err(format!("accessible without a login ({detail})")),
+        None => Ok(None),
+    }
 }
 
 /// The API's history route has a distinct checklist name from resource history.
@@ -234,9 +306,15 @@ fn build_revision(body: &[u8], sha: &str) -> Result<String, String> {
         .ok_or_else(|| format!("build stamp absent or differs from {sha}"))
 }
 
-/// Reasons that require an operator observation rather than an anonymous HTTP probe.
-fn manual(id: &str) -> Option<&'static str> {
+/// The signed-in evidence required after the edge denies the anonymous read.
+fn observation(id: &str) -> Option<&'static str> {
     Some(match id {
+        "start" | "libraries" | "build" | "container" => "requires a signed-in release inspection",
+        "plan" | "groups" | "agents" | "pulls" | "settings" | "telemetry" | "history"
+        | "knowledge" => "requires a signed-in data inspection",
+        "old-root" | "old-page" => "requires a signed-in bookmark check",
+        "project-links" => "requires signing in to inspect a referring page",
+        "fleet" => "requires a signed-in agents snapshot and a local spawner inventory",
         "session-end" => "requires a signed-in owner session",
         "alarm" => "requires publisher alarm records",
         "live-updates" => "requires an owner session and an event source",

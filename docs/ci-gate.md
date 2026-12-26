@@ -100,7 +100,10 @@ not count. Without Linux's bubblewrap there is no check: on
 Windows the command says so and ends with 1.
 
 Both browser jobs download the checker built by `web-tools`. The first UI shard
-also runs `plangraph ci ui-check fit` on the checked build and `plangraph ci ui-check kept` with disposable PostgreSQL. Both use the same offline build jail.
+also runs `plangraph ci ui-check fit` on the checked build and `plangraph ci ui-check kept`
+with disposable PostgreSQL in the same offline build jail. The shard runs the
+prebuilt Chromium probe test against an off-screen fixture. A change to the proof's
+PostgreSQL setup, test launcher, proxy or Keeper support modules selects UI checks.
 
 ### PR repository guards
 

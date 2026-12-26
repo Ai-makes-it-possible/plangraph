@@ -36,9 +36,11 @@ test("a saved answer is kept", async ({ page, request }) => {
     }
   })
 
-  await page.goto(`${base}/#/questions/demo:ASK`)
+  const start = await page.goto(`${base}/#/questions/demo:ASK`)
   const build = await page.locator('meta[name="plangraph-build"]').getAttribute("content")
   expect(build).toBeTruthy()
+  expect(build).toMatch(/^[0-9a-f]{10}$/)
+  expect(await start?.text()).toContain(`<meta name="plangraph-build" content="${build}">`)
   await expect(page.getByTestId("build-stamp")).toContainText(`build ${build}`)
   await choose(page, "Yes")
   await save(page)

@@ -94,11 +94,11 @@ impl DevTools {
     /// Run the read-only check once the requested document has loaded.
     pub(super) fn evaluate_when_loaded(
         &mut self,
-        url: &str,
+        url: &url::Url,
         probe: &str,
         end: Instant,
     ) -> io::Result<Vec<String>> {
-        let at = serde_json::to_string(url)?;
+        let at = serde_json::to_string(url.as_str())?;
         let expression = format!(
             "(location.origin + location.pathname) === {at} && document.readyState !== 'loading'"
         );

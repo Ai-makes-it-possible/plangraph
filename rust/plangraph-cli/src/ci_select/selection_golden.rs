@@ -94,6 +94,8 @@ fn ci_select_selection_golden() {
         // The interface's column stands before "full": set for a full row, its workflow and the
         // files its tests read.
         let ui = path.starts_with("src/plangraph/keeper/")
+            || path.starts_with("src/plangraph/fleet_bus/")
+            || path.starts_with("src/plangraph/inbox/")
             || matches!(
                 path.as_str(),
                 ".github/workflows/tests.yml"
@@ -101,6 +103,13 @@ fn ci_select_selection_golden() {
                     | "tools/new_code_allowlist.txt"
                     | "rust/plangraph-cli/Cargo.toml"
                     | "rust/test_support/keeper_postgres.rs"
+                    | "rust/test_support/python.rs"
+                    | "rust/test_support/cargo_manifest.rs"
+                    | "src/plangraph/__init__.py"
+                    | "src/plangraph/_loaded_identity.py"
+                    | "src/plangraph/views.py"
+                    | "src/plangraph/views_graph.py"
+                    | "tools/pgtest.py"
             );
         let mut row = expected.to_vec();
         row.insert(6, expected[6] || ui);

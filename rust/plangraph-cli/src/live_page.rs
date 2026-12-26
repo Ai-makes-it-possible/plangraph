@@ -221,13 +221,7 @@ pub fn run(args: &[String]) -> i32 {
     #[cfg(unix)]
     if let [verb, rest @ ..] = args {
         if verb == "connected" {
-            return match connected::run(rest) {
-                Ok(ok) => i32::from(!ok),
-                Err(reason) => {
-                    eprintln!("live-page connected: {reason}");
-                    1
-                }
-            };
+            return connected::run(rest);
         }
     }
     if let [verb, program, rest @ .., message] = args {

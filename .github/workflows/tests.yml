@@ -1022,8 +1022,9 @@ jobs:
     if: needs.select.outputs.browser == 'true'
     runs-on: ubuntu-24.04
     # Sum of the step timeouts (every step running to its own limit): checkout 3 + Python 3
-    # + pip 5 + browser cache restore 3 + package list 4 + apt cache restore 3 + deps 17 + apt cache
-    # Browser setup and existing tests keep their budgets. The new viewport probe has 55 seconds.
+    # + pip 5 + browser cache restore 3 + package list 4 + apt cache restore 3 + deps 17
+    # + apt cache save 3 + Chromium 8 + browser cache save 3 + tests 10 + download 1
+    # + viewport probe 1 + screenshot upload 2 = 66. Download and probe share a 58-second deadline.
     timeout-minutes: 66
     env:
       PAGE_VARIANT: legacy
@@ -1150,9 +1151,9 @@ jobs:
         uses: ./.github/actions/bounded-step
         with:
           seconds: 585
-          command: python -m pytest -q tests/browser -m browser
-      - name: Start the browser probe budget
-        run: echo "PAGE_PROBE_STARTED=$EPOCHSECONDS" >> "$GITHUB_ENV"
+          command: |
+            python -m pytest -q tests/browser -m browser
+            echo "PAGE_PROBE_STARTED=$EPOCHSECONDS" >> "$GITHUB_ENV"
       - &web-tools-download
         name: Download prebuilt web checks
         uses: actions/download-artifact@v4
@@ -1203,7 +1204,7 @@ jobs:
                 --width "${size%x*}" --height "${size#*x}"
             done
       - name: Upload screenshots
-        timeout-minutes: 3
+        timeout-minutes: 2
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -2382,6 +2383,10 @@ jobs:
           cargo build --locked --manifest-path rust/Cargo.toml -p pg-page-check --bin pg-page-check
           cp "$target/pg-page-check" "$stage/"
           if [ "$CHECK_UI" = true ]; then
+            cargo test --locked --manifest-path rust/Cargo.toml -p pg-page-check \
+              --lib --no-run --message-format=json > "$RUNNER_TEMP/page-check-build.json"
+            probe=$(jq -rs 'map(select(.reason == "compiler-artifact" and .target.name == "pg_page_check" and .executable != null)) | if length == 1 then .[0].executable else error("expected one pg-page-check test executable") end' "$RUNNER_TEMP/page-check-build.json")
+            cp "$probe" "$stage/page-check-tests"
             cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli \
               --features web-save-proof --test owner_web --no-run --message-format=json > "$RUNNER_TEMP/owner-web-build.json"
             proof=$(jq -rs 'map(select(.reason == "compiler-artifact" and .target.name == "owner_web" and .executable != null)) | if length == 1 then .[0].executable else error("expected one owner_web executable") end' "$RUNNER_TEMP/owner-web-build.json")
@@ -2465,6 +2470,16 @@ jobs:
           seconds: 660
           command: '"$PLANGRAPH_UI_CHECK" ci ui-check test --shard ${{ matrix.shard }}/2'
       - *web-page-probe
+      - name: Verify that the viewport probe rejects an off-screen project
+        if: matrix.shard == 1
+        timeout-minutes: 1
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: 55
+          command: |
+            "$PLANGRAPH_UI_TOOLS/page-check-tests" --exact next::tests::react_probe_fails_if_an_opened_project_is_outside --ignored |
+              tee "$RUNNER_TEMP/page-check-tests.log"
+            grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/page-check-tests.log"
       - name: Save an answer through the browser and Keeper
         if: matrix.shard == 1
         timeout-minutes: 5

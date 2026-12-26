@@ -2,6 +2,8 @@ use super::{agents::compare, http::age, *};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+mod http_fixture;
+
 /// The documentation and executable inventory cover exactly the same connections.
 #[test]
 fn documented_connections_match() {
@@ -40,14 +42,22 @@ fn each_data_file_fails_when_missing_invalid_or_old() {
             .to_rfc3339()
     };
     for &(_, path) in CHECKS.iter().filter(|(_, path)| path.ends_with(".json")) {
-        let payload = |timestamp| {
-            json!({"generated_at": timestamp, "keeper_read_at": timestamp, "items": []})
-                .to_string()
-                .into_bytes()
+        let payload = |time| {
+            let timestamp = stamp(time);
+            let generated = if path == "telemetry.json" {
+                json!(time)
+            } else {
+                json!(timestamp)
+            };
+            json!({"generated_at": generated, "keeper_read_at": timestamp,
+                "last_good_at": timestamp, "generated": timestamp, "source_modified_at": time,
+                "last_observed_at": time,
+                "error": null, "items": []})
+            .to_string()
+            .into_bytes()
         };
         let mut reply = reply(200, "application/json");
-        reply.modified = Some(now);
-        reply.bytes = payload(stamp(now));
+        reply.bytes = payload(now);
         assert!(http::data_reply(&reply, path, now).is_ok(), "{path}");
         reply.status = 404;
         assert!(
@@ -55,10 +65,13 @@ fn each_data_file_fails_when_missing_invalid_or_old() {
             "{path} missing"
         );
         reply.status = 200;
-        reply.modified = Some(now - DAY - 1);
-        reply.bytes = payload(stamp(now - DAY - 1));
+        let limit = if matches!(path, "plan.json" | "agents.json") {
+            FLEET_AGE
+        } else {
+            DAY
+        };
+        reply.bytes = payload(now - limit - 1);
         assert!(http::data_reply(&reply, path, now).is_err(), "{path} old");
-        reply.modified = Some(now);
         reply.bytes = b"not JSON".to_vec();
         assert!(
             http::data_reply(&reply, path, now).is_err(),
@@ -66,9 +79,19 @@ fn each_data_file_fails_when_missing_invalid_or_old() {
         );
     }
     let mut disabled = reply(200, "application/json");
-    disabled.modified = Some(now);
     disabled.bytes = br#"{"enabled":false}"#.to_vec();
     assert!(http::data_reply(&disabled, "kg-export.json", now).is_err());
+    let mut pulls = reply(200, "application/json");
+    pulls.bytes = json!({"generated_at": stamp(now), "last_good_at": stamp(now),
+        "error": {"code": "offline"}})
+    .to_string()
+    .into_bytes();
+    assert!(http::data_reply(&pulls, "pull-requests.json", now).is_err());
+    pulls.bytes = json!({"generated_at": stamp(now), "last_good_at": stamp(now - DAY - 1),
+        "error": null})
+    .to_string()
+    .into_bytes();
+    assert!(http::data_reply(&pulls, "pull-requests.json", now).is_err());
 }
 
 /// The fleet difference names exact rows and never treats silence or stale data as empty.
@@ -83,11 +106,10 @@ fn agents_comparison_reports_missing_extra_silent_and_old() {
         });
         json!({"generated_at": stamp(now), "hosts": hosts})
     };
-    let hosts = ["fixture-a", "fixture-b", "fixture-c"];
     let published = inventory("first");
-    assert!(compare(&published, &published, &hosts, now).is_ok());
+    assert!(compare(&published, &published, now).is_ok());
     let other = inventory("second");
-    let both = compare(&published, &other, &hosts, now).unwrap_err();
+    let both = compare(&published, &other, now).unwrap_err();
     assert!(
         both.contains("fixture-b demo:RUN age=60s second only in spawner"),
         "{both}"
@@ -98,19 +120,79 @@ fn agents_comparison_reports_missing_extra_silent_and_old() {
     );
     let mut age_unknown = published.clone();
     age_unknown["hosts"][0]["agents"][0]["age_s"] = Value::Null;
-    assert!(compare(&age_unknown, &published, &hosts, now)
+    assert!(compare(&age_unknown, &published, now)
         .unwrap_err()
         .contains("fixture-a demo:RUN age=unknown"));
     let mut silent = other.clone();
     silent["hosts"][1]["readable"] = json!(false);
-    assert!(compare(&published, &silent, &hosts, now)
+    assert!(compare(&published, &silent, now)
         .unwrap_err()
         .contains("fixture-b: spawner list unreadable"));
     let mut stale = published.clone();
     stale["generated_at"] = json!(stamp(now - 901));
-    assert!(compare(&stale, &published, &hosts, now)
+    assert!(compare(&stale, &published, now)
         .unwrap_err()
         .contains("901s old"));
+    let mut extra_host = published.clone();
+    let mut row = published["hosts"][0].clone();
+    row["host"] = json!("fixture-d");
+    extra_host["hosts"].as_array_mut().unwrap().push(row);
+    assert!(compare(&published, &extra_host, now)
+        .unwrap_err()
+        .contains("fixture-d: publication host absent"));
+    let mut undecidable = age_unknown;
+    undecidable["hosts"][0]["agents"][0]["state"] = json!("unknown");
+    assert!(compare(&undecidable, &undecidable, now)
+        .unwrap()
+        .contains("1 paired rows with unknown liveness"));
+    let mut snapshot = published.clone();
+    snapshot["hosts"][0]["collected_at"] = json!(stamp(now - 120));
+    let mut started = published.clone();
+    started["hosts"][0]["agents"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"newer","state":"running","item":"demo:NEW","age_s":119}));
+    assert!(compare(&snapshot, &started, now)
+        .unwrap()
+        .contains("1 started since publication"));
+    started["hosts"][0]["agents"][1]["age_s"] = json!(120);
+    assert!(compare(&snapshot, &started, now)
+        .unwrap_err()
+        .contains("newer only in spawner"));
+}
+
+/// Exercise the inventory command's argument contract, fallback and output comparison.
+#[test]
+fn fleet_collection_uses_the_installed_spawner_fallback() {
+    use std::{io, os::unix::process::ExitStatusExt, path::Path, process::Output};
+    let now = chrono::Utc::now().to_rfc3339();
+    let published = json!({"generated_at":now,"hosts":[{
+        "host":"fixture-a", "readable":true, "stale":false, "collected_at":now,
+        "failed_sources":[], "agents":[]
+    }]});
+    let home = Path::new("fixture-home");
+    let mut attempts = Vec::new();
+    let result = agents::collect(&published, Some(home), |cmd| {
+        assert!(cmd.get_args().eq(["agents-view", "--json"]));
+        let program = Path::new(cmd.get_program());
+        attempts.push(program.to_owned());
+        if program == Path::new("pg-spawnd") {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Ok(Output {
+            status: std::process::ExitStatus::from_raw(0),
+            stdout: published.to_string().into_bytes(),
+            stderr: Vec::new(),
+        })
+    });
+    assert_eq!(
+        attempts,
+        [
+            Path::new("pg-spawnd").to_owned(),
+            home.join(".local/bin/pg-spawnd")
+        ]
+    );
+    assert!(result.unwrap().contains("across 1 hosts"));
 }
 
 /// Missing parity or a skipped connection blocks retirement.
@@ -159,6 +241,10 @@ fn old_address_requires_a_page_or_exact_redirect() {
     assert!(http::legacy(&base, "/plan-cdn.html", &reply).is_err());
     reply.location = Some("/next/".into());
     assert!(http::legacy(&base, "/plan-cdn.html", &reply).is_ok());
+    reply.location = Some("./".into());
+    assert!(http::legacy(&base, "/plan-cdn.html", &reply).is_err());
+    reply.location = Some("next/".into());
+    assert!(http::legacy(&base, "/", &reply).is_ok());
 }
 
 /// Links can hold a new view fragment and must resolve to this exact site.
@@ -177,6 +263,17 @@ fn project_links_point_to_the_deploy() {
         r#"<a href="https://other.invalid/next/">Plan</a>"#
     ));
     assert!(!http::links_to(&base, &page, "<p>/next/</p>"));
+    assert!(http::links_to(&base, &page, "<a href=/next/>Plan</a>"));
+    assert!(!http::links_to(
+        &base,
+        &page,
+        "<!-- <a href='/next/'>Plan</a> -->"
+    ));
+    assert!(!http::links_to(
+        &base,
+        &page,
+        r#"<a title=" href='/next/'">Other</a>"#
+    ));
 }
 
 /// Inventory every tab the old address codec accepts and require a real test for mapped views.
@@ -191,6 +288,11 @@ fn old_view_inventory_covers_the_codec_and_names_existing_tests() {
         serde_json::from_str(names.split_once(" = ").unwrap().1.trim_end_matches(';')).unwrap();
     let rows: Vec<_> = table(VIEWS.split_once("<!-- old-view-inventory -->").unwrap().1).collect();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let rust_tests = regex::Regex::new(r"(?m)^#\[test\]\nfn ([a-z_][a-z_0-9]*)\(").unwrap();
+    let test_names: BTreeSet<_> = rust_tests
+        .captures_iter(include_str!("tests.rs"))
+        .map(|found| found.get(1).unwrap().as_str())
+        .collect();
     for name in names.as_array().unwrap() {
         let address = format!("#pg={}", name.as_str().unwrap());
         assert!(
@@ -218,7 +320,11 @@ fn old_view_inventory_covers_the_codec_and_names_existing_tests() {
                 } else if test.ends_with(".test.ts") {
                     assert!(root.join("ui/src/lib").join(test).is_file(), "{test}");
                 } else {
-                    assert!(test.starts_with("connected::tests::"), "{test}");
+                    assert!(
+                        test.strip_prefix("connected::tests::")
+                            .is_some_and(|name| test_names.contains(name)),
+                        "{test}"
+                    );
                 }
             }
         }
@@ -231,7 +337,6 @@ fn reply(status: u16, mime: &str) -> http::Reply {
         status,
         mime: mime.into(),
         location: None,
-        modified: None,
         bytes: Vec::new(),
     }
 }
