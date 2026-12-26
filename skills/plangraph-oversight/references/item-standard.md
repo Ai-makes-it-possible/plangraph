@@ -28,6 +28,8 @@ fill them is not ready.
 - `Chain:` trigger -> each step with its program -> the visible result.
 - `Takes in:` what, from which `path::Symbol`.
 - `Gives:` what, to which `path::Symbol`.
+- `Reuses:` our own `path::Symbol` that is extended, else the proven tool or pattern of others.
+  `nothing found` names the searches that were made and why new code is needed.
 - `Replaces:` the old way, removed in the same batch, or `nothing`.
 
 | Field | Content |

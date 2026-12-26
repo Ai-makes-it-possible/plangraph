@@ -27,7 +27,8 @@ section's pre-work reading. Do not fetch keeper data on an isolated seat.
 
 First question, before the lenses: does the real path call the new code, from the trigger to the
 visible result, and is the old way it replaces gone? Name the caller as `path::Symbol`. New code
-that nothing calls, or a second way left beside an old one, is HIGH unless the brief names the part
+that nothing calls, a second implementation of something the repository already has, or a second
+way left beside an old one is HIGH unless the brief names the part
 that connects or removes it.
 
 1. **Diff correctness.** Does each hunk do what the brief asks? Look for wrong

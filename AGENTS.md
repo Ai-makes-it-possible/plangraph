@@ -100,8 +100,10 @@ run in parallel and merge automatically when the queue's required checks are gre
   D-7358): up to 10 changed Python lines in one pull request, only to unblock a merge, with
   the Rust port filed as a keeper item the same day and named in the commit. No new shell or
   Node source file and no new line in `tools/new_code_allowlist.txt` without an operator D-id.
-- One implementation per capability: extend what exists, add no second copy. Comments
-  state behaviour; history goes in commits.
+- One implementation per capability, reuse before building: first extend our own code, then
+  adopt or copy what others have proven, and build new only with the stated reason why neither
+  fits. Add no second copy and remove the duplicate you find in your files. Comments state
+  behaviour; history goes in commits.
 - Never push or merge unless your brief says so. Never change git config. Never bypass
   a hook. Never weaken or delete a test to make it pass.
 - Never put a hostname, key, real user path or private project name into this repository.
