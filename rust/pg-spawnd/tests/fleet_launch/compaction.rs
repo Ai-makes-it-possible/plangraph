@@ -11,7 +11,11 @@ const KEYS: [&str; 4] = [
 ];
 
 /// Every test of this module, under the name the harness lists and runs it by.
-pub(super) const TESTS: [(&str, fn()); 7] = [
+pub(super) const TESTS: [(&str, fn()); 8] = [
+    (
+        "compaction::coordinator_uses_policy_and_installs_hooks",
+        coordinator_uses_policy_and_installs_hooks,
+    ),
     (
         "compaction::a_worker_role_compacts_at_its_handoff_cap",
         a_worker_role_compacts_at_its_handoff_cap,
@@ -226,4 +230,33 @@ fn a_worker_restart_prompt_is_checked_against_the_worker_window() {
             "{window}: {stderr}"
         );
     }
+}
+
+/// An opted-in coordinator uses the policy window and binds both hooks to its launch.
+fn coordinator_uses_policy_and_installs_hooks() {
+    let s = sandbox("plan", 180_000, 220_000);
+    let file = "hosts.json";
+    let mut policy = s.json(file);
+    policy["worker_roles"] = json!(["writer", "plan"]);
+    policy["compacting_roles"]["plan"] = json!({"state_file": "orders.md"});
+    s.write_json(file, policy);
+    let (window, settings) = launched(&s, "plan");
+    assert_eq!(window, "180000");
+    assert_window(&settings, "180000", "180000", "220000");
+    assert_eq!(settings["hooks"]["SessionStart"][0]["matcher"], "compact");
+    assert!(settings["hooks"]["PostToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap()
+        .contains("session-compaction"));
+    let config = s.json(&format!("xdg/claude-hooks/ctx-guard-session/{SID}.json"));
+    assert_eq!(config["off"], true);
+    let record: Value =
+        serde_json::from_slice(&fs::read(config["compaction_record"].as_str().unwrap()).unwrap())
+            .unwrap();
+    assert_eq!(record["session_id"], SID);
+    assert_eq!(
+        record["compaction_limits"],
+        json!({"max_compactions": 5, "max_age_s": 86400})
+    );
+    assert_eq!(record["state_file"], json!(s.path("work/orders.md")));
 }

@@ -160,7 +160,7 @@ pub(super) fn local(
         |resume| Cow::Borrowed(resume.name.as_str()),
     );
     let caps = admission.caps.caps;
-    let settings = match settings::prepare(paths, &args.role, caps, request.worker, !args.dry) {
+    let settings = match settings::prepare(paths, request, caps) {
         Ok(settings) => settings,
         Err(error) => {
             log("failed", None);

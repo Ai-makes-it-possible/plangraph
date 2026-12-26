@@ -26,3 +26,111 @@ settings. Verify the effective entries on each deployed host.
 
 - [Claude Code 2.1.323 settings fixture](../rust/pg-hook/tests/fixtures/claude-hook-settings/2.1.323.json)
 - [Claude Code 2.1.329 settings fixture](../rust/pg-hook/tests/fixtures/claude-hook-settings/2.1.329.json)
+
+## Coordinator compaction hooks
+
+`pg-hook session-compaction GUARD_DIR` uses the session ID to find the private override
+and its numbered launch record. Use `tools/hooks/install_hooks.sh --session-rust` to install
+the executable. The [launcher profile](spawner-sessions.md#compaction-window-of-a-launched-claude-session)
+registers it for `SessionStart` with source `compact` and for `PostToolUse`.
+
+After compaction the hook names both source files and returns the brief and the Markdown
+`Now` section from the state file, up to 6 KiB each. A missing file or section is named in
+the response and the session continues.
+
+PostToolUse uses `pg-spawnd context-usage TRANSCRIPT --compactions CURSOR_JSON` to read
+context fill and incrementally count complete `compact_boundary` system rows. It orders
+handover when either launch limit is reached and reports unreadable evidence. Reaching the
+hard cap still emits the hard-cap warning and the ready command. PreToolUse still checks
+the ready lock.
+
+## Session hook installation
+
+Run `tools/hooks/install_hooks.sh --session-rust` with the shared
+`CARGO_TARGET_DIR` set. The installer adds `pg-hook` to the hook directory
+and its checksum manifest. Register the guarded commands printed by the
+installer's `--help` in the harness settings.
+
+The host release build also compiles `pg-hook`: its crate marks it in
+`host-binaries`, so the release publishes a copy to `~/.local/bin`, and
+[host release activation](host-tools.md#host-release-activation) installs the
+hook directory copy from the same build for a release with a candidate.
+
+## Context guard transcript usage
+
+The `guard-hook` binary wraps effective Claude Code PreToolUse guards with
+a deadline and one incident record per outage. Build and wire it after a
+scoped deployment GO. Its regression test reads the versioned effective
+settings and exercises the Bash and context outage alerts. The fixture execution
+runs in the Unix hook test suite.
+
+The context guard reads transcript usage through `pg-spawnd context-usage
+TRANSCRIPT`. It reports the latest usable main-session input and cache token
+count from the last 256 KiB as JSON, or `null` when none is available.
+Non-regular transcript paths, including FIFOs, return `null` without waiting
+for a writer.
+For opted-in coordinators, the same reader exposes the compaction count and scan cursor
+to the [coordinator hook](guard-hooks.md#coordinator-compaction-hooks).
+Assistant records marked `isSidechain: true` are skipped. Install the matching
+`pg-spawnd` build with the updated hook. A missing reader, timeout or malformed
+reply leaves usage unknown. Strict hook mode still applies to the other checks.
+The [context watchdog pass](SESSION-LIFECYCLE.md#context-watchdog-pass) takes the same
+reading with the same code, inside `pg-spawnd`. The same module finds the transcript of a
+session (`newest_transcript`): the newest file named after the session in any project folder, since
+a worktree switch moves it. The watchdog pass and the agent inventory both use it.
+The context-guard fixtures use nextest's runtime daemon path when run from an archive.
+
+## Transcript credential watchdog
+
+Run `pg-hook secret-watchdog CONFIG_DIR TRANSCRIPT SESSION BYTE_OFFSET` from a
+trusted host process. It scans newly appended bytes for the first 12 bytes
+of regular `.key` and `.token` files in the supplied Plangraph config
+directory. The scanner includes overlap for a prefix split across scans.
+Each matched file emits one JSON alert with the file basename and session
+identifier. The caller owns the transcript cursor and routing delivery.
+The scanner reports an unreadable credential by basename on stderr and
+continues matching readable files. Use zero for the initial scan or after
+transcript rotation.
+
+## Agent implementer route guard
+
+`pg-hook agent-writer-route` runs on `PreToolUse` for `Agent` in this
+checkout. An implementer role header requires a `Route-Run: <run-id>` line
+in the opening paragraph. The hook reads that run from the spawner state
+directory and admits the prompt when the implement route recorded a no-leg
+refusal. A missing or ineligible record produces an exit-2 diagnostic.
+The registration blocks when the hook binary is unavailable.
+
+## Session credential read guard
+
+The project Claude settings register `pg-hook secret-read` as a blocking
+`PreToolUse` hook with matcher `Bash|Read|Grep`. Install the binary with
+`tools/hooks/install_hooks.sh --session-rust` before using these settings.
+The guard checks direct reads and shell file operands against
+`secret_paths.json`. A Grep call without a path uses the session working directory.
+Recursive Grep searches are checked for credential directories below the search root.
+The guard follows literal directory changes and Bash directory stack operations, including
+the `--` option boundary. It validates directories before applying logical parent components
+and before entering a stack entry. Rotating to the current directory rechecks it and updates
+the previous directory. After `cd -` with an unknown previous directory, the guard refuses
+printing commands with unresolved relative operands. In clustered `cd` options, the last
+`L` or `P` selects logical or physical paths. Search exceptions follow option arity and output
+mode, including abbreviated GNU grep and ag values and ripgrep's JSON mode. The ripgrep value
+table targets 16.0.0, including the legacy `--maxdepth` alias. The guard checks
+brace alternatives and ranges before tilde expansion. It resolves symlinks before checking parent
+components and preserves the closing quote when an ANSI-C control escape has no operand. It checks operands
+around descriptor redirects, inspects shell commands after attached options, and checks
+command substitutions inside double-quoted words and expandable here-documents. The tokenizer
+keeps case-pattern parentheses separate from substitution delimiters. Timed case
+commands keep their headers intact, and a word expanded by substitution counts
+as part of the containing command when recognizing reserved words. Process
+substitutions follow the same rule.
+The fleet-bus inventory and sourcing files outside the credential paths are
+allowed. Refusals name the affected path. Use `ls` to
+list names and `test -s`, `stat`, or `wc -c` to inspect file metadata.
+Report a credential print as `SECRET-PRINTED <file>` using only the file name.
+
+The hook test suite publishes fake executables, the fixture `commit-msg` binary
+and the fixture pre-push hook through the shared Rust writer. The workspace
+guard checks literal and computed modes and direct file copies. Its exemptions
+identify existing production publishers and fixtures that copy data for reading.

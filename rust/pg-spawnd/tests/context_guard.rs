@@ -173,3 +173,52 @@ fn fix_bhxe_context_guard_prefers_the_archived_daemon() {
     assert!(output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
+
+/// The reader counts real complete boundaries, resumes its cursor, and refuses unknown counts.
+#[test]
+fn coordinating_context_usage_counts_complete_boundaries() {
+    use serde_json::{json, Value};
+    use std::fs::{self, OpenOptions};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("coordinator.jsonl");
+    let boundary = "{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n";
+    let read = |cursor: &Value| {
+        let out = Command::new(context_spawnd())
+            .arg("context-usage")
+            .arg(&path)
+            .args(["--compactions", &cursor.to_string()])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    fs::write(&path, format!(
+        "{}{}{}\n{}\n",
+        boundary, boundary.repeat(3),
+        json!({"type":"assistant","message":{"usage":{"input_tokens":270000},"content":"compact_boundary"}}),
+        json!({"type":"system","subtype":"compact_boundary","isSidechain":true}),
+    )).unwrap();
+    let before = read(&Value::Null);
+    assert_eq!(before["count"], 4);
+    assert_eq!(before["fill"], 270000);
+    let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+    file.write_all(boundary.trim_end().as_bytes()).unwrap();
+    let incomplete = read(&before["cursor"]);
+    assert_eq!(incomplete["count"], Value::Null);
+    assert_eq!(incomplete["count_error"], "incomplete transcript record");
+    file.write_all(b"\n").unwrap();
+    let complete = read(&incomplete["cursor"]);
+    assert_eq!(complete["count"], 5);
+    assert_eq!(read(&complete["cursor"])["count"], 5);
+    file.write_all(b"{broken}\n").unwrap();
+    let broken = read(&complete["cursor"]);
+    assert_eq!(broken["count"], Value::Null);
+    assert_eq!(broken["count_error"], "malformed transcript record");
+
+    let replacement = temp.path().join("replacement");
+    fs::write(&replacement, boundary).unwrap();
+    fs::rename(&replacement, &path).unwrap();
+    assert_eq!(read(&complete["cursor"])["count"], 1);
+    fs::remove_file(path.as_path()).unwrap();
+    assert!(read(&complete["cursor"])["count_error"].is_string());
+}

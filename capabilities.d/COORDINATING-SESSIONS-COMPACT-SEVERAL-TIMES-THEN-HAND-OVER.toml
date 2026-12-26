@@ -1,0 +1,8 @@
+["pg-hook session-compaction"]
+documentation = "docs/guard-hooks.md#coordinator-compaction-hooks"
+
+["pg-spawnd context-usage --compactions"]
+documentation = "docs/guard-hooks.md#coordinator-compaction-hooks"
+
+["pg-spawnd session --state-file"]
+documentation = "docs/spawner-sessions.md#compaction-window-of-a-launched-claude-session"

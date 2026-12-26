@@ -30,9 +30,12 @@ pub(super) struct Request {
     pub restart: Option<Restart>,
     /// Whether the host policy lists the role in `worker_roles`.
     pub worker: bool,
+    /// Handover limits and state-file policy carried by a coordinating launch.
+    pub compaction: Option<super::compaction::Limits>,
 }
 
 impl Request {
+    /// Construct the request and recover its saved record for a respawn.
     pub fn new(args: Arguments, paths: &Paths) -> Option<Self> {
         let launch = paths.state.join("launch");
         let spec_path = launch.join(format!("{}.json", args.role));
@@ -51,6 +54,7 @@ impl Request {
             override_cap: None,
             restart: None,
             worker: false,
+            compaction: None,
         };
         request.reload(paths);
         Some(request)
@@ -146,6 +150,7 @@ pub(super) fn valid_id(id: &str) -> bool {
         })
 }
 
+/// Admit and route the launch using the host's policy.
 pub(super) fn launch(mut args: Vec<String>, paths: &Paths, out: &mut dyn Write) -> io::Result<i32> {
     let forwarded = var("FLEET_FORWARDED").is_some();
     // Old destination binaries treat the required marker as an extra argument
@@ -187,6 +192,17 @@ pub(super) fn launch(mut args: Vec<String>, paths: &Paths, out: &mut dyn Write) 
     let host_policy = crate::host_policy::load(Some(&policy_path));
     if let Ok(host_policy) = &host_policy {
         request.worker = is_worker_role(host_policy.as_ref(), &request.args.role);
+        request.compaction = match super::compaction::Limits::select(
+            host_policy.as_ref(),
+            &request.args.role,
+            request.worker,
+        ) {
+            Ok(limits) => limits,
+            Err(reason) => {
+                eprintln!("fleet-launch: {reason}");
+                return Ok(2);
+            }
+        };
     }
     let numbered = request.numbered_writer_name().is_some();
     if peer_resume && !numbered {

@@ -14,8 +14,9 @@ const WORKER_WINDOW: &str = concat!(
     "(planning roles, 700k/800k).\n",
     "A role the host policy lists in worker_roles compacts at its handoff cap instead and goes on in the same session: both\n",
     "compact variables equal that cap (<state>/launch-settings/worker-<handoff>-<hard>.json), FLEET_COMPACT_WINDOW and the\n",
-    "400000 floor do not apply, and the launch writes <ctx-guard-session dir>/<id>.json with \"off\": true, so the guard gives\n",
-    "no handover order (D-7597).",
+    "400000 floor do not apply, and the launch writes <ctx-guard-session dir>/<id>.json with \"off\": true, so the legacy guard gives\n",
+    "no handover order. For roles also in compacting_roles, the launch profile registers the native\n",
+    "compaction hooks. --state-file names the Markdown Now section source, relative to the session cwd.",
 );
 
 #[derive(Deserialize)]
@@ -47,6 +48,8 @@ pub fn check(launcher: &Launcher) {
     );
     if rust {
         assert!(help.contains(resolved));
+        assert!(help.contains("[--state-file <path>]"));
+        assert!(help.contains(WORKER_WINDOW));
     }
     if let Ok(source) = fs::read_to_string(s.path("router/bin/fleet-launch")) {
         let doc = source
@@ -63,12 +66,16 @@ pub fn check(launcher: &Launcher) {
                     "(`started-unknown <session_name>` when no id resolved) so the watchdog's recycle confirm never matches a later line.",
                 ))
                 .expect("pinned launcher documents its unresolved-session behavior");
-            // The one other planned difference: a worker role compacts at its handoff cap.
+            // The Rust launcher explains the compaction profile and accepts a state file.
             let pinned = format!("{before}{resolved}{after}\n");
             let (before, after) = pinned
                 .split_once(PINNED_WRITER_WINDOW)
                 .expect("pinned launcher documents the writer window");
-            format!("{before}{WORKER_WINDOW}{after}")
+            format!("{before}{WORKER_WINDOW}{after}").replacen(
+                "[--handoff <path>] [--parent",
+                "[--handoff <path>] [--state-file <path>] [--parent",
+                1,
+            )
         } else {
             format!("{doc}\n")
         };

@@ -1,9 +1,11 @@
 //! Bounded transcript usage reads for the Claude context guard.
 
+mod compactions;
+
 use serde_json::Value;
 use std::{
     fs::{self, OpenOptions},
-    io::{Read, Seek, SeekFrom, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -36,8 +38,8 @@ pub fn newest_transcript(config: &Path, session_id: &str) -> Option<(SystemTime,
         .max()
 }
 
-/// Return the newest usable main-transcript fill from the bounded tail.
-pub(crate) fn transcript_fill(path: &Path) -> Option<i128> {
+/// Open a regular transcript without waiting on a special file.
+fn open_transcript(path: &Path) -> io::Result<(fs::File, fs::Metadata)> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -45,11 +47,17 @@ pub(crate) fn transcript_fill(path: &Path) -> Option<i128> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NONBLOCK);
     }
-    let mut file = options.open(path).ok()?;
-    let metadata = file.metadata().ok()?;
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
     if !metadata.is_file() {
-        return None;
+        return Err(io::Error::other("transcript is not a regular file"));
     }
+    Ok((file, metadata))
+}
+
+/// Return the newest usable main-transcript fill from the bounded tail.
+pub(crate) fn transcript_fill(path: &Path) -> Option<i128> {
+    let (mut file, metadata) = open_transcript(path).ok()?;
     let size = metadata.len();
     let tail_len = size.min(TAIL_BYTES);
     let offset = size - tail_len;
@@ -80,10 +88,14 @@ pub(crate) fn transcript_fill(path: &Path) -> Option<i128> {
     })
 }
 
-/// Emit a JSON number or null for the hook's transcript query.
+/// Emit the legacy fill response or the coordinator's fill and count evidence.
 pub fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
-    let [path] = args else {
-        return Err("usage: pg-spawnd context-usage TRANSCRIPT".into());
-    };
-    serde_json::to_writer(out, &transcript_fill(Path::new(path))).map_err(|error| error.to_string())
+    match args {
+        [path] => serde_json::to_writer(out, &transcript_fill(Path::new(path)))
+            .map_err(|error| error.to_string()),
+        [path, flag, previous] if flag == "--compactions" => {
+            compactions::execute(Path::new(path), previous, out)
+        }
+        _ => Err("usage: pg-spawnd context-usage TRANSCRIPT [--compactions CURSOR_JSON]".into()),
+    }
 }

@@ -98,15 +98,7 @@ integration remain deferred; the production switch belongs to **RUST-HOOKS-SWITC
 
 ## Session guards
 
-Run `tools/hooks/install_hooks.sh --session-rust` with the shared
-`CARGO_TARGET_DIR` set. The installer adds `pg-hook` to the hook directory
-and its checksum manifest. Register the guarded commands printed by the
-installer's `--help` in the harness settings.
-
-The host release build also compiles `pg-hook`: its crate marks it in
-`host-binaries`, so the release publishes a copy to `~/.local/bin`, and
-[host release activation](host-tools.md#host-release-activation) installs the
-hook directory copy from the same build for a release with a candidate.
+See [session hook installation](guard-hooks.md#session-hook-installation).
 
 ### Lesson Stop hook
 
@@ -289,31 +281,7 @@ pushing checkout's Python interpreter remains available to launch preflight.
 Rust regressions in `pg-policy`'s `pushed_tree` integration target exercise these
 paths by feeding the real hook Git's ref records from isolated repositories.
 
-The `guard-hook` binary wraps effective Claude Code PreToolUse guards with
-a deadline and one incident record per outage. Build and wire it after a
-scoped deployment GO. Its regression test reads the versioned effective
-settings and exercises the Bash and context outage alerts. The fixture execution
-runs in the Unix hook test suite.
-[Fail-closed registration](guard-hooks.md)
-
-The context guard reads transcript usage through `pg-spawnd context-usage
-TRANSCRIPT`. It reports the latest usable main-session input and cache token
-count from the last 256 KiB as JSON, or `null` when none is available.
-Non-regular transcript paths, including FIFOs, return `null` without waiting
-for a writer.
-Assistant records marked `isSidechain: true` are skipped. Install the matching
-`pg-spawnd` build with the updated hook. A missing reader, timeout or malformed
-reply leaves usage unknown. Strict hook mode still applies to the other checks.
-The [context watchdog pass](SESSION-LIFECYCLE.md#context-watchdog-pass) takes the same
-reading with the same code, inside `pg-spawnd`. The same module finds the transcript of a
-session (`newest_transcript`): the newest file named after the session in any project folder, since
-a worktree switch moves it. The watchdog pass and the agent inventory both use it.
-The context-guard fixtures use nextest's runtime daemon path when run from an archive.
-
-The hook test suite publishes fake executables, the fixture `commit-msg` binary
-and the fixture pre-push hook through the shared Rust writer. The workspace
-guard checks literal and computed modes and direct file copies. Its exemptions
-identify existing production publishers and fixtures that copy data for reading.
+See [context guard transcript usage](guard-hooks.md#context-guard-transcript-usage).
 
 ## Detached HEAD audit
 
@@ -326,53 +294,15 @@ audits that could not be ended run at once; later moves start none.
 
 ## Transcript credential watchdog
 
-Run `pg-hook secret-watchdog CONFIG_DIR TRANSCRIPT SESSION BYTE_OFFSET` from a
-trusted host process. It scans newly appended bytes for the first 12 bytes
-of regular `.key` and `.token` files in the supplied Plangraph config
-directory. The scanner includes overlap for a prefix split across scans.
-Each matched file emits one JSON alert with the file basename and session
-identifier. The caller owns the transcript cursor and routing delivery.
-The scanner reports an unreadable credential by basename on stderr and
-continues matching readable files. Use zero for the initial scan or after
-transcript rotation.
+See [transcript credential watchdog](guard-hooks.md#transcript-credential-watchdog).
 
 ## Agent implementer route guard
 
-`pg-hook agent-writer-route` runs on `PreToolUse` for `Agent` in this
-checkout. An implementer role header requires a `Route-Run: <run-id>` line
-in the opening paragraph. The hook reads that run from the spawner state
-directory and admits the prompt when the implement route recorded a no-leg
-refusal. A missing or ineligible record produces an exit-2 diagnostic.
-The registration blocks when the hook binary is unavailable.
+See [agent implementer route guard](guard-hooks.md#agent-implementer-route-guard).
 
 ## Session credential read guard
 
-The project Claude settings register `pg-hook secret-read` as a blocking
-`PreToolUse` hook with matcher `Bash|Read|Grep`. Install the binary with
-`tools/hooks/install_hooks.sh --session-rust` before using these settings.
-The guard checks direct reads and shell file operands against
-`secret_paths.json`. A Grep call without a path uses the session working directory.
-Recursive Grep searches are checked for credential directories below the search root.
-The guard follows literal directory changes and Bash directory stack operations, including
-the `--` option boundary. It validates directories before applying logical parent components
-and before entering a stack entry. Rotating to the current directory rechecks it and updates
-the previous directory. After `cd -` with an unknown previous directory, the guard refuses
-printing commands with unresolved relative operands. In clustered `cd` options, the last
-`L` or `P` selects logical or physical paths. Search exceptions follow option arity and output
-mode, including abbreviated GNU grep and ag values and ripgrep's JSON mode. The ripgrep value
-table targets 16.0.0, including the legacy `--maxdepth` alias. The guard checks
-brace alternatives and ranges before tilde expansion. It resolves symlinks before checking parent
-components and preserves the closing quote when an ANSI-C control escape has no operand. It checks operands
-around descriptor redirects, inspects shell commands after attached options, and checks
-command substitutions inside double-quoted words and expandable here-documents. The tokenizer
-keeps case-pattern parentheses separate from substitution delimiters. Timed case
-commands keep their headers intact, and a word expanded by substitution counts
-as part of the containing command when recognizing reserved words. Process
-substitutions follow the same rule.
-The fleet-bus inventory and sourcing files outside the credential paths are
-allowed. Refusals name the affected path. Use `ls` to
-list names and `test -s`, `stat`, or `wc -c` to inspect file metadata.
-Report a credential print as `SECRET-PRINTED <file>` using only the file name.
+See [session credential read guard](guard-hooks.md#session-credential-read-guard).
 
 ## CI changelog regression fixture
 

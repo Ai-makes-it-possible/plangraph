@@ -28,6 +28,7 @@ pub(super) struct Arguments {
 }
 
 impl Arguments {
+    /// Parse the common fleet launch arguments, including the optional state file.
     pub fn parse(raw: Vec<String>) -> Result<Self, ParseError> {
         let mut pos = Vec::new();
         let mut options = HashMap::new();
@@ -41,7 +42,7 @@ impl Arguments {
                 _ => {
                     let key = arg.strip_prefix("--").filter(|key| {
                         METADATA.contains(key)
-                            || ["mcp", "parent", "ctx-guard", "session"].contains(key)
+                            || ["mcp", "parent", "ctx-guard", "session", "state-file"].contains(key)
                     });
                     match (key, iter.peek()) {
                         (Some(key), Some(_)) => {
@@ -88,7 +89,7 @@ impl Arguments {
 
 pub(super) const USAGE: &str = r#"fleet-launch — the standard background Claude launch, plus a launch spec for the recycle watchdog (P1.1).
 
-    fleet-launch <role> <cwd> <model> <effort> <prompt-file> [--mcp <cfg>] [--handoff <path>] [--parent <role>] [--oom-protect] [--ctx-guard N,M] [--respawn] [--dry-run]
+    fleet-launch <role> <cwd> <model> <effort> <prompt-file> [--mcp <cfg>] [--handoff <path>] [--state-file <path>] [--parent <role>] [--oom-protect] [--ctx-guard N,M] [--respawn] [--dry-run]
 
 Runs `claude --bg` in <cwd> with the fixed fleet flags (strict MCP config, remote-control name, bypassPermissions,
 terse style, lean profile ops/fleet-settings.json, unused tools disallowed; AskUserQuestion only for the router) and
@@ -103,8 +104,9 @@ window launches with a settings file <state>/launch-settings/caps-<handoff>-<har
 both compact variables to hard + COMPACT_MARGIN, so guard and compaction agree (planning roles, 700k/800k).
 A role the host policy lists in worker_roles compacts at its handoff cap instead and goes on in the same session: both
 compact variables equal that cap (<state>/launch-settings/worker-<handoff>-<hard>.json), FLEET_COMPACT_WINDOW and the
-400000 floor do not apply, and the launch writes <ctx-guard-session dir>/<id>.json with "off": true, so the guard gives
-no handover order (D-7597).
+400000 floor do not apply, and the launch writes <ctx-guard-session dir>/<id>.json with "off": true, so the legacy guard gives
+no handover order. For roles also in compacting_roles, the launch profile registers the native
+compaction hooks. --state-file names the Markdown Now section source, relative to the session cwd.
 Measured 2026-11-12 with the daemon running and user settings env at 400000: a --bg session started with such a
 --settings file reads 850000 for both variables (init-0002), and a live session picks the same env up from
 <cwd>/.claude/settings.local.json (plan-improve-0421). Precedence for the compact window, highest first: the

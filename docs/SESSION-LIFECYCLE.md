@@ -277,6 +277,10 @@ For a session of this computer the pass:
 - recycles a session whose ready marker names a handoff, when it has a launch record and its
   role was not stopped on purpose, through the successor step that `ready` runs.
 
+For opted-in [coordinating sessions](spawner-sessions.md#compaction-window-of-a-launched-claude-session),
+PostToolUse handles handover timing after compactions or elapsed session age. The same ready
+marker starts the successor, whose new launch record starts a fresh age and compaction count.
+
 A recycle waits when the role is recorded on an unknown computer, or when a session of the role
 that is not older (higher counter, else later start, or named by the launch record) may live
 elsewhere. Any other live session of the role on this computer, older or newer, holds the
