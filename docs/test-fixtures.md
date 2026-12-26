@@ -26,3 +26,24 @@ Rust source tree, toolchain, target, profile, features and Rust flags. The first
 builds it under the key's lock; the others wait and reuse it. A failed or empty build publishes
 nothing. The store is owner-only, never evicts and has no caller yet: fast checks, review seats
 and the lander still build as before.
+
+## Cargo lease and state isolation
+
+The native evidence receipt test stubs the shared Cargo lease before attempting its
+fixture launch. The native writer lifecycle uses a temporary build mount, home,
+and state directory. Its loopback fixture asks the kernel for a free port. The
+hand-run fixture injects its temporary target, and the fleet launch peer stubs
+read and write under their fixture root.
+
+The disk runtime and disk hygiene tests create their own cache and state trees.
+The main-target CLI tests supply temporary checkout and cache roots. The
+push-shared-target tests exercise Python preflight boundaries and selector input
+in temporary repositories.
+
+## Writer tests with the CI executable path
+
+On Unix, run `PG_FAST_CHECK_CI_PATH=1 plangraph fast-checks --base origin/main`
+to give selected Cargo test executables `PATH=/usr/bin:/bin`. This exercises
+the selected targets and filters. The runner applies the reduced PATH after
+Cargo builds the tests. Tests that invoke a harness should supply their own
+executable fixture.

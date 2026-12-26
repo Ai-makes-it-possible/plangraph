@@ -541,7 +541,6 @@
   "rust/plangraph-cli/src/fast_check_full.rs",
   "rust/plangraph-cli/src/fast_check_replay.rs",
   "rust/plangraph-cli/src/fast_check_replay_tests.rs",
-  "rust/plangraph-cli/src/fast_check_selector.rs",
   "rust/plangraph-cli/src/fast_check_target_tests.rs",
   "rust/plangraph-cli/src/fast_checks_busy_tests.rs",
   "rust/plangraph-cli/src/feeder/attempts.rs",

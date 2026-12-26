@@ -1,0 +1,2 @@
+["plangraph fast-checks with PG_FAST_CHECK_CI_PATH=1"]
+documentation = "docs/test-fixtures.md#writer-tests-with-the-ci-executable-path"

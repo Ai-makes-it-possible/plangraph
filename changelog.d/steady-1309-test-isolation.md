@@ -1,0 +1,1 @@
+Writer fast checks can run selected Rust test executables with the base Unix PATH to expose dependencies on locally installed harnesses. The fixture guide records how the native writer, fleet launch, and cache tests isolate their state.
