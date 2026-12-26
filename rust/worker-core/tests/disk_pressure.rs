@@ -89,10 +89,8 @@ fn pressure_events_reach_the_host_link_outbox_after_a_failed_delivery() {
             .map(|(status, to)| (status.as_str(), to.as_str()))
             .collect::<Vec<_>>(),
         [
-            ("alarm", "attended-impl"),
-            ("alarm", "routing"),
-            ("hold", "attended-impl"),
-            ("hold", "routing")
+            ("alarm", disk_pressure::DESTINATION),
+            ("hold", disk_pressure::DESTINATION)
         ]
     );
 }

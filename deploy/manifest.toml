@@ -224,7 +224,7 @@ first_run = "systemctl --user start pg-keeper-backup.service exits 0: dump writt
 
 [[unit]]
 name = "pg-merge-close"
-owner = "attended-impl"
+owner = "overseer"
 files = ["pg-merge-close.service", "pg-merge-close.timer"]
 hosts = ["keeper"]
 env_files = ["plangraph.env"]
@@ -247,7 +247,7 @@ not_deployed = "docs/lane-lifetime.md: activation requires the land App installa
 
 [[unit]]
 name = "pg-reconcile-merged"
-owner = "attended-impl"
+owner = "overseer"
 files = ["pg-reconcile-merged.service", "pg-reconcile-merged.timer"]
 hosts = ["keeper"]
 env_files = ["plangraph.env"]
@@ -276,7 +276,7 @@ first_run = "systemctl --user start pg-snapshot-pull.service exits 0 and the loc
 
 [[unit]]
 name = "pg-worker-liveness"
-owner = "attended-impl"
+owner = "overseer"
 files = ["pg-worker-liveness.service", "pg-worker-liveness.timer"]
 hosts = ["keeper"]
 env_files = ["worker-liveness.env"]
@@ -284,7 +284,7 @@ first_run = "systemctl --user start pg-worker-liveness.service exits 0 and journ
 
 [[unit]]
 name = "host-ready"
-owner = "attended-impl"
+owner = "overseer"
 dir = "host-ready"
 files = ["host-ready.service", "host-ready.timer"]
 hosts = ["keeper"]
@@ -418,7 +418,7 @@ not_deployed = "a live step (PG-ANSWER-EDGE-LIVE) installs it with its token, th
 [[binary]]
 package = "pg-spawnd"
 bin = "pg-spawnd"
-owner = "attended-impl"
+owner = "overseer"
 install_paths = [
   { path = "~/.local/bin/pg-spawnd", hosts = ["all"] },
   { path = "/usr/local/bin/pg-spawnd", hosts = ["wsl"] },
@@ -731,6 +731,6 @@ replaces = ["plangraph-session-revive.timer", "plangraph-session-revive.service"
 
 [[unit]]
 name = "plangraph-container-runner"
-owner = "attended-impl"
+owner = "overseer"
 files = ["plangraph-container-runner@.service"]
 not_deployed = "docs/operations/ci-runners.md: enabled by hand on one build host per private repository after its configuration is written"

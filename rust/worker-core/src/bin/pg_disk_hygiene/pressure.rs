@@ -128,13 +128,15 @@ fn tick_with(
     let snapshot = disk_pressure::record_with(state, at, free, limits, complete, |snapshot| {
         snapshot.publish(state)
     })?;
-    println!(
-        "disk pressure at={at} cleanup_needed={}",
-        snapshot.cleanup_needed()
-    );
-    let cleanup = snapshot.cleanup_needed().then(request).transpose();
+    let cleanup_needed = snapshot.cleanup_needed();
+    let cleanup = cleanup_needed.then(request).transpose();
     let builds = control(pause_roots);
-    cleanup.and(builds)
+    cleanup.and(builds)?;
+    println!(
+        "{}{at} cleanup_needed={cleanup_needed}",
+        disk_pressure::COMPLETED
+    );
+    Ok(())
 }
 
 fn request_cleanup() -> io::Result<()> {

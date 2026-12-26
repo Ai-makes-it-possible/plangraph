@@ -361,7 +361,7 @@ fn slow_reads_stay_inside_the_runner_deadline_and_cost_no_other_unit() {
     );
 }
 
-/// An incident goes to the site overseer even when the manifest names other fix owners.
+/// Every declared manifest owner is covered by the unit check's overseer destination.
 #[test]
 fn unit_alarms_address_the_site_overseer_for_owned_units() {
     let manifest = crate::deploy_manifest::Manifest::parse(super::super::MANIFEST).unwrap();
@@ -370,4 +370,12 @@ fn unit_alarms_address_the_site_overseer_for_owned_units() {
     assert!(manifest.unit.iter().any(|unit| unit.owner.is_some()));
     assert!(manifest.binary.iter().any(|binary| binary.owner.is_some()));
     assert_eq!(check.to, ["overseer"]);
+    let unit_owners = manifest.unit.iter().filter_map(|unit| unit.owner.as_ref());
+    let binary_owners = manifest.binary.iter().filter_map(|bin| bin.owner.as_ref());
+    for owner in unit_owners.chain(binary_owners) {
+        assert!(
+            check.to.contains(owner),
+            "manifest owner {owner} has no unit alarm route"
+        );
+    }
 }

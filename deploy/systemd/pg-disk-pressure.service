@@ -3,8 +3,9 @@ Description=Sample free space and request worker disk cleanup during a build hol
 
 [Service]
 Type=oneshot
-# checks.always-failing uses info-level systemd success records for this unit.
+# Keep the sampler's completion notice for checks.always-failing.
 SyslogLevel=notice
+LogLevelMax=notice
 EnvironmentFile=-%h/.config/plangraph/plangraph.env
 EnvironmentFile=-%h/.config/plangraph/host-link.env
 EnvironmentFile=-%h/.config/plangraph/disk-hygiene.env

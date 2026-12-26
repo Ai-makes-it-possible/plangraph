@@ -99,7 +99,7 @@ fn each_recipient_has_its_own_time_and_only_a_receipt_counts() {
     assert_eq!(taken(home.path()), "quick 1f\n");
 }
 
-/// A recipient with time of its own left starts nothing once the end of the run has passed.
+/// Delivery defers a recipient when the run has less than one full send slot left.
 #[cfg(unix)]
 #[test]
 fn no_command_starts_after_the_end_of_the_run() {

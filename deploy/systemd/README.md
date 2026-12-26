@@ -24,6 +24,7 @@ so an invalid component refuses the whole manifest. See
   and `renders` are the installed names.
 - A binary lists its package, bin, host roles and, in `install_paths`, every path a consumer runs it from, each with
   its roles; no list means only `~/.local/bin/<bin>`, and a binary run from two places lists both.
+- Entries with an alarm owner use the shipped `overseer` destination. Oversight resolves it through site settings.
 - Roles come from `PG_HOST_ROLES`, then `~/.config/plangraph/host-roles`, then the local registry entry's `env.PG_HOST_ROLES`.
 - `not_deployed = "<reason>"` is the only way to leave a unit or binary out.
 

@@ -15,6 +15,10 @@ const HORIZON_S: u128 = 600;
 const MAX_SAMPLE_GAP_S: u64 = 60;
 /// Host-link rule for changes in build pressure.
 pub const RULE: &str = "disk-build-pressure";
+/// Oversight destination resolved by the host-link bridge at delivery time.
+pub const DESTINATION: &str = "overseer";
+/// Journal prefix emitted only once the sampling and control pass succeeds.
+pub const COMPLETED: &str = "disk pressure completed at=";
 
 /// Check an actual mounted filesystem independently of any Cargo or worktree directory.
 #[cfg(target_os = "linux")]
@@ -112,7 +116,7 @@ impl Snapshot {
             .any(|sample| sample.held_since.is_some())
     }
 
-    /// Queue independently acknowledged alerts for routing and the attended inbox.
+    /// Queue one host-link event per transition for the site's overseer.
     #[cfg(target_os = "linux")]
     pub fn publish(&self, state: &Path) -> io::Result<()> {
         if self.events.is_empty() {
@@ -129,18 +133,21 @@ impl Snapshot {
                 event.observed_at,
                 u32::from(event.status == Status::Alarm),
             );
-            for recipient in ["routing", "attended-impl"] {
-                crate::host_link::enqueue_disk_hygiene_to(
-                    state,
-                    time,
-                    &host,
-                    recipient,
-                    row.clone(),
-                )?;
-            }
+            crate::host_link::enqueue_disk_hygiene_to(state, time, &host, DESTINATION, row)?;
         }
         Ok(())
     }
+}
+
+/// Give older per-recipient copies the same delivery identity as a current transition.
+pub fn delivery_id(host: &str, device: u64, observed_at: u64, alarm: bool) -> String {
+    crate::host_link::disk_alert_id(
+        RULE,
+        std::time::Duration::new(observed_at, u32::from(alarm)).as_nanos(),
+        host,
+        device,
+        DESTINATION,
+    )
 }
 
 /// Read missing state as an unsampled host and retain any established hold across restarts.

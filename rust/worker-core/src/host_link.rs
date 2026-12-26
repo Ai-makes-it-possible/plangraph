@@ -109,14 +109,8 @@ pub(crate) fn enqueue_disk_hygiene_to(
     let device = event["device"]
         .as_u64()
         .ok_or_else(|| io::Error::other("disk hygiene device unavailable"))?;
-    let nanos = started.as_nanos();
     let since = started.as_secs();
-    let mut identity = format!("disk-hygiene:{rule}:{nanos}:{device}:{host}");
-    if recipient != "routing" {
-        identity.push(':');
-        identity.push_str(recipient);
-    }
-    let id = format!("{:x}", Sha256::digest(identity));
+    let id = disk_alert_id(rule, started.as_nanos(), host, device, recipient);
     let filename = format!("{since:020}-{rule}-{id}.json");
     event["kind"] = json!("alert");
     event["recipient"] = json!(recipient);
@@ -129,6 +123,16 @@ pub(crate) fn enqueue_disk_hygiene_to(
     event["down_since"] = json!(since);
     event["event_id"] = json!(id);
     write_outbox(root, &filename, &event)
+}
+
+/// Preserve the deterministic outbox ID for existing and newly routed disk alerts.
+pub(crate) fn disk_alert_id(rule: &str, nanos: u128, host: &str, device: u64, to: &str) -> String {
+    let mut identity = format!("disk-hygiene:{rule}:{nanos}:{device}:{host}");
+    if to != "routing" {
+        identity.push(':');
+        identity.push_str(to);
+    }
+    format!("{:x}", Sha256::digest(identity))
 }
 
 #[derive(Default, Deserialize, Serialize)]

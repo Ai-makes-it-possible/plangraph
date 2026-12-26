@@ -176,7 +176,7 @@ fn tick_keeps_skipped_checks_and_preserves_child_status() {
     let args = [cmd.to_string_lossy().into_owned()];
     let journal = root.join("watchdog/journal.json");
     let samples = root.join("watchdog/stuck-samples.json");
-    let run = |script| {
+    let run = |script: &str| {
         pg_worker_core::executable_test_support::write_executable(&cmd, script);
         tick(root, &env, &args).unwrap()
     };
@@ -196,6 +196,20 @@ printf '%s\n' '! stall {"rule":"stuck-watch-idle","run_id":"work"}'
         r#"{"work":{"condition":["stuck-watch-idle","idle"]}}"#,
     )
     .unwrap();
+    let prior_rounds: BTreeMap<_, _> = state()
+        .into_iter()
+        .filter(|(_, row)| row.contains("round-wait"))
+        .collect();
+    for rule in ["round-watch-unavailable", "round-watch-failed"] {
+        let script = format!("#!/bin/sh\nprintf '%s\\n' '! stall {{\"rule\":\"{rule}\"}}' '! stall watchdog warning keeper skipped Unreachable'\n");
+        assert_eq!(run(&script), 0);
+        let held = state();
+        assert!(prior_rounds
+            .iter()
+            .all(|(key, row)| held.get(key) == Some(row)));
+        assert!(held.values().any(|row| row.contains(rule)));
+        assert_eq!(held.len(), 5, "{held:?}");
+    }
     assert_eq!(run("#!/bin/sh\nprintf '%s\\n' 'watchdog ok' '! stall watchdog warning keeper skipped Unreachable' '! stall watchdog error delivery-Timeout'\nexit 7\n"), 7);
     let held = state();
     assert_eq!(held.len(), 2, "{held:?}");

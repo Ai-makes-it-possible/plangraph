@@ -195,7 +195,8 @@ It looks every 30 seconds.
   name), the overseer gets the line at once, with the reason.
 - **Settings.** `pass_dir` defaults to `pass` below the state folder. The recipient uses
   `[oversight].overseer_role` in site settings. The legacy owner-web key supplies the
-  fallback when the site has no setting. The default role is `overseer`.
+  fallback when the site has no setting. The default role is `overseer`. An unreadable
+  or invalid site configuration stops owner-web startup.
 
 What was sent is recorded in `owner-web.sent.json` in the pass folder, so a restart loses nothing and sends
 nothing twice. A line is also not added twice where the record is lost. Answers saved before the service first

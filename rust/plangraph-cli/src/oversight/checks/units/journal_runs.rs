@@ -139,6 +139,10 @@ fn observe(runs: &mut BTreeMap<(String, String), Invocation>, row: &Value) -> Op
         if id == STARTED && row["JOB_RESULT"] != "failed" {
             run.started = Some(at);
         }
+    } else if unit == "pg-disk-pressure.service"
+        && message.starts_with(pg_worker_core::disk_pressure::COMPLETED)
+    {
+        run.ok = true;
     } else if !message.is_empty() {
         if let Some(report) = own_report(message) {
             run.reported = Some(report);

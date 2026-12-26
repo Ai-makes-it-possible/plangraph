@@ -59,9 +59,11 @@ fn observed_units(names: &[&str], state: &str, journal: Vec<String>) -> Read {
             "systemctl --user show --property=Id,ActiveState,Type {}",
             names.join(" ")
         ),
-        (0, format!("Id={SERVICE}\n{state}\n")),
+        (0, format!("Id={}\n{state}\n", names[0])),
     );
-    probe.commands.insert(QUERY.into(), (0, journal.join("\n")));
+    probe
+        .commands
+        .insert(QUERY.replace(SERVICE, names[0]), (0, journal.join("\n")));
     with_context(&probe, |ctx| {
         let mut read = Read::default();
         scope_runs(ctx, Scope::User, &units, &mut read);
@@ -176,6 +178,38 @@ fn journal_rows_become_runs_with_their_reported_outcome() {
             Some("alarm without effect".into()),
             Some("result not recorded".into())
         ]
+    );
+}
+
+/// A completed pressure tick remains visible when systemd's info messages are filtered.
+#[test]
+fn disk_pressure_can_report_completion_without_systemd_success_messages() {
+    let unit = "pg-disk-pressure.service";
+    let row = |invocation, fields| line(invocation, fields).replace(SERVICE, unit);
+    let journal = vec![
+        row(
+            "complete",
+            json!({"MESSAGE":"disk pressure completed at=1700000000 cleanup_needed=false"}),
+        ),
+        row(
+            "sampled",
+            json!({"MESSAGE":"disk pressure at=1700000000 cleanup_needed=true"}),
+        ),
+        row(
+            "failed",
+            json!({"MESSAGE":"disk pressure completed at=1700000000 cleanup_needed=true"}),
+        ),
+        row(
+            "failed",
+            json!({"MESSAGE_ID":EXITED, "SYSLOG_IDENTIFIER":"systemd",
+            "UNIT_RESULT":"exit-code", "EXIT_STATUS":"1"}),
+        ),
+    ];
+    let read = observed_units(&[unit], "ActiveState=inactive\nType=oneshot", journal);
+    assert_eq!(read.runs.len(), 2);
+    assert_eq!(
+        read.runs.iter().filter(|run| run.failed.is_none()).count(),
+        1
     );
 }
 

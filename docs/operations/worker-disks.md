@@ -118,9 +118,10 @@ nothing free, so the free space of the test computer does not decide them.
 The manifest ships `pg-disk-pressure.timer` as a user unit. Every 20 seconds it
 runs `pg-disk-hygiene --sample-pressure`, which samples the root and configured
 worktree, hand-writer and build filesystems by device. A configured mount is
-measured even when its worktree container has yet to be created. The service sets notice as
-its journal ceiling and as the priority for its output. Oversight checks its timer for
-failures and late ticks. Set `PG_DISK_FLOOR_GIB`,
+measured even when its worktree container has yet to be created. The service caps journal
+verbosity at notice. A sampler completion line at notice lets `checks.always-failing`
+recognize a successful invocation after systemd's info-level lifecycle records are filtered.
+Oversight also checks its timer for failures and late ticks. Set `PG_DISK_FLOOR_GIB`,
 `PG_DISK_HOLD_GIB`, and `PG_DISK_RESUME_GIB` in the disk hygiene environment
 to override the default 5, 10 and 15 GiB lines. The hold starts at the hold line
 or when two consecutive samples project crossing the floor within ten minutes.
@@ -135,10 +136,11 @@ the held device to at least its resume line. If reading the pressure ledger
 or its configured limits fails, hygiene reports the error and uses its ordinary
 cleanup floors. The normal timer still performs periodic maintenance.
 The sampler keeps its latest device readings in
-`disk-build-pressure.json` under `PLANGRAPH_SPAWN_STATE` and queues hold, resume
-and floor alerts for both routing and the attended inbox through the existing
-host-link bridge. Both inboxes receive independent delivery receipts. Give the
-sampler, hygiene, builds and watchdog the same state directory.
+`disk-build-pressure.json` under `PLANGRAPH_SPAWN_STATE` and queues one host-link
+event for each hold, resume or floor transition. The bridge resolves the live
+session for the site's overseer at delivery. An event stays in the watchdog
+outbox when the session cannot be resolved. Give the sampler, hygiene, builds
+and watchdog the same state directory.
 
 Set `PG_DISK_PAUSE_BUILDS=1` to pause running builds on held work devices. Each
 tick selects the youngest running Cargo build under a verified configured work

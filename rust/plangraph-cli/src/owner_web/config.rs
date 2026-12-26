@@ -43,7 +43,7 @@ fn overseer() -> String {
 }
 
 impl Config {
-    /// Read and check the file and the token file it names. No refusal shows the token.
+    /// Validate owner-web and site settings, then read the private token file.
     pub fn load(path: &Path, home: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|_| "cannot read owner-web.toml")?;
         let mut config: Self = toml::from_str(&text)
@@ -83,10 +83,7 @@ impl Config {
         if !pg_worker_core::turn_budget::safe_name(&config.overseer_role) {
             return invalid("overseer_role");
         }
-        let site_role = SiteConfig::load(home)
-            .ok()
-            .and_then(|site| site.oversight.overseer_role);
-        if let Some(role) = site_role {
+        if let Some(role) = SiteConfig::load(home)?.oversight.overseer_role {
             config.overseer_role = role;
         }
         config.token_file = expand(home, &config.token_file.to_string_lossy());
@@ -198,4 +195,17 @@ overseer_role = "previous"
     )
     .unwrap();
     assert_eq!(Config::load(&owner, home).unwrap().overseer_role, "lead");
+
+    let site = dir.join("site.toml");
+    fs::write(&site, "[oversight]\noverseer_role = \"bad role\"\n").unwrap();
+    assert_eq!(
+        Config::load(&owner, home).err().as_deref(),
+        Some("site config invalid: oversight.overseer_role")
+    );
+    fs::remove_file(&site).unwrap();
+    fs::create_dir(&site).unwrap();
+    assert_eq!(
+        Config::load(&owner, home).err().as_deref(),
+        Some("site config unreadable")
+    );
 }

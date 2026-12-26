@@ -234,7 +234,9 @@ open questions cannot be read, is `not checked`. A stored
 the services in `deploy/manifest.toml`, the spawner's run records (by role and by
 route) and the feeder's events of the last 30 hours. A group opens when every run
 of the last 24 hours failed, there were at least four, and the failures began a
-day or more ago. A run that exits 0 counts as failed when a line of it reports an
+day or more ago. The disk pressure sampler writes a notice when it completes so
+the check can see a successful run under that unit's journal ceiling.
+A run that exits 0 counts as failed when a line of it reports an
 error or a refusal (`ALERT`, `ERROR`, `error:`, `BLOCKED`, `REFUSED`, or a JSON
 line with `error`, a refusing `decision` or `status`, or `alarm` with no freed
 byte). A cause is made of systemd's or the run record's result word and exit

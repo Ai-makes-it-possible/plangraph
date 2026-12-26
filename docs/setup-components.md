@@ -59,7 +59,8 @@ of its service has succeeded. Install `pg-spawnd` and its ops directory first
 
 The deployment manifest declares named components with an explicit platform
 and registry-ID or deployment-role selectors. Each entry has one typed kind.
-The package inventory is the source for Linux setup L1. Site configuration,
+The package inventory is the source for Linux setup L1. Manifest alarm ownership
+uses the `overseer` destination, which Oversight resolves through site settings. Site configuration,
 credentials and dump paths stay local. Report rows use component IDs, logical
 requirement names and static statuses. A component outside the host's scope
 reports `out-of-scope`.

@@ -182,7 +182,13 @@ fn sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build() {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert!(String::from_utf8_lossy(&output.stdout).contains("cleanup_needed=true"));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.lines().any(|line| {
+                line.starts_with(disk_pressure::COMPLETED) && line.ends_with("cleanup_needed=true")
+            }),
+            "{stdout}"
+        );
     };
     tick(Some("0"));
     assert!(!build.stopped());

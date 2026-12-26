@@ -1,15 +1,18 @@
 //! Deliver host-link outbox events to the keeper message bus.
+use pg_worker_core::disk_pressure;
 use pg_worker_core::host_link::{
     DISK_HYGIENE_BELOW_ALARM, DISK_HYGIENE_ZERO_PROGRESS, SITE_COMMAND_FAILED, TRAIN_DEPLOY_FAILED,
 };
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     env,
     fmt::Write as _,
     fs,
     io::{self, Read, Seek, Write},
+    path::Path,
     process::{Command, Stdio},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Forward an event using the configured watchdog executable.
@@ -89,6 +92,23 @@ fn disk_pressure_text(event: &Value, rule: &str, host: &str) -> Option<String> {
     Some(summary)
 }
 
+/// Resolve the current site overseer before posting a disk pressure event to Keeper.
+fn live_disk_overseer(env_get: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
+    let home = env_get("HOME").ok_or("HOME is required to resolve the overseer")?;
+    let home = Path::new(&home);
+    let site = crate::site::config::SiteConfig::load(home)?;
+    let env: BTreeMap<_, _> = env_get("PATH")
+        .map(|path| ("PATH".to_owned(), path))
+        .into_iter()
+        .collect();
+    crate::fleet_client::live_overseer(
+        home,
+        &env,
+        site.oversight.role(),
+        Instant::now() + Duration::from_secs(5),
+    )
+}
+
 /// Format a routed alert and verify the Keeper delivery receipt.
 fn deliver(
     event: &Value,
@@ -108,16 +128,18 @@ fn deliver(
         .as_u64()
         .ok_or("host-link event missing down_since")?;
     let mut worker_host = None;
+    let mut pressure = None;
     let summary = match rule {
         DISK_HYGIENE_ZERO_PROGRESS | DISK_HYGIENE_BELOW_ALARM => {
             disk_pressure_text(event, rule, host).ok_or("invalid disk hygiene event")?
         }
-        pg_worker_core::disk_pressure::RULE => {
+        disk_pressure::RULE => {
             let status = text("status")?;
             let device = event["device"].as_u64().ok_or("invalid pressure device")?;
             let free = event["free_bytes"]
                 .as_u64()
                 .ok_or("invalid pressure free bytes")?;
+            pressure = Some((device, status));
             format!("Disk build {status} on {host}, device {device}, {free} bytes free")
         }
         "host-link-down" => format!(
@@ -186,8 +208,16 @@ fn deliver(
         body["worker_host"] = event;
     }
     let sender = required_env(env_get, "PG_HOST_LINK_SENDER")?;
+    let (recipient, msg_id) = if let Some((device, status)) = pressure {
+        (
+            live_disk_overseer(env_get)?,
+            disk_pressure::delivery_id(host, device, since, status == "alarm"),
+        )
+    } else {
+        (text("recipient")?.to_owned(), msg_id.to_owned())
+    };
     let receipt = post(json!({
-        "from": sender, "to": text("recipient")?, "key": text("item_key")?,
+        "from": sender, "to": recipient, "key": text("item_key")?,
         "msg_id": msg_id, "body": body,
     }))?;
     if receipt["row"]["msg_id"] != msg_id {
@@ -260,7 +290,7 @@ fn route(
                 | "worker-host-daemon-recovered"
                 | DISK_HYGIENE_ZERO_PROGRESS
                 | DISK_HYGIENE_BELOW_ALARM
-                | pg_worker_core::disk_pressure::RULE
+                | disk_pressure::RULE
                 | SITE_COMMAND_FAILED
                 | TRAIN_DEPLOY_FAILED),
             ),
@@ -309,120 +339,8 @@ fn refusal_exit(status: u16, file_delivery: bool) -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{refusal_exit, route};
-    use pg_worker_core::host_link::WORKER_ALERT_REFUSED_EXIT;
-    use serde_json::json;
-
-    #[test]
-    fn spawnd_ready_alert_reaches_keeper_without_ssh_host_status() {
-        let event = json!({"kind":"alert","rule":"worker-host-daemon-unavailable",
-            "host":"worker","recipient":"routing","item_key":"plangraph:SPAWND-HOST-UNIT",
-            "event_id":"event-1","down_since":20,"failed_checks":["codex"]});
-        let mut sent = None;
-        route(
-            event.to_string().as_bytes(),
-            &|key| (key == "PG_HOST_LINK_SENDER").then(|| "watchdog".to_owned()),
-            |message| {
-                let msg_id = message["msg_id"].clone();
-                sent = Some(message);
-                Ok(json!({"row":{"msg_id":msg_id}}))
-            },
-        )
-        .unwrap();
-        let body = &sent.unwrap()["body"];
-        assert!(body["text"].as_str().unwrap().contains("codex"), "{body}");
-        assert!(body.get("worker_host").is_none(), "{body}");
-    }
-
-    #[test]
-    fn only_permanent_file_payload_refusals_are_quarantinable() {
-        for status in [400, 413, 422] {
-            assert_eq!(refusal_exit(status, true), WORKER_ALERT_REFUSED_EXIT);
-            assert_eq!(refusal_exit(status, false), 1);
-        }
-        for status in [401, 403, 404, 409, 429, 500, 503] {
-            assert_eq!(refusal_exit(status, true), 1);
-        }
-    }
-
-    #[test]
-    fn delivers_train_deploy_failed_event() {
-        use std::io::{BufRead, BufReader};
-        use std::net::TcpListener;
-
-        let dir = tempfile::tempdir().unwrap();
-        let state = dir.path();
-        let token_file = state.join("token");
-        std::fs::write(&token_file, "secret-token\n").unwrap();
-        pg_worker_core::host_link::enqueue_train_deploy_failure(
-            state,
-            "keeper-host",
-            "deploy-apply",
-            "",
-            "unit failed to start",
-            42,
-        )
-        .unwrap();
-        let files: Vec<_> = std::fs::read_dir(state.join("watchdog/outbox"))
-            .unwrap()
-            .filter_map(Result::ok)
-            .collect();
-        assert_eq!(files.len(), 1);
-        let bytes = std::fs::read(files[0].path()).unwrap();
-        let event: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(event["rule"], super::TRAIN_DEPLOY_FAILED);
-        let msg_id = event["event_id"].as_str().unwrap().to_owned();
-
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut content_length = 0usize;
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                if line.trim().is_empty() {
-                    break;
-                }
-                if let Some((name, value)) = line.split_once(':') {
-                    if name.eq_ignore_ascii_case("content-length") {
-                        content_length = value.trim().parse().unwrap();
-                    }
-                }
-            }
-            let mut body = vec![0u8; content_length];
-            std::io::Read::read_exact(&mut reader, &mut body).unwrap();
-            let posted: serde_json::Value = serde_json::from_slice(&body).unwrap();
-            let resp = serde_json::json!({ "row": { "msg_id": posted["msg_id"] } }).to_string();
-            let reply = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                resp.len(),
-                resp
-            );
-            std::io::Write::write_all(&mut stream, reply.as_bytes()).unwrap();
-            posted
-        });
-
-        let url = format!("http://{addr}");
-        let token_path = token_file.display().to_string();
-        super::run_with(std::io::Cursor::new(&bytes), &|key| match key {
-            "PG_URL" => Some(url.clone()),
-            "PG_TOKEN_FILE" => Some(token_path.clone()),
-            "PG_HOST_LINK_SENDER" => Some("host-keeper".to_owned()),
-            _ => None,
-        })
-        .unwrap();
-        let posted = server.join().unwrap();
-        assert_eq!(posted["msg_id"], msg_id);
-        assert_eq!(posted["to"], "routing");
-        assert!(posted["body"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("train deploy deploy-apply failed on keeper-host for unknown at 42"));
-    }
-}
+#[path = "host_link_bridge_tests.rs"]
+mod tests;
 
 #[cfg(all(test, target_os = "linux"))]
 #[path = "host_link_bridge_pressure_tests.rs"]
