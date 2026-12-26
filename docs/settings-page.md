@@ -47,6 +47,7 @@ A computer's own file is read where its service reads it: below `XDG_CONFIG_HOME
 
 The host profile is read as admission reads it: `configuration/hosts/<this computer>.toml` in the checkout
 that the registry's `self` names, else in the published tree.
+Under Builds, a host entry with `build = "receive"` shows that the host installs releases built by another computer.
 
 ## In force
 

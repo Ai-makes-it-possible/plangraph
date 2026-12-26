@@ -205,8 +205,8 @@ attempt without supervision evidence requires a complete host process inventory.
 checkout. When no warm check slot is available, it starts immediately with a
 temporary target and a disposable checkout. Every native writer uses its own
 run target independently. The fleet checks disk headroom before placing a
-check. Pool sizing uses shared Cargo artifacts, and private run targets
-affect the free-disk reading only.
+check. Pool sizing uses shared Cargo artifacts. Hygiene also counts live private
+targets toward the device's Cargo cap diagnostic.
 Cargo seed copies hold leases on unique scratch directories. The pool sweep
 reclaims an abandoned copy after one hour of inactivity.
 

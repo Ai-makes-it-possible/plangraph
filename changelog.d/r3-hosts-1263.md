@@ -1,0 +1,4 @@
+- Hold Keeper out of inventory-driven release restarts, even when the supplied process snapshot claims that Keeper is idle.
+- Install and verify the pinned SendMessage route hook in user Claude settings during host releases. Restore prior settings on a failed rollout.
+- Exercise the SendMessage registration in both shared and generated fleet launch profiles.
+- Include live private Cargo targets with shared caches when reporting per-device allocation cap breaches.

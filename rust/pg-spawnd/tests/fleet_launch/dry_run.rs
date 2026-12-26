@@ -118,3 +118,63 @@ fn check_pinned_profile(launcher: &Launcher) {
     s.expect(&out, 0, &expected, "fleet-launch: admission allowed\n");
     s.no_launch();
 }
+
+/// Read the profile Claude actually receives for shared and generated settings.
+pub(super) fn fleet_launch_preserves_sendmessage_route_profile() {
+    let project: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../.claude/settings.json")).unwrap();
+    let route = project["hooks"]["PreToolUse"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| group["matcher"] == "SendMessage")
+        .unwrap();
+    let unrelated = json!({"matcher":"Read", "hooks":[{"type":"command", "command":"fixture"}]});
+    let profile = "router/ops/fleet-settings.json";
+    let generated = "state/launch-settings/caps-110000-170000.json";
+
+    for pinned in [true, false] {
+        let s = Sandbox::new(&Launcher::Rust(None));
+        let mut doc = s.json(profile);
+        // An absent hook in the tracked input must fail the launch assertion below.
+        let hooks = doc["hooks"]["PreToolUse"].take();
+        let mut groups = hooks.as_array().cloned().unwrap_or_default();
+        groups.push(unrelated.clone());
+        doc["hooks"]["PreToolUse"] = json!(groups);
+        if pinned {
+            doc["env"]["AUTOOS_CTX_HANDOFF"] = json!("110000");
+            doc["env"]["AUTOOS_CTX_HARD"] = json!("170000");
+            doc["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = json!("400000");
+            doc["env"]["CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS"] = json!("400000");
+        }
+        s.write_json(profile, doc);
+        let launch = || {
+            let mut command = s.launch("review");
+            command
+                .env("FLEET_COMPACT_WINDOW", "400000")
+                .args(["--ctx-guard", "110000,170000"]);
+            command
+        };
+        if !pinned {
+            let preview = launch().arg("--dry-run").output().unwrap();
+            assert!(preview.status.success(), "{preview:?}");
+            s.no_launch();
+            assert!(!s.path(generated).exists());
+        }
+        let output = launch().output().unwrap();
+        assert!(output.status.success(), "{}", s.normalize(&output.stderr));
+        let child = s.json("child.json");
+        let args = child["argv"].as_array().unwrap();
+        let settings = args
+            .windows(2)
+            .find(|pair| pair[0] == "--settings")
+            .unwrap();
+        let expected = if pinned { profile } else { generated };
+        assert_eq!(
+            settings[1].as_str().unwrap(),
+            s.path(expected).to_str().unwrap()
+        );
+        let selected = s.json(expected);
+        assert_eq!(selected["hooks"]["PreToolUse"], json!([route, unrelated]));
+    }
+}

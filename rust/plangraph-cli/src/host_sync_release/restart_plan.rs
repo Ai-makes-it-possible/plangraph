@@ -14,6 +14,9 @@ use std::{
     time::UNIX_EPOCH,
 };
 
+/// The Keeper requires more than caller-supplied process and work observations.
+pub(super) const KEEPER_UNIT: &str = "plangraph-keeper.service";
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Process {
@@ -108,6 +111,7 @@ fn work_action(active_runs: &Option<Vec<String>>) -> &'static str {
     }
 }
 
+/// Plan inventory restarts, holding Keeper for its guarded release path.
 fn plan(
     repo: &Path,
     head: &str,
@@ -138,6 +142,7 @@ fn plan(
             )));
         }
         let action = match process.checkout.canonicalize() {
+            _ if process.unit.as_deref() == Some(KEEPER_UNIT) => "hold_keeper_rollout_only",
             Err(_) => "hold_unknown_checkout",
             Ok(_) if !process.checkout.is_absolute() => "hold_unknown_checkout",
             Ok(checkout) if checkout != repo => "refuse_checkout",

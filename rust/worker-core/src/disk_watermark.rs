@@ -9,6 +9,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "disk_watermark_allocations.rs"]
+mod allocations;
+use allocations::Allocations;
+pub use allocations::CargoTargets;
+
 /// The alert names this many of the largest roots (rule 9.23).
 const TOP_CONSUMERS: usize = 5;
 
@@ -113,15 +118,18 @@ fn record_crossings<'a>(
     paths: impl IntoIterator<Item = &'a Path>,
     room: &impl Fn() -> bool,
     kept: &[KeptPath],
+    cargo: &Allocations,
 ) -> io::Result<Vec<String>> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
     let sample =
         |path: &Path| crate::disk_runtime::disk_space(path).map(|space| (space.free, space.total));
-    record_sampled(state, paths, now, sample, room, kept)
+    record_measurements(state, paths, now, sample, room, kept, Some(cargo))
 }
 
+/// Supply synthetic filesystem readings to the watermark and growth fixtures.
+#[cfg(test)]
 pub(crate) fn record_sampled<'a>(
     state: &Path,
     paths: impl IntoIterator<Item = &'a Path>,
@@ -129,6 +137,19 @@ pub(crate) fn record_sampled<'a>(
     sample: impl Fn(&Path) -> io::Result<(u64, u64)>,
     room: &impl Fn() -> bool,
     kept: &[KeptPath],
+) -> io::Result<Vec<String>> {
+    record_measurements(state, paths, now, sample, room, kept, None)
+}
+
+/// Measure each root once and use its result for watermark, growth and Cargo cap diagnostics.
+fn record_measurements<'a>(
+    state: &Path,
+    paths: impl IntoIterator<Item = &'a Path>,
+    now: u64,
+    sample: impl Fn(&Path) -> io::Result<(u64, u64)>,
+    room: &impl Fn() -> bool,
+    kept: &[KeptPath],
+    cargo: Option<&Allocations>,
 ) -> io::Result<Vec<String>> {
     let mut roots = BTreeMap::new();
     let mut seen = HashSet::new();
@@ -170,8 +191,9 @@ pub(crate) fn record_sampled<'a>(
         let cached = kept.iter().find(|row| {
             row.path == *path && row.device == Some(device) && !row.bytes_is_lower_bound
         });
+        let cargo_target = cargo.is_some_and(|cargo| cargo.contains(path));
         if let Some(bytes) = cached
-            .filter(|_| !overlaps)
+            .filter(|_| !overlaps && !cargo_target)
             .and_then(|row| row.bytes)
             .or_else(|| allocated(path, device, &roots, room).ok())
         {
@@ -198,7 +220,7 @@ pub(crate) fn record_sampled<'a>(
         }
     });
     let updated = serde_json::to_vec(&active)?;
-    let mut events = Vec::new();
+    let mut events = cargo.map_or_else(Vec::new, |cargo| cargo.breaches(&measured));
     if stored
         .as_deref()
         .map_or(!active.is_empty(), |old| old != updated)
@@ -227,13 +249,11 @@ pub(crate) fn record_sampled<'a>(
     Ok(events)
 }
 
-/// Sample the configured hygiene roots whose filesystem this pass covers, add new crossings to
-/// the report, then store the sizes of the shared caches. One pass measures at a time, so an
-/// older walk never replaces a newer one.
+/// Sample configured and live Cargo roots, report watermark and cap events, and store shared sizes.
 pub fn record_configured(
     state: &Path,
     worktrees: impl IntoIterator<Item = PathBuf>,
-    shared: &[PathBuf],
+    cargo: CargoTargets<'_>,
     scratch: &[PathBuf],
     report: &mut HygieneReport,
     room: impl Fn() -> bool,
@@ -251,12 +271,19 @@ pub fn record_configured(
             return;
         }
     };
-    let roots = configured_paths(worktrees, shared, scratch);
-    let paths = roots.iter().map(PathBuf::as_path).filter(|path| {
-        path.metadata()
-            .is_ok_and(|meta| report.devices.contains_key(&meta.dev()))
-    });
-    match record_crossings(state, paths, &room, &report.kept) {
+    let shared = cargo.shared;
+    let allocations = Allocations::resolve(cargo);
+    let roots = configured_paths(worktrees, &[], scratch);
+    let paths = allocations
+        .paths
+        .iter()
+        .chain(&roots)
+        .map(PathBuf::as_path)
+        .filter(|path| {
+            path.metadata()
+                .is_ok_and(|meta| report.devices.contains_key(&meta.dev()))
+        });
+    match record_crossings(state, paths, &room, &report.kept, &allocations) {
         Ok(events) => {
             for event in events {
                 // A record refused past the budget is a skipped sample, not a disk alarm.

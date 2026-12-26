@@ -1,0 +1,2 @@
+["host-sync user SendMessage hook install and readback"]
+documentation = "docs/rust-hooks.md#agent-message-timestamps"

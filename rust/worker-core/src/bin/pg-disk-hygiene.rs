@@ -192,5 +192,9 @@ mod release_tests;
 mod scan_budget_tests;
 
 #[cfg(all(test, target_os = "linux"))]
+#[path = "pg_disk_hygiene/cargo_allocation_tests.rs"]
+mod cargo_allocation_tests;
+
+#[cfg(all(test, target_os = "linux"))]
 #[path = "pg_disk_hygiene/run_folder_tests.rs"]
 mod run_folder_tests;

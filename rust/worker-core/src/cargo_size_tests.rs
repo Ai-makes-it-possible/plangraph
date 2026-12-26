@@ -222,7 +222,11 @@ fn the_hygiene_pass_stores_the_size_of_every_shared_cache() {
         crate::disk_watermark::record_configured(
             &state,
             [],
-            std::slice::from_ref(&target),
+            crate::disk_watermark::CargoTargets {
+                shared: std::slice::from_ref(&target),
+                live: &[],
+                cap_bytes: u64::MAX,
+            },
             std::slice::from_ref(&scratch),
             &mut report,
             room,

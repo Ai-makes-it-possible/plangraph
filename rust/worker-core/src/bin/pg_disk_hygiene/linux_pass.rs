@@ -127,6 +127,13 @@ pub(super) fn execute_with(
     };
     let tick = (budget.clock)();
     let initial = inventory(budget.start + budget.rank_for);
+    let live_targets: Vec<_> = initial
+        .as_ref()
+        .ok()
+        .into_iter()
+        .flat_map(HygieneInventory::cargo_targets)
+        .map(Path::to_path_buf)
+        .collect();
     let inventory_seconds = (budget.clock)().duration_since(tick).as_secs_f64();
     watchdog::stage("discovery");
     let mut candidates = layout.discover_with_build_mounts(
@@ -276,7 +283,11 @@ pub(super) fn execute_with(
         pg_worker_core::disk_watermark::record_configured(
             state,
             roots,
-            &shared,
+            pg_worker_core::disk_watermark::CargoTargets {
+                shared: &shared,
+                live: &live_targets,
+                cap_bytes: cap,
+            },
             &scratch,
             &mut report,
             || (budget.clock)() < end,

@@ -579,8 +579,8 @@ runtime linked into the launcher. `serve-merge-refresh` and `merge-refresh`
 query the selected Python's version in a subprocess. On a mismatch, both exit
 before embedded startup and print
 `python_version_mismatch linked=<major.minor> keeper=<major.minor>` on stderr.
-The deploy smoke requires `keeper: native merge refresh installed` in the journal
-for the restarted invocation. Verify that record before comparing scan counts.
+Verify the restarted invocation's journal for `keeper: native merge refresh installed` before comparing scan counts.
+Generic `host-sync` restart inventory commands report `hold_keeper_rollout_only` for the Keeper unit.
 
 `pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the Keeper system credential.
 Its apply waits out a refresh of the merge index, see

@@ -364,7 +364,7 @@ on a host with the setting through the apply step of
   fails with all of them. The result is written while the rollout lock is held.
   A spawner whose enablement cannot be read keeps its first sighting, also when
   it runs and answers ready.
-- `plangraph-keeper.service` is never restarted here; it is only reported.
+- A stale `plangraph-keeper.service` is reported as requiring a guarded restart.
 - Oneshot services are not listed: their next start reads the new file.
   System-scope units are out of reach of the user timer.
 
@@ -539,7 +539,7 @@ manifest paths before the checkout advances. The programs also land in
 `~/.local/bin` with the other release binaries for a release with a candidate.
 `--install-release` installs the hooks for the supplied checkout and applies
 `configuration/hosts/<self>.toml` when the registered local profile exists.
-`--check-release` checks that the hooks are executable.
+`--check-release` checks both the hook executables and the pinned blocking SendMessage entry in user Claude settings.
 
 Host sync stages the candidate CLI and verifies its release digest before
 asking it to plan and activate the candidate. The installed candidate also

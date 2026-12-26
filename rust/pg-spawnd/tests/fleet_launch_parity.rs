@@ -55,6 +55,7 @@ mod spawn_attempt_delivery;
 mod watchdog;
 
 #[cfg(target_os = "linux")]
+/// Run the named fixture or the complete fleet launcher parity set.
 fn main() {
     use std::env;
     use std::path::Path;
@@ -78,6 +79,7 @@ fn main() {
             println!("fleet_launch_parity: test");
             println!("fleet_launch_shadow: test");
             println!("fleet_launch_unresolved_job: test");
+            println!("fleet_launch_preserves_sendmessage_route_profile: test");
             for (name, _) in compaction::TESTS {
                 println!("{name}: test");
             }
@@ -92,6 +94,10 @@ fn main() {
     }
     use sandbox::Launcher;
     let rust = Launcher::Rust(None);
+    if !flag("--exact") || flag("fleet_launch_preserves_sendmessage_route_profile") {
+        dry_run::fleet_launch_preserves_sendmessage_route_profile();
+        println!("fleet_launch_preserves_sendmessage_route_profile passed");
+    }
     if !flag("--exact") || flag("fleet_launch_unresolved_job") {
         records::check_unresolved_background_job(&rust);
         claims::check(&rust);

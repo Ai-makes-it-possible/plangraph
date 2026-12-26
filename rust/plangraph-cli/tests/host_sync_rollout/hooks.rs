@@ -2,21 +2,30 @@ use super::*;
 
 #[path = "candidate_hooks.rs"]
 mod candidate_hooks;
+#[path = "message_route_settings.rs"]
+mod message_route_settings;
 
 pub(super) const PATH: &str = ".local/share/hooks/fixture-bin";
 
 /// Add a hook only to the target revision, with a Git shim observing the checkout update.
 pub(super) fn candidate(hook_bin: &str) -> Fixture {
+    candidate_with_settings(
+        hook_bin,
+        json!({"hooks": {"PreToolUse": [{"hooks": [{
+            "type": "command",
+            "command": format!(r#"sh -c 'exec "$1" example' _ "$HOME/{PATH}""#)
+        }]}]}}),
+    )
+}
+
+/// Land a fixture release carrying the supplied project settings.
+fn candidate_with_settings(hook_bin: &str, settings: Value) -> Fixture {
     let mut fixture = Fixture::new();
     Fixture::git_at(&fixture.repo, &["reset", "--keep", &fixture.tip]);
     fs::create_dir(fixture.repo.join(".claude")).unwrap();
     fs::write(
         fixture.repo.join(".claude/settings.json"),
-        json!({"hooks": {"PreToolUse": [{"hooks": [{
-            "type": "command",
-            "command": format!(r#"sh -c 'exec "$1" example' _ "$HOME/{PATH}""#)
-        }]}]}})
-        .to_string(),
+        settings.to_string(),
     )
     .unwrap();
     fs::write(

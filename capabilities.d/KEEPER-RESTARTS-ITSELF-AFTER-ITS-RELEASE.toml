@@ -1,0 +1,2 @@
+["host-sync Keeper inventory restart hold"]
+documentation = "docs/keeper-operations.md#scheduled-keeper-merge-close"

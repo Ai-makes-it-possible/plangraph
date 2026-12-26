@@ -101,6 +101,9 @@ pressured overlapping invocation is measured.
 
 The timer emits an alert when a monitored filesystem is used strictly above 85%. The alert
 lists up to five configured directories by allocated bytes.
+The Cargo cap diagnostic sums measured shared caches and live private targets on each device.
+It counts aliases of the same target once and reports individual targets above the cap.
+An incomplete sample can establish a breach using known bytes.
 `disk-watermarks.json` keeps one row per crossed device, keyed by device, with the time it was
 measured. Diagnostics start after reclamation and share the pass deadline.
 A completed measurement can be reused for the same root when it has no nested

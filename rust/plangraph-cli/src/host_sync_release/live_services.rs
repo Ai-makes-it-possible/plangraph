@@ -1,6 +1,10 @@
 //! What is installed is what runs: after every timer run, restart the idle shipped services that
 //! still execute a replaced file, and report the others until they no longer do.
-use super::{binary_dir, restart_plan, rollout::restore::unit_dir};
+use super::{
+    binary_dir,
+    restart_plan::{self, KEEPER_UNIT},
+    rollout::restore::unit_dir,
+};
 use crate::deploy_manifest::{systemd::enabled, Manifest, Scope};
 use crate::land::deploy_host::RealSys;
 use crate::wait_pid::is_pid_alive;
@@ -28,8 +32,6 @@ use process::{file_name, replaced, work};
 use sightings::overdue;
 use spawnd::SPAWND;
 
-/// Keeper has its own restart rule, so it is only reported here.
-const KEEPER: &str = "plangraph-keeper.service";
 /// List services on replaced files and, with `restarts`, restart the idle ones. Fails on an unready
 /// spawner, on a service that cannot be checked and, with `restarts`, on one stale past the limit;
 /// one service's error does not end the sweep. A dry run only reports. Returns false when this host
@@ -127,9 +129,11 @@ impl Sweep<'_> {
             None if asked => return self.settle(unit, None, ""),
             None => return Ok(()),
         };
-        if unit == KEEPER {
-            self.not_live
-                .insert(unit.into(), format!("{why}; it restarts itself"));
+        if unit == KEEPER_UNIT {
+            self.not_live.insert(
+                unit.into(),
+                format!("{why}; Keeper requires a guarded restart"),
+            );
             return Ok(());
         }
         self.not_live.insert(unit.into(), why);

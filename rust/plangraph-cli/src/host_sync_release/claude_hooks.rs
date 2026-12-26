@@ -3,24 +3,39 @@ use super::{
     build, cargo_path, executable, git, is_executable, plan, BuildRelease, ReleaseReceipt,
 };
 use crate::deploy_manifest::{claude_hooks::SETTINGS_PATH, Manifest, MANIFEST_PATH};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs, io,
     path::{Path, PathBuf},
 };
 
-/// Read the settings and manifest from the same Git revision and resolve their install paths.
+#[path = "claude_settings.rs"]
+mod user_settings;
+
+#[derive(Default)]
+struct Hooks {
+    binaries: BTreeMap<PathBuf, plan::Binary>,
+    route: Option<Value>,
+}
+
+/// Read the binary install destinations from the pinned project settings and manifest.
 pub(super) fn required(
     repo: &Path,
     head: &str,
     home: &Path,
 ) -> io::Result<BTreeMap<PathBuf, plan::Binary>> {
+    Ok(discover(repo, head, home)?.binaries)
+}
+
+/// Resolve executable destinations and the user registration from the same Git revision.
+fn discover(repo: &Path, head: &str, home: &Path) -> io::Result<Hooks> {
     if git(repo, &["ls-tree", "--name-only", head, "--", SETTINGS_PATH])?.is_empty() {
-        return Ok(BTreeMap::new());
+        return Ok(Hooks::default());
     }
     let settings = git(repo, &["show", &format!("{head}:{SETTINGS_PATH}")])?;
     let manifest = git(repo, &["show", &format!("{head}:{MANIFEST_PATH}")])?;
-    Manifest::parse(&manifest)
+    let binaries = Manifest::parse(&manifest)
         .and_then(|manifest| {
             Ok(manifest
                 .claude_hook_binaries(&settings)?
@@ -33,18 +48,26 @@ pub(super) fn required(
                 })
                 .collect())
         })
-        .map_err(io::Error::other)
+        .map_err(io::Error::other)?;
+    Ok(Hooks {
+        binaries,
+        route: user_settings::candidate(&settings)?,
+    })
 }
 
-/// Check that the active settings can find every executable on this host.
+/// Check every executable and the release-owned user hook registration.
 pub(super) fn verify(repo: &Path, head: &str, home: &Path) -> io::Result<()> {
-    for path in required(repo, head, home)?.into_keys() {
+    let hooks = discover(repo, head, home)?;
+    for path in hooks.binaries.into_keys() {
         if !is_executable(&path) {
             return Err(io::Error::other(format!(
                 "missing Claude hook executable {}",
                 path.display()
             )));
         }
+    }
+    if let Some(route) = hooks.route {
+        user_settings::verify(home, &route)?;
     }
     Ok(())
 }
@@ -136,14 +159,20 @@ pub(super) fn install(
     before_publish: impl FnOnce(&[PathBuf]) -> io::Result<()>,
 ) -> io::Result<()> {
     let repo = repo.canonicalize()?;
-    let hooks = required(&repo, head, home)?;
-    if hooks.is_empty() {
+    let hooks = discover(&repo, head, home)?;
+    if hooks.binaries.is_empty() {
         return Ok(());
     }
-    if let Some(source) = source.filter(|source| covers_hooks(&hooks, &source.receipt)) {
-        return publish(&hooks, source.bin, Some(&source.receipt), before_publish);
+    if let Some(source) = source.filter(|source| covers_hooks(&hooks.binaries, &source.receipt)) {
+        return publish(
+            &hooks,
+            home,
+            source.bin,
+            Some(&source.receipt),
+            before_publish,
+        );
     }
-    let binaries = distinct(hooks.values().cloned())?;
+    let binaries = distinct(hooks.binaries.values().cloned())?;
     super::ready_set::refuse_compile(home)?;
     let cargo = cargo_path(home, env::var_os("PATH").as_deref());
     build::with_source_at(&repo, head, |source| {
@@ -154,24 +183,37 @@ pub(super) fn install(
             &plan::build_args(&binaries),
             |artifacts| {
                 build::verify_artifacts(artifacts, &binaries)?;
-                publish(&hooks, artifacts, None, before_publish)
+                publish(&hooks, home, artifacts, None, before_publish)
             },
         )
     })
 }
 
-/// Snapshot every destination and check producer digests before replacing executable bytes.
+/// Journal every replacement and activate the user entry after its executable is published.
 fn publish(
-    hooks: &BTreeMap<PathBuf, plan::Binary>,
+    hooks: &Hooks,
+    home: &Path,
     artifacts: &Path,
     receipt: Option<&ReleaseReceipt>,
     before_publish: impl FnOnce(&[PathBuf]) -> io::Result<()>,
 ) -> io::Result<()> {
-    let paths: Vec<_> = hooks.keys().cloned().collect();
+    let settings = hooks
+        .route
+        .as_ref()
+        .map(|route| user_settings::Update::prepare(home, route))
+        .transpose()?;
+    let mut paths: Vec<_> = hooks.binaries.keys().cloned().collect();
+    if let Some(path) = settings
+        .as_ref()
+        .and_then(user_settings::Update::destination)
+    {
+        paths.push(path.to_path_buf());
+    }
     for path in &paths {
         crate::atomic::regular(path)?;
     }
     let artifacts = hooks
+        .binaries
         .iter()
         .map(|(path, (_, name))| {
             let name = executable(name);
@@ -194,6 +236,9 @@ fn publish(
         fs::create_dir_all(path.parent().unwrap())?;
         build::publish(&source, path, expected)?;
         println!("RELEASE INSTALLED {}", path.display());
+    }
+    if let Some((settings, route)) = settings.zip(hooks.route.as_ref()) {
+        settings.publish(route)?;
     }
     Ok(())
 }

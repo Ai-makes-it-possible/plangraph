@@ -162,6 +162,17 @@ fn apply(home: &Path, repo: &Path, head: &str, installed_at_ms: u64) {
     assert_eq!(results(&plan, "result"), ["keep", "restarted"]);
     assert_eq!(calls(), "--user restart -- pg-busy.service\n");
 
+    // An inventory that claims Keeper is idle cannot substitute for live rollout gates.
+    fs::remove_file(&log).unwrap();
+    let keeper = [row(31, old, &[], Some("plangraph-keeper.service"))];
+    let (code, plan) = run("--plan-release-restart", &keeper);
+    assert_eq!(code, Some(0), "{plan}");
+    assert_eq!(results(&plan, "action"), ["hold_keeper_rollout_only"]);
+    let (code, plan) = run("--apply-release-restart", &keeper);
+    assert_eq!(code, Some(0), "{plan}");
+    assert_eq!(results(&plan, "result"), ["hold_keeper_rollout_only"]);
+    assert_eq!(calls(), "");
+
     let (code, _) = run(
         "--apply-release-restart",
         &[row(40, old, &[], Some("--now"))],
