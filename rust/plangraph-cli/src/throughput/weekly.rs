@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, ops::Range, path::Path, time::Duration};
 
 const USAGE: &str = "five-numbers REPO EVIDENCE_DIR [UNTIL_MONDAY_UTC]";
 const LANDED: &str =
-    "SELECT COUNT(*) FROM throughput_item_landing WHERE repo=?1 AND landed>=?2 AND landed<?3";
+    "SELECT COUNT(*) FROM throughput_item_landing WHERE repo COLLATE NOCASE=?1 AND landed>=?2 AND landed<?3";
 #[path = "weekly_ci.rs"]
 mod ci;
 
@@ -137,7 +137,7 @@ fn report(
     let args = params![repo, window.start, window.end];
     let covered: u64 = db
         .query_row(
-            "SELECT COUNT(*) FROM throughput_hourly WHERE repo=?1 AND bucket>=?2 AND bucket<?3
+            "SELECT COUNT(*) FROM throughput_hourly WHERE repo COLLATE NOCASE=?1 AND bucket>=?2 AND bucket<?3
          AND bucket%3600=0 AND through>=bucket+3600",
             args,
             |row| row.get(0),

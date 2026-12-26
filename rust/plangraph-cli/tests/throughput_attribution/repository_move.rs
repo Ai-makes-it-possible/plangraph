@@ -1,6 +1,7 @@
 use super::fixture::{Queue, PROJECT, REPO};
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{fs, process::Command};
 
 const CURRENT: &str = "Fixture/Repo";
@@ -27,7 +28,7 @@ fn telemetry_repository_rename_repairs_settings_and_moves_rows_once() {
             "remote",
             "add",
             "origin",
-            "https://github.com/Fixture/Repo.git",
+            "https://github.com/fIXTURE/rEPO.git",
         ])
         .output()
         .unwrap();
@@ -59,19 +60,30 @@ fn telemetry_repository_rename_repairs_settings_and_moves_rows_once() {
         0
     );
     db.execute_batch(
-        "INSERT INTO landing VALUES ('former/repo','old','moved','[{}]','2026-11-21T11:40:00Z','2026-11-21T11:45:00Z'),
-             ('former/repo','duplicate','loses','[]',NULL,NULL),
+        "INSERT INTO landing VALUES ('Former/Repo','old','moved','[{}]','2026-11-21T11:40:00Z','2026-11-21T11:45:00Z'),
+             ('FORMER/Repo','duplicate','loses','[]',NULL,NULL),
              ('fixture/repo','duplicate','kept','[]',NULL,NULL),
              ('unrelated/repo','other','untouched','[]',NULL,NULL);
          CREATE TABLE weekly_five_numbers(repo TEXT,week_until TEXT,report TEXT,PRIMARY KEY(repo,week_until));
-         INSERT INTO weekly_five_numbers VALUES ('former/repo','2026-11-23','{}');",
+         INSERT INTO weekly_five_numbers VALUES ('Former/Repo','2026-11-23','{}');",
     ).unwrap();
+    let envelope = json!({"repo":"Former/Repo","landed_sha":"old","landed_at":1795261500,"part_count":2,"parts":[{"pr":21,"items":[]},{"pr":22,"items":[]}]});
+    db.execute(
+        "INSERT INTO throughput_landing_membership VALUES('Former/Repo','old',1795261500,'fixture-digest',?1)",
+        [envelope.to_string()],
+    ).unwrap();
+    let before: Value = serde_json::from_slice(&run(queue.cli().args(["report", former]))).unwrap();
+    assert!(before["trains"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|train| train["landed_sha"] == "old"));
     let quota = scope.join(".omniroute");
     fs::create_dir(&quota).unwrap();
     rusqlite::Connection::open(quota.join("storage.sqlite")).unwrap().execute_batch(
         "CREATE TABLE quota_snapshots(id,provider,connection_id,window_key,remaining_percentage,is_exhausted,next_reset_at,created_at);"
     ).unwrap();
-    let install = || {
+    let install = |family| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_host-sync"));
         command
             .current_dir(&scope)
@@ -87,12 +99,28 @@ fn telemetry_repository_rename_repairs_settings_and_moves_rows_once() {
                 )
                 .unwrap(),
             )
-            .args(["--install-env", "five-numbers"]);
-        run(&mut command)
+            .args(["--install-env", family]);
+        command.output().unwrap()
     };
-    install();
+    let correct_forge = fs::read(&forge).unwrap();
+    fs::write(
+        &forge,
+        r#"{"data":{"repository":{"nameWithOwner":"unrelated/repo"}}}"#,
+    )
+    .unwrap();
+    let refused = install("five-numbers");
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stdout)
+        .contains("origin-mismatch-without-verified-redirect"));
+    assert!(fs::read_to_string(&file).unwrap().starts_with(&original));
+    fs::write(&forge, correct_forge).unwrap();
+    let repaired = install("throughput");
+    assert!(repaired.status.success(), "{repaired:?}");
+    assert!(String::from_utf8_lossy(&repaired.stdout).contains("repaired-rename"));
+    let refreshed = install("five-numbers");
+    assert!(refreshed.status.success(), "{refreshed:?}");
     let settings = fs::read_to_string(&file).unwrap();
-    assert!(settings.starts_with("PLANGRAPH_THROUGHPUT_REPO=\"Fixture/Repo\"\r\n# keep this\r\nPLANGRAPH_THROUGHPUT_PROJECT=owner-choice\r\n"));
+    assert!(settings.starts_with("PLANGRAPH_THROUGHPUT_REPO=\"fIXTURE/rEPO\"\r\n# keep this\r\nPLANGRAPH_THROUGHPUT_PROJECT=owner-choice\r\n"));
     assert!(settings.contains("PLANGRAPH_THROUGHPUT_FORMER_REPO=\"former/repo\""));
     assert!(settings.contains("PLANGRAPH_THROUGHPUT_RUNS="));
     assert!(settings.contains("PLANGRAPH_THROUGHPUT_SNAPSHOT="));
@@ -101,7 +129,8 @@ fn telemetry_repository_rename_repairs_settings_and_moves_rows_once() {
     let weekly = config.join("five-numbers.env");
     let evidence = fs::read_to_string(&weekly).unwrap();
     assert!(evidence.contains("PLANGRAPH_WEEKLY_EVIDENCE_DIR="));
-    install();
+    let repeated = install("five-numbers");
+    assert!(repeated.status.success(), "{repeated:?}");
     assert_eq!(fs::read_to_string(file).unwrap(), settings);
     assert_eq!(fs::read_to_string(weekly).unwrap(), evidence);
     fs::write(
@@ -113,12 +142,13 @@ fn telemetry_repository_rename_repairs_settings_and_moves_rows_once() {
         "../../../../deploy/manifest.toml"
     ))
     .unwrap();
-    for entry in manifest
-        .units_for(&["keeper".into()].into_iter().collect())
-        .into_iter()
-        .filter(|unit| matches!(unit.name.as_str(), "pg-throughput" | "pg-five-numbers"))
-    {
-        assert!(entry.env_family.is_some());
+    let units = manifest.units_for(&["keeper".into()].into_iter().collect());
+    for (name, family) in [
+        ("pg-throughput", "throughput"),
+        ("pg-five-numbers", "five-numbers"),
+    ] {
+        let entry = units.iter().find(|entry| entry.name == name).unwrap();
+        assert_eq!(entry.env_family.as_deref(), Some(family));
         assert!(entry
             .env_files
             .iter()
@@ -128,10 +158,20 @@ fn telemetry_repository_rename_repairs_settings_and_moves_rows_once() {
     let tick = || {
         serde_json::from_slice::<Value>(&run(queue
             .cli()
-            .env("PLANGRAPH_THROUGHPUT_FORMER_REPO", former)
+            .env("PLANGRAPH_THROUGHPUT_FORMER_REPO", " , former/repo ")
             .args(["tick", CURRENT, PROJECT, "main", "keeper.json"])))
         .unwrap()
     };
+    let state = scope.join(".local/state/plangraph");
+    fs::create_dir_all(&state).unwrap();
+    let journal = state.join("rollout-restore.json");
+    fs::write(&journal, "{}").unwrap();
+    assert_eq!(tick()["deferred"], "release rollback journal is active");
+    assert_eq!(
+        count("SELECT count(*) FROM landing WHERE repo COLLATE NOCASE='former/repo'"),
+        2
+    );
+    fs::remove_file(&journal).unwrap();
     let moved = tick();
     assert_eq!(
         moved["repository_moves"][0]["tables"]["landing"],
@@ -143,7 +183,7 @@ fn telemetry_repository_rename_repairs_settings_and_moves_rows_once() {
     assert_eq!(
         backup
             .query_row(
-                "SELECT count(*) FROM landing WHERE repo='former/repo'",
+                "SELECT count(*) FROM landing WHERE repo COLLATE NOCASE='former/repo'",
                 [],
                 |row| row.get::<_, i64>(0)
             )
@@ -156,8 +196,17 @@ fn telemetry_repository_rename_repairs_settings_and_moves_rows_once() {
     );
     assert_eq!(
         count("SELECT count(*) FROM throughput_landing_membership WHERE repo='Fixture/Repo'"),
-        2
+        3
     );
+    let (bytes, digest): (String, String) = db.query_row(
+        "SELECT envelope,digest FROM throughput_landing_membership WHERE repo='Fixture/Repo' AND landed_sha='old'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).unwrap();
+    let stored: Value = serde_json::from_str(&bytes).unwrap();
+    assert_eq!(stored["repo"], CURRENT);
+    assert_eq!(stored["parts"], envelope["parts"]);
+    assert_eq!(digest, format!("{:x}", Sha256::digest(bytes.as_bytes())));
     assert_eq!(
         count("SELECT count(*) FROM weekly_five_numbers WHERE repo='Fixture/Repo'"),
         1
@@ -168,7 +217,7 @@ fn telemetry_repository_rename_repairs_settings_and_moves_rows_once() {
     );
     assert!(tick().get("repository_moves").is_none());
     assert_eq!(
-        count("SELECT count(*) FROM landing WHERE repo='fixture/repo'"),
+        count("SELECT count(*) FROM landing WHERE repo COLLATE NOCASE='fixture/repo'"),
         2
     );
 
@@ -192,8 +241,108 @@ fn telemetry_repository_rename_repairs_settings_and_moves_rows_once() {
         .output()
         .unwrap();
     assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("does not have a verified redirect"));
     assert_eq!(
         count("SELECT count(*) FROM landing WHERE repo='unrelated/repo'"),
         1
     );
+}
+
+#[path = "../../../test_support/python.rs"]
+mod test_python;
+
+/// The hourly tick exports fresh quota data, then reports a failed refresh without reusing it.
+#[test]
+fn telemetry_tick_exports_quota_and_reports_failed_refresh() {
+    let queue = Queue::new();
+    let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    std::os::unix::fs::symlink(checkout.join("src"), queue.path("src")).unwrap();
+    let snapshot = queue.path("quota.sqlite3");
+    let published = queue.path("quota.json");
+    rusqlite::Connection::open(&snapshot).unwrap().execute_batch(
+        "CREATE TABLE quota_snapshots(id INTEGER PRIMARY KEY, provider, connection_id, window_key,
+             remaining_percentage, is_exhausted, next_reset_at, created_at);
+         INSERT INTO quota_snapshots VALUES
+             (1,'codex','sample','daily',20,1,'2026-11-21T11:30:00Z','2026-11-21T11:15:00Z');",
+    ).unwrap();
+    let tick = |destination: Option<&std::path::Path>| {
+        let mut command = queue.cli();
+        command
+            .env("QUOTA_SNAPSHOT_DB", &snapshot)
+            .env("PLANGRAPH_PYTHON", test_python::command().get_program());
+        if let Some(destination) = destination {
+            command.env("PLANGRAPH_THROUGHPUT_QUOTA", destination);
+        }
+        let output = command
+            .args(["tick", REPO, PROJECT, "main", "keeper.json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let result = tick(Some(&published));
+    assert!(result["quota_export_error"].is_null(), "{result}");
+    let bytes = fs::read(&published).unwrap();
+    let rows: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(rows[0]["source_kind"], "snapshot_db");
+    assert_eq!(rows[0]["remaining_percentage"], 20);
+    fs::remove_file(&snapshot).unwrap();
+    let result = tick(Some(&published));
+    assert_eq!(
+        result["quota_export_error"],
+        "quota snapshot database unavailable"
+    );
+    assert_eq!(result["sources"]["quota"]["state"], "unreadable");
+    assert_eq!(fs::read(&published).unwrap(), bytes);
+    assert_eq!(tick(None)["sources"]["quota"]["state"], "not_set");
+}
+
+/// The collector gives a full pending batch its first forge request before any new arrivals.
+#[test]
+fn telemetry_collect_queries_retries_before_arrivals() {
+    let queue = Queue::new();
+    let db = queue.db();
+    db.execute_batch(
+        "CREATE TABLE throughput_landing_membership_gap(
+            repo,landed_sha,observed_at,reason,PRIMARY KEY(repo,landed_sha));",
+    )
+    .unwrap();
+    let git = |args: &[&str]| {
+        let result = pg_worker_core::git_test_support::command(&queue.path("."))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8(result.stdout).unwrap().trim().to_owned()
+    };
+    let tree = git(&["rev-parse", "HEAD^{tree}"]);
+    let mut pending = Vec::new();
+    for index in 0..25 {
+        let sha = git(&[
+            "commit-tree",
+            &tree,
+            "-p",
+            &queue.base,
+            "-m",
+            &format!("pending {index}"),
+        ]);
+        db.execute(
+            "INSERT INTO throughput_landing_membership_gap VALUES(?1,?2,?3,'queue_association_unavailable')",
+            rusqlite::params![REPO, sha, index],
+        ).unwrap();
+        pending.push(sha);
+    }
+    pg_worker_core::executable_test_support::write_executable(
+        queue.path("bin/gh"),
+        "#!/bin/sh\ncat >> requests\nprintf '\\n' >> requests\ncat forge.json\n",
+    );
+    queue.collect();
+    let requests = fs::read_to_string(queue.path("requests")).unwrap();
+    let first = requests.lines().next().unwrap();
+    assert!(pending.iter().all(|sha| first.contains(sha)));
+    assert!(!first.contains(&queue.merge));
+    assert!(requests
+        .lines()
+        .skip(1)
+        .any(|query| query.contains(&queue.merge)));
 }

@@ -119,7 +119,7 @@ pub(super) fn weekly_ci(db: &Connection, repo: &str, now: i64) -> Result<Source,
     }
     let last: Option<i64> = db
         .query_row(
-            "SELECT MAX(unixepoch(week_until)) FROM weekly_five_numbers WHERE repo=?1",
+            "SELECT MAX(unixepoch(week_until)) FROM weekly_five_numbers WHERE repo COLLATE NOCASE=?1",
             [repo],
             |row| row.get(0),
         )
@@ -167,7 +167,7 @@ pub(super) fn reason(
 ) -> Option<String> {
     let (state, last, checked) = db
         .query_row(
-            "SELECT state,last,checked FROM throughput_source WHERE repo=?1 AND name=?2",
+            "SELECT state,last,checked FROM throughput_source WHERE repo COLLATE NOCASE=?1 AND name=?2",
             [repo, name],
             |row| {
                 Ok((

@@ -1,5 +1,6 @@
 //! Verify GitHub PR associations by commit in bounded repository batches.
 use super::refresh_observations::item_id;
+use crate::ci_watch::github::same_repository;
 use pg_worker_core::host_command::{capture, capture_with_environment_until};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -245,7 +246,7 @@ fn parse(response: &Value, slug: &str, branch: &str, shas: &[&str]) -> BTreeMap<
                     .as_str()
                     .filter(|sha| valid_sha(sha))?;
                 let base = pr["baseRepository"]["nameWithOwner"].as_str()?;
-                if merge == *sha && branch_name == branch && base == slug {
+                if merge == *sha && branch_name == branch && same_repository(base, slug) {
                     let head = pr["headRefOid"].as_str().filter(|sha| valid_sha(sha))?;
                     if merged_at.is_empty() {
                         return None;
@@ -318,11 +319,21 @@ mod telemetry_tests {
     /// A redirect must explain why it supplied no associations.
     #[test]
     fn telemetry_rename_refuses_association_rows() {
-        let response = json!({"data":{"repository":{"nameWithOwner":"new/example"}}});
+        let sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let response = json!({"data":{"repository":{
+            "nameWithOwner":"new/example", "defaultBranchRef":{"name":"main"},
+            "c0":{"oid":sha,"associatedPullRequests":{
+                "totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]
+            }}
+        }}});
         assert_eq!(
             repository_name(&response, "old/example"),
             Err(Failure::Renamed("new/example".into()))
         );
-        assert!(parse(&response, "old/example", "main", &[]).is_empty());
+        assert_eq!(
+            parse(&response, "NEW/Example", "main", &[sha]).get(sha),
+            Some(&Value::Null)
+        );
+        assert!(parse(&response, "old/example", "main", &[sha]).is_empty());
     }
 }

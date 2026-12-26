@@ -108,6 +108,7 @@ pub(super) fn missing(
     entry: &UnitEntry,
     home: &Path,
     members: &BTreeMap<&str, Vec<u8>>,
+    generated: &[&str],
 ) -> Vec<String> {
     let mut optional = BTreeMap::new();
     for bytes in members.values() {
@@ -125,9 +126,15 @@ pub(super) fn missing(
         .iter()
         .chain(&entry.config_files)
         .filter(|names| {
-            !names
-                .split('|')
-                .any(|name| optional.get(name) == Some(&true) || usable(&resolve(home, name)))
+            !names.split('|').any(|name| {
+                let path = resolve(home, name);
+                generated.contains(&name)
+                    || optional.get(name) == Some(&true)
+                    || (usable(&path)
+                        && (name != "throughput.env"
+                            || !matches!(entry.name.as_str(), "pg-throughput" | "pg-five-numbers")
+                            || crate::host_sync::unit_env::telemetry::repository_configured(&path)))
+            })
         })
         .cloned()
         .collect();

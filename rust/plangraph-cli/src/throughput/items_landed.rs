@@ -18,7 +18,7 @@ pub fn items_landed(
     let tx = connection.transaction().map_err(database_error)?;
     let end = tx
         .query_row(
-            "SELECT MAX(through) FROM throughput_hourly WHERE repo=?1 AND through<=?2",
+            "SELECT MAX(through) FROM throughput_hourly WHERE repo COLLATE NOCASE=?1 AND through<=?2",
             params![repo, now],
             |row| row.get::<_, Option<i64>>(0),
         )
@@ -29,7 +29,7 @@ pub fn items_landed(
     let covered = tx
         .query_row(
             "SELECT COALESCE(SUM(MIN(through,?3)-MAX(bucket,?2)),0)
-         FROM throughput_hourly WHERE repo=?1 AND bucket<?3 AND through>?2",
+         FROM throughput_hourly WHERE repo COLLATE NOCASE=?1 AND bucket<?3 AND through>?2",
             params![repo, start, end],
             |row| row.get::<_, i64>(0),
         )
@@ -38,7 +38,7 @@ pub fn items_landed(
         return Err("landed-item telemetry does not cover the full CI window".into());
     }
     let mut statement = tx.prepare(
-        "SELECT item FROM throughput_item_landing WHERE repo=?1 AND landed>=?2 AND landed<?3 ORDER BY item",
+        "SELECT item FROM throughput_item_landing WHERE repo COLLATE NOCASE=?1 AND landed>=?2 AND landed<?3 ORDER BY item",
     ).map_err(database_error)?;
     let keys = statement
         .query_map(params![repo, start, end], |row| row.get(0))
@@ -97,7 +97,7 @@ mod tests {
         );
         connection
             .execute(
-                "DELETE FROM throughput_hourly WHERE repo=?1 AND bucket=?2",
+                "DELETE FROM throughput_hourly WHERE repo COLLATE NOCASE=?1 AND bucket=?2",
                 params![repo, start + 5 * HOUR],
             )
             .unwrap();

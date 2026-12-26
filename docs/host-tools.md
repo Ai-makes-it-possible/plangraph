@@ -990,8 +990,10 @@ GitHub tool for it: the site config's `land_app.issuer` and the App's private ke
 ## Settings files and pages
 
 - `plangraph settings-export` writes the settings in force; see [the page Settings](settings-page.md).
-- Controller host sync checks and fills the hourly collector and weekly report settings at
-  every release. The five-numbers environment family also prepares both files.
+- Controller host sync refreshes the hourly collector and weekly report settings
+  after publishing the release binaries. Rollout preview includes the files
+  that refresh would create. The five-numbers environment family prepares both
+  files and returns a failure when a required setting is unavailable.
   See [throughput telemetry](throughput-telemetry.md).
 - `plangraph-cli` checks a web address of the [owner web settings](owner-web.md#configuration) with the
   `url` crate, by the rules that a browser applies to it.

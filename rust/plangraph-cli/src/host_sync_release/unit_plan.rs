@@ -88,6 +88,19 @@ pub(super) fn prepare_with_receipt(
     sys: &dyn Sys,
     already_activated: Option<&UnitRecords>,
 ) -> io::Result<Plan> {
+    prepare_with_settings(repo, release, home, explicit, sys, already_activated, &[])
+}
+
+/// Evaluate planned telemetry inputs alongside files already on disk.
+pub(super) fn prepare_with_settings(
+    repo: &Path,
+    release: &ReleaseStamp,
+    home: &Path,
+    explicit: &[String],
+    sys: &dyn Sys,
+    already_activated: Option<&UnitRecords>,
+    generated: &[&str],
+) -> io::Result<Plan> {
     let body = committed_blob(repo, &release.head, MANIFEST_PATH)?
         .ok_or_else(|| io::Error::other(format!("{MANIFEST_PATH} is missing from the release")))?;
     let manifest = Manifest::parse(std::str::from_utf8(&body).map_err(io::Error::other)?)
@@ -216,7 +229,7 @@ pub(super) fn prepare_with_receipt(
                 let missing = if activated {
                     Vec::new()
                 } else {
-                    unit_preconditions::missing(entry, home, &sources)
+                    unit_preconditions::missing(entry, home, &sources, generated)
                 };
                 if !missing.is_empty() {
                     let mut reason = format!(
@@ -362,29 +375,6 @@ fn queue_file(
             "duplicate unit destination {}",
             target.display()
         )));
-    }
-    Ok(())
-}
-
-/// Refresh controller settings on every real install, before planning the affected units.
-pub(super) fn configure_telemetry(
-    repo: &Path,
-    release: &ReleaseStamp,
-    home: &Path,
-) -> io::Result<()> {
-    use crate::host_sync::unit_env::telemetry;
-    let body = committed_blob(repo, &release.head, MANIFEST_PATH)?
-        .ok_or_else(|| io::Error::other("release manifest missing"))?;
-    let manifest = Manifest::parse(std::str::from_utf8(&body).map_err(io::Error::other)?)
-        .map_err(io::Error::other)?;
-    if manifest.setup_component(telemetry::COMPONENT).is_some()
-        && crate::deploy_manifest::this_host_roles(&report::config(home))
-            .map_err(io::Error::other)?
-            .contains("keeper")
-    {
-        for (name, status, _) in telemetry::configure(home, crate::setup::Mode::Apply)? {
-            println!("telemetry {name} {status}");
-        }
     }
     Ok(())
 }

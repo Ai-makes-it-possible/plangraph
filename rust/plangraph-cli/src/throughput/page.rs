@@ -99,7 +99,7 @@ impl Charts {
         let measured = match table_exists(db, "throughput_items_gap") {
             Ok(true) => {
                 "AND NOT EXISTS(SELECT 1 FROM throughput_items_gap g
-                 WHERE g.repo=h.repo AND g.bucket=h.bucket)"
+                 WHERE g.repo COLLATE NOCASE=h.repo AND g.bucket=h.bucket)"
             }
             _ => "",
         };
@@ -107,7 +107,7 @@ impl Charts {
             db,
             &format!(
                 "SELECT bucket, through, items_closed FROM throughput_hourly h
-            WHERE repo=?1 AND bucket>={start} AND through<={until} {measured} ORDER BY bucket"
+            WHERE repo COLLATE NOCASE=?1 AND bucket>={start} AND through<={until} {measured} ORDER BY bucket"
             ),
             repo,
         ) {
@@ -224,9 +224,9 @@ impl Charts {
         scrub: impl Fn(Dimensions) -> Dimensions,
     ) {
         let rows = accept_source(db).map_err(|error| error.to_string()).and_then(|source| query(db, &format!(
-            "SELECT a.landed,a.model,a.tokens FROM {source} a WHERE a.repo=?1 AND a.landed>={start}
+            "SELECT a.landed,a.model,a.tokens FROM {source} a WHERE a.repo COLLATE NOCASE=?1 AND a.landed>={start}
             AND a.landed<{until} AND a.tokens IS NOT NULL AND EXISTS(
-                SELECT 1 FROM throughput_hourly h WHERE h.repo=a.repo AND h.bucket=(a.landed/3600)*3600 AND a.landed<h.through
+                SELECT 1 FROM throughput_hourly h WHERE h.repo COLLATE NOCASE=a.repo AND h.bucket=(a.landed/3600)*3600 AND a.landed<h.through
             ) ORDER BY a.landed"), repo));
         match rows {
             Ok(rows) => {
@@ -255,7 +255,7 @@ impl Charts {
             db,
             &format!(
                 "SELECT report FROM weekly_five_numbers
-            WHERE repo=?1 AND unixepoch(week_until)>{start} AND unixepoch(week_until)<={until}
+            WHERE repo COLLATE NOCASE=?1 AND unixepoch(week_until)>{start} AND unixepoch(week_until)<={until}
             ORDER BY week_until"
             ),
             repo,

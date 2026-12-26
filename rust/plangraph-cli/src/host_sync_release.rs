@@ -29,7 +29,7 @@ mod process_reader;
 mod projections;
 #[path = "host_sync_release/publication.rs"]
 mod publication;
-use publication::{publish_release, InstallHost};
+use publication::{install_units, publish_release, InstallHost};
 #[path = "host_sync_release/readback.rs"]
 mod readback;
 #[path = "host_sync_release/receipt_health.rs"]
@@ -194,12 +194,7 @@ fn install_with<T>(
     let stamp = stamp_path(&state, keeper);
     let release = ReleaseStamp::from_repo(&repo)?;
     let explicit = changes.explicit;
-    let plan_units = || unit_plan::prepare(&repo, &release, home, explicit, host.systemd());
-    plan_units()?;
-    let prepare_units = || {
-        unit_plan::configure_telemetry(&repo, &release, home)?;
-        plan_units()
-    };
+    unit_plan::prepare(&repo, &release, home, explicit, host.systemd())?;
     let tree = &release.rust_tree;
     if let Some(source) = source {
         source.receipt.verify(&release)?;
@@ -218,7 +213,7 @@ fn install_with<T>(
             &release,
             source.bin,
             &names,
-            (Some(&source.receipt), changes.snapshot, prepare_units()?),
+            (Some(&source.receipt), changes.snapshot, explicit),
         )?;
         return Ok((names, observation));
     }
@@ -246,7 +241,7 @@ fn install_with<T>(
         changes.capture_binaries(&bin, &names)?;
         let observation = before_install()?;
         projections::refresh(home)?;
-        receipt.units = units::install(prepare_units()?, host, changes.snapshot)?;
+        receipt.units = install_units(&repo, &release, host, explicit, changes.snapshot)?;
         if ReleaseStamp::from_repo(&repo)? != release {
             return Err(io::Error::other(
                 "checkout changed during release activation",
@@ -280,7 +275,7 @@ fn install_with<T>(
             &release,
             artifacts,
             &names,
-            (None, changes.snapshot, prepare_units()?),
+            (None, changes.snapshot, explicit),
         )?;
         Ok((names, observation))
     })

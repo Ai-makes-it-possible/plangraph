@@ -1,20 +1,20 @@
 //! Evaluate the published charts and their recorded collector source states.
 use super::{Context, Observation, Severity, Signal};
-use crate::throughput::{
-    self,
-    sources::{State, COLLECTOR_LIMIT},
-};
+use crate::throughput::sources::COLLECTOR_LIMIT;
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection, OpenFlags};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs::File,
     io::{self, Read},
     path::{Path, PathBuf},
-    time::{Duration, UNIX_EPOCH},
+    time::UNIX_EPOCH,
 };
+
+#[path = "telemetry_sources.rs"]
+mod source_store;
+use source_store::{sources, MergeActivity, StoreError, SOURCES};
 
 pub(super) const ID: &str = "telemetry.freshness";
 const PUBLICATION: &str = "publication";
@@ -35,14 +35,6 @@ const CHARTS: &[(&str, &str, i64, bool)] = &[
     ("tokens", "Tokens", COLLECTOR_LIMIT, true),
     ("writers", "Writers at work", COLLECTOR_LIMIT, false),
 ];
-const SOURCES: &[&str] = &[
-    "forge_lookup",
-    "keeper_snapshot",
-    "quota",
-    "weekly_ci",
-    "writer_records",
-];
-
 #[derive(Deserialize)]
 struct Publication {
     charts: Vec<Chart>,
@@ -73,6 +65,7 @@ struct Reading {
     signals: Vec<Signal>,
     healthy: Vec<String>,
     last_seen: BTreeMap<String, i64>,
+    withheld: bool,
 }
 
 impl Reading {
@@ -106,9 +99,37 @@ fn settings(ctx: &Context<'_>, file: &Path) -> Result<BTreeMap<String, String>, 
         .read_file(file)?
         .ok_or("environment file is missing")?;
     let text = std::str::from_utf8(&bytes).map_err(|_| "environment file is unreadable")?;
-    Ok(pg_worker_core::remote_steps::parse_env_file(text)?
+    let text = text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with(';'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(pg_worker_core::remote_steps::parse_env_file(&text)?
         .into_iter()
         .collect())
+}
+
+/// Read render settings set by the user manager, including service drop-ins.
+fn render_unit_settings(ctx: &Context<'_>) -> BTreeMap<String, String> {
+    let args = [
+        "--user",
+        "show",
+        "plangraph-render.service",
+        "--property=Environment",
+        "--value",
+    ];
+    ctx.probe
+        .run("systemctl", &args)
+        .ok()
+        .filter(|result| result.code == Some(0))
+        .and_then(|result| shlex::split(&result.stdout))
+        .into_iter()
+        .flatten()
+        .filter_map(|word| {
+            word.split_once('=')
+                .map(|(key, value)| (key.into(), value.into()))
+        })
+        .collect()
 }
 
 type PublicationRead = Result<(Option<i64>, Publication), (&'static str, Option<i64>)>;
@@ -167,10 +188,9 @@ fn charts(reading: &mut Reading, published: &Publication, now: i64, quiet: bool)
         let mut matching = published.charts.iter().filter(|chart| chart.id == id);
         let chart = matching.next();
         let last = chart.and_then(|chart| last_point(chart, now));
-        let reason = if chart.is_none() || matching.next().is_some() {
+        let valid_chart = chart.is_some() && matching.next().is_none();
+        let reason = if !valid_chart {
             Some("is missing or duplicated in the publication")
-        } else if quiet && merge_driven {
-            None
         } else {
             match last {
                 None => Some("has no recorded observations"),
@@ -178,115 +198,19 @@ fn charts(reading: &mut Reading, published: &Publication, now: i64, quiet: bool)
                 Some(_) => None,
             }
         };
-        reading.record(&subject, label, reason, last);
+        if quiet && merge_driven && reason.is_some() && valid_chart {
+            reading.withheld = true;
+        } else {
+            reading.record(&subject, label, reason, last);
+        }
     }
-}
-
-/// Read stored states and verify that there was coverage and no missing or observed merge.
-fn source_states(
-    db: &Connection,
-    repo: &str,
-    now: i64,
-    reading: &mut Reading,
-) -> rusqlite::Result<bool> {
-    let mut statement =
-        db.prepare("SELECT name,state,last,checked FROM throughput_source WHERE repo=?1")?;
-    let rows = statement
-        .query_map([repo], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                (
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<i64>>(2)?,
-                    row.get::<_, i64>(3)?,
-                ),
-            ))
-        })?
-        .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
-    let mut forge_healthy = false;
-    let names: BTreeSet<_> = SOURCES
-        .iter()
-        .copied()
-        .chain(rows.keys().map(String::as_str))
-        .collect();
-    for name in names {
-        let subject = format!("source.{name}");
-        let (reason, last) = match rows.get(name) {
-            None => (Some("has no stored source state"), None),
-            Some((state, last, checked)) => {
-                let reason = match State::named(state) {
-                    Some(State::Ok | State::Empty)
-                        if !(0..=COLLECTOR_LIMIT).contains(&now.saturating_sub(*checked)) =>
-                    {
-                        Some("has an old or invalid collector reading")
-                    }
-                    Some(State::Ok | State::Empty) => None,
-                    Some(State::NotSet) => Some("is not configured"),
-                    Some(State::Unreadable) | None => Some("is unreadable"),
-                    Some(State::Stale) => Some("is stale"),
-                };
-                if name == "forge_lookup" {
-                    forge_healthy = state == "ok" && reason.is_none();
-                }
-                (
-                    reason,
-                    last.or((name == "forge_lookup" && state == "ok").then_some(*checked)),
-                )
-            }
-        };
-        reading.record(&subject, name, reason, last);
-    }
-    let cutoff = now.div_euclid(3600) * 3600;
-    let quiet = forge_healthy
-        && db
-            .query_row(
-                "SELECT (SELECT count(*) FROM throughput_hourly
-             WHERE repo=?1 AND bucket>=?2 AND bucket<?3 AND through=bucket+3600)=3
-         AND NOT EXISTS(SELECT 1 FROM throughput_landing_membership WHERE repo=?1 AND landed_at>=?2)
-         AND NOT EXISTS(SELECT 1 FROM throughput_landing_membership_gap
-             WHERE repo=?1 AND observed_at>=?2 AND reason!='no_merged_pr')",
-                params![repo, cutoff - COLLECTOR_LIMIT, cutoff],
-                |row| row.get(0),
-            )
-            .unwrap_or(false);
-    Ok(quiet)
-}
-
-/// Open the same landing database path as the publisher and read its active repository.
-fn sources(
-    ctx: &Context<'_>,
-    render: &BTreeMap<String, String>,
-    reading: &mut Reading,
-) -> Result<bool, ()> {
-    let mut collector = settings(ctx, &ctx.home.join(throughput::ENV_FILE)).map_err(|_| ())?;
-    if let Some(data) = render
-        .get("XDG_DATA_HOME")
-        .or_else(|| ctx.env.get("XDG_DATA_HOME"))
-    {
-        collector
-            .entry("XDG_DATA_HOME".into())
-            .or_insert_with(|| data.clone());
-    }
-    let repo = render
-        .get("PLANGRAPH_REPO")
-        .or_else(|| collector.get("PLANGRAPH_THROUGHPUT_REPO"))
-        .filter(|repo| !repo.is_empty())
-        .ok_or(())?;
-    let mut db = Connection::open_with_flags(
-        throughput::database_path(ctx.home, &collector),
-        OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .map_err(|_| ())?;
-    db.busy_timeout(Duration::from_millis(150))
-        .map_err(|_| ())?;
-    let snapshot = db.transaction().map_err(|_| ())?;
-    let repo = throughput::repository_move::published_repo(&snapshot, &collector, repo);
-    source_states(&snapshot, repo, ctx.now, reading).map_err(|_| ())
 }
 
 /// Read the controller publication and source store as independent evidence.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
-    let render = settings(ctx, &ctx.home.join(".config/plangraph/render.env")).unwrap_or_default();
+    let mut render = render_unit_settings(ctx);
+    render
+        .extend(settings(ctx, &ctx.home.join(".config/plangraph/render.env")).unwrap_or_default());
     let output = render
         .get("PLANGRAPH_OUT")
         .or_else(|| ctx.env.get("PLANGRAPH_OUT"))
@@ -297,7 +221,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         ..Reading::default()
     };
     let source = sources(ctx, &render, &mut reading);
-    if source.is_err() {
+    if matches!(source, Err(StoreError::Unreadable)) {
         for name in SOURCES {
             reading.record(
                 &format!("source.{name}"),
@@ -315,15 +239,22 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let publication_read = published.is_ok();
     match published {
         Ok((last, published)) => {
-            let stale = last
-                .is_none_or(|last| !(0..=COLLECTOR_LIMIT).contains(&ctx.now.saturating_sub(last)));
+            let stale = last.is_none_or(|last| ctx.now.saturating_sub(last) > COLLECTOR_LIMIT);
             reading.record(
                 PUBLICATION,
                 "Published telemetry.json",
                 stale.then_some("has an old or invalid publication time"),
                 last,
             );
-            charts(&mut reading, &published, ctx.now, source.unwrap_or(false));
+            charts(
+                &mut reading,
+                &published,
+                ctx.now,
+                matches!(
+                    source,
+                    Ok(MergeActivity::Quiet | MergeActivity::Unknown) | Err(StoreError::Busy)
+                ),
+            );
         }
         Err((reason, last)) => {
             reading.record(PUBLICATION, "Published telemetry.json", Some(reason), last)
@@ -332,7 +263,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     Ok(Observation {
         signals: reading.signals,
         data: json!({"healthy":reading.healthy, "last_seen":reading.last_seen}),
-        complete: publication_read && source.is_ok(),
+        complete: publication_read && source.is_ok() && !reading.withheld,
         blind: None,
     })
 }

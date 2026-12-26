@@ -1,13 +1,15 @@
 //! Check and apply the controller's environment files through setup and host sync.
-use super::{assignment, create, exists, quota, run_folder};
+use super::{assignment, assignment_separator, create, exists, quota, run_folder};
 use crate::{
+    ci_watch::github::same_repository,
     setup::Mode,
     throughput::{self, repository_move::FORMER},
 };
 use std::{fs, io, path::Path};
 
 pub(crate) const COMPONENT: &str = "telemetry";
-const REPO: &str = "PLANGRAPH_THROUGHPUT_REPO";
+pub(crate) const REPO: &str = "PLANGRAPH_THROUGHPUT_REPO";
+pub(crate) const WEEKLY_ENV: &str = ".config/plangraph/five-numbers.env";
 const QUOTA_SOURCE: &str = "QUOTA_SNAPSHOT_DB";
 const QUOTA_EXPORT: &str = "PLANGRAPH_THROUGHPUT_QUOTA";
 type Row = (&'static str, &'static str, i32);
@@ -26,7 +28,10 @@ fn setting<'a>(text: &'a str, name: &str) -> io::Result<Option<(usize, &'a str, 
         if let Some((key, value)) = line.split_once('=') {
             if key.trim().trim_start_matches("export ").trim() == name {
                 if found.is_some() {
-                    return Err(io::Error::other(format!("duplicate {name}")));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("duplicate {name}"),
+                    ));
                 }
                 found = Some((offset, line, value.trim().trim_matches(['\'', '"'])));
             }
@@ -38,13 +43,7 @@ fn setting<'a>(text: &'a str, name: &str) -> io::Result<Option<(usize, &'a str, 
 
 /// Append an assignment without joining it to an existing line or continuation.
 fn append(text: &mut String, line: &str) {
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
-    }
-    let last = text.lines().last().unwrap_or_default();
-    if (last.len() - last.trim_end_matches('\\').len()) % 2 == 1 {
-        text.push('\n');
-    }
+    text.push_str(assignment_separator(text));
     text.push_str(line);
 }
 
@@ -89,7 +88,7 @@ fn repair_repo(text: &mut String, repo: &str, mode: Mode, rows: &mut Vec<Row>) -
             rows,
         );
     };
-    if old == repo {
+    if same_repository(old, repo) {
         rows.push((REPO, "ok", 0));
         return Ok(());
     }
@@ -122,7 +121,9 @@ fn repair_repo(text: &mut String, repo: &str, mode: Mode, rows: &mut Vec<Row>) -
     text.replace_range(offset..offset + size, &format!("{REPO}=\"{repo}\"{ending}"));
     let former = setting(text, FORMER)?;
     if let Some((offset, line, history)) = former {
-        if !history.split(',').any(|name| name == old) {
+        if !throughput::repository_move::former_names(history)
+            .any(|name| same_repository(name, &old))
+        {
             let entry = format!("{FORMER}=\"{history},{old}\"\n");
             let size = line.len();
             text.replace_range(offset..offset + size, &entry);
@@ -160,21 +161,37 @@ fn file(
 
 /// Check or repair settings shared by the hourly and weekly controller units.
 pub(crate) fn configure(home: &Path, mode: Mode) -> io::Result<Vec<Row>> {
+    configure_before(home, mode, || Ok(()))
+}
+
+/// Capture the release's rollback inputs under the same lock as settings edits.
+pub(crate) fn configure_before(
+    home: &Path,
+    mode: Mode,
+    before: impl FnOnce() -> io::Result<()>,
+) -> io::Result<Vec<Row>> {
     let checkout = home.join("code/plangraph");
-    let mut rows = Vec::new();
     let named_path = |value: &str| !value.is_empty() && !value.contains('\0');
     let path = home.join(throughput::ENV_FILE);
-    if mode == Mode::Apply {
-        pg_worker_core::run::record_io::ensure_private_dir(path.parent().expect("env directory"))?;
-    }
     let _lock = (mode == Mode::Apply)
-        .then(|| crate::atomic::lock(&path))
+        .then(|| super::throughput_settings_lock(home))
         .transpose()?;
+    before()?;
     let data = home.join(".local/share/plangraph");
-    file(&path, mode, |text| {
-        match origin(&checkout) {
-            Ok(repo) => repair_repo(text, &repo, mode, &mut rows)?,
-            Err(_) => rows.push((REPO, "checkout-origin-unavailable", 1)),
+    let mut throughput_rows = Vec::new();
+    let rows = &mut throughput_rows;
+    let origin = origin(&checkout);
+    let throughput = file(&path, mode, |text| {
+        match &origin {
+            Ok(repo) => repair_repo(text, repo, mode, rows)?,
+            Err(_) if setting(text, REPO)?.is_some_and(|(_, _, value)| !value.is_empty()) => {
+                rows.push((REPO, "checkout-origin-unavailable", 1));
+            }
+            Err(_) => {
+                rows.push((REPO, "checkout-origin-unavailable", 1));
+                // The service needs a repository argument before this file can be usable.
+                return Ok(());
+            }
         }
         ensure(
             text,
@@ -185,7 +202,7 @@ pub(crate) fn configure(home: &Path, mode: Mode) -> io::Result<Vec<Row>> {
             ),
             |value| !value.is_empty(),
             mode,
-            &mut rows,
+            rows,
         )?;
         ensure(
             text,
@@ -196,7 +213,7 @@ pub(crate) fn configure(home: &Path, mode: Mode) -> io::Result<Vec<Row>> {
             )?,
             named_path,
             mode,
-            &mut rows,
+            rows,
         )?;
         ensure(
             text,
@@ -204,7 +221,7 @@ pub(crate) fn configure(home: &Path, mode: Mode) -> io::Result<Vec<Row>> {
             &run_folder(home)?,
             named_path,
             mode,
-            &mut rows,
+            rows,
         )?;
 
         let source = setting(text, QUOTA_SOURCE)?.map(|(_, _, value)| checkout.join(value));
@@ -229,7 +246,7 @@ pub(crate) fn configure(home: &Path, mode: Mode) -> io::Result<Vec<Row>> {
                 &assignment(QUOTA_SOURCE, &checkout.join(path))?,
                 |value| !value.is_empty() && quota::readable(&checkout.join(value)),
                 mode,
-                &mut rows,
+                rows,
             )?;
         } else {
             rows.push((QUOTA_SOURCE, "no-readable-quota-database", 1));
@@ -240,29 +257,45 @@ pub(crate) fn configure(home: &Path, mode: Mode) -> io::Result<Vec<Row>> {
             &assignment(QUOTA_EXPORT, &data.join("throughput-quota.json"))?,
             named_path,
             mode,
-            &mut rows,
+            rows,
         )?;
         Ok(())
-    })?;
-    file(
-        &home.join(".config/plangraph/five-numbers.env"),
-        mode,
-        |text| {
-            const EVIDENCE: &str = "PLANGRAPH_WEEKLY_EVIDENCE_DIR";
-            ensure(
-                text,
-                EVIDENCE,
-                &assignment(EVIDENCE, &data.join("weekly-evidence"))?,
-                named_path,
-                mode,
-                &mut rows,
-            )
-        },
-    )?;
+    });
+    let mut rows = file_rows("throughput.env", throughput, throughput_rows);
+    let mut weekly_rows = Vec::new();
+    let weekly = file(&home.join(WEEKLY_ENV), mode, |text| {
+        const EVIDENCE: &str = "PLANGRAPH_WEEKLY_EVIDENCE_DIR";
+        ensure(
+            text,
+            EVIDENCE,
+            &assignment(EVIDENCE, &data.join("weekly-evidence"))?,
+            named_path,
+            mode,
+            &mut weekly_rows,
+        )
+    });
+    rows.extend(file_rows("five-numbers.env", weekly, weekly_rows));
     Ok(rows)
 }
 
-/// Allow the original throughput environment family to repair a verified rename in place.
+/// Report a file-level refusal without discarding rows from the other environment file.
+fn file_rows(name: &'static str, result: io::Result<()>, rows: Vec<Row>) -> Vec<Row> {
+    match result {
+        Ok(()) => rows,
+        Err(error) => {
+            let status = match error.kind() {
+                io::ErrorKind::InvalidData if error.to_string().starts_with("duplicate ") => {
+                    "duplicate-setting"
+                }
+                io::ErrorKind::InvalidData => "invalid-encoding",
+                _ => "unreadable-or-unwritable",
+            };
+            vec![(name, status, 2)]
+        }
+    }
+}
+
+/// Repair a verified rename while the caller holds the throughput environment lock.
 pub(super) fn repair_existing_repository(home: &Path, path: &Path) -> io::Result<()> {
     if let Ok(repo) = origin(&home.join("code/plangraph")) {
         let mut rows = Vec::new();
@@ -277,4 +310,27 @@ pub(super) fn repair_existing_repository(home: &Path, path: &Path) -> io::Result
         }
     }
     Ok(())
+}
+
+/// Refuse a service invocation whose environment was loaded before a release rollback.
+pub(crate) fn collector_repository_current(
+    home: &Path,
+    env: &std::collections::BTreeMap<String, String>,
+    repo: &str,
+) -> Result<bool, String> {
+    if !(env.contains_key(REPO) && env.contains_key(FORMER)) {
+        return Ok(true);
+    }
+    let text = fs::read_to_string(home.join(throughput::ENV_FILE))
+        .map_err(|_| "cannot read installed throughput settings")?;
+    setting(&text, REPO)
+        .map(|value| value.is_some_and(|(_, _, name)| same_repository(name, repo)))
+        .map_err(|error| error.to_string())
+}
+
+/// Require a usable repository argument before arming a telemetry service.
+pub(crate) fn repository_configured(path: &Path) -> bool {
+    fs::read_to_string(path).is_ok_and(|text| {
+        setting(&text, REPO).is_ok_and(|row| row.is_some_and(|(_, _, repo)| !repo.is_empty()))
+    })
 }

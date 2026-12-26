@@ -8,6 +8,7 @@ use std::path::Path;
 
 /// Run the installed collector against the selected repository and its current source data.
 pub(super) fn run(
+    home: &Path,
     db: &Db,
     env: &Env,
     repo: &str,
@@ -15,17 +16,25 @@ pub(super) fn run(
     reference: &str,
     keeper: &Path,
 ) -> Result<Value, String> {
+    // A candidate may arm this timer before its rollout has passed readback.
+    let journal = crate::host_sync::release::state_path(home).join("rollout-restore.json");
+    if journal.try_exists().map_err(|error| error.to_string())? {
+        return Ok(json!({"deferred":"release rollback journal is active"}));
+    }
+    if !crate::host_sync::unit_env::telemetry::collector_repository_current(home, env, repo)? {
+        return Err("collector repository settings changed before this tick".into());
+    }
     let end = Utc::now().timestamp().div_euclid(HOUR) * HOUR;
     db.check_landing()?;
     let mut migrations = Vec::new();
     for old in env
         .get(repository_move::FORMER)
         .into_iter()
-        .flat_map(|names| names.split(','))
-        .filter(|name| !name.is_empty())
+        .flat_map(|names| repository_move::former_names(names))
     {
         let migration = repository_move::run(db, old, repo)?;
         if !migration.is_null() {
+            eprintln!("throughput repository move: {migration}");
             migrations.push(migration);
         }
     }

@@ -394,6 +394,9 @@ time carried forward. Indexing and candidate evidence use bounded windows
 afterward. A default-ref failure or an exhausted index deadline skips that
 repository while Keeper publishes the verified indexes for its peers.
 
+GitHub repository identity is compared without regard to case when verifying
+merge associations. Branch names and immutable commit identities must still match.
+
 The Keeper journal records `merged_default_ref_refreshed` or
 `merged_default_ref_refresh_failed` with the project, Git exit code and
 bounded, scrubbed failure stderr. `scan_remaining_ms` is the caller's

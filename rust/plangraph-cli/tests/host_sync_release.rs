@@ -6,6 +6,8 @@ use std::{fs, path::Path, process::Command};
 mod refresh_main;
 #[path = "host_sync_release/restart_plan.rs"]
 mod restart_plan;
+#[path = "host_sync_release/telemetry.rs"]
+mod telemetry;
 
 /// Record the manifest field that an older release decoder refused before reaching Cargo.
 #[test]
@@ -95,7 +97,7 @@ fn release_install_fixture(candidate: bool) {
         .unwrap();
         fs::write(
             repo.join("deploy/manifest.toml"),
-            format!("[[unit]]\n{FUTURE_UNIT}"),
+            format!("[[unit]]\n{FUTURE_UNIT}{}", telemetry::COMPONENT),
         )
         .unwrap();
     }
@@ -143,7 +145,8 @@ case "$2" in
       done ;;
 esac
 exit 0
-"#,
+"#
+            .replace("  is-active)", telemetry::SYSTEMCTL_CASE),
         );
     }
     // Use small artifacts so the fleet readback's production deadline measures its own work.
@@ -318,6 +321,8 @@ done
         git(&["rev-parse", "HEAD:rust"])
     );
     if candidate {
+        assert!(!config.join("throughput.env").exists());
+        assert!(!config.join("five-numbers.env").exists());
         assert!(String::from_utf8_lossy(&output.stdout).contains("RELEASE HANDOFF v1"));
         assert!(home.join(".config/systemd/user/fixture.service").is_file());
         let checked = run_mode("--check-release", &[&head]);
@@ -378,6 +383,8 @@ done
         let receipt: serde_json::Value = serde_json::from_slice(&readback.stdout).unwrap();
         assert_eq!(receipt["head"], new_head);
         assert_eq!(receipt["activated_head"], head);
+        role.set("keeper");
+        telemetry::verify(home, &repo, &tools, &config, git, run);
         return;
     }
     stale();
@@ -491,6 +498,7 @@ done
     let output = run(&[]);
     assert!(output.status.success(), "{output:?}");
     assert!(backup.is_file());
+    assert!(!config.join("throughput.env").exists());
     assert!(check_release(&head, &[]).status.success());
     fs::write(&backup, "an older program").unwrap();
     let stale = check_release(&head, &[]);

@@ -5,6 +5,7 @@ use super::{
     sources::{Source, State},
     timestamp, Arrival,
 };
+use crate::ci_watch::github::same_repository;
 use crate::keeper_policy::merged_pr_batch::telemetry_associations;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -14,6 +15,10 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
+
+#[path = "landing_attempts.rs"]
+mod attempts;
+pub(super) use attempts::pending;
 
 pub(super) struct Observation {
     sha: String,
@@ -125,32 +130,6 @@ pub(super) fn state(reference: &str, observations: &[Observation]) -> Source {
     Source::new("forge_lookup", state)
 }
 
-/// Retry the least recently attempted gaps before current arrivals.
-pub(super) fn pending(db: &Connection, repo: &str) -> Result<Vec<String>, String> {
-    if !table_exists(db, "throughput_landing_membership_gap").map_err(database_error)? {
-        return Ok(Vec::new());
-    }
-    let has_attempt = db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('throughput_landing_membership_gap') WHERE name='attempted')", [], |row| row.get::<_, bool>(0)).map_err(database_error)?;
-    let order = if has_attempt {
-        "attempted, observed_at, landed_sha"
-    } else {
-        "observed_at, landed_sha"
-    };
-    let rows = query(
-        db,
-        &format!(
-            "SELECT landed_sha FROM throughput_landing_membership_gap
-         WHERE repo=?1 AND reason='queue_association_unavailable'
-         ORDER BY {order} LIMIT 100"
-        ),
-        repo,
-    )?;
-    Ok(rows
-        .iter()
-        .filter_map(|row| row["landed_sha"].as_str().map(str::to_owned))
-        .collect())
-}
-
 /// Keep original PR and landed identities separate and limit attribution to the observed topology.
 fn envelope(
     repo: &str,
@@ -225,6 +204,11 @@ fn equivalent(old: &str, current: &Value) -> bool {
         return false;
     };
     let mut current = current.clone();
+    if let (Some(old_name), Some(current_name)) = (old["repo"].as_str(), current["repo"].as_str()) {
+        if same_repository(old_name, current_name) {
+            current["repo"] = old["repo"].clone();
+        }
+    }
     if old["source"] == "protected_queue"
         && old["parts"][0]["source_receipt"]["commit_count"].is_null()
         && current["parts"][0]["source_receipt"].is_object()
@@ -256,26 +240,25 @@ pub(super) fn store(
     db: &Connection,
     repo: &str,
     observations: &[Observation],
+    selected: &[String],
 ) -> rusqlite::Result<()> {
     db.execute_batch(SCHEMA)?;
-    if !db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('throughput_landing_membership_gap') WHERE name='attempted')", [], |row| row.get::<_, bool>(0))? {
-        db.execute_batch("ALTER TABLE throughput_landing_membership_gap ADD COLUMN attempted INTEGER")?;
-    }
+    attempts::ensure_schema(db)?;
     let mut legacy = db.prepare(
-        "SELECT EXISTS(SELECT 1 FROM landing WHERE repo=lower(?1) AND landed_sha=?2
+        "SELECT EXISTS(SELECT 1 FROM landing WHERE repo COLLATE NOCASE=?1 AND landed_sha=?2
         AND json_array_length(parts)>1)",
     )?;
     let mut insert =
         db.prepare("INSERT OR IGNORE INTO throughput_landing_membership VALUES(?1,?2,?3,?4,?5)")?;
     let mut prior = db.prepare(
-        "SELECT envelope,digest FROM throughput_landing_membership WHERE repo=?1 AND landed_sha=?2",
+        "SELECT envelope,digest FROM throughput_landing_membership WHERE repo COLLATE NOCASE=?1 AND landed_sha=?2",
     )?;
-    let mut gap = db.prepare("INSERT INTO throughput_landing_membership_gap VALUES(?1,?2,?3,?4,unixepoch())
-        ON CONFLICT(repo,landed_sha) DO UPDATE SET observed_at=excluded.observed_at,reason=excluded.reason,attempted=excluded.attempted
+    let mut gap = db.prepare("INSERT INTO throughput_landing_membership_gap VALUES(?1,?2,?3,?4)
+        ON CONFLICT(repo,landed_sha) DO UPDATE SET observed_at=excluded.observed_at,reason=excluded.reason
         WHERE throughput_landing_membership_gap.reason!='membership_conflict'")?;
     let mut clear = db.prepare(
         "DELETE FROM throughput_landing_membership_gap
-        WHERE repo=?1 AND landed_sha=?2 AND reason!='membership_conflict'",
+        WHERE repo COLLATE NOCASE=?1 AND landed_sha=?2 AND reason!='membership_conflict'",
     )?;
     let mut time =
         db.prepare("INSERT OR IGNORE INTO throughput_pr_time VALUES(?1,?2,?3,?4,?5,?6)")?;
@@ -291,17 +274,23 @@ pub(super) fn store(
         }
         match &observation.membership {
             Ok(envelope) => {
+                use rusqlite::OptionalExtension;
                 let bytes = canonical(envelope);
                 let digest = format!("{:x}", Sha256::digest(bytes.as_bytes()));
-                insert.execute(params![
-                    repo,
-                    sha,
-                    envelope["landed_at"].as_i64(),
-                    digest,
-                    bytes
-                ])?;
-                let (stored, stored_digest): (String, String) =
-                    prior.query_row(params![repo, sha], |row| Ok((row.get(0)?, row.get(1)?)))?;
+                let stored: Option<(String, String)> = prior
+                    .query_row(params![repo, sha], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .optional()?;
+                let Some((stored, stored_digest)) = stored else {
+                    insert.execute(params![
+                        repo,
+                        sha,
+                        envelope["landed_at"].as_i64(),
+                        digest,
+                        bytes
+                    ])?;
+                    clear.execute(params![repo, sha])?;
+                    continue;
+                };
                 if stored_digest == digest || equivalent(&stored, envelope) {
                     clear.execute(params![repo, sha])?;
                 } else {
@@ -315,6 +304,13 @@ pub(super) fn store(
             }
         }
     }
+    attempts::record(
+        db,
+        repo,
+        selected
+            .iter()
+            .chain(observations.iter().map(|row| &row.sha)),
+    )?;
     Ok(())
 }
 
@@ -336,8 +332,8 @@ pub(super) fn within(
     let rows = query(
         db,
         &format!("SELECT m.envelope,m.digest FROM throughput_landing_membership m
-        WHERE m.repo=?1 AND m.landed_at >= {start} AND m.landed_at < {until} AND EXISTS(SELECT 1 FROM throughput_hourly h
-            WHERE h.repo=m.repo AND h.bucket=(m.landed_at/3600)*3600 AND m.landed_at<h.through)
+        WHERE m.repo COLLATE NOCASE=?1 AND m.landed_at >= {start} AND m.landed_at < {until} AND EXISTS(SELECT 1 FROM throughput_hourly h
+            WHERE h.repo COLLATE NOCASE=m.repo AND h.bucket=(m.landed_at/3600)*3600 AND m.landed_at<h.through)
         ORDER BY m.landed_at,m.landed_sha"),
         repo,
     )?;
@@ -348,12 +344,12 @@ pub(super) fn within(
             SELECT g.landed_sha,COALESCE(m.landed_at,g.observed_at) AS observed_at,g.reason
             FROM throughput_landing_membership_gap g
             LEFT JOIN throughput_landing_membership m USING(repo,landed_sha)
-            WHERE g.repo=?1
+            WHERE g.repo COLLATE NOCASE=?1
         )
         SELECT g.landed_sha,g.observed_at,g.reason FROM gaps g
         WHERE g.observed_at >= {start} AND g.observed_at < {until}
         AND EXISTS(SELECT 1 FROM throughput_hourly h
-            WHERE h.repo=?1 AND h.bucket=(g.observed_at/3600)*3600 AND g.observed_at<h.through)
+            WHERE h.repo COLLATE NOCASE=?1 AND h.bucket=(g.observed_at/3600)*3600 AND g.observed_at<h.through)
         ORDER BY g.observed_at,g.landed_sha"
         ),
         repo,

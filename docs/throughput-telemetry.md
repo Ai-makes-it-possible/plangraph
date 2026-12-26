@@ -61,6 +61,9 @@ need to be refreshed by their owners.
 
 `plangraph setup check --component telemetry` names missing or invalid controller settings.
 Setup apply and host release installation supply missing defaults in existing files.
+Release installation refreshes telemetry after publishing the binaries and journals
+the settings for rollback. The hourly tick defers collection until rollout readback
+has finished and its rollback journal is removed.
 The writer records default to the spawner runs directory and weekly evidence goes
 under `~/.local/share/plangraph/weekly-evidence`. Setup supplies the export path
 (default `~/.local/share/plangraph/throughput-quota.json`) and sets
@@ -70,11 +73,13 @@ export before import. Setup reports an unavailable database and retains operator
 When the forge confirms that the configured repository redirects to the checkout
 origin, setup updates the repository setting and records the former name. The tick
 rechecks the redirect, saves a SQLite copy beside the store, and moves the former
-repository keys in one transaction. Destination rows win on collisions. The tick
-reports moved and colliding rows by table. Moved membership envelopes receive the
-new repository identity and a matching digest. The lander keys stay lowercase
-even when the forge name uses capitals. The backup retains the original bytes. Setup reports an unverified origin
-mismatch and leaves the repository setting as entered.
+repository keys in one transaction. GitHub repository lookups ignore ASCII case
+and retain the spelling of existing keys. The move includes all spellings of the
+former name and keeps existing destination rows when keys collide. Moved membership
+envelopes receive the new identity and a matching digest. The backup beside each
+store holds its most recent pre-move snapshot. The tick logs the backup and counts
+before continuing collection. An unverified origin mismatch leaves the repository
+setting as entered.
 
 ## Sources and their states
 
@@ -228,13 +233,17 @@ Each chart names a source that is not set, empty, unreadable or out of date. Whe
 The tick reports forge lookup failures as `renamed`, `access`, `time_limit` or
 `bad_answer`. A redirect supplies repository identity evidence only. Later ticks
 prioritize pending gaps before current arrivals with one 20-second forge deadline
-and bounded requests. A successful lookup fills the gap and records the merge
-membership and any verified PR timing.
+and a four-second cap per batch. An isolated retry pass can recover individual
+answers from an unusable priority batch within its share of the deadline.
+Attempt timestamps live beside the four-column gap table so a rolled-back
+collector can still write gaps. A successful lookup fills the gap and records
+the merge membership and verified PR timing.
 
 The controller's `telemetry.freshness` check reads `site/current/telemetry.json`
 under the render output directory and the collector's persisted source states.
 It alerts the overseer once per open chart, source, or publication finding.
 Chart freshness is three hours, with the weekly CI chart following the Monday
-timer and a three-hour publication grace. Recent covered hours with zero merges
-do not raise merge-derived chart findings. A fresh record clears its finding on
-the next check.
+timer and a three-hour publication grace. Merge coverage and chart age use the
+same three-hour window ending at the reading time. An hour still waiting for the
+collector is unknown. Quiet and unknown coverage withhold new merge-chart
+findings. A fresh chart record clears its open finding on the next check.

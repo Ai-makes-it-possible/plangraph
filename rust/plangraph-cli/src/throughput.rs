@@ -166,15 +166,14 @@ fn arrival(line: &str, project: &str) -> Result<Arrival, String> {
 
 /// The landings of earlier ticks whose lookup failed. A commit the checkout no longer holds
 /// stays a gap.
-fn retries(db: &database::Db, repo: &str, project: &str) -> Result<Vec<Arrival>, String> {
-    Ok(db
-        .pending_lookups(repo)?
+fn retries(selected: &[String], project: &str) -> Vec<Arrival> {
+    selected
         .iter()
         .filter_map(|sha| {
             let line = git(&["log", "-1", "--format=%H %ct %P", sha]).ok()?;
             arrival(line.trim(), project).ok()
         })
-        .collect())
+        .collect()
 }
 
 /// What each landing in the window brought to main, at the landing's own time, and which part heads it held. The
@@ -315,7 +314,8 @@ fn collect(
         end,
     )?;
     let trains = train_arrivals(db, repo, reference, start, end)?;
-    let older = retries(db, repo, project)?;
+    let selected = db.pending_lookups(repo)?;
+    let older = retries(&selected, project);
     let (queue, forge_reasons) = landings::collect(repo, project, reference, &arrivals, &older);
     arrivals.retain(|arrival| window.contains(&arrival.at));
     for arrival in &arrivals {
@@ -338,7 +338,7 @@ fn collect(
         end,
         &hours,
         (&arrivals, &trains),
-        (&queue, &live),
+        (&queue, &selected, &live),
         (&inputs, &items, &mut sources),
     )?;
     let display =
@@ -376,7 +376,7 @@ fn execute(home: &Path, env: &Env, args: &[String]) -> Result<Value, String> {
             readiness::observe(&db, env, repo, project, Path::new(keeper))
         }
         [verb, repo, project, reference, keeper] if verb == "tick" =>
-            tick::run(&db, env, repo, project, reference, Path::new(keeper)),
+            tick::run(home, &db, env, repo, project, reference, Path::new(keeper)),
         _ => Err("usage: plangraph throughput collect FORGE_REPO KEEPER_PROJECT MAIN_REF KEEPER_SNAPSHOT FROM_UTC UNTIL_UTC | throughput tick FORGE_REPO KEEPER_PROJECT MAIN_REF KEEPER_SNAPSHOT | throughput observe-ready FORGE_REPO KEEPER_PROJECT KEEPER_SNAPSHOT | throughput export-quota REPO_CHECKOUT | throughput report FORGE_REPO".into()),
     }
 }

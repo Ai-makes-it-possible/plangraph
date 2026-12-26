@@ -177,7 +177,7 @@ impl<'a> Milestones<'a> {
         let rows = query(
             db,
             "SELECT item,landed_sha,observed_at,epoch
-            FROM throughput_live_receipt WHERE repo=?1 ORDER BY observed_at,item,landed_sha,epoch",
+            FROM throughput_live_receipt WHERE repo COLLATE NOCASE=?1 ORDER BY observed_at,item,landed_sha,epoch",
             repo,
         )?;
         let mut seen = BTreeSet::new();
@@ -221,7 +221,7 @@ pub(super) fn roll_up(
         .collect();
     let summaries = query(
         db,
-        "SELECT landed_sha FROM landing WHERE repo=lower(?1)
+        "SELECT landed_sha FROM landing WHERE repo COLLATE NOCASE=?1
         AND json_array_length(parts)>0 AND unixepoch(landed_at) IS NOT NULL",
         repo,
     )?;

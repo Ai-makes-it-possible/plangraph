@@ -18,7 +18,7 @@ impl Db {
             &connection,
             &format!(
                 "SELECT bucket FROM throughput_items_gap
-                 WHERE repo=?1 AND bucket<{start} ORDER BY bucket"
+                 WHERE repo COLLATE NOCASE=?1 AND bucket<{start} ORDER BY bucket"
             ),
             repo,
         )?;
@@ -39,10 +39,11 @@ impl Db {
         // An hour that moves forward without a snapshot has no item count until one fills it.
         let mut unmeasured = connection.prepare(
             "INSERT OR IGNORE INTO throughput_items_gap SELECT ?1,?2 WHERE NOT EXISTS(
-                SELECT 1 FROM throughput_hourly WHERE repo=?1 AND bucket=?2 AND through>=?3)",
+                SELECT 1 FROM throughput_hourly WHERE repo COLLATE NOCASE=?1 AND bucket=?2 AND through>=?3)",
         )?;
-        let mut measured =
-            connection.prepare("DELETE FROM throughput_items_gap WHERE repo=?1 AND bucket=?2")?;
+        let mut measured = connection.prepare(
+            "DELETE FROM throughput_items_gap WHERE repo COLLATE NOCASE=?1 AND bucket=?2",
+        )?;
         let mut hour = connection.prepare("INSERT INTO throughput_hourly VALUES(?1,?2,?3,?4,?5)
             ON CONFLICT(repo,bucket) DO UPDATE SET through=excluded.through, commits=excluded.commits,
             items_closed=CASE WHEN ?6 THEN excluded.items_closed ELSE throughput_hourly.items_closed END
@@ -107,11 +108,11 @@ impl Db {
     ) -> rusqlite::Result<()> {
         for (bucket, count) in older {
             connection.execute(
-                "UPDATE throughput_hourly SET items_closed=?3 WHERE repo=?1 AND bucket=?2",
+                "UPDATE throughput_hourly SET items_closed=?3 WHERE repo COLLATE NOCASE=?1 AND bucket=?2",
                 params![repo, bucket, count],
             )?;
             connection.execute(
-                "DELETE FROM throughput_items_gap WHERE repo=?1 AND bucket=?2",
+                "DELETE FROM throughput_items_gap WHERE repo COLLATE NOCASE=?1 AND bucket=?2",
                 params![repo, bucket],
             )?;
         }

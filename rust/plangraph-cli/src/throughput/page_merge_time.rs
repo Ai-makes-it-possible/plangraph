@@ -49,7 +49,7 @@ impl Charts {
             let rows = query(
                 db,
                 "SELECT parts, unixepoch(build_started_at) AS began, unixepoch(landed_at) AS landed
-                 FROM landing WHERE repo=lower(?1) ORDER BY landed, landed_sha",
+                 FROM landing WHERE repo COLLATE NOCASE=?1 ORDER BY landed, landed_sha",
                 repo,
             )?;
             for row in rows {
@@ -71,7 +71,7 @@ impl Charts {
         if exists("throughput_pr_time")? {
             let rows = query(
                 db,
-                "SELECT pr, ready, merged FROM throughput_pr_time WHERE repo=?1 ORDER BY merged, pr",
+                "SELECT pr, ready, merged FROM throughput_pr_time WHERE repo COLLATE NOCASE=?1 ORDER BY merged, pr",
                 repo,
             )?;
             for row in rows {
@@ -93,7 +93,7 @@ impl Charts {
                 db,
                 &format!(
                     "SELECT COUNT(*) AS n FROM throughput_landing_membership_gap
-                     WHERE repo=?1 AND reason='queue_association_unavailable'
+                     WHERE repo COLLATE NOCASE=?1 AND reason='queue_association_unavailable'
                      AND observed_at>={} AND observed_at<{}",
                     window.start, window.end
                 ),

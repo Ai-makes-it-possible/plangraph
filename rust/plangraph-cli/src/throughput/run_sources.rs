@@ -47,8 +47,8 @@ impl Inputs {
             records.last = newest;
         }
         let quota = match configured("PLANGRAPH_THROUGHPUT_QUOTA") {
-            _ if quota_failed => Source::new(QUOTA, State::Unreadable),
             None => Source::new(QUOTA, State::NotSet),
+            Some(_) if quota_failed => Source::new(QUOTA, State::Unreadable),
             Some(path) => match read_input(Path::new(path)) {
                 Ok(Value::Array(rows)) if rows.is_empty() => Source::new(QUOTA, State::Empty),
                 Ok(Value::Array(rows)) => {

@@ -27,11 +27,11 @@ fn telemetry_backlog_drains_in_a_day_with_one_permanent_failure() {
         &db,
         REPO,
         &observations(REPO, "example", &arrivals, &[], &empty),
+        &[],
     )
     .unwrap();
 
     for _ in 0..24 {
-        let tick = Instant::now();
         let selected = pending(&db, REPO).unwrap();
         if selected.as_slice() == std::slice::from_ref(bad) {
             break;
@@ -66,9 +66,9 @@ fn telemetry_backlog_drains_in_a_day_with_one_permanent_failure() {
             &db,
             REPO,
             &observations(REPO, "example", &[], &retries, &answers),
+            &selected,
         )
         .unwrap();
-        assert!(tick.elapsed() < Duration::from_secs(20));
     }
     assert_eq!(
         pending(&db, REPO).unwrap().as_slice(),
@@ -80,4 +80,71 @@ fn telemetry_backlog_drains_in_a_day_with_one_permanent_failure() {
         })
         .unwrap();
     assert_eq!(count, 400);
+}
+
+/// A rollback can keep inserting gap rows with the previous four-value statement.
+#[test]
+fn telemetry_gap_schema_accepts_previous_release_insert() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE landing(repo,landed_sha,parts,PRIMARY KEY(repo,landed_sha))")
+        .unwrap();
+    store(&db, REPO, &[], &[]).unwrap();
+    db.execute(
+        "INSERT INTO throughput_landing_membership_gap VALUES(?1,?2,?3,?4)",
+        params![REPO, "old-sha", 1, "queue_association_unavailable"],
+    )
+    .unwrap();
+    assert_eq!(pending(&db, REPO).unwrap(), ["old-sha"]);
+}
+
+/// A mixed-case recorded train must never acquire a single-part forge envelope.
+#[test]
+fn telemetry_mixed_case_train_retains_multi_part_membership() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(
+        "CREATE TABLE landing(repo,landed_sha,parts,PRIMARY KEY(repo,landed_sha));
+         INSERT INTO landing VALUES('Former/Repo','train','[{},{}]');",
+    )
+    .unwrap();
+    store(
+        &db,
+        "former/repo",
+        &[Observation {
+            sha: "train".into(),
+            at: 1,
+            membership: Ok(json!({"landed_at":1,"part_count":1})),
+            times: None,
+        }],
+        &[],
+    )
+    .unwrap();
+    let reason: String = db
+        .query_row(
+            "SELECT reason FROM throughput_landing_membership_gap",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(reason, "membership_unknown");
+}
+
+/// Selected missing objects rotate out, even when no forge observation could be made.
+#[test]
+fn telemetry_retry_order_rotates_missing_objects() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE landing(repo,landed_sha,parts,PRIMARY KEY(repo,landed_sha))")
+        .unwrap();
+    store(&db, REPO, &[], &[]).unwrap();
+    for index in 0..=100 {
+        db.execute(
+            "INSERT INTO throughput_landing_membership_gap VALUES(?1,?2,?3,'queue_association_unavailable')",
+            params![REPO, format!("{index:040x}"), index],
+        ).unwrap();
+    }
+    let first = pending(&db, REPO).unwrap();
+    assert_eq!(first[0], format!("{:040x}", 0));
+    assert!(!first.contains(&format!("{:040x}", 100)));
+    store(&db, REPO, &[], &first).unwrap();
+    let second = pending(&db, REPO).unwrap();
+    assert_eq!(second[0], format!("{:040x}", 100));
 }

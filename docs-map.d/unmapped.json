@@ -697,7 +697,6 @@
   "rust/plangraph-cli/tests/host_link_bridge.rs",
   "rust/plangraph-cli/tests/host_sync.rs",
   "rust/plangraph-cli/tests/host_sync_env/disk.rs",
-  "rust/plangraph-cli/tests/host_sync_release.rs",
   "rust/plangraph-cli/tests/host_sync_release/restart_plan.rs",
   "rust/plangraph-cli/tests/host_sync_throughput.rs",
   "rust/plangraph-cli/tests/keeper_priority_range.rs",

@@ -267,7 +267,16 @@ fn preview_units(
     explicit: &[String],
 ) -> io::Result<Vec<String>> {
     let release = ReleaseStamp::from_revision(repo, head)?;
-    let plan = unit_plan::prepare(repo, &release, home, explicit, &RealSys)?;
+    let generated = super::super::publication::telemetry_settings(
+        repo,
+        &release,
+        home,
+        crate::setup::Mode::DryRun,
+        None,
+    )?;
+    let plan = unit_plan::prepare_with_settings(
+        repo, &release, home, explicit, &RealSys, None, &generated,
+    )?;
     let mut actions = Vec::new();
     for path in &plan.retired {
         actions.push(format!("disarm and remove retired {}", path.display()));

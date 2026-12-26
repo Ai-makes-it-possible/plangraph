@@ -40,6 +40,11 @@ Urgent transitions notify the configured recipient roles through
 `fleet-msg`. Delivery failures appear in the runner journal and the
 finding remains readable from the inbox.
 
+The `telemetry.freshness` check withholds new merge-chart findings during quiet
+coverage or while a recent hour is waiting for the collector. An open chart
+finding clears when the chart records a fresh observation. SQLite lock
+contention defers source evaluation for that reading.
+
 ## Sessions waiting
 
 `sessions.waiting` runs on the keeper host every ten minutes and reports to the overseer as

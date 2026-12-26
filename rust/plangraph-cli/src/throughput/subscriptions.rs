@@ -192,7 +192,7 @@ pub(super) fn samples(db: &Connection, repo: &str) -> Result<Vec<Value>, String>
         "SELECT provider,account,window,observed_ns,reset_ns,
         remaining_percent,exhausted,source_kind,source_id,schema_version,
         publication_first_ns,publication_last_ns,conflicted
-        FROM throughput_quota_sample WHERE repo=?1
+        FROM throughput_quota_sample WHERE repo COLLATE NOCASE=?1
         ORDER BY observed_ns,provider,account,window,reset_ns,source_kind,source_id,schema_version",
         repo,
     )?;

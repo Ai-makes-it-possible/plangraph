@@ -291,7 +291,7 @@ fn queue_batches_keep_legacy_summary_separate() {
         .db()
         .execute(
             "INSERT INTO landing VALUES(?1,?2,'legacy','[12]',NULL,'2026-11-21T11:10:00Z')",
-            [fixture::REPO, &queue.merge],
+            ["Fixture/Repo", &queue.merge],
         )
         .unwrap();
     queue.collect();

@@ -164,7 +164,7 @@ impl Db {
         }
         connection
             .query_row(
-                "SELECT MAX(through) FROM throughput_hourly WHERE repo=?1",
+                "SELECT MAX(through) FROM throughput_hourly WHERE repo COLLATE NOCASE=?1",
                 [repo],
                 |row| row.get(0),
             )
@@ -186,7 +186,7 @@ impl Db {
         let mut statement = connection
             .prepare(&format!(
                 "SELECT landed_sha, unixepoch(landed_at) AS at, json_array_length(parts), {mode} FROM landing
-                 WHERE repo=lower(?1) AND unixepoch(landed_at) IS NOT NULL ORDER BY at, landed_sha"
+                 WHERE repo COLLATE NOCASE=?1 AND unixepoch(landed_at) IS NOT NULL ORDER BY at, landed_sha"
             ))
             .map_err(database_error)?;
         let rows = statement
@@ -215,8 +215,9 @@ impl Db {
         end: i64,
         hours: &BTreeMap<i64, Hour>,
         (arrivals, trains): (&[Arrival], &[Arrival]),
-        (queue, live): (
+        (queue, selected, live): (
             &[super::landings::Observation],
+            &[String],
             &[super::completions::Release],
         ),
         (inputs, items, sources): (&Inputs, &Items, &mut Vec<Source>),
@@ -238,7 +239,7 @@ impl Db {
             .map_err(database_error)?;
         super::subscriptions::store(&transaction, repo, *first..end, inputs.quota_rows())
             .map_err(database_error)?;
-        super::landings::store(&transaction, repo, queue).map_err(database_error)?;
+        super::landings::store(&transaction, repo, queue, selected).map_err(database_error)?;
         super::completions::store(&transaction, repo, live).map_err(database_error)?;
         Self::write_arrivals(&transaction, repo, arrivals, trains, inputs)
             .map_err(database_error)?;
@@ -246,7 +247,7 @@ impl Db {
             .execute(
                 "INSERT INTO throughput_daily
             SELECT repo,date(bucket,'unixepoch'),SUM(through-bucket),SUM(commits),SUM(items_closed)
-            FROM throughput_hourly WHERE repo=?1
+            FROM throughput_hourly WHERE repo COLLATE NOCASE=?1
             AND bucket BETWEEN (?2/86400)*86400 AND ((?3/86400)+1)*86400-1
             GROUP BY repo,date(bucket,'unixepoch')
             ON CONFLICT(repo,day) DO UPDATE SET observed_seconds=excluded.observed_seconds,
@@ -314,7 +315,7 @@ impl Db {
         let mut joined =
             connection.prepare("INSERT OR IGNORE INTO throughput_train_join VALUES(?1,?2)")?;
         let mut retire = connection
-            .prepare("DELETE FROM throughput_accept_part WHERE repo=?1 AND sha=?2 AND legacy=1")?;
+            .prepare("DELETE FROM throughput_accept_part WHERE repo COLLATE NOCASE=?1 AND sha=?2 AND legacy=1")?;
         for arrival in arrivals {
             for item in &arrival.items {
                 landing.execute(params![repo, item, arrival.at])?;

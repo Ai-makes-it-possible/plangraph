@@ -133,7 +133,7 @@ fn save(
     let prior = tx
         .query_row(
             "SELECT started_at, observed_at, event_cursor, census FROM throughput_readiness
-         WHERE repo=?1 AND project=?2 ORDER BY observed_at DESC LIMIT 1",
+         WHERE repo COLLATE NOCASE=?1 AND project=?2 ORDER BY observed_at DESC LIMIT 1",
             params![repo, project],
             |row| {
                 Ok((
@@ -224,7 +224,7 @@ fn write_transitions(
 fn cursor(db: &Connection, repo: &str, project: &str, snapshot: &Path) -> Result<u64, String> {
     if table_exists(db, "throughput_readiness").map_err(database_error)? {
         if let Some(cursor) = db.query_row(
-            "SELECT event_cursor FROM throughput_readiness WHERE repo=?1 AND project=?2 ORDER BY observed_at DESC LIMIT 1",
+            "SELECT event_cursor FROM throughput_readiness WHERE repo COLLATE NOCASE=?1 AND project=?2 ORDER BY observed_at DESC LIMIT 1",
             params![repo, project], |row| row.get(0),
         ).optional().map_err(database_error)? {
             return Ok(cursor);
@@ -327,7 +327,7 @@ pub(super) fn report(db: &Connection, repo: &str) -> Result<Value, String> {
     if has_landings {
         waits.eligible = db
             .query_row(
-                "SELECT COUNT(*) FROM throughput_item_landing WHERE repo=?1",
+                "SELECT COUNT(*) FROM throughput_item_landing WHERE repo COLLATE NOCASE=?1",
                 [repo],
                 |row| row.get(0),
             )
@@ -338,12 +338,12 @@ pub(super) fn report(db: &Connection, repo: &str) -> Result<Value, String> {
             "blocked_to_ready":0,"ready_to_blocked":0,"wait":waits.summary()}));
     }
     let (observations, gaps): (u64, u64) = db.query_row(
-        "SELECT COUNT(*), COUNT(CASE WHEN gap THEN 1 END) FROM throughput_readiness WHERE repo=?1",
+        "SELECT COUNT(*), COUNT(CASE WHEN gap THEN 1 END) FROM throughput_readiness WHERE repo COLLATE NOCASE=?1",
         [repo], |row| Ok((row.get(0)?, row.get(1)?)),
     ).map_err(database_error)?;
     let (to_ready, from_ready): (u64, u64) = db.query_row(
         "SELECT COUNT(CASE WHEN became_ready THEN 1 END), COUNT(CASE WHEN NOT became_ready THEN 1 END)
-         FROM throughput_ready_transition WHERE repo=?1",
+         FROM throughput_ready_transition WHERE repo COLLATE NOCASE=?1",
         [repo], |row| Ok((row.get(0)?, row.get(1)?)),
     ).map_err(database_error)?;
     if has_landings {
@@ -353,7 +353,7 @@ pub(super) fn report(db: &Connection, repo: &str) -> Result<Value, String> {
                 SELECT l.landed, t.lower_at, t.observed_at,
                        ROW_NUMBER() OVER (PARTITION BY l.item ORDER BY t.observed_at) AS episode
                 FROM throughput_item_landing l JOIN throughput_ready_transition t USING(repo,item)
-                WHERE l.repo=?1 AND t.became_ready AND t.observed_at <= l.landed
+                WHERE l.repo COLLATE NOCASE=?1 AND t.became_ready AND t.observed_at <= l.landed
              ) SELECT landed,lower_at,observed_at FROM matched WHERE episode=1",
             )
             .map_err(database_error)?;

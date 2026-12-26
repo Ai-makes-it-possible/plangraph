@@ -1,10 +1,17 @@
 //! Activate verified user release binaries.
+use super::rollout::restore::Snapshot;
 use super::{
     binary_dir, projections, publish, release_inputs_clean, unit_plan, units, ReleaseReceipt,
     ReleaseStamp,
 };
-use crate::deploy_manifest::stamp::ArtifactRecord;
+use crate::deploy_manifest::{
+    report,
+    stamp::{committed_blob, ArtifactRecord, UnitRecords},
+    Manifest, MANIFEST_PATH,
+};
 use crate::land::deploy_host::{RealSys, Sys};
+use crate::{host_sync::unit_env::telemetry, setup::Mode, throughput::ENV_FILE};
+use pg_worker_core::hosts::{HostRegistry, Os};
 use std::{collections::BTreeMap, fs, io, io::Write, path::Path};
 
 pub(super) struct InstallHost<'a> {
@@ -46,11 +53,7 @@ pub(super) fn publish_release(
     release: &ReleaseStamp,
     artifacts: &Path,
     names: &[String],
-    (producer, snapshot, unit_plan): (
-        Option<&ReleaseReceipt>,
-        Option<&mut super::rollout::restore::Snapshot>,
-        unit_plan::Plan,
-    ),
+    (producer, snapshot, explicit): (Option<&ReleaseReceipt>, Option<&mut Snapshot>, &[String]),
 ) -> io::Result<()> {
     projections::refresh(host.home)?;
     let bin = binary_dir(host.home);
@@ -83,7 +86,7 @@ pub(super) fn publish_release(
         activated_head: Some(release.head.clone()),
         rust_tree: release.rust_tree.clone(),
         binaries: digests,
-        units: units::install(unit_plan, host, snapshot)?,
+        units: install_units(repo, release, host, explicit, snapshot)?,
     };
     if ReleaseStamp::from_repo(repo)? != *release {
         return Err(io::Error::other("checkout changed during unit publication"));
@@ -97,4 +100,81 @@ pub(super) fn publish_release(
     staged.as_file().sync_all()?;
     staged.persist(stamp).map_err(|err| err.error)?;
     Ok(())
+}
+
+/// Refresh settings only after the binaries are on disk and before arming their units.
+pub(super) fn install_units(
+    repo: &Path,
+    release: &ReleaseStamp,
+    host: &InstallHost<'_>,
+    explicit: &[String],
+    mut snapshot: Option<&mut Snapshot>,
+) -> io::Result<UnitRecords> {
+    if let Some(journal) = snapshot.as_deref_mut() {
+        telemetry_settings(repo, release, host.home, Mode::Apply, Some(journal))?;
+    }
+    let plan = unit_plan::prepare(repo, release, host.home, explicit, host.systemd())?;
+    units::install(plan, host, snapshot)
+}
+
+/// Apply the pinned setup selector and return the files a dry run would make usable.
+pub(super) fn telemetry_settings(
+    repo: &Path,
+    release: &ReleaseStamp,
+    home: &Path,
+    mode: Mode,
+    snapshot: Option<&mut Snapshot>,
+) -> io::Result<Vec<&'static str>> {
+    if !cfg!(target_os = "linux") {
+        return Ok(Vec::new());
+    }
+    let body = committed_blob(repo, &release.head, MANIFEST_PATH)?
+        .ok_or_else(|| io::Error::other("release manifest missing"))?;
+    let manifest = Manifest::parse(std::str::from_utf8(&body).map_err(io::Error::other)?)
+        .map_err(io::Error::other)?;
+    let Some(component) = manifest.setup_component(telemetry::COMPONENT) else {
+        return Ok(Vec::new());
+    };
+    let config = report::config(home);
+    let roles = crate::deploy_manifest::this_host_roles(&config).map_err(io::Error::other)?;
+    let registry = config.join("hosts.json");
+    let registry = registry
+        .try_exists()?
+        .then(|| HostRegistry::load(&registry))
+        .transpose()
+        .map_err(io::Error::other)?;
+    let host = registry
+        .as_ref()
+        .map(|registry| registry.self_host().id.as_str());
+    if !component.applies_on(Os::Linux, host, &roles) {
+        return Ok(Vec::new());
+    }
+    let settings = telemetry::configure_before(home, mode, || {
+        if let Some(snapshot) = snapshot {
+            let mut paths = Vec::new();
+            for name in [ENV_FILE, telemetry::WEEKLY_ENV] {
+                let path = home.join(name);
+                if path.is_file() {
+                    paths.push(path.canonicalize()?);
+                } else if !path.try_exists()? && !path.is_symlink() {
+                    paths.push(path);
+                }
+            }
+            snapshot.capture_paths(&paths).map_err(io::Error::other)?;
+        }
+        Ok(())
+    })?;
+    let mut generated = Vec::new();
+    for (name, status, _) in settings {
+        if mode == Mode::Apply {
+            println!("telemetry {name} {status}");
+        } else if status == "would-add" {
+            match name {
+                telemetry::REPO => generated.push("throughput.env"),
+                "PLANGRAPH_WEEKLY_EVIDENCE_DIR" => generated.push("five-numbers.env"),
+                _ => {}
+            }
+        }
+    }
+    Ok(generated)
 }
