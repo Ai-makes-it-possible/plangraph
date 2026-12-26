@@ -213,6 +213,11 @@ fn charts(reading: &mut Reading, published: &Publication, now: i64, quiet: bool)
 
 /// Read the controller publication and source store as independent evidence.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
+    evaluate_with_clock(ctx, || Utc::now().timestamp())
+}
+
+/// Sample the clock after each input has been read.
+fn evaluate_with_clock(ctx: &Context<'_>, now: impl Fn() -> i64) -> Result<Observation, String> {
     let mut render = render_unit_settings(ctx);
     render
         .extend(settings(ctx, &ctx.home.join(".config/plangraph/render.env")).unwrap_or_default());
@@ -225,7 +230,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         last_seen: serde_json::from_value(ctx.prior["last_seen"].clone()).unwrap_or_default(),
         ..Reading::default()
     };
-    let source = sources(ctx, &render, &mut reading);
+    let source = sources(ctx, &render, &mut reading, &now);
     if matches!(source, Err(StoreError::Unreadable)) {
         for name in SOURCES {
             reading.record(
@@ -244,7 +249,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let publication_read = published.is_ok();
     match published {
         Ok((last, published)) => {
-            let stale = !last.is_some_and(|last| fresh_timestamp(last, ctx.now));
+            let observed = now();
+            let stale = !last.is_some_and(|last| fresh_timestamp(last, observed));
             reading.record(
                 PUBLICATION,
                 "Published telemetry.json",
@@ -254,7 +260,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
             charts(
                 &mut reading,
                 &published,
-                ctx.now,
+                observed,
                 matches!(
                     source,
                     Ok(MergeActivity::Quiet | MergeActivity::Unknown) | Err(StoreError::Busy)

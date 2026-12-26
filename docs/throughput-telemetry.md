@@ -72,14 +72,20 @@ export before import. Setup reports an unavailable database and retains operator
 
 When the forge confirms that the configured repository redirects to the checkout
 origin, setup updates the repository setting and records the former name. The tick
-rechecks the redirect, saves a distinct SQLite backup for each move, and moves
-former keys in one transaction. Indexed collector keys match GitHub names without
+rechecks the redirect, syncs a SQLite backup before moving former keys in one
+transaction, and retains the backup on success. A failed move discards its staged
+copy. Indexed collector keys match GitHub names without
 regard to ASCII case. Existing keys keep their stored spelling on updates, and
-collection consolidates older duplicate keys and recomputes daily totals. A move
+collection consolidates older duplicate keys and recomputes daily totals. Duplicate
+hourly observations keep the furthest coverage. Duplicate quota samples keep
+the first measurement and combine publication bounds and conflict evidence. A move
 keeps destination rows on collision and updates moved membership envelopes and
 digests. The tick logs the backup path and counts. A rollback journal a tick
 finds still present after an hour causes a reported failure. An unverified
 origin mismatch leaves the repository setting as entered.
+
+The previous release's hourly upsert also uses the case-insensitive unique
+index when it writes a case variant of an existing key.
 
 ## Sources and their states
 
@@ -246,7 +252,7 @@ The controller's `telemetry.freshness` check reads `site/current/telemetry.json`
 under the render output directory and the collector's persisted source states.
 It alerts the overseer once per open chart, source, or publication finding.
 Chart freshness is three hours, with the weekly CI chart following the Monday
-timer and a three-hour publication grace. Merge coverage and chart age use the
-same three-hour window ending at the reading time. An hour still waiting for the
+timer and a three-hour publication grace. Merge coverage and chart age are
+measured when their respective inputs are read. An hour still waiting for the
 collector is unknown. Quiet and unknown coverage withhold new merge-chart
 findings. A fresh chart record clears its open finding on the next check.

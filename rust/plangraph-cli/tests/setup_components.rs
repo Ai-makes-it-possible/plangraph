@@ -362,4 +362,26 @@ fn telemetry_setup_withholds_unusable_collector_file() {
     );
     row(&rows, "telemetry PLANGRAPH_WEEKLY_EVIDENCE_DIR added");
     assert!(!collector.exists());
+
+    let path = std::env::join_paths(
+        std::iter::once(fixture.bin.clone())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let install = std::process::Command::new(env!("CARGO_BIN_EXE_host-sync"))
+        .env("HOME", &fixture.home)
+        .env("PATH", path)
+        .env_remove("XDG_STATE_HOME")
+        .args(["--install-env", "throughput"])
+        .output()
+        .unwrap();
+    assert!(!install.status.success(), "{install:?}");
+    let stderr = String::from_utf8_lossy(&install.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "cannot read origin in {}",
+            fixture.home.join("code/plangraph").display()
+        )),
+        "{stderr}"
+    );
 }

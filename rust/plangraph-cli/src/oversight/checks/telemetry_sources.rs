@@ -31,7 +31,7 @@ pub(super) enum MergeActivity {
 pub(super) fn source_states(
     db: &Connection,
     repo: &str,
-    now: i64,
+    clock: impl FnOnce() -> i64,
     reading: &mut Reading,
 ) -> rusqlite::Result<MergeActivity> {
     let mut statement = db.prepare(
@@ -49,6 +49,7 @@ pub(super) fn source_states(
             ))
         })?
         .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+    let now = clock();
     let activity = if rows
         .get("forge_lookup")
         .is_some_and(|(state, _, checked)| state == "ok" && super::fresh_timestamp(*checked, now))
@@ -162,6 +163,7 @@ pub(super) fn sources(
     ctx: &Context<'_>,
     render: &BTreeMap<String, String>,
     reading: &mut Reading,
+    clock: impl FnOnce() -> i64,
 ) -> Result<MergeActivity, StoreError> {
     let mut collector =
         settings(ctx, &ctx.home.join(throughput::ENV_FILE)).map_err(|_| StoreError::Unreadable)?;
@@ -185,7 +187,7 @@ pub(super) fn sources(
     db.busy_timeout(Duration::from_millis(150))?;
     let snapshot = db.transaction()?;
     let repo = throughput::repository_move::published_repo(&snapshot, &collector, repo)?;
-    source_states(&snapshot, repo, ctx.now, reading).map_err(StoreError::from)
+    source_states(&snapshot, repo, clock, reading).map_err(StoreError::from)
 }
 
 #[cfg(test)]
@@ -229,7 +231,7 @@ mod tests {
         .unwrap();
         let mut reading = Reading::default();
         assert_eq!(
-            source_states(&db, "fixture/repo", 14700, &mut reading).unwrap(),
+            source_states(&db, "fixture/repo", || 14700, &mut reading).unwrap(),
             MergeActivity::CoverageUnreadable
         );
         assert!(reading

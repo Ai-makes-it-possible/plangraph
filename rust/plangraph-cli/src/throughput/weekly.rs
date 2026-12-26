@@ -5,7 +5,7 @@ use crate::{
     operator_turns::{self, Kind},
 };
 use chrono::{Datelike, Days, NaiveDate, Utc, Weekday};
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, ops::Range, path::Path, time::Duration};
 
@@ -199,9 +199,9 @@ fn report(
     }))
 }
 
-/// Write the same report to weekly landing telemetry and the evidence directory.
+/// Reserve the SQLite writer before reading and publish the same report in both stores.
 fn publish(
-    db: &Connection,
+    db: &mut Connection,
     evidence: &Path,
     repo: &str,
     end: NaiveDate,
@@ -209,7 +209,7 @@ fn publish(
 ) -> Result<(), String> {
     let document = serde_json::to_string_pretty(report).map_err(|e| e.to_string())?;
     let tx = db
-        .unchecked_transaction()
+        .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|error| error.to_string())?;
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS weekly_five_numbers (
@@ -275,7 +275,7 @@ fn execute(home: &Path, env: &Env, args: &[String]) -> Result<Value, String> {
     }
     let start = end - Days::new(7);
     let db_path = database_path(home, env);
-    let db = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+    let mut db = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_WRITE)
         .map_err(|e| format!("landing telemetry unavailable: {e}"))?;
     let _publication = pg_worker_core::lockfile::try_lock(&db_path.with_extension("weekly.lock"))
         .map_err(|e| format!("weekly report lock: {e}"))?
@@ -288,7 +288,7 @@ fn execute(home: &Path, env: &Env, args: &[String]) -> Result<Value, String> {
     };
     let mut gh = crate::ci_watch::github::Gh { repo: repo.into() };
     let report = report(&db, env, &keeper, &mut gh, repo, start, end)?;
-    publish(&db, Path::new(evidence), repo, end, &report)?;
+    publish(&mut db, Path::new(evidence), repo, end, &report)?;
     Ok(report)
 }
 

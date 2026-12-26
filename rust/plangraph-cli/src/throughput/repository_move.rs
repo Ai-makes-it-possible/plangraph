@@ -52,10 +52,29 @@ pub(in crate::throughput) fn index_keys(db: &Connection, table: &str) -> rusqlit
         return Ok(false);
     }
 
-    // Preserve immutable evidence, known coverage, and the freshest stored diagnostics.
-    let order = match table {
+    let columns = key_suffix(&other_keys(db, table)?);
+    consolidate(
+        db,
+        table,
+        &columns,
+        preservation_order(table).unwrap_or("rowid DESC"),
+        None,
+    )?;
+    let table = identifier(table);
+    let index = identifier(&index);
+    db.execute_batch(&format!(
+        "CREATE UNIQUE INDEX {index} ON {table}(repo COLLATE NOCASE{columns})"
+    ))?;
+    Ok(true)
+}
+
+/// Preserve immutable evidence, completed coverage, and the freshest stored diagnostics.
+fn preservation_order(table: &str) -> Option<&'static str> {
+    Some(match table {
         "throughput_source" => "checked DESC, rowid DESC",
-        "throughput_hourly" => "through DESC, rowid DESC",
+        "throughput_hourly" | "throughput_writer_hourly" | "throughput_quota_window" => {
+            "through DESC, rowid DESC"
+        }
         "throughput_item_landing" => "landed, rowid",
         "throughput_landing_lookup_attempt" => "attempted DESC, rowid DESC",
         "throughput_landing_membership_gap" => {
@@ -64,25 +83,42 @@ pub(in crate::throughput) fn index_keys(db: &Connection, table: &str) -> rusqlit
         "throughput_landing_membership" | "throughput_pr_time" | "throughput_quota_sample" => {
             "rowid"
         }
-        _ => "rowid DESC",
-    };
-    let columns = other_keys(db, table)?
-        .iter()
+        _ => return None,
+    })
+}
+
+/// Extend a repository identity with its remaining quoted key columns.
+fn key_suffix(keys: &[String]) -> String {
+    keys.iter()
         .map(|key| format!(",{}", identifier(key)))
-        .collect::<String>();
+        .collect()
+}
+
+/// Resolve legacy case variants before indexing or rewriting their keys.
+fn consolidate(
+    db: &Connection,
+    table: &str,
+    columns: &str,
+    order: &str,
+    repo: Option<&str>,
+) -> rusqlite::Result<usize> {
+    if table == "throughput_quota_sample" {
+        super::subscriptions::merge_case_variants(db, columns, repo)?;
+    }
     let table = identifier(table);
-    let index = identifier(&index);
-    db.execute_batch(&format!(
-        "DELETE FROM {table} WHERE rowid IN (
+    db.execute(
+        &format!(
+            "DELETE FROM {table} WHERE rowid IN (
             SELECT rowid FROM (
                 SELECT rowid, row_number() OVER (
                     PARTITION BY repo COLLATE NOCASE{columns} ORDER BY {order}
                 ) AS duplicate FROM {table}
+                WHERE ?1 IS NULL OR repo COLLATE NOCASE=?1
             ) WHERE duplicate > 1
-        );
-        CREATE UNIQUE INDEX {index} ON {table}(repo COLLATE NOCASE{columns});"
-    ))?;
-    Ok(true)
+        )"
+        ),
+        [repo],
+    )
 }
 
 /// Move only keys supported by a fresh forge redirect, before the tick reads its watermark.
@@ -119,7 +155,8 @@ pub(super) fn run(db: &Db, old: &str, new: &str) -> Result<Value, String> {
     }
 
     // The write reservation blocks other writers while VACUUM copies the committed snapshot,
-    // including committed WAL pages. Publish the backup before changing any key.
+    // including committed WAL pages. Sync the backup before changing any key and
+    // keep its cleanup guard until the move commits.
     let parent =
         db.0.parent()
             .filter(|path| !path.as_os_str().is_empty())
@@ -139,9 +176,6 @@ pub(super) fn run(db: &Db, old: &str, new: &str) -> Result<Value, String> {
         .as_file()
         .sync_all()
         .map_err(|error| format!("cannot sync telemetry backup: {error}"))?;
-    let (_, backup_path) = backup
-        .keep()
-        .map_err(|error| format!("cannot keep telemetry backup: {error}"))?;
     #[cfg(unix)]
     std::fs::File::open(parent)
         .and_then(|dir| dir.sync_all())
@@ -164,6 +198,10 @@ pub(super) fn run(db: &Db, old: &str, new: &str) -> Result<Value, String> {
         let mut collisions = transaction
             .execute(&remove_collisions, [old, new])
             .map_err(database_error)?;
+        if let Some(order) = preservation_order(&table) {
+            collisions += consolidate(&transaction, &table, &key_suffix(&keys), order, Some(old))
+                .map_err(database_error)?;
+        }
         if table == "throughput_landing_membership" {
             move_envelopes(&transaction, old, new)?;
         }
@@ -190,6 +228,9 @@ pub(super) fn run(db: &Db, old: &str, new: &str) -> Result<Value, String> {
         counts.insert(table, json!({"moved":moved,"collisions":collisions}));
     }
     transaction.commit().map_err(database_error)?;
+    let (_, backup_path) = backup
+        .keep()
+        .map_err(|error| format!("cannot keep telemetry backup: {error}"))?;
     Ok(json!({"from":old,"to":new,"backup":backup_path,"tables":counts}))
 }
 
@@ -255,4 +296,104 @@ fn move_envelopes(db: &Connection, old: &str, new: &str) -> Result<(), String> {
             .map_err(database_error)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The previous release's uncollated conflict target still matches the new unique index.
+    #[test]
+    fn telemetry_index_accepts_the_previous_hourly_upsert() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(super::super::database::SCHEMA).unwrap();
+        db.execute_batch("INSERT INTO throughput_hourly VALUES('Fixture/Repo',0,1800,1,1)")
+            .unwrap();
+        let tx = db.transaction().unwrap();
+        assert!(index_keys(&tx, "throughput_hourly").unwrap());
+        tx.execute(
+            "INSERT INTO throughput_hourly VALUES(?1,?2,?3,?4,?5)
+             ON CONFLICT(repo,bucket) DO UPDATE SET through=excluded.through, commits=excluded.commits,
+             items_closed=CASE WHEN ?6 THEN excluded.items_closed ELSE throughput_hourly.items_closed END
+             WHERE excluded.through >= throughput_hourly.through",
+            rusqlite::params!["fixture/repo", 0, 3600, 2, 2, true],
+        )
+        .unwrap();
+        let rows = super::super::database::query(
+            &tx,
+            "SELECT * FROM throughput_hourly WHERE repo COLLATE NOCASE=?1",
+            "fixture/repo",
+        )
+        .unwrap();
+        assert_eq!(
+            rows,
+            [json!({"repo":"Fixture/Repo","bucket":0,"through":3600,"commits":2,"items_closed":2})]
+        );
+    }
+
+    /// Retain higher-priority legacy evidence even when it predates a case-variant row.
+    #[test]
+    fn telemetry_index_keeps_the_authoritative_legacy_row() {
+        let mut db = Connection::open_in_memory().unwrap();
+        let tx = db.transaction().unwrap();
+        for (table, fields, first, second, winner) in [
+            ("throughput_source", "checked", "20", "10", "Fixture/Repo"),
+            (
+                "throughput_item_landing",
+                "landed",
+                "20",
+                "10",
+                "fixture/repo",
+            ),
+            (
+                "throughput_landing_lookup_attempt",
+                "attempted",
+                "20",
+                "10",
+                "Fixture/Repo",
+            ),
+            (
+                "throughput_landing_membership_gap",
+                "reason, observed_at",
+                "'membership_conflict',10",
+                "'no_merged_pr',20",
+                "Fixture/Repo",
+            ),
+            (
+                "throughput_landing_membership_gap",
+                "reason, observed_at",
+                "'no_merged_pr',10",
+                "'no_merged_pr',20",
+                "fixture/repo",
+            ),
+            (
+                "throughput_landing_membership",
+                "payload",
+                "'first'",
+                "'second'",
+                "Fixture/Repo",
+            ),
+            (
+                "throughput_pr_time",
+                "payload",
+                "'first'",
+                "'second'",
+                "Fixture/Repo",
+            ),
+        ] {
+            tx.execute_batch(&format!(
+                "CREATE TABLE {table}(repo TEXT, entry TEXT, {fields}, PRIMARY KEY(repo,entry));
+                 INSERT INTO {table} VALUES ('Fixture/Repo','same',{first}), ('fixture/repo','same',{second});"
+            ))
+            .unwrap();
+            assert!(index_keys(&tx, table).unwrap());
+            let kept = tx
+                .query_row(&format!("SELECT repo FROM {table}"), [], |row| {
+                    row.get::<_, String>(0)
+                })
+                .unwrap();
+            assert_eq!(kept, winner, "{table}");
+            tx.execute_batch(&format!("DROP TABLE {table}")).unwrap();
+        }
+    }
 }

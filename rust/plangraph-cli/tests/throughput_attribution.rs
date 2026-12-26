@@ -306,3 +306,94 @@ fn queue_batches_keep_legacy_summary_separate() {
 
 #[path = "throughput_attribution/repository_move.rs"]
 mod repository_move;
+
+/// The production collector consolidates legacy keys before rebuilding historical totals.
+#[test]
+fn collector_migrates_case_variant_history() {
+    let queue = Queue::new();
+    let db = queue.db();
+    db.execute_batch(
+        "CREATE TABLE throughput_hourly(repo TEXT,bucket INTEGER,through INTEGER,commits INTEGER,items_closed INTEGER,PRIMARY KEY(repo,bucket));
+         INSERT INTO throughput_hourly VALUES ('Fixture/Repo',0,3600,4,3),('fixture/repo',0,1800,2,1),
+             ('fixture/repo',3600,7200,5,1);
+         CREATE TABLE throughput_daily(repo TEXT,day TEXT,observed_seconds INTEGER,commits INTEGER,items_closed INTEGER,PRIMARY KEY(repo,day));
+         INSERT INTO throughput_daily VALUES ('Fixture/Repo','1970-01-01',100,100,100),
+             ('fixture/repo','1970-01-01',200,200,200);
+         CREATE TABLE throughput_writer_hourly(repo TEXT,bucket INTEGER,through INTEGER,host TEXT,running INTEGER,measured INTEGER,active INTEGER,PRIMARY KEY(repo,bucket,host));
+         INSERT INTO throughput_writer_hourly VALUES ('Fixture/Repo',0,3600,'fixture',2,2,2),
+             ('fixture/repo',0,1800,'fixture',1,1,1);
+         CREATE TABLE throughput_quota_window(repo TEXT,bucket INTEGER,through INTEGER,provider TEXT,account TEXT,window TEXT,reset INTEGER,remaining REAL,PRIMARY KEY(repo,bucket,provider,account,window));
+         INSERT INTO throughput_quota_window VALUES ('Fixture/Repo',0,3600,'fixture','account','weekly',NULL,80),
+             ('fixture/repo',0,1800,'fixture','account','weekly',NULL,40);",
+    ).unwrap();
+    queue.collect();
+    let day = db.query_row(
+        "SELECT count(*),sum(observed_seconds),sum(commits),sum(items_closed) FROM throughput_daily WHERE day='1970-01-01'",
+        [],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, row.get::<_, i64>(3)?)),
+    ).unwrap();
+    assert_eq!(day, (1, 7200, 9, 4));
+    for table in [
+        "throughput_hourly",
+        "throughput_writer_hourly",
+        "throughput_quota_window",
+    ] {
+        let hour: (i64, i64, String) = db
+            .query_row(
+                &format!("SELECT count(*),max(through),min(repo) FROM {table} WHERE bucket=0"),
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(hour, (1, 3600, "Fixture/Repo".into()), "{table}");
+    }
+}
+
+/// Repeated failed moves roll back the store and release their staged backups.
+#[test]
+fn collector_discards_failed_move_backups() {
+    let queue = Queue::new();
+    queue.collect();
+    let db = queue.db();
+    db.execute(
+        "UPDATE throughput_landing_membership SET envelope='invalid'",
+        [],
+    )
+    .unwrap();
+    let forge = queue.path("forge.json");
+    let current = "new/repo";
+    let former = fixture::REPO;
+    std::fs::write(
+        &forge,
+        std::fs::read_to_string(&forge)
+            .unwrap()
+            .replace(former, current),
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let result = queue
+            .cli()
+            .env("PLANGRAPH_THROUGHPUT_FORMER_REPO", former)
+            .args(["tick", current, fixture::PROJECT, "main", "keeper.json"])
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("invalid landing membership envelope"),
+            "{result:?}"
+        );
+    }
+    assert!(std::fs::read_dir(queue.path(".")).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("landing-before-repository-move-")
+    }));
+    let repo = db
+        .query_row("SELECT repo FROM throughput_hourly LIMIT 1", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap();
+    assert_eq!(repo, former);
+}

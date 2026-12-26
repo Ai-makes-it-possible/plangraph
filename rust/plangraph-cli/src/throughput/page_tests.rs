@@ -212,8 +212,9 @@ fn telemetry_charts_name_the_missing_source() {
     std::fs::remove_file(&path).unwrap();
     let db = Connection::open(path).unwrap();
     db.execute_batch(SCHEMA).unwrap();
+    let checked = chrono::Utc::now().timestamp();
     let states = |rows: &[(&str, &str, Option<i64>)]| {
-        crate::throughput::sources::tests_table(&db, "demo", 3 * DAY, rows);
+        crate::throughput::sources::tests_table(&db, "demo", checked, rows);
     };
     states(&[
         ("writer_records", "stale", Some(DAY)),
@@ -242,6 +243,8 @@ fn telemetry_charts_name_the_missing_source() {
         read(3 * DAY).duration.reason.as_deref(),
         Some("Writer records: unreadable.")
     );
+    db.execute("UPDATE throughput_source SET checked=?1", [3 * DAY])
+        .unwrap();
     assert_eq!(
         read(4 * DAY).merged.reason.as_deref(),
         Some("Collector: last record of 1970-01-04.")
@@ -319,7 +322,7 @@ fn telemetry_keeps_the_waiting_count_beside_the_failed_lookup() {
     crate::throughput::sources::tests_table(
         &db,
         "demo",
-        3 * DAY,
+        chrono::Utc::now().timestamp(),
         &[("forge_lookup", "unreadable", None)],
     );
     let charts = read(

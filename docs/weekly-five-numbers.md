@@ -8,6 +8,8 @@ Actions reader. Coverage and item counts use distinct hours and items under GitH
 case-insensitive repository name. The JSON on stdout contains the same report as the
 `weekly_five_numbers` row in the landing database and the private
 `OWNER/REPO/UNTIL_MONDAY_UTC.json` file in the configured evidence directory.
+Publication waits for the landing database's writer lock before reading or
+changing the weekly table, using the configured 30-second SQLite busy timeout.
 
 | Metric | Query and sample |
 | --- | --- |

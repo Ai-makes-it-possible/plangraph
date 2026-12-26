@@ -1,7 +1,7 @@
 //! Read-only UTC cohorts for the web projection; never export underlying records.
 
 use super::{
-    database::{query, Db},
+    database::{query, table_exists, Db},
     database_path, landings,
     report::accept_source,
     runs::{self, Inputs},
@@ -16,8 +16,6 @@ use std::{
     path::Path,
     time::Duration,
 };
-
-use crate::throughput::database::table_exists;
 
 #[path = "page_chart.rs"]
 mod chart;
@@ -373,7 +371,7 @@ pub(crate) fn read(
         if matches!(Db::observed_through(&tx, repo), Ok(None)) {
             charts.explain_empty(COLLECTOR_INACTIVE);
         }
-        charts.read_sources(&tx, repo, *window.end());
+        charts.read_sources(&tx, repo, chrono::Utc::now().timestamp());
         Ok(heads)
     }) {
         Ok(heads) => heads,

@@ -66,7 +66,7 @@ fn telemetry_source_findings_keep_identity_and_clear() {
     }
     let observe = || {
         let mut reading = Reading::default();
-        source_states(&db, "fixture/repo", NOW, &mut reading).unwrap();
+        source_states(&db, "fixture/repo", || NOW, &mut reading).unwrap();
         reading
     };
     let to = ["overseer".into()];
@@ -112,12 +112,12 @@ fn telemetry_source_findings_keep_identity_and_clear() {
         .unwrap();
     }
     assert_eq!(
-        source_states(&db, "fixture/repo", NOW, &mut Reading::default()).unwrap(),
+        source_states(&db, "fixture/repo", || NOW, &mut Reading::default()).unwrap(),
         MergeActivity::Quiet
     );
     db.execute("INSERT INTO throughput_landing_membership_gap VALUES ('fixture/repo',?1,'queue_association_unavailable')", [NOW - 1]).unwrap();
     assert_eq!(
-        source_states(&db, "fixture/repo", NOW, &mut Reading::default()).unwrap(),
+        source_states(&db, "fixture/repo", || NOW, &mut Reading::default()).unwrap(),
         MergeActivity::Busy
     );
     let data = json!({"healthy":healthy.healthy});
@@ -220,7 +220,7 @@ impl Fixture {
         if dispatch {
             super::super::evaluate(&ctx)
         } else {
-            evaluate(&ctx)
+            evaluate_with_clock(&ctx, || self.now)
         }
         .unwrap()
     }
@@ -228,17 +228,22 @@ impl Fixture {
 /// The registered check signals a publication older than the limit and clears it on refresh.
 #[test]
 fn telemetry_dispatch_signals_old_publication() {
-    let fixture = Fixture::new(NOW);
-    for stamp in [NOW - COLLECTOR_LIMIT - 1, NOW + 3600] {
-        fixture.publish(Some(NOW), stamp);
+    let now = Utc::now().timestamp();
+    let mut fixture = Fixture::new(now);
+    for stamp in [now - COLLECTOR_LIMIT - 60, now + 3600] {
+        fixture.publish(Some(now), stamp);
         let read = fixture.read(true);
         assert!(read.complete);
         assert_eq!(read.signals.len(), 1);
         assert_eq!(read.signals[0].subject, "publication");
     }
-    fixture.publish(Some(NOW), NOW);
-    assert!(super::super::known_absences(ID, &fixture.read(true).data).contains(&"publication"));
+    fixture.publish(Some(now), now);
+    fixture.now -= 1;
+    let fresh = fixture.read(true);
+    assert!(fresh.complete && fresh.signals.is_empty());
+    assert!(super::super::known_absences(ID, &fresh.data).contains(&"publication"));
 }
+
 /// An unreadable source schema is reported even when publication and charts are healthy.
 #[test]
 fn telemetry_evaluate_reports_unreadable_store() {
@@ -337,7 +342,7 @@ fn telemetry_evaluate_withholds_missing_hour_before_collector_tick() {
 /// Preserve a longstanding chart finding through a quiet reading and clear it on fresh data.
 #[test]
 fn telemetry_evaluate_quiet_keeps_open_chart_until_fresh() {
-    let now = NOW + 20 * 60;
+    let now = Utc::now().timestamp();
     let fixture = Fixture::new(now);
     fixture.publish(None, now);
     let recipients = ["overseer".into()];

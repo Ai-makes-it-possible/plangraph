@@ -994,6 +994,7 @@ GitHub tool for it: the site config's `land_app.issuer` and the App's private ke
   after publishing the release binaries. The preview names settings files it
   would prepare, including during a candidate rollout. The five-numbers family
   reports required-setting failures on stderr and reports quota availability
-  separately. Settings file I/O failures roll back the [telemetry refresh](throughput-telemetry.md).
+  separately. Settings file I/O failures roll back the release, including its
+  [telemetry settings](throughput-telemetry.md).
 - `plangraph-cli` checks a web address of the [owner web settings](owner-web.md#configuration) with the
   `url` crate, by the rules that a browser applies to it.

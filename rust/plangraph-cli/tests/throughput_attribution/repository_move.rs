@@ -257,7 +257,7 @@ fn telemetry_repository_rename_repairs_settings_and_moves_rows_once() {
         1
     );
     assert_eq!(
-        count("SELECT count(*) FROM landing WHERE repo COLLATE NOCASE='fixture/repo'"),
+        count("SELECT count(*) FROM landing WHERE repo='fixture/repo'"),
         2
     );
 

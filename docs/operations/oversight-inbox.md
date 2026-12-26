@@ -43,7 +43,8 @@ finding remains readable from the inbox.
 The `telemetry.freshness` check withholds new merge-chart findings during quiet
 coverage or while a recent hour is waiting for the collector. A recorded
 landing only counts as activity once its hour has been collected. Future
-publication or source times are invalid. A chart finding clears on a fresh
+publication or source times are invalid at the time each input is read.
+A chart finding clears on a fresh
 observation. SQLite lock contention defers that reading. If coverage is unreadable,
 chart and source freshness are assessed from the evidence that was read.
 

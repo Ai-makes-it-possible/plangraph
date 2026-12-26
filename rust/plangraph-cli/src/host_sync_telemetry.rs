@@ -21,9 +21,17 @@ pub(super) fn origin(checkout: &Path) -> io::Result<String> {
     pg_worker_core::host_command::isolate_git(&mut git);
     git.current_dir(checkout)
         .args(["remote", "get-url", "origin"]);
-    let remote = pg_worker_core::host_command::output(&mut git, std::time::Duration::from_secs(2))?;
-    crate::ci_watch::github::repository(String::from_utf8_lossy(&remote).trim())
-        .map_err(io::Error::other)
+    pg_worker_core::host_command::output(&mut git, std::time::Duration::from_secs(2))
+        .and_then(|remote| {
+            crate::ci_watch::github::repository(String::from_utf8_lossy(&remote).trim())
+                .map_err(io::Error::other)
+        })
+        .map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("cannot read origin in {}: {error}", checkout.display()),
+            )
+        })
 }
 
 /// Read one simple named assignment while retaining its byte position for a verified repair.
