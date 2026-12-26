@@ -147,8 +147,8 @@ reads a changed contract is evidence in the scope of that definition file, never
 a scope of its own; a scope holds at most twelve definition files. Findings are deduplicated and each needs a check
 against the pinned checkout before it is passed to the writer.
 
-A provider answer of HTTP 410 or 401, or one that says the model is deprecated or
-unknown, is permanent. A leg whose model is gone (410, deprecated, unknown) is
+A provider's HTTP 410, HTTP 401, model retirement notice, or error starting with
+`unknown model` is permanent. HTTP 5xx stays temporary. A leg whose model is gone is
 refused for the rest of the writer run: every part takes the next leg, the refused
 attempt does not use up the part's retry budget, and the receipt lists the leg,
 model and answer in `refused_legs`. A review that is not split does the same: the
@@ -220,6 +220,8 @@ for this implementation.
 Counted split review requires two distinct serving families on each exact
 manifest scope. Different scopes may receive different pairs from the
 [required review seat chain](routing.md#required-review-seat-chain).
+The native writer retries a missing verdict when a scope lacks either required seat,
+even if another seat reported missing test evidence.
 `chain_seat_legs` returns the legs from the admitted route that the required
 chain seats, in chain order.
 A witnessed negative verdict still blocks a scope with two passes. Guard

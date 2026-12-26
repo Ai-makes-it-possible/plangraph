@@ -1,6 +1,6 @@
 entry_points = [
-    "rust/pg-spawnd/src/native_writer.rs::run",
-    "rust/pg-spawnd/src/native_writer.rs::run_recheck",
+    "rust/pg-spawnd/src/native_writer_lifecycle.rs::run",
+    "rust/pg-spawnd/src/native_writer_lifecycle.rs::run_recheck",
 ]
 invariants = [
     "A review judges the exact commit submitted for publication.",

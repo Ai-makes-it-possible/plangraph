@@ -36,12 +36,23 @@ test("a saved answer is kept", async ({ page, request }) => {
     }
   })
 
-  await page.goto(`${base}/#/questions/demo:ASK`)
+  const start = await page.goto(`${base}/#/questions/demo:ASK`)
+  const build = await page.locator('meta[name="plangraph-build"]').getAttribute("content")
+  expect(build).toBeTruthy()
+  expect(build).toMatch(/^[0-9a-f]{10}$/)
+  expect(await start?.text()).toContain(`<meta name="plangraph-build" content="${build}">`)
+  await expect(page.getByTestId("build-stamp")).toContainText(`build ${build}`)
   await choose(page, "Yes")
   await save(page)
   await expect(status(page)).toHaveText(savedAs("owner"))
   await page.reload()
   await expect(mine(page)).toHaveText("Your answer: Yes")
+
+  for (const width of [390, 1400]) {
+    await page.setViewportSize({ width, height: 844 })
+    await expect(mine(page)).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+  }
 
   await run("restart")
   await page.reload()

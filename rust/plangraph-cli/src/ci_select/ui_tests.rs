@@ -177,6 +177,43 @@ fn ci_select_ui_change_selects_no_other_suite_and_no_local_run() {
     assert!(!selection::budget(None, [true; 8])[UI]);
 }
 
+/// The browser save proof must reach the existing required UI job from all its callers.
+#[test]
+fn ci_select_ui_reaches_the_real_save_path_and_rejects_a_failed_proof() {
+    for path in [
+        "ui/src/data/send.ts",
+        "rust/plangraph-cli/src/owner_web/requests.rs",
+        "src/plangraph/keeper/store_answer.py",
+        "src/plangraph/keeper/store_messages.py",
+        "rust/plangraph-cli/tests/owner_web/kept.rs",
+        "rust/plangraph-cli/tests/owner_web.rs",
+        "rust/worker-core/src/test_postgres.rs",
+        "rust/test_support/keeper_postgres.rs",
+        "rust/test_support/python.rs",
+        "rust/test_support/cargo_manifest.rs",
+        "tools/pgtest.py",
+        "src/plangraph/fleet_bus/contract.py",
+        "src/plangraph/inbox/routes.py",
+        "src/plangraph/__init__.py",
+        "src/plangraph/_loaded_identity.py",
+        "src/plangraph/views.py",
+        "src/plangraph/views_graph.py",
+        "deploy/keeper-proxy/nginx.conf",
+        "rust/pg-page-check/src/next.rs",
+    ] {
+        assert!(select(&[path])[UI], "{path}");
+    }
+    let [.., selected, full] = select(&["rust/test_support/python.rs"]);
+    assert_eq!(
+        gate::problems(
+            &needs(full, selected, Some("failure")),
+            full,
+            "pull_request"
+        ),
+        ["ui: failure"]
+    );
+}
+
 /// Every job green, with the interface selected or not and its job ending as given.
 fn needs(full: bool, selected: bool, result: Option<&str>) -> Value {
     let mut outputs = json!({"full": full.to_string()});
