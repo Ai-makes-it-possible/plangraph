@@ -1,8 +1,8 @@
 //! Simulated Codex failures that drive the native writer retry and quota paths.
 use super::{commit, emit, git, session};
-use chrono::{DateTime, Datelike, Utc};
+use chrono::{Datelike, Local};
 use serde_json::json;
-use std::{fs, path::Path, process, time::SystemTime};
+use std::{fs, path::Path, process};
 
 /// Simulate missing output, a failed process or a killed session with a saved commit.
 pub(super) fn interrupted_turn(prompt: &str, output: &mut fs::File) {
@@ -58,9 +58,9 @@ pub(super) fn interrupted_turn(prompt: &str, output: &mut fs::File) {
     }
 }
 
-/// Report a quota reset three days in the future in the provider's expected format.
+/// Report a quota reset three local calendar days in the future.
 pub(super) fn quota_stop(output: &mut fs::File) -> ! {
-    let at = DateTime::<Utc>::from(SystemTime::now()) + chrono::Days::new(3);
+    let at = Local::now().naive_local() + chrono::Days::new(3);
     let day = at.day();
     let ordinal = match (day % 100, day % 10) {
         (11..=13, _) => "th",
