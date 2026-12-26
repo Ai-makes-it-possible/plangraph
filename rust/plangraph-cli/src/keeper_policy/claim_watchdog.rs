@@ -26,6 +26,17 @@ struct Idle {
     alert: bool,
 }
 
+#[derive(Deserialize)]
+struct Pending {
+    pending: Vec<Notice>,
+}
+
+#[derive(Deserialize)]
+struct Notice {
+    id: i64,
+    notice: Idle,
+}
+
 /// The scheduled entry point retains independent reporting and exit status for both checks.
 pub(super) fn run(args: &[String]) -> i32 {
     let (config, shadow) = match args {
@@ -51,21 +62,30 @@ pub(super) fn run(args: &[String]) -> i32 {
         eprintln!("claim watchdog: critical-path check failed");
     }
     let env: Env = std::env::vars().collect();
-    let live = scan(config, &env, shadow);
+    let keeper = SlowKeeper {
+        env: &env,
+        max_time_secs: 60,
+    };
+    let live = scan(&keeper, config, &env, shadow);
     if let Err(error) = &live {
         eprintln!("claim watchdog: live-lease check failed: {error}");
     }
     i32::from(!critical || live.is_err())
 }
 
-/// Page through bounded observations, publishing each result before requesting more work.
-fn scan(config: &Path, env: &Env, shadow: bool) -> Result<(), String> {
-    let keeper = SlowKeeper {
-        env,
-        max_time_secs: 60,
-    };
+/// Retry pending notices first, then page through observations and deliver each page's alerts.
+pub(super) fn scan(
+    keeper: &impl Transport,
+    config: &Path,
+    env: &Env,
+    shadow: bool,
+) -> Result<(), String> {
     let mut after = String::new();
+    let mut pending_after = 0;
     let mut failed = false;
+    if !shadow {
+        failed |= delivery_failed(drain_pending(keeper, config, env, &mut pending_after));
+    }
     loop {
         let mut body = json!({"shadow":shadow});
         if !after.is_empty() {
@@ -73,9 +93,23 @@ fn scan(config: &Path, env: &Env, shadow: bool) -> Result<(), String> {
         }
         let digest: Digest = serde_json::from_value(keeper.call("claim_watchdog", Some(body))?)
             .map_err(|_| "invalid live-lease digest")?;
-        if let Err(error) = publish(config, env, &digest) {
-            eprintln!("claim watchdog: {error}");
-            failed = true;
+        render(&digest);
+        if !shadow {
+            if digest
+                .idle_claims
+                .iter()
+                .any(|row| row.action == "released")
+            {
+                failed |= delivery_failed(drain_pending(keeper, config, env, &mut pending_after));
+            }
+            failed |= delivery_failed(deliver(
+                config,
+                env,
+                digest
+                    .idle_claims
+                    .iter()
+                    .filter(|row| row.alert && row.action != "released"),
+            ));
         }
         failed |= digest.idle_claims.iter().any(|row| {
             matches!(
@@ -96,11 +130,65 @@ fn scan(config: &Path, env: &Env, shadow: bool) -> Result<(), String> {
     }
 }
 
+/// Advance the cursor even on a refusal so later notices can still be sent this run.
+fn drain_pending(
+    keeper: &impl Transport,
+    config: &Path,
+    env: &Env,
+    after: &mut i64,
+) -> Result<(), String> {
+    let mut failed = false;
+    loop {
+        let reply = keeper.call(
+            "claim_watchdog",
+            Some(json!({"delivery":{"pending_after":*after}})),
+        )?;
+        let page: Pending =
+            serde_json::from_value(reply).map_err(|_| "invalid pending claim notices")?;
+        if page.pending.is_empty() {
+            break;
+        }
+        for Notice { id, notice } in page.pending {
+            if id <= *after || notice.action != "released" {
+                return Err("invalid pending claim notice identity".into());
+            }
+            *after = id;
+            if delivery_failed(deliver(config, env, std::iter::once(&notice))) {
+                failed = true;
+                continue;
+            }
+            let result = keeper.call("claim_watchdog", Some(json!({"delivery":{"accepted":id}})));
+            failed |= delivery_failed(result.and_then(|reply| {
+                if reply["accepted"] == id {
+                    Ok(())
+                } else {
+                    Err("invalid claim notice acknowledgement".into())
+                }
+            }));
+        }
+    }
+    if failed {
+        Err("pending claim notices remain for the next run".into())
+    } else {
+        Ok(())
+    }
+}
+
+/// Log a failed delivery or acknowledgement and let the current scan continue.
+fn delivery_failed(result: Result<(), String>) -> bool {
+    if let Err(error) = result {
+        eprintln!("claim watchdog: {error}");
+        true
+    } else {
+        false
+    }
+}
+
 #[derive(Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 struct Delivery(String, i64, i64, String, #[serde(default)] bool);
 
-/// Render shadow actions regardless of delivery. Persist each recipient's successful dispatch.
-fn publish(config: &Path, env: &Env, digest: &Digest) -> Result<(), String> {
+/// Render shadow and live actions regardless of delivery.
+fn render(digest: &Digest) {
     println!(
         "{}",
         json!({"claim_watchdog":"scan","idle_claims":digest.idle_claims.len()})
@@ -112,7 +200,16 @@ fn publish(config: &Path, env: &Env, digest: &Digest) -> Result<(), String> {
             "holder":row.holder,"idle_hours":row.idle_hours})
         );
     }
-    if !digest.idle_claims.iter().any(|row| row.alert) {
+}
+
+/// Send idle alerts or pending notices and persist each recipient's successful dispatch.
+fn deliver<'a>(
+    config: &Path,
+    env: &Env,
+    rows: impl Iterator<Item = &'a Idle>,
+) -> Result<(), String> {
+    let mut rows = rows.peekable();
+    if rows.peek().is_none() {
         return Ok(());
     }
     let home = std::env::var_os("HOME")
@@ -129,7 +226,7 @@ fn publish(config: &Path, env: &Env, digest: &Digest) -> Result<(), String> {
         Err(_) => return Err("claim watchdog delivery state is unreadable".into()),
     };
     let mut refused = Vec::new();
-    for row in digest.idle_claims.iter().filter(|row| row.alert) {
+    for row in rows {
         let observed = row.last_work.ok_or("missing claim work timestamp")?;
         let last_work =
             chrono::DateTime::from_timestamp(observed, 0).ok_or("invalid claim work timestamp")?;

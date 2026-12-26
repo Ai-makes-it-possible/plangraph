@@ -1,6 +1,9 @@
 //! Keep successful renewals and work distinct at the existing lease writer.
 mod watchdog;
 
+#[cfg(test)]
+pub(super) use watchdog::evaluate;
+
 use super::{
     batch::{invoke, method},
     deployment::query,
@@ -142,7 +145,9 @@ fn episode(py: &Python, store: &Object<'_>, claim: &Claim) -> Result<Option<Epis
         match kind.as_str() {
             "claimed" | "item_reopened" | "legacy_state_set" => {
                 if payload["claimed_by"].as_str() != claim.claimed_by.as_deref()
-                    || (kind == "legacy_state_set" && payload["state"] != "claimed")
+                    || (reset.is_none()
+                        && kind == "legacy_state_set"
+                        && payload["state"] != "claimed")
                 {
                     return Ok(None);
                 }

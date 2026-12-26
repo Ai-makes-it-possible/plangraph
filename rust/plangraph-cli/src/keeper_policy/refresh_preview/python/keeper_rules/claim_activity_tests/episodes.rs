@@ -64,6 +64,7 @@ fn claim_activity_review_returns_reopen_edits_and_bound_runs_reset_idle() {
         ("item_reopened", 30),
         ("item_defined", 40),
         ("legacy_state_set", 50),
+        ("legacy_review_return", 60),
     ] {
         advance(hour - 7);
         if matches!(kind, "changes_requested" | "review_withdrawn") {
@@ -78,9 +79,22 @@ fn claim_activity_review_returns_reopen_edits_and_bound_runs_reset_idle() {
             "item_reopened" | "legacy_state_set" => {
                 json!({"state":"claimed","epoch":epoch,"claimed_by":"lead"})
             }
+            "review_withdrawn" => {
+                json!({"decision_id":"D-1","lease_until":"2027-03-01T00:00:00Z","epoch":epoch,"round":1})
+            }
             _ => json!({"state":"claimed","epoch":epoch}),
         };
-        append(kind, payload);
+        if kind == "legacy_review_return" {
+            advance(hour - 7);
+            append(
+                "legacy_state_set",
+                json!({"state":"in_review","epoch":epoch,"claimed_by":"lead"}),
+            );
+            advance(hour);
+            append("changes_requested", payload);
+        } else {
+            append(kind, payload);
+        }
         fixture.sql(&format!("UPDATE items SET epoch={epoch}, lease_until='2027-03-01T00:00:00Z' WHERE key='demo:LAMPS'"));
         assert_eq!(
             watchdog(&py, &fixture, "router", false).unwrap()["idle_claims"],
@@ -92,7 +106,7 @@ fn claim_activity_review_returns_reopen_edits_and_bound_runs_reset_idle() {
         assert_eq!(renew(epoch)["idle_hours"], 3.0, "{kind}");
     }
     let run = "fixture-run";
-    let ts = chrono::DateTime::from_timestamp(START + 53 * 3600, 0)
+    let ts = chrono::DateTime::from_timestamp(START + 63 * 3600, 0)
         .unwrap()
         .to_rfc3339();
     fixture.sql(&format!("INSERT INTO run_tokens(id,token_sha256,key,project,epoch,role,run_id,created_at,expires_at) VALUES(1,'fixture','demo:LAMPS','demo',{epoch},'writer','{run}','{ts}','2027-03-01T00:00:00Z')"));

@@ -1,4 +1,6 @@
 //! Recheck live, renewed claim episodes before applying the opt-in release.
+mod hold;
+mod notices;
 mod refs;
 
 use super::{activity, audit, scalar, Log, COMMIT};
@@ -13,10 +15,7 @@ use crate::keeper_policy::refresh_preview::python::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{
-    collections::BTreeMap,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 const VERB: &str = "claim_watchdog";
 const CLAIM_BUDGET: Duration = Duration::from_secs(8);
@@ -39,6 +38,7 @@ struct Request {
     shadow: bool,
     #[serde(default)]
     after: String,
+    delivery: Option<notices::Request>,
 }
 
 /// Register a controller-only operation through the existing Store audit transport.
@@ -79,7 +79,7 @@ unsafe extern "C" fn watch(policy: Raw, args: Raw) -> Raw {
                 return refused(
                     py,
                     "validation",
-                    "expected optional boolean shadow and string after",
+                    "expected optional boolean shadow, string after or delivery request",
                 )
             }
         };
@@ -99,6 +99,22 @@ unsafe extern "C" fn watch(policy: Raw, args: Raw) -> Raw {
                 "claim watchdog requires the configured routing principal",
             );
         }
+        if let Some(delivery) = request.delivery {
+            if request.shadow || !request.after.is_empty() {
+                return refused(py, "validation", "delivery cannot be combined with a scan");
+            }
+            if trusted {
+                return notices::handle(py, &store, &principal, delivery);
+            }
+            if matches!(delivery, notices::Request::PendingAfter(_)) {
+                return py.json(&json!({"pending":[]})).map(Some);
+            }
+            return refused(
+                py,
+                "forbidden",
+                "delivery requires the configured routing principal",
+            );
+        }
         let report = evaluate(
             py,
             &store,
@@ -106,21 +122,22 @@ unsafe extern "C" fn watch(policy: Raw, args: Raw) -> Raw {
             &request.after,
             settings.alerts && trusted && !request.shadow,
             settings.release && trusted && !request.shadow,
+            Instant::now() + PAGE_BUDGET,
         )?;
         py.json(&report).map(Some)
     })
 }
 
 /// Give each candidate a full I/O budget and resume on the first unvisited key in the next page.
-fn evaluate(
+pub(in crate::keeper_policy::refresh_preview::python) fn evaluate(
     py: &Python,
     store: &Object<'_>,
     principal: &Object<'_>,
     after: &str,
     alert: bool,
     apply: bool,
+    deadline: Instant,
 ) -> Result<Value> {
-    let deadline = Instant::now() + PAGE_BUDGET;
     let rows = query(
         py,
         store,
@@ -198,7 +215,11 @@ fn check_claim<'py>(
             &claim,
             facts.acquired,
             Instant::now() + CLAIM_BUDGET,
-            || decisions.as_ref().map(|adapter| held(py, adapter, &claim)),
+            || {
+                decisions
+                    .as_ref()
+                    .map(|adapter| hold::expiry(py, adapter, &claim))
+            },
         )
     });
     let Ok(scanned) = scanned else {
@@ -291,6 +312,18 @@ fn settle<'py>(
         Some(Err(_)) => return Ok(Some("hold_unreadable")),
         None => return Ok(Some("idle")),
     }
+    let decisions = store.method("_adapter", &[&py.text("decisions")?])?;
+    match refs::bounded(py, Instant::now() + CLAIM_BUDGET, || {
+        hold::expiry(py, &decisions, &claim)
+    }) {
+        Ok(Some(expiry)) if expiry > clock => return Ok(Some("held")),
+        Ok(_) => {}
+        Err(_) => return Ok(Some("hold_unreadable")),
+    }
+    let (now, clock) = current_time(py, store)?;
+    if !claim.live(clock) {
+        return Ok(None);
+    }
     let reason = format!(
         "Claim epoch {} released after {:.2}h idle despite renewal",
         claim.epoch,
@@ -317,64 +350,11 @@ fn settle<'py>(
         "_release_claim",
         &[principal, &item, &py.json(&payload)?, &now],
     )?;
+    notices::record_release(py, store, principal, &now, &claim, facts.last_work, idle)?;
     let none = py.module("builtins")?.attr("None")?;
     store.method(
         "_record_claim_train",
         &[&key, &py.json(&claim.epoch)?, &none],
     )?;
     Ok(Some("released"))
-}
-
-/// Read the latest valid expiry. A malformed hold naming this claim fences release.
-fn held(py: &Python, adapter: &Object<'_>, claim: &Claim) -> Result<Option<i64>> {
-    if !adapter.attr_or_none("_from_origin")?.truth()? {
-        return Err("protected decision log is unavailable".into());
-    }
-    let Some(rows) = adapter
-        .attr("_rows_strict")?
-        .call_preserving_error(&[], || Ok(()))?
-    else {
-        py.clear_exception();
-        return Err("protected decision log is unreadable".into());
-    };
-    let module = py.module("plangraph.keeper.evidence_decisions")?;
-    let retired: BTreeMap<String, String> =
-        module.method("superseded_map", &[&rows])?.decode_json()?;
-    let rows: BTreeMap<String, Vec<String>> = rows.decode_json()?;
-    let mut latest = None;
-    for (id, lines) in rows {
-        if retired.contains_key(&id) {
-            continue;
-        }
-        for line in &lines {
-            let cell = py.decode(&module.method("_decision_cell", &[&py.text(line)?])?)?;
-            let parts: Vec<_> = cell
-                .trim()
-                .trim_matches(['`', '*', '_'])
-                .split_whitespace()
-                .map(|part| part.trim_matches(['`', '*']))
-                .collect();
-            let ["HOLD", "idle-claim", key, tail @ ..] = parts.as_slice() else {
-                continue;
-            };
-            if *key != claim.key {
-                continue;
-            }
-            let [epoch, until] = tail else {
-                return Err("invalid claim hold syntax".into());
-            };
-            let epoch = epoch
-                .parse::<i64>()
-                .map_err(|_| "invalid claim hold epoch")?;
-            if epoch != claim.epoch {
-                continue;
-            }
-            let until = seconds(until).ok_or("invalid claim hold expiry")?;
-            if lines.len() != 1 {
-                return Err("ambiguous claim hold decision".into());
-            }
-            latest = latest.max(Some(until));
-        }
-    }
-    Ok(latest)
 }

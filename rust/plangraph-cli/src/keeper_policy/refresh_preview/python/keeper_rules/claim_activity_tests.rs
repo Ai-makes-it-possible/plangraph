@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 const START: i64 = 1_800_000_000;
 const KEY: &str = "demo:LAMPS";
 
+mod boundaries;
 mod episodes;
 
 /// Set the fixture's clock without altering timers or elapsed time on the host.
@@ -99,6 +100,32 @@ fn watchdog<'py>(
     role: &str,
     shadow: bool,
 ) -> Result<Value, String> {
+    watchdog_request(py, fixture, role, &json!({"shadow":shadow}))
+}
+
+/// Dispatch any watchdog request body through the installed route.
+fn watchdog_request<'py>(
+    py: &'py Python,
+    fixture: &Fixture<'py>,
+    role: &str,
+    body: &Value,
+) -> Result<Value, String> {
+    let handler = keeper_handler(py, fixture);
+    let verb = py.text("claim_watchdog").unwrap();
+    let body = py.json(body).unwrap();
+    let principal = fixture.principal(role);
+    let result = handler
+        .attr("_write")
+        .unwrap()
+        .call_preserving_error(&[&verb, &body, &principal], || Ok(()))
+        .unwrap();
+    result
+        .map(|reply| reply.decode_json().unwrap())
+        .ok_or_else(|| py.exception_summary().unwrap())
+}
+
+/// Use Keeper's real read and write dispatch with the fixture Store.
+fn keeper_handler<'py>(py: &'py Python, fixture: &Fixture<'py>) -> Object<'py> {
     let module = py.module("plangraph.keeper.api").unwrap();
     let class = module.attr("KeeperHandler").unwrap();
     let handler = class.attr("__new__").unwrap().call(&[&class], &[]).unwrap();
@@ -109,17 +136,7 @@ fn watchdog<'py>(
         .unwrap();
     server.set("store", &fixture.store).unwrap();
     handler.set("server", &server).unwrap();
-    let verb = py.text("claim_watchdog").unwrap();
-    let body = py.json(&json!({"shadow":shadow})).unwrap();
-    let principal = fixture.principal(role);
-    let result = handler
-        .attr("_write")
-        .unwrap()
-        .call_preserving_error(&[&verb, &body, &principal], || Ok(()))
-        .unwrap();
-    result
-        .map(|reply| reply.decode_json().unwrap())
-        .ok_or_else(|| py.exception_summary().unwrap())
+    handler
 }
 
 /// Supply deterministic local refs and a protected decision read for the daemon bindings.
@@ -360,6 +377,14 @@ fn claim_activity_watchdog_uses_current_epoch_and_commits_one_release_incident()
     assert_eq!(failed["idle_claims"][0]["action"], "check_failed");
     assert_eq!(fixture.show(KEY)["state"], "claimed");
     assert_eq!(fixture.text_of("SELECT CAST(COUNT(*) AS TEXT) FROM events WHERE key='demo:LAMPS' AND type='incident_appended'"), "0");
+    let pending = watchdog_request(
+        &py,
+        &fixture,
+        "router",
+        &json!({"delivery":{"pending_after":0}}),
+    )
+    .unwrap();
+    assert_eq!(pending["pending"], json!([]));
     fixture.store.set("_record_claim_train", &original).unwrap();
 
     let released = watchdog(&py, &fixture, "router", false).unwrap();

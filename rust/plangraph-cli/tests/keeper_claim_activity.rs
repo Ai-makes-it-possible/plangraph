@@ -12,24 +12,41 @@ fn scheduled_claim_watchdog_delivers_one_message_per_recipient() {
     let keeper = root.join("keeper.json");
     let reply = root.join("reply.json");
     let next = root.join("next.json");
+    let pending = root.join("pending.json");
     let deliveries = root.join("deliveries");
     let site = root.join("site.toml");
     let python = root.join("critical");
     fs::write(&site, "[paths]\nfleet_msg = '~/fleet-msg'\n").unwrap();
     fs::write(root.join("fixture.token"), "fixture").unwrap();
     write_executable(&python, "#!/bin/sh\n[ \"$1:$2:$3\" = '-m:plangraph.keeper.crit_path_stall:--config' ] || exit 2\nprintf '%s\\n' 'critical-path-stall fixture'\n");
-    write_executable(root.join("curl"), "#!/bin/sh\ncase \"$*\" in */v1/claim_watchdog*) ;; *) exit 2;; esac\ncase \"$*\" in *'\"after\":\"demo:LAMPS\"'*) reply=$(cat \"$FIXTURE_NEXT\");; *) reply=$(cat \"$FIXTURE_REPLY\");; esac\nprintf '%s\\n200\\napplication/json\\n%s' \"$reply\" \"${#reply}\"\n");
+    write_executable(
+        root.join("curl"),
+        r#"#!/bin/sh
+case "$*" in */v1/claim_watchdog*) ;; *) exit 2;; esac
+case "$*" in
+    *'"pending_after":0'*) reply=$(cat "$FIXTURE_PENDING" 2>/dev/null) || reply='{"pending":[]}';;
+    *'"pending_after":'*) reply='{"pending":[]}';;
+    *'"accepted":1'*) rm -f "$FIXTURE_PENDING"; reply='{"accepted":1}';;
+    *'"after":"demo:LAMPS"'*) reply=$(cat "$FIXTURE_NEXT");;
+    *) reply=$(cat "$FIXTURE_REPLY");;
+esac
+printf '%s\n200\napplication/json\n%s' "$reply" "${#reply}"
+"#,
+    );
     write_executable(root.join("fleet-msg"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FIXTURE_DELIVERIES\"\nprintf '%s\\n' 'sent aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa seq=1'\n");
     let set_reply = |last_work, alert, action| {
-        fs::write(
-            &reply,
-            json!({"idle_claims":[{
-                "key":"demo:LAMPS","epoch":2,"holder":"fixture-writer","idle_hours":3.0,
-                "last_work":last_work,"action":action,"alert":alert
-            }]})
-            .to_string(),
-        )
-        .unwrap()
+        let notice = json!({
+            "key":"demo:LAMPS","epoch":2,"holder":"fixture-writer","idle_hours":3.0,
+            "last_work":last_work,"action":action,"alert":alert
+        });
+        fs::write(&reply, json!({"idle_claims":[notice]}).to_string()).unwrap();
+        if action == "released" {
+            fs::write(
+                &pending,
+                json!({"pending":[{"id":1,"notice":notice}]}).to_string(),
+            )
+            .unwrap();
+        }
     };
     let run = |successful| {
         let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
@@ -47,6 +64,7 @@ fn scheduled_claim_watchdog_delivers_one_message_per_recipient() {
             .env("PLANGRAPH_SITE_CONFIG", &site)
             .env("FIXTURE_REPLY", &reply)
             .env("FIXTURE_NEXT", &next)
+            .env("FIXTURE_PENDING", &pending)
             .env("FIXTURE_DELIVERIES", &deliveries)
             .output()
             .unwrap();
