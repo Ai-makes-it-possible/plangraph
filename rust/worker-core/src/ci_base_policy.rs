@@ -20,7 +20,7 @@ const QUEUE_REF: &str = "gh-readonly-queue/main/pr-";
 const FETCH_LIMIT: Duration = Duration::from_secs(60);
 const MAX_ANCESTORS: usize = 10;
 /// Source prefixes shared with `ci select-by-base`. The ancestor walk also checks build configuration.
-pub const SOURCES: [&str; 18] = [
+pub const SOURCES: [&str; 20] = [
     "rust/plangraph-cli/Cargo.toml",
     "rust/plangraph-cli/src/ci_select/",
     "rust/plangraph-cli/src/ci_watch/github.rs",
@@ -30,10 +30,12 @@ pub const SOURCES: [&str; 18] = [
     "rust/plangraph-cli/src/lib.rs",
     "rust/plangraph-cli/src/live_page.rs",
     "rust/plangraph-cli/src/main.rs",
+    "rust/plangraph-cli/src/paths.rs",
     "rust/plangraph-cli/src/writer_gates.rs",
     "rust/worker-core/src/ci_docs_only.rs",
     "rust/worker-core/src/git",
     "rust/worker-core/src/host_command",
+    "rust/worker-core/src/lockfile",
     "rust/worker-core/src/writer_docs_map",
     "rust/worker-core/src/ci_base_policy.rs",
     "rust/plangraph-cli/build.rs",
