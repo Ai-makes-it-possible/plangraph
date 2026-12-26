@@ -64,7 +64,8 @@ printf '{"items":[]}\n200'
         ("PG_URL".into(), "http://fixture.invalid".into()),
         ("PG_TOKEN_FILE".into(), at("token").display().to_string()),
     ]);
-    crate::feeder::sources::runs(&env, dir.path(), dir.path(), dir.path(), false, None).unwrap();
+    crate::feeder::sources::runs(&env, dir.path(), dir.path(), dir.path(), false, false, None)
+        .unwrap();
     let asked = std::fs::read_to_string(at("asked")).unwrap();
     assert!(
         asked.lines().any(|query| query == DISCOVERY_SNAPSHOT),

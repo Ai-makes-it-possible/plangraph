@@ -2,6 +2,7 @@
 //! Unknown Python-owned fields are preserved; callers save after updating fields.
 pub mod activity;
 pub mod capture;
+pub mod ended_runs;
 pub mod finalize;
 pub mod group;
 #[cfg(target_os = "linux")]
