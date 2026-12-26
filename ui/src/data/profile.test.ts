@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest"
 import { merge, readState, signOutAt } from "./owner"
 import { saveProfile } from "./send"
+import { formats, supportedLocale } from "@/lib/locale"
 
 const order = { order: ["demo"], login: null, at: null, seq: 0 }
 const state = (over: Record<string, unknown> = {}) => readState({ can_write: false, login: "guest", answers: {}, order, can_undo: false, ...over })
@@ -25,6 +26,17 @@ describe("the profile of who is signed in", () => {
     const late = state({ profile: { ...profile, name: "old", seq: 2 } })
     expect(merge(held, late).profile?.name).toBe("Gee")
     expect(merge(late, held).profile?.name).toBe("Gee")
+  })
+
+  test("a stored language formats numbers and timestamps for the signed-in profile", () => {
+    const read = state({ profile: { ...profile, language: "de-DE" } })
+    const local = formats(supportedLocale(read.profile?.language ?? null))
+    expect(local.number(12345.6)).toBe("12.345,6")
+    expect(local.measure(12345.678)).toBe("12.345,68")
+    expect(local.date("2030-01-02")).toBe("02.01.2030")
+    expect(local.duration(1000 * 86400)).toBe("1.000 days")
+    expect(local.time("2030-01-02T11:59:00Z")).toBe("02.01.2030, 11:59 UTC")
+    expect(supportedLocale("de_DE")).toBeUndefined()
   })
 
   test("leaves no project taken back in an order that is held", () => {

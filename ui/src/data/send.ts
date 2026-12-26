@@ -43,11 +43,20 @@ export interface ProfileRequest {
   request_id: string
   name: string
   colours: Colours
+  language?: string
   order: string[]
   replaces: number
 }
 export interface UndoRequest {
   request_id: string
+  replaces: number
+}
+
+export interface SettingRequest {
+  request_id: string
+  key: string
+  value: number | null
+  before: number | null
   replaces: number
 }
 
@@ -165,3 +174,4 @@ export const saveMore = (request: MoreRequest, sending: Sending = {}) => send("m
 export const saveOrder = (request: OrderRequest, sending: Sending = {}) => send("order", request, sending)
 export const undoOrder = (request: UndoRequest, sending: Sending = {}) => send("undo", request, sending)
 export const saveProfile = (request: ProfileRequest, sending: Sending = {}) => send("profile", request, sending)
+export const saveSetting = (request: SettingRequest, sending: Sending = {}) => send("setting", request, sending)

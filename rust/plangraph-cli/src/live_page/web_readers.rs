@@ -1,8 +1,8 @@
-//! The data files of each reader: the plan and the groups, cut down to the projects given.
+//! The data files of each reader, cut down to the projects given.
 //! Only the fields named here are copied, so a new field of the plan reaches no reader unasked.
 
 use super::{web_release::Files, web_source};
-use crate::owner_web::check_readers;
+use crate::owner_web::{check_readers, progress};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::{collections::BTreeMap, path::Path};
@@ -126,6 +126,23 @@ fn groups(file: &Value, given: &[String]) -> Value {
     })
 }
 
+/// Copy only granted findings and project-scoped failures, with a generic shared-source failure.
+fn project_progress(file: &Value, given: &[String]) -> Value {
+    let findings: Vec<Value> = kept(file, "findings", |row| of_project(row, given))
+        .map(|row| only(row, &["project", "since", "cause"]).into())
+        .collect();
+    let unread: Vec<Value> = kept(file, "unread", |row| of_project(row, given))
+        .map(|row| only(row, &["project", "source"]).into())
+        .collect();
+    let sources = file["sources"]
+        .as_array()
+        .is_some_and(|sources| !sources.is_empty())
+        .then_some("Project progress sources")
+        .into_iter()
+        .collect::<Vec<_>>();
+    json!({"findings": findings, "unread": unread, "sources": sources})
+}
+
 /// Add `readers/<login>/…` for every reader of the file `path`. Returns why none was added.
 pub(super) fn add(path: &Path, files: &mut Files) -> Option<&'static str> {
     let Some(readers) = readers(path) else {
@@ -133,6 +150,7 @@ pub(super) fn add(path: &Path, files: &mut Files) -> Option<&'static str> {
     };
     let read = |name: &str| serde_json::from_slice::<Value>(files.get(name)?).ok();
     let (whole, sorted) = (read("plan.json"), read("groups.json"));
+    let progress = read(progress::FILE);
     for (login, given) in &readers {
         let mut add = |name: &str, value: Value| {
             let name = format!("readers/{login}/{name}");
@@ -143,6 +161,9 @@ pub(super) fn add(path: &Path, files: &mut Files) -> Option<&'static str> {
         }
         if let Some(sorted) = &sorted {
             add("groups.json", groups(sorted, given));
+        }
+        if let Some(report) = &progress {
+            add(progress::FILE, project_progress(report, given));
         }
     }
     None

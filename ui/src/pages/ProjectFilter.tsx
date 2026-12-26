@@ -1,4 +1,5 @@
 import { projectName, type GroupsFile } from "@/data/groups"
+import { useFormats } from "@/lib/locale"
 import { ProjectMark, useColour } from "./ProjectMark"
 
 interface Props {
@@ -23,6 +24,7 @@ export function ProjectFilter({ counts, groups, chosen, choose }: Props) {
 }
 
 function Chip({ project, name, count, pressed, press }: { project: string; name: string; count: number; pressed: boolean; press: () => void }) {
+  const { number } = useFormats()
   return (
     <button
       type="button"
@@ -33,7 +35,7 @@ function Chip({ project, name, count, pressed, press }: { project: string; name:
     >
       <ProjectMark project={project} />
       <span>{name}</span>
-      <span className="font-semibold tabular-nums">{count}</span>
+      <span className="font-semibold tabular-nums">{number(count)}</span>
     </button>
   )
 }

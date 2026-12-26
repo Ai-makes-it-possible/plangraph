@@ -1,5 +1,5 @@
 //! `configuration/settings-page.toml`: the one list that names each setting once.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// Where the list lies in the repository.
@@ -54,6 +54,16 @@ pub struct Entry {
     pub hosts: Option<String>,
     pub projects: Option<String>,
     pub running: Option<Running>,
+    /// An absent edit rule makes the setting read-only.
+    pub edit: Option<Edit>,
+}
+
+/// Bounds and type of an integer admitted by the settings editor.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Edit {
+    pub min: u64,
+    pub max: u64,
 }
 
 impl Entry {
@@ -164,11 +174,16 @@ impl List {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(format!("{PATH}: {}", error.kind())),
         };
-        let list: Self = toml::from_str(&text).map_err(|_| format!("{PATH}: could not be read"))?;
+        Self::parse(&text).map(Some)
+    }
+
+    /// Parse the deployed catalogue or the copy shipped with the owner service.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let list: Self = toml::from_str(text).map_err(|_| format!("{PATH}: could not be read"))?;
         if list.schema != 1 {
             return Err(format!("{PATH}: unknown schema {}", list.schema));
         }
-        Ok(Some(list))
+        Ok(list)
     }
 }
 

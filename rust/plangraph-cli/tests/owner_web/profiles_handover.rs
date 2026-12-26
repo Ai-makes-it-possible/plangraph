@@ -79,7 +79,14 @@ fn the_hand_over_serves_each_login_its_own_files_and_no_other() {
         ("stranger", "refused"),
         ("", "refused"),
     ] {
-        for file in ["plan", "groups", "agents", "pull-requests", "kg-export"] {
+        for file in [
+            "plan",
+            "groups",
+            "agents",
+            "pull-requests",
+            "kg-export",
+            "project-progress",
+        ] {
             assert_eq!(
                 served(nginx, login, &format!("/{file}.json")),
                 expected,

@@ -321,7 +321,7 @@ pub(crate) fn note(through: &mut Option<i64>, at: i64) {
     *through = Some(through.unwrap_or(at).max(at));
 }
 
-/// Open existing measurements, with a short lock budget so a busy collector does not stall publication.
+/// Read one collector repository, with a short lock budget so a busy collector does not stall publication.
 pub(crate) fn read(
     home: &Path,
     env: &Env,
@@ -368,8 +368,8 @@ pub(crate) fn read(
             }),
             scrub,
         );
-        if matches!(Db::observed_through(&tx, repo), Ok(None)) {
-            charts.explain_empty(COLLECTOR_INACTIVE);
+        if let Some(reason) = page_sources::hourly_empty_reason(&tx, repo) {
+            charts.explain_empty(reason);
         }
         charts.read_sources(&tx, repo, *window.end());
         Ok(heads)

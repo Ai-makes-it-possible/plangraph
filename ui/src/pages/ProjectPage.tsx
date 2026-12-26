@@ -13,7 +13,7 @@ import { Needs } from "@/graph/nodes"
 import { PhasePanel } from "@/graph/PhasePanel"
 import { useScene } from "@/graph/useScene"
 import { indexItems } from "@/model/details"
-import { plural } from "@/lib/format"
+import { useFormats } from "@/lib/locale"
 import { navigate, redirect, type ProjectRoute } from "@/lib/route"
 import { usePhone } from "@/lib/useMedia"
 import { useSize } from "@/lib/useSize"
@@ -58,6 +58,7 @@ interface Props {
 
 /** Show the project, its recorded delivery totals and the selected phase or item. */
 export function ProjectPage({ items, groups, deployment, route, address, answers, picked }: Props) {
+  const { plural } = useFormats()
   const index = useMemo(() => indexItems(items), [items])
   const tree = useMemo(() => buildTree(items, route.project, groups), [items, route.project, groups])
   const boxes = useMemo(() => boxedOf(tree), [tree])

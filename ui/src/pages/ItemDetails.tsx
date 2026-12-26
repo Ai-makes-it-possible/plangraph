@@ -4,7 +4,7 @@ import { projectName, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
 import { STATE } from "@/graph/states"
 import { copyText } from "@/lib/clipboard"
-import { day } from "@/lib/format"
+import { useFormats } from "@/lib/locale"
 import { hrefOf, type ProjectRoute } from "@/lib/route"
 import { isRule, waitsForOwner } from "@/model/counts"
 import { agentBrief, dependenciesOf, evidenceRows, waitsFor, type Dependency, type ItemIndex } from "@/model/details"
@@ -32,6 +32,7 @@ interface LinkContext {
 }
 
 function ItemLinks({ deps, groups, route }: { deps: Dependency[] } & LinkContext) {
+  const { number } = useFormats()
   const [all, setAll] = useState(false)
   return (
     <>
@@ -63,7 +64,7 @@ function ItemLinks({ deps, groups, route }: { deps: Dependency[] } & LinkContext
       </ul>
       {!all && deps.length > SHOWN && (
         <Button variant="outline" className="h-10" onClick={() => setAll(true)}>
-          Show all {deps.length}
+          Show all {number(deps.length)}
         </Button>
       )}
     </>
@@ -94,6 +95,7 @@ export function ItemDetails({
   index: ItemIndex
   answered: boolean
 } & LinkContext) {
+  const { date, number } = useFormats()
   const [copyStatus, setCopyStatus] = useState<string | null>(null)
   const item = index.byKey.get(itemKey)
   if (!item) {
@@ -121,9 +123,9 @@ export function ItemDetails({
     ["Estimate", item.estimateHours === null ? unavailable : `${item.estimateHours} h`],
     ["Role", item.role],
     ["Claimed by", item.claimedBy],
-    ["Created", day(item.createdAt)],
-    ["Changed", day(item.updatedAt)],
-    ["Done", day(item.doneAt)],
+    ["Created", date(item.createdAt)],
+    ["Changed", date(item.updatedAt)],
+    ["Done", date(item.doneAt)],
   ]
 
   return (
@@ -213,12 +215,12 @@ export function ItemDetails({
       </div>
 
       {needs.length > 0 && (
-        <Section title={`Depends on (${needs.length})`} id="depends-on">
+        <Section title={`Depends on (${number(needs.length)})`} id="depends-on">
           <ItemLinks deps={needs} groups={groups} route={route} />
         </Section>
       )}
       {neededBy.length > 0 && (
-        <Section title={`Needed by (${neededBy.length})`} id="needed-by">
+        <Section title={`Needed by (${number(neededBy.length)})`} id="needed-by">
           <ItemLinks deps={neededBy} groups={groups} route={route} />
         </Section>
       )}
@@ -229,7 +231,7 @@ export function ItemDetails({
             {rows.map((row, i) => (
               <li key={i} className="flex flex-col py-1 text-sm [overflow-wrap:anywhere]">
                 <span className="text-xs text-muted-foreground">
-                  {[row.kind, day(row.at), row.verified ? "verified" : null].filter(Boolean).join(" · ")}
+                  {[row.kind, date(row.at), row.verified ? "verified" : null].filter(Boolean).join(" · ")}
                 </span>
                 {row.parts.length > 0 && (
                   <span className="flex flex-wrap items-center gap-x-3">

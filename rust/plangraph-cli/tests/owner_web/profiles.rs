@@ -376,3 +376,22 @@ fn a_slow_reading_of_the_profile_comes_before_the_look_up_of_a_take() {
 
 #[path = "profiles_handover.rs"]
 mod handover;
+
+/// A language belongs to one login and survives saves from an older profile client.
+#[test]
+fn a_profiles_language_is_kept_by_login() {
+    let web = Web::new();
+    let socket = readers(&web);
+    let req = profile(300, "guest", "Gee", &[], 0).field("language", json!("de-DE"));
+    let first = call(&socket, &req);
+    assert_eq!(first.0, 200, "{:?}", first.1);
+    assert_eq!(call(&socket, &req), first);
+    assert_eq!(call(&socket, &profile(300, "guest", "Gee", &[], 0)).0, 409);
+    let seq = first.1["seq"].as_i64().unwrap();
+    assert_eq!(state(&socket, "guest")["profile"]["language"], "de-DE");
+    assert!(state(&socket, "other")["profile"].is_null());
+    assert_eq!(call(&socket, &profile(301, "guest", "G", &[], seq)).0, 200);
+    assert_eq!(state(&socket, "guest")["profile"]["language"], "de-DE");
+    let invalid = profile(302, "other", "", &[], 0).field("language", json!("de_DE"));
+    assert_eq!(call(&socket, &invalid).0, 422);
+}

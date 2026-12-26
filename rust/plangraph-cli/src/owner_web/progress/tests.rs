@@ -1,7 +1,7 @@
 use super::*;
 use crate::feeder::no_progress::{Cause, Reading};
 
-/// Persist one alarm, render it in Now, and remove its markup after progress.
+/// Persist one alarm, publish it for Now, and remove it after progress.
 #[test]
 fn now_shows_one_project_alarm_until_progress() {
     let dir = tempfile::tempdir().unwrap();
@@ -20,18 +20,29 @@ fn now_shows_one_project_alarm_until_progress() {
         .unwrap()
         .is_empty());
     let alarms = record(&path, 3700, std::slice::from_ref(&sample)).unwrap();
-    let body =
-        String::from_utf8(embed(shell, &alarms, ["Keeper ready items"].into_iter()).unwrap())
-            .unwrap();
-    assert_eq!(body.matches("data-finding=\"no_progress\"").count(), 1);
-    assert!(body.contains("sample&lt;&amp;&gt;"));
-    assert!(body.contains("Writer model budgets are used up"));
-    assert!(body.contains("Keeper ready items could not be read."));
-    assert!(body.contains(r##"a[href="#/now"][aria-current="page"]"##));
+    let mut files = BTreeMap::from([("index.html".into(), shell.to_vec())]);
+    write_data(
+        &mut files,
+        &alarms,
+        &["Keeper ready items".into()].into(),
+        &BTreeSet::new(),
+    );
+    assert_eq!(files["index.html"], shell);
+    let report =
+        |files: &BTreeMap<String, Vec<u8>>| serde_json::from_slice::<Value>(&files[FILE]).unwrap();
+    assert_eq!(
+        report(&files)["findings"],
+        json!([
+            {"project":"sample<&>", "since":100, "cause":"Writer model budgets are used up"}
+        ])
+    );
+    assert_eq!(report(&files)["sources"], json!(["Keeper ready items"]));
 
     sample.last_commit = Some(3701);
     let alarms = record(&path, 3701, &[sample]).unwrap();
-    assert!(embed(shell, &alarms, std::iter::empty()).is_none());
+    write_data(&mut files, &alarms, &BTreeSet::new(), &BTreeSet::new());
+    assert_eq!(report(&files)["findings"], json!([]));
+    assert_eq!(report(&files)["sources"], json!([]));
 }
 
 /// An unread inventory preserves watch history. An explicitly hidden project ends its watch.

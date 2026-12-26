@@ -5,7 +5,8 @@ import type { Item } from "@/data/plan"
 import type { Owner } from "@/data/useOwner"
 import { useRecorded } from "@/data/useRecorded"
 import { STATE } from "@/graph/states"
-import { day, plural, secondsSince, SKEW_S, stamp } from "@/lib/format"
+import { secondsSince, SKEW_S } from "@/lib/format"
+import { useFormats } from "@/lib/locale"
 import { hrefOf } from "@/lib/route"
 import { historyOf, narrow, type Narrowing, type Past } from "@/model/history"
 import { Parts } from "./Parts"
@@ -34,6 +35,7 @@ interface Props {
 const FIELD = "h-10 rounded-lg border bg-card px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 
 export function HistoryPage({ items, groups, owner, now, view: [view, setView], cameFrom }: Props) {
+  const { plural, time } = useFormats()
   const { items: recorded, loading, readAt, failed, off } = useRecorded(owner)
   // Older than the two clocks may differ, or left over from before a reading that failed.
   const dated = readAt !== null && (failed || (secondsSince(readAt, now) ?? 0) > SKEW_S)
@@ -65,7 +67,7 @@ export function HistoryPage({ items, groups, owner, now, view: [view, setView], 
       )}
       {dated && (
         <p data-testid="past-as-of" className="text-sm text-muted-foreground">
-          Older entries as of {stamp(readAt)}.
+          Older entries as of {time(readAt)}.
         </p>
       )}
       <ProjectFilter counts={counts} groups={groups} chosen={view.project} choose={(project) => change({ project })} />
@@ -107,9 +109,10 @@ export function HistoryPage({ items, groups, owner, now, view: [view, setView], 
 }
 
 function Row({ past, name }: { past: Past; name: string }) {
+  const { date } = useFormats()
   const options = past.item?.choices?.options ?? []
   const state = past.state ? STATE[past.state].label : "Not in the plan"
-  const when = past.when && (day(past.when.at) ?? past.when.at)
+  const when = past.when && (date(past.when.at) ?? past.when.at)
   // "Done" and the day it was done are one statement.
   const once = past.when?.label === state
   return (
@@ -131,7 +134,7 @@ function Row({ past, name }: { past: Past; name: string }) {
             {state}
             {once && ` ${when}`}
           </span>
-          {past.asked && <span>Asked {day(past.asked) ?? past.asked}</span>}
+          {past.asked && <span>Asked {date(past.asked) ?? past.asked}</span>}
           {past.when && !once && (
             <span>
               {past.when.label} {when}

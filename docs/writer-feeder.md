@@ -296,10 +296,11 @@ one to four items can carry `batch_reason: "fix-round: <reason>"` for an earlier
 checks Keeper directly using the batch members' key areas and write sets.
 Cards with more than twenty items are refused.
 
-Policy `batch_max_items` defaults to 6 in both the shipped policy loaded by the feeder service
-and the built-in policy. The range is 1..=20. Set it to 1 for single-item runs. A value outside
-the range refuses the tick as `invalid_policy`. A batch holds the
-first eligible item in launch order plus later eligible items of its family or sharing its
+Policy `batch_max_items` defaults to 6 when the source leaves it unset. The feeder loads its
+configured batch size and per-computer caps from the deployed policy. The batch size range is 1..=20.
+Set it to 1 for single-item runs. A value outside
+the range refuses the tick as `invalid_policy`. The tick reports `limits.batch_max_items` for settings readback.
+A batch holds the first eligible item in launch order plus later eligible items of its family or sharing its
 files, in launch order. Every item is claimed on its own, then checked against the claimed
 items of every host (the keeper snapshot, queued runs included): a claim whose files overlap
 another live claim outside the batch is released by its own epoch and skipped as

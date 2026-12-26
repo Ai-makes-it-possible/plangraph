@@ -5,7 +5,7 @@
  */
 import { list, str } from "./check"
 import { loadHistory, merge, type OwnerState } from "./owner"
-import { saveAnswer, saveLater, saveMore, saveOrder, saveProfile, undoOrder, type AnswerRequest, type LaterRequest, type MoreRequest, type OrderRequest, type ProfileRequest, type Sending, type UndoRequest } from "./send"
+import { saveAnswer, saveLater, saveMore, saveOrder, saveProfile, saveSetting, undoOrder, type AnswerRequest, type LaterRequest, type MoreRequest, type OrderRequest, type ProfileRequest, type Sending, type SettingRequest, type UndoRequest } from "./send"
 
 export interface Viewer {
   /** Rises with each change. */
@@ -88,6 +88,7 @@ export class Session {
       order: (request: OrderRequest, given: Sending = {}) => saveOrder(request, sending(given)),
       undo: (request: UndoRequest, given: Sending = {}) => undoOrder(request, sending(given)),
       profile: (request: ProfileRequest, given: Sending = {}) => saveProfile(request, sending(given)),
+      setting: (request: SettingRequest, given: Sending = {}) => saveSetting(request, sending(given)),
       /** Takes in what the service has confirmed, ahead of the next read. */
       note: (change: (state: OwnerState) => OwnerState) => {
         if (n === this.viewer.n && this.state) this.state = change(this.state)

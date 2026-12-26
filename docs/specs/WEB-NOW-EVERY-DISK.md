@@ -24,11 +24,14 @@ The measurement child of `agent_view_measure.rs` reads the disks beside its four
 
 ## Reuse
 
-The measurement process and its time limit; the drive lookup of `work_drive`.
+The measurement process and its time limit, the drive lookup of `work_drive`, and the account-name rule shared by disks and agent processes.
 
 ## Decisions
 
-A disk is a mount of a file system that stores data (local, Windows drive of a WSL computer, network). Left out: temporary and system file systems, system images and boot partitions, and disks below 1 GiB. A disk mounted twice counts once, shows at its shortest mount point and is watched when admission writes below any of them. A mount in a home or on a removable medium is named by its last folder, or `home` or `media` where that would be a user's name, with a number for a second of the same name. Used and free are those of df. Each disk has its own time limit; one that does not answer keeps its row with the reason.
+A disk is a mount of a file system that stores data (local, Windows drive of a WSL computer, network). Left out: temporary and system file systems, system images and boot partitions, and disks below 1 GiB. A disk mounted twice counts once, shows at its shortest mount point and is watched when admission writes below any of them. A mount in a home or on a removable medium is named by its last folder, or `home` or `media` where that would be a user's name, with a number for a second of the same name. A nested data mount such as `/mnt/media/films` uses its last folder. Used and free are those of df. Each disk has its own time limit; one that does not answer keeps its row with the reason.
+
+A mount directly below a nested `home` directory also uses the label `home`.
+Under an account folder, a named data volume such as `archive` keeps its own label.
 
 ## Tests
 

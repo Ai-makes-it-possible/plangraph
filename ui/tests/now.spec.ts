@@ -3,6 +3,33 @@ import { expect, noSidewaysOverflow, test, touchTargets } from "./support/test.t
 
 const items = [item("alpha", "BUILD-1", "claimed", "BUILD", [], { title: "Build the frame" })]
 
+test("Now renders standstills from the granted data file", async ({ app, page }) => {
+  if (page.viewportSize()?.width === 1440) await page.setViewportSize({ width: 1400, height: 900 })
+  app.files["project-progress.json"] = {
+    findings: [{ project: "demo<&>", cause: "No writer session", since: 1893588000 }],
+    unread: [{ project: "demo<&>", source: "Git commits" }],
+    sources: [],
+  }
+  await app.open("#/now")
+  const findings = page.getByRole("region", { name: "Project progress" })
+  await expect(findings.locator('[data-finding="no_progress"]')).toHaveCount(1)
+  await expect(findings).toContainText("demo<&>")
+  await expect(findings).toContainText("No writer session")
+  await expect(findings.locator("time")).toHaveAttribute("datetime", new Date(1893588000_000).toISOString())
+  await expect(findings).toContainText("Git commits for demo<&> could not be read")
+  await noSidewaysOverflow(page)
+})
+
+test("Now distinguishes absent project progress from unreadable data", async ({ app, page }) => {
+  const response = page.waitForResponse("**/project-progress.json")
+  await app.open("#/now")
+  expect((await response).status()).toBe(404)
+  await expect(page.getByText("Project progress could not be read.")).toHaveCount(0)
+  app.files["project-progress.json"] = { findings: null }
+  await page.reload()
+  await expect(page.getByText("Project progress could not be read.")).toBeVisible()
+})
+
 // As `pg-spawnd agents-view --publish` writes hosts and their rows.
 const row = (host: string, over: Record<string, unknown>) => ({
   host,

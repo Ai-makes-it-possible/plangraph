@@ -6,7 +6,7 @@ import { digest, type LaterRequest, type MoreRequest } from "@/data/send"
 import type { Answers } from "@/data/useAnswers"
 import type { Owner } from "@/data/useOwner"
 import { slotOf } from "@/data/viewer"
-import { stamp } from "@/lib/format"
+import { useFormats } from "@/lib/locale"
 import { useNow } from "@/lib/useNow"
 import { dropStored, readStored, writeStored } from "@/lib/useStored"
 import { requestLine } from "@/model/answerWay"
@@ -30,6 +30,7 @@ function passed({ item, parts }: Question, day: string): string | null {
 }
 
 export function NotYet({ question, owner, learn, closed = false }: { question: Question; owner: Owner; learn: Answers["learn"]; closed?: boolean }) {
+  const { time } = useFormats()
   const { item } = question
   const { key } = item
   /** The row a new reminder replaces; whether it still counts is another matter. */
@@ -119,11 +120,11 @@ export function NotYet({ question, owner, learn, closed = false }: { question: Q
             <p data-testid="asked" className="text-sm [overflow-wrap:anywhere]">
               {asked.unreadable && "You asked for more information; this page cannot read it."}
               {asked.withdrawn && "You took your question back. The agent may have read it already."}
-              {request && (request.itemChanged === false ? `You asked for more information on ${stamp(request.at)}: ${request.text}` : "The text was changed since")}
+              {request && (request.itemChanged === false ? `You asked for more information on ${time(request.at)}: ${request.text}` : "The text was changed since")}
             </p>
             {request && (
               <p data-testid="asked-way" className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                {requestLine(request)}
+                {requestLine(request, time)}
               </p>
             )}
             {request && (

@@ -21,6 +21,7 @@ pub(super) struct Projects {
     pub readings: Vec<Reading>,
     pub inventory_readable: bool,
     pub unread: BTreeSet<String>,
+    pub unread_projects: BTreeSet<(String, &'static str)>,
 }
 
 /// Read Keeper's readiness projection and the local registry's Git checkouts.
@@ -235,8 +236,8 @@ fn sample(
                 .any(|item| item["project"] == project)
         }) {
             result
-                .unread
-                .insert(format!("Keeper ready items for {project}"));
+                .unread_projects
+                .insert((project.into(), "Keeper ready items"));
             result.readings.push(row);
             continue;
         }
@@ -250,7 +251,9 @@ fn sample(
             continue;
         }
         let Some(last_commit) = commit(project) else {
-            result.unread.insert(format!("Git commits for {project}"));
+            result
+                .unread_projects
+                .insert((project.into(), "Git commits"));
             result.readings.push(row);
             continue;
         };

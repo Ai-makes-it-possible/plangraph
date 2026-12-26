@@ -2,16 +2,18 @@ import { useEffect, useState } from "react"
 import { Trend } from "@/components/Trend"
 import { loadFile, type Loaded } from "@/data/load"
 import { chartRows, DAY, DIMENSIONS, HOUR, options, readTelemetry, telemetryCsv, utcDay, utcRow, type Chart, type Filters, type TrendRow } from "@/data/telemetry"
-import { duration, secondsSince } from "@/lib/format"
+import { secondsSince } from "@/lib/format"
+import { useFormats } from "@/lib/locale"
 import { useNow } from "@/lib/useNow"
 import { Note } from "@/shell/Note"
 
 const EMPTY_FILTERS: Filters = { project: "", computer: "", model: "" }
 const names = { project: "Project", computer: "Computer", model: "Model" }
-const daySpans = [[1, "Today"], [7, "7 days"], [30, "30 days"]] as const
+const daySpans = [1, 7, 30]
 
 /** Fetch the release's bounded telemetry only on entry to this route. */
 export function TelemetryPage() {
+  const { date, number } = useFormats()
   const [file, setFile] = useState<Loaded<ReturnType<typeof readTelemetry>>>()
   useEffect(() => {
     void loadFile("./telemetry.json", readTelemetry).then(setFile)
@@ -27,7 +29,7 @@ export function TelemetryPage() {
       {file?.ok && (
         <>
           <div className="flex flex-wrap gap-x-4 gap-y-2">
-            <Picker label="Span" value={String(days)} choices={daySpans.map(([n, label]) => [String(n), label])} select={(value) => setDays(Number(value))} />
+            <Picker label="Span" value={String(days)} choices={daySpans.map((n) => [String(n), n === 1 ? "Today" : `${number(n)} days`])} select={(value) => setDays(Number(value))} />
             {DIMENSIONS.map((key) => {
               const choices = options(file.data.charts, key)
               return choices.length > 0 && (
@@ -36,7 +38,7 @@ export function TelemetryPage() {
             })}
           </div>
           <p className="text-xs text-muted-foreground">
-            {utcDay(file.data.today - (days - 1) * DAY)} through {utcDay(file.data.today)} UTC
+            {date(utcDay(file.data.today - (days - 1) * DAY))} through {date(utcDay(file.data.today))} UTC
           </p>
           {file.data.charts.map((chart) => (
             <Measurement key={chart.id} chart={chart} filters={filters} days={days} today={file.data.today} now={now} />
@@ -65,6 +67,7 @@ function Picker({ label, value, choices, select }: {
 function Measurement({ chart, filters, days, today, now }: {
   chart: Chart; filters: Filters; days: number; today: number; now: number;
 }) {
+  const { duration } = useFormats()
   const rows = chartRows(chart, filters, today - (days - 1) * DAY, today)
   const hasData = rows.some((row) => row.value !== null)
   // A named source failure takes the place of an empty chart and its empty table.
@@ -106,7 +109,7 @@ function Measurement({ chart, filters, days, today, now }: {
 
 /** Report real zeros, missing points and sample counts as separate values in the table. */
 function Table({ rows, step }: { rows: TrendRow[]; step: number }) {
-  const formatted = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
+  const { date, measure, number } = useFormats()
   return (
     <table className="w-full table-fixed text-left text-xs">
       <thead><tr><th className="w-1/2">{step === HOUR ? "UTC hour" : "UTC date"}</th><th>Value</th><th>Samples</th></tr></thead>
@@ -114,11 +117,11 @@ function Table({ rows, step }: { rows: TrendRow[]; step: number }) {
         {rows.map(({ at, until, label, value, samples }) => (
           <tr key={`${label}-${at}`}>
             <th scope="row" className="py-1 pr-2 font-normal">
-              {utcRow(at, step)}{until !== null && ` to ${utcDay(until - DAY)}`}
+              {date(utcRow(at, step)) ?? utcRow(at, step)}{until !== null && ` to ${date(utcDay(until - DAY))}`}
               {label && <span className="block text-muted-foreground">{label}</span>}
             </th>
-            <td className="break-words pr-1">{value === null ? "Missing" : formatted.format(value)}</td>
-            <td>{samples || "—"}</td>
+            <td className="break-words pr-1">{value === null ? "Missing" : measure(value)}</td>
+            <td>{samples ? number(samples) : "—"}</td>
           </tr>
         ))}
       </tbody>

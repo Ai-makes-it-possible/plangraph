@@ -52,19 +52,7 @@ pub(super) struct Options {
 }
 /// Load the configured feeder policy for both launches and manual proposals.
 pub(super) fn load_policy(path: &Path) -> Result<Policy, String> {
-    let policy: Policy =
-        toml::from_str(&fs::read_to_string(path).map_err(|_| "policy unreadable")?)
-            .map_err(|_| "invalid policy")?;
-    let mut models = std::collections::BTreeSet::new();
-    if !policy.writer_models.iter().all(|entry| {
-        !entry.model.trim().is_empty()
-            && !entry.quota_provider.trim().is_empty()
-            && (0.0..100.0).contains(&entry.remaining_floor_percent)
-            && models.insert(&entry.model)
-    }) {
-        return Err("invalid writer model order".into());
-    }
-    Ok(policy)
+    Policy::parse(&fs::read_to_string(path).map_err(|_| "policy unreadable")?)
 }
 
 /// Everything after the keeper and run reads. `--live-facts` derives the writer limit from the
@@ -269,6 +257,7 @@ fn decide(
         row["notice_kinds"] = json!(notices.keys().collect::<Vec<_>>());
         row["limits"] = json!({
             "configured_writer_cap": configured_cap,
+            "batch_max_items": policy.batch_max_items,
             "live_host": policy.live_host,
             "provider_quota_remaining_percent": facts.quota_remaining_percent,
             "provider_quota_floor_percent": policy.quota_floor_percent,
