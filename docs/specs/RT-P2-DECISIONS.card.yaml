@@ -1,0 +1,88 @@
+{
+ "project": "plangraph",
+ "prerequisites": [
+  {
+   "kind": "held_at_dispatch",
+   "value": false
+  },
+  {
+   "kind": "item",
+   "key": "plangraph:Q-CTX-DROWS"
+  }
+ ],
+ "cards": {
+  "RT-P2-DECISIONS": {
+   "outcome": "Implement the Keeper decision ledger with protected import, guarded writes, source-aware readers and writers, and a documented reversible cutover.",
+   "read_set": [
+    "src/plangraph/keeper/evidence_decisions.py",
+    "src/plangraph/keeper/store_decision_close.py",
+    "src/plangraph/keeper/store_runs.py",
+    "src/plangraph/spawner/base_fresh.py",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment/undeployed.rs",
+    "rust/plangraph-cli/src/land/finish_row.rs",
+    "rust/plangraph-cli/src/land/go_statement.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/route.rs",
+    "rust/plangraph-cli/src/decision_record/repo.rs",
+    "rust/plangraph-cli/tests/keeper_decision_reads/world.rs",
+    "src/plangraph/keeper/store_close.py",
+    "src/plangraph/keeper/store_waiver.py",
+    "rust/plangraph-cli/src/state_shadow/journal.rs"
+   ],
+   "write_set": [
+    "rust/plangraph-cli/src/keeper_deployment_schema.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment/admin.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment/rehearsal.rs",
+    "rust/plangraph-cli/src/land/keeper_schema.rs",
+    "rust/plangraph-cli/src/oversight/checks/keeper.rs",
+    "rust/plangraph-cli/tests/keeper_merge_refresh/deployment/native/migration.rs",
+    "rust/plangraph-cli/src/feeder/grant.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/decision_row.rs",
+    "rust/plangraph-cli/src/state_shadow/local.rs",
+    "rust/plangraph-cli/src/state_shadow/mod.rs",
+    "rust/plangraph-cli/src/state_shadow/sources.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_rows.rs",
+    "docs-map.d/5706ff3f1504f2c18a1b882cdeba3809ac7bb9fd8fd37b99a421df1570f4076b.map",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_reads.rs",
+    "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/decision_reads/head.rs",
+    "rust/plangraph-cli/src/decision_ledger.rs",
+    "docs-map.d/3308c4f4e638fe7dbdb779da93ba43b3cc31c71a63612e74c8f19b1fefe74de5.map",
+    "rust/plangraph-cli/src/decision_ledger_tests.rs",
+    "docs-map.d/f46b66f64d28703aa75dfef37d2f46f31c1829557cfa07f43d750dc925f04b34.map",
+    "rust/plangraph-cli/src/decision_record.rs",
+    "rust/plangraph-cli/src/land/finish_data.rs",
+    "rust/plangraph-cli/src/land/finish.rs",
+    "rust/plangraph-cli/src/land/finish_resume.rs",
+    "rust/plangraph-cli/src/land/go_publish.rs",
+    "rust/plangraph-cli/src/land/go_publish_stale.rs",
+    "rust/plangraph-cli/src/land/go_land.rs",
+    "rust/plangraph-cli/src/land/go_collect_cli.rs",
+    "rust/plangraph-cli/src/omniroute_go.rs",
+    "rust/plangraph-cli/src/oversight/checks/retirement.rs",
+    "rust/plangraph-cli/src/main.rs",
+    "rust/plangraph-cli/src/lib.rs",
+    "rust/plangraph-cli/tests/keeper_decision_rows.rs",
+    "docs-map.d/f43d62442043b76a9e7397a075ce65faa5c081dd8439e3d5cb3fed4c96ccfdc9.map",
+    "docs/decision-record.md",
+    "docs/state-shadow.md",
+    "capabilities.d/RT-P2-DECISIONS.toml",
+    "changelog.d/RT-P2-DECISIONS.md"
+   ],
+   "exports": [],
+   "forbid_paths": [
+    "capabilities.toml"
+   ],
+   "smoke_checks": [
+    "git diff --check"
+   ],
+   "check_cmd": "plangraph host-sync --run-writer-test-postgres -- bash -ec 'run() {\n  cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli \"$@\"\n}\navailable=$(run --test keeper_decision_rows -- --list)\nfor test_name in \\\n  one_migration_run_installs_every_missing_version \\\n  a_keeper_with_the_log_source_starts_at_30 \\\n  an_import_gives_back_the_same_bytes \\\n  a_broken_import_leaves_nothing \\\n  only_router_and_l1_write_a_row \\\n  two_writers_at_once_get_two_ids_and_a_repeat_gets_the_same \\\n  a_stored_row_cannot_be_changed \\\n  a_scoped_reader_sees_only_its_projects \\\n  a_close_reads_the_row_from_the_table_without_git \\\n  a_row_written_during_a_request_repeats_it \\\n  no_switch_loses_a_row \\\n  a_migration_finds_its_go_in_the_table \\\n  startup_uses_the_last_fetch_only_when_origin_is_unreachable\ndo\n  printf \"%s\\n\" \"$available\" | grep -Fx \"$test_name: test\"\ndone\navailable=$(run --lib -- --list)\nfor test_name in \\\n  decision_ledger::tests::record_and_go_rows_push_nothing_with_the_keeper_source \\\n  decision_ledger::tests::an_unreachable_keeper_never_falls_back_to_the_log \\\n  decision_ledger::tests::a_withdrawn_grant_in_the_table_starts_no_writer \\\n  state_shadow::local::tests::rollback_maps_keeper_bookmark_to_export_commit \\\n  state_shadow::tests::rollback_bookmark_survives_restart \\\n  land::finish::flow_tests::apply_lands_the_row_through_a_data_pr_then_writes_evidence_and_closes_every_key\ndo\n  printf \"%s\\n\" \"$available\" | grep -Fx \"$test_name: test\"\ndone\nfor suite in keeper_decision_reads keeper_merge_refresh\ndo\n  available=$(run --test \"$suite\" -- --list)\n  printf \"%s\\n\" \"$available\" | grep -m 1 \": test$\"\ndone\nrun --test keeper_decision_rows --test keeper_decision_reads --test keeper_merge_refresh -- --skip a_row_that_takes_the_decision_back_before_the_commit_refuses\nrun --lib -- decision_ledger::tests:: state_shadow::local::tests::rollback_maps_keeper_bookmark_to_export_commit state_shadow::tests::rollback_bookmark_survives_restart land::finish::flow_tests::'",
+   "heldout_check": "plangraph host-sync --run-writer-test-postgres -- bash -ec '\nname=a_row_that_takes_the_decision_back_before_the_commit_refuses\nout=$(cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_decision_reads \"$name\" -- --exact --show-output --format pretty --color never)\nprintf \"%s\\n\" \"$out\"\nif printf \"%s\\n\" \"$out\" | grep -Fq \"SKIP keeper fixture:\"; then exit 1; fi\nprintf \"%s\\n\" \"$out\" | grep -Fxq \"test $name ... ok\"\n'",
+   "window_class": "1m",
+   "risk_tags": ["auth", "migration", "live-step"],
+   "estimate_tokens": 330000
+  }
+ }
+}
