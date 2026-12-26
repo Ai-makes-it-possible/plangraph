@@ -182,7 +182,7 @@ fn forge_publication_commits_one_line_and_reuses_only_a_same_repository_pull() {
             exchange(&[BRANCHES], json!([{"ref":"refs/heads/codex/settings-1"}])),
             exchange(
                 &[COMPARE],
-                json!({"merge_base_commit":{"sha":"base-commit"},
+                json!({"ahead_by":1,"merge_base_commit":{"sha":"base-commit"},
             "files":[{"filename":"deploy/feeder/policy.toml","status":"modified"}]}),
             ),
             exchange(&[&base_file], contents(SOURCE)),

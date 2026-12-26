@@ -43,11 +43,17 @@ enum Proposal {
     Refused(String),
 }
 
+enum BranchCleanup {
+    Gone,
+    Kept,
+}
+
 trait Forge {
     fn find(&mut self, seq: i64) -> Result<Option<Pull>, String>;
     fn propose(&mut self, seq: i64, edit: &Revision) -> Result<Proposal, String>;
     fn close(&mut self, pull: &Pull) -> Result<(), String>;
-    fn discard(&mut self, seq: i64, edit: &Revision) -> Result<(), String>;
+    /// Finish cleanup by deleting a verified event branch or leaving a foreign branch in place.
+    fn discard(&mut self, seq: i64, edit: &Revision) -> Result<BranchCleanup, String>;
     fn configured(&mut self, key: &str) -> Result<Option<u64>, String>;
 }
 
@@ -97,7 +103,10 @@ fn reconcile_kept(
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    let mut git = github::Github { repo, token };
+    let mut git = github::Github {
+        repo,
+        request: &|args| crate::ci_watch::github::authenticated_api(token, args),
+    };
     let statuses = crate::ci_watch::github::bounded(
         deadline.saturating_duration_since(Instant::now()),
         || reconcile(&wishes, heads.rows, &mut retired, &mut git),
@@ -150,7 +159,7 @@ fn reconcile(
             }
             let previous = replaced_revision(&head, wishes)
                 .ok_or("the request being undone could not be read")?;
-            withdraw(forge, head.seq, head.body.replaces, &previous)
+            withdraw(forge, head.seq, head.body.replaces, &previous, retired)
         })();
         let mut status =
             result.unwrap_or_else(|reason| json!({"state": "unknown", "reason": reason}));
@@ -193,13 +202,13 @@ impl Revision {
     }
 }
 
-/// Close an open proposal before removing its unmerged branch.
+/// Close an open proposal before checking whether its branch can be removed.
 fn abandon(
     forge: &mut impl Forge,
     seq: i64,
     edit: &Revision,
     pull: Option<&Pull>,
-) -> Result<(), String> {
+) -> Result<BranchCleanup, String> {
     if let Some(pull) = pull.filter(|pull| pull.state == PullState::Open) {
         forge.close(pull)?;
     }
@@ -224,13 +233,17 @@ fn placing(forge: &mut impl Forge, seq: i64, edit: &Revision) -> Result<Value, S
     })
 }
 
-/// Close an unmerged proposal, or request its inverse after merge.
+/// Close an unmerged proposal and retire retained branches, or request its inverse after merge.
 fn withdraw(
     forge: &mut impl Forge,
     seq: i64,
     previous: i64,
     edit: &Revision,
+    retired: &mut BTreeSet<i64>,
 ) -> Result<Value, String> {
+    if retired.contains(&previous) {
+        return Ok(json!({"state": "undone"}));
+    }
     let pull = forge.find(previous)?;
     if pull
         .as_ref()
@@ -238,8 +251,12 @@ fn withdraw(
     {
         return placing(forge, seq, &edit.inverse());
     }
-    abandon(forge, previous, edit, pull.as_ref())?;
-    if pull.is_none() && forge.configured(&edit.key)? == Some(edit.value) {
+    if matches!(
+        abandon(forge, previous, edit, pull.as_ref())?,
+        BranchCleanup::Kept
+    ) {
+        retired.insert(previous);
+    } else if pull.is_none() && forge.configured(&edit.key)? == Some(edit.value) {
         return Ok(json!({"state": "refused",
             "reason": "main already has the requested value and no proposal recorded this change"}));
     }

@@ -15,7 +15,9 @@ cannot use it.
 The page says **Saved** when the Keeper has the request and **Waiting** with a link when the publisher
 finds its pull request. **In force** requires the source to hold the requested value and a fresh
 running-service report to confirm it. A refusal names its reason. Undo closes an open pull request
-and removes its verified event branch. If the pull request merged, undo proposes the previous value.
+and removes its verified event branch. When an undo or a newer save retires a proposal, the publisher
+keeps a branch with outside changes and finishes processing the request. If the pull request merged,
+undo proposes the previous value.
 If main already held the requested value and the publisher opened no pull request, undo reports
 that it cannot attribute the change to the request.
 

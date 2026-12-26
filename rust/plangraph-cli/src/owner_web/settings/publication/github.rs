@@ -1,12 +1,14 @@
 //! Use one deterministic forge branch per Keeper event and verify its patch before opening a PR.
-use super::{policy, Forge, Proposal, Pull, PullState, Revision};
-use crate::ci_watch::github::{authenticated_api, same_head_repository};
+use super::{policy, BranchCleanup, Forge, Proposal, Pull, PullState, Revision};
+use crate::ci_watch::github::same_head_repository;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::Value;
 
+type Request<'a> = dyn Fn(&[&str]) -> Result<Value, String> + 'a;
+
 pub(super) struct Github<'a> {
     pub repo: &'a str,
-    pub token: &'a str,
+    pub request: &'a Request<'a>,
 }
 
 struct Content {
@@ -55,7 +57,7 @@ impl Github<'_> {
         let endpoint = format!("repos/{}/{path}", self.repo);
         let mut args = vec![endpoint.as_str()];
         args.extend_from_slice(fields);
-        authenticated_api(self.token, &args)
+        (self.request)(&args)
     }
 
     /// Read the source from a pinned commit or branch.
@@ -100,30 +102,33 @@ impl Github<'_> {
         self.api(&format!("compare/main...{encoded_name}"), &[])
     }
 
-    /// Verify a resumed branch changes the intended token and has no other changed file.
-    fn verify(
+    /// Report why a branch differs from the requested patch, separately from forge failures.
+    fn patch_mismatch(
         &self,
         name: &str,
         edit: &Revision,
         target: &policy::Target<'_>,
         compare: &Value,
-    ) -> Result<(), String> {
-        let only = compare["files"].as_array().is_some_and(|files| {
-            files.len() == 1
-                && files[0]["filename"] == policy::FILE
-                && files[0]["status"] == "modified"
-        });
-        if !only {
-            return Err("the settings branch has changes outside the requested line".into());
+    ) -> Result<Option<String>, String> {
+        let files = compare["files"]
+            .as_array()
+            .ok_or("the forge did not list compared files")?;
+        let outside = "the settings branch has changes outside the requested line";
+        if files.len() != 1
+            || files[0]["filename"] != policy::FILE
+            || files[0]["status"] != "modified"
+        {
+            return Ok(Some(outside.into()));
         }
         let base = compare["merge_base_commit"]["sha"]
             .as_str()
             .ok_or("the forge did not give the comparison base")?;
-        let expected = target.change(&self.content(base)?.text, edit.before, edit.value)?;
-        if self.content(name)?.text != expected {
-            return Err("the settings branch has changes outside the requested line".into());
-        }
-        Ok(())
+        let base = self.content(base)?;
+        let expected = match target.change(&base.text, edit.before, edit.value) {
+            Ok(expected) => expected,
+            Err(reason) => return Ok(Some(reason)),
+        };
+        Ok((self.content(name)?.text != expected).then(|| outside.into()))
     }
 
     /// Read the policy pinned to the current commit on main.
@@ -215,7 +220,9 @@ impl Forge for Github<'_> {
                 ],
             )?;
         }
-        self.verify(&name, edit, &target, &self.compare(&name)?)?;
+        if let Some(reason) = self.patch_mismatch(&name, edit, &target, &self.compare(&name)?)? {
+            return Err(reason);
+        }
         if let Some(existing) = self.find(seq)? {
             return Ok(Proposal::Opened(existing));
         }
@@ -252,18 +259,34 @@ impl Forge for Github<'_> {
         Ok(())
     }
 
-    /// Remove the event branch only if it has no changes or holds only the expected edit.
-    fn discard(&mut self, seq: i64, edit: &Revision) -> Result<(), String> {
+    /// Delete an empty branch or the single expected edit, and keep branches with outside changes.
+    fn discard(&mut self, seq: i64, edit: &Revision) -> Result<BranchCleanup, String> {
         let name = branch(seq);
         if !self.head_exists(&name)? {
-            return Ok(());
+            return Ok(BranchCleanup::Gone);
         }
         let compare = self.compare(&name)?;
-        if compare["ahead_by"] != 0 || !compare["files"].as_array().is_some_and(Vec::is_empty) {
-            self.verify(&name, edit, &policy::target(&edit.key)?, &compare)?;
+        let ahead = compare["ahead_by"]
+            .as_u64()
+            .ok_or("the forge did not report how many commits the branch is ahead")?;
+        let can_delete = match ahead {
+            0 => compare["files"]
+                .as_array()
+                .ok_or("the forge did not list compared files")?
+                .is_empty(),
+            1 => match policy::target(&edit.key) {
+                Ok(target) => self
+                    .patch_mismatch(&name, edit, &target, &compare)?
+                    .is_none(),
+                Err(_) => false,
+            },
+            _ => false,
+        };
+        if !can_delete {
+            return Ok(BranchCleanup::Kept);
         }
         self.api(&format!("git/refs/heads/{name}"), &["-X", "DELETE"])?;
-        Ok(())
+        Ok(BranchCleanup::Gone)
     }
 
     /// Read main to distinguish an independently set value from an unplaced wish.

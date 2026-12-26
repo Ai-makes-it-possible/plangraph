@@ -80,6 +80,19 @@ fn nested_data_mounts_keep_their_names() {
     assert_eq!(found[1]["name"], "data");
 }
 
+/// Nested home roots mask account folders and preserve deeper data volume labels.
+#[test]
+fn nested_home_mounts_mask_account_folders() {
+    for root in ["/srv", "/export", "/var"] {
+        let account = [root, "home", "fixture-account"].join("/");
+        let mounts =
+            format!("/dev/sda {account} ext4 rw 0 0\n/dev/sdb {account}/archive ext4 rw 0 0\n");
+        let found = rows(&mounts, &[], |_| Ok(size(10, 0, 10)));
+        assert_eq!(found[0]["name"], "home", "{root}");
+        assert_eq!(found[1]["name"], "archive", "{root}");
+    }
+}
+
 #[test]
 fn temporary_system_and_repeated_mounts_are_left_out() {
     let mounts = "rootfs /init rootfs rw 0 0

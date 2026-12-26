@@ -1,3 +1,4 @@
 - Let the owner request edits to feeder settings, keep Now findings within reader grants, add a profile language for dates and numbers, and keep personal folder names out of agent rows.
 - Read Telemetry using the collector's repository setting and explain when the hourly store has readings for other repositories only.
 - Keep pending settings edits through refresh failures and filters, verify source and running values before confirming an edit, and remove verified branches after a proposal is withdrawn.
+- Keep settings branches with outside changes and let the undo or newer settings request finish.

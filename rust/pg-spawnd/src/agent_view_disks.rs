@@ -67,13 +67,14 @@ pub(super) fn personal(
 ) -> Option<(&'static str, bool)> {
     let last = point.file_name()?;
     let home_name = home.file_name();
-    // An ordinary nested mount can be a named data volume. A process directory
-    // immediately below one of the account directories can be someone's home.
+    // A nested media directory can directly hold a named volume. Home and Users
+    // roots identify account folders at any depth.
     let direct_account = point.parent().is_some_and(|parent| {
         matches!(use_for, FolderUse::Process)
-            || ["/home", "/media", "/run/media"]
+            || ["/media", "/run/media"]
                 .iter()
                 .any(|root| parent == Path::new(root))
+            || parent.ends_with("home")
             || parent.ends_with("Users")
     });
     let last_index = point.iter().count() - 1;
