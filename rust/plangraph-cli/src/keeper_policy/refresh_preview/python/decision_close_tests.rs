@@ -1,10 +1,12 @@
 //! The router's close of an open decision-only item, against Keeper's own Store.
 use super::super::{
+    batch::{invoke, method},
     decision_sync::tests::{interpreter_in, store::Keeper, Decisions, LOG},
-    Python,
+    MethodDef, Python, Raw, Result,
 };
 use serde_json::{json, Value};
 
+static ORIGIN_ENV: MethodDef = method(c"test_record_decision_read", record_decision_read);
 const PROOF: &str = "| D-7001 | 2026-12-23 | CLOSE demo:S Closes: demo:S — done | router |\n";
 
 fn row(cell: &str) -> String {
@@ -169,12 +171,31 @@ fn the_router_closes_a_declared_item_from_open_in_one_call() {
     assert_eq!(count(&py, &keeper, events), 1);
 }
 
-/// The decision close command answers a question at every active state.
+/// Record the HTTP lock depth when the decisions reader prepares a Git call.
+unsafe extern "C" fn record_decision_read(data: Raw, args: Raw) -> Raw {
+    invoke(data, args, |_, data, _| {
+        let depth = data.tuple_at(0)?.method("depth", &[])?;
+        data.tuple_at(1)?.method("append", &[&depth])?;
+        Ok(Some(data.tuple_at(2)?.call(&[], &[])?))
+    })
+}
+
+/// The HTTP handler answers questions in all active states with the origin read outside its lock.
 #[test]
 fn a_decision_answers_an_active_question() {
     let Some(py) = interpreter_in(module_path!(), "a_decision_answers_an_active_question") else {
         return;
     };
+    super::super::decision_reads::install(&py).unwrap();
+    let api = py.module("plangraph.keeper.api").unwrap();
+    let auth = api.attr("auth").unwrap();
+    let authenticate = auth.attr("authenticate").unwrap();
+    let class = api.attr("KeeperHandler").unwrap();
+    let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
+    let timing = py.module("plangraph.keeper.timing").unwrap();
+    let adapters = py.module("plangraph.keeper.evidence_decisions").unwrap();
+    let origin_env = adapters.attr("_origin_git_env").unwrap();
+    let namespace = py.module("types").unwrap().attr("SimpleNamespace").unwrap();
     for state in ["open", "claimed", "in_review"] {
         let keeper = Keeper::new(&py, "unused");
         let log = format!(
@@ -198,14 +219,57 @@ fn a_decision_answers_an_active_question() {
             )
             .unwrap();
         py.bind_direct_decision_close(&keeper.store).unwrap();
-        assert!(close(&py, &keeper, "router", "demo:Q", "D-7001").is_err());
+        auth.set(
+            "authenticate",
+            &mock.call(&[], &[("return_value", &keeper.router)]).unwrap(),
+        )
+        .unwrap();
+        let lock = timing.method("KeeperLock", &[]).unwrap();
+        let depths = py.module("builtins").unwrap().method("list", &[]).unwrap();
+        let data = py.arguments(&[&lock, &depths, &origin_env]).unwrap();
+        adapters
+            .set(
+                "_origin_git_env",
+                &py.scoped_callable(&ORIGIN_ENV, &data).unwrap(),
+            )
+            .unwrap();
+        let server = namespace
+            .call(&[], &[("store", &keeper.store), ("lock", &lock)])
+            .unwrap();
+        let handler = class.method("__new__", &[&class]).unwrap();
+        handler.set("server", &server).unwrap();
+        handler
+            .set("path", &py.text("/v1/close_on_decision").unwrap())
+            .unwrap();
+        for name in ["_token", "_snapshot", "_json"] {
+            handler.set(name, &mock.call(&[], &[]).unwrap()).unwrap();
+        }
+        let request = |decision| -> Result<(u16, Value)> {
+            let body = py.json(&json!({"key":"demo:Q","decision_ref":decision}))?;
+            handler.set("_read_body", &mock.call(&[], &[("return_value", &body)])?)?;
+            handler.method("_handle", &[&py.text("POST")?])?;
+            handler
+                .attr("_json")?
+                .attr("call_args")?
+                .attr("args")?
+                .decode_json()
+        };
+        assert_eq!(request("D-7001").unwrap().1["error"], "evidence_unverified");
+        let origin = keeper.decisions.clone_path().join("../origin.git");
+        let offline = origin.with_extension("offline");
+        std::fs::rename(&origin, &offline).unwrap();
+        assert_eq!(request("D-7002").unwrap().1["error"], "evidence_unverified");
+        std::fs::rename(&offline, &origin).unwrap();
         assert_eq!(keeper.item("demo:Q")["state"], state);
-        let reply = close(&py, &keeper, "router", "demo:Q", "D-7002").unwrap();
+        let (status, reply) = request("D-7002").unwrap();
+        assert_eq!(status, 200, "{reply}");
         assert_eq!(reply["state"], "done");
         assert_eq!(reply["decision_id"], "D-7002");
         assert_eq!(keeper.item("demo:Q")["state"], "done");
         let events = "SELECT COUNT(*) FROM events WHERE type='answered' AND key='demo:Q'";
         assert_eq!(count(&py, &keeper, events), 1);
+        assert_eq!(depths.decode_json::<Vec<u32>>().unwrap(), [0, 0, 0]);
+        auth.set("authenticate", &authenticate).unwrap();
     }
 }
 

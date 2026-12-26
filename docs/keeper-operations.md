@@ -367,6 +367,9 @@ request. It reads before it takes the request lock when the request names a D-id
 `add_evidence`, `close_on_decision` with a `batch_ref`, `close_merged`, `reopen`, `answer`,
 `withdraw_review`, `waive_second_family`); `submit` and any other batch read when a check first
 needs the document. A row that reaches `main` after that read is not seen by the request's checks.
+When a `decision_ref` close routes to the question answer workflow, Keeper warms the question's
+snapshot outside the request lock before the answer checks its authority. An unreadable origin
+refuses the answer from that snapshot without a second fetch under the lock.
 So before a request that used the document commits, the Keeper asks the remote for the head of
 `main` once more (`git ls-remote`). That question runs under the lock and has a limit of its own,
 5 seconds, whatever the read limit is; over it the request is rolled back and refused with

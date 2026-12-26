@@ -1,7 +1,7 @@
 //! The router closes declared open decision-only items and answers questions by decision ID.
 use super::{
     batch::{invoke, method},
-    decision_reads::{field, says, text},
+    decision_reads::{field, says, text, warm_question_answer},
     delivery::refused,
     MethodCall, MethodDef, Object, Python, Raw, Result,
 };
@@ -72,6 +72,7 @@ unsafe extern "C" fn close_on_decision(original: Raw, args: Raw, kwargs: Raw) ->
         };
         if says(py, &field(py, &item, "kind")?, "question")? {
             let reference = py.text(&format!("See decision {}.", py.decode(&decision)?))?;
+            warm_question_answer(py, &store)?;
             return run(
                 &store.attr("answer")?,
                 &[&principal, &key, &reference, &decision],

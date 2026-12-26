@@ -10,7 +10,7 @@ static DOCUMENT: MethodDef = keywords(c"native_decision_document", document);
 static TAKEN: MethodDef = keywords(c"native_decision_taken", taken);
 
 const FETCH_FAILED: &str = "DecisionsFetchFailed";
-const UNREAD: &str = "DecisionsOriginUnreadable";
+pub(super) const UNREAD: &str = "DecisionsOriginUnreadable";
 const UNREADABLE: &str = "could not read the decisions file (DecisionsFetchFailed)";
 const UNCHECKED: &str = "the decisions could not be checked, send it again";
 const THREE_MOVES: &str = "the decisions changed three times while this request ran, send it again";
@@ -65,11 +65,16 @@ unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
             let get = keywords.attr("get")?;
             get.call(&[&py.text("_strict")?], &[])?.truth()?
         };
-        // The snapshot asks leniently only right after a strict failure: do not fetch twice.
-        if let Some(Some(class)) = scoped(|scope| scope.failed.take()) {
-            if !strict {
-                return unreadable(py, class);
+        // The answer must not retry its preload under the lock. Other verbs can retry strictly.
+        let failed = scoped(|scope| {
+            if scope.keep_failed_read {
+                scope.failed
+            } else {
+                scope.failed.take().filter(|_| !strict)
             }
+        });
+        if let Some(Some(class)) = failed {
+            return unreadable(py, class);
         }
         match read_at_a_commit(py, &adapter)? {
             Ok((head, text)) => {
