@@ -58,9 +58,12 @@ run in parallel and merge automatically when the queue's required checks are gre
 - Every model may read every repository for reviews and writing unless the owner excludes one (D-7790).
   Put no secret, credential or real account data in a prompt.
 - Review each pull request, including integration, with a family outside every writer family.
-  Muse Ember reviews first, then Gemini when it has quota. Claude Sonnet 5.6 at high effort reviews
-  when both are unavailable and serves as the second family where required. GPT casts no review votes.
-  Require a delta vote for a strict fix tail. D-7758 supersedes D-7461 and D-7465.
+  One reader is enough; a second family reads only where the item's card asks for it.
+  Muse Ember reviews first, then Gemini when it has quota. When both are unavailable, Claude Sonnet 5.6
+  at high effort reviews what GPT wrote and GPT 6.2 Sol what Claude wrote. Never wait for a model without quota.
+  Nobody reads a commit of the own family. Where GPT and Claude both wrote, each reads the commits of the
+  other and together they cover the whole diff; a merge with own changes goes to a third family (D-7827).
+  Require a delta vote for a strict fix tail.
 - D-7757 extends D-7658. Land a planned addition to a guarded list without asking the owner when its plan item predates
   the work, it serves the intent above, CI is green, and an independent other-family review has no HIGH on the exact head.
   For each guarded path, the review says what is added and confirms that only the planned addition gets through. A check
