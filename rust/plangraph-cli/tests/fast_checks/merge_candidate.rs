@@ -179,7 +179,13 @@ const TARGET: &str = "x86_64-pc-windows-gnu";
 /// A checkout with a selector for Rust changes, one workspace crate and passing check stubs.
 fn seeded() -> (Repo, String) {
     let repo = Repo::new();
-    for dir in ["rust/worker-core/src", "tools/split", "tests", "bin"] {
+    for dir in [
+        "rust/worker-core/src",
+        "tools/split",
+        "tests",
+        "bin",
+        "cargo/bin",
+    ] {
         fs::create_dir_all(repo.root.join(dir)).unwrap();
     }
     repo.write_selector("print('full=false\\nrust=true\\npytest=false')\n");
@@ -217,38 +223,63 @@ test) echo 'test result: ok. 1 passed; 0 failed; 0 ignored' ;;
 esac
 "#,
     );
-    // Stands for an interpreter with pytest, which a test host need not have.
+    // Stands for an interpreter with pytest, psycopg and yaml, which a test host need not have.
+    // The examples script gets the opted-in database and a schema of its own.
     write_executable(
         repo.root.join("bin/guard-python"),
-        "#!/bin/sh\ncase \"$*\" in *--version*) exit 0 ;; esac\n! grep -q 'assert False' tests/test_spawner_import_guard.py\n",
+        r#"#!/bin/sh
+case "$*" in
+*--version*) exit 0 ;;
+*"import psycopg"*) test -z "$NO_PSYCOPG"; exit ;;
+*build_examples.py*)
+    test "$PG_DSN" = "$EXPECTED_DSN" || exit 3
+    test -z "$PLANGRAPH_TEST_PG_DSN" || exit 5
+    case "$PG_SCHEMA" in examples_*) ;; *) exit 4 ;; esac
+    ! grep -q SystemExit tools/split/build_examples.py
+    exit ;;
+esac
+! grep -q 'assert False' tests/test_spawner_import_guard.py
+"#,
     );
+    // Off PATH, as on a service host: only the rustup directory of CARGO_HOME holds it.
     write_executable(
-        repo.root.join("bin/rustup"),
+        repo.root.join("cargo/bin/rustup"),
         "#!/bin/sh\nprintf '%s\\n' $INSTALLED\n",
     );
     (repo, base)
 }
 
+/// A test server that nothing serves: the stubs do not connect.
+const TEST_DSN: &str = "postgresql://postgres@/keeper?host=%2Fnonexistent";
+
 fn run(repo: &Repo, args: &[&str], installed: &str, fail_cargo: &str) -> Output {
+    command(repo, args, installed, fail_cargo).output().unwrap()
+}
+
+fn command(repo: &Repo, args: &[&str], installed: &str, fail_cargo: &str) -> Command {
     let path = std::env::join_paths(
         std::iter::once(repo.root.join("bin"))
             .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
     .unwrap();
-    repo.command(super::runtime_paths::plangraph_binary())
+    let mut command = repo.command(super::runtime_paths::plangraph_binary());
+    command
         .arg("fast-checks")
         .args(args)
         .env("PATH", path)
+        .env("CARGO_HOME", repo.root.join("cargo"))
         .env("PLANGRAPH_PYTHON", repo.root.join("bin/guard-python"))
+        .env("PLANGRAPH_TEST_PG_DSN", TEST_DSN)
+        .env("EXPECTED_DSN", TEST_DSN)
+        .env("PG_DSN", "postgresql://live.invalid/keeper")
         .env(
             "PLANGRAPH_CARGO_TARGET_DIR",
             repo.home.path().join("target"),
         )
         .env("PG_FAST_CHECK_SLOT_WAIT_S", "60")
         .env("INSTALLED", installed)
-        .env("FAIL_CARGO", fail_cargo)
-        .output()
-        .unwrap()
+        .env("FAIL_CARGO", fail_cargo);
+    command
 }
 
 fn plan_lines(repo: &Repo, base: &str, path: &str, installed: &str) -> String {
@@ -285,6 +316,24 @@ fn the_plan_lists_the_train_checks_and_names_what_this_host_cannot_run() {
     assert!(
         stale.contains("rendered-examples: python3 tools/split/build_examples.py --check"),
         "{stale}"
+    );
+    let args = [
+        "--plan",
+        "--base",
+        &base,
+        "--files",
+        "examples/rendered/demo.html",
+    ];
+    let output = command(&repo, &args, TARGET, "")
+        .env("NO_PSYCOPG", "1")
+        .output()
+        .unwrap();
+    assert_exit(&output, 0);
+    let without = String::from_utf8(output.stdout).unwrap();
+    assert!(!without.contains("rendered-examples:"), "{without}");
+    assert!(
+        without.contains("not run on this host: rendered-examples (no Python"),
+        "{without}"
     );
 }
 
@@ -339,7 +388,11 @@ fn candidate_preflight_covers_seeded_per_part_failures() {
     }
     let (repo, base) = seeded();
     repo.write("rust/worker-core/src/lib.rs", "pub fn clean() {}\n");
+    fs::create_dir_all(repo.root.join("examples/rendered")).unwrap();
+    repo.write("examples/rendered/demo.html", "<p>current</p>\n");
     repo.commit("clean head");
     let clean = run(&repo, &["--owned-worktree", "--base", &base], TARGET, "");
     assert_exit(&clean, 0);
+    let seen = String::from_utf8_lossy(&clean.stdout);
+    assert!(seen.contains("rendered-examples wall seconds:"), "{seen}");
 }

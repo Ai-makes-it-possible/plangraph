@@ -17,7 +17,7 @@ pub(super) fn keeper_gate(
         return Ok(());
     }
     let proc = Path::new("/proc");
-    let reason = crate::host_tools::keeper_load(proc).unwrap_or_else(|reason| reason);
+    let reason = crate::host_tools::keeper_load(proc, Some(state)).unwrap_or_else(|reason| reason);
     if reason.is_empty() {
         return Ok(());
     }

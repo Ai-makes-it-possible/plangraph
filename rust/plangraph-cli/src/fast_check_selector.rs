@@ -304,7 +304,8 @@ pub(super) fn plan(
         }
         steps.push(affected);
     }
-    let owed = crate::per_part_checks::owed(root, paths, &lint, &checked)?;
+    let python = || super::python::resolve(root).ok();
+    let owed = crate::per_part_checks::owed(root, paths, &lint, &checked, python)?;
     steps.extend(
         owed.steps
             .into_iter()

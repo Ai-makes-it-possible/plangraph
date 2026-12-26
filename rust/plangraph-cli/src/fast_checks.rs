@@ -567,7 +567,8 @@ fn execute(args: &[String]) -> Result<()> {
             continue;
         }
         let tick = Instant::now();
-        let program = if step.args[0] == "python3" && test {
+        let examples = step.label == crate::per_part_checks::EXAMPLES;
+        let program = if step.args[0] == "python3" && (test || examples) {
             match python.get_or_insert_with(|| {
                 python::resolve(&root)
                     .inspect(|path| println!("fast-checks Python: {}", path.display()))
@@ -593,6 +594,7 @@ fn execute(args: &[String]) -> Result<()> {
             Path::new(&step.args[0])
         };
         let mut command = Command::new(program);
+        let _database = examples.then(|| crate::per_part_checks::Database::open(&mut command));
         if test {
             replay::scrub_test_env(&mut command);
         }

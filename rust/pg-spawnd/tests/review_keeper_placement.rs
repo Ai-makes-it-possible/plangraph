@@ -100,6 +100,7 @@ impl Fixture {
             .env("HOME", self.home.path())
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("XDG_STATE_HOME")
+            .env_remove("PLANGRAPH_SPAWN_STATE")
             .env_remove("PG_HOST_ROLES");
         if let Some(roles) = roles {
             command.env("PG_HOST_ROLES", roles);
@@ -186,32 +187,74 @@ fn unreadable_keeper(config: &Path) {
     .unwrap();
 }
 
-/// The daemon starts runs without the Python admission, so it asks for the refusal itself.
+/// The rooms a daemon names are judged by the worker states under its own `--state`.
 #[test]
-fn the_daemon_starts_no_seat_on_a_keeper_that_refuses() {
+fn the_daemon_reads_worker_states_under_its_state_directory() {
     let root = TempDir::new();
-    unreadable_keeper(&root.path().join("config/plangraph"));
-    let socket = root.path().join("socket");
+    let config = root.path().join("config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    let repo = root.path().join("repo");
+    fs::write(
+        config.join("hosts.json"),
+        json!({"version": 1, "self": "alpha",
+            "hosts": [host("alpha", &repo, "keeper"), host("beta", &repo, "worker")]})
+        .to_string(),
+    )
+    .unwrap();
+    // A bound that any load of a running test host reaches.
+    fs::create_dir_all(repo.join("configuration/hosts")).unwrap();
+    fs::write(
+        repo.join("configuration/hosts/alpha.toml"),
+        "host = \"alpha\"\ncpu_load_threshold = 0.000001\n",
+    )
+    .unwrap();
+    readiness(&root.path().join("isolated-home"), "beta", 5);
+    fs::create_dir_all(root.path().join("worker-hosts")).unwrap();
+    fs::write(
+        root.path().join("worker-hosts/beta.json"),
+        r#"{"phase":"unreachable"}"#,
+    )
+    .unwrap();
+    let seen = daemon_spawn_reply(root.path());
+    assert!(seen.contains("keeper_load: "), "{seen}");
+    assert!(
+        seen.contains("hosts with room: none reports room"),
+        "{seen}"
+    );
+}
+
+/// Ask a daemon whose state directory and inventory are under `root` for one seat.
+fn daemon_spawn_reply(root: &Path) -> String {
+    let socket = root.join("socket");
     let mut daemon = Command::new(binary::spawnd());
-    placement::isolate(&mut daemon, root.path());
+    placement::isolate(&mut daemon, root);
     let child = daemon
         .args(["serve", "--no-scope", "--host-id", "alpha", "--socket"])
         .arg(&socket)
         .arg("--state")
-        .arg(root.path())
+        .arg(root)
         .spawn()
         .unwrap();
     let _guard = ChildGuard { child };
     let mut client = McpClient::connect(&socket);
     client.initialize();
-    let reply = client.request(
-        "tools/call",
-        json!({"name":"plangraph_agent_spawn", "arguments":{
-            "role":"research", "prompt":"look",
-            "card":{"item_key":"demo:LOADED", "estimate_tokens":1000}
-        }}),
-    );
-    let seen = reply.to_string();
+    client
+        .request(
+            "tools/call",
+            json!({"name":"plangraph_agent_spawn", "arguments":{
+                "role":"research", "prompt":"look",
+                "card":{"item_key":"demo:LOADED", "estimate_tokens":1000}
+            }}),
+        )
+        .to_string()
+}
+
+/// The daemon starts runs without the Python admission, so it asks for the refusal itself.
+#[test]
+fn the_daemon_starts_no_seat_on_a_keeper_that_refuses() {
+    let root = TempDir::new();
+    unreadable_keeper(&root.path().join("config/plangraph"));
+    let seen = daemon_spawn_reply(root.path());
     assert!(seen.contains("keeper_load_unknown: hosts.json"), "{seen}");
 }
 

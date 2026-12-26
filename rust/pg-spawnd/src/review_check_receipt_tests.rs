@@ -398,18 +398,117 @@ fn review_check_receipt_refuses_unisolated_start() {
         .exists());
 }
 
-/// A listing that fails is a build that failed: no test runs and no result is recorded.
+/// Admit the witness test of a real crate at `source`, built under `target`, in a child process.
+#[cfg(unix)]
+fn replay(root: &Path, source: &str) -> String {
+    use pg_worker_core::git_test_support;
+    let repo = root.join("source");
+    let rust = repo.join("rust");
+    fs::create_dir_all(rust.join("src")).unwrap();
+    fs::create_dir_all(rust.join(".config")).unwrap();
+    for (path, text) in [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"fixture\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[workspace]\n",
+        ),
+        (
+            "Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"fixture\"\nversion = \"0.0.0\"\n",
+        ),
+        (
+            ".config/nextest.toml",
+            "[profile.ci.junit]\npath = \"junit.xml\"\n",
+        ),
+        ("src/lib.rs", source),
+    ] {
+        fs::write(rust.join(path), text).unwrap();
+    }
+    let git = |args: &[&str]| {
+        let output = git_test_support::command(&repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["add", "rust"]);
+    git(&["commit", "-qm", "fixture"]);
+    git(&["worktree", "add", "-q", "--detach", "../checkout"]);
+    fs::write(root.join("head"), git(&["rev-parse", "HEAD"])).unwrap();
+    // The toolchain's own cargo, so no host wrapper queues this build behind the running one.
+    let cargo = Path::new(env!("CARGO")).parent().unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(cargo.to_path_buf())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "--nocapture",
+            concat!(module_path!(), "::compile_failure_is_not_behavioral_red")
+                .split_once("::")
+                .unwrap()
+                .1,
+        ])
+        .env(REPLAY, root)
+        .env("PATH", path)
+        .env("CARGO_TARGET_DIR", root.join("target"))
+        .env_remove("CARGO_BUILD_BUILD_DIR")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(output.status.success(), "{output:?}");
+    text.lines()
+        .find_map(|line| {
+            line.split_once("refusal=")
+                .map(|(_, reason)| reason.to_owned())
+        })
+        .unwrap_or_else(|| panic!("{output:?}"))
+}
+
+#[cfg(unix)]
+const REPLAY: &str = "PG_TEST_REPLAY_FIXTURE";
+
+/// A build that failed ran no test; only a compiled test that ran and failed is a red run.
+#[cfg(unix)]
 #[test]
 fn compile_failure_is_not_behavioral_red() {
-    let target = tempfile::tempdir().unwrap();
-    let report = target.path().join("nextest/ci/junit.xml");
-    let expected = selection(Some(&expected()), None).unwrap().unwrap();
-    let mut effects = Vec::new();
-    let outcome = observe(&expected, HEAD, &report, |run| {
-        effects.push(run);
-        Err("list_failed")
-    });
-    assert_eq!(outcome, Err("list_failed"));
-    assert_eq!(effects, [false]);
-    assert!(!report.exists());
+    if let Some(root) = std::env::var_os(REPLAY) {
+        let root = Path::new(&root);
+        let head = fs::read_to_string(root.join("head")).unwrap();
+        let witness =
+            json!({"package":"fixture","binary_id":"fixture","test_name":"tests::witness"});
+        let refusal = Attempt {
+            requested: Some(&witness),
+            previous: None,
+            head: Some(&head),
+            checkout: Some(&root.join("checkout")),
+            dry_run: false,
+        }
+        .admit()
+        .unwrap_err()
+        .into_error_data()
+        .message;
+        println!("refusal={refusal}");
+        return;
+    }
+
+    for (body, reason, ran) in [
+        ("let _: u8 = \"not a number\";", "list_failed", false),
+        ("assert_eq!(1, 2);", "run_failed", true),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let marker = tmp.path().join("witness-ran");
+        let source = format!(
+            "#[cfg(test)]\nmod tests {{\n    #[test]\n    fn witness() {{\n        \
+             std::fs::write({marker:?}, \"\").unwrap();\n        {body}\n    }}\n}}\n"
+        );
+        assert_eq!(
+            replay(tmp.path(), &source),
+            format!("review_check_receipt_refused: {reason}")
+        );
+        assert_eq!(marker.exists(), ran, "{reason}");
+    }
 }

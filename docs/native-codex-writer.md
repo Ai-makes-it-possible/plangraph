@@ -527,6 +527,8 @@ checks.
 
 After lint and build pass, fast checks run each selected test step. For Rust unit
 tests in support files, selection follows the source module's actual include path.
+The rendered-examples step needs Python and a PostgreSQL of its own; see the
+[train checks](ci-gate.md#train-checks-in-a-writers-fast-checks).
 A red receipt lists the failed steps, and the closing test block names the
 reported Cargo targets and pytest node IDs. If pytest discovery fails, the run
 records a failed Python step alongside the Rust results. A wall time beyond the

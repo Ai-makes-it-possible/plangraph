@@ -64,5 +64,5 @@ Python admission does not ask yet, so a launch it places is not refused. The bou
 core. The experiment of this bound starts at 1.0, to be set in the keeper host's profile;
 without a setting the default 0.8 applies. The refusal (`keeper_load: ...`, or
 `keeper_load_unknown: ...` when the role or load cannot be read) names the registered
-worker hosts whose readiness sweep of the last ten minutes passed. The keeper unit has
-`CPUWeight=800`, above every run class.
+worker hosts whose readiness sweep of the last ten minutes passed; `serve` reads their worker
+state under its `--state`. The keeper unit has `CPUWeight=800`, above every run class.

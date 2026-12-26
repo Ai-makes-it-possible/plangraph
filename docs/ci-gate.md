@@ -722,8 +722,10 @@ that a writer's fast checks run too. The train's joined check runs those fast ch
 | `rust/check-without-test-features` | a workspace crate changed: `cargo check` without test targets |
 | `windows-cross` | a listed crate or a crate it depends on changed |
 
-Without the Windows target the plan omits `windows-cross` and prints
-`not run on this host: windows-cross (...)`. The fast-check receipt does not record that line.
+`rendered-examples` runs with the checkout's Python, on `PLANGRAPH_TEST_PG_DSN` or else a
+private PostgreSQL cluster, in a schema of its own; it never uses the caller's `PG_DSN`.
+A host without the database, that Python or the Windows target (`rustup`, also off `PATH`)
+omits the step and prints `not run on this host: <step> (...)`. The receipt does not record it.
 The bare-Python guard runs as `rust-test-env` or among the affected tests.
 
 ## Changed-test replay for the legacy Python batch builder

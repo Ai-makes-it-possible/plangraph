@@ -25,8 +25,8 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
             serde_json::to_string(&pg_spawnd::host_policy::named_spawn_refusal(name))
                 .map_err(|error| error.to_string())?
         }
-        ["keeper-load"] => keeper_load(Path::new("/proc"))?,
-        ["keeper-load", "--proc", root] => keeper_load(Path::new(root))?,
+        ["keeper-load"] => keeper_load(Path::new("/proc"), None)?,
+        ["keeper-load", "--proc", root] => keeper_load(Path::new(root), None)?,
         ["work-disk"] => {
             let (root, _) = pg_worker_core::work_disks::worktree_disk()
                 .map_err(|error| error.to_string())?
@@ -137,21 +137,19 @@ fn probe_directory(target: &Path) -> io::Result<()> {
     ))
 }
 
-/// The keeper host's refusal of a new seat or build, or an empty line.
-pub(crate) fn keeper_load(proc_root: &Path) -> Result<String, String> {
+/// The keeper host's refusal of a new seat or build, or an empty line. `state` is the daemon's
+/// state directory; without one it is resolved from the environment.
+pub(crate) fn keeper_load(proc_root: &Path, state: Option<&Path>) -> Result<String, String> {
     use pg_worker_core::{host_projection::config_dir, keeper_load};
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .ok_or("keeper_load_unknown: HOME is not set")?;
     let home = Path::new(&home);
-    let state = std::env::var_os("PLANGRAPH_SPAWN_STATE").map_or_else(
-        || {
-            std::env::var_os("XDG_STATE_HOME")
-                .map_or_else(|| home.join(".local/state"), Into::into)
-                .join("plangraph")
-        },
-        std::path::PathBuf::from,
-    );
+    let state = match state {
+        Some(state) => state.to_owned(),
+        None => crate::state::resolve_state(None, |key| std::env::var_os(key))
+            .map_err(|error| format!("keeper_load_unknown: {error}"))?,
+    };
     let places = keeper_load::Places {
         config: &config_dir(home),
         home,
