@@ -280,5 +280,6 @@ pub(super) fn final_gates(
     if driver.head().map_err(|e| (7, e))? != head {
         return Err((7, "HEAD changed during final gates".into()));
     }
+    stage::reached(record, stage::Reached::GatesPassed, head);
     Ok(())
 }

@@ -171,18 +171,48 @@ fn verified_bytes(record: &Value, path: &Path) -> Result<Vec<u8>, String> {
     snapshot
 }
 
-/// Reject hand edits at the trailer gate.
-pub(crate) fn verify_request(record: &Value, path: &Path) -> Result<(), String> {
-    if record["native_request_sha256"].is_null() {
-        return Ok(());
-    }
-    verified_bytes(record, path).map(drop)
-}
-
 /// Reopen the exact checked bytes for a saved writer run.
 pub(crate) fn read_verified_request(record: &Value, path: &Path) -> Result<Value, String> {
     let bytes = verified_bytes(record, path)?;
     serde_json::from_slice(&bytes).map_err(|error| format!("invalid native request: {error}"))
+}
+
+/// Use the same launch roster and approved additions for the commit hook and the head gate.
+/// Older requests without lane admission retain their statement-based assignments.
+pub(crate) fn trailer_keys(path: &Path, legacy_brief: &str) -> Result<Vec<String>, String> {
+    let legacy = || pg_spawnd::lane_guard::item_keys(legacy_brief);
+    if !path.try_exists().map_err(|error| error.to_string())? {
+        return Ok(legacy());
+    }
+    let mut writer = crate::records::read_record_file(path)
+        .map_err(|error| error.into_error_data().message.into_owned())?;
+    let directory = path.parent().ok_or("writer record directory missing")?;
+    let lane_admitted = writer["lane_admitted"] == true;
+    let mut keys = if lane_admitted || !writer["native_request_sha256"].is_null() {
+        let request = read_verified_request(&writer, &directory.join("native-request.json"))?;
+        let card = &request["card"];
+        if card["lane_admitted"] == true {
+            let keys = pg_worker_core::writer_batch_input::card_keys(
+                &json!({"item_keys":card["item_keys"]}),
+                None,
+            )?;
+            if keys.is_empty() {
+                return Err("native request has an empty admitted writer roster".into());
+            }
+            keys
+        } else if lane_admitted {
+            return Err("native request has no admitted writer roster".into());
+        } else {
+            legacy()
+        }
+    } else {
+        legacy()
+    };
+    crate::native_steer::project_admissions(directory, &mut writer)?;
+    keys.extend(admitted_keys(&writer));
+    keys.sort_unstable();
+    keys.dedup();
+    Ok(keys)
 }
 
 #[cfg(test)]
@@ -221,9 +251,9 @@ mod tests {
         let fixture = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(fixture.path(), "{}\n").unwrap();
         let record = json!({"native_request_sha256":read_request(fixture.path()).unwrap().1});
-        assert!(verify_request(&record, fixture.path()).is_ok());
+        assert!(read_verified_request(&record, fixture.path()).is_ok());
         std::fs::write(fixture.path(), "{\"prompt\":\"changed\"}\n").unwrap();
-        assert!(verify_request(&record, fixture.path())
+        assert!(read_verified_request(&record, fixture.path())
             .unwrap_err()
             .contains("typed steer"));
     }

@@ -252,6 +252,7 @@ checking it stops admission and preserves pending receipts and their claim epoch
 While the marker is present, a tick that fails to gather its required facts still
 refuses with `kill_switch` and exits 0, with the error in `detail`. Capacity uses active writers on
 the facts host. Overlap and duplicate detection use all runs.
+Duplicate preflight compares the keys named in the requested card against those runs.
 
 Quota prefers the existing read-only
 `plangraph.routing_support.quota_snapshots.fetch_snapshot_rows` reader, including

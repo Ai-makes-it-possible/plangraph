@@ -37,7 +37,11 @@ pub(super) fn accepted(
     if !matches!(pushed, Ok(None)) {
         stage::record(record, "push", head, started);
     }
-    record["pushed"] = json!(pushed?);
+    let pushed = pushed?;
+    if pushed.is_some() {
+        stage::reached(record, stage::Reached::Pushed, head);
+    }
+    record["pushed"] = json!(pushed);
     record.as_object_mut().unwrap().remove("push_pending");
     record["status_line"] = json!("DONE");
     Ok(())

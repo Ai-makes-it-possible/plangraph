@@ -83,6 +83,13 @@ fn execute_one_turn(
         .ok_or((6, "invalid writer turn history".into()))?;
     let index = turns.len();
     turns.push(json!({"started": chrono::Utc::now().to_rfc3339()}));
+    let prior_head = record["final_head"]
+        .as_str()
+        .or_else(|| record["base_sha"].as_str())
+        .map(str::to_owned);
+    if let Some(head) = prior_head.as_deref() {
+        super::stage::reached(record, super::stage::Reached::Writing, head);
+    }
     driver.save(record).map_err(|e| (6, e))?;
     let started = super::stage::now();
     #[cfg(unix)]
@@ -106,6 +113,15 @@ fn execute_one_turn(
     }
     if let Ok(head) = driver.head() {
         super::stage::record(record, "writing", &head, started);
+        let committed = record["base_sha"].as_str().is_some_and(|base| {
+            base != head && driver.has_commits_beyond(base, &head).unwrap_or(false)
+        });
+        let stage = if committed {
+            super::stage::Reached::Committed
+        } else {
+            super::stage::Reached::Writing
+        };
+        super::stage::reached(record, stage, &head);
         record["final_head"] = json!(head);
         let owned = writer_slice_keys(record);
         if !owned.is_empty() {

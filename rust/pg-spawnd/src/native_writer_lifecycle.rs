@@ -2,7 +2,7 @@
 use super::{
     checks::{latest_push_failure, push_failure},
     flow::writer_attempt,
-    nav, prompt_text, push, quota, Driver, DISK_FLOOR_GB, FAST_CHECKS_BUSY, LEASE_SPENT,
+    nav, prompt_text, push, quota, stage, Driver, DISK_FLOOR_GB, FAST_CHECKS_BUSY, LEASE_SPENT,
     REVIEW_SETUP_GAP, STOPPED,
 };
 use serde_json::{json, Value};
@@ -63,7 +63,6 @@ pub(crate) fn run_recheck(driver: &mut impl Driver, mut record: Value) -> Value 
 }
 
 /// Preserve the terminal head, record the outcome, and release its build target.
-/// Persist the terminal outcome and send an eligible committed head to intake.
 pub(super) fn finish(
     driver: &mut impl Driver,
     mut record: Value,
@@ -95,7 +94,6 @@ pub(super) fn finish(
             reason = Some("HEAD changed after review".into());
         }
         record["final_head"] = json!(head);
-        collect_terminal_head(driver, &mut record, &head);
     }
     record["exit_code"] = json!(exit);
     record["status"] = json!(if reason.as_deref() == Some(STOPPED) {
@@ -145,31 +143,6 @@ pub(super) fn finish(
     record
 }
 
-/// Send only commits made beyond the original writer base to alpha.
-pub(crate) fn collect_terminal_head(driver: &mut impl Driver, record: &mut Value, head: &str) {
-    if record["writer_fix_round"]["status"] == "running"
-        || record["gitconfig_gate_failure"].is_string()
-    {
-        return;
-    }
-    let Some(base) = record["admitted_base_sha"]
-        .as_str()
-        .or_else(|| record["base_sha"].as_str())
-    else {
-        return;
-    };
-    match driver.has_commits_beyond(base, head).and_then(|changed| {
-        if changed {
-            driver.collect_alpha(head)
-        } else {
-            Ok(None)
-        }
-    }) {
-        Ok(Some(intake)) => record["alpha"] = intake,
-        Ok(None) => (),
-        Err(error) => record["alpha"] = json!({"writer": head, "state": "error", "error": error}),
-    }
-}
 /// Available filesystem bytes and the path where they were measured.
 pub(crate) struct DiskSample {
     pub path: PathBuf,
@@ -240,6 +213,13 @@ fn lifecycle(
     // Worktree creation can consume disk after placement admitted this host.
     admit_disk(driver)?;
     record["base_admitted"] = json!(true);
+    if let Some(base) = record["base_sha"]
+        .as_str()
+        .filter(|_| saved_session.is_none())
+        .map(str::to_owned)
+    {
+        stage::reached(record, stage::Reached::Admitted, &base);
+    }
     driver.save(record).map_err(|e| (6, e))?;
     if saved_session.is_none() {
         driver.prepare_hooks().map_err(|error| (5, error))?;
@@ -285,12 +265,22 @@ fn lifecycle(
                     ));
                 }
                 admit_disk(driver).map_err(|(_, e)| (9, e))?;
-                record["base_sha"] = json!(driver
+                let base = driver
                     .refresh_base()
-                    .map_err(|e| (if e == STOPPED { 10 } else { 9 }, e))?);
+                    .map_err(|e| (if e == STOPPED { 10 } else { 9 }, e))?;
+                record["base_sha"] = json!(base);
                 for key in ["session_id", "final_head", "resumes"] {
                     record.as_object_mut().unwrap().remove(key);
                 }
+                // Refresh merges the new base into the checkout and can leave its HEAD unchanged.
+                let head = driver.head().map_err(|e| (9, e))?;
+                let reached = if head == base {
+                    stage::Reached::Admitted
+                } else {
+                    stage::Reached::Committed
+                };
+                stage::reached(record, reached, &head);
+                record["final_head"] = json!(head);
                 // The relaunched turn works on the refreshed base: its index is rebuilt first.
                 nav::admit(driver, record, 9)?;
             }
@@ -362,6 +352,7 @@ fn quota_stop(
     }
     match driver.push(&head) {
         Ok(target) => {
+            // Quota publication preserves work outside the reviewed pipeline.
             record["pushed"] = json!(target);
             Err(failure)
         }

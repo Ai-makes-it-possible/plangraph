@@ -102,6 +102,10 @@ fn usage_limit_turn_pushes_the_committed_head_without_relaunching() {
     assert_eq!(driver.pushed, ["final-head-2"]);
     assert_eq!(record["pushed"], "refs/heads/lane/fixture");
     assert_eq!(record["final_head"], "final-head-2");
+    assert_eq!(
+        record["pipeline_progress"],
+        json!({"stage":"committed", "head":"final-head-2"})
+    );
     assert_eq!(driver.refreshes, 0);
 }
 
@@ -166,7 +170,10 @@ fn usage_limit_in_review_fix_does_not_publish_a_mid_round_commit() {
     assert_eq!(record["final_head"], "final-head-2");
     assert_eq!(driver.reviews.len(), 1);
     assert!(driver.pushed.is_empty());
-    assert!(driver.alpha_heads.is_empty());
+    assert_eq!(
+        record["pipeline_progress"],
+        json!({"stage":"committed", "head":"final-head-2"})
+    );
     assert_eq!(record["writer_fix_round"]["status"], "running");
 }
 

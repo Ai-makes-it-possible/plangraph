@@ -8,6 +8,10 @@ fixes for different members. The batch ledger governs admission, and each
 review verdict belongs to the member that was reviewed. This gate covers
 native-spawner implement runs with an item identity.
 
+Native Codex lane admission derives the writer roster from the launch card and
+brief. If both lack an item, it refuses the launch even when the spawning process
+has `PLANGRAPH_SPAWN_ITEM` set.
+
 The first batch launch defaults to `round_cause: initial` and holds the ledger
 while it runs. Numbered fixes start at 1 and share one sequence across causes.
 Subsequent cards default to `review_finding`. The other fix causes, `red_ci`,

@@ -60,7 +60,6 @@ fn try_publication(refuse: bool) {
             ],
         );
     }
-    let head = git(&repo, &["rev-parse", "HEAD"]);
     fs::create_dir_all(run.join("cargo")).unwrap();
     let record = json!({
         "run_id":"run-fixture","run_kind":"native-codex","host":"fixture","status":"running",
@@ -72,20 +71,31 @@ fn try_publication(refuse: bool) {
     fs::write(run.join("record.json"), record.to_string()).unwrap();
     let args = args(&run, &repo, &brief, &provider, &base);
     let items: Vec<String> = ITEMS.map(str::to_owned).into();
-    let _stand_ins = test_seam::install(None, Some(node("accept_review_stand_in")));
-    let mut host = host(root.path(), &run, &repo, &tools);
-    host.brief = format!("Plan item: {}", ITEMS[0]);
+    let _stand_ins = test_seam::install(
+        Some(node("turn_stand_in")),
+        Some(node("accept_review_stand_in")),
+    );
     let mut actions = Actions::new(
-        host,
+        host(root.path(), &run, &repo, &tools),
         record.clone(),
         services(root.path(), &run, &tools, &base),
         &args,
         "lane/fixture".into(),
     );
     let claim = actions.claim(&items).unwrap();
+    let head = if refuse {
+        git(&repo, &["rev-parse", "HEAD"])
+    } else {
+        actions.activate().unwrap();
+        let written = actions.write(repo.to_str().unwrap(), "").unwrap();
+        assert_progress(&run, "committed", &written.head);
+        written.head
+    };
     let checks = actions.fast_checks(&head).unwrap();
+    assert_progress(&run, "gates_passed", &head);
     let accepted = actions.review(&head, &checks.stamp).unwrap();
     assert!(matches!(accepted.verdict, Verdict::Accept));
+    assert_progress(&run, "reviewed", &head);
     if refuse {
         use pg_spawnd::{
             step_runner::{Inputs, Limits, Outcome, Runner},
@@ -142,12 +152,14 @@ fn try_publication(refuse: bool) {
         )
         .is_empty());
         assert!(!tools.join("gh.called").exists());
+        assert_progress(&run, "reviewed", &head);
         return;
     }
     let pushed = actions
         .push(&head, &checks.stamp, &accepted.review)
         .unwrap();
     assert_eq!(pushed.pr, 7);
+    assert_progress(&run, "pushed", &head);
     assert_eq!(
         git(
             &root.path().join("origin.git"),
@@ -161,4 +173,14 @@ fn try_publication(refuse: bool) {
         head
     );
     assert!(tools.join("gh.called").is_file());
+}
+
+/// Check the evidence available to a reader before the next batch step can run.
+fn assert_progress(run: &Path, stage: &str, head: &str) {
+    let record: Value =
+        serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
+    assert_eq!(
+        record["pipeline_progress"],
+        json!({"stage":stage,"head":head})
+    );
 }
