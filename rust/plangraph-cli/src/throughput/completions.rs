@@ -221,7 +221,7 @@ pub(super) fn roll_up(
         .collect();
     let summaries = query(
         db,
-        "SELECT landed_sha FROM landing WHERE repo=?1
+        "SELECT landed_sha FROM landing WHERE repo=lower(?1)
         AND json_array_length(parts)>0 AND unixepoch(landed_at) IS NOT NULL",
         repo,
     )?;

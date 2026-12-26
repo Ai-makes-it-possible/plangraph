@@ -11,9 +11,12 @@ mod landings;
 pub(crate) mod page;
 mod readiness;
 mod report;
+pub(crate) mod repository_move;
+mod run_sources;
 mod runs;
-mod sources;
+pub(crate) mod sources;
 mod subscriptions;
+mod tick;
 pub mod weekly;
 
 use chrono::{DateTime, Utc};
@@ -291,7 +294,7 @@ fn collect(
     project: &str,
     reference: &str,
     keeper: &Path,
-    window: std::ops::Range<i64>,
+    (window, quota_failed): (std::ops::Range<i64>, bool),
 ) -> Result<Value, String> {
     let (start, end) = (window.start, window.end);
     if start < 0 || start % HOUR != 0 || end <= start || end - start > 31 * 24 * HOUR {
@@ -313,7 +316,7 @@ fn collect(
     )?;
     let trains = train_arrivals(db, repo, reference, start, end)?;
     let older = retries(db, repo, project)?;
-    let queue = landings::collect(repo, project, reference, &arrivals, &older);
+    let (queue, forge_reasons) = landings::collect(repo, project, reference, &arrivals, &older);
     arrivals.retain(|arrival| window.contains(&arrival.at));
     for arrival in &arrivals {
         hours
@@ -326,7 +329,7 @@ fn collect(
     // Hours that get their item count only now also get the releases observed in them.
     let from = items.older.keys().next().map_or(start, |hour| *hour);
     let live = completions::releases(&snapshot, project, from..end);
-    let (inputs, records) = runs::Inputs::load_for_tick(env, end);
+    let (inputs, records) = runs::Inputs::load_for_tick(env, end, quota_failed);
     let mut sources = Vec::from(records);
     sources.push(keeper_source);
     sources.push(landings::state(reference, &queue));
@@ -342,11 +345,12 @@ fn collect(
         |seconds| DateTime::<Utc>::from_timestamp(seconds, 0).map(|time| time.to_rfc3339());
     Ok(json!({
         "hours": hours.len(), "from": display(start), "through": display(end),
-        "sources": sources::output(&sources),
+        "sources": sources::output(&sources), "forge_lookup_reasons": forge_reasons,
     }))
 }
 
-fn database_path(home: &Path, env: &Env) -> PathBuf {
+/// Resolve the collector, page and oversight landing database consistently.
+pub(crate) fn database_path(home: &Path, env: &Env) -> PathBuf {
     if let Some(path) = env.get("PLANGRAPH_LANDING_DB").filter(|p| !p.is_empty()) {
         return path.into();
     }
@@ -362,7 +366,7 @@ fn execute(home: &Path, env: &Env, args: &[String]) -> Result<Value, String> {
     let db = database::Db(database_path(home, env));
     match args {
         [verb, repo, project, reference, keeper, start, end] if verb == "collect" => collect(
-            &db, env, repo, project, reference, Path::new(keeper), timestamp(start)?..timestamp(end)?,
+            &db, env, repo, project, reference, Path::new(keeper), (timestamp(start)?..timestamp(end)?, false),
         ),
         [verb, repo] if verb == "report" => db.report(repo),
         [verb, checkout] if verb == "export-quota" => {
@@ -371,17 +375,8 @@ fn execute(home: &Path, env: &Env, args: &[String]) -> Result<Value, String> {
         [verb, repo, project, keeper] if verb == "observe-ready" => {
             readiness::observe(&db, env, repo, project, Path::new(keeper))
         }
-        [verb, repo, project, reference, keeper] if verb == "tick" => {
-            let end = Utc::now().timestamp().div_euclid(HOUR) * HOUR;
-            db.check_landing()?;
-            let configured = timestamp(env.get("PLANGRAPH_THROUGHPUT_START")
-                .map_or(BASELINE_START, String::as_str))?;
-            let start = db.through(repo)?.map(|through| {
-                (through.div_euclid(HOUR) * HOUR).min(end - 2 * HOUR)
-            }).unwrap_or(configured);
-            let end = end.min(start.saturating_add(31 * 24 * HOUR));
-            collect(&db, env, repo, project, reference, Path::new(keeper), start..end)
-        }
+        [verb, repo, project, reference, keeper] if verb == "tick" =>
+            tick::run(&db, env, repo, project, reference, Path::new(keeper)),
         _ => Err("usage: plangraph throughput collect FORGE_REPO KEEPER_PROJECT MAIN_REF KEEPER_SNAPSHOT FROM_UTC UNTIL_UTC | throughput tick FORGE_REPO KEEPER_PROJECT MAIN_REF KEEPER_SNAPSHOT | throughput observe-ready FORGE_REPO KEEPER_PROJECT KEEPER_SNAPSHOT | throughput export-quota REPO_CHECKOUT | throughput report FORGE_REPO".into()),
     }
 }

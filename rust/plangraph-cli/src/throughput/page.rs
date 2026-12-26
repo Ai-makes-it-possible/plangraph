@@ -357,6 +357,7 @@ pub(crate) fn read(
         });
     let heads = match result.and_then(|mut db| {
         let tx = db.transaction().map_err(|error| error.to_string())?;
+        let repo = super::repository_move::published_repo(&tx, env, repo);
         let heads = charts.ledger(
             &tx,
             repo,

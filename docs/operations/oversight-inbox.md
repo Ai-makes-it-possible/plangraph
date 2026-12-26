@@ -2,7 +2,7 @@
 
 The `pg-oversight.timer` user unit runs `plangraph oversight run --due` each
 minute. The host's role determines which checks run. Each check follows its cadence in
-`rust/plangraph-cli/src/oversight/checks.toml`. The runner updates
+`rust/plangraph-cli/src/oversight/checks.toml` and its runtime checks fragment. The runner updates
 `heartbeat.json` and appends check results to `runs.jsonl` under
 `~/.local/state/plangraph/oversight/`.
 The user service allows up to 90 seconds for each invocation. The oversight

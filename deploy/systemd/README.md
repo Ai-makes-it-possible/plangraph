@@ -697,7 +697,8 @@ It verifies that `storage.sqlite` can supply quota snapshots and reports the
 searched paths on failure. The service opens the selected file read-only.
 
 
-On the orchestration host, run `host-sync --install-env throughput`. The
+On the orchestration host, setup component telemetry prepares the collector and
+weekly report environments. Controller host sync includes this step. The
 installer derives the lander's repository identity from the `origin`
 remote of `~/code/plangraph` and sets the project to `plangraph`. The unit
 reads the keeper reader's default published snapshot at

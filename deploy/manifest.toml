@@ -139,6 +139,7 @@ name = "pg-five-numbers"
 files = ["pg-five-numbers.service", "pg-five-numbers.timer"]
 hosts = ["keeper"]
 env_files = ["plangraph.env", "throughput.env", "five-numbers.env"]
+env_family = "five-numbers"
 first_run = "systemctl --user start pg-five-numbers.service exits 0 and publishes the weekly report to telemetry and the evidence directory"
 
 [[unit]]
@@ -734,3 +735,9 @@ name = "plangraph-container-runner"
 owner = "attended-impl"
 files = ["plangraph-container-runner@.service"]
 not_deployed = "docs/operations/ci-runners.md: enabled by hand on one build host per private repository after its configuration is written"
+
+[[setup_component]]
+name = "telemetry"
+selector = { platform = "linux", roles = ["keeper"] }
+[setup_component.kind]
+type = "telemetry"

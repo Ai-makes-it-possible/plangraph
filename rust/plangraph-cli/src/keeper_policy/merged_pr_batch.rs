@@ -162,23 +162,14 @@ pub(crate) fn read_associations(
     shas: &[&str],
     deadline: Instant,
 ) -> (BTreeMap<String, Value>, usize) {
-    let mut answers = BTreeMap::new();
-    let mut requests = 0;
-    for batch in shas.chunks(QUERY_LIMIT) {
-        if Instant::now() >= deadline {
-            break;
-        }
-        let exact: Vec<_> = batch.iter().copied().filter(|sha| valid_sha(sha)).collect();
-        if exact.is_empty() {
-            continue;
-        }
-        requests += 1;
-        if let Some(response) = query(gh, slug, &exact, deadline) {
-            answers.extend(parse(&response, slug, branch, &exact));
-        }
-    }
+    let (answers, requests, _) = read_batches(gh, slug, branch, shas, deadline, QUERY_LIMIT);
     (answers, requests)
 }
+
+#[path = "merged_pr_diagnostics.rs"]
+mod diagnostics;
+use diagnostics::{read_batches, repository_name, Failure};
+pub(crate) use diagnostics::{redirect, telemetry_associations};
 
 /// Read the few Git repository facts needed to establish scope.
 fn git(program: Option<&Path>, cwd: &str, args: &[&str], deadline: Instant) -> Option<String> {
@@ -197,40 +188,36 @@ fn git(program: Option<&Path>, cwd: &str, args: &[&str], deadline: Instant) -> O
 }
 
 /// Execute one authenticated, read-only GraphQL query for the requested commit aliases.
-fn query(gh: &Path, slug: &str, shas: &[&str], deadline: Instant) -> Option<Value> {
-    let (owner, name) = split_slug(slug)?;
+fn query(gh: &Path, slug: &str, shas: &[&str], deadline: Instant) -> Result<Value, Failure> {
+    let (owner, name) = split_slug(slug).ok_or(Failure::BadAnswer)?;
     let mut document = format!("query {{ repository(owner: \"{owner}\", name: \"{name}\") {{ nameWithOwner defaultBranchRef {{ name }} ");
     for (index, sha) in shas.iter().enumerate() {
-        write!(document, "c{index}: object(oid: \"{sha}\") {{ ... on Commit {{ oid associatedPullRequests(first: 10) {{ totalCount pageInfo {{ hasNextPage }} nodes {{ number mergedAt baseRefName baseRepository {{ nameWithOwner }} mergeCommit {{ oid }} headRefOid commits {{ totalCount }} createdAt timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) {{ nodes {{ ... on ReadyForReviewEvent {{ createdAt }} }} }} }} }} }} }} ").ok()?;
+        write!(document, "c{index}: object(oid: \"{sha}\") {{ ... on Commit {{ oid associatedPullRequests(first: 10) {{ totalCount pageInfo {{ hasNextPage }} nodes {{ number mergedAt baseRefName baseRepository {{ nameWithOwner }} mergeCommit {{ oid }} headRefOid commits {{ totalCount }} createdAt timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) {{ nodes {{ ... on ReadyForReviewEvent {{ createdAt }} }} }} }} }} }} }} ").map_err(|_| Failure::BadAnswer)?;
     }
     document.push_str("} }");
-    let mut body = tempfile::tempfile().ok()?;
-    serde_json::to_writer(&mut body, &json!({"query": document})).ok()?;
-    body.flush().ok()?;
-    body.rewind().ok()?;
+    let mut body = tempfile::tempfile().map_err(Failure::command)?;
+    serde_json::to_writer(&mut body, &json!({"query": document}))
+        .map_err(|_| Failure::BadAnswer)?;
+    body.flush().map_err(Failure::command)?;
+    body.rewind().map_err(Failure::command)?;
     let mut command = Command::new(gh);
     command
         .args(["api", "graphql", "--input", "-"])
         .stdin(Stdio::from(body));
-    let output = capture_with_environment_until(&mut command, deadline).ok()?;
+    let output =
+        capture_with_environment_until(&mut command, deadline).map_err(Failure::command)?;
     if !output.status.success() {
-        return None;
+        return Err(Failure::response(&output.stdout, &output.stderr));
     }
-    serde_json::from_slice(&output.stdout).ok()
+    serde_json::from_slice(&output.stdout).map_err(|_| Failure::BadAnswer)
 }
 
 /// Assert repository, commit, untruncated connection and precise PR provenance.
 fn parse(response: &Value, slug: &str, branch: &str, shas: &[&str]) -> BTreeMap<String, Value> {
-    if response
-        .get("errors")
-        .is_some_and(|errors| errors.as_array().is_none_or(|errors| !errors.is_empty()))
-    {
+    if repository_name(response, slug).is_err() {
         return BTreeMap::new();
     }
     let repo = &response["data"]["repository"];
-    if repo["nameWithOwner"] != slug {
-        return BTreeMap::new();
-    }
     shas.iter()
         .enumerate()
         .filter_map(|(index, sha)| {
@@ -322,4 +309,20 @@ fn valid_sha(sha: &str) -> bool {
         && sha
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+#[cfg(test)]
+mod telemetry_tests {
+    use super::*;
+
+    /// A redirect must explain why it supplied no associations.
+    #[test]
+    fn telemetry_rename_refuses_association_rows() {
+        let response = json!({"data":{"repository":{"nameWithOwner":"new/example"}}});
+        assert_eq!(
+            repository_name(&response, "old/example"),
+            Err(Failure::Renamed("new/example".into()))
+        );
+        assert!(parse(&response, "old/example", "main", &[]).is_empty());
+    }
 }

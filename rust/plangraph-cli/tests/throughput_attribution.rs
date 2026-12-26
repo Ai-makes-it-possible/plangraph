@@ -303,3 +303,6 @@ fn queue_batches_keep_legacy_summary_separate() {
         "membership_unknown"
     );
 }
+
+#[path = "throughput_attribution/repository_move.rs"]
+mod repository_move;

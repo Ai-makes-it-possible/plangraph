@@ -49,7 +49,7 @@ impl Charts {
             let rows = query(
                 db,
                 "SELECT parts, unixepoch(build_started_at) AS began, unixepoch(landed_at) AS landed
-                 FROM landing WHERE repo=?1 ORDER BY landed, landed_sha",
+                 FROM landing WHERE repo=lower(?1) ORDER BY landed, landed_sha",
                 repo,
             )?;
             for row in rows {

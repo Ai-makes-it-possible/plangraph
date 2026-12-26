@@ -195,7 +195,11 @@ fn install_with<T>(
     let release = ReleaseStamp::from_repo(&repo)?;
     let explicit = changes.explicit;
     let plan_units = || unit_plan::prepare(&repo, &release, home, explicit, host.systemd());
-    let unit_plan = plan_units()?;
+    plan_units()?;
+    let prepare_units = || {
+        unit_plan::configure_telemetry(&repo, &release, home)?;
+        plan_units()
+    };
     let tree = &release.rust_tree;
     if let Some(source) = source {
         source.receipt.verify(&release)?;
@@ -214,7 +218,7 @@ fn install_with<T>(
             &release,
             source.bin,
             &names,
-            (Some(&source.receipt), changes.snapshot, unit_plan),
+            (Some(&source.receipt), changes.snapshot, prepare_units()?),
         )?;
         return Ok((names, observation));
     }
@@ -242,7 +246,7 @@ fn install_with<T>(
         changes.capture_binaries(&bin, &names)?;
         let observation = before_install()?;
         projections::refresh(home)?;
-        receipt.units = units::install(unit_plan, host, changes.snapshot)?;
+        receipt.units = units::install(prepare_units()?, host, changes.snapshot)?;
         if ReleaseStamp::from_repo(&repo)? != release {
             return Err(io::Error::other(
                 "checkout changed during release activation",
@@ -276,7 +280,7 @@ fn install_with<T>(
             &release,
             artifacts,
             &names,
-            (None, changes.snapshot, plan_units()?),
+            (None, changes.snapshot, prepare_units()?),
         )?;
         Ok((names, observation))
     })

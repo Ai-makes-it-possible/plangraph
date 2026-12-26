@@ -1,0 +1,185 @@
+[[check]]
+id = "timer.failed"
+signal = "systemd Result, ExecMainStatus and ActiveState"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "timer.failed:<unit>:<host>"
+to = ["overseer"]
+urgent = 3
+
+[[check]]
+id = "timer.late"
+signal = "last trigger and enabled state of manifest timers"
+algorithm = "absence"
+period = 300
+hosts = ["all"]
+dedup = "timer.late:<unit>:<host>"
+to = ["overseer"]
+limit = 3
+
+[[check]]
+id = "timer.noisy"
+signal = "repeated normalized service journal warnings despite exit zero"
+algorithm = "rate"
+period = 600
+hosts = ["all"]
+dedup = "timer.noisy:<unit>:<normalized line hash>"
+to = ["overseer"]
+limit = 10
+
+[[check]]
+id = "units.failed"
+signal = "system and user failed units outside the accepted baseline"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "units.failed:<unit>:<host>"
+to = ["overseer"]
+
+[[check]]
+id = "disk.free"
+signal = "free bytes per configured mount"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "disk.free:<mount>:<host>"
+to = ["overseer", "orchestrator"]
+limit = 5000000000
+urgent = 2000000000
+
+[[check]]
+id = "disk.growth"
+signal = "free-space and configured-root size slope, crash dump size"
+algorithm = "rate"
+period = 600
+hosts = ["all"]
+dedup = "disk.growth:<mount>:<dir>:<host>"
+to = ["overseer"]
+limit = 24
+urgent = 6
+
+[[check]]
+id = "session.silent"
+signal = "transcript activity and an open session task"
+algorithm = "absence"
+period = 300
+hosts = ["keeper"]
+dedup = "session.silent:<session id>"
+to = ["overseer"]
+limit = 900
+urgent = 3600
+
+[[check]]
+id = "session.expected"
+signal = "expected role with a live and recently active session"
+algorithm = "absence"
+period = 300
+hosts = ["keeper"]
+dedup = "session.expected:<role>"
+to = ["overseer"]
+limit = 3600
+
+[[check]]
+id = "session.ctx"
+signal = "used context divided by the recorded model window, with a burn projection"
+algorithm = "threshold"
+period = 300
+hosts = ["keeper"]
+dedup = "session.ctx:<session id>"
+to = ["overseer"]
+limit = 85
+urgent = 95
+
+[[check]]
+id = "bus.unanswered"
+signal = "ask messages with no response by the addressed role"
+algorithm = "absence"
+period = 300
+hosts = ["keeper"]
+dedup = "bus.unanswered:<message id>"
+to = ["overseer"]
+limit = 600
+
+[[check]]
+id = "bus.spool"
+signal = "age of the oldest unsubmitted fleet-msg spool file"
+algorithm = "absence"
+period = 300
+hosts = ["all"]
+dedup = "bus.spool:<host>"
+to = ["overseer"]
+limit = 300
+
+[[check]]
+id = "ci.main-red"
+signal = "latest required jobs on the main tip"
+algorithm = "threshold"
+period = 300
+hosts = ["keeper"]
+dedup = "ci.main-red:<workflow>:<job>"
+to = ["orchestrator", "overseer"]
+limit = 900
+
+[[check]]
+id = "integration.unproven"
+signal = "candidate tip without green full-suite evidence at the exact head"
+algorithm = "threshold"
+period = 900
+hosts = ["keeper"]
+dedup = "integration.unproven:<branch>:<sha8>"
+to = ["orchestrator"]
+limit = 1800
+
+[[check]]
+id = "quota.runway"
+signal = "pool quota burn and time until reset"
+algorithm = "rate"
+period = 900
+hosts = ["keeper"]
+dedup = "quota.runway:<pool>"
+to = ["overseer", "orchestrator"]
+limit = 10800
+
+[[check]]
+id = "keeper.health"
+signal = "keeper health response, reachability and expected schema version"
+algorithm = "threshold"
+# Two unanswered reads in a row, 60 seconds apart, raise the alarm; a minute timer may start a little early.
+period = 55
+hosts = ["keeper"]
+dedup = "keeper.health:<host>:<subject>"
+to = ["overseer"]
+limit = 2
+
+[[check]]
+id = "keeper.fleet-projection"
+signal = "failure marker in the published Keeper snapshot"
+algorithm = "threshold"
+period = 55
+hosts = ["keeper"]
+dedup = "keeper.fleet-projection:<host>:<subject>"
+to = ["overseer"]
+clear_after = 1
+
+[[check]]
+id = "oversight.unit"
+signal = "keeper oversight timer disabled or late, or its service failed"
+algorithm = "threshold"
+period = 300
+hosts = ["keeper"]
+dedup = "oversight.unit:<subject>:<host>"
+to = ["attended-impl", "routing"]
+limit = 1
+
+[[check]]
+id = "oversight.keeper-runner"
+signal = "the keeper host's oversight heartbeat, read from another host, stale or unreadable"
+algorithm = "absence"
+period = 300
+hosts = ["worker", "wsl"]
+dedup = "oversight.keeper-runner:<subject>"
+to = ["attended-impl", "routing"]
+limit = 2
+clear_after = 1
+

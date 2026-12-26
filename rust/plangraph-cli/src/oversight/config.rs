@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const BUILTIN: &str = concat!(
     include_str!("checks.toml"),
+    include_str!("runtime_checks.toml"),
     include_str!("host_checks.toml"),
     include_str!("timers.toml")
 );

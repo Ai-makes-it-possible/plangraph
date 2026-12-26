@@ -186,7 +186,7 @@ impl Db {
         let mut statement = connection
             .prepare(&format!(
                 "SELECT landed_sha, unixepoch(landed_at) AS at, json_array_length(parts), {mode} FROM landing
-                 WHERE repo=?1 AND unixepoch(landed_at) IS NOT NULL ORDER BY at, landed_sha"
+                 WHERE repo=lower(?1) AND unixepoch(landed_at) IS NOT NULL ORDER BY at, landed_sha"
             ))
             .map_err(database_error)?;
         let rows = statement

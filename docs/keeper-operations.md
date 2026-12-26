@@ -625,10 +625,10 @@ pin or warmed index stays eligible for bootstrap on the next scheduled pass.
 Applying reports expose initial seeds in `seeded_from` and retain evaluated
 pending keys. The journal reports partial deliveries as `merged-part`.
 
-Throughput collection uses the same bounded forge association reader for
-first-parent commits on main. Its membership report keeps the merged PR's
-original head and landed commit separately. A single-parent landing requires
-a forge-proved single-commit PR to attribute that commit to the PR.
+Throughput uses the same bounded forge reader for first-parent commits on main.
+The ledger keeps the original PR head and landed commit separately. Single-parent
+attribution requires a forge-proved single-commit PR. The collector distinguishes
+redirects, access errors, deadlines and invalid answers while requiring the exact repository.
 
 `plangraph pull-requests [--json] [--out PATH]` lists every open pull request with the one reason it waits for, and
 `plangraph-pull-requests.timer` writes that list every two minutes. It changes no Keeper state; see the

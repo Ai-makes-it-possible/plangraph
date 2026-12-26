@@ -45,14 +45,14 @@ impl Db {
         let joined = joined_source(&transaction, accept).map_err(database_error)?;
         // Verified samples are always reported; whether the train's parts are all there is told apart.
         let complete = format!(
-            "EXISTS(SELECT 1 FROM {joined} j WHERE j.repo=l.repo AND j.landed_sha=l.landed_sha)"
+            "EXISTS(SELECT 1 FROM {joined} j WHERE j.repo=?1 AND j.landed_sha=l.landed_sha)"
         );
         let mut days = query(&format!("WITH train AS (
             SELECT date(landed_at) AS day, COUNT(*) AS trains, SUM(json_array_length(parts)) AS train_parts,
             SUM(CASE WHEN unixepoch(landed_at)>=unixepoch(build_started_at)
                 THEN unixepoch(landed_at)-unixepoch(build_started_at) END) AS train_seconds
-            FROM landing l WHERE repo=?1 AND EXISTS(SELECT 1 FROM throughput_hourly h
-                WHERE h.repo=l.repo AND unixepoch(l.landed_at)>=h.bucket AND unixepoch(l.landed_at)<h.through)
+            FROM landing l WHERE l.repo=lower(?1) AND EXISTS(SELECT 1 FROM throughput_hourly h
+                WHERE h.repo=?1 AND unixepoch(l.landed_at)>=h.bucket AND unixepoch(l.landed_at)<h.through)
             GROUP BY date(landed_at)
         ), accepted AS (
             SELECT date(landed,'unixepoch') AS day, COUNT(*) AS accept_samples, AVG(seconds) AS accept_to_main_seconds
@@ -107,7 +107,7 @@ impl Db {
             optional("fix_tasks")?,
         );
         let red_main = optional("red_main")?;
-        let in_window = "EXISTS(SELECT 1 FROM throughput_hourly h WHERE h.repo=l.repo
+        let in_window = "EXISTS(SELECT 1 FROM throughput_hourly h WHERE h.repo=?1
             AND unixepoch(l.landed_at)>=h.bucket AND unixepoch(l.landed_at)<h.through)";
         let build = "CASE WHEN unixepoch(l.landed_at)>=unixepoch(l.build_started_at)
             THEN unixepoch(l.landed_at)-unixepoch(l.build_started_at) END";
@@ -120,14 +120,14 @@ impl Db {
             CASE WHEN COUNT(a.head)>0 OR {complete} THEN COUNT(a.head) END AS accepted_parts,
             CASE WHEN COUNT(a.head)>0 THEN AVG(a.seconds) END AS accept_to_main_seconds,
             {complete} AS parts_complete
-            FROM landing l LEFT JOIN {accept} a ON a.repo=l.repo AND a.sha=l.landed_sha
-            WHERE l.repo=?1 AND {in_window}
+            FROM landing l LEFT JOIN {accept} a ON a.repo=?1 AND a.sha=l.landed_sha
+            WHERE l.repo=lower(?1) AND {in_window}
             GROUP BY l.train,l.landed_sha ORDER BY l.landed_at,l.landed_sha"))?;
         let mut hours = query("SELECT strftime('%Y-%m-%dT%H:00:00Z',h.bucket,'unixepoch') AS hour,h.commits,h.items_closed,
             h.through-h.bucket AS observed_seconds,
             (SELECT COUNT(*) FROM throughput_item_landing i WHERE i.repo=h.repo AND i.landed>=h.bucket
                 AND i.landed<h.through) AS items_landed,
-            (SELECT COALESCE(SUM(json_array_length(l.parts)),0) FROM landing l WHERE l.repo=h.repo
+            (SELECT COALESCE(SUM(json_array_length(l.parts)),0) FROM landing l WHERE l.repo=lower(h.repo)
                 AND unixepoch(l.landed_at)>=h.bucket AND unixepoch(l.landed_at)<h.through) AS batches_merged
             FROM throughput_hourly h WHERE h.repo=?1 ORDER BY h.bucket")?;
         let readiness = super::readiness::report(&transaction, repo)?;

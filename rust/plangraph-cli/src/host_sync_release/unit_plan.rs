@@ -365,3 +365,26 @@ fn queue_file(
     }
     Ok(())
 }
+
+/// Refresh controller settings on every real install, before planning the affected units.
+pub(super) fn configure_telemetry(
+    repo: &Path,
+    release: &ReleaseStamp,
+    home: &Path,
+) -> io::Result<()> {
+    use crate::host_sync::unit_env::telemetry;
+    let body = committed_blob(repo, &release.head, MANIFEST_PATH)?
+        .ok_or_else(|| io::Error::other("release manifest missing"))?;
+    let manifest = Manifest::parse(std::str::from_utf8(&body).map_err(io::Error::other)?)
+        .map_err(io::Error::other)?;
+    if manifest.setup_component(telemetry::COMPONENT).is_some()
+        && crate::deploy_manifest::this_host_roles(&report::config(home))
+            .map_err(io::Error::other)?
+            .contains("keeper")
+    {
+        for (name, status, _) in telemetry::configure(home, crate::setup::Mode::Apply)? {
+            println!("telemetry {name} {status}");
+        }
+    }
+    Ok(())
+}

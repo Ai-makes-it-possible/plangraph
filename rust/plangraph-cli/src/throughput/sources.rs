@@ -5,7 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 
 /// A collector that has not stored a state for this long is itself the missing source.
-const COLLECTOR_LIMIT: i64 = 3 * 3600;
+pub(crate) const COLLECTOR_LIMIT: i64 = 3 * 3600;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum State {
@@ -19,7 +19,7 @@ pub(crate) enum State {
 
 impl State {
     /// The state behind a stored name.
-    fn named(name: &str) -> Option<Self> {
+    pub(crate) fn named(name: &str) -> Option<Self> {
         [
             Self::Ok,
             Self::NotSet,

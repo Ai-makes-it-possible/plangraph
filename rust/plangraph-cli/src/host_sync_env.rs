@@ -5,6 +5,8 @@ use super::Env;
 mod quota;
 #[path = "host_sync_shadow.rs"]
 mod shadow;
+#[path = "host_sync_telemetry.rs"]
+pub(crate) mod telemetry;
 use std::{
     ffi::OsString,
     fs,
@@ -95,14 +97,7 @@ fn add_missing(path: &Path, name: &str, line: &str) -> io::Result<()> {
         contents.push(b'\n');
     }
     contents.extend_from_slice(line.as_bytes());
-    let parent = target.parent().expect("unit environment has a parent");
-    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    staged.write_all(&contents)?;
-    staged
-        .as_file()
-        .set_permissions(fs::metadata(&target)?.permissions())?;
-    staged.as_file().sync_all()?;
-    staged.persist(&target).map_err(|error| error.error)?;
+    crate::atomic::write_keeping_permissions(&target, &contents)?;
     println!("UPDATED {}", path.display());
     Ok(())
 }
@@ -112,6 +107,7 @@ fn add_missing(path: &Path, name: &str, line: &str) -> io::Result<()> {
 fn install_throughput(home: &Path, env_file: &Path) -> io::Result<()> {
     let runs = run_folder(home)?;
     if exists(env_file)? {
+        telemetry::repair_existing_repository(home, env_file)?;
         return add_missing(env_file, RUNS, &runs);
     }
     let repo = home.join("code/plangraph");
@@ -191,6 +187,12 @@ pub(crate) fn install(family: &str, home: &Path, args: &[OsString]) -> io::Resul
             create(&env_file, content.as_bytes())
         }
         ("worktree-sweep", []) => install_worktree_sweep(home, &config),
+        ("five-numbers", []) => {
+            for (setting, status, _) in telemetry::configure(home, crate::setup::Mode::Apply)? {
+                println!("telemetry {setting} {status}");
+            }
+            Ok(())
+        }
         ("throughput", []) => install_throughput(home, &home.join(crate::throughput::ENV_FILE)),
         ("quota-alarms", []) => quota::install(home, &config.join("quota-alarms.env")),
         ("keeper-backup", []) => create(

@@ -1,0 +1,1 @@
+The controller now checks and fills hourly and weekly telemetry settings, refreshes configured quota exports, and carries stored telemetry across forge-confirmed repository renames. Hourly collection prioritizes older lookup gaps within its forge deadline. Oversight alerts the overseer when the served charts or stored telemetry sources stop updating.

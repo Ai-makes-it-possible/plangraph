@@ -5,7 +5,7 @@ use super::{
     sources::{Source, State},
     timestamp, Arrival,
 };
-use crate::keeper_policy::merged_pr_batch::read_associations;
+use crate::keeper_policy::merged_pr_batch::telemetry_associations;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -58,30 +58,44 @@ pub(super) fn collect(
     reference: &str,
     arrivals: &[Arrival],
     retries: &[Arrival],
-) -> Vec<Observation> {
-    let answers = if main_reference(reference) {
-        let current: BTreeSet<_> = arrivals.iter().map(|row| row.sha.as_str()).collect();
-        let older: BTreeSet<_> = retries
+) -> (Vec<Observation>, BTreeSet<&'static str>) {
+    let (answers, reasons) = if main_reference(reference) {
+        let mut seen = BTreeSet::new();
+        let shas: Vec<_> = retries
             .iter()
+            .chain(arrivals)
             .map(|row| row.sha.as_str())
-            .filter(|sha| !current.contains(sha))
+            .filter(|sha| seen.insert(*sha))
             .collect();
-        // The landings of this tick are asked for first, inside the one time budget.
-        let shas: Vec<_> = current.into_iter().chain(older).collect();
-        read_associations(
+        telemetry_associations(
             Path::new("gh"),
             repo,
-            "main",
             &shas,
+            retries.len(),
             Instant::now() + Duration::from_secs(20),
         )
-        .0
     } else {
-        BTreeMap::new()
+        (BTreeMap::new(), BTreeSet::new())
     };
-    arrivals
+    (
+        observations(repo, project, arrivals, retries, &answers),
+        reasons,
+    )
+}
+
+/// Match exact forge answers to the selected first-parent commits.
+fn observations(
+    repo: &str,
+    project: &str,
+    arrivals: &[Arrival],
+    retries: &[Arrival],
+    answers: &BTreeMap<String, Value>,
+) -> Vec<Observation> {
+    let mut seen = BTreeSet::new();
+    retries
         .iter()
-        .chain(retries)
+        .chain(arrivals)
+        .filter(|row| seen.insert(&row.sha))
         .map(|arrival| {
             let answer = answers.get(&arrival.sha);
             Observation {
@@ -111,16 +125,24 @@ pub(super) fn state(reference: &str, observations: &[Observation]) -> Source {
     Source::new("forge_lookup", state)
 }
 
-/// The newest landings whose lookup failed, to be asked for again.
+/// Retry the least recently attempted gaps before current arrivals.
 pub(super) fn pending(db: &Connection, repo: &str) -> Result<Vec<String>, String> {
     if !table_exists(db, "throughput_landing_membership_gap").map_err(database_error)? {
         return Ok(Vec::new());
     }
+    let has_attempt = db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('throughput_landing_membership_gap') WHERE name='attempted')", [], |row| row.get::<_, bool>(0)).map_err(database_error)?;
+    let order = if has_attempt {
+        "attempted, observed_at, landed_sha"
+    } else {
+        "observed_at, landed_sha"
+    };
     let rows = query(
         db,
-        "SELECT landed_sha FROM throughput_landing_membership_gap
+        &format!(
+            "SELECT landed_sha FROM throughput_landing_membership_gap
          WHERE repo=?1 AND reason='queue_association_unavailable'
-         ORDER BY observed_at DESC, landed_sha LIMIT 100",
+         ORDER BY {order} LIMIT 100"
+        ),
         repo,
     )?;
     Ok(rows
@@ -191,7 +213,7 @@ CREATE TABLE IF NOT EXISTS throughput_pr_time(
 );";
 
 /// Sort object keys while preserving the ordered part roster and other arrays.
-fn canonical(envelope: &Value) -> String {
+pub(super) fn canonical(envelope: &Value) -> String {
     let mut value = envelope.clone();
     value.sort_all_objects();
     value.to_string()
@@ -236,8 +258,11 @@ pub(super) fn store(
     observations: &[Observation],
 ) -> rusqlite::Result<()> {
     db.execute_batch(SCHEMA)?;
+    if !db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('throughput_landing_membership_gap') WHERE name='attempted')", [], |row| row.get::<_, bool>(0))? {
+        db.execute_batch("ALTER TABLE throughput_landing_membership_gap ADD COLUMN attempted INTEGER")?;
+    }
     let mut legacy = db.prepare(
-        "SELECT EXISTS(SELECT 1 FROM landing WHERE repo=?1 AND landed_sha=?2
+        "SELECT EXISTS(SELECT 1 FROM landing WHERE repo=lower(?1) AND landed_sha=?2
         AND json_array_length(parts)>1)",
     )?;
     let mut insert =
@@ -245,8 +270,8 @@ pub(super) fn store(
     let mut prior = db.prepare(
         "SELECT envelope,digest FROM throughput_landing_membership WHERE repo=?1 AND landed_sha=?2",
     )?;
-    let mut gap = db.prepare("INSERT INTO throughput_landing_membership_gap VALUES(?1,?2,?3,?4)
-        ON CONFLICT(repo,landed_sha) DO UPDATE SET observed_at=excluded.observed_at,reason=excluded.reason
+    let mut gap = db.prepare("INSERT INTO throughput_landing_membership_gap VALUES(?1,?2,?3,?4,unixepoch())
+        ON CONFLICT(repo,landed_sha) DO UPDATE SET observed_at=excluded.observed_at,reason=excluded.reason,attempted=excluded.attempted
         WHERE throughput_landing_membership_gap.reason!='membership_conflict'")?;
     let mut clear = db.prepare(
         "DELETE FROM throughput_landing_membership_gap
@@ -355,3 +380,7 @@ pub(super) fn within(
         .collect::<Result<Vec<_>, String>>()?;
     Ok((rows, gaps))
 }
+
+#[cfg(test)]
+#[path = "landing_retry_tests.rs"]
+mod retry_tests;

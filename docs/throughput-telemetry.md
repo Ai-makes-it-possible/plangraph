@@ -10,7 +10,7 @@ that ended more than two hours ago produces a blind observation.
 `${XDG_DATA_HOME:-$HOME/.local/share}/plangraph/landing-telemetry.sqlite3`.
 The collector requires an initialized landing table keyed by repository and
 landed SHA. The CLI uses bundled SQLite. It stores UTC hourly and daily rows
-in that file without changing the lander's rows.
+in that file alongside the lander rows.
 
 The CLI library can also read the distinct landed item keys from the latest
 complete 24-hour window. It uses a single read-only transaction and requires
@@ -59,13 +59,22 @@ values from `PLANGRAPH_THROUGHPUT_REPO`, `PLANGRAPH_THROUGHPUT_PROJECT` and
 `PLANGRAPH_THROUGHPUT_SNAPSHOT`. The main ref and published keeper snapshot
 need to be refreshed by their owners.
 
-`plangraph host-sync --install-env throughput` writes these settings, and
-`PLANGRAPH_THROUGHPUT_RUNS` as the run folder of the state folder the spawner
-uses (`~/.local/state/plangraph/runs` by default). In a file that exists it
-adds the run folder only when the name is missing. Every other byte and the
-file mode stay, and a name with an empty value stays empty.
-`PLANGRAPH_THROUGHPUT_QUOTA` has no producer in the setup: no unit runs
-`throughput export-quota`, so setup leaves the name out.
+`plangraph setup check --component telemetry` names missing or invalid controller settings.
+Setup apply and host release installation supply missing defaults in existing files.
+The writer records default to the spawner runs directory and weekly evidence goes
+under `~/.local/share/plangraph/weekly-evidence`. Setup supplies the export path
+(default `~/.local/share/plangraph/throughput-quota.json`) and sets
+`QUOTA_SNAPSHOT_DB` when it finds a readable quota database. The hourly tick refreshes the
+export before import. Setup reports an unavailable database and retains operator paths.
+
+When the forge confirms that the configured repository redirects to the checkout
+origin, setup updates the repository setting and records the former name. The tick
+rechecks the redirect, saves a SQLite copy beside the store, and moves the former
+repository keys in one transaction. Destination rows win on collisions. The tick
+reports moved and colliding rows by table. Moved membership envelopes receive the
+new repository identity and a matching digest. The lander keys stay lowercase
+even when the forge name uses capitals. The backup retains the original bytes. Setup reports an unverified origin
+mismatch and leaves the repository setting as entered.
 
 ## Sources and their states
 
@@ -215,3 +224,17 @@ The [Telemetry page](specs/WEB-TELEMETRY-PAGE.md) reads the existing landing dat
 If any of those three variables still appears in the render environment, the publisher logs one line per variable with its name and the collector environment file where it belongs.
 
 Each chart names a source that is not set, empty, unreadable or out of date. When the collector itself has stored no state for 3 hours, the chart names the collector's last record.
+
+The tick reports forge lookup failures as `renamed`, `access`, `time_limit` or
+`bad_answer`. A redirect supplies repository identity evidence only. Later ticks
+prioritize pending gaps before current arrivals with one 20-second forge deadline
+and bounded requests. A successful lookup fills the gap and records the merge
+membership and any verified PR timing.
+
+The controller's `telemetry.freshness` check reads `site/current/telemetry.json`
+under the render output directory and the collector's persisted source states.
+It alerts the overseer once per open chart, source, or publication finding.
+Chart freshness is three hours, with the weekly CI chart following the Monday
+timer and a three-hour publication grace. Recent covered hours with zero merges
+do not raise merge-derived chart findings. A fresh record clears its finding on
+the next check.
