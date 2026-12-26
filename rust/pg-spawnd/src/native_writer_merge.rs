@@ -83,7 +83,7 @@ impl Host {
         Ok(())
     }
 
-    /// Copy the clone's exact head into the object database used by review and alpha intake.
+    /// Copy the clone's exact head into the object database used by review.
     pub(super) fn mirror_merge_head(&self, head: &str, reference: &str) -> Result<(), String> {
         let checkout = self
             .cwd

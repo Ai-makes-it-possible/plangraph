@@ -1,7 +1,7 @@
 #![cfg(unix)]
 #[path = "support/oversight_cli.rs"]
 mod fixture;
-use fixture::{oversight, oversight_command};
+use fixture::{bus_client, oversight, oversight_command};
 use pg_worker_core::executable_test_support::write_private_executable;
 use std::fs;
 
@@ -36,10 +36,8 @@ fn land_waiting_count_reports_an_empty_acceptance_inventory() {
 #[test]
 fn due_operational_writer_alarms_route_to_attended_and_routing() {
     let home = tempfile::tempdir().unwrap();
-    let bin = home.path().join(".local/bin");
-    fs::create_dir_all(&bin).unwrap();
-    write_private_executable(
-        bin.join("fleet-msg"),
+    bus_client(
+        home.path(),
         "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOME/deliveries\"\necho 'sent 1f seq=1'\n",
     );
     let state = home.path().join(".local/state/plangraph");
@@ -89,16 +87,15 @@ fn due_operational_writer_alarms_route_to_attended_and_routing() {
         assert!(run.status.success(), "{run:?}");
     }
     let deliveries = fs::read_to_string(home.path().join("deliveries")).unwrap();
-    assert_eq!(deliveries.lines().count(), 4, "{deliveries}");
+    // One message for each role and run holds its lines, and a receipt leaves none to send again.
+    assert_eq!(deliveries.lines().count(), 2, "{deliveries}");
     for role in ["attended-impl", "routing"] {
-        let to = format!("send {role} URGENT ");
-        assert_eq!(
-            deliveries
-                .lines()
-                .filter(|line| line.starts_with(&to))
-                .count(),
-            2
-        );
+        let to = format!("send {role} URGENT 2 lines waiting; ");
+        let message = deliveries.lines().find(|line| line.starts_with(&to));
+        let message = message.unwrap_or_else(|| panic!("{role}: {deliveries}"));
+        for named in ["writer.early-end", "writer.review-hold"] {
+            assert!(message.contains(named), "{message}");
+        }
         let output = oversight(home.path(), &["inbox", "--role", role, "--json"]);
         let rows: Vec<serde_json::Value> =
             serde_json::from_str(output.lines().last().unwrap()).unwrap();

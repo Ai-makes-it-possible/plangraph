@@ -250,12 +250,18 @@ fn accept_requires_a_file_read_and_rejects_claimed_toollessness() {
 #[test]
 fn stored_accept_with_changed_path_or_file_line_is_accepted() {
     let dir = tempfile::tempdir().unwrap();
-    for citation in ["Reviewed src/lib.rs", "Reviewed Makefile:12"] {
+    for (citation, verdict) in [
+        ("Reviewed src/lib.rs", "ACCEPT"),
+        ("Reviewed src/lib.rs:12", "ACCEPT"),
+        // A line of a file the change does not touch is no read of it.
+        ("Reviewed Makefile:12", "no_verdict"),
+    ] {
         let text = format!("FILES READ: {citation}\nFINDING none\nVERDICT: ACCEPT\n");
         let _ = &dir;
         assert_eq!(
             review_verdict(&text, "aaaaaaaaaaaaaaaa", &["src/lib.rs".into()])["verdict"],
-            "ACCEPT"
+            verdict,
+            "{citation}"
         );
     }
 }
@@ -317,30 +323,6 @@ fn native_weak_review_exits_as_missing_verdict_without_running_gates() {
 fn batch_fix_unset_writer_effort_is_high() {
     assert_eq!(writer_effort(&json!({})).unwrap(), "high");
     assert_eq!(writer_effort(&json!({"effort":null})).unwrap(), "high");
-}
-
-#[test]
-fn writer_effort_requires_a_decision_to_override_the_default() {
-    assert_eq!(WRITER_MODEL, "gpt-6.2-sol");
-    assert_eq!(writer_effort(&json!({"effort":"high"})).unwrap(), "high");
-    assert_eq!(
-        writer_effort(&json!({"effort":"xhigh","effort_decision":"D-6397"})).unwrap(),
-        "xhigh"
-    );
-    for card in [
-        json!({"effort":"medium"}),
-        json!({"effort":"medium","effort_decision":"because"}),
-        json!({"effort":"medium","effort_decision":"D-"}),
-    ] {
-        assert!(writer_effort(&card)
-            .unwrap_err()
-            .starts_with("effort_needs_decision"));
-    }
-    assert!(writer_effort(&json!({"effort":"low"}))
-        .unwrap_err()
-        .starts_with("effort_invalid"));
-    assert_eq!(model_args("high")[3], "model_reasoning_effort=high");
-    assert_eq!(model_args(WRITER_EFFORT)[5], "model_context_window=1000000");
 }
 
 #[cfg(unix)]

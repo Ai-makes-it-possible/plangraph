@@ -4,6 +4,10 @@
 
 use std::{io, process::Command};
 
+/// The `oom_score_adj` of writers, reviews and builds (`deploy/oom-policy.md`): above every
+/// session and the Keeper, so memory pressure ends the work first, whatever its program is named.
+pub const WORK_OOM_SCORE: i32 = 500;
+
 /// The priority a launch hook gives: production passes [`Class::AGENT`] or [`Class::BUILD`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Class {
@@ -65,6 +69,9 @@ pub fn enter(class: Class) {
 
 #[cfg(unix)]
 fn lower(class: Class) -> io::Result<()> {
+    // Both classes are work: it dies before the sessions that direct it. Raising needs no root.
+    #[cfg(target_os = "linux")]
+    crate::run::oom::adjust(c"/proc/self/oom_score_adj")?;
     // SAFETY: both calls take plain integers and act on the calling thread.
     if unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) } < class.nice
         && unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, class.nice) } == -1
@@ -158,9 +165,9 @@ fn lower_io(class: Class) -> io::Result<()> {
 }
 
 /// `systemd-run` arguments that put a service into the runs' slice in `class`, never above the
-/// caller's own priority.
+/// caller's own priority and never below the work score.
 #[cfg(target_os = "linux")]
-pub fn unit_properties(class: Class) -> [String; 7] {
+pub fn unit_properties(class: Class) -> [String; 9] {
     // SAFETY: getpriority takes plain integers.
     let nice = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) }.max(class.nice);
     let io = if class.io_idle || io_idle() {
@@ -168,6 +175,10 @@ pub fn unit_properties(class: Class) -> [String; 7] {
     } else {
         "best-effort"
     };
+    let score = std::fs::read_to_string("/proc/self/oom_score_adj")
+        .ok()
+        .and_then(|own| own.trim().parse().ok())
+        .map_or(WORK_OOM_SCORE, |own: i32| own.max(WORK_OOM_SCORE));
     [
         "-p".into(),
         format!("Nice={nice}"),
@@ -175,6 +186,8 @@ pub fn unit_properties(class: Class) -> [String; 7] {
         format!("IOSchedulingClass={io}"),
         "-p".into(),
         format!("IOSchedulingPriority={IO_LEVEL}"),
+        "-p".into(),
+        format!("OOMScoreAdjust={score}"),
         format!("--slice={}", crate::run::group::RUNS_SLICE),
     ]
 }

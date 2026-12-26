@@ -220,6 +220,8 @@ pub(crate) fn route(state: &Path, args: &Args) -> Result<String, ToolError> {
             },
         );
         crate::review_health::demote(state, &mut plan, &records);
+        // The one refusal filter of a route: first admission, queue polls and cover routes.
+        crate::review_part_executor::stop::skip_refused(state, args, &mut plan);
         plan.to_string()
     } else {
         text

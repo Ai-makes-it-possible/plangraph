@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-pub(super) const PERMISSION_MODE: &str = "bypassPermissions";
+pub(super) use pg_session_resume::agent::CLAUDE_FLEET_PERMISSION_MODE as PERMISSION_MODE;
 
 /// Check the command that will actually resume the session against the saved launch settings.
 pub(super) fn check(argv: &[&str], saved: &Value, caps: &Value) -> Result<(), String> {

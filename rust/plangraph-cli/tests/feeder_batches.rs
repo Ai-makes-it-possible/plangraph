@@ -296,6 +296,8 @@ fn dry_run_shows_the_batch_without_claiming() {
     let row = drive(&ready(items), &mut host, "dell", 2, true);
     assert_eq!(row["decision"], "would_spawn");
     assert_eq!(row["card"]["files"], json!(["src/a.rs", "src/b.rs"]));
+    // The spawn request carries the cap the spawner checks again under its own lock.
+    assert_eq!(row["card"]["writer_cap"], 5);
     // Compared as JSON: key order is the serializer's, not part of the input.
     let brief = row["brief"].as_str().unwrap();
     let (prefix, payload) = brief.split_once('\n').unwrap();

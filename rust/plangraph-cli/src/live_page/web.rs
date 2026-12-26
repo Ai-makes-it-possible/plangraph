@@ -3,8 +3,9 @@
 use super::{
     publish,
     web_build::{self, Npm},
+    web_deployment, web_history, web_readers,
     web_release::{self, Files},
-    web_source, Config,
+    web_source, web_stamp, web_telemetry, Config,
 };
 use serde::{de::IgnoredAny, Deserialize};
 use std::{
@@ -30,6 +31,8 @@ pub(super) struct Web {
     /// Serve the old page instead of the interface.
     old: bool,
     groups: Option<PathBuf>,
+    /// The settings that name the readers, for their data files.
+    readers: Option<PathBuf>,
     /// The service environment, for the publication step of the agent list.
     env: BTreeMap<String, String>,
     npm: Npm,
@@ -51,6 +54,7 @@ impl Web {
         Ok(Self {
             old,
             groups: get("PLANGRAPH_WEB_GROUPS").map(PathBuf::from),
+            readers: get("PLANGRAPH_WEB_READERS").map(PathBuf::from),
             env: env.clone(),
             npm: Npm {
                 path: words("PATH"),
@@ -97,6 +101,15 @@ impl Alerts<'_> {
     }
 }
 
+/// Withdraw what a lost word list leaves behind, before any step that can stop a publication.
+pub(super) fn withdraw(out: &Path, env: &BTreeMap<String, String>) -> io::Result<()> {
+    if crate::settings_page::words(env).is_some() || !out.join("site").exists() {
+        return Ok(());
+    }
+    let _held = crate::atomic::lock_for(&out.join("web-release"), LOCK_WAIT)?;
+    crate::settings_page::withdraw_unmasked(out, env)
+}
+
 /// Publish `site/` beside `plan-cdn.html`. A fault leaves the old release served.
 pub(super) fn publish(cfg: &Config, web: &Web, page: &Path, alert: &dyn Fn(&str) -> bool) -> i32 {
     let path = cfg.state.with_file_name("web-alerts.json");
@@ -124,6 +137,8 @@ pub(super) fn publish(cfg: &Config, web: &Web, page: &Path, alert: &dyn Fn(&str)
 
 /// Compose and switch one release, under the publication lock.
 fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Result<i32> {
+    // First: a release that stops below leaves the served one as it is.
+    crate::settings_page::withdraw_unmasked(&cfg.out, &web.env)?;
     let html = fs::read_to_string(page)?;
     let mut files = Files::new();
     if web.old {
@@ -155,12 +170,23 @@ fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Res
             ));
         }
     }
-    let faults = data(cfg, web, &html, &mut files)?.join("; ");
+    let mut faults = data(cfg, web, &html, &mut files)?;
+    if let Some(path) = &web.readers {
+        faults.extend(web_readers::add(path, &mut files).map(str::to_owned));
+    }
+    if !web.old {
+        web_deployment::add(&mut files);
+    }
+    let faults = faults.join("; ");
     if faults.is_empty() {
         alerts.clear("data");
     } else {
         let message = format!("plangraph web release: {faults}");
         alerts.raise("data", &faults, &message);
+    }
+    if !web.old && web.env.contains_key("PG_TOKEN_FILE") {
+        let progress = cfg.state.with_file_name("project-no-progress.json");
+        crate::owner_web::progress::publish(&progress, &web.env, &mut files);
     }
     let site = cfg.out.join("site");
     if let Some(warning) = web_release::publish(&site, &web.npm.sha, &files, &|_| Ok(()))? {
@@ -215,15 +241,24 @@ fn published_agents(web: &Web) -> Option<Vec<u8>> {
             .stdin(Stdio::null());
         pg_worker_core::host_command::capture_task(&mut command, PUBLISH_LIMIT)
     };
-    let output = match run(Path::new("pg-spawnd")) {
+    let output = spawner_inventory(web.env.get("HOME").map(Path::new), run).ok()?;
+    output.status.success().then_some(output.stdout)
+}
+
+/// Find the same spawner in an interactive shell and in a service with a reduced PATH.
+/// The installed fallback requires a nonempty home directory.
+pub(super) fn spawner_inventory(
+    home: Option<&Path>,
+    mut run: impl FnMut(&Path) -> io::Result<std::process::Output>,
+) -> io::Result<std::process::Output> {
+    match run(Path::new("pg-spawnd")) {
         // A service unit may lack the folder that host-sync installs into.
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            run(&Path::new(web.env.get("HOME")?).join(".local/bin/pg-spawnd"))
+            let home = home.filter(|path| !path.as_os_str().is_empty());
+            run(&home.ok_or(error)?.join(".local/bin/pg-spawnd"))
         }
         output => output,
     }
-    .ok()?;
-    output.status.success().then_some(output.stdout)
 }
 
 /// Add the named data files that exist. Returns why one that exists was left out.
@@ -231,7 +266,14 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
     let mut faults = Vec::new();
     let mut found = vec![(
         "plan.json",
-        snapshot(html).map(|text| text.as_bytes().to_vec()),
+        snapshot(html).map(|text| {
+            web_stamp::plan_bytes(
+                text,
+                &cfg.state.with_file_name("keeper-read.json"),
+                &web.env,
+                |line| eprintln!("{line}"),
+            )
+        }),
     )];
     let agents = web
         .env
@@ -249,8 +291,14 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
             }
         }
     }
+    match crate::settings_page::published(&cfg.export(), &cfg.out, &web.env, &found) {
+        Ok(settings) => found.push(("settings.json", settings)),
+        Err(reason) => faults.push(format!("settings.json: left out, {reason}")),
+    }
+    if let Some(path) = &web.groups {
+        found.push(("groups.json", groups_source(path)?));
+    }
     for (name, path) in [
-        ("groups.json", web.groups.clone()),
         (
             "pull-requests.json",
             Some(cfg.out.join("pull-requests.json")),
@@ -272,7 +320,57 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
             faults.push(format!("{name}: left out, it is no JSON object"));
         }
     }
+    if !web.old {
+        let now = chrono::Utc::now().timestamp();
+        let json_file = |name: &str| {
+            files
+                .get(name)
+                .and_then(|bytes| serde_json::from_slice(bytes).ok())
+                .unwrap_or_default()
+        };
+        let inventory = json_file("agents.json");
+        let plan = json_file("plan.json");
+        let groups = json_file("groups.json");
+        let history = web_history::read(web.env.get("HOME").map(String::as_str));
+        if let Ok(frames) = &history {
+            let value = web_history::project(frames, &inventory, now);
+            let bytes = web_history::bounded(
+                &value,
+                || serde_json::json!({"reason":"Resource history exceeds the publication limit."}),
+            );
+            files.insert("resource-history.json".into(), bytes);
+        }
+        let telemetry = web_telemetry::publish(
+            cfg,
+            &web.env,
+            &plan,
+            &groups,
+            &inventory,
+            history.as_deref().map_err(|error| *error),
+            now,
+        );
+        files.insert("telemetry.json".into(), telemetry);
+    }
     Ok(faults)
+}
+
+/// Keep the groups source clock when a new release rewrites the copied bytes.
+fn groups_source(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    Ok(
+        web_source::file_with_metadata(path, "groups.json")?.map(|(bytes, metadata)| {
+            let Ok(mut groups) =
+                serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes)
+            else {
+                return bytes;
+            };
+            let stamp = metadata
+                .modified()
+                .ok()
+                .map(|time| chrono::DateTime::<chrono::Utc>::from(time).timestamp());
+            groups.insert("source_modified_at".into(), serde_json::json!(stamp));
+            serde_json::Value::Object(groups).to_string().into_bytes()
+        }),
+    )
 }
 
 #[cfg(test)]

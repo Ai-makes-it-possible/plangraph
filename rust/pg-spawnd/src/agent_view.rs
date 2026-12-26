@@ -1,16 +1,23 @@
 //! File-only local inventory and bounded SSH collection. Never starts agent runtimes.
 use super::agent_view_journal::summary;
-use super::agent_view_liveness::{ended, life, Found, Life, Roster, Source};
-use super::agent_view_projection::{complete, mark_stale, project, project_view};
+#[cfg(test)]
+use super::agent_view_liveness::{Roster, Source};
+use super::agent_view_projection::{complete, mark_stale, project_view};
 use super::agent_view_remote::{carry, configured_hosts, keep_hosts, local_run_hosts, Computer};
+#[cfg(test)]
+use inventory::Inventory;
+use pg_worker_core::resource_history::{self, Frame};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::HashSet,
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
+#[path = "agent_view_inventory.rs"]
+pub(super) mod inventory;
+
 pub(super) fn read(path: &Path) -> io::Result<Value> {
     let value: Value = serde_json::from_slice(&fs::read(path)?)?;
     if !value.is_object() {
@@ -21,238 +28,19 @@ pub(super) fn read(path: &Path) -> io::Result<Value> {
     }
     Ok(value)
 }
-fn children(path: &Path) -> io::Result<Vec<PathBuf>> {
-    fs::read_dir(path)?
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect()
-}
 pub(super) fn why(error: &io::Error) -> &'static str {
     match error.kind() {
         io::ErrorKind::NotFound => "missing",
         io::ErrorKind::PermissionDenied => "denied",
         io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => "invalid",
+        io::ErrorKind::TimedOut => "timeout",
         _ => "unreadable",
     }
 }
-struct Inventory<'a> {
-    host: &'a str,
-    now: f64,
-    roster: Roster,
-    agents: Vec<Value>,
-    /// The row of each id and nameless record that is listed; `None` for the row of a job.
-    seen: HashMap<(Option<String>, Option<PathBuf>), Option<usize>>,
-    /// Ids that one record names together: they are one session.
-    joined: HashMap<String, String>,
-    failed: BTreeSet<(&'static str, &'static str)>,
-    read: bool,
-}
-impl<'a> Inventory<'a> {
-    fn new(host: &'a str, now: f64, roster: Roster) -> Self {
-        Self {
-            host,
-            now,
-            roster,
-            agents: vec![],
-            seen: HashMap::new(),
-            joined: HashMap::new(),
-            failed: BTreeSet::new(),
-            read: false,
-        }
-    }
-    fn fail(&mut self, source: &'static str, error: &io::Error) {
-        self.failed.insert((source, why(error)));
-    }
-    fn list(&mut self, source: &'static str, path: &Path) -> Vec<PathBuf> {
-        match children(path) {
-            Ok(entries) => {
-                self.read = true;
-                entries
-            }
-            Err(error) => {
-                self.fail(source, &error);
-                vec![]
-            }
-        }
-    }
-    /// The record in `path`, if it can get a row. One that is over is dropped here, so it is
-    /// not kept and hides no other.
-    fn find(
-        &mut self,
-        source: &'static str,
-        kind: Source,
-        path: PathBuf,
-        optional: bool,
-    ) -> Option<Found> {
-        let record = match read(&path) {
-            Ok(record) => record,
-            // Empty/in-progress run and job directories are absent records, not failed sources.
-            Err(error) if optional && error.kind() == io::ErrorKind::NotFound => return None,
-            Err(error) => {
-                self.fail(source, &error);
-                return None;
-            }
-        };
-        // A mirror of another host's run is listed by the host that runs it.
-        if pg_worker_core::run::review_signal::is_origin_copy(&record) {
-            return None;
-        }
-        let life = life(kind, &record, folder(&path), &self.roster);
-        (life != Life::Dead).then_some(Found {
-            kind,
-            path,
-            record,
-            life,
-        })
-    }
-    /// The one id that stands for `id` and every id joined to it.
-    fn root<'id>(&'id self, mut id: &'id str) -> String {
-        while let Some(next) = self.joined.get(id) {
-            id = next;
-        }
-        id.to_owned()
-    }
-    /// Join the run id and the session id that one record names. All records are joined before
-    /// any gets a row, so the order of reading them says nothing.
-    fn join(&mut self, record: &Value) {
-        let id = |key: &str| record[key].as_str().map(|id| self.root(id));
-        if let (Some(run), Some(session)) = (id("run_id"), id("session_id")) {
-            if run != session {
-                self.joined.insert(session, run);
-            }
-        }
-    }
-    /// Give the record its row, unless its session has one. Of the records other than jobs the
-    /// live ones come first (`Life`), so one of them counts before one that proves nothing.
-    fn enter(&mut self, found: Found) {
-        let Found {
-            kind,
-            path,
-            record,
-            life,
-        } = found;
-        let job = folder(&path);
-        let own = matches!(kind, Source::ClaudeJob);
-        let key = if own { "sessionId" } else { "session_id" };
-        let ids: Vec<_> = ["run_id", key]
-            .into_iter()
-            .filter_map(|key| record[key].as_str())
-            .map(|id| (Some(self.root(id)), None))
-            .collect();
-        let ids = if ids.is_empty() {
-            vec![(None, Some(path.clone()))]
-        } else {
-            ids
-        };
-        let runtime = match kind {
-            Source::Run | Source::Session => "spawner-run",
-            Source::ClaudeJob => "claude",
-            Source::Lane => "opencode",
-        };
-        let mut row = project(&record, self.host, Some(runtime), Some(self.now));
-        if row["name"].is_null() && matches!(kind, Source::ClaudeJob) {
-            row["name"] = json!(job);
-        }
-        row["state"] = json!(match (life, row["state"].as_str()) {
-            // Only a Claude job is listed although it says it is over: its session waits.
-            (Life::Alive, _) if ended(&record) => "waiting",
-            (Life::Alive, Some(state)) if state != "unknown" => state,
-            (Life::Alive, _) => "running",
-            _ => "unknown",
-        });
-        if let Some(&listed) = ids.iter().find_map(|id| self.seen.get(id)) {
-            // One session is one row: the job's own state wins over a record's word, unless
-            // the job proves nothing.
-            if let Some(at) = listed.filter(|_| own && row["state"] != "unknown") {
-                self.agents[at]["state"] = row["state"].take();
-            }
-            return;
-        }
-        let at = (!own).then_some(self.agents.len());
-        self.seen.extend(ids.into_iter().map(|id| (id, at)));
-        self.agents.push(row);
-    }
-    fn lanes(&mut self, home: &Path, records: &mut Vec<Found>) {
-        let source = "opencode-lanes";
-        let config = match read(&home.join(".config/autoos/oc-l1.json")) {
-            Ok(config) => config,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return,
-            Err(error) => return self.fail(source, &error),
-        };
-        let lanes = config.get("lanes").unwrap_or(&config);
-        let lanes: Vec<_> = match lanes {
-            Value::Object(map) => map.values().collect(),
-            Value::Array(array) => array.iter().collect(),
-            _ => {
-                self.failed.insert((source, "invalid"));
-                return;
-            }
-        };
-        self.read = true;
-        for lane in lanes {
-            if !lane.is_object() {
-                self.failed.insert((source, "invalid"));
-                continue;
-            }
-            if let Some(file) = lane["state_file"].as_str() {
-                let path = file
-                    .strip_prefix("~/")
-                    .map(|file| home.join(file))
-                    .unwrap_or_else(|| file.into());
-                records.extend(self.find(source, Source::Lane, path, false));
-            }
-        }
-    }
-}
-/// The name of the folder that holds `path`: for a job, its id.
-fn folder(path: &Path) -> Option<&str> {
-    path.parent()?.file_name()?.to_str()
-}
+/// The records alone, on a computer where no agent runs.
+#[cfg(test)]
 fn local(home: &Path, state: &Path, host: &str, now: f64) -> Value {
-    let (roster, roster_error) = Roster::read(home);
-    let mut inventory = Inventory::new(host, now, roster);
-    if let Some(error) = roster_error {
-        inventory.fail("claude-roster", &error);
-    }
-    // All records are read before any gets a row, so that of several records of one session
-    // a live one counts before one that proves nothing, whatever the order of reading.
-    let mut records = Vec::new();
-    for path in inventory.list("runs", &state.join("runs")) {
-        if fs::metadata(&path).is_ok_and(|m| !m.is_dir()) {
-            continue;
-        }
-        records.extend(inventory.find("runs", Source::Run, path.join("record.json"), true));
-    }
-    for path in inventory.list("sessions", &state.join("sessions")) {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if name.ends_with(".json") && name != "_counters.json" && !name.ends_with(".ready.json") {
-            records.extend(inventory.find("sessions", Source::Session, path, false));
-        }
-    }
-    inventory.lanes(home, &mut records);
-    records.sort_by_key(|found| found.life);
-    for found in &records {
-        inventory.join(&found.record);
-    }
-    for found in records {
-        inventory.enter(found);
-    }
-    for path in inventory.list("claude-jobs", &home.join(".claude/jobs")) {
-        if fs::metadata(&path).is_ok_and(|m| !m.is_dir()) {
-            continue;
-        }
-        let path = path.join("state.json");
-        if let Some(job) = inventory.find("claude-jobs", Source::ClaudeJob, path, true) {
-            inventory.enter(job);
-        }
-    }
-    let failed: Vec<_> = inventory
-        .failed
-        .iter()
-        .map(|(source, reason)| json!({"source":source,"reason":reason}))
-        .collect();
-    json!({"host":host,"readable":inventory.read,
-        "reason":(!inventory.read).then_some("source_unreadable"),
-        "agents":inventory.agents,"failed_sources":failed,"collected_at":null,"stale":false})
+    inventory::local(home, state, host, now, None)
 }
 /// Resolve the explicit inventory vocabulary or the shared host default.
 fn scrub_words(home: &Path) -> PathBuf {
@@ -346,7 +134,14 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     let me = Computer::read(&config, host);
     // The measurement runs while the rows are collected, here and on the other hosts.
     let measurement = super::agent_view_measure::start(&state);
-    let mut hosts = vec![local(&home, &state, &me.name, now)];
+    let running = super::agent_view_processes::running(&home);
+    let mut hosts = vec![inventory::local(
+        &home,
+        &state,
+        &me.name,
+        now,
+        Some(running),
+    )];
     let listed = std::thread::scope(|scope| {
         // Only a run that lists the configured hosts reads the configuration, once.
         let others = scope.spawn(|| {
@@ -357,14 +152,8 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
                     .then(|| local_run_hosts(&config, &me))
             }
         });
-        let (resources, drive, late) = measurement.finish();
-        hosts[0]["resources"] = resources;
-        if let Some(drive) = drive {
-            hosts[0]["limited_by_drive"] = json!(drive);
-        }
-        if let Some(failed) = hosts[0]["failed_sources"].as_array_mut() {
-            failed.extend(late);
-        }
+        let (numbers, drive, late) = measurement.finish();
+        super::agent_view_measure::enter(&mut hosts[0], numbers, drive, late);
         hosts[0]["last_contact_at"] = json!(stamp(clock()?)?);
         others
             .join()
@@ -380,11 +169,15 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     let stored = home.join(".local/state/plangraph/agents-view.json");
     let mut data = json!({"generated_at":started,"hosts":hosts});
     super::agent_view_projection::mask_words(&mut data, &words);
+    let frame = seen
+        .contains("--write")
+        .then(|| Frame::capture(now as i64, &data));
     let previous = read(&stored).unwrap_or_default();
     let broken_config = keep_hosts(&mut data, &previous, missing, &me);
     if broken_config || !seen.contains("--local") {
         carry(&mut data, &previous);
     }
+    crate::agent_view_waits::keep_parents(&mut data, &previous);
     mark_stale(&mut data, now);
     // Whatever is derived from a row or a host is derived first; the mask comes last.
     let mut data = project_view(&data);
@@ -394,6 +187,16 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         fs::create_dir_all(home.join(".local/state/plangraph")).map_err(|e| e.to_string())?;
         pg_worker_core::run::record_io::atomic_write_private(&stored, data.to_string().as_bytes())
             .map_err(|e| e.to_string())?;
+        if let Some(frame) = frame {
+            if let Err(error) =
+                resource_history::record(&stored.with_file_name(resource_history::FILE), frame)
+            {
+                eprintln!(
+                    "agents-view: resource history could not be recorded ({})",
+                    error.kind()
+                );
+            }
+        }
     }
     writeln!(
         out,

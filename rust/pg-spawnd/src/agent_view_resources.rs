@@ -13,6 +13,7 @@ use std::{
     collections::BTreeMap,
     env, fs, io,
     path::{Path, PathBuf},
+    sync::OnceLock,
     time::Instant,
 };
 
@@ -24,7 +25,7 @@ fn tenth(number: f64) -> f64 {
 }
 
 /// Bytes as GiB with one decimal.
-fn gib(bytes: u64) -> f64 {
+pub(super) fn gib(bytes: u64) -> f64 {
     tenth(bytes as f64 / GIB)
 }
 
@@ -40,6 +41,8 @@ pub(super) struct Configured {
     row: Option<Value>,
     /// The trusted product checkout of the registry's `self`, where the host profiles are.
     checkout: Option<PathBuf>,
+    /// The drive variables, asked for once although two sections read them.
+    held: OnceLock<BTreeMap<String, String>>,
 }
 
 impl Configured {
@@ -63,6 +66,7 @@ impl Configured {
             name,
             row,
             checkout,
+            held: OnceLock::new(),
         }
     }
 
@@ -142,20 +146,44 @@ fn memory(from: &Sources, _: &Early) -> Value {
     })
 }
 
+/// The drive variables of a process that has none: the user manager's, else the profile's.
+fn held_drives(from: &Sources) -> BTreeMap<String, String> {
+    let held = from.host.held.get_or_init(|| {
+        let held = work_disks::manager_drive_variables(from.until);
+        if held.is_empty() {
+            from.host.profiled_drives(&from.home)
+        } else {
+            held
+        }
+    });
+    held.clone()
+}
+
+/// The folders whose disks admission watches: its drive list, else the state directory.
+pub(super) fn watched(from: &Sources) -> Vec<PathBuf> {
+    let own = work_disks::DRIVE_VARIABLES
+        .iter()
+        .any(|name| env::var_os(name).is_some());
+    let list = if own {
+        env::var_os(work_disks::WORKTREE_MOUNTS)
+    } else {
+        held_drives(from)
+            .remove(work_disks::WORKTREE_MOUNTS)
+            .map(Into::into)
+    };
+    match list.filter(|list| !list.is_empty()) {
+        Some(list) => env::split_paths(&list).collect(),
+        None => vec![from.state.clone()],
+    }
+}
+
 /// The work drive of the next writer, what admission keeps free on it and its mount, as admission reads
 /// both; without a drive list the worktrees stay on the filesystem of the state directory. A
 /// process without drive variables takes those of the user manager, else of the host profile.
 fn work_drive(from: &Sources) -> io::Result<(DiskSpace, u64, Option<PathBuf>)> {
     let writers = crate::records::unbuilt_writers(&from.state, None).map_err(io::Error::other)?;
     let drive = work_disks::next_writer_drive(
-        || {
-            let held = work_disks::manager_drive_variables(from.until);
-            if held.is_empty() {
-                from.host.profiled_drives(&from.home)
-            } else {
-                held
-            }
-        },
+        || held_drives(from),
         &writers,
         |mount| work_disks::mounted_space_before(mount, Some(from.until), None),
     )?;
@@ -255,4 +283,13 @@ pub(super) const SECTIONS: [Section; 4] = [
     ("memory_gb", memory),
     ("disk_gb", disk),
     ("places", places),
+];
+
+/// What one measurement reads: the numbers and the list of disks.
+pub(super) const MEASURED: [Section; 5] = [
+    SECTIONS[0],
+    SECTIONS[1],
+    SECTIONS[2],
+    SECTIONS[3],
+    ("disks", super::agent_view_disks::section),
 ];

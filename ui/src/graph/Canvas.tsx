@@ -12,7 +12,6 @@ import {
   type NodeTypes,
 } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
-import { Maximize } from "lucide-react"
 import {
   useEffect,
   useImperativeHandle,
@@ -24,9 +23,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
   type Ref,
-  type RefObject,
 } from "react"
-import { Button } from "@/components/ui/button"
 import { inside } from "@/model/geometry"
 import { isArrowKey, nextBox } from "@/model/nav"
 import { type Link } from "@/model/scene"
@@ -92,15 +89,6 @@ export interface CanvasProps {
   picked?: { box: string } | null
   /** Filled with the function that shows the whole picture, for a `FitButton`. */
   fitRef?: Ref<() => void>
-}
-
-/** Stands beside the graph, so that it covers no box. */
-export function FitButton({ fit }: { fit: RefObject<(() => void) | null> }) {
-  return (
-    <Button variant="outline" size="icon-lg" title="Fit the graph" aria-label="Fit the graph" onClick={() => fit.current?.()}>
-      <Maximize />
-    </Button>
-  )
 }
 
 export function Canvas(props: CanvasProps) {
@@ -326,8 +314,8 @@ function Flow(props: CanvasProps) {
         disableKeyboardA11y
         // Only a move by the reader comes with its event.
         onMove={(event) => event && takeOver()}
-        // A focused box must not scroll the pane away from its transform.
-        onScroll={(e) => e.currentTarget.scrollTo(0, 0)}
+        // Override React Flow's inline overflow:hidden so native scrolling cannot shift the view.
+        className="overflow-clip!"
       />
       {heads && <PinnedNames nodes={nodes} heads={heads} />}
     </div>

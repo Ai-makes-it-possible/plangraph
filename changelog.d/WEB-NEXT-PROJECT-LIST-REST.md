@@ -1,0 +1,1 @@
+- Browser tests verify that the project list visibly shows a paused project's reason on desktop, laptop, and phone.

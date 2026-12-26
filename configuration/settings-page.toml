@@ -1,0 +1,633 @@
+# The one list of the page Settings (WEB-NEXT-SETTINGS): each setting once, with its words and with
+# the running service that reports it. `plangraph settings-export` reads it at every publication.
+# A key the list does not name is shown as hidden. A test fails when a key of a listed repository
+# file is missing here, and when a configuration, policy or limits file is neither listed nor
+# excluded. See docs/settings-page.md.
+schema = 1
+feeder_stale_seconds = 600
+# A computer's place counts are its last answer; the agent list ages its rows at the same limit.
+agents_stale_seconds = 900
+
+# Folders end with "/".
+excluded = [
+  { path = "configuration/settings-page.toml", reason = "this list" },
+  { path = "configuration/retired.toml", reason = "the record of what is retired, no setting" },
+  { path = "configuration/benchmark_data_pending.json", reason = "data: models without a measurement" },
+  { path = "configuration/opencode/", reason = "client configuration of OpenCode, set by its own deploy" },
+  { path = "catalog/ai-registry.schema.json", reason = "the form of the model registry, no value" },
+  { path = "catalog/ide-models.json", reason = "generated from the model registry for editors" },
+  { path = "deploy/ci-watch/matrix.toml", reason = "the CI workflow's jobs by suite, kept equal to the workflow by a test" },
+  { path = "deploy/ci-watch/flakes.toml", reason = "data: the known flaky tests and their items" },
+  { path = "deploy/earlyoom/", reason = "patterns of process names for the memory killer, no keys" },
+  { path = "deploy/keeper-proxy/", reason = "deployment of the keeper's reverse proxy, mostly addresses" },
+  { path = "deploy/nginx/", reason = "example of the web server, addresses and folders" },
+  { path = "deploy/manifest.toml", reason = "the units and programs a role installs" },
+  { path = "deploy/requirements-host.json", reason = "what a computer's setup installs" },
+  { path = "deploy/site.env.example", reason = "an address and a token file" },
+  { path = "deploy/systemd/keeper-backup.env.example", reason = "the environment of the keeper backup, which the export does not read" },
+  { path = "deploy/systemd/fleet-wake.service.example", reason = "the command of a unit" },
+  { path = "deploy/systemd/plangraph-kg-check.service.example", reason = "the command of a unit" },
+  { path = "deploy/systemd/plangraph-render.service.d/", reason = "fallbacks for names of render.env, which is listed" },
+  { path = "deploy/omniroute/api-keys.example.yml", reason = "secrets" },
+  { path = "deploy/omniroute/clients/", reason = "client configuration, set by its own deploy" },
+  { path = "deploy/omniroute/combo-set/", reason = "generated from the model registry" },
+  { path = "deploy/omniroute/combos.json", reason = "generated from the model registry" },
+  { path = "deploy/omniroute/custom-models.json", reason = "data: models added to the gateway" },
+  { path = "deploy/omniroute/live/", reason = "a snapshot of the gateway, compared by its drift check" },
+  { path = "deploy/omniroute/probes/", reason = "data: measurements" },
+  { path = "deploy/omniroute/vertex-failover-knobs.json", reason = "a proposal that is not applied" },
+  { path = "deploy/watchdog/watchdog.xml", reason = "the Windows task that starts the watchdog" },
+]
+
+[[source]]
+file = "deploy/feeder/policy.toml"
+format = "toml"
+hosts = "every computer that runs the feeder"
+projects = "all"
+setting = [
+  { key = "max_writers.*", subject = "Places and limits", name = "Writers the feeder runs at once on {1}", hosts = "{1}", running = { feeder = "/limits/configured_writer_cap", host = "{1}" } },
+  { key = "live_host", subject = "Places and limits", name = "The one computer that may start writers", running = { feeder = "/limits/live_host" } },
+  { key = "host_aliases.*", subject = "Places and limits", name = "Former name {1} stands for" },
+  { key = "batch_max_items", subject = "Places and limits", name = "Items one writer takes at most" },
+  { key = "landing_backlog_max", subject = "Places and limits", name = "Waiting landings from which no writer starts", running = { feeder = "/limits/landing_backlog/limit" } },
+  { key = "open_pr_bound", subject = "Places and limits", name = "Open pull requests from which only started items are taken", running = { feeder = "/limits/open_pull_requests/bound" } },
+  { key = "token_budget_per_hour", subject = "Places and limits", name = "Tokens per hour from which no writer starts", default = "not set", running = { feeder = "/limits/token_budget_per_hour" } },
+  { key = "estimate_tokens", subject = "Places and limits", name = "Tokens one writer run is counted with" },
+  { key = "quota_floor_percent", subject = "Places and limits", name = "Model quota below which no writer starts, percent", running = { feeder = "/limits/provider_quota_floor_percent" } },
+  { key = "writer_models.*.model", subject = "Places and limits", name = "Writer model at place {1} of the order" },
+  { key = "writer_models.*.quota_provider", subject = "Places and limits", name = "Quota account of the writer model at place {1}" },
+  { key = "writer_models.*.remaining_floor_percent", subject = "Places and limits", name = "Quota the writer model at place {1} needs left, percent" },
+  { key = "cpu_pressure_max_percent", subject = "Places and limits", name = "CPU pressure above which no writer starts, percent" },
+  { key = "ram_per_run_bytes", subject = "Places and limits", name = "Memory one writer run is counted with, bytes" },
+  { key = "ram_floor_bytes", subject = "Places and limits", name = "Memory kept free, bytes" },
+  { key = "windows_ram_floor_bytes", subject = "Places and limits", name = "Memory of Windows kept free, bytes" },
+  { key = "disk_floor_bytes", subject = "Places and limits", name = "Disk space kept free, bytes" },
+  { key = "barren_window_runs", subject = "Places and limits", name = "Ended runs looked at for runs without a result" },
+  { key = "barren_pause_runs", subject = "Places and limits", name = "Runs without a result that pause a computer" },
+  { key = "barren_family_pause_runs", subject = "Places and limits", name = "Runs without a result that pause an item family" },
+  { key = "tick_budget_seconds", subject = "Time spans", name = "Time a feeder tick may start new batches, seconds" },
+  { key = "facts_max_age_seconds", subject = "Time spans", name = "Age from which facts of a computer are old, seconds" },
+  { key = "quota_max_age_seconds", subject = "Time spans", name = "Age from which a quota reading is old, seconds" },
+  { key = "quota_facts_max_age_seconds", subject = "Time spans", name = "Age from which quota facts are old, seconds" },
+]
+
+[[source]]
+file = "feeder-live.toml"
+installed = ".config/plangraph/feeder-live.toml"
+no_example = true
+format = "toml"
+hosts = "this computer"
+projects = "all"
+setting = [
+  { key = "live", subject = "Places and limits", name = "The feeder of this computer starts writers", default = "false", running = { feeder = "/live/live", starts = true } },
+  { key = "decision", subject = "Places and limits", name = "Decision that permits the starts", running = { feeder = "/live/decision" } },
+  { key = "starts_per_hour", subject = "Places and limits", name = "Writer starts per hour on this computer", running = { feeder = "/live/starts_per_hour" } },
+  { key = "writers", subject = "Places and limits", name = "Writers at once on this computer, parked ones included", running = { feeder = "/live/writers" } },
+  { key = "projects", subject = "Places and limits", name = "Projects whose items this computer takes", running = { feeder = "/live/projects" } },
+]
+
+[[source]]
+file = "hosts.json"
+example = "docs/schemas/examples/hosts.example.json"
+installed = ".config/plangraph/hosts.json"
+xdg = true
+format = "json"
+hosts = "every computer"
+projects = "all"
+setting = [
+  { key = "version", not_a_setting = "form of the file" },
+  { key = "self", not_a_setting = "names this computer" },
+  { key = "public_repos", subject = "Computers", name = "Public repositories available for placement" },
+  { key = "hosts.*.id", not_a_setting = "names the row" },
+  { key = "hosts.*.writer_places", subject = "Places and limits", name = "Writer places set for {1}", hosts = "{1}", running = { places = true, host = "{1}" } },
+  { key = "hosts.*.caps.max_runs", subject = "Places and limits", name = "Runs at once on {1}", hosts = "{1}" },
+  { key = "hosts.*.caps.max_writers", subject = "Places and limits", name = "Writing runs at once on {1}", hosts = "{1}" },
+  { key = "hosts.*.caps.max_seats", subject = "Places and limits", name = "Review seats at once on {1}", hosts = "{1}" },
+  { key = "hosts.*.caps.max_sessions", subject = "Places and limits", name = "Sessions at once on {1}", hosts = "{1}" },
+  { key = "hosts.*.caps.mem_floor_mb", subject = "Places and limits", name = "Memory kept free on {1}, MB", hosts = "{1}" },
+  { key = "hosts.*.session_mb", subject = "Places and limits", name = "Memory one session is counted with on {1}, MB", hosts = "{1}" },
+  { key = "hosts.*.warmup.warmup_s", subject = "Time spans", name = "Warm-up of a run on {1}, seconds", hosts = "{1}" },
+  { key = "hosts.*.warmup.ramp_mb.*", subject = "Places and limits", name = "Memory a starting {2} run takes on {1}, MB", hosts = "{1}" },
+  { key = "hosts.*.roles", subject = "Computers", name = "Work {1} takes", hosts = "{1}" },
+  { key = "hosts.*.serves.harnesses", subject = "Computers", name = "Agent programs {1} serves", hosts = "{1}" },
+  { key = "hosts.*.serves.gateway", subject = "Computers", name = "{1} serves runs over the gateway", hosts = "{1}" },
+  { key = "hosts.*.class", subject = "Computers", name = "Kind of computer {1} is", hosts = "{1}" },
+  { key = "hosts.*.os", subject = "Computers", name = "Operating system of {1}", hosts = "{1}" },
+  { key = "hosts.*.transport", subject = "Computers", name = "How {1} is reached", hosts = "{1}" },
+  { key = "hosts.*.orchestration_only", subject = "Computers", name = "{1} writes only as a last resort", hosts = "{1}" },
+  { key = "hosts.*.placement_fallback", subject = "Computers", name = "{1} is a fallback for placement", hosts = "{1}" },
+  { key = "hosts.*.remote_placement", subject = "Computers", name = "Other computers may place work on {1}", hosts = "{1}" },
+  { key = "hosts.*.aliases", subject = "Computers", name = "Other names of {1}", hosts = "{1}", hidden = true },
+  { key = "hosts.*.ssh_target", subject = "Computers", name = "Address of {1}", hosts = "{1}", hidden = true },
+  { key = "hosts.*.wsl_distro", subject = "Computers", name = "Linux inside Windows on {1}", hosts = "{1}", hidden = true },
+  { key = "hosts.*.state_dir", subject = "Computers", name = "State folder on {1}", hosts = "{1}", hidden = true },
+  { key = "hosts.*.env.**", subject = "Computers", name = "Environment of runs on {1}", hosts = "{1}", hidden = true },
+  { key = "hosts.*.repos.**", subject = "Computers", name = "Checkouts on {1}", hosts = "{1}", hidden = true },
+]
+
+[[source]]
+file = "configuration/hosts/example-host.toml"
+profile = true
+format = "toml"
+hosts = "this computer"
+projects = "all"
+setting = [
+  { key = "host", not_a_setting = "names this computer" },
+  { key = "python_env", subject = "Computers", name = "Python environment of the test tools", hidden = true },
+  { key = "max_writers", subject = "Places and limits", name = "Writer cap of this computer (older key)" },
+  { key = "writer_places", subject = "Places and limits", name = "Writer places of this computer" },
+  { key = "project_writer_places.*", subject = "Places and limits", name = "Writer places of project {1} on this computer", projects = "{1}" },
+  { key = "pool_slots", subject = "Places and limits", name = "Builds at once on this computer" },
+  { key = "cpu_load_threshold", subject = "Places and limits", name = "Load per CPU above which no new build starts" },
+  { key = "traits.arch", subject = "Computers", name = "Processor family" },
+  { key = "traits.cpus", subject = "Computers", name = "Processors" },
+  { key = "traits.ram_gb", subject = "Computers", name = "Memory, GB" },
+  { key = "traits.gpu", subject = "Computers", name = "Has a graphics processor" },
+  { key = "traits.net", subject = "Computers", name = "Network class" },
+  { key = "traits.low_power", subject = "Computers", name = "Low-power computer" },
+  { key = "selection.*", subject = "Computers", name = "How a {1} drive is chosen" },
+  { key = "drives.*.path", subject = "Computers", name = "Folder of drive {1}", hidden = true },
+  { key = "drives.*.roles", subject = "Computers", name = "Use of drive {1}" },
+  { key = "drives.*.order", subject = "Computers", name = "Place of drive {1} in the order" },
+  { key = "drives.*.min_free_gb", subject = "Places and limits", name = "Space kept free on drive {1}, GB" },
+  { key = "drives.*.ssd", subject = "Computers", name = "Drive {1} is solid-state" },
+  { key = "drives.*.wsl.vhdx", subject = "Computers", name = "Backing file of drive {1}", hidden = true },
+  { key = "drives.*.wsl.task", subject = "Computers", name = "Task that attaches drive {1}", hidden = true },
+  { key = "checkouts.*", subject = "Computers", name = "Checkout of repository {1}", hidden = true },
+  { key = "rust_build.incremental", subject = "Builds", name = "Incremental builds on this computer" },
+  { key = "rust_build.min_jobs", subject = "Builds", name = "Fewest jobs of a build on this computer" },
+  { key = "rust_build.debug_info", subject = "Builds", name = "Debug information on this computer" },
+  { key = "fleet_share.cpu_percent", subject = "Places and limits", name = "Maximum fleet CPU use, percent of all CPU threads", default = "no limit" },
+  { key = "fleet_share.memory_high_mb", subject = "Places and limits", name = "Memory use above which the system slows the fleet, MiB", default = "no limit" },
+  { key = "fleet_share.memory_max_mb", subject = "Places and limits", name = "Maximum memory the fleet may use, MiB", default = "no limit" },
+  { key = "fleet_share.tasks_max", subject = "Places and limits", name = "Maximum number of fleet processes and threads", default = "no limit" },
+  { key = "fleet_share.allowed_cpus", subject = "Places and limits", name = "Processor cores the fleet may use", default = "no limit" },
+]
+
+[[source]]
+file = "configuration/rust_build.toml"
+format = "toml"
+hosts = "every computer, unless its profile says otherwise"
+projects = "plangraph"
+setting = [
+  { key = "rust_build.incremental", subject = "Builds", name = "Incremental builds" },
+  { key = "rust_build.min_jobs", subject = "Builds", name = "Fewest jobs of a build" },
+  { key = "rust_build.debug_info", subject = "Builds", name = "Debug information of a development build" },
+]
+
+[[source]]
+file = "configuration/full-host-suites.json"
+format = "json"
+hosts = "every computer"
+projects = "plangraph"
+setting = [
+  { key = "required_suites", subject = "Builds", name = "Test suites a full check of a computer must run" },
+]
+
+[[source]]
+file = "catalog/review-leg-limits.json"
+format = "json"
+hosts = "every computer"
+projects = "all"
+setting = [
+  { key = "default.max_changed_lines", subject = "Models", name = "Changed lines one review seat takes" },
+  { key = "default.wall_clock_seconds", subject = "Time spans", name = "Time one review seat may take, seconds" },
+  { key = "legs.*.max_changed_lines", subject = "Models", name = "Changed lines the reviewer {1} takes" },
+  { key = "legs.*.wall_clock_seconds", subject = "Time spans", name = "Time the reviewer {1} may take, seconds" },
+]
+
+[[source]]
+file = "catalog/ai-registry.json"
+format = "json"
+hosts = "every computer"
+projects = "all"
+setting = [
+  { key = "routes.l3-implementer.legs", subject = "Models", name = "Models that write on route l3-implementer, in order" },
+  { key = "routes.l3-implementer-clean.legs", subject = "Models", name = "Models that write on route l3-implementer-clean, in order" },
+  { key = "routes.l3-review-diff.legs", subject = "Models", name = "Models that review a change, in order" },
+  { key = "routes.l3-review-tests.legs", subject = "Models", name = "Models that review tests, in order" },
+  { key = "routes.l3-review-codebase.legs", subject = "Models", name = "Models that review a codebase, in order" },
+  { key = "routes.l3-review-transcript.legs", subject = "Models", name = "Models that review a transcript, in order" },
+  { key = "routes.*.legs", subject = "Routes", name = "Models of route {1}, in order" },
+  { key = "routes.*.unavailable_legs", subject = "Routes", name = "Models route {1} leaves out" },
+  { key = "routes.*.unavailable_legs.**", subject = "Routes", name = "Models route {1} leaves out" },
+  { key = "routes.*.strategy", subject = "Routes", name = "How route {1} picks a model" },
+  { key = "routes.*.class", subject = "Routes", name = "Class of route {1}" },
+  { key = "routes.*.id", not_a_setting = "names the route" },
+  { key = "routes.*.$comment", not_a_setting = "a note for readers" },
+  { key = "routes.*.surfaces.**", not_a_setting = "what clients are shown of the route" },
+  { key = "version", not_a_setting = "form of the file" },
+  { key = "host_admission.$comment", not_a_setting = "a note for readers" },
+  { key = "host_admission.max_live_workers", subject = "Places and limits", name = "Runs the spawner keeps alive at once" },
+  { key = "host_admission.mem_available_floor_mb", subject = "Places and limits", name = "Free memory a new run still needs, MB" },
+  { key = "host_admission.by_platform.*.max_live_workers", subject = "Places and limits", name = "Runs the spawner keeps alive at once on {1}" },
+  { key = "host_admission.by_platform.*.mem_available_floor_mb", subject = "Places and limits", name = "Free memory a new run still needs on {1}, MB" },
+  { key = "host_admission.by_platform.*.commit_charge_max_pct", subject = "Places and limits", name = "Committed memory from which no run starts on {1}, percent" },
+  { key = "host_admission.kinds.*.max_live_workers", subject = "Places and limits", name = "Runs of kind {1} alive at once" },
+  { key = "host_admission.kinds.*.mem_available_floor_mb", subject = "Places and limits", name = "Free memory a new {1} run still needs, MB" },
+  { key = "clients.*.available", subject = "Models", name = "Client {1} may be used" },
+  { key = "clients.*.gateway_mode", subject = "Models", name = "How client {1} reaches the model gateway" },
+  { key = "clients.**", not_a_setting = "how a client program is found, checked and started" },
+  { key = "providers.*.available", subject = "Models", name = "Provider {1} may be used" },
+  { key = "providers.*.tier", subject = "Models", name = "Price class of provider {1}" },
+  { key = "providers.*.trains_on_prompts", subject = "Models", name = "Provider {1} learns from what it is sent" },
+  { key = "providers.*.privacy.trains_on_prompts", subject = "Models", name = "Provider {1} learns from what it is sent, as checked" },
+  { key = "providers.*.credit_usd", subject = "Places and limits", name = "Credit at provider {1}, dollars" },
+  { key = "providers.*.monthly_cap_usd", subject = "Places and limits", name = "Money provider {1} may cost in a month, dollars" },
+  { key = "providers.*.monthly_warn_fraction", subject = "Places and limits", name = "Share of the monthly money of {1} at which a warning is sent" },
+  { key = "providers.*.limits.*.rpm", subject = "Places and limits", name = "Requests a minute that {1} takes for {2}" },
+  { key = "providers.*.limits.*.rpd", subject = "Places and limits", name = "Requests a day that {1} takes for {2}" },
+  { key = "providers.*.limits.*.tpm", subject = "Places and limits", name = "Tokens a minute that {1} takes for {2}" },
+  { key = "providers.*.limits.*.tpd", subject = "Places and limits", name = "Tokens a day that {1} takes for {2}" },
+  { key = "providers.*.windows.**", subject = "Places and limits", name = "Quota windows of provider {1}" },
+  { key = "providers.*.model_policy.newest_only", subject = "Models", name = "Only the newest models of provider {1} are used" },
+  { key = "providers.*.model_policy.current", subject = "Models", name = "Models of provider {1} counted as current" },
+  { key = "providers.**", not_a_setting = "how a provider is named and reached, and what was measured of it" },
+  { key = "models.**", not_a_setting = "facts about each model, measured or published" },
+  { key = "policy.paid_local_cap_usd", subject = "Places and limits", name = "Money paid model runs may cost, dollars" },
+  { key = "policy.review_counts.*.cross_family", subject = "Models", name = "Review seats of another family for {1}-risk work" },
+  { key = "policy.review_counts.*.final", subject = "Models", name = "{1}-risk work gets a final review" },
+  { key = "policy.risk_audit_percent.value", subject = "Models", name = "Share of normal-risk work that is audited, percent" },
+  { key = "policy.claude_budget.mode", subject = "Models", name = "How the weekly Claude allowance is spent" },
+  { key = "policy.claude_budget.weekly_share_left", subject = "Places and limits", name = "Share of the weekly Claude allowance left" },
+  { key = "policy.claude_budget.budget_below", subject = "Places and limits", name = "Share of the allowance below which Claude is saved" },
+  { key = "policy.handoff_caps.*.cap_fraction", subject = "Places and limits", name = "Share of the context at which a {1} session hands over" },
+  { key = "policy.handoff_caps.*.cap_tokens", subject = "Places and limits", name = "Tokens at which a {1} session hands over" },
+  { key = "policy.handoff_caps.*.window", subject = "Places and limits", name = "Context window counted for {1} sessions, tokens" },
+  { key = "policy.handoff_caps.*.match", subject = "Models", name = "Model names that count as {1}" },
+  { key = "policy.modes.*.lambda.value", subject = "Models", name = "Weight of time against price in mode {1}" },
+  { key = "policy.modes.*.theta.value", subject = "Models", name = "Chance of success a route needs in mode {1}" },
+  { key = "policy.brief_tokens.*.tokens", subject = "Places and limits", name = "Tokens a brief of size {1} is counted with" },
+  { key = "policy.verify_tokens.*.tokens", subject = "Places and limits", name = "Tokens the check of a size {1} task is counted with" },
+  { key = "policy.effort_rules.max_tokens_floor.*.value", subject = "Places and limits", name = "Fewest output tokens a run is given, {1} effort" },
+  { key = "policy.effort_rules.rows.*.condition", subject = "Models", name = "When effort rule {1} holds" },
+  { key = "policy.effort_rules.rows.*.effort", subject = "Models", name = "Effort that rule {1} gives" },
+  { key = "policy.risk_rules.*.type", subject = "Models", name = "What risk rule {1} looks at" },
+  { key = "policy.risk_rules.*.pattern", subject = "Models", name = "What makes work high-risk, rule {1}" },
+  { key = "policy.risk_rules.*.exclude", subject = "Models", name = "What risk rule {1} leaves out" },
+  { key = "policy.risk_rules.*.min_deleted_lines", subject = "Places and limits", name = "Deleted lines from which risk rule {1} holds" },
+  { key = "policy.leg_rules.*.id", not_a_setting = "names the row" },
+  { key = "policy.leg_rules.*.match", subject = "Models", name = "Models that rule {1} covers" },
+  { key = "policy.leg_rules.*.allow", subject = "Models", name = "Rule {1} allows these models" },
+  { key = "policy.free_client_models.opencode", subject = "Models", name = "Free models a free opencode run tries, in order" },
+  { key = "policy.reviewers.*.client", subject = "Models", name = "Reviewer {1}: client" },
+  { key = "policy.reviewers.*.model", subject = "Models", name = "Reviewer {1}: model" },
+  { key = "policy.reviewers.*.family", subject = "Models", name = "Reviewer {1}: model family" },
+  { key = "policy.reviewers.*.leg", subject = "Models", name = "Reviewer {1}: route" },
+  { key = "policy.reviewers.*.paid", subject = "Models", name = "Reviewer {1}: costs money" },
+  { key = "policy.reviewers.*.effort", subject = "Models", name = "Reviewer {1}: effort" },
+  { key = "policy.reviewers.*.available", subject = "Models", name = "Reviewer {1}: may be used" },
+  { key = "policy.reviewers.*.first_pass_only", subject = "Models", name = "Reviewer {1}: takes the first review only" },
+  { key = "policy.writers.order.*.client", subject = "Models", name = "Writer {1}: client" },
+  { key = "policy.writers.order.*.model", subject = "Models", name = "Writer {1}: model" },
+  { key = "policy.writers.order.*.family", subject = "Models", name = "Writer {1}: model family" },
+  { key = "policy.writers.order.*.leg", subject = "Models", name = "Writer {1}: route" },
+  { key = "policy.writers.order.*.paid", subject = "Models", name = "Writer {1}: costs money" },
+  { key = "policy.writers.order.*.effort", subject = "Models", name = "Writer {1}: effort" },
+  { key = "policy.writers.order.*.available", subject = "Models", name = "Writer {1}: may be used" },
+  { key = "policy.writers.order.*.first_pass_only", subject = "Models", name = "Writer {1}: takes the first review only" },
+  { key = "policy.writers.R2.*.client", subject = "Models", name = "Writer of risk class R2 {1}: client" },
+  { key = "policy.writers.R2.*.model", subject = "Models", name = "Writer of risk class R2 {1}: model" },
+  { key = "policy.writers.R2.*.family", subject = "Models", name = "Writer of risk class R2 {1}: model family" },
+  { key = "policy.writers.R2.*.leg", subject = "Models", name = "Writer of risk class R2 {1}: route" },
+  { key = "policy.writers.R2.*.paid", subject = "Models", name = "Writer of risk class R2 {1}: costs money" },
+  { key = "policy.writers.R2.*.effort", subject = "Models", name = "Writer of risk class R2 {1}: effort" },
+  { key = "policy.writers.R2.*.available", subject = "Models", name = "Writer of risk class R2 {1}: may be used" },
+  { key = "policy.writers.R2.*.first_pass_only", subject = "Models", name = "Writer of risk class R2 {1}: takes the first review only" },
+  { key = "policy.writers.sub40_models", subject = "Models", name = "Models kept out of larger work" },
+  { key = "policy.d657_combos", subject = "Routes", name = "Routes held to the rule of decision D-657" },
+  { key = "policy.seed_priors.**", not_a_setting = "starting estimates of success that measurements replace" },
+  { key = "policy.latency_seed.**", not_a_setting = "starting estimates of run time that measurements replace" },
+  { key = "policy.bucket_table.**", not_a_setting = "the scoring table that sorts work into the sizes S0 to S4" },
+  { key = "policy.*.source", not_a_setting = "who set the value and why" },
+  { key = "policy.*.*.source", not_a_setting = "who set the value and why" },
+  { key = "policy.*.*.*.source", not_a_setting = "who set the value and why" },
+  { key = "policy.*.*.*.*.source", not_a_setting = "who set the value and why" },
+  { key = "policy.*.*.reason", not_a_setting = "who set the value and why" },
+  { key = "policy.*.*.*.reason", not_a_setting = "who set the value and why" },
+  { key = "policy.*.$comment", not_a_setting = "who set the value and why" },
+  { key = "policy.*.*.$comment", not_a_setting = "who set the value and why" },
+  { key = "policy.*.*.*.$comment", not_a_setting = "who set the value and why" },
+]
+
+[[source]]
+file = "deploy/liveness/router.toml"
+format = "toml"
+hosts = "the computer of the router"
+projects = "all"
+setting = [
+  { key = "targets.*.alert_after_min", subject = "Time spans", name = "Silence of the router after which an alert is sent, minutes" },
+  { key = "targets.*.name", subject = "Time spans", name = "Session watched for silence", hidden = true },
+  { key = "targets.*.stamp", subject = "Time spans", name = "File that shows the session is alive", hidden = true },
+  { key = "targets.*.alert_cmd", subject = "Time spans", name = "Command of the silence alert", hidden = true },
+  { key = "state_dir", subject = "Time spans", name = "State folder of the silence watch", hidden = true },
+  { key = "inbox", subject = "Time spans", name = "File that takes the silence alerts", hidden = true },
+]
+
+[[source]]
+file = "deploy/systemd/plangraph-render.timer"
+format = "unit"
+hosts = "the publishing computer"
+projects = "all"
+setting = [
+  { key = "Timer.OnUnitActiveSec", subject = "Time spans", name = "Time between two publications", running = { systemd = "OnUnitActiveUSec", unit = "plangraph-render.timer" } },
+  { key = "Timer.OnBootSec", subject = "Time spans", name = "First publication after the start of the computer", running = { systemd = "OnBootUSec", unit = "plangraph-render.timer" } },
+  { key = "Timer.AccuracySec", subject = "Time spans", name = "How late a publication may start", running = { systemd = "AccuracyUSec", unit = "plangraph-render.timer" } },
+  { key = "Unit.**", not_a_setting = "description of the unit" },
+  { key = "Install.**", not_a_setting = "how the unit is enabled" },
+]
+
+[[source]]
+file = "deploy/systemd/plangraph-host-sync.timer"
+format = "unit"
+hosts = "every computer with host-sync"
+projects = "all"
+setting = [
+  { key = "Timer.OnCalendar", subject = "Time spans", name = "When host-sync looks for a new release", running = { systemd = "OnCalendar", unit = "plangraph-host-sync.timer" } },
+  { key = "Timer.Persistent", subject = "Time spans", name = "host-sync makes up a missed run" },
+  { key = "Unit.**", not_a_setting = "description of the unit" },
+  { key = "Install.**", not_a_setting = "how the unit is enabled" },
+]
+
+[[source]]
+file = "deploy/systemd/plangraph-host-sync.service"
+format = "unit"
+hosts = "every computer with host-sync"
+projects = "all"
+setting = [
+  { key = "Service.TimeoutStartSec", subject = "Time spans", name = "Longest run of host-sync", running = { systemd = "TimeoutStartUSec", unit = "plangraph-host-sync.service" } },
+  { key = "Service.Type", not_a_setting = "how the unit runs" },
+  { key = "Service.EnvironmentFile", not_a_setting = "where the unit reads its environment" },
+  { key = "Service.ExecStart", not_a_setting = "the command of the unit" },
+  { key = "Service.UMask", not_a_setting = "rights of new files" },
+  { key = "Unit.**", not_a_setting = "description of the unit" },
+]
+
+[[source]]
+file = "deploy/systemd/pg-feeder.timer"
+format = "unit"
+hosts = "every computer that runs the feeder"
+projects = "all"
+setting = [
+  { key = "Timer.OnUnitActiveSec", subject = "Time spans", name = "Time between two feeder ticks", running = { systemd = "OnUnitActiveUSec", unit = "pg-feeder.timer" } },
+  { key = "Timer.OnBootSec", subject = "Time spans", name = "First feeder tick after the start of the computer", running = { systemd = "OnBootUSec", unit = "pg-feeder.timer" } },
+  { key = "Timer.AccuracySec", subject = "Time spans", name = "How late a feeder tick may start", running = { systemd = "AccuracyUSec", unit = "pg-feeder.timer" } },
+  { key = "Timer.Unit", not_a_setting = "names the service" },
+  { key = "Unit.**", not_a_setting = "description of the unit" },
+  { key = "Install.**", not_a_setting = "how the unit is enabled" },
+]
+
+[[source]]
+file = "deploy/systemd/plangraph-pull-requests.timer"
+format = "unit"
+hosts = "the publishing computer"
+projects = "all"
+setting = [
+  { key = "Timer.OnUnitActiveSec", subject = "Time spans", name = "Time between two readings of the pull requests", running = { systemd = "OnUnitActiveUSec", unit = "plangraph-pull-requests.timer" } },
+  { key = "Timer.OnBootSec", subject = "Time spans", name = "First reading of the pull requests after the start", running = { systemd = "OnBootUSec", unit = "plangraph-pull-requests.timer" } },
+  { key = "Timer.AccuracySec", subject = "Time spans", name = "How late a reading of the pull requests may start", running = { systemd = "AccuracyUSec", unit = "plangraph-pull-requests.timer" } },
+  { key = "Unit.**", not_a_setting = "description of the unit" },
+  { key = "Install.**", not_a_setting = "how the unit is enabled" },
+]
+
+[[source]]
+file = "deploy/systemd/plangraph-agents-view.timer"
+format = "unit"
+hosts = "every computer that lists its agents"
+projects = "all"
+setting = [
+  { key = "Timer.OnUnitActiveSec", subject = "Time spans", name = "Time between two agent lists", running = { systemd = "OnUnitActiveUSec", unit = "plangraph-agents-view.timer" } },
+  { key = "Timer.OnBootSec", subject = "Time spans", name = "First agent list after the start", running = { systemd = "OnBootUSec", unit = "plangraph-agents-view.timer" } },
+  { key = "Timer.AccuracySec", subject = "Time spans", name = "How late an agent list may start", running = { systemd = "AccuracyUSec", unit = "plangraph-agents-view.timer" } },
+  { key = "Unit.**", not_a_setting = "description of the unit" },
+  { key = "Install.**", not_a_setting = "how the unit is enabled" },
+]
+
+[[source]]
+file = "deploy/systemd/render.env.example"
+installed = ".config/plangraph/render.env"
+format = "env"
+hosts = "the publishing computer"
+projects = "all"
+setting = [
+  { key = "PLANGRAPH_WEB_MAIN", subject = "Page", name = "Which interface is the main page", default = "new", running = { env = "PLANGRAPH_WEB_MAIN" } },
+  { key = "PLANGRAPH_ALERT_GRACE_S", subject = "Time spans", name = "Lag of the page before an alert, seconds", default = "1800", running = { env = "PLANGRAPH_ALERT_GRACE_S" } },
+  { key = "PLANGRAPH_LIVE_AGENTS", subject = "Page", name = "The old page shows the agents", running = { env = "PLANGRAPH_LIVE_AGENTS" } },
+  { key = "PLANGRAPH_LOCAL_LIBS", subject = "Page", name = "The old page serves its own libraries", running = { env = "PLANGRAPH_LOCAL_LIBS" } },
+  { key = "PLANGRAPH_CI_WORKFLOW_PATH", subject = "Page", name = "Workflow whose checks gate the publication", default = ".github/workflows/tests.yml", running = { env = "PLANGRAPH_CI_WORKFLOW_PATH" } },
+  { key = "PLANGRAPH_ALARM_ITEM", subject = "Page", name = "Item that takes the alarms of the publication", running = { env = "PLANGRAPH_ALARM_ITEM" } },
+  { key = "PLANGRAPH_BUILD_SHA", not_a_setting = "set by each publication" },
+  { key = "PLANGRAPH_LIVE_TREE", subject = "Page", name = "Checkout the publisher follows", hidden = true },
+  { key = "PLANGRAPH_OUT", subject = "Page", name = "Folder of the published page", hidden = true },
+  { key = "PLANGRAPH_STATE", subject = "Page", name = "State file of the publisher", hidden = true },
+  { key = "PLANGRAPH_WEB_GROUPS", subject = "Page", name = "File of groups and names", hidden = true },
+  { key = "PLANGRAPH_WEB_READERS", subject = "Page", name = "File that gives readers access to selected projects", presence_only = true, running = { env = "PLANGRAPH_WEB_READERS" } },
+  { key = "PLANGRAPH_REPO", subject = "Page", name = "Repository whose checks are read", hidden = true },
+  { key = "PLANGRAPH_GH_TOKEN_FILE", subject = "Page", name = "Token file for the check reading", hidden = true },
+  { key = "PLANGRAPH_ALERT_CMD", subject = "Page", name = "Command of the publication alarm", hidden = true },
+  { key = "PG_TOKEN_FILE", subject = "Page", name = "Keeper token file for freshness and alarms", hidden = true },
+  { key = "PATH", subject = "Page", name = "Where the publisher finds programs", hidden = true },
+]
+
+[[source]]
+file = "deploy/systemd/owner-web.toml.example"
+installed = ".config/plangraph/owner-web.toml"
+xdg = true
+format = "toml"
+hosts = "the publishing computer"
+projects = "all"
+setting = [
+  { key = "owner_login", subject = "Who may write", name = "The one login that may write on the page", hidden = true },
+  { key = "default_receiver", subject = "Who may write", name = "Who takes the answers of the other projects" },
+  { key = "receivers.*", subject = "Who may write", name = "Who takes the answers of project {1}", projects = "{1}" },
+  { key = "start_order", subject = "Who may write", name = "Order of projects before one is saved" },
+  { key = "proxy_uid", subject = "Who may write", name = "The one user id the write socket admits" },
+  { key = "origin", subject = "Who may write", name = "Address the writes must come from", hidden = true },
+  { key = "socket", subject = "Who may write", name = "Socket of the write service", hidden = true },
+  { key = "keeper_url", subject = "Who may write", name = "Address of the keeper", hidden = true },
+  { key = "token_file", subject = "Who may write", name = "Token file of the write service", hidden = true },
+  { key = "sign_out_url", subject = "Page", name = "Sign-out address for Change user", hidden = true },
+  { key = "pass_dir", subject = "Who may write", name = "Folder that tells sessions of a saved answer", hidden = true },
+  { key = "overseer_role", subject = "Who may write", name = "Role told of an answer no session takes", default = "overseer" },
+  { key = "readers.**", not_a_setting = "reader logins and their project assignments are private" },
+]
+
+[[source]]
+file = ".plangraph/work-mode.json"
+format = "json"
+hosts = "every computer"
+projects = "plangraph"
+setting = [
+  { key = "work_mode", subject = "Models", name = "Work mode of the repository" },
+]
+
+[[source]]
+file = "work-mode.json"
+example = "docs/schemas/examples/work-mode.json"
+installed = ".config/plangraph/work-mode.json"
+xdg = true
+format = "json"
+hosts = "this computer"
+projects = "all, unless the repository sets its own"
+setting = [
+  { key = "work_mode", subject = "Models", name = "Work mode of this computer", default = "batch" },
+]
+
+[[source]]
+file = "examples/site.toml.example"
+installed = ".config/plangraph/site.toml"
+named_by = "PLANGRAPH_SITE_CONFIG"
+format = "toml"
+hosts = "this computer"
+projects = "all"
+setting = [
+  { key = "paths.*", subject = "Computers", name = "Site path: {1}", hidden = true },
+  { key = "host_run.host", subject = "Builds", name = "Computer that takes a remote build", hidden = true },
+  { key = "host_run.repo", subject = "Builds", name = "Repository a remote build checks out" },
+  { key = "host_run.base", subject = "Builds", name = "Branch a pushed head is compared with" },
+  { key = "host_run.jobs", subject = "Builds", name = "Jobs of a remote build" },
+  { key = "host_run.tail_lines", subject = "Builds", name = "Output lines a remote build returns" },
+  { key = "host_run.target_dir", subject = "Builds", name = "Build folder of a remote build", hidden = true },
+  { key = "host_run.work_dir", subject = "Builds", name = "Work folder of a remote build", hidden = true },
+  { key = "host_run.path_prepend", subject = "Builds", name = "Folders a remote build finds programs in", hidden = true },
+  { key = "keeper.timeout_s", subject = "Time spans", name = "Time a keeper call may take, seconds" },
+  { key = "keeper.url", subject = "Computers", name = "Address of the keeper", hidden = true },
+  { key = "keeper.python", subject = "Computers", name = "Interpreter of the keeper client", hidden = true },
+  { key = "keeper.profiles.**", subject = "Who may write", name = "Keeper principals of this computer", hidden = true },
+  { key = "resume.stale_minutes", subject = "Time spans", name = "Age from which a handoff is old, minutes" },
+  { key = "resume.projects.*", subject = "Computers", name = "Project whose ready list role {1} is shown" },
+  { key = "resume.role_aliases.*", subject = "Computers", name = "Role of session name {1}" },
+  { key = "site_check.**", subject = "Computers", name = "Folders checked for programs from elsewhere", hidden = true },
+  { key = "lane_cleanup.protected_branches", subject = "Places and limits", name = "Branches never deleted", hidden = true },
+  { key = "lane_cleanup.max_deletes", subject = "Places and limits", name = "Branches one cleanup run may delete" },
+  { key = "projects.*.repository", subject = "Computers", name = "Repository of project {1}", hidden = true },
+  { key = "sessions_waiting.state_files", subject = "Computers", name = "State files read for projects that stand still", hidden = true },
+  { key = "land_app.**", subject = "Who may write", name = "The app that signs branch deletes", hidden = true },
+  { key = "lab.**", subject = "Computers", name = "Lab settings", hidden = true },
+]
+
+[[source]]
+file = "deploy/ctx-watchdog/config.example.json"
+installed = ".config/plangraph/ctx-watchdog.json"
+xdg = true
+named_by = "CTX_WATCHDOG_CONFIG"
+format = "json"
+hosts = "this computer"
+projects = "all"
+setting = [
+  { key = "router_sha", subject = "Computers", name = "Pinned commit of the router the watchdog runs" },
+  { key = "router_repo", subject = "Computers", name = "Repository of the router", hidden = true },
+  { key = "router_dir", subject = "Computers", name = "Folder of the router checkout", hidden = true },
+]
+
+[[source]]
+file = "deploy/systemd/disk-hygiene.env.example"
+installed = ".config/plangraph/disk-hygiene.env"
+format = "env"
+hosts = "this computer"
+projects = "all"
+setting = [
+  { key = "PG_CTX_SYNTAX_CACHE_BYTES", subject = "Places and limits", name = "Size of the syntax cache of a repository, bytes" },
+  { key = "PG_CTX_INDEX_CACHE_BYTES", subject = "Places and limits", name = "Size of the index cache of a repository, bytes" },
+  { key = "PG_ENDED_RUN_PROCESS_MIN_AGE_SECS", subject = "Time spans", name = "Age from which a process of an ended run is reported, seconds" },
+  { key = "PG_ENDED_RUN_PROCESS_APPLY", subject = "Places and limits", name = "Processes of ended runs are signalled" },
+  { key = "PG_ENDED_RUN_PROCESS_ROOTS", subject = "Places and limits", name = "Folders searched for processes of ended runs", hidden = true },
+  { key = "PG_ENDED_RUN_PROCESS_ORPHANS", subject = "Places and limits", name = "Orphaned processes enrolled for signals", hidden = true },
+  { key = "PG_REPO", subject = "Computers", name = "Checkout disk hygiene works on", hidden = true },
+  { key = "PG_WORKTREES", subject = "Computers", name = "Folder of worktrees", hidden = true },
+  { key = "PG_CLAUDE_WORKTREES", subject = "Computers", name = "Folder of session worktrees", hidden = true },
+  { key = "PG_RUNS", subject = "Computers", name = "Folder of run records", hidden = true },
+  { key = "PG_RUN_WORKTREES", subject = "Computers", name = "Folder of run worktrees", hidden = true },
+  { key = "PG_PINS", subject = "Computers", name = "File of pinned folders", hidden = true },
+  { key = "PLANGRAPH_WORKTREE_MOUNTS", subject = "Computers", name = "Drives that hold worktrees", hidden = true },
+  { key = "PG_SWEEP_CLAIMS_READER", subject = "Computers", name = "Command that reads the claims", hidden = true },
+  { key = "PG_URL", subject = "Computers", name = "Address of the keeper", hidden = true },
+  { key = "PG_TOKEN_FILE", subject = "Computers", name = "Token file of disk hygiene", hidden = true },
+]
+
+[[source]]
+file = "deploy/systemd/hand-writer-reaper.env.example"
+installed = ".config/plangraph/hand-writer-reaper.env"
+format = "env"
+hosts = "this computer"
+projects = "all"
+setting = [
+  { key = "PLANGRAPH_HAND_WRITER_APPLY", subject = "Places and limits", name = "Finished hand-writer clones are deleted" },
+  { key = "PLANGRAPH_HAND_WRITER_ROOTS", subject = "Computers", name = "Folders of hand-writer clones", hidden = true },
+]
+
+[[source]]
+file = "deploy/systemd/lane-cleanup.env.example"
+installed = ".config/plangraph/lane-cleanup.env"
+format = "env"
+hosts = "the computer that cleans up lanes"
+projects = "all"
+setting = [
+  { key = "PG_LANE_DELETE_REMOTE", subject = "Places and limits", name = "Git remote that deletes merged branches" },
+  { key = "PG_GH_REPO", subject = "Computers", name = "Repository whose branches are cleaned up", hidden = true },
+  { key = "PG_LANE_STATE", subject = "Computers", name = "State folder of the lane cleanup", hidden = true },
+  { key = "PG_SWEEP_STATE", subject = "Computers", name = "State folder of the spawner", hidden = true },
+]
+
+[[source]]
+file = "deploy/systemd/land-queue.env.example"
+installed = ".config/plangraph/land-queue.env"
+format = "env"
+hosts = "the computer that queues pull requests"
+projects = "all"
+setting = [
+  { key = "PG_LAND_QUEUE_MODE", subject = "Places and limits", name = "Pull request queue mode (act queues pull requests, every other value only logs what it would queue)" },
+  { key = "PLANGRAPH_GH_TOKEN_FILE", subject = "Places and limits", name = "Token file for queueing pull requests", hidden = true },
+]
+
+[[source]]
+file = "deploy/systemd/plangraph-kg-check.timer.example"
+installed = ".config/systemd/user/plangraph-kg-check.timer"
+xdg = true
+format = "unit"
+hosts = "the publishing computer"
+projects = "all"
+setting = [
+  { key = "Timer.OnUnitActiveSec", subject = "Time spans", name = "Time between two checks of the knowledge graph export", running = { systemd = "OnUnitActiveUSec", unit = "plangraph-kg-check.timer" } },
+  { key = "Timer.OnBootSec", subject = "Time spans", name = "First check of the knowledge graph export after the start", running = { systemd = "OnBootUSec", unit = "plangraph-kg-check.timer" } },
+  { key = "Timer.Unit", not_a_setting = "names the service" },
+  { key = "Unit.**", not_a_setting = "description of the unit" },
+  { key = "Install.**", not_a_setting = "how the unit is enabled" },
+]
+
+[[source]]
+file = "deploy/omniroute/context-overrides.json"
+format = "json"
+hosts = "the gateway"
+projects = "all"
+setting = [
+  { key = "overrides.*.context", subject = "Models", name = "Context window set at the gateway for {1}" },
+  { key = "overrides.*.target", not_a_setting = "names the row" },
+  { key = "overrides.*.$comment", not_a_setting = "a note for readers" },
+  { key = "$comment", not_a_setting = "a note for readers" },
+]
+
+[[source]]
+file = "deploy/omniroute/capability-overrides.json"
+format = "json"
+hosts = "the gateway"
+projects = "all"
+setting = [
+  { key = "overrides", subject = "Models", name = "Output caps set at the gateway" },
+  { key = "overrides.*.value", subject = "Models", name = "Output cap set at the gateway for {1}" },
+  { key = "overrides.*.key", not_a_setting = "names the field" },
+  { key = "overrides.*.target", not_a_setting = "names the row" },
+  { key = "overrides.*.$comment", not_a_setting = "a note for readers" },
+  { key = "$comment", not_a_setting = "a note for readers" },
+]
+
+[[source]]
+file = "agents.json"
+format = "agents"
+hosts = "{1}"
+projects = "all"
+setting = [
+  { key = "*.places", subject = "Places and limits", name = "Writer places {1} gives now" },
+  { key = "*.writer_model", subject = "Models", name = "Models writing on {1} now" },
+  { key = "*.reviewer_model", subject = "Models", name = "Models reviewing on {1} now" },
+]

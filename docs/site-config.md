@@ -27,6 +27,7 @@ registry `hosts.json` (`pg_worker_core::hosts`); the site config points at it wi
 checkout = "~/code/plangraph"                         # product checkout on this host
 hosts = "~/.config/plangraph/hosts.json"              # host registry
 keeper_snapshot = "~/.local/share/plangraph/plan.snapshot.json"
+# fleet_msg = "~/tools/fleet-msg"                     # default: tools/fleet-msg of the checkout
 
 [host_run]                                            # plangraph host-run
 host = "build-host"                                   # registry id or alias; --host overrides
@@ -78,6 +79,13 @@ key_file = "~/.config/plangraph/land-app.pem"         # mode 0600
 
 [ci_waiting]                                          # plangraph runner waiting
 owners = ["example-org"]                              # every repository of these owners is read
+
+[projects.example]                                    # Keeper project name
+repository = "example-org/example"                    # without it the project's own name is matched
+paused = false                                        # true: it may stand still
+
+[sessions_waiting]                                    # oversight check sessions.waiting
+state_files = ["~/work/*/STATE.md"]                   # `*` matches any run of characters
 ```
 
 ## Commands that read it
@@ -91,6 +99,7 @@ owners = ["example-org"]                              # every repository of thes
 | `plangraph doctor site [--limit N]` | `paths.checkout`, `site_check.*` | nothing: the gate that keeps site directories script-free |
 | `plangraph lane-cleanup` ([branch lifetime](lane-lifetime.md)) | `lane_cleanup.*`, `land_app.*` | hand deletion of finished branches |
 | `plangraph runner waiting` ([CI jobs no runner takes](ci-waiting.md)) | `ci_waiting.owners` | reading the queued runs of each repository by hand |
+| `plangraph oversight run --check sessions.waiting` ([sessions waiting](operations/oversight-inbox.md#sessions-waiting)) | `projects.*`, `sessions_waiting.state_files` | looking by hand for a project that stands still |
 
 Each invocation owns a distinct remote worktree, bundle and temporary Git ref.
 Use `--run-key KEY` to label the worktree. Use `--full-output` to retain the complete command output, including
@@ -140,13 +149,18 @@ For `define --check`, the role profile supplies the same URL, token file and
 timeout to the preview command in the running Plangraph binary. The preview resolves definition files
 against the caller's directory, and it supports JSON output and unambiguous
 option abbreviations even when the configured checkout predates previews.
-On Unix, `show`, `ready`, `blocked`, `critical`, `alerts`, `digest`, and the
+On Unix, `show`, `ready`, `blocked`, `critical`, `alerts`, `digest`, `whoami`,
+`heartbeat-batch`, and the
 local YAML admin verbs use the native client with the profile's configured
 Python and checkout. The embedded runtime uses UTF-8 under every locale.
 If the configured Python has no compatible shared library, these reads run
 through the profile's Python process with the legacy renderer and offline
 views. The launcher reports the compatibility reason on stderr. The native
 YAML verbs require a compatible shared library.
+
+`add-dep` and `remove-dep` use the selected profile's URL, credential and
+timeout directly. The Keeper checks the role of the credential. Pass the decision
+as `--decision D-ID` or `--decision=D-ID`. [Single dependency edits](BATCH.md#change-a-single-dependency)
 
 ### Router evidence
 
@@ -215,6 +229,8 @@ or `deploy-not-live unknown` when the fleet's deploy record cannot be read.
 It also shows the messages sent to the predecessor that the successor must see. They are found
 through the fleet launch records (`ROUTING_STATE_DIR`), not through the site configuration
 ([session lifecycle](SESSION-LIFECYCLE.md#messages-the-successor-must-see)).
+[`handoff-check`](fleet-sync.md#handoff-check) reads the card header and the
+session list through the same code, so both name the same predecessor and runs.
 Each Git tree shows the tracked Python line counts for the committed tip and
 the previous UTC day's closing revision when available.
 

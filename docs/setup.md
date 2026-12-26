@@ -77,6 +77,7 @@ once. Every minute the installed `plangraph oversight run --due` runs the due
 checks. On the keeper host the check `keeper.waiting` (every 30 minutes) reports
 the rules listed in the [oversight inbox](operations/oversight-inbox.md). Its
 findings reach `attended-impl` and `routing`.
+The [fleet setup components](setup-components.md) install their user units the same way.
 
 The Python `plangraph-oversight-check` unit is retired (it ran a module outside
 the installed release and needed a driver the host does not have). Host-sync

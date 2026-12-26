@@ -22,7 +22,9 @@ const SHARED: [&str; 9] = [
 fn the_ui_job_reuses_the_browser_steps_and_runs_npm_only_in_the_jail() {
     let wf = workflow();
     let ui = &jobs(&wf)["ui"];
-    assert_eq!(ui["needs"], "select");
+    assert_eq!(ui["needs"], json!(["select", "web-tools"]));
+    assert_eq!(wf["jobs"]["web-tools"]["needs"], "select");
+    assert!(step_named(ui, "Download prebuilt web checks").is_some());
     assert_eq!(ui["if"], "needs.select.outputs.ui == 'true'");
     assert_eq!(
         wf["jobs"]["select"]["outputs"]["ui"],
@@ -43,6 +45,52 @@ fn the_ui_job_reuses_the_browser_steps_and_runs_npm_only_in_the_jail() {
             assert!(!node.is_match(text), "npm or node outside the jail: {text}");
         }
     }
+}
+
+/// The save check uses the prebuilt test in the jailed first shard and fails that shard on error.
+#[test]
+fn the_browser_and_keeper_save_test_is_required_in_the_first_shard() {
+    let wf = workflow();
+    let ui = &jobs(&wf)["ui"];
+    let proof = step_named(ui, "Save an answer through the browser and Keeper").unwrap();
+    assert_eq!(proof["if"], "matrix.shard == 1");
+    assert_eq!(proof["uses"], "./.github/actions/bounded-step");
+    assert_eq!(
+        proof["with"]["command"],
+        r#""$PLANGRAPH_UI_CHECK" ci ui-check kept"#
+    );
+    assert!(proof["continue-on-error"].is_null());
+    assert!(ui["continue-on-error"].is_null());
+    let probe = step_named(
+        ui,
+        "Check the opened project at desktop, tablet and phone sizes",
+    )
+    .unwrap();
+    let command = probe["with"]["command"].as_str().unwrap();
+    assert!(command.contains("ci ui-check fit"));
+    assert!(
+        !command.contains("--next-dir"),
+        "the React build belongs in the jail"
+    );
+    let tools = &jobs(&wf)["web-tools"];
+    let stage = step_named(tools, "Stage the browser checker and save test").unwrap();
+    let command = stage["run"].as_str().unwrap();
+    assert!(command.contains("--features web-save-proof --test owner_web --no-run"));
+    assert!(command.contains("-p pg-page-check --bin pg-page-check"));
+    assert!(command.contains("--lib --no-run --message-format=json"));
+    let negative = step_named(
+        ui,
+        "Verify that the viewport probe rejects an off-screen project",
+    )
+    .unwrap();
+    assert_eq!(negative["if"], "matrix.shard == 1");
+    let command = negative["with"]["command"].as_str().unwrap();
+    assert!(command.contains(
+        "--exact next::tests::react_probe_fails_if_an_opened_project_is_outside --ignored"
+    ));
+    assert!(command.contains("1 passed; 0 failed; 0 ignored"));
+    assert!(needs(&wf, "ci-gate").iter().any(|id| id == "ui"));
+    assert!(needs(&wf, "ci-gate").iter().any(|id| id == "web-tools"));
 }
 
 /// The steps that run the interface's packages and tests, in their order, and their commands.

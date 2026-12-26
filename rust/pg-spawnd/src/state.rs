@@ -1,23 +1,12 @@
-//! Shared Python/Rust state location. Empty values count as unset (unlike Python).
-use std::ffi::OsString;
-use std::path::PathBuf;
+//! Shared Python/Rust state location and writer admission lock.
+use pg_worker_core::lockfile::{lock_private, LockError, LockGuard};
+pub use pg_worker_core::spawn_state::resolve_state;
+use std::{path::Path, time::Duration};
 
-pub fn resolve_state(
-    flag: Option<&str>,
-    env_lookup: impl Fn(&str) -> Option<OsString>,
-) -> Result<PathBuf, String> {
-    let env = |key| env_lookup(key).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if let Some(flag) = flag.filter(|v| !v.is_empty()) {
-        return Ok(flag.into());
-    }
-    if let Some(state) = env("PLANGRAPH_SPAWN_STATE") {
-        return Ok(state);
-    }
-    if let Some(state) = env("XDG_STATE_HOME") {
-        return Ok(state.join("plangraph"));
-    }
-    let home_key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    env(home_key)
-        .map(|p| p.join(".local/state/plangraph"))
-        .ok_or_else(|| "cannot resolve spawner state directory".into())
+/// State-local lock shared by writer registration and drive reservation.
+pub const WRITER_ADMISSION_LOCK: &str = "native-writer-admission.lock";
+
+/// Serialize writer admission while the host's policy and inventory are read.
+pub fn writer_admission_lock(state: &Path) -> Result<LockGuard, LockError> {
+    lock_private(&state.join(WRITER_ADMISSION_LOCK), Duration::from_secs(120))
 }

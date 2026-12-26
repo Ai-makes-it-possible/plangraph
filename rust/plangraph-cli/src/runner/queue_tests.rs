@@ -4,6 +4,8 @@ use std::collections::HashMap;
 
 #[path = "queue/hand_out_tests.rs"]
 mod hand_out_cases;
+#[path = "queue/load_tests.rs"]
+mod load_cases;
 
 const LABEL: &str = "plangraph-linux-dell";
 const POOL: &str = "plangraph-queue-pool-test";
@@ -118,9 +120,28 @@ struct Fake {
     runners: Vec<Value>,
     jobs: Vec<Value>,
     lists: HashMap<(String, String), Vec<Value>>,
+    load1: Option<f64>,
+    no_host_list: bool,
 }
 
 impl Fake {
+    /// Refresh the fixture's pinned canary at the supplied observation time.
+    fn refresh(
+        &mut self,
+        labels: &BTreeMap<String, String>,
+        now: i64,
+    ) -> Result<super::refresh::Observation, String> {
+        refresh(
+            self,
+            42,
+            POOL,
+            labels,
+            &[11],
+            &mut Default::default(),
+            || now,
+        )
+    }
+
     /// Serve one listing under exactly this endpoint and response field.
     fn list(&mut self, path: &str, field: &str, rows: Vec<Value>) {
         self.lists.insert((path.into(), field.into()), rows);
@@ -164,33 +185,12 @@ impl Github for Fake {
     }
 }
 
-/// Model GitHub's label mutation and record write so tests see the order.
-impl PoolWriter for Fake {
-    fn label(&mut self, id: u64, label: &str, add: bool) -> Result<(), String> {
-        let entry = self
-            .runners
-            .iter_mut()
-            .find(|runner| runner["id"] == id)
-            .unwrap();
-        let labels = entry["labels"].as_array_mut().unwrap();
-        if add {
-            labels.push(json!({"name": label, "type": "custom"}));
-        } else {
-            labels.retain(|v| v["name"] != label);
-        }
-        Ok(())
-    }
-
-    fn publish(&mut self, pool: &Pool) -> Result<(), String> {
-        self.reads
-            .insert(POOL_VARIABLE.into(), serde_json::to_value(pool).unwrap());
-        Ok(())
-    }
-}
-
 /// Model the repository inventory and successful job as independent forge responses.
 fn forge() -> Fake {
-    let mut api = Fake::default();
+    let mut api = Fake {
+        load1: Some(0.1),
+        ..Fake::default()
+    };
     api.reads.insert(
         "actions/runs/11".into(),
         json!({
@@ -216,18 +216,18 @@ fn forge() -> Fake {
 fn queue_refresh_admits_only_authenticated_runner_ids() {
     let labels = canary_labels(&json!({"first": LABEL}).to_string()).unwrap();
     let mut api = forge();
-    let observed = refresh(&mut api, 42, POOL, &labels, &[11], || 100).unwrap();
+    let observed = api.refresh(&labels, 100).unwrap();
     assert_eq!(observed.pool.placement(42, 100), Ok(POOL));
     assert!(observed.unavailable.is_empty());
     assert_eq!(api.reads[POOL_VARIABLE]["runners"][0]["canary_job_id"], 123);
 
     api.runners[0]["status"] = json!("offline");
-    let refreshed = refresh(&mut api, 42, POOL, &labels, &[11], || 101).unwrap();
+    let refreshed = api.refresh(&labels, 101).unwrap();
     assert!(refreshed.pool.placement(42, 101).is_err());
     assert_eq!(refreshed.unavailable, [7]);
 
     api.runners[0]["id"] = json!(8);
-    let refreshed = refresh(&mut api, 42, POOL, &labels, &[11], || 102).unwrap();
+    let refreshed = api.refresh(&labels, 102).unwrap();
     assert!(refreshed.pool.runners.is_empty());
     assert_eq!(refreshed.unavailable, [7]);
     assert_eq!(api.runners[0]["labels"].as_array().unwrap().len(), 1);
@@ -246,7 +246,7 @@ fn queue_refresh_reads_the_system_of_a_registration_without_default_labels() {
     ] {
         let mut api = forge();
         api.runners[0]["os"] = os.clone();
-        let observed = refresh(&mut api, 42, POOL, &labels, &[11], || 100).unwrap();
+        let observed = api.refresh(&labels, 100).unwrap();
         assert_eq!(observed.pool.runners.len(), usize::from(admitted), "{os}");
         assert_eq!(observed.pool.placement(42, 100).is_ok(), admitted, "{os}");
     }
@@ -263,7 +263,7 @@ fn queue_refresh_accepts_only_the_present_canary_version() {
     for (name, accepted) in [("Queue Linux runner canary", false), (CANARY_JOB, true)] {
         let mut api = forge();
         api.jobs[0]["name"] = json!(name);
-        let observed = refresh(&mut api, 42, POOL, &labels, &[11], || 100);
+        let observed = api.refresh(&labels, 100);
         assert_eq!(observed.is_ok(), accepted, "{name}");
         assert_eq!(api.reads.contains_key(POOL_VARIABLE), accepted, "{name}");
     }
@@ -282,10 +282,7 @@ fn queue_refresh_rejects_untrusted_canary_readback() {
     ] {
         let mut api = forge();
         api.jobs[0][field] = value;
-        assert!(
-            refresh(&mut api, 42, POOL, &labels, &[11], || 100).is_err(),
-            "{field}"
-        );
+        assert!(api.refresh(&labels, 100).is_err(), "{field}");
         assert!(!api.reads.contains_key(POOL_VARIABLE));
     }
     for (field, value) in [
@@ -296,10 +293,7 @@ fn queue_refresh_rejects_untrusted_canary_readback() {
     ] {
         let mut api = forge();
         api.reads.get_mut("actions/runs/11").unwrap()[field] = value;
-        assert!(
-            refresh(&mut api, 42, POOL, &labels, &[11], || 100).is_err(),
-            "{field}"
-        );
+        assert!(api.refresh(&labels, 100).is_err(), "{field}");
         assert!(!api.reads.contains_key(POOL_VARIABLE));
     }
 }

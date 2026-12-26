@@ -1,4 +1,4 @@
-use super::{oversight, oversight_command};
+use super::{bus_client, oversight, oversight_command};
 use serde_json::{json, Value};
 use std::{fs, path::Path};
 
@@ -201,19 +201,15 @@ fn a_self_alias_lists_each_finding_once() {
 #[cfg(unix)]
 #[test]
 fn a_forced_host_load_run_leaves_the_message_spool_alone() {
-    use pg_worker_core::executable_test_support::write_private_executable;
-
     let home = tempfile::tempdir().unwrap();
-    let bin = home.path().join(".local/bin");
     let spool = home.path().join("spool");
     let taken = home.path().join("taken");
-    fs::create_dir_all(&bin).unwrap();
     fs::create_dir_all(&spool).unwrap();
     let client = format!(
         "#!/bin/sh\n[ $# -gt 0 ] || exit 0\necho \"$*\" >> '{}'\necho \"sent $3 seq=7\"\n",
         taken.display()
     );
-    write_private_executable(bin.join("fleet-msg"), &client);
+    bus_client(home.path(), &client);
     let message = spool.join("a1.json");
     let entry = json!({"msg_id": "a1", "to": "overseer", "text": "queued", "created": 1});
     fs::write(&message, entry.to_string()).unwrap();

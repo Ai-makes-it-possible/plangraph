@@ -13,6 +13,9 @@ mismatched identity refuses fleet setup before any changes. Deployment roles
 come from `PG_HOST_ROLES`, the local `host-roles` file, or the self entry's
 deployment-role setting, in that order.
 
+Host-sync installs [role-scoped user units](../deploy/systemd/README.md) from
+the deployment manifest during release rollout.
+
 Before registering the host, use `plangraph setup apply --component bootstrap-files`
 to install the default files. The same selector works with `setup check`.
 The explicit tool and CI installers can still be selected by name.
@@ -24,9 +27,15 @@ sync include it; it prints no row where there is nothing to name.
 
 | Component | Applies to | Check and apply |
 | --- | --- | --- |
+| `wsl-interop` | Linux inside WSL | Checks the live `WSLInterop` handler and its persistent binfmt.d rule. Explicit root apply repairs both. |
 | `linux-packages` | Registered Linux hosts, including Linux under WSL | Checks the installed package state and the required executables on `PATH`. Apply requests the missing packages in one bounded, noninteractive apt transaction with the caller's privileges and checks the result. A busy package manager or failed transaction is retryable. |
 | `land-app` | `coding-vm` | Checks for `land_app.issuer` and a nonempty, owner-only regular file selected by `land_app.key_file` or its existing default. Setup inspects the key file's metadata. The operator provides both inputs. |
 | `keeper-dump-folder` | Hosts with the `keeper` deployment role or the `PG_KEEPER_BACKUP_DIR` setting on their registry entry | Checks that the configured folder is an owner-only directory on the intended drive. Apply creates a missing final directory with mode 0700. |
+| `user-scope-oom` | `keeper`, `worker`, `wsl` | The drop-in `scope.d/10-oom-continue.conf` for all user scopes sets `OOMPolicy=continue`, so one process killed for memory does not stop its scope. |
+| `opencode-mcp-off` | `keeper`, `worker`, `wsl` | Every entry under `mcp` in `opencode.json` and `config.json` has `enabled` false. |
+| `opencode-memory` | `keeper`, `worker`, `wsl` | A lasting `MemoryHigh` and `MemoryMax` drop-in on the opencode service, 3584M each, with `OOMScoreAdjust=500`. |
+| `oom-order` | `keeper` | Reads whether earlyoom avoids the Keeper. [The root step](../deploy/oom-policy.md#the-earlyoom-root-step) is an operator input. |
+| `fleet-revive` | `keeper` | Installs `pg-fleet-revive.service` and `.timer`, the [restart pass](SESSION-LIFECYCLE.md#restart-pass-for-required-roles), and switches off the interim units `plangraph-session-revive`. |
 
 The dump path must be absolute and free of symlink traversal, with an existing
 parent on the deepest matching drive in the local `host-profile.toml`. If
@@ -35,12 +44,48 @@ no fallback folder on the root filesystem. Unsafe existing entries need
 operator attention. A one-time exception belongs in the Keeper work record.
 There is no local exemption file.
 
+`user-scope-oom`, `opencode-mcp-off`, `opencode-memory` and `fleet-revive` need Linux with a user
+systemd; apply refuses with `no-user-systemd` otherwise. `oom-order` only reads a file.
+`opencode-mcp-off` changes only the `enabled` values and keeps every other byte. The first
+edit of a file leaves an owner-only copy `<file>.plangraph-before-mcp-off`; a copy that is not
+whole stops the edit with `backup-failed`. A file that cannot
+be parsed, or a link, is refused. `opencode.jsonc` is not edited: a check reports it as
+`not-checked` when it names `mcp`.
+
+The registry entry of the host may set `PG_OPENCODE_UNIT` (default `opencode.service`),
+`PG_OPENCODE_MEMORY_HIGH` and `PG_OPENCODE_MEMORY_MAX`. A limit set with
+`systemctl set-property` takes precedence over the drop-in.
+
+`fleet-revive` switches the interim units off only after the new timer is active and one run
+of its service has succeeded. Install `pg-spawnd` and its ops directory first
+([controller startup](SESSION-LIFECYCLE.md#controller-startup-and-shutdown)).
+
 The deployment manifest declares named components with an explicit platform
 and registry-ID or deployment-role selectors. Each entry has one typed kind.
 The package inventory is the source for Linux setup L1. Site configuration,
 credentials and dump paths stay local. Report rows use component IDs, logical
 requirement names and static statuses. A component outside the host's scope
 reports `out-of-scope`.
+
+## WSL executable interop
+
+`plangraph setup check --component wsl-interop` reports `missing`, `wrong`,
+`good` or `unreadable` for the live kernel handler and its persistent rule.
+It reports `not needed` off WSL. The setup binary supplies this local kernel
+check so host-sync can still read the deployment manifest during upgrades.
+The explicit component needs no user registry. If the handler or rule needs
+repair, a full apply reports the root step and returns exit code 1 unless
+another error takes precedence. Run `sudo "$(command -v plangraph)" setup apply
+--component wsl-interop` as one command from the account that can find
+`plangraph`.
+
+Apply writes `/etc/binfmt.d/WSLInterop.conf` for systemd-binfmt to load on
+restart. Before replacing a different rule it saves an owner-only backup
+beside the file as `WSLInterop.conf.plangraph-backup-<timestamp>`.
+Apply also repairs and reads back the live registration, with MZ at offset
+zero, interpreter `/init` and flags `PF`. A dry run only reads.
+
+## Exit codes
 
 Exit code 0 means the selected checks passed or the proposed dry run completed.
 Exit code 1 reports missing requirements, drift or operator inputs that are

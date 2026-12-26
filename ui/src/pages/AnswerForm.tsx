@@ -4,9 +4,8 @@ import { Button } from "@/components/ui/button"
 import { chosenWords, type Answer } from "@/data/owner"
 import { changeOf, type Answers, type AnswerStatus } from "@/data/useAnswers"
 import type { Owner } from "@/data/useOwner"
-import { changeNote, savedUnder, UNREADABLE } from "@/lib/format"
+import { changeNote, savedUnder, timedWayLine, UNREADABLE } from "@/lib/format"
 import { copyText } from "@/lib/clipboard"
-import { timedWayLine } from "@/model/answerWay"
 import { hasOptions, isClosed, waitsForOwner } from "@/model/counts"
 import { answerable, marks, unanswered, type Question } from "@/model/questions"
 import { NotYet } from "./NotYet"
@@ -106,7 +105,7 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
             <p data-testid="your-answer" className="text-sm [overflow-wrap:anywhere]">
               Your answer: {chosenWords(answer)}
             </p>
-            {answer.to && (
+            {timedWayLine(answer) && (
               <p data-testid="delivery" className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
                 {timedWayLine(answer)}
               </p>

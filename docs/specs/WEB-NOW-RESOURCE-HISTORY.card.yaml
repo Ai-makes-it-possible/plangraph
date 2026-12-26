@@ -1,0 +1,49 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WEB-NOW-RESOURCE-HISTORY": {
+      "outcome": "Show used processor cores, used memory in GiB and used GiB of each disk over the last 24 hours on Now.",
+      "read_set": [],
+      "write_set": [
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/resource_history.rs",
+        "rust/worker-core/src/resource_history/tests.rs",
+        "rust/pg-spawnd/src/agent_view.rs",
+        "rust/plangraph-cli/src/live_page.rs",
+        "rust/plangraph-cli/src/live_page/web.rs",
+        "rust/plangraph-cli/src/live_page/web_history.rs",
+        "ui/src/pages/NowPage.tsx",
+        "ui/src/pages/ResourceHistory.tsx",
+        "ui/src/components/Trend.tsx",
+        "ui/src/data/resourceHistory.ts",
+        "ui/src/data/resourceHistory.test.ts",
+        "ui/tests/resource-history.spec.ts",
+        "capabilities.d/WEB-NOW-RESOURCE-HISTORY.toml",
+        "changelog.d/WEB-NOW-RESOURCE-HISTORY.md",
+        "deploy/README.md",
+        "rust/pg-spawnd/tests/agents_view_resources_cli.rs",
+        "docs/specs/WEB-NEXT-NOW.md",
+        "docs-map.d/932e36d3d974fe638331c1bb91a5813644511e427a26157ea338b55fc8874912.map",
+        "docs-map.d/624f7364427acfc64e72bddb909bcd8596ea419caf8ce7af2179d6579421e235.map",
+        "docs-map.d/d32496bb5ef1f0aa3ccc4934d008d66740b0effac75fcc2185cab9994b89042f.map",
+        "docs-map.d/e759fae37d9c93ccabeb7c5a4e94d72cce94fc7a441940e5da7426eedf10d62e.map",
+        "docs-map.d/3a97a62184b45c708450c3b82efc6f148fc2d1dbb23cc50a764ed371bc2455c7.map",
+        "docs-map.d/445e03b5798d41f71cf884d561f50707564535de01cf714b8f69566e25eb2b68.map",
+        "docs-map.d/7a21548247fc3a68055692612aa72582a2c93e4638ef7edd3c2492e1251b16e7.map",
+        "docs-map.d/a12012f157568fc2adad73b44efbbc284e76f99de037f7237d17e5e54d29cfa6.map",
+        "docs/specs/WEB-DATA-AGENTS-ALL-HOSTS.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "npm --prefix ui run check",
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 25000
+    }
+  }
+}

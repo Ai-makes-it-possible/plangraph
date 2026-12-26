@@ -97,7 +97,14 @@ impl Request {
         };
         let shas: Vec<_> = shas.into_iter().collect();
         let (rows, count) = read_associations(gh, &slug, &branch, &shas, deadline);
-        answers.extend(rows);
+        // The keeper record holds no review times; only the throughput collector reads them.
+        answers.extend(rows.into_iter().map(|(sha, mut row)| {
+            if let Some(row) = row.as_object_mut() {
+                row.remove("opened_at");
+                row.remove("ready_at");
+            }
+            (sha, row)
+        }));
         *requests += count;
     }
 
@@ -194,7 +201,7 @@ fn query(gh: &Path, slug: &str, shas: &[&str], deadline: Instant) -> Option<Valu
     let (owner, name) = split_slug(slug)?;
     let mut document = format!("query {{ repository(owner: \"{owner}\", name: \"{name}\") {{ nameWithOwner defaultBranchRef {{ name }} ");
     for (index, sha) in shas.iter().enumerate() {
-        write!(document, "c{index}: object(oid: \"{sha}\") {{ ... on Commit {{ oid associatedPullRequests(first: 10) {{ totalCount pageInfo {{ hasNextPage }} nodes {{ number mergedAt baseRefName baseRepository {{ nameWithOwner }} mergeCommit {{ oid }} headRefOid commits {{ totalCount }} }} }} }} }} ").ok()?;
+        write!(document, "c{index}: object(oid: \"{sha}\") {{ ... on Commit {{ oid associatedPullRequests(first: 10) {{ totalCount pageInfo {{ hasNextPage }} nodes {{ number mergedAt baseRefName baseRepository {{ nameWithOwner }} mergeCommit {{ oid }} headRefOid commits {{ totalCount }} createdAt timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) {{ nodes {{ ... on ReadyForReviewEvent {{ createdAt }} }} }} }} }} }} }} ").ok()?;
     }
     document.push_str("} }");
     let mut body = tempfile::tempfile().ok()?;
@@ -261,6 +268,7 @@ fn parse(response: &Value, slug: &str, branch: &str, shas: &[&str]) -> BTreeMap<
                     if let Some(count) = pr["commits"]["totalCount"].as_u64() {
                         association["commit_count"] = json!(count);
                     }
+                    review_times(pr, &mut association);
                     matches.push(association);
                 }
             }
@@ -274,6 +282,24 @@ fn parse(response: &Value, slug: &str, branch: &str, shas: &[&str]) -> BTreeMap<
             }
         })
         .collect()
+}
+
+/// Add when the PR was opened and last marked ready for review, where the forge says both.
+/// A PR without such an event was never a draft, so it was ready when it was opened.
+fn review_times(pr: &Value, association: &mut Value) {
+    let Some(opened) = pr["createdAt"].as_str() else {
+        return;
+    };
+    association["opened_at"] = json!(opened);
+    let Some(events) = pr["timelineItems"]["nodes"].as_array() else {
+        return;
+    };
+    let ready = events
+        .last()
+        .map_or(Some(opened), |event| event["createdAt"].as_str());
+    if let Some(ready) = ready {
+        association["ready_at"] = json!(ready);
+    }
 }
 
 /// Restrict repository coordinates to the existing adapter's ASCII grammar.

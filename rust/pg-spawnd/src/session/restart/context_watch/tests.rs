@@ -1,5 +1,5 @@
-use super::{pass, HostView, Watch, WatchHost};
-use crate::session::restart::lifecycle::row_is_live;
+use super::{pass, Background, HostView, Watch, WatchHost};
+use crate::session::restart::{lifecycle::row_is_live, successor::Outcome};
 use serde_json::{json, Value};
 use std::{cell::RefCell, collections::BTreeMap, fs, io, path::PathBuf};
 
@@ -20,6 +20,10 @@ pub(super) struct Fleet {
     pub roster_fault: bool,
     pub alerts: RefCell<Vec<String>>,
     pub clock: f64,
+    pub background: Background,
+    pub recycle_fails: bool,
+    pub recycle_skips: bool,
+    pub recycled: RefCell<Vec<PathBuf>>,
 }
 
 impl WatchHost for Fleet {
@@ -30,8 +34,26 @@ impl WatchHost for Fleet {
         }
         Ok(self.rows.clone())
     }
-    /// A row that is not done is live.
+    /// What the made-up daemon says about background rows.
+    fn background(&self) -> Background {
+        self.background.clone()
+    }
+    /// Keep the marker and answer as scripted.
+    fn recycle(&self, marker: &std::path::Path) -> Outcome {
+        self.recycled.borrow_mut().push(marker.to_owned());
+        if self.recycle_skips {
+            return Outcome::Skipped("another launcher holds the role lock".into());
+        }
+        if self.recycle_fails {
+            return Outcome::Failed("launcher exit 2".into());
+        }
+        Outcome::Started(NEW.to_owned())
+    }
+    /// A row that is not done is live, unless the script says its worker is gone.
     fn is_running(&self, row: &Value) -> bool {
+        if row["gone"] == true {
+            return false;
+        }
         let workers = json!({"w": {"pid": 1, "procStart": "7", "sessionId": row["sessionId"]}});
         row_is_live(row, &workers, &|_| Some("7".to_owned()))
     }
@@ -166,9 +188,9 @@ fn an_unreachable_host_does_not_stop_the_care_of_the_reachable_sessions() {
     assert!(alerts[1].starts_with("build-0001: "), "{alerts:?}");
 }
 
-/// A ready handoff is served by the step that recycles: the pass says nothing about it.
+/// A ready handoff is served by the successor step, which the pass calls.
 #[test]
-fn a_session_with_a_ready_handoff_is_left_alone() {
+fn a_session_with_a_ready_handoff_is_recycled() {
     let site = Site::new();
     site.spec("build", json!({}));
     site.ready(OLD);
@@ -180,6 +202,10 @@ fn a_session_with_a_ready_handoff_is_left_alone() {
     };
     let report = pass(&fleet, &site.watch(), true);
     assert_eq!(report.code, 0, "{:?}", report.lines);
-    assert!(report.lines.is_empty(), "{:?}", report.lines);
+    assert_eq!(
+        report.lines,
+        [format!("build-0001: recycled, successor {NEW}")]
+    );
+    assert_eq!(fleet.recycled.borrow().len(), 1);
     assert!(fleet.alerts.borrow().is_empty());
 }

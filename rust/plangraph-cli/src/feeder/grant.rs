@@ -54,13 +54,17 @@ pub(super) fn print_row(env: &Env, id: &str) -> i32 {
     0
 }
 
-/// The decision cell of `id`, read by a child of this program.
-fn cell(env: &Env, repo: &Path, id: &str) -> Result<String, String> {
+/// Read the decision cell in a child, optionally using the feeder's trusted checkout modules.
+pub(super) fn cell(
+    env: &Env,
+    id: &str,
+    module_path: Option<std::ffi::OsString>,
+) -> Result<String, String> {
     let unreadable = |_| "decision_unreadable".to_owned();
     let binary = std::env::current_exe().map_err(|_| "decision_unreadable".to_owned())?;
     let mut command = Command::new(binary);
     command.args(["feed", VERB, id]).envs(env);
-    if let Some(path) = module_path(env, repo) {
+    if let Some(path) = module_path {
         command.env("PYTHONPATH", path);
     }
     let row = output_within(command, READ_CAP).map_err(unreadable)?;
@@ -128,7 +132,7 @@ pub(super) fn check(
     if set(env, LOG).is_none() {
         return Err("decision_log_unconfigured".into());
     }
-    let cell = cell(env, repo, id)?;
+    let cell = cell(env, id, module_path(env, repo))?;
     let (host, commit) = token(&cell)?;
     if canonical_host(host, names) != computer {
         return Err("decision_names_another_host".into());

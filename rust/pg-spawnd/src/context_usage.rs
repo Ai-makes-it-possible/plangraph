@@ -2,9 +2,10 @@
 
 use serde_json::Value;
 use std::{
-    fs::OpenOptions,
+    fs::{self, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
-    path::Path,
+    path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 const TAIL_BYTES: u64 = 256 * 1024;
@@ -13,6 +14,27 @@ const FIELDS: [&str; 3] = [
     "cache_read_input_tokens",
     "cache_creation_input_tokens",
 ];
+
+/// The transcript of a session that was written last, in whichever project folder: a switch of
+/// worktree moves it. Only the time of the file is read, never its text.
+pub fn newest_transcript(config: &Path, session_id: &str) -> Option<(SystemTime, PathBuf)> {
+    if session_id.is_empty()
+        || !session_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return None;
+    }
+    fs::read_dir(config.join("projects"))
+        .ok()?
+        .flatten()
+        .filter_map(|project| {
+            let path = project.path().join(format!("{session_id}.jsonl"));
+            let info = fs::symlink_metadata(&path).ok().filter(|m| m.is_file())?;
+            Some((info.modified().ok()?, path))
+        })
+        .max()
+}
 
 /// Return the newest usable main-transcript fill from the bounded tail.
 pub(crate) fn transcript_fill(path: &Path) -> Option<i128> {

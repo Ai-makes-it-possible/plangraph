@@ -14,10 +14,23 @@ export type ProjectRoute = {
   graph: boolean
 }
 
+export type DecisionFilters = {
+  project?: string
+  by?: "human" | "agent" | "unknown"
+  from?: string
+  through?: string
+  search?: string
+}
+
+export type DecisionsRoute = { page: "decisions"; id: string | null; filters?: DecisionFilters }
+
 export type Route =
   | { page: "projects" }
   | { page: "now" }
   | { page: "pulls" }
+  | { page: "settings" }
+  | { page: "telemetry" }
+  | DecisionsRoute
   /** The list of what waits for the owner or of the past, or one of them by its key. */
   | { page: "questions"; key: string | null; history?: boolean }
   /** The old page's `#sel=<key>` address. */
@@ -66,6 +79,7 @@ function parseOld(text: string): Route {
   const key = oldValue(fields.get("sel"))
   if (key) return { page: "item", key }
   const tab = oldValue(fields.get("pg"))
+  if (tab === "decisions") return { page: "decisions", id: null }
   // Which boxes were open says something only about the graph and the table.
   const drawn = tab === "" || tab === "graph" || tab === "table"
   const only = (name: string) => {
@@ -78,6 +92,7 @@ function parseOld(text: string): Route {
   return { page: Object.hasOwn(OLD_TABS, tab) ? OLD_TABS[tab]! : "projects" }
 }
 
+/** Read durable page, selection and filter state from the hash. */
 export function parseHash(hash: string): Route {
   const text = hash.replace(/^#/, "")
   if (!text.startsWith("/")) return parseOld(text)
@@ -85,9 +100,23 @@ export function parseHash(hash: string): Route {
   const [head, ...rest] = path.split("/")
   if (head === "now") return { page: "now" }
   if (head === "pulls") return { page: "pulls" }
+  if (head === "telemetry") return { page: "telemetry" }
+  if (head === "settings") return { page: "settings" }
   const project = rest.join("/")
   // A key holds a colon, so no key reads "history".
   if (head === "questions") return project === "history" ? { page: "questions", key: null, history: true } : { page: "questions", key: project ? decode(project) : null }
+  if (head === "decisions") {
+    const params = new URLSearchParams(query)
+    const by = params.get("by")
+    const filters: DecisionFilters = {
+      project: params.get("project") || undefined,
+      by: by === "human" || by === "agent" || by === "unknown" ? by : undefined,
+      from: params.get("from") || undefined,
+      through: params.get("through") || undefined,
+      search: params.get("q") || undefined,
+    }
+    return { page: "decisions", id: project ? decode(project) : null, ...(Object.values(filters).some(Boolean) && { filters }) }
+  }
   if (head !== "project" || !project) return { page: "projects" }
   // Split before decoding, so that an encoded separator stays part of its value.
   const params = new Map(
@@ -117,12 +146,24 @@ export function parseHash(hash: string): Route {
   }
 }
 
+/** Write a shareable address for a page and its current selection. */
 export function hrefOf(route: Route): string {
   if (route.page === "projects") return "#/"
   if (route.page === "now") return "#/now"
   if (route.page === "pulls") return "#/pulls"
+  if (route.page === "telemetry") return "#/telemetry"
+  if (route.page === "settings") return "#/settings"
   if (route.page === "item") return `#sel=${encodeURIComponent(route.key)}`
   const e = encodeURIComponent
+  if (route.page === "decisions") {
+    const { project, by, from, through, search } = route.filters ?? {}
+    const params = new URLSearchParams()
+    for (const [key, value] of Object.entries({ project, by, from, through, q: search })) {
+      if (value) params.set(key, value)
+    }
+    const suffix = params.toString()
+    return `#/decisions${route.id ? `/${e(route.id)}` : ""}${suffix ? `?${suffix}` : ""}`
+  }
   // A colon is part of every key and needs no escape here.
   if (route.page === "questions") {
     if (route.key === null) return route.history ? "#/questions/history" : "#/questions"

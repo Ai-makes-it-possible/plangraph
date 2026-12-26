@@ -1,6 +1,21 @@
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
+/// Load a runner configuration using the configuration type's parser.
+pub(super) fn load_toml<T>(
+    path: &Path,
+    parse: impl FnOnce(&str) -> Result<T, String>,
+) -> Result<T, String> {
+    let text =
+        std::fs::read_to_string(path).map_err(|e| format!("config {}: {e}", path.display()))?;
+    parse(&text)
+}
+
+/// Decode a runner configuration with the shared diagnostic format.
+pub(super) fn parse_toml<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
+    toml::from_str(text).map_err(|e| format!("config: {e}"))
+}
+
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -69,13 +84,13 @@ fn default_packages() -> Vec<String> {
 }
 
 impl Config {
+    /// Read and validate the host runner configuration.
     pub fn load(path: &Path) -> Result<Config, String> {
-        let text =
-            std::fs::read_to_string(path).map_err(|e| format!("config {}: {e}", path.display()))?;
-        Self::parse(&text)
+        load_toml(path, Self::parse)
     }
+    /// Decode and validate the host runner configuration.
     pub fn parse(text: &str) -> Result<Config, String> {
-        let config: Config = toml::from_str(text).map_err(|e| format!("config: {e}"))?;
+        let config: Config = parse_toml(text)?;
         config.validate()?;
         Ok(config)
     }

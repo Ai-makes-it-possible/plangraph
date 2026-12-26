@@ -2,342 +2,12 @@
 //! unfit head is refused with its reason, and the complete one is queued once through the real
 //! queue admission.
 #![cfg(unix)]
-use pg_worker_core::{executable_test_support::write_executable, git_test_support};
-use plangraph_cli::deploy_manifest::stamp::{sha256_file, ReleaseStamp};
+#[path = "land_queue_tick/site.rs"]
+mod site;
 use serde_json::{json, Value};
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
-
-#[path = "../../test_support/python.rs"]
-mod test_python;
-
-const ITEM: &str = "plangraph:DEMO-ITEM";
-const MATRIX: &str = include_str!("../../../deploy/ci-watch/matrix.toml");
-
-const GH: &str = r#"#!/bin/sh
-forge="$HOME/forge"
-echo "$*" >> "$forge/calls"
-# The second read of the pull request follows the guard: the receipt then cannot be written.
-case "$*" in *"pullRequest(number"*)
-  echo >> "$forge/reads"
-  if [ -e "$forge/lose-receipts" ] && [ "$(wc -l < "$forge/reads")" -ge 2 ]; then
-    receipts="$HOME/.local/state/plangraph/land-queue/queued.json"
-    rm -f "$receipts"; mkdir "$receipts"
-  fi ;;
-esac
-case "$*" in
-  *enqueuePullRequest*) echo "$*" >> "$forge/enqueued"; cat "$forge/entry.json" ;;
-  *"mergeQueue("*) cat "$forge/queue.json" ;;
-  *"pullRequests("*) cat "$forge/list.json" ;;
-  *"pullRequest(number"*) cat "$forge/pull.json" ;;
-  *required_status_checks*) echo '{"checks":[{"context":"ci-gate","app_id":1}]}' ;;
-  *check-runs*) head=${*##*commits/}; head=${head%%/*}
-     cat "$forge/checks-$head.json" 2>/dev/null || echo '{"check_runs":[]}' ;;
-  *branches/main/protection*)
-     echo '{"allow_force_pushes":{"enabled":false},"allow_deletions":{"enabled":false}}' ;;
-  *git/ref/heads/main*) cat "$forge/ref.json" ;;
-  *"status=success"*) echo '{"workflow_runs":[]}' ;;
-  *actions/workflows/tests.yml/runs*) cat "$forge/runs.json" ;;
-  *attempts/1/jobs*) cat "$forge/jobs.json" ;;
-  *attempts/1*) cat "$forge/attempt.json" ;;
-  *) echo "unexpected gh call" >&2; exit 1 ;;
-esac
-"#;
-
-struct Site {
-    root: tempfile::TempDir,
-    tip: String,
-    pulls: Vec<Value>,
-    heads: BTreeMap<u64, String>,
-    records: u32,
-}
-
-impl Site {
-    /// A host that runs the release of main, and a remote with that main.
-    fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path();
-        let origin = home.join("fleet/plangraph.git");
-        fs::create_dir_all(&origin).unwrap();
-        git(&origin, &["init", "-q", "--bare", "-b", "main"]);
-        let repo = home.join("repo");
-        fs::create_dir_all(&repo).unwrap();
-        git(&repo, &["init", "-q", "-b", "main"]);
-        git(
-            &repo,
-            &["remote", "add", "origin", origin.to_str().unwrap()],
-        );
-        write(
-            &repo,
-            "tools/ci_commit_gate.py",
-            "GATE_PATHS = (\"deploy/*\",)\n",
-        );
-        write(
-            &repo,
-            "deploy/manifest.toml",
-            "[[binary]]\npackage = 'fixture-tool'\nbin = 'fixture-tool'\nhosts = ['worker']\nfirst_run = 'fixture-tool --version'\n",
-        );
-        write(
-            &repo,
-            "rust/fixture-tool/Cargo.toml",
-            "[package]\nname = 'fixture-tool'\n[package.metadata.plangraph]\nhost-binaries = ['fixture-tool']\n",
-        );
-        git(&repo, &["add", "-A"]);
-        git(&repo, &["commit", "-qm", "release"]);
-        git(&repo, &["push", "-q", "origin", "main"]);
-        let tip = git(&repo, &["rev-parse", "HEAD"]);
-        let site = Self {
-            root,
-            tip,
-            pulls: Vec::new(),
-            heads: BTreeMap::new(),
-            records: 0,
-        };
-        site.install();
-        site
-    }
-
-    fn home(&self) -> &Path {
-        self.root.path()
-    }
-
-    fn repo(&self) -> PathBuf {
-        self.home().join("repo")
-    }
-
-    /// The installed release, the programs on PATH and the Keeper's token file.
-    fn install(&self) {
-        let home = self.home();
-        let bin = home.join(".local/bin");
-        fs::create_dir_all(&bin).unwrap();
-        write_executable(bin.join("fixture-tool"), "fixture artifact");
-        write_executable(bin.join("gh"), GH);
-        write_executable(
-            bin.join("ssh"),
-            "#!/bin/sh\necho 'connect to host: Connection refused' >&2\nexit 255\n",
-        );
-        write_executable(
-            bin.join("curl"),
-            format!("#!/bin/sh\nprintf '{{\"items\":[{{\"key\":\"{ITEM}\"}}]}}\\n200'\n"),
-        );
-        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_plangraph"), bin.join("plangraph")).unwrap();
-        let release = ReleaseStamp::from_repo(&self.repo()).unwrap();
-        let state = home.join(".local/state/plangraph");
-        fs::create_dir_all(state.join("runs")).unwrap();
-        fs::File::create(state.join("release-install.lock")).unwrap();
-        fs::write(
-            state.join("release-built-tree.json"),
-            json!({"schema": 2, "build_head": release.head, "rust_tree": release.rust_tree,
-                "binaries": {"fixture-tool": {
-                    "sha256": sha256_file(&bin.join("fixture-tool")).unwrap(),
-                    "release_stamp": release.digest}}})
-            .to_string(),
-        )
-        .unwrap();
-        write(home, "keeper-token", "fixture-token\n");
-        self.registry(&[]);
-    }
-
-    /// The registry: this host and the named ones that only `ssh` reaches.
-    fn registry(&self, away: &[&str]) {
-        let home = self.home();
-        let host = |id: &str, transport: &str| {
-            json!({"id": id, "aliases": [], "os": "linux", "transport": transport,
-                "state_dir": home.join(".local/state/plangraph"),
-                "caps": {"max_runs": 1, "max_writers": 1, "max_seats": 1,
-                         "max_sessions": 1, "mem_floor_mb": 1},
-                "warmup": {"warmup_s": 1, "ramp_mb": {}},
-                "session_mb": 1, "roles": ["implement"],
-                "repos": {"plangraph": {"root": self.repo(), "worktrees_root": home.join("lanes"),
-                    "remote": "origin", "import_roots": [], "cache_env": {}}}})
-        };
-        let mut hosts = vec![host("fixture", "local")];
-        for name in away {
-            let mut entry = host(name, "ssh");
-            entry["ssh_target"] = json!("away.invalid");
-            hosts.push(entry);
-        }
-        write(
-            home,
-            ".config/plangraph/hosts.json",
-            &json!({"version": 1, "self": "fixture", "hosts": hosts}).to_string(),
-        );
-    }
-
-    /// Open a pull request with one commit and these trailers, green on its head.
-    fn pull(&mut self, number: u64, trailers: &str) -> String {
-        let repo = self.repo();
-        git(&repo, &["checkout", "-qB", "topic", "main"]);
-        write(&repo, &format!("src/{number}.txt"), "text\n");
-        git(&repo, &["add", "-A"]);
-        git(
-            &repo,
-            &["commit", "-qm", &format!("change {number}\n\n{trailers}")],
-        );
-        let head = git(&repo, &["rev-parse", "HEAD"]);
-        git(
-            &repo,
-            &[
-                "push",
-                "-qf",
-                "origin",
-                &format!("HEAD:refs/pull/{number}/head"),
-            ],
-        );
-        git(&repo, &["checkout", "-q", "main"]);
-        self.pulls.push(json!({
-            "number": number, "title": "change", "url": "", "body": "", "isDraft": false,
-            "mergeable": "MERGEABLE", "reviewDecision": null, "createdAt": "", "updatedAt": "",
-            "author": {"__typename": "User", "login": "writer"}, "labels": {"nodes": []},
-            "baseRefName": "main", "baseRefOid": self.tip, "headRefName": "topic",
-            "headRefOid": head, "headRepository": {"nameWithOwner": "fleet/plangraph"},
-            "history": {"totalCount": 1, "nodes": []},
-            "head": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": null}}]}}));
-        self.heads.insert(number, head.clone());
-        self.check(&head, "success");
-        head
-    }
-
-    fn answer(&self, file: &str, value: &Value) {
-        write(self.home(), &format!("forge/{file}"), &value.to_string());
-    }
-
-    fn check(&self, head: &str, conclusion: &str) {
-        self.answer(
-            &format!("checks-{head}.json"),
-            &json!({"check_runs": [{"head_sha": head, "name": "ci-gate", "app": {"id": 1},
-                "status": "completed", "conclusion": conclusion}]}),
-        );
-    }
-
-    fn review(&mut self, head: &str, family: &str, answer: &str) {
-        self.records += 1;
-        write(
-            self.home(),
-            &format!(
-                ".local/state/plangraph/runs/run-{}/record.json",
-                self.records
-            ),
-            &json!({"role": "review", "status": "completed", "exit_code": 0, "head_sha": head,
-                "chosen_leg": {"family": family}, "served_family": family,
-                "stdout_tail": answer})
-            .to_string(),
-        );
-    }
-
-    /// What the forge says about main and the list; `complete` is the head admission reads.
-    fn publish(&self, main: &str, complete: u64) {
-        let page = |nodes: &[Value]| json!({"pageInfo": {"hasNextPage": false}, "nodes": nodes});
-        self.answer(
-            "list.json",
-            &json!({"data": {"repository": {"pullRequests": page(&self.pulls)}}}),
-        );
-        self.answer(
-            "queue.json",
-            &json!({"data": {"repository": {"mergeQueue": {"entries": page(&[])}}}}),
-        );
-        let head = &self.heads[&complete];
-        self.answer(
-            "pull.json",
-            &json!({"data": {"repository": {"pullRequest": {"id": "PR_1", "state": "OPEN",
-                "isDraft": false, "headRefOid": head, "baseRefName": "main",
-                "baseRef": {"target": {"oid": self.tip}}, "mergeQueueEntry": null}}}}),
-        );
-        self.answer(
-            "entry.json",
-            &json!({"data": {"enqueuePullRequest": {"mergeQueueEntry": {"id": "MQE_1",
-                "position": 1, "pullRequest": {"number": complete, "headRefOid": head}}}}}),
-        );
-        self.answer("ref.json", &json!({"object": {"sha": self.tip}}));
-        self.answer(
-            "runs.json",
-            &json!({"workflow_runs": [{"id": 5, "head_sha": self.tip, "head_branch": "main",
-                "event": "push", "run_attempt": 1}]}),
-        );
-        let at = "2026-01-01T00:00:00Z";
-        self.answer(
-            "attempt.json",
-            &json!({"status": "completed", "conclusion": main, "run_started_at": at,
-                "created_at": at, "updated_at": at}),
-        );
-        let tiers: BTreeMap<String, BTreeMap<String, String>> = toml::from_str(MATRIX).unwrap();
-        let jobs: Vec<_> = tiers["hosted"]
-            .keys()
-            .map(|name| json!({"name": name, "conclusion": main, "labels": []}))
-            .collect();
-        self.answer("jobs.json", &json!({"jobs": jobs}));
-    }
-
-    /// Run one tick that reads every source and return its record.
-    fn tick(&self) -> Value {
-        let record = self.tick_with(&[]);
-        assert_eq!(record["unreadable"], json!([]), "{record}");
-        record
-    }
-
-    /// Run one tick with these variables besides the usual ones.
-    fn tick_with(&self, extra: &[(&str, &str)]) -> Value {
-        let home = self.home();
-        let python = test_python::command();
-        let path = std::env::join_paths(std::iter::once(home.join(".local/bin")).chain(
-            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
-        ))
-        .unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
-        command.env_clear();
-        git_test_support::configure(&mut command, &self.repo());
-        for (key, value) in python.get_envs() {
-            if let (true, Some(value)) = (key == "PYTHONPATH", value) {
-                command.env(key, value);
-            }
-        }
-        let output = command
-            .env("HOME", home)
-            .env("XDG_CONFIG_HOME", home.join(".config"))
-            .env("XDG_STATE_HOME", home.join(".local/state"))
-            .env("PATH", path)
-            .env("PG_SPAWND_PYTHON", python.get_program())
-            .env("PG_HOST_ROLES", "worker")
-            .env("PG_URL", "http://keeper.invalid")
-            .env("PG_TOKEN_FILE", home.join("keeper-token"))
-            .env("PG_LAND_QUEUE_MODE", "act")
-            .envs(extra.iter().copied())
-            .args(["land-queue", "tick"])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let record = fs::read(home.join(".local/state/plangraph/land-queue/last.json"))
-            .unwrap_or_else(|_| panic!("no record: {output:?}"));
-        serde_json::from_slice(&record).unwrap()
-    }
-
-    fn enqueued(&self) -> String {
-        fs::read_to_string(self.home().join("forge/enqueued")).unwrap_or_default()
-    }
-}
-
-fn write(root: &Path, path: &str, text: &str) {
-    let path = root.join(path);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-}
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let output = git_test_support::command(dir)
-        .env("GIT_AUTHOR_NAME", "fixture")
-        .env("GIT_AUTHOR_EMAIL", "fixture.invalid")
-        .env("GIT_COMMITTER_NAME", "fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture.invalid")
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{args:?}: {output:?}");
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
-}
+use site::{write, Site, ITEM};
+use std::fs;
+use std::time::{Duration, Instant};
 
 fn refusals(record: &Value, number: u64) -> Value {
     record["pulls"]
@@ -454,4 +124,117 @@ fn an_unreadable_token_file_asks_github_nothing() {
     assert_eq!(record["unreadable"], json!(["token"]), "{record}");
     assert_eq!(record["pulls"], json!([]));
     assert!(!site.home().join("forge/calls").exists(), "gh was asked");
+}
+
+const PUBLISHER: &[(&str, &str)] = &[
+    ("CI_QUEUE_POOL_LABEL", "plangraph-queue-fixture"),
+    (
+        "CI_QUEUE_CANARY_LABELS",
+        r#"{"one":"plangraph-linux-dell"}"#,
+    ),
+    ("CI_QUEUE_CANARY_RUNS", "[]"),
+    ("CI_SELF_HOSTED", "0"),
+    ("GITHUB_REPOSITORY_ID", "1"),
+];
+
+/// A landing-ready pull and a pool offer of the given age.
+fn pool_site(age: i64) -> Site {
+    let mut site = Site::new();
+    let head = site.pull(1, &format!("Plan-Item: {ITEM}\nWriter: claude-sonnet-5-6"));
+    site.review(&head, "openai", "VERDICT: PASS\n");
+    site.publish("success", 1);
+    let observed_at = chrono::Utc::now().timestamp() - age;
+    let pool = json!({"canary_version": 2, "repository_id": 1, "label": "plangraph-queue-fixture",
+        "observed_at": observed_at, "expires_at": observed_at + 900, "runners": []});
+    site.answer(
+        "variables.json",
+        &json!([{"name": "CI_QUEUE_LINUX_POOL", "value": pool.to_string()}]),
+    );
+    site
+}
+
+/// Inspect every GitHub request made by the fake executable.
+fn forge_calls(site: &Site) -> String {
+    fs::read_to_string(site.home().join("forge/calls")).unwrap()
+}
+
+/// Two ticks on the same host renew a near-expiry offer once.
+#[test]
+fn pool_refresh_nearly_expired_is_published_once() {
+    let site = pool_site(480);
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| site.tick_command(PUBLISHER).output().unwrap());
+        let second = site.tick_command(PUBLISHER).output().unwrap();
+        assert!(first.join().unwrap().status.success());
+        assert!(second.status.success());
+    });
+    assert_eq!(
+        forge_calls(&site)
+            .matches("variable set CI_QUEUE_LINUX_POOL")
+            .count(),
+        1
+    );
+    assert_eq!(site.tick_with(PUBLISHER)["unreadable"], json!([]));
+    assert_eq!(
+        forge_calls(&site)
+            .matches("variable set CI_QUEUE_LINUX_POOL")
+            .count(),
+        1
+    );
+}
+
+/// A default shadow tick with an expiring offer and full settings skips the publisher.
+#[test]
+fn pool_refresh_skips_shadow_ticks() {
+    let site = pool_site(480);
+    let output = site
+        .tick_command(PUBLISHER)
+        .env_remove("PG_LAND_QUEUE_MODE")
+        .output()
+        .unwrap();
+    let record = site.record(&output);
+    assert_eq!(record["mode"], "shadow");
+    assert_eq!(record["unreadable"], json!([]));
+    let calls = forge_calls(&site);
+    assert!(!calls.contains("variable "), "{calls}");
+    assert!(!calls.contains("actions/runners"), "{calls}");
+}
+
+/// A fresh offer needs no refresh, and absent settings need no GitHub pool read.
+#[test]
+fn pool_refresh_skips_fresh_offers_and_unconfigured_hosts() {
+    let fresh = pool_site(60);
+    assert_eq!(fresh.tick_with(PUBLISHER)["unreadable"], json!([]));
+    assert!(forge_calls(&fresh).contains("variable list"));
+    assert!(!forge_calls(&fresh).contains("actions/runners"));
+    assert!(!forge_calls(&fresh).contains("variable set"));
+
+    let unconfigured = pool_site(480);
+    let output = unconfigured.tick_command(&[]).output().unwrap();
+    assert_eq!(unconfigured.record(&output)["unreadable"], json!([]));
+    assert!(!forge_calls(&unconfigured).contains("variable "));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("pool refresh"));
+}
+
+/// Failure and timeout are visible once, after this tick already queued the eligible head.
+#[test]
+fn pool_refresh_failure_or_hang_leaves_landing_done() {
+    for mode in ["pool-fail", "pool-hang"] {
+        let site = pool_site(480);
+        write(site.home(), &format!("forge/{mode}"), "");
+        let started = Instant::now();
+        let output = site.tick_command(PUBLISHER).output().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(45), "{mode}");
+        assert_eq!(site.record(&output)["pulls"][0]["queued"], true);
+        let log = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            log.lines()
+                .filter(|line| line.contains("pool refresh"))
+                .count(),
+            1,
+            "{log}"
+        );
+        let calls = forge_calls(&site);
+        assert!(calls.find("enqueuePullRequest").unwrap() < calls.find("variable list").unwrap());
+    }
 }

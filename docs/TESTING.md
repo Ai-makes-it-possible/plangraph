@@ -41,9 +41,10 @@ The shared-helper test stages `pg-spawnd`, `plangraph`, `pg-policy` and `pg-plac
 configured release target. The exposure test verifies that the Python jobs receive the staged
 `plangraph` and `pg-policy` paths. The B15 priority replay checks stable batch selection
 and compile admission against saved records.
-The job `ui` runs the tests of `ui/` through `plangraph ci ui-check`
-([interface checks](ci-gate.md#interface-checks)). It installs the Python test dependencies as the
-browser job does, for the list of Chromium's system packages.
+The `ui` and `browser` jobs take `pg-page-check` from `web-tools`. The first UI shard
+also runs the browser probe against an off-screen fixture and runs the full browser
+save test against the jailed build, a disposable PostgreSQL and Keeper. See
+[interface checks](ci-gate.md#interface-checks).
 
 The gateway transport tests judge Windows launcher names by the CLI lookup's
 default `PATHEXT` suffixes, so they run on every platform.
@@ -410,13 +411,16 @@ for injected ports); without it the seat is refused as stale.
 where none does, a test that needs one prints why and ends, and in a job that sets
 `RUST_ARCHIVE_ROOT` it fails instead.
 
+An integration finding about an unchanged reader is scoped by its pinned reader edge, so
+`review_part_credit_attribution_tests` builds integration parts that list only changed files.
+
 ## W22 measured evidence (local sandbox)
 
 The live-page gate, export, alert, and setup fixtures run under `cargo test -p plangraph-cli --lib live_page` and `cargo test -p plangraph-cli --lib setup_render` from `rust/`.
 
 ## Plan page viewport check
 
-Use `pg-page-check --page FILE [--browser PATH] [--width N --height N] [--no-sandbox] [--timeout-s N]` to check a rendered plan page using the vendored graph libraries built into the checker. The checker accepts both the public CDN addresses and the publisher’s versioned local script addresses. The command defaults to 1600×1000 and reports one line per fault. It uses a private loopback address and waits 60 seconds plus 15 seconds per project, unless `--timeout-s` supplies a different wall-clock limit. A timeout reports the last step reached. Use `--no-sandbox` on a host where Chromium cannot start with its sandbox enabled. Set `PLANGRAPH_BROWSER` or install the Playwright Chromium headless shell to select a browser.
+Use `pg-page-check --next-dir DIR --plan FILE --groups FILE --project NAME` on a built SPA and invented data, or `pg-page-check --next-url URL --project NAME` after rollout. CI checks 1600×1000, 1024×768 and 390×844, with a failing result for empty, offscreen or horizontally scrolling graphs. Use `pg-page-check --page FILE [--browser PATH] [--width N --height N] [--no-sandbox] [--timeout-s N]` to check a rendered plan page using the vendored graph libraries built into the checker. The checker accepts both the public CDN addresses and the publisher’s versioned local script addresses. The command defaults to 1600×1000 and reports one line per fault. It uses a private loopback address and waits 60 seconds plus 15 seconds per project, unless `--timeout-s` supplies a different wall-clock limit. A timeout reports the last step reached. Use `--no-sandbox` on a host where Chromium cannot start with its sandbox enabled. Set `PLANGRAPH_BROWSER` to select a browser directly. The checker otherwise looks for Playwright Chromium in `PLAYWRIGHT_BROWSERS_PATH` or in `$HOME/.cache/ms-playwright` when HOME is set and nonempty.
 
 From `rust/`, run `cargo test -p pg-page-check -- --include-ignored` to render the generated snapshot and check 1600×1000, 1024×768, and 390×844. Set `PLANGRAPH_BROWSER_NO_SANDBOX=1` on a host that requires `--no-sandbox`. The check sends clicks and keys through Chromium's DevTools pipe. It exercises compact addresses, table and Activity controls, Back and Forward, visible dependency arrows, and a readable selection after reload.
 
@@ -598,6 +602,12 @@ connections.
 
 The writer fixture regressions cover both bootstrap and service launch arguments,
 the private socket query, and readiness outcomes from the preflight command.
+
+## The list of settings
+
+`cargo test -p plangraph-cli --lib settings_page` holds `configuration/settings-page.toml` against the
+repository: it fails when a key of a listed file is missing from the list, and when a configuration,
+policy or limits file is neither listed nor excluded. See [the page Settings](settings-page.md).
 
 ## The detached HEAD audit tests
 

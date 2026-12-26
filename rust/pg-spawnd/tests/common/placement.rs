@@ -30,20 +30,33 @@ pub struct Fixture {
 }
 impl Fixture {
     pub fn new(command: &str, stdin: Value, extra: &[&str]) -> Self {
-        Self::configured(command, stdin, extra, false, "launch")
+        Self::configured(command, stdin, extra, false, "launch", &[])
+    }
+    /// A server whose environment also holds `env`.
+    #[allow(dead_code)]
+    pub fn with_env(env: &[(&str, &std::path::Path)]) -> Self {
+        Self::configured("exit 1", json!("review"), &[], false, "launch", env)
     }
     #[allow(dead_code)]
     pub fn with_launch_scratch(command: &str, stdin: Value, extra: &[&str]) -> Self {
-        Self::configured(command, stdin, extra, false, "launch-adapter")
+        Self::configured(command, stdin, extra, false, "launch-adapter", &[])
     }
     #[allow(dead_code)]
     pub fn missing_launch() -> Self {
-        Self::configured("", Value::Null, &[], true, "launch")
+        Self::configured("", Value::Null, &[], true, "launch", &[])
     }
     /// A fixture whose own host inventory is the installed policy `policy`.
     #[allow(dead_code)]
     pub fn with_host_policy(policy: &Value) -> Self {
-        Self::launched("exit 0", Value::Null, &[], false, "launch", Some(policy))
+        Self::launched(
+            "exit 0",
+            Value::Null,
+            &[],
+            false,
+            "launch",
+            &[],
+            Some(policy),
+        )
     }
     fn configured(
         command: &str,
@@ -51,8 +64,9 @@ impl Fixture {
         extra: &[&str],
         missing: bool,
         launcher: &str,
+        env: &[(&str, &std::path::Path)],
     ) -> Self {
-        Self::launched(command, stdin, extra, missing, launcher, None)
+        Self::launched(command, stdin, extra, missing, launcher, env, None)
     }
     fn launched(
         command: &str,
@@ -60,6 +74,7 @@ impl Fixture {
         extra: &[&str],
         missing: bool,
         launcher: &str,
+        env: &[(&str, &std::path::Path)],
         policy: Option<&Value>,
     ) -> Self {
         let state = TempDir::new();
@@ -93,6 +108,7 @@ impl Fixture {
             .arg("--state")
             .arg(state.path())
             .args(extra)
+            .envs(env.iter().copied())
             // Keep dispatch non-blocking probes valid even on a multi-thread runtime.
             .env("TOKIO_WORKER_THREADS", "1")
             .env("PG_SPAWND_ADAPTER", route)

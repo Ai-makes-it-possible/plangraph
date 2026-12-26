@@ -32,6 +32,41 @@ pub struct Rss {
     pub rss_mb: u64,
 }
 
+const COUNTS: [&str; 3] = ["cores", "runs", "ready"];
+
+/// Accept null counts only in explicitly unreachable rows. A corrupt reachable row still fails.
+fn decode_line(line: &[u8]) -> serde_json::Result<Sample> {
+    serde_json::from_slice(line).or_else(|error| {
+        let mut value: serde_json::Value = serde_json::from_slice(line)?;
+        if value["reachable"] != false
+            || !COUNTS
+                .iter()
+                .all(|key| value.get(key) == Some(&serde_json::Value::Null))
+        {
+            return Err(error);
+        }
+        for count in COUNTS {
+            value[count] = 0.into();
+        }
+        serde_json::from_value(value)
+    })
+}
+
+/// Keep unmeasured counts null in the history, including after a later rewrite.
+fn encode_line(row: &Sample) -> serde_json::Result<Vec<u8>> {
+    let mut bytes = if row.reachable {
+        serde_json::to_vec(row)?
+    } else {
+        let mut value = serde_json::to_value(row)?;
+        for count in COUNTS {
+            value[count] = serde_json::Value::Null;
+        }
+        serde_json::to_vec(&value)?
+    };
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
 pub fn valid_host(host: &str) -> bool {
     !host.is_empty()
         && host.len() <= 128
@@ -91,7 +126,7 @@ pub fn read(path: &Path) -> io::Result<Vec<Sample>> {
     let mut rows = bytes
         .rsplit(|b| *b == b'\n')
         .take(HISTORY_SAMPLES)
-        .map(|line| serde_json::from_slice(line).map_err(io::Error::other))
+        .map(|line| decode_line(line).map_err(io::Error::other))
         .collect::<io::Result<Vec<_>>>()?;
     rows.reverse();
     Ok(rows)
@@ -109,7 +144,18 @@ pub fn annotate(now: &mut Sample, old: Option<&Sample>) {
         now.sessions_lost = old.sessions.difference(&now.sessions).cloned().collect();
     }
 }
+/// Append a sample and retain only the bounded history.
 pub fn append(dir: &Path, sample: &mut Sample) -> io::Result<()> {
+    append_inner(dir, sample, false)
+}
+
+/// Record at most one observation per host minute even when peers return the same snapshot twice.
+pub(crate) fn append_minute(dir: &Path, sample: &mut Sample) -> io::Result<()> {
+    append_inner(dir, sample, true)
+}
+
+/// Lock and update one history, replacing a same-minute row only when its reachability changes.
+fn append_inner(dir: &Path, sample: &mut Sample, minute: bool) -> io::Result<()> {
     if !valid_host(&sample.host) {
         return Err(io::Error::other("invalid host id"));
     }
@@ -118,14 +164,24 @@ pub fn append(dir: &Path, sample: &mut Sample) -> io::Result<()> {
         .map_err(io::Error::other)?
         .ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "host history locked"))?;
     let path = dir.join(format!("{}.ndjson", sample.host));
-    let rows = match read(&path) {
+    let mut rows = match read(&path) {
         Ok(rows) => rows,
         Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(e),
     };
+    if let Some(last) = rows.last().filter(|row| minute && row.host == sample.host) {
+        if last.ts > sample.ts {
+            return Ok(());
+        }
+        if last.ts / 60 == sample.ts / 60 {
+            if last.reachable == sample.reachable {
+                return Ok(());
+            }
+            rows.pop();
+        }
+    }
     annotate(sample, rows.last());
-    let mut newest = serde_json::to_vec(sample)?;
-    newest.push(b'\n');
+    let newest = encode_line(sample)?;
     if newest.len() > HISTORY_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -135,8 +191,7 @@ pub fn append(dir: &Path, sample: &mut Sample) -> io::Result<()> {
     let mut kept = VecDeque::from([newest]);
     let mut size = kept[0].len();
     for row in rows.iter().rev().take(HISTORY_SAMPLES - 1) {
-        let mut bytes = serde_json::to_vec(row)?;
-        bytes.push(b'\n');
+        let bytes = encode_line(row)?;
         if size + bytes.len() > HISTORY_BYTES {
             break;
         }

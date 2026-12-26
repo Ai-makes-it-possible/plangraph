@@ -1,0 +1,3 @@
+- The land queue tick keeps two merge runs going while green heads wait, sorts by an optional order file, counts a HIGH written only in a vote's text, counts the votes of a joined pull request's parts, accepts a named planned addition on a gate path, and runs its local checks side by side with a 30-minute cache. It stays in shadow.
+- The tick also reports, and in act mode stops, GitHub test runs whose result is thrown away: a merge group that left the queue, an older head, or a closed pull request (D-7745). Each stop is one line in `stops.jsonl`.
+- A red-main refusal of the train builder and of `main-state --admit` names each blocking run; the refusal word stays the last line of `--admit`.

@@ -62,3 +62,31 @@ fn a_notice_that_is_no_source_gap_stays_evaluated() {
     assert_eq!(sample.outcome, Outcome::Proposed);
     assert_eq!(sample.reason_code, "eligible");
 }
+
+/// The shipped writer order preserves the stop at Sol's existing quota floor.
+#[test]
+fn shipped_model_does_not_start_at_the_ceiling() {
+    let shipped = include_str!("../../../../../../../deploy/feeder/policy.toml");
+    let mut live = Live::new("tower-1", "");
+    fs::write(&live.options.policy, shipped).unwrap();
+    live.options.local_quota = |_, _| {
+        Ok(json!([
+            {"provider":"codex","window_key":"weekly","remaining_percentage":10,"created_at":TICK}
+        ]))
+    };
+    live.options.open_pulls = |_, _| Ok(0);
+    live.options.landing_backlog = |_, _, _| Default::default();
+    let row = live.decide();
+    assert_eq!(row["reason"], "provider_quota", "{row}");
+    assert_eq!(
+        row["writer_selection"]["skipped"][0],
+        json!({
+            "model": "gpt-6.2-sol", "reason": "ceiling"
+        })
+    );
+    assert!(row["would_start"].is_null(), "{row}");
+    assert_eq!(
+        recorded(&live, &row).writer_selection,
+        row["writer_selection"]
+    );
+}

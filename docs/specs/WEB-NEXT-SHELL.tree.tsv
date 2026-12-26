@@ -42,3 +42,11 @@ ui/vite.config.ts	write	yes	E1	new (22 lines)
 tools/new_code_allowlist.txt	read	yes	E1	base reference
 tools/new_code_decisions_index.txt	read	yes	E1	base reference
 rust/pg-policy/src/lib.rs	read	yes	E1	base reference
+rust/plangraph-cli/src/live_page.rs	write	yes	E1	changed
+rust/plangraph-cli/src/live_page/web.rs	write	yes	E1	changed
+rust/plangraph-cli/src/live_page/web_stamp.rs	write	yes	E1	changed
+rust/plangraph-cli/src/live_page/web_readers.rs	write	yes	E1	changed
+rust/plangraph-cli/src/ci_watch/keeper.rs	write	yes	E1	changed
+deploy/README.md	write	yes	E1	changed
+rust/plangraph-cli/src/live_page/web_data_tests.rs	write	yes	E1	changed
+docs-map.d/1ea9f7aada5fea340003f01fcf19b5ca6d4444ae31b3c6ef5ffec106cd45da86.map	write	yes	E1	new

@@ -24,7 +24,7 @@ use std::{
 /// Native Codex writer model (operator D-7223).
 const WRITER_MODEL: &str = "gpt-6.2-sol";
 const WRITER_EFFORT: &str = "high";
-/// Use high effort unless the card carries an operator decision for a different effort.
+/// Default to high effort and require an operator decision for xhigh.
 pub(crate) fn writer_effort(card: &Value) -> Result<String, String> {
     let Some(effort) = card.get("effort").filter(|v| !v.is_null()) else {
         return Ok(WRITER_EFFORT.into());
@@ -37,7 +37,7 @@ pub(crate) fn writer_effort(card: &Value) -> Result<String, String> {
         d.strip_prefix("D-")
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     });
-    if effort != WRITER_EFFORT && !decided {
+    if effort == "xhigh" && !decided {
         return Err(format!(
             "effort_needs_decision: card.effort {effort} requires card.effort_decision D-<n>"
         ));
@@ -200,10 +200,8 @@ impl Host {
         command
             .env(writer_publish::WRITER_MODEL, WRITER_MODEL)
             .env(writer_publish::WRITER_RUN_ID, &self.run_id);
-        command.env(
-            "PG_WRITER_PLAN_ITEMS",
-            serde_json::to_string(&context::item_keys(&self.brief)).map_err(|e| e.to_string())?,
-        );
+        let items = crate::native_writer_scope::trailer_keys(&self.record_path, &self.brief)?;
+        command.env("PG_WRITER_PLAN_ITEMS", json!(items).to_string());
         session::language_env(self, &mut command, directory);
         if !self.lab.enabled {
             roots.extend(pg_spawnd::uv_guard::prepare(&mut command, &self.cwd)?);
@@ -404,7 +402,7 @@ impl Host {
     /// Run the owned gates and the selected host's checks for an exact head.
     #[rustfmt::skip]
     fn fast_checks_with_scrub_at(&mut self, head: &str, scrub: Option<&Path>, placement: &Value) -> Result<(), Box<dyn std::error::Error>> {
-        let _guard = crate::writer_control::mutation_guard(&self.record_path)?;
+        let _guard = self.lock_fast_checks(placement["remote"].is_null())?;
         if self.git(&["rev-parse", "HEAD"])? != head {
             return Err(format!("worktree is not at {head}").into());
         }
@@ -604,6 +602,16 @@ fn run_review_stand_in(host: &Host, argv: &[String], head: &str) -> Result<Value
 }
 
 impl Driver for Host {
+    /// Query the shared ledger on the host that owns this writer.
+    fn round_state(&self) -> Option<&Path> {
+        Some(&self.state)
+    }
+
+    /// Keep the actual number of failed receipt steps, with one for a failed early gate.
+    fn failed_check_count(&self, head: &str) -> u64 {
+        crate::native_writer::rounds::failed_checks(&self.cwd, head)
+    }
+
     /// Report the limiting filesystem and its available bytes.
     fn disk_free(&mut self) -> Result<DiskSample, String> {
         #[cfg(all(test, unix))]
@@ -620,6 +628,7 @@ impl Driver for Host {
     fn prepare_hooks(&mut self) -> Result<(), String> {
         self.install_writer_hooks()
     }
+    /// Fetch main and merge it into the writer branch, binding a refresh commit to its run.
     fn refresh_base(&mut self) -> Result<String, String> {
         let _guard = crate::writer_control::mutation_guard(&self.record_path)?;
         self.git(&[
@@ -628,7 +637,14 @@ impl Driver for Host {
             "+refs/heads/main:refs/remotes/origin/main",
         ])?;
         // Preserve writer commits and dirty files: conflicts fail closed for the orchestrator.
-        self.git(&["merge", "--no-edit", "origin/main"])?;
+        let items = crate::native_writer_scope::trailer_keys(&self.record_path, &self.brief)?;
+        let mut args = vec!["merge", "--no-edit", "origin/main"];
+        let message;
+        if let Some(item) = items.first() {
+            message = format!("Merge origin/main\n\nPlan-Item: {item}");
+            args.extend(["-m", &message]);
+        }
+        self.git(&args)?;
         self.git(&["rev-parse", "origin/main"])
     }
     fn prepare_review(&mut self, head: &str) -> Result<Option<native_writer::ReviewBase>, String> {
@@ -679,14 +695,15 @@ impl Driver for Host {
         self.save(record)?;
         outcome
     }
+    /// Run one writer turn with its Git configuration pinned.
     fn execute(&mut self, session_id: Option<&str>, prompt: &str) -> Result<String, String> {
-        #[cfg(test)]
-        {
+        crate::gitconfig_guard::turn::guard(&self.cwd, || {
+            #[cfg(test)]
             if let Some(argv) = test_seam::turn() {
                 return run_turn_stand_in(self, &argv, session_id);
             }
-        }
-        session::execute(self, session_id, prompt)
+            session::execute(self, session_id, prompt)
+        })
     }
     fn language_refusal(&self) -> Result<Option<String>, String> {
         session::language_refusal(self)
@@ -725,24 +742,6 @@ impl Driver for Host {
             "--untracked-files=all",
         ])
         .map(|status| status.is_empty())
-    }
-    /// Pin the commit even if the intake command is unavailable.
-    fn collect_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
-        let reference = format!("refs/plangraph/alpha-outbox/{head}");
-        if self.merge_other.is_some() {
-            self.mirror_merge_head(head, &reference)?;
-        } else {
-            self.git(&["update-ref", &reference, head])?;
-        }
-        let row = output(
-            self.command("plangraph")
-                .args(["land-train", "alpha", "--repo"])
-                .arg(&self.repo)
-                .args(["--head", head, "--publish", "yes"]),
-        )?;
-        serde_json::from_str(&row)
-            .map(Some)
-            .map_err(|error| error.to_string())
     }
     fn has_commits_beyond(&mut self, base: &str, head: &str) -> Result<bool, String> {
         self.git(&[
@@ -835,7 +834,7 @@ impl Driver for Host {
         let Some(target) = self.push_ref.clone() else {
             return Ok(None);
         };
-        let _guard = crate::writer_control::mutation_guard(&self.record_path)?;
+        let _guard = self.lock_publication()?;
         self.publish_head(head, &target)?;
         if self.lab.enabled {
             let branch = target
@@ -862,23 +861,7 @@ impl Driver for Host {
         Ok(Some(target))
     }
     fn record_quota(&mut self, limit: &crate::native_writer::quota::Limit) -> Result<(), String> {
-        let mut argv = vec![
-            "quota-result".into(),
-            "--model".into(),
-            WRITER_MODEL.into(),
-            "--harness".into(),
-            "codex".into(),
-            "--error".into(),
-            "Error: usage limit reached.".into(),
-        ];
-        if let Some(reset) = limit.reset_epoch {
-            argv.extend(["--reset-at".into(), reset.to_string()]);
-        }
-        match crate::adapter::Adapter(&self.state).run(&argv, std::time::Duration::from_secs(10)) {
-            Ok((0, _, _)) => Ok(()),
-            Ok((code, _, stderr)) => Err(format!("quota-result exit {code}: {stderr}")),
-            Err(_) => Err("quota-result adapter did not run".into()),
-        }
+        crate::native_writer::quota::report(&self.state, WRITER_MODEL, limit)
     }
     fn pending_steer(&self, record: &Value) -> Result<Vec<crate::native_steer::Message>, String> {
         let directory = self
@@ -898,9 +881,7 @@ impl Driver for Host {
         record["cwd"] = json!(self.cwd);
         record["review_dir"] = json!(self.reviews);
         self.bind_writer_artifact_paths(&mut record);
-        if let Some(lease) = self.cargo_slot.get() {
-            record["cargo_slot"] = json!({"index": lease.slot_index, "target": lease.path});
-        }
+        self.record_leases(&mut record);
         if record["plan"]["effort"].is_object() {
             record["attempt_capture"] = json!(1);
         }
@@ -950,6 +931,8 @@ mod context;
 #[cfg(test)]
 #[path = "native_writer_drops.rs"]
 mod drops;
+#[path = "native_writer_lease_wait.rs"]
+mod lease_wait;
 #[path = "native_writer_review.rs"]
 mod review;
 #[path = "native_writer_review_group.rs"]
@@ -985,6 +968,10 @@ mod tests;
 #[cfg(test)]
 #[path = "native_writer_host_sandbox_tests.rs"]
 mod sandbox_tests;
+
+#[cfg(test)]
+#[path = "native_writer_gitconfig_tests.rs"]
+mod gitconfig_tests;
 
 #[path = "native_writer_slices.rs"]
 mod slices;

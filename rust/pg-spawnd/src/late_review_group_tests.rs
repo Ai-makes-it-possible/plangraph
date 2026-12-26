@@ -67,3 +67,37 @@ fn pending_smart_group_resumes_with_the_settled_pair() {
     assert!(!pending.exists());
     assert!(Path::new(result["path"].as_str().unwrap()).is_file());
 }
+
+/// A late review with a test gap leaves the resumed writer free to issue a fresh ticket.
+#[test]
+fn late_review_test_gap_allows_a_fresh_ticket() {
+    for background in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let pending = dir.path().join("review-receipt.json");
+        save_pending(
+            &pending,
+            &json!({"head":"abc","run_id":"run-fixture",
+            "expected_end":now()+10.0,"changed_paths":["src/lib.rs"]}),
+        )
+        .unwrap();
+        save_pending(
+            &dir.path().join("runs/run-fixture/record.json"),
+            &json!({"run_id":"run-fixture","head_sha":"abc","host":"fixture-worker",
+                "status":"completed","verdict":"no_verdict","reason":"review_tests_unavailable",
+                "stdout_tail":"FILES READ: src/lib.rs\nVERDICT: ACCEPT"}),
+        )
+        .unwrap();
+        if background {
+            execute(vec![
+                dir.path().display().to_string(),
+                pending.display().to_string(),
+            ])
+            .unwrap();
+        }
+        assert!(recover(dir.path(), &pending, "abc").unwrap().is_none());
+        let artifact = fs::read_to_string(pending.with_extension("txt")).unwrap();
+        assert!(artifact.ends_with("VERDICT: NO_VERDICT\n"), "{artifact}");
+        assert!(!pending.exists());
+        assert!(!pending.with_extension("ready.json").exists());
+    }
+}

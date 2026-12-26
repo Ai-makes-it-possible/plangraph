@@ -215,14 +215,46 @@ fn queue_canary_refuses_a_runner_without_the_archive_prerequisites() {
             .unwrap()
             .success()
     };
-    let both = &["3.12.9", "3.14.2"][..];
-    assert!(admits("Linux", 1000, Some(0), "glibc 2.39", both));
-    assert!(!admits("macOS", 1000, Some(0), "glibc 2.39", both));
-    assert!(!admits("Linux", 0, Some(0), "glibc 2.39", both));
-    assert!(!admits("Linux", 1000, None, "glibc 2.39", both));
-    assert!(!admits("Linux", 1000, Some(1), "glibc 2.39", both));
-    assert!(!admits("Linux", 1000, Some(0), "glibc 2.35", both));
-    for one in both {
-        assert!(!admits("Linux", 1000, Some(0), "glibc 2.39", &[one]));
+    let python = &["3.12.9"][..];
+    assert!(admits("Linux", 1000, Some(0), "glibc 2.39", python));
+    assert!(!admits("macOS", 1000, Some(0), "glibc 2.39", python));
+    assert!(!admits("Linux", 0, Some(0), "glibc 2.39", python));
+    assert!(!admits("Linux", 1000, None, "glibc 2.39", python));
+    assert!(!admits("Linux", 1000, Some(1), "glibc 2.39", python));
+    assert!(!admits("Linux", 1000, Some(0), "glibc 2.35", python));
+    for others in [&[][..], &["3.14.2"][..]] {
+        assert!(!admits("Linux", 1000, Some(0), "glibc 2.39", others));
     }
+}
+
+/// A runner that passed the canary has every Python version a job of the pool sets up.
+#[test]
+fn queue_canary_asks_for_each_python_a_pool_job_sets_up() {
+    let support = load(".github/workflows/ci-queue-support.yml");
+    let canary = steps(&support["jobs"]["runner-canary"])[0]["run"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tests = load(".github/workflows/tests.yml");
+    let mut versions = Vec::new();
+    for (name, job) in tests["jobs"].as_object().unwrap() {
+        let pool = job["runs-on"]
+            .as_str()
+            .is_some_and(|place| place.contains("queue-linux-runner"));
+        if !pool {
+            continue;
+        }
+        for step in steps(job) {
+            let uses = step["uses"].as_str().unwrap_or_default();
+            if uses.starts_with("actions/setup-python@") {
+                let version = step["with"]["python-version"].as_str().unwrap();
+                assert!(
+                    canary.contains(&format!("/Python/{version}.*/x64.complete")),
+                    "{name} sets up Python {version}"
+                );
+                versions.push(version.to_owned());
+            }
+        }
+    }
+    assert!(!versions.is_empty(), "no pool job sets up Python");
 }

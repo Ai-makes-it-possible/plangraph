@@ -1,0 +1,14 @@
+[Unit]
+Description=Disposable repository CI runner (%i)
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/plangraph runner container serve --config %h/.config/plangraph/container-runner-%i.toml
+Nice=15
+CPUWeight=10
+KillMode=mixed
+TimeoutStopSec=8min
+UMask=0077
+
+[Install]
+WantedBy=default.target

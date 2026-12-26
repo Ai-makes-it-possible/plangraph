@@ -1,6 +1,8 @@
 //! The short-lived merge-queue placement record and the protected CLI entry points.
 mod hand_out;
+mod load;
 mod origin;
+mod publisher;
 mod refresh;
 #[cfg(test)]
 #[path = "queue_tests.rs"]
@@ -8,9 +10,11 @@ mod tests;
 
 use crate::ci_watch::github::{Gh, Github};
 pub(super) use hand_out::select_jobs;
-use refresh::{refresh, CANARY_VERSION};
+pub(super) use publisher::publish;
+pub(crate) use publisher::{publisher_configured, refresh_due, variable_list_args, variables};
+use refresh::CANARY_VERSION;
 #[cfg(test)]
-use refresh::{PoolWriter, CANARY_JOB, WORKFLOW};
+use refresh::{refresh, PoolWriter, CANARY_JOB, WORKFLOW};
 use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -19,7 +23,8 @@ use std::env;
 use std::path::Path;
 
 pub(super) const ITEM: &str = "plangraph:CI-MERGE-GROUP-WITHIN-25-MIN";
-const POOL_VARIABLE: &str = "CI_QUEUE_LINUX_POOL";
+pub(crate) const POOL_VARIABLE: &str = "CI_QUEUE_LINUX_POOL";
+pub(crate) const POOL_LABEL_SETTING: &str = "CI_QUEUE_POOL_LABEL";
 const HOSTED: &str = "ubuntu-24.04";
 const TTL: i64 = 900;
 /// Per-runner labels approved by policy, one runner for each; a computer with several runners has several labels.
@@ -83,6 +88,14 @@ impl<'de> Deserialize<'de> for CanaryLabels {
 }
 
 impl Pool {
+    /// Check the timestamp of an offer regardless of whether it offers any online runners.
+    fn valid_window(&self, now: i64) -> bool {
+        self.observed_at > 0
+            && now >= self.observed_at
+            && now < self.expires_at
+            && self.expires_at.checked_sub(self.observed_at) == Some(TTL)
+    }
+
     /// The scheduler accepts one short-lived scalar label and independently qualified online IDs.
     fn placement(&self, repository_id: u64, now: i64) -> Result<&str, &'static str> {
         if repository_id == 0 || self.repository_id != repository_id || !pool_label(&self.label) {
@@ -91,11 +104,7 @@ impl Pool {
         if self.canary_version != CANARY_VERSION {
             return Err("other_canary_version");
         }
-        if self.observed_at <= 0
-            || now < self.observed_at
-            || now >= self.expires_at
-            || self.expires_at.checked_sub(self.observed_at) != Some(TTL)
-        {
+        if !self.valid_window(now) {
             return Err("stale_pool_record");
         }
         let mut ids = BTreeSet::new();
@@ -112,6 +121,12 @@ impl Pool {
         }
         Ok(&self.label)
     }
+}
+
+/// Return the age in seconds of a published offer whose validity has ended.
+pub(crate) fn expired_offer_age(raw: &str, now: i64) -> Option<i64> {
+    let pool: Pool = serde_json::from_str(raw).ok()?;
+    (now >= pool.expires_at).then(|| now.saturating_sub(pool.observed_at))
 }
 
 /// Keep administrative REST paths and runner config URLs bound to one repository.
@@ -173,33 +188,6 @@ pub(super) fn canary(slot: &str) -> Result<i32, String> {
     Ok(0)
 }
 
-/// Publish a fresh authenticated pool view. A failed proof or offline enrollment is visible in Actions.
-pub(super) fn publish() -> Result<i32, String> {
-    let (mut api, repo_id) = github()?;
-    let label = var("CI_QUEUE_POOL_LABEL");
-    let labels = canary_labels(&var("CI_QUEUE_CANARY_LABELS"))?;
-    let run_ids = var("CI_QUEUE_CANARY_RUNS");
-    let runs: Vec<u64> = serde_json::from_str(if run_ids.is_empty() { "[]" } else { &run_ids })
-        .map_err(|_| "CI_QUEUE_CANARY_RUNS must contain an array of successful canary run IDs")?;
-    let outcome = refresh(&mut api, repo_id, &label, &labels, &runs, || {
-        chrono::Utc::now().timestamp()
-    })?;
-    println!(
-        "{}",
-        serde_json::json!({
-            "item": ITEM, "run_id": var("GITHUB_RUN_ID"), "repository_id": repo_id,
-            "state": outcome.pool, "unavailable_runner_ids": outcome.unavailable,
-        })
-    );
-    if !outcome.unavailable.is_empty()
-        || (var("CI_SELF_HOSTED") == "1" && !outcome.pool.runners.iter().any(|r| r.online))
-    {
-        eprintln!("::error title=Queue runner offline::A pinned canary runner is offline or missing, or the enabled pool has no online enrollment");
-        return Ok(1);
-    }
-    Ok(0)
-}
-
 /// Output the pool only for a merge-group candidate with complete same-repository provenance.
 pub(super) fn select(event_path: &Path) -> Result<i32, String> {
     let now = chrono::Utc::now().timestamp();
@@ -252,14 +240,18 @@ fn selection(event_path: &Path, now: i64) -> Result<(Gh, Pool), &'static str> {
 /// Instantiate the GitHub adapter from the Actions repository context.
 fn github() -> Result<(Gh, u64), String> {
     let repo = var("GITHUB_REPOSITORY");
-    let id = var("GITHUB_REPOSITORY_ID")
-        .parse::<u64>()
-        .ok()
-        .filter(|id| *id > 0);
     if !repository_slug(&repo) {
         return Err("invalid GITHUB_REPOSITORY".into());
     }
-    Ok((Gh { repo }, id.ok_or("invalid GITHUB_REPOSITORY_ID")?))
+    Ok((Gh { repo }, repository_id(&var("GITHUB_REPOSITORY_ID"))?))
+}
+
+/// The authenticated canary and pool must name a positive repository ID.
+fn repository_id(raw: &str) -> Result<u64, String> {
+    raw.parse::<u64>()
+        .ok()
+        .filter(|id| *id > 0)
+        .ok_or_else(|| "invalid GITHUB_REPOSITORY_ID".into())
 }
 
 /// Read a GitHub or repository variable without printing its raw value.

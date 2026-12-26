@@ -1,0 +1,1 @@
+- **FEEDER-TICK-ENDS-BEFORE-ITS-DEADLINE:** A feeder tick no longer reads every ended run record several times: it reads its computer's records itself, opens an unchanged ended record once, and asks the spawner's listing for the other computers only. A `writers_unreadable` decision names the source in `unreadable_source`.

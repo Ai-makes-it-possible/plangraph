@@ -235,6 +235,132 @@ fn a_native_start_counts_an_earlier_start_and_refuses_an_unreadable_record() {
     assert_eq!(refused, "disk_low: run record run-ebroken cannot be read");
 }
 
+/// An earlier timestamp published after another start's scan still sees its disk reservation.
+#[test]
+fn start_scans_and_publishes_drives_under_the_same_admission_lock() {
+    let fixture = tempfile::tempdir().unwrap();
+    let state = fixture.path();
+    let late_path = state.join("runs/run-late/record.json");
+    let early_path = state.join("runs/run-early/record.json");
+    let mut late = json!({"run_id":"run-late","role":"implement","status":"running","started":20});
+    let mut early =
+        json!({"run_id":"run-early","role":"implement","status":"running","started":10});
+    let mount = state.join("build-small");
+    let lock_path = state.join(pg_spawnd::state::WRITER_ADMISSION_LOCK);
+    let choose = |others: &[Unbuilt], _: Option<&Placement>, _: &str| {
+        let size = room(&mount);
+        let demand = work_disks::start_demand(
+            size.total,
+            others.len(),
+            work_disks::HIGH_WATER_FREE_PERCENT,
+        );
+        if size.free < demand {
+            return Err(io::Error::new(
+                io::ErrorKind::StorageFull,
+                "disk_low: fixture drive",
+            ));
+        }
+        Ok(Drives {
+            work: None,
+            build: Some(Placement {
+                mount: Some(mount.clone()),
+                ..Default::default()
+            }),
+        })
+    };
+    fs::create_dir_all(late_path.parent().unwrap()).unwrap();
+    fs::write(&late_path, late.to_string()).unwrap();
+    reserve_drives_with(
+        state,
+        &late_path,
+        &mut late,
+        None,
+        state.join("late"),
+        |others, pin, host| {
+            assert!(others.is_empty());
+            assert!(pg_worker_core::lockfile::try_lock(&lock_path)
+                .unwrap()
+                .is_none());
+            choose(others, pin, host)
+        },
+    )
+    .unwrap();
+
+    fs::create_dir_all(early_path.parent().unwrap()).unwrap();
+    fs::write(&early_path, early.to_string()).unwrap();
+    assert_eq!(
+        reserve_drives_with(
+            state,
+            &early_path,
+            &mut early,
+            None,
+            state.join("early"),
+            choose
+        )
+        .unwrap_err(),
+        "disk_low: fixture drive"
+    );
+}
+
+/// A cancellation during disk selection prevents a stale request from reserving drives.
+#[test]
+fn native_start_preserves_cancellation_during_reservation() {
+    use pg_worker_core::run::lifecycle;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let state = fixture.path();
+    let path = state.join("runs/run-cancelled/record.json");
+    let mut record = json!({"run_id":"run-cancelled","run_kind":"native-codex",
+        "role":"implement","status":"running","started":10});
+    lifecycle::publish(state, &path, &record).unwrap();
+    let mut cancelled = record.clone();
+    cancelled["status"] = json!("cancelled");
+    cancelled["exit_code"] = json!(1);
+    cancelled["ended"] = json!(11);
+
+    let result = reserve_drives_with(
+        state,
+        &path,
+        &mut record,
+        None,
+        state.join("worktree"),
+        |_, _, _| {
+            lifecycle::publish_cancellation_projection(&path, &cancelled).unwrap();
+            Ok(Drives {
+                work: None,
+                build: Some(Placement::default()),
+            })
+        },
+    );
+    assert_eq!(result.unwrap_err(), "native startup cancelled");
+    assert_eq!(pg_spawnd::record_file::read_json(&path).unwrap(), cancelled);
+    assert_eq!(lifecycle::page(state, 0).unwrap()["next_cursor"], 2);
+}
+
+/// A cancellation after drive publication survives the refusal from the startup snapshot.
+#[test]
+fn native_start_preserves_cancellation_during_refusal() {
+    use pg_worker_core::run::lifecycle;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let state = fixture.path();
+    let path = state.join("runs/run-cancelled/record.json");
+    let reserved = json!({"run_id":"run-cancelled","run_kind":"native-codex",
+        "role":"implement","status":"running","started":10,
+        "cwd":state.join("worktree"),"cargo_build":Placement::default()});
+    lifecycle::publish(state, &path, &reserved).unwrap();
+    let mut cancelled = reserved.clone();
+    cancelled["status"] = json!("cancelled");
+    cancelled["exit_code"] = json!(1);
+    cancelled["ended"] = json!(11);
+    lifecycle::publish(state, &path, &cancelled).unwrap();
+
+    let result =
+        super::super::commands::refuse_start(reserved, &path, 8, "reservation lost".into());
+    assert_eq!(pg_spawnd::record_file::read_json(&path).unwrap(), cancelled);
+    assert_eq!(result.unwrap_err(), "native startup cancelled");
+}
+
 /// Standalone checks and queued writers reserve no disk space, even when they arrived first.
 #[test]
 fn a_native_start_does_not_reserve_space_for_queued_writers_or_standalone_checks() {

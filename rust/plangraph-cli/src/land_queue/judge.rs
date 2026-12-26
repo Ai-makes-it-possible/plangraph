@@ -1,11 +1,23 @@
 //! The landing rule (D-7658) over the facts of one head. No I/O: every refusal of one pull
 //! request is listed, and a head without any may be queued.
+use super::Items;
 use std::collections::BTreeSet;
 
 /// The most code pull requests the merge queue may hold (D-7449).
 pub(crate) const QUEUE_CAP: usize = 3;
 /// The line of a review that names every changed gate path and lost test.
 pub(crate) const SENTENCE: &str = "NO-CHECK-WEAKENED:";
+/// The line of a review that names gate paths as the planned addition of one item.
+const PLANNED: &str = "PLANNED-ADDITION:";
+
+/// What one counting review names for a change of gates or tests.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Sentence {
+    /// The names of one `NO-CHECK-WEAKENED:` line.
+    pub names: BTreeSet<String>,
+    /// The item and the paths of each `PLANNED-ADDITION:` line.
+    pub planned: Vec<(String, Vec<String>)>,
+}
 
 /// What the reviews of exactly one head say, outside the writer families only.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -14,8 +26,8 @@ pub(crate) struct Votes {
     pub counting: bool,
     /// Some review of the head has a HIGH finding.
     pub high: bool,
-    /// The names each `NO-CHECK-WEAKENED:` line of a counting review lists.
-    pub sentences: Vec<BTreeSet<String>>,
+    /// What each counting review names.
+    pub sentences: Vec<Sentence>,
 }
 
 /// A Rust test the head no longer has, by its file at the merge base and its name.
@@ -40,16 +52,75 @@ pub(crate) struct Listed {
     pub base_is_main: bool,
 }
 
+/// What a vote has to cover: the pull request's head or one part it joins.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Work {
+    pub keys: Vec<String>,
+    pub votes: Votes,
+    pub gate_paths: Vec<String>,
+    pub lost_tests: Vec<LostTest>,
+    /// The time of its oldest commit; `None` when that cannot be read.
+    pub since: Option<i64>,
+}
+
+impl Work {
+    /// Whether it changes no gate and loses no test, or one review names all of them. A planned
+    /// addition names gate paths only, for an item of this work that is older than the work.
+    fn covered(&self, known: &Items) -> bool {
+        let older = |item: &String| {
+            let created = known.get(item).copied().flatten();
+            self.keys.contains(item) && created.zip(self.since).is_some_and(|(at, work)| at < work)
+        };
+        (self.gate_paths.is_empty() && self.lost_tests.is_empty())
+            || self.votes.sentences.iter().any(|sentence| {
+                let names = &sentence.names;
+                let planned = |path| {
+                    let mut lines = sentence.planned.iter().filter(|(item, _)| older(item));
+                    lines.any(|(_, paths)| paths.contains(path))
+                };
+                self.gate_paths
+                    .iter()
+                    .all(|path| names.contains(path) || planned(path))
+                    && self.lost_tests.iter().all(|test| test.named(names))
+            })
+    }
+}
+
 /// What Git, the reviews and the checks say about one head.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Facts {
-    pub keys: Vec<String>,
-    pub votes: Votes,
+    pub head: Work,
+    /// The parts of a joined pull request; empty for every other one.
+    pub parts: Vec<Work>,
     pub ci_green: bool,
-    pub gate_paths: Vec<String>,
-    pub lost_tests: Vec<LostTest>,
     pub main_refused: bool,
     pub spec_only: bool,
+}
+
+impl Facts {
+    /// Whether every part of a join passes `test`.
+    fn each_part(&self, test: impl Fn(&Work) -> bool) -> bool {
+        !self.parts.is_empty() && self.parts.iter().all(test)
+    }
+
+    fn counting(&self) -> bool {
+        self.head.votes.counting || self.each_part(|part| part.votes.counting)
+    }
+
+    fn high(&self) -> bool {
+        self.head.votes.high || self.parts.iter().any(|part| part.votes.high)
+    }
+
+    /// The head's own reviews cover it, or each part's reviews cover that part and the parts
+    /// together account for everything the head changes.
+    fn covered(&self, known: &Items) -> bool {
+        let paths = |path| self.parts.iter().any(|part| part.gate_paths.contains(path));
+        let tests = |test| self.parts.iter().any(|part| part.lost_tests.contains(test));
+        self.head.covered(known)
+            || self.head.gate_paths.iter().all(paths)
+                && self.head.lost_tests.iter().all(tests)
+                && self.each_part(|part| part.covered(known))
+    }
 }
 
 /// What the queue and the receipts say about one head at the time it is judged.
@@ -62,32 +133,42 @@ pub(crate) struct Place {
     pub queued_code: usize,
 }
 
-/// The names a `NO-CHECK-WEAKENED:` line lists.
-pub(crate) fn sentence_names(answer: &str) -> Vec<BTreeSet<String>> {
-    pg_worker_core::review_split::unquoted_lines(answer)
-        .filter_map(|line| {
-            let line = line
-                .trim()
-                .trim_start_matches(['-', '*', ' '])
-                .strip_prefix(SENTENCE)?;
-            Some(
-                line.split(|c: char| c.is_whitespace() || c == ',' || c == ';')
-                    .map(|word| word.trim_matches(['`', '*']).trim_end_matches('.'))
-                    .filter(|word| !word.is_empty())
-                    .map(str::to_owned)
-                    .collect(),
-            )
-        })
-        .collect()
+/// The words of every line of a review that starts with `prefix`.
+fn listed<'a>(answer: &'a str, prefix: &'a str) -> impl Iterator<Item = Vec<String>> + 'a {
+    pg_worker_core::review_split::unquoted_lines(answer).filter_map(move |line| {
+        let line = line
+            .trim()
+            .trim_start_matches(['-', '*', ' '])
+            .strip_prefix(prefix)?;
+        Some(
+            line.split(|c: char| c.is_whitespace() || c == ',' || c == ';')
+                .map(|word| word.trim_matches(['`', '*']).trim_end_matches('.'))
+                .filter(|word| !word.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        )
+    })
 }
 
-/// Whether a head that changes gates or loses tests has a review that names all of them.
-fn sentence_covers(facts: &Facts) -> bool {
-    (facts.gate_paths.is_empty() && facts.lost_tests.is_empty())
-        || facts.votes.sentences.iter().any(|names| {
-            facts.gate_paths.iter().all(|path| names.contains(path))
-                && facts.lost_tests.iter().all(|test| test.named(names))
+/// What one review names: a sentence per `NO-CHECK-WEAKENED:` line, each with its planned
+/// additions.
+pub(crate) fn sentences(answer: &str) -> Vec<Sentence> {
+    let planned: Vec<_> = listed(answer, PLANNED)
+        .filter_map(|mut words| (words.len() > 1).then(|| (words.remove(0), words)))
+        .collect();
+    let mut lines: Vec<BTreeSet<String>> = listed(answer, SENTENCE)
+        .map(|words| words.into_iter().collect())
+        .collect();
+    if lines.is_empty() && !planned.is_empty() {
+        lines.push(BTreeSet::new());
+    }
+    lines
+        .into_iter()
+        .map(|names| Sentence {
+            names,
+            planned: planned.clone(),
         })
+        .collect()
 }
 
 /// The refusals that hold without reading anything but the list.
@@ -107,17 +188,18 @@ pub(crate) fn judge(
     listed: &Listed,
     facts: &Facts,
     place: Place,
-    known: &BTreeSet<String>,
+    known: &Items,
 ) -> Vec<&'static str> {
     let mut refusals = listed_refusals(listed);
-    let named = !facts.keys.is_empty() && facts.keys.iter().all(|key| known.contains(key));
+    let keys = &facts.head.keys;
+    let named = !keys.is_empty() && keys.iter().all(|key| known.contains_key(key));
     refusals.extend(
         [
             ("no-item", !named),
-            ("no-vote", !facts.votes.counting),
-            ("high", facts.votes.high),
+            ("no-vote", !facts.counting()),
+            ("high", facts.high()),
             ("ci", !facts.ci_green),
-            ("gate-sentence", !sentence_covers(facts)),
+            ("gate-sentence", !facts.covered(known)),
             ("main-red", facts.main_refused),
             (
                 "queue-full",

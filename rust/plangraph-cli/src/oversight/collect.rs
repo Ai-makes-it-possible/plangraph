@@ -367,29 +367,3 @@ fn remote_before(target: &Target, role: &str, deadline: Option<Instant>) -> Resu
         .map_err(|e| format!("remote inbox unavailable: {e}"))?;
     String::from_utf8(bytes).map_err(|_| "remote inbox is not UTF-8".into())
 }
-
-/// Attempt delivery once per urgent transition and keep failures visible.
-pub(super) fn notify_transitions(
-    findings: &[Finding],
-    mut send: impl FnMut(&str, &str) -> Result<(), String>,
-) -> Vec<(String, String)> {
-    let mut failures = Vec::new();
-    for finding in findings {
-        let message = one_line(
-            &format!(
-                "URGENT {} {} {}",
-                finding.id, finding.check, finding.summary
-            ),
-            300,
-        );
-        for role in &finding.to {
-            if let Err(error) = send(role, &message) {
-                failures.push((
-                    finding.id.clone(),
-                    one_line(&pg_worker_core::redact::redact(&error), 150),
-                ));
-            }
-        }
-    }
-    failures
-}

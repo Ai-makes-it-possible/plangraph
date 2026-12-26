@@ -118,6 +118,22 @@ test("a task without options offers no Done, and what is not asked yet still tak
   await expect(page.getByTestId("your-answer")).toHaveText("Your answer: Done")
 })
 
+test("a later item with a deadline says, for a day after it, what happens without an answer", async ({ app, page }) => {
+  const dated = (id: string, description: string, choices: object) =>
+    item("harbour", id, "open", "SIGNS", ["PAINT"], { ...owner, kind: "question", title: `Question ${id}`, description, choices: { deadline: "2099-01-01", ...choices } })
+  const taken = dated("H-TAKEN", "", { options: [option("hemp", "Hemp", "Cheap.")], default: "hemp" })
+  const none = dated("H-NONE", "Decision parts:\nNo default: the sign stays in the shed.\nLive: no", { options: [] })
+  await open([...later(), taken, none], app, page)
+  for (const [key, then] of [["H-TAKEN", "this is taken: Hemp."], ["H-NONE", ": the sign stays in the shed."]]) {
+    await app.open(`#/questions/harbour:${key}`)
+    await expect(page.getByTestId("later-reason")).toHaveText("Waits for Paint the signs.")
+    for (const role of ["radio", "checkbox"] as const) await expect(page.getByRole(role)).toHaveCount(0)
+    await page.getByLabel("Later, remind me on").fill("2099-05-04")
+    const sentence = then!.startsWith(":") ? `Without your answer${then}` : `Without your answer ${then}`
+    await expect(page.getByTestId("deadline-before")).toHaveText(`The deadline is 2099-01-01, before that day. ${sentence}`)
+  }
+})
+
 test("the text of a waiting question stands open above the answers; once answered it is folded", async ({ app, page }) => {
   await open(asked(), app, page, "#/questions/harbour:Q-BARE")
   const text = page.getByTestId("question-text")

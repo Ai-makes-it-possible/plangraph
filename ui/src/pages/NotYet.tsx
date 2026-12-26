@@ -1,7 +1,8 @@
 /** The two ways out of a question that are no answer: later, or tell me more. Of a closed one only what is pending can be taken back. */
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
-import { digest, reminding, type LaterRequest, type MoreRequest } from "@/data/owner"
+import { reminding } from "@/data/owner"
+import { digest, type LaterRequest, type MoreRequest } from "@/data/send"
 import type { Answers } from "@/data/useAnswers"
 import type { Owner } from "@/data/useOwner"
 import { slotOf } from "@/data/viewer"
@@ -63,6 +64,7 @@ export function NotYet({ question, owner, learn, closed = false }: { question: Q
     const words = kept.kind === "later" ? kept.request.day : kept.request.text
     if (words) (kept.kind === "later" ? setDay : setText)(outcome.kind === "saved" ? "" : words)
     if (outcome.kind === "refused") return setSaid(`Not saved: ${outcome.reason}`)
+    if (!service.current()) return
     if (outcome.kind === "changed") learn(key, outcome.question)
     if (outcome.kind === "saved") {
       setSaid("Saved")

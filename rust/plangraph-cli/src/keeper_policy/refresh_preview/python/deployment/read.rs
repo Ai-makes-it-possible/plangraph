@@ -259,6 +259,18 @@ unsafe extern "C" fn show_text(original: Raw, args: Raw) -> Raw {
             return Ok(None);
         };
         let row = args.tuple_at(0)?;
+        let note = row.method("get", &[&py.text("note")?])?;
+        let text = if note.truth()? {
+            let note = py.decode(&note)?;
+            let first = note.lines().next().unwrap_or_default();
+            let length = note.chars().count();
+            py.text(&format!(
+                "{}\nnote ({length} chars): {first}\n",
+                py.decode(&text)?.trim_end()
+            ))?
+        } else {
+            text
+        };
         let deployment = row.method("get", &[&py.text("deployment")?])?;
         if !deployment.truth()? {
             return Ok(Some(text));

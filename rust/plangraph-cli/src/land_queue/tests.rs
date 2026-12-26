@@ -1,7 +1,7 @@
 //! The tick against stored GitHub answers, a real repository and stored review records.
-mod fixture;
+pub(super) mod fixture;
 
-use fixture::{refusals, seat, Admission, Fixture, ITEM};
+use fixture::{forge::MergeRun, refusals, seat, Admission, Fixture, ITEM};
 use serde_json::{json, Value};
 use std::fs;
 
@@ -71,6 +71,7 @@ fn a_fourth_code_pull_request_waits_and_a_spec_one_does_not() {
         fit(&mut fixture, number, &format!("src/{number}.txt"));
     }
     fixture.forge.queue = vec![1, 2];
+    fixture.forge.runs.insert(1, MergeRun::placed(9));
     fs::create_dir_all(fixture.state("")).unwrap();
     let held = crate::atomic::lock(&fixture.state("tick")).unwrap();
     assert!(

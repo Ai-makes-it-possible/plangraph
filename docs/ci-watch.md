@@ -119,6 +119,9 @@ has a 60-second limit. A reading that fails, including a rate limit, changes
 nothing and prints `merge runs left alone: ...`. A red run whose branch still
 exists runs to its end. `--dry-run` only names the runs.
 
+The land queue tick uses the same two readings and receipt format for these runs and
+for runs of replaced or closed pull request heads ([land-queue](land-queue.md#runs-nobody-needs)).
+
 With the five-minute timer a gone run is cancelled about six minutes after both
 its branch and its queue entry are gone, plus GitHub's answer time.
 

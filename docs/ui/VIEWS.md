@@ -117,10 +117,9 @@ runs it at 1440x900, 1024x768 and 390x844 unless the line names a size.
 ## 7. Decisions
 
 - Purpose: the decision log: what was decided, by whom, when and what it touches.
-- Shows: one row per D-row: id, text, attribute human or agent, actor, time, linked items (each a link), superseded or edited
-  marker.
-- Does: filter by attribute, project and time; search the text; edit a decision (operator only, `plangraph:PG-DEC-EDIT-NOTICE`).
-- [V-DEC-1] Attribute and actor come from keeper decision records (`plangraph:PG-DEC-ATTRIBUTION`), not from heuristics in the page.
+- Shows: one row per published D-row at `#/decisions` with id, text, attribution, actor, time and links to its published items. Each decision has its own address at `#/decisions/<id>`.
+- Filters for project, who decided, inclusive UTC dates and text search are in the address. Edited and superseded markers appear when recorded. Editing is tracked by `plangraph:PG-DEC-EDIT-NOTICE`.
+- [V-DEC-1] `plan.json` can supply `decisions[]` records with `id`, `attribute` (`human` or `agent`), `actor`, `timestamp` and linked item keys in `items`. Citations from published evidence and answers and text from `decision_text` are also listed. Attribution says “Not recorded” when the field is absent. A citation timestamp is labeled as evidence. Keeper record publication and backfill remain with `plangraph:PG-DEC-ATTRIBUTION`.
 - [V-DEC-2] An edit shows the previous text, the editor and the time (hash-chained event); agents that read the item see the
   changed-since marker.
 - [V-DEC-3] Without the operator principal, the edit control is not shown.
@@ -153,3 +152,29 @@ runs it at 1440x900, 1024x768 and 390x844 unless the line names a size.
 
 - Shows: text size, theme, node budget and other toggles. Every toggle shown has an effect; a toggle without one is removed.
 - [V-SET-1] Changing a setting does not reset the graph (no collapse, no viewport change).
+
+## Legacy view and address inventory
+
+The old page codec also accepts these fields in the query string. Selection and a
+specific project can carry over independently of the old tab. A missing entry keeps
+the old publisher switch available.
+
+<!-- old-view-inventory -->
+| Old view | Old address | New view | Test |
+| --- | --- | --- | --- |
+| Graph | `#pg=graph`, `#v=graph`, `fp=`, `op=`, `oph=` | Projects and `#/project/<project>` | `graph.spec.ts`, `route.test.ts` |
+| Graph expansion state | `gc=`, `cph=`, `cpr=`, `ex=` | missing | missing |
+| Graph filters | `fpr=`, `fph=`, `fst=`, `fow=`, `fop=`, `fl=`, `em=`, `mm=` | One project carries across from `fpr=`. Other old filters are missing. | missing |
+| Sidebar | `sb=`, `so=` | missing | missing |
+| Table | `#v=table`, `#pg=table`, `t_*` | missing | missing |
+| Needs you | `#pg=needs`, `n_*` | missing | missing |
+| Activity | `#pg=activity`, `a_*` | missing | missing |
+| Progress | `#pg=progress` | missing | missing |
+| Hosts | `#pg=hosts` | `#/now` | `now.spec.ts`, `route.test.ts` |
+| Agents | `#pg=agents` | `#/now` | `now.spec.ts`, `route.test.ts` |
+| Knowledge | `#pg=knowledge` | missing | missing |
+| Settings | `#pg=settings` | `#/settings`, legacy tab address missing | missing |
+| Details | `#sel=<key>` or `?sel=<key>` | Item within its project | `details.spec.ts`, `route.test.ts` |
+| Decisions | Decision details in the old plan | missing | missing |
+| Global search | `#q=<text>` | Search is available, legacy search address missing | missing |
+| Unqualified start | `/`, `/plan-cdn.html`, empty hash | `/next/` | `connected::tests::old_address_requires_a_page_or_exact_redirect` |

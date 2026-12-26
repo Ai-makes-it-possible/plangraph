@@ -186,9 +186,24 @@ fn launch_slot(
     legs: &[Value],
     start: &mut impl FnMut(&Args, Value) -> Result<Value, ToolError>,
 ) -> Result<Value, ToolError> {
+    let mut failure = None;
     for (index, leg) in legs.iter().enumerate() {
+        // The list this slot retries is filtered here, again before each launch.
+        let (open, skipped) = crate::review_part_executor::stop::open_legs(state, args, legs);
+        let is_open = |one: &Value| open.iter().any(|row| row["id"] == one["id"]);
+        if !is_open(leg) {
+            if let Some(one) = skipped.iter().find(|one| one["leg"] == leg["id"]) {
+                plan["first_leg"] = leg.clone();
+                let reason = one["reason"].as_str().unwrap_or_default();
+                crate::spawn::push_route_skip(&mut plan, reason, one["refusal_run"].clone());
+            }
+            continue;
+        }
         plan["first_leg"] = leg.clone();
-        plan["legs"] = json!(legs[index..]);
+        plan["legs"] = json!(legs[index..]
+            .iter()
+            .filter(|one| is_open(one))
+            .collect::<Vec<_>>());
         bind_coverage(&mut plan, &args[SELECTED_GROUP], leg)?;
         let error = match start(args, plan.clone()) {
             Ok(receipt) => return Ok(receipt),
@@ -197,29 +212,33 @@ fn launch_slot(
         let can_advance = is_unavailable(&error);
         let detail = error.into_error_data();
         crate::spawn::push_route_skip(&mut plan, &detail.message, Value::Null);
-        if !can_advance || index + 1 == legs.len() {
-            plan["first_leg"] = legs[0].clone();
-            plan["legs"] = json!(legs);
-            bind_coverage(&mut plan, &args[SELECTED_GROUP], &legs[0])?;
-            let diff = &args["card"]["diff_ref"];
-            return crate::spawn::save(
-                state,
-                host,
-                json!({
-                    "role":"review", "chosen_leg":legs[0], "plan":plan,
-                    "seat_group":args[SELECTED_GROUP], "exit_code":detail.data.as_ref().map_or(json!(2), |data| data["exit_code"].clone()),
-                    "refusal":detail.data.as_ref().map_or(Value::Null, |data| data["type"].clone()),
-                    "reason":"review_seat_prelaunch", "error":detail.message,
-                    "card_hash":crate::pyjson::card_hash(&args["card"]),
-                    "head_sha":diff.get("head_sha").or_else(|| diff.get("head")),
-                }),
-                Status::Refused,
-            );
+        failure = Some(detail);
+        if !can_advance {
+            break;
         }
     }
-    Err(ToolError::Internal(
-        "selected review slot has no leg".into(),
-    ))
+    let Some(detail) = failure else {
+        return Err(ToolError::Internal(
+            "selected review slot has no leg".into(),
+        ));
+    };
+    plan["first_leg"] = legs[0].clone();
+    plan["legs"] = json!(legs);
+    bind_coverage(&mut plan, &args[SELECTED_GROUP], &legs[0])?;
+    let diff = &args["card"]["diff_ref"];
+    crate::spawn::save(
+        state,
+        host,
+        json!({
+            "role":"review", "chosen_leg":legs[0], "plan":plan,
+            "seat_group":args[SELECTED_GROUP], "exit_code":detail.data.as_ref().map_or(json!(2), |data| data["exit_code"].clone()),
+            "refusal":detail.data.as_ref().map_or(Value::Null, |data| data["type"].clone()),
+            "reason":"review_seat_prelaunch", "error":detail.message,
+            "card_hash":crate::pyjson::card_hash(&args["card"]),
+            "head_sha":diff.get("head_sha").or_else(|| diff.get("head")),
+        }),
+        Status::Refused,
+    )
 }
 
 #[cfg(test)]

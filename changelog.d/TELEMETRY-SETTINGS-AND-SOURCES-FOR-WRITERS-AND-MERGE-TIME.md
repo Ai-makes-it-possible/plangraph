@@ -1,0 +1,1 @@
+Page Telemetry shows time to merge for queue pull requests and writers at work per hour and computer, and names a source that is missing or out of date in place of an empty chart. Setup adds the run folder to the throughput settings, also to a file that exists.

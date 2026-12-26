@@ -11,6 +11,7 @@ use crate::run::{
 };
 use serde_json::Value;
 use std::{
+    borrow::Cow,
     fs, io,
     path::{Path, PathBuf},
     time::Instant,
@@ -300,7 +301,7 @@ pub(super) fn select(
     snapshot: &Snapshot,
     runs: &[Run],
     group: u32,
-) -> Result<Selection, &'static str> {
+) -> Result<Selection, Cow<'static, str>> {
     let members: Vec<_> = snapshot
         .processes
         .values()
@@ -326,7 +327,7 @@ pub(super) fn select(
         .values()
         .any(|p| p.stat.session == first.stat.session && !p.stat.exited() && p.stat.tty != 0)
     {
-        return Err("interactive or ambiguous process group");
+        return Err("interactive or ambiguous process group".into());
     }
     let relevant: Vec<_> = runs
         .iter()
@@ -343,7 +344,7 @@ pub(super) fn select(
             .and_then(|path| path.extension())
             .is_some_and(|ext| ext == "service")
     {
-        return Err("live supervising service cannot be excluded");
+        return Err("live supervising service cannot be excluded".into());
     }
     if let [run] = relevant.as_slice() {
         if !run.released(snapshot)
@@ -353,7 +354,7 @@ pub(super) fn select(
                     || !run.in_activation(p, snapshot)
             })
         {
-            return Err("run still owns the group or activation is uncertain");
+            return Err("run still owns the group or activation is uncertain".into());
         }
         if watcher.is_none() && members.iter().all(|p| run.owns(p, snapshot, policy)) {
             return Ok(selected(&members, Some(run), None));
@@ -362,9 +363,9 @@ pub(super) fn select(
         return Ok(selected(&members, Some(run), orphan.watcher));
     }
     if !relevant.is_empty() || members.iter().any(|p| p.owner.is_some()) {
-        return Err("conflicting or unknown run ownership");
+        return Err("conflicting or unknown run ownership".into());
     }
-    orphan(policy, snapshot, &members, watcher)
+    Ok(orphan(policy, snapshot, &members, watcher)?)
 }
 
 /// Record only the members covered by this proof.

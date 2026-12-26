@@ -1,4 +1,5 @@
 //! Register out-of-process harnesses in the host lifecycle journal.
+pub use crate::state::WRITER_ADMISSION_LOCK;
 pub use crate::unix_process::pid_gone;
 use pg_worker_core::run::{
     finalize::now,
@@ -41,7 +42,12 @@ pub struct Registered {
 }
 
 impl Registered {
+    /// Register an external writer under the host writer admission lock.
     pub fn start(state: PathBuf, mut record: Value) -> io::Result<Self> {
+        // The native writer admission counts and saves under this lock: a registration lands
+        // before its count or after its record, never between them.
+        fs::create_dir_all(&state)?;
+        let _admission = crate::state::writer_admission_lock(&state).map_err(io::Error::other)?;
         let id = new_run_id();
         let path = run_dir(&state, &id)
             .map_err(io::Error::other)?
@@ -331,6 +337,25 @@ mod tests {
         record["session_id"] = Value::Null;
         record["external_owner"] = process_identity(process::id());
         assert!(fleet_outcome(&record, &[], 1060.0).is_none());
+    }
+
+    #[test]
+    fn a_hand_start_registers_only_after_the_native_admission_releases_its_lock() {
+        let state = tempfile::tempdir().unwrap();
+        let held = pg_worker_core::lockfile::try_lock(&state.path().join(WRITER_ADMISSION_LOCK))
+            .unwrap()
+            .unwrap();
+        let path = state.path().to_owned();
+        let start = std::thread::spawn(move || {
+            let record = json!({"run_kind":"fleet-session", "role":"implement", "host":"fixture"});
+            Registered::start(path, record).map(|run| run.id().to_owned())
+        });
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let registered = || fs::read_dir(state.path().join("runs")).map_or(0, Iterator::count);
+        assert_eq!(registered(), 0, "registered under a held admission lock");
+        drop(held);
+        start.join().unwrap().unwrap();
+        assert_eq!(registered(), 1);
     }
 
     #[test]

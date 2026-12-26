@@ -1,6 +1,7 @@
 import { readAgents, type AgentsFile } from "./agents"
 import { isClosed, isRule } from "@/model/counts"
 import { isRaw, list, need, num, raw, str, strings, type Raw } from "./check"
+import { readDeploymentProgress, readDeploymentStatus, type DeploymentCounts, type DeploymentStatus } from "./deployment"
 
 export const STATES = ["open", "claimed", "in_review", "done", "cancelled"] as const
 export type ItemState = (typeof STATES)[number]
@@ -51,12 +52,18 @@ export interface Item {
   title: string
   description: string
   state: ItemState
+  deploymentStatus: DeploymentStatus
   track: string | null
   priority: number | null
   dependsOn: string[]
   doneCriteria: string | null
   waitsOnOperator: boolean
   role: string | null
+  owner: string | null
+  reviewTier: string | null
+  estimateHours: number | null
+  designRef: string | null
+  knowledgeRefs: string[]
   /** Such as "decision": a record, which waits for nobody. */
   kind: string | null
   choices: Choices | null
@@ -76,6 +83,7 @@ export interface Item {
   createdAt: string | null
   updatedAt: string | null
   doneAt: string | null
+  cancelReason: string | null
 }
 
 export interface HostSample {
@@ -85,10 +93,24 @@ export interface HostSample {
   diskFreeBytes: number | null
 }
 
+export interface DecisionRecord {
+  id: string
+  text: string | null
+  project: string | null
+  items: string[]
+  attribute: "human" | "agent" | null
+  actor: string | null
+  at: string | null
+  edited: boolean
+  superseded: boolean
+}
+
 export interface PlanFile {
   generated: string | null
+  keeperReadAt: string | null
   headSeq: number | null
   items: Item[]
+  deploymentProgress: Map<string, DeploymentCounts>
   /** Entries of `items` that could not be read. */
   unreadable: number
   fleet: HostSample[]
@@ -99,6 +121,7 @@ export interface PlanFile {
   agentsViewUnread: boolean
   /** The text of decisions by their id. */
   decisionText: Map<string, string>
+  decisions: DecisionRecord[]
   /** "owner/name" on GitHub by the name a reference uses; the only source of an address. */
   repositories: Map<string, string>
 }
@@ -158,6 +181,24 @@ export const withQuestion = (item: Item, question: Raw): Item => ({ ...item, ...
 const textsBy = (value: unknown, usable: (text: string) => boolean) =>
   new Map(Object.entries(raw(value)).filter((e): e is [string, string] => typeof e[1] === "string" && usable(e[1])))
 
+/** The published D-row identifier used by decision records, evidence and answers. */
+export const isDecisionId = (id: string) => /^D-\d+$/.test(id)
+
+/** Read attribution only from explicit fields of a published decision record. */
+function readDecisions(value: unknown): DecisionRecord[] {
+  return list(value).flatMap((entry) => {
+    const row = raw(entry)
+    const id = str(row.id)
+    if (!id || !isDecisionId(id)) return []
+    const attribute = row.attribute === "human" || row.attribute === "agent" ? row.attribute : null
+    return [{
+      id, text: str(row.text), project: str(row.project), items: strings(row.items),
+      attribute, actor: str(row.actor), at: str(row.timestamp) ?? str(row.date),
+      edited: row.edited === true, superseded: row.superseded === true,
+    }]
+  })
+}
+
 function readEvidence(value: unknown): Evidence {
   const entry = raw(value)
   const ref = raw(entry.ref)
@@ -192,12 +233,18 @@ function readItem(value: Raw): Item | null {
     key,
     ...readQuestion(value),
     state,
+    deploymentStatus: readDeploymentStatus(value.deployment_status),
     track: str(value.track),
     priority: num(value.priority),
     dependsOn: strings(value.depends_on),
     doneCriteria: str(value.done_criteria),
     waitsOnOperator: value.waits_on_operator === true,
     role: str(value.role),
+    owner: str(value.owner),
+    reviewTier: str(value.review_tier),
+    estimateHours: num(value.estimate_h),
+    designRef: str(value.design_ref),
+    knowledgeRefs: strings(value.kg_refs),
     kind: str(value.kind),
     wait: value.wait === "answer" || value.wait === "task" ? value.wait : null,
     waitsOn: null,
@@ -215,9 +262,21 @@ function readItem(value: Raw): Item | null {
     createdAt: str(value.created_at),
     updatedAt: str(value.updated_at),
     doneAt: str(value.done_at),
+    cancelReason: null,
   }
 }
 
+/** The activity window may contain the reason recorded by the Keeper. */
+function cancellations(activity: unknown) {
+  const reasons = new Map<string, string | null>()
+  for (const entry of list(activity)) {
+    const { key, type, reason } = raw(entry)
+    if (type === "cancelled" && typeof key === "string") reasons.set(key, str(reason)?.trim() || null)
+  }
+  return reasons
+}
+
+/** Read the published plan and index the facts shared by its views. */
 export function readPlan(value: unknown): PlanFile {
   const file = need(value, "items")
   const entries = list(file.items)
@@ -225,7 +284,9 @@ export function readPlan(value: unknown): PlanFile {
   // A key that stands in two rows is one item, so that counts, lists and its address agree; the later row holds.
   const byKey = new Map(read.map((item) => [item.key, item]))
   const items = [...byKey.values()]
+  const reasons = cancellations(file.activity)
   for (const item of items) {
+    if (item.state === "cancelled") item.cancelReason = reasons.get(item.key) ?? null
     item.waitsOn =
       item.dependsOn.find((key) => {
         const on = key === item.key ? undefined : byKey.get(key)
@@ -246,8 +307,10 @@ export function readPlan(value: unknown): PlanFile {
   return {
     fleetUnread: hosts !== undefined && !Array.isArray(hosts),
     generated: str(file.generated),
+    keeperReadAt: str(file.keeper_read_at),
     headSeq: num(file.head_seq),
     items,
+    deploymentProgress: readDeploymentProgress(file.deployment_progress),
     unreadable: entries.length - read.length,
     fleet: list(raw(file.fleet).hosts)
       .map(raw)
@@ -265,6 +328,7 @@ export function readPlan(value: unknown): PlanFile {
     agentsView,
     agentsViewUnread,
     decisionText: textsBy(file.decision_text, (text) => text.trim() !== ""),
+    decisions: readDecisions(file.decisions),
     repositories: textsBy(file.repositories, (name) => REPOSITORY.test(name)),
   }
 }
