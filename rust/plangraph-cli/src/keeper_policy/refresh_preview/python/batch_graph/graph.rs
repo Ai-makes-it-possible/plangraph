@@ -117,8 +117,7 @@ impl Graph {
     }
 
     /// Make an independent list with immutable views or detached mutable rows.
-    pub(super) fn copy(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        let mode = borrow::mode();
+    pub(super) fn copy(&self, py: Python<'_>, mode: borrow::Rows) -> PyResult<Py<PyAny>> {
         let deepcopy = py.import("copy")?.getattr("deepcopy")?;
         let mut rows = Vec::with_capacity(self.rows.len());
         for (key, row) in &self.rows {

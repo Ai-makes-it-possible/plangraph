@@ -1,8 +1,10 @@
 //! Keep SQL as the source of truth, including writes since the last graph read.
-use super::{baseline::Validated, descriptor, graph::Graph, Interpreter, ACTIVE};
+use super::{baseline::Validated, borrow, graph::Graph, sql::untracked_write, ACTIVE};
+#[cfg(test)]
+use pyo3::types::{PyCFunction, PyString};
 use pyo3::{
     prelude::*,
-    types::{PyCFunction, PyDict, PyString, PyTuple},
+    types::{PyDict, PyTuple},
 };
 use std::{
     collections::BTreeSet,
@@ -10,6 +12,7 @@ use std::{
 };
 
 /// Whether the original connection uses the Postgres adapter.
+#[cfg(test)]
 pub(super) fn postgres(conn: &Bound<'_, PyAny>) -> bool {
     conn.getattr("backend")
         .and_then(|value| value.extract::<String>())
@@ -18,29 +21,36 @@ pub(super) fn postgres(conn: &Bound<'_, PyAny>) -> bool {
 
 /// Return the position only if the backend can answer it.
 pub(super) fn position(conn: &Bound<'_, PyAny>) -> Option<String> {
-    if postgres(conn) {
-        conn.call_method1("execute", ("SELECT pg_current_snapshot()::text",))
-            .and_then(|cursor| cursor.call_method0("fetchone"))
-            .and_then(|row| row.get_item(0))
-            .and_then(|value| value.extract())
-            .ok()
-    } else {
-        let version = conn
-            .call_method1("execute", ("PRAGMA data_version",))
-            .and_then(|cursor| cursor.call_method0("fetchone"))
-            .and_then(|row| row.get_item(0))
-            .and_then(|value| value.extract::<i64>())
-            .ok()?;
-        let own = conn
-            .getattr("total_changes")
-            .and_then(|value| value.extract::<i64>())
-            .ok()?;
-        Some(format!("{version}:{own}"))
+    #[cfg(test)]
+    if !postgres(conn) {
+        return sqlite_position(conn);
     }
+    conn.call_method1("execute", ("SELECT pg_current_snapshot()::text",))
+        .and_then(|cursor| cursor.call_method0("fetchone"))
+        .and_then(|row| row.get_item(0))
+        .and_then(|value| value.extract())
+        .ok()
+}
+
+/// Include writes made through both the fixture connection and a second connection.
+#[cfg(test)]
+fn sqlite_position(conn: &Bound<'_, PyAny>) -> Option<String> {
+    let version = conn
+        .call_method1("execute", ("PRAGMA data_version",))
+        .and_then(|cursor| cursor.call_method0("fetchone"))
+        .and_then(|row| row.get_item(0))
+        .and_then(|value| value.extract::<i64>())
+        .ok()?;
+    let own = conn
+        .getattr("total_changes")
+        .and_then(|value| value.extract::<i64>())
+        .ok()?;
+    Some(format!("{version}:{own}"))
 }
 
 /// Recover from a failed position read without leaving Postgres's transaction aborted.
 fn position_in_transaction(conn: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
+    #[cfg(test)]
     if !postgres(conn) {
         return Ok(position(conn));
     }
@@ -82,6 +92,7 @@ impl BatchConnection {
     }
 
     /// Postgres executes through the native class hook, on its original instance.
+    #[cfg(test)]
     pub(super) fn postgres(&self, py: Python<'_>) -> bool {
         let conn = self.conn.bind(py);
         py.import("plangraph.keeper.db_pg")
@@ -91,6 +102,7 @@ impl BatchConnection {
     }
 
     /// Install one execute callable on a proxy over the original DB connection.
+    #[cfg(test)]
     pub(super) fn proxy(self: &Arc<Self>, store: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let py = store.py();
         let proxy = store.getattr("_native_batch_connection_type")?.call0()?;
@@ -123,6 +135,17 @@ impl BatchConnection {
         Ok(proxy.unbind())
     }
 
+    /// Borrow prefetched rows without consuming the later transaction baseline.
+    pub(super) fn early_items(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let state = self.state.lock().unwrap();
+        state
+            .early
+            .as_ref()
+            .filter(|_| !state.active)
+            .map(|graph| graph.copy(py, borrow::Rows::ReadOnly))
+            .transpose()
+    }
+
     /// Scope graph replies to the active transaction and load before the first read.
     pub(super) fn items(&self, store: &Bound<'_, PyAny>) -> PyResult<Option<Py<PyAny>>> {
         if !self.in_transaction() {
@@ -130,7 +153,7 @@ impl BatchConnection {
         }
         self.with_graph(store, |graph| {
             let py = store.py();
-            let copy = graph.copy(py)?;
+            let copy = graph.copy(py, borrow::mode())?;
             if let Some(problems) = graph.problems.take() {
                 self.state.lock().unwrap().baseline = Some((copy.clone_ref(py), problems));
             }
@@ -284,16 +307,17 @@ pub(super) fn postgres_execute(
 }
 
 /// Forward connection attributes that the batch does not replace.
-pub(super) fn proxy_type<'py>(
-    interpreter: &Interpreter,
-    py: Python<'py>,
-) -> PyResult<Bound<'py, PyAny>> {
+#[cfg(test)]
+pub(super) fn proxy_type(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
     let forward = PyCFunction::new_closure(py, None, None, |args, _| {
         let name = args.get_item(1)?.cast_into::<PyString>()?;
         Ok::<_, PyErr>(args.get_item(0)?.getattr("_conn")?.getattr(name)?.unbind())
     })?;
     let methods = PyDict::new(py);
-    methods.set_item("__getattr__", descriptor(interpreter, &forward)?)?;
+    let forward = py
+        .import("functools")?
+        .call_method1("partialmethod", (forward,))?;
+    methods.set_item("__getattr__", forward)?;
     py.import("builtins")?.getattr("type")?.call1((
         "NativeBatchConnection",
         pyo3::types::PyTuple::empty(py),
@@ -330,13 +354,4 @@ fn sets_column(sql: &str, column: &str) -> bool {
                 .filter_map(|assignment| assignment.split_once('='))
                 .any(|(name, _)| name.trim() == column)
         })
-}
-
-/// Drop the held graph for a graph mutation outside the recognized Keeper statements.
-fn untracked_write(sql: &str) -> bool {
-    !sql.starts_with("SELECT ")
-        && !sql.starts_with("PRAGMA ")
-        && sql
-            .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
-            .any(|word| matches!(word, "ITEMS" | "EDGES"))
 }

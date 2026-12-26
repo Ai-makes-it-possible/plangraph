@@ -6,7 +6,6 @@ use pyo3::{
 };
 use std::{
     collections::BTreeMap,
-    ffi::CString,
     sync::{Arc, Mutex},
 };
 use tempfile::tempdir;
@@ -21,10 +20,9 @@ pub(super) fn exercise(interpreter: &Interpreter, postgres: bool) {
 fn check_foreign_commit(py: Python<'_>, postgres: bool) -> PyResult<()> {
     let temp = tempdir()?;
     let path = temp.path().join("fixture.db");
-    let vars = PyDict::new(py);
-    py.run(&CString::new(fixture::FIXTURE).unwrap(), Some(&vars), None)?;
-    let fixture = if postgres {
-        let open = vars.get_item("db")?.unwrap().getattr("open_db")?;
+    let (foreign, raw) = if postgres {
+        let db = py.import("plangraph.keeper.db")?;
+        let open = db.getattr("open_db")?;
         let options = PyDict::new(py);
         options.set_item("create", true)?;
         let raw = open.call((&path,), Some(&options))?;
@@ -32,32 +30,16 @@ fn check_foreign_commit(py: Python<'_>, postgres: bool) -> PyResult<()> {
         options.set_item("schema", raw.getattr("schema")?)?;
         (open.call((&path,), Some(&options))?, raw)
     } else {
-        let raw = vars.get_item("open_sqlite")?.unwrap().call1((&path,))?;
-        let sqlite = vars.get_item("sqlite3")?.unwrap();
-        let settings = PyDict::new(py);
-        settings.set_item("isolation_level", py.None())?;
-        let foreign = sqlite.getattr("connect")?.call((&path,), Some(&settings))?;
-        let collate = PyCFunction::new_closure(py, None, None, |args, _| -> PyResult<i32> {
-            let left = args.get_item(0)?.extract::<String>()?;
-            let right = args.get_item(1)?.extract::<String>()?;
-            Ok(left.cmp(&right) as i32)
-        })?;
-        foreign.call_method1("create_collation", ("C", collate))?;
-        (foreign, raw)
+        let raw = fixture::open_sqlite(py, &path)?;
+        (fixture::connect_sqlite(py, &path)?, raw)
     };
-    let (foreign, raw) = fixture;
-    let auth = vars.get_item("auth")?.unwrap();
-    let router_token = auth.call_method1(
-        "add_principal",
-        (&raw, "router", "router", Vec::<String>::new()),
-    )?;
-    let router = auth.call_method1("authenticate", (&raw, router_token))?;
-    vars.get_item("seed")?.unwrap().call1((&raw, 12, 2))?;
-    let counted = vars.get_item("Counted")?.unwrap().call1((&raw,))?;
-    let store = vars.get_item("Store")?.unwrap().call1((&counted,))?;
+    let router = fixture::router(&raw)?;
+    fixture::seed(&raw, 12, 2)?;
+    let counted = fixture::Counted::new(&raw, None)?;
+    let store = fixture::store(&counted.connection)?;
 
     let foreign = foreign.unbind();
-    let execute = counted.getattr("execute")?.unbind();
+    let execute = counted.connection.getattr("execute")?.unbind();
     let refreshed = Arc::new(Mutex::new(Vec::new()));
     let selected = Arc::clone(&refreshed);
     let race = PyCFunction::new_closure(py, None, None, move |args, _| {
@@ -85,7 +67,7 @@ fn check_foreign_commit(py: Python<'_>, postgres: bool) -> PyResult<()> {
         }
         execute.bind(args.py()).call1(args).map(Bound::unbind)
     })?;
-    counted.setattr("execute", race)?;
+    counted.connection.setattr("execute", race)?;
     let guarded = store.getattr("_guarded_op")?.unbind();
     let graph = store.getattr("_all_items")?.unbind();
     let inspect = PyCFunction::new_closure(py, None, None, move |args, _| {
@@ -134,9 +116,9 @@ fn check_foreign_commit(py: Python<'_>, postgres: bool) -> PyResult<()> {
         .get_item(0)?
         .extract::<String>()?;
     assert_eq!(warning, "dropped cancelled dependency demo:K0004");
-    let counts = counted.getattr("counts")?;
-    assert_eq!(counts.get_item("items")?.extract::<usize>()?, 1);
-    assert_eq!(counts.get_item("edges")?.extract::<usize>()?, 1);
+    let counts = counted.observed.lock().unwrap().counts;
+    assert_eq!(counts.items, 1);
+    assert_eq!(counts.edges, 1);
     raw.call_method0("close")?;
     Ok(())
 }

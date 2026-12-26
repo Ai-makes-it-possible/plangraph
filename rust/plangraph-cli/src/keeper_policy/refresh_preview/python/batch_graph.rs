@@ -5,6 +5,7 @@ mod connection;
 mod delta;
 mod graph;
 mod request;
+mod sql;
 
 use super::Python as Interpreter;
 use connection::BatchConnection;
@@ -37,7 +38,7 @@ pub(super) fn install(interpreter: &Interpreter) -> super::Result<()> {
 /// Keep the Python verbs and their exception/transaction boundaries.
 fn install_hooks(py: Python<'_>, interpreter: &Interpreter) -> PyResult<()> {
     let store = py.import("plangraph.keeper.store")?.getattr("Store")?;
-    if store.hasattr("_native_batch_connection_type")? {
+    if store.hasattr("_native_batch_graph_installed")? {
         return Ok(());
     }
     let handler = py
@@ -47,10 +48,15 @@ fn install_hooks(py: Python<'_>, interpreter: &Interpreter) -> PyResult<()> {
     let postgres = py
         .import("plangraph.keeper.db_pg")?
         .getattr("PgConnection")?;
-    let proxy = connection::proxy_type(interpreter, py)?;
     wrap(interpreter, &store, "_apply_ops", apply)?;
-    wrap(interpreter, &store, "_prelock", prelock)?;
+    #[cfg(test)]
+    {
+        let proxy = connection::proxy_type(py)?;
+        store.setattr("_native_batch_connection_type", proxy)?;
+        wrap(interpreter, &store, "_prelock", prelock)?;
+    }
     wrap(interpreter, &store, "_all_items", all_items)?;
+    wrap(interpreter, &store, "_oversight_gate", oversight_gate)?;
     wrap(interpreter, &store, "_build_items", request::read)?;
     borrow::install(interpreter, &store)?;
     baseline::install(interpreter, &store)?;
@@ -62,10 +68,10 @@ fn install_hooks(py: Python<'_>, interpreter: &Interpreter) -> PyResult<()> {
         connection::postgres_execute,
     )?;
     request::install_timing(&timing)?;
-    store.setattr("_native_batch_connection_type", proxy)
+    store.setattr("_native_batch_graph_installed", true)
 }
 
-/// Bind a native callable with the same method and keyword conventions as the original.
+/// Bind a native callable with the original method conventions and Store rule descriptor.
 fn wrap(
     interpreter: &Interpreter,
     class: &Bound<'_, PyAny>,
@@ -77,7 +83,14 @@ fn wrap(
     let native = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
         call(original.bind(args.py()), args, kwargs)
     })?;
-    class.setattr(name, descriptor(interpreter, &native)?)
+    let partial = py.import("functools")?.getattr("partialmethod")?;
+    let current = class.getattr("__dict__")?.call_method1("get", (name,))?;
+    let wrapper = if current.is_instance(&partial)? {
+        partial.call1((native,))?
+    } else {
+        descriptor(interpreter, &native)?
+    };
+    class.setattr(name, wrapper)
 }
 
 /// Add the instance as the first positional argument when Python binds the method.
@@ -113,6 +126,7 @@ fn apply(
     ACTIVE.replace(Some((store.as_ptr() as usize, Arc::clone(&adapter))));
     let reply = original.call(args, kwargs);
     ACTIVE.take();
+    #[cfg(test)]
     if !store.getattr("conn")?.is(&conn) {
         store.setattr("conn", conn)?;
     }
@@ -121,6 +135,7 @@ fn apply(
 
 /// SQLite's connection methods are read-only attributes, so adapt the fixture store
 /// only once its pre-lock work has finished. Postgres uses the per-thread hook.
+#[cfg(test)]
 fn prelock(
     original: &Bound<'_, PyAny>,
     args: &Bound<'_, PyTuple>,
@@ -134,6 +149,26 @@ fn prelock(
         }
     }
     Ok(result.unbind())
+}
+
+/// Give the first oversight check the prefetched rows. The second gets the
+/// transaction's reconciled rows directly from the Store.
+fn oversight_gate(
+    original: &Bound<'_, PyAny>,
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Py<PyAny>> {
+    if args.len() == 3 && kwargs.is_none_or(PyDictMethods::is_empty) {
+        let store = args.get_item(0)?;
+        if let Some(batch) = active(&store) {
+            if let Some(items) = batch.early_items(store.py())? {
+                return original
+                    .call1((store, args.get_item(1)?, args.get_item(2)?, items))
+                    .map(Bound::unbind);
+            }
+        }
+    }
+    original.call(args, kwargs).map(Bound::unbind)
 }
 
 /// Hand out an independent graph snapshot; a caller can edit its reply freely.

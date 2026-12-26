@@ -46,6 +46,7 @@ impl Python {
         super::project_access::install(self, &store)?;
         super::dep_audit::install(self, &store)?;
         super::claim_activity::install(self, &store, &config.attr("_data")?)?;
+        super::batch_graph::install(self)?;
         self.call_daemon(config, &self.daemon_ready(settings)?)
     }
 
@@ -140,10 +141,15 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         let server = args.tuple_at(0)?;
         py.bind_delivery_gate()?;
         let store = server.attr("store")?;
-        py.bind_spec_prerequisites(&store)?;
-        py.bind_keeper_rules(&store)?;
         let builtins = py.module("builtins")?;
         let none = builtins.attr("None")?;
+        // Fixtures can invoke ready directly. In the daemon, run_daemon has already
+        // bound the Store rules beneath the batch hooks.
+        #[cfg(test)]
+        if store.attr_or_none("_native_batch_graph_installed")?.value == none.value {
+            py.bind_spec_prerequisites(&store)?;
+            py.bind_keeper_rules(&store)?;
+        }
         let config = builtins.method("getattr", &[&server, &py.text("config")?, &none])?;
         py.bind_commit_aliases(&config)?;
         let raw = builtins.method("getattr", &[&config, &py.text("_data")?, &py.dict()?])?;
@@ -165,7 +171,6 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         super::lift::install(py, &raw.decode_json()?)?;
         super::request_rss::install(py)?;
         super::decision_reads::install(py)?;
-        super::batch_graph::install(py)?;
         super::pr_list::install(py)?;
         let settings: Value = settings.decode_json()?;
         if let Some(path) = settings["ready_file"].as_str() {

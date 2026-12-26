@@ -30,7 +30,11 @@ pub(super) fn write(
     if count == 0 || !matches!(role.as_str(), "router" | "l1" | "oversight") {
         return original.call(args, kwargs).map(Bound::unbind);
     }
-    let server = args.get_item(0)?.getattr("server")?;
+    let handler = args.get_item(0)?;
+    if unsupported_key(&handler)? {
+        return original.call(args, kwargs).map(Bound::unbind);
+    }
+    let server = handler.getattr("server")?;
     let early = if server
         .getattr("read_schema")
         .is_ok_and(|value| !value.is_none())
@@ -43,6 +47,23 @@ pub(super) fn write(
     let result = original.call(args, kwargs);
     EARLY.take();
     result.map(Bound::unbind)
+}
+
+/// Leave unsupported retry headers to the dispatcher before opening a reader.
+fn unsupported_key(handler: &Bound<'_, PyAny>) -> PyResult<bool> {
+    if !handler.hasattr("headers")?
+        || handler
+            .getattr("headers")?
+            .call_method1("get", ("Idempotency-Key",))?
+            .is_none()
+    {
+        return Ok(false);
+    }
+    Ok(!handler
+        .py()
+        .import("plangraph.keeper.api_routes")?
+        .getattr("RETRYABLE_WRITES")?
+        .contains("apply_ops")?)
 }
 
 /// Use only the independent committed-read store while the writer lock is released.
@@ -58,7 +79,7 @@ fn prefetch(server: &Bound<'_, PyAny>) -> PyResult<Option<Graph>> {
 }
 
 /// Leave both context managers on failures, preserving Python's exception type.
-fn in_context<'py, T>(
+pub(super) fn in_context<'py, T>(
     manager: &Bound<'py, PyAny>,
     work: impl FnOnce(&Bound<'py, PyAny>) -> PyResult<T>,
 ) -> PyResult<T> {

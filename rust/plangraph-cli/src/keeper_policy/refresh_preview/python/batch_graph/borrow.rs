@@ -25,7 +25,6 @@ pub(super) fn install(interpreter: &Interpreter, store: &Bound<'_, PyAny>) -> Py
         "_create",
         "_check_definition_dependency_caps",
         "_final_validation",
-        "_oversight_gate",
     ] {
         wrap(interpreter, store, name, read_only)?;
     }

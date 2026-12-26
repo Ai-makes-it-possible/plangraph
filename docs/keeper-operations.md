@@ -302,18 +302,22 @@ including frozen ones. JSON exposes `cancelled_gate_deps`; `--strict` exits 1.
 
 ### Batch graph reads
 
-The native Keeper can read the item graph from a committed snapshot while
-the HTTP request lock is free. It checks the snapshot position in the write
-transaction. When the position changes, it compares the stored item values
+The native Keeper installs the batch hooks before accepting HTTP requests.
+An eligible `apply_ops` reads the item graph from a committed snapshot while
+the HTTP request lock is free. The first oversight check uses that snapshot.
+The daemon checks the snapshot position in the write transaction before
+the second oversight check. When the position changes, it compares the stored item values
 and dependency pairs in SQL and reloads only the affected item keys. If the
 position is unavailable, it reads the graph under the lock. The batch
 refreshes affected item and dependency rows as writes occur. A savepoint
 rollback invalidates the rows changed by that operation so the next operation
-reads their restored state. The final validation still runs before commit.
+reads their restored state. Slice creation's read-only parent lookup keeps
+the held graph available. The final validation still runs before commit.
 
 The `request_timing` line for `apply_ops` includes `changes` and
 `whole_item_reads`. The read count includes a discarded snapshot and any
-other whole item reads during that request.
+other whole item reads during that request. An unsupported `Idempotency-Key`
+is refused before the graph reader opens.
 
 ### Claude Code review witnesses
 
