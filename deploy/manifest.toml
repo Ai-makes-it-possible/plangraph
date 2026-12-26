@@ -734,3 +734,16 @@ name = "plangraph-container-runner"
 owner = "attended-impl"
 files = ["plangraph-container-runner@.service"]
 not_deployed = "docs/operations/ci-runners.md: enabled by hand on one build host per private repository after its configuration is written"
+
+[[unit]]
+name = "pg-fleet-series"
+files = ["pg-fleet-series.service", "pg-fleet-series.timer"]
+hosts = ["worker", "wsl"]
+env_files = ["plangraph.env"]
+first_run = "systemctl --user is-active pg-fleet-series.timer succeeds and the newest reading in the local host's fleet/<host>.ndjson is reachable and at most 120 seconds old"
+
+[[binary]]
+package = "pg-worker-core"
+bin = "pg-fleet-series"
+hosts = ["all"]
+first_run = "pg-fleet-series sample publishes the fleet history and placement-shadow request"

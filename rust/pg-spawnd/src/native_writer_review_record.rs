@@ -1,12 +1,12 @@
 //! Native review record fields shared by legacy and batch writer execution.
 use serde_json::{json, Value};
 
-/// Combine each answer's parsed protocol and quote the raw evidence by seat.
+/// Project the current round's parsed protocol and quote every answer by seat.
 pub(crate) fn joined_answers(head: &str, verdict: &str, rows: &[Value]) -> String {
     use std::{collections::BTreeSet, fmt::Write};
     let mut text = String::new();
     let mut seen = BTreeSet::new();
-    for row in rows {
+    for row in rows.iter().filter(|row| row["reused"] != true) {
         for line in
             pg_worker_core::review_split::unquoted_lines(row["text"].as_str().unwrap_or_default())
         {
@@ -26,6 +26,23 @@ pub(crate) fn joined_answers(head: &str, verdict: &str, rows: &[Value]) -> Strin
     }
     let _ = writeln!(text, "\nHEAD: {head}\nVERDICT: {verdict}");
     text
+}
+
+/// Prior rounds numbered their own findings, so only fresh seats supply dispositions here.
+#[test]
+fn native_review_join_keeps_reused_dispositions_as_quoted_evidence() {
+    let prior = "FINDING-RESOLVED 1 | prior round evidence";
+    let current = "FINDING-RESOLVED 2 | current round evidence";
+    let rows = [
+        json!({"run_id":"run-prior","text":prior,"reused":true}),
+        json!({"run_id":"run-current","text":current}),
+    ];
+    let text = joined_answers("head", "ACCEPT", &rows);
+    assert!(text.contains(&format!("> {prior}")));
+    let dispositions: Vec<_> = pg_worker_core::review_split::unquoted_lines(&text)
+        .filter(|line| line.starts_with("FINDING-RESOLVED "))
+        .collect();
+    assert_eq!(dispositions, [current]);
 }
 
 /// Save the latest review and its per-seat witness status in the round history.

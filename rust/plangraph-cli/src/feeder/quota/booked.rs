@@ -1,6 +1,7 @@
 //! Project active Codex limit events from the routing store.
 
 use crate::feeder::Env;
+use pg_worker_core::spawn_state::routing_ledger;
 use pg_worker_core::usage_evidence::MAX_AGE_SECONDS;
 use rusqlite::{Connection, OpenFlags};
 use std::{collections::BTreeMap, fs, io, path::Path, time::Duration};
@@ -24,10 +25,10 @@ pub(in crate::feeder) fn active_limits(
     now: i64,
     max_age: i64,
 ) -> Result<Limits, String> {
-    let state_home = env
-        .get("XDG_STATE_HOME")
-        .map_or_else(|| home.join(".local/state"), Into::into);
-    let path = state_home.join("plangraph/leg-state.sqlite");
+    let path = routing_ledger(env.get("XDG_STATE_HOME").map(std::ffi::OsStr::new), || {
+        Some(home.to_owned())
+    })
+    .ok_or("cannot resolve routing ledger")?;
     match fs::metadata(&path) {
         Ok(meta) if meta.is_file() => {}
         Ok(_) => return Err("routing state is not a regular file".into()),

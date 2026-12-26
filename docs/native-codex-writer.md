@@ -58,6 +58,8 @@ sample the 5 GiB start floor again after installation, before the first turn.
 An installation or disk refusal ends the run with its reason. A successful
 batch retry clears that reason before the turn. Fresh and resumed turns use the
 same admitted item keys at the commit hook and trailer gate, including approved scope additions.
+Batch lifecycle tests cover disk refusals around worktree creation and the resume number
+recorded after a failed finish.
 
 The Rust worker defaults to the forge's main, pins it in a per-run ref, refuses
 ancestry behind fetched origin/main, and creates a detached worktree in the
@@ -85,10 +87,15 @@ D-7758. [Feeder model and effort](writer-feeder.md#writer-model-and-effort)
 The run record's `pipeline_progress` names the furthest verified stage and its
 candidate `head`, from `admitted` and `writing` through `committed`,
 `gates_passed`, `reviewed` and `pushed`. `gates_passed` refers to the pre-review
-gates. A resumed writer keeps the milestone it reached on the saved head.
-Review deferral can leave the process `completed` at `gates_passed`, and
-an accepted run without a push target can end at `reviewed`. Terminal collection
-also records the last observed head locally.
+gates or, for `batch-steps`, the green fast-check stamp. The batch runner saves
+its check, review and publication milestones when their steps succeed. A resumed
+turn retains the milestones verified on its starting head. A changed head after
+a relaunch starts at `admitted` or `committed`.
+
+Review deferral can leave the process `completed` at `gates_passed`, and an
+accepted run without a push target can end at `reviewed`. A quota stop can
+preserve a head at the target in `pushed` while `pipeline_progress` retains its
+verified stage. Terminal collection records the last observed head locally.
 
 The worker leases a private Cargo target
 for the run. Before every writer turn it ensures that directory exists on the
@@ -249,11 +256,14 @@ The review seat follows the current spawner route. A card can pin a seat with
 The review record includes the selected leg and its harness. Before each
 automatic review attempt, the worker checks the host's route for repository-capable seats.
 A deferred review records `review_status: deferred_to_batch_seat`.
-`review_causes` copies the `skipped` entries from the review route plan. Each
-entry has `leg`, `reason` and `evidence` fields. When a quota reset time is
-available, it appears at `evidence.reset_at`. Before handing the head to batch
-review, the worker runs fast checks and verifies the head again.
-`writer_checks_only` records that head and the check acceptance time.
+`review_causes` copies skipped legs, reasons and evidence from the review route.
+Quota resets appear as `evidence.reset_at`. Before batch review, the worker runs
+fast checks, verifies the head and records acceptance in `writer_checks_only`.
+If missing test evidence alone prevents a verdict, single, paired and split
+reviews end after one attempt as `review_setup_gap` and record the head locally.
+Each split scope needs two independently served seats accounted for before a test gap can end the review. A resumed writer can issue a fresh ticket after a late review returns a test gap.
+On a later head, a split review can reuse passing seats whose patch, callers and
+criteria still match. A recheck of the same head starts a fresh review.
 The card's `review_dir` selects a target-host directory; the default is
 `<worktree>/reviews`. The run record stores `writer_status_path` and
 `writer_slices_path`. A card can set either path explicitly using an absolute

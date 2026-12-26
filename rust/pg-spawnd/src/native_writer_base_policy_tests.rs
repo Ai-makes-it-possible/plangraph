@@ -13,7 +13,7 @@ fn writer_launch_policy_empty_base_uses_main() {
         );
     }
     let rewritten =
-        json!({"base_ref":"refs/heads/plangraph-placement/0123456789abcdef0123456789abcdef"});
+        json!({"base_ref":"refs/heads/plangraph-placement/00000000000000000000000000000000"});
     assert_eq!(
         writer_base(&rewritten, &json!({"lane_admitted":true})).unwrap(),
         "refs/heads/main"

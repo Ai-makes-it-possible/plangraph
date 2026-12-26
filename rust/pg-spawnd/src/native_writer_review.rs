@@ -586,6 +586,11 @@ impl Host {
             }
             card["review_criteria_digest"] =
                 json!(pg_worker_core::review_split::digest(self.brief.as_bytes()));
+            if let Some((previous_head, _)) =
+                prev.filter(|(previous_head, _)| *previous_head != head)
+            {
+                card["review_previous_head"] = json!(previous_head);
+            }
             let mut prompt =
                 self.review_prompt((base, base), head, prev, &families, &versioned, &skill)?;
             if let Some((_, text)) = prev {

@@ -61,6 +61,8 @@ pub(super) fn writer_attempt(
     let session = if recheck {
         String::new()
     } else if let Some(session) = saved_session {
+        // Use the observed worktree head to start the turn after either resume command.
+        record["final_head"] = json!(last_turn_head);
         let reviewed = record["review"]["head"].as_str().map(str::to_owned);
         if let Some(head) = reviewed.filter(|_| record["review"]["verdict"] == "REQUEST_CHANGES") {
             resume_review_fix(driver, record, session, &head, prompt)?;

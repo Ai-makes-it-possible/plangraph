@@ -26,6 +26,8 @@ vendored descriptor compiler. Verify the Dell worker build with its shared targe
 Standalone `plangraph-cli` and `pg-spawnd` builds preserve JSON object order in part-credit generations so the outbox can check stored digests before replay.
 `plangraph-cli` enables gzip decoding in `ureq` for snapshot reads and uses `flate2`
 to encode [Keeper snapshot responses](keeper-snapshot-staleness.md).
+`pg-worker-core` enables Chrono's Serde feature to read and write UTC timestamps
+in the native writer's JSON step records.
 
 Build `pg-disk-hygiene` with `cd rust && cargo build -p pg-worker-core --bin
 pg-disk-hygiene --bin pg-process-cwds --release`, using the environment's shared `CARGO_TARGET_DIR`.
@@ -409,25 +411,7 @@ first-parent history, so recent merges of old topics do not cause false alarms.
 An old HEAD with no missing upstream commits is current. Gate changes in a topic
 branch take effect in the shared hook checkout after they merge into main and that checkout syncs.
 
-## Fleet series history (Rust core)
-
-`pg_worker_core::fleet_series` stores minute samples in
-`<state>/fleet/<host>.ndjson` and attributes lost sessions only across adjacent,
-reachable samples with an increasing OOM counter. Terminal run records receive a
-host-specific `oom_kill_delta`, or null when coverage is unavailable.
-
-Per host, append retains the newest 1,440 samples (24 hours at minute cadence),
-limited further to 4 MiB. Reads seek directly to that byte tail and parse only the
-newest complete retained rows, so legacy oversized histories do not cause an
-unbounded scan. Older rows are discarded; summaries cover only retained data and
-run attribution becomes unknown when its baseline has expired. An individual
-sample exceeding 4 MiB is rejected without replacing history. Appends take the
-existing nonblocking host lock and atomically replace the private history file.
-
-This first slice supplies storage, summaries and run attribution. The reference
-branch's collection module, sampler CLI and systemd service/timer remain open;
-no timer or live-host action is installed by this slice.
-
+See [Fleet series history](fleet-series.md) for sampler deployment and retained readings.
 
 ### Package host readiness
 
@@ -960,7 +944,8 @@ in one warning. Host-sync continues its normal checks.
 ## Writer PostgreSQL test readiness
 
 The worker-only fixture uses PostgreSQL 16 server tools and the test checkout's
-Python and psycopg. In the Plangraph checkout, run
+Python and psycopg. CI stages the CLI for the owner-web fixture with
+`web-save-proof`. In the Plangraph checkout, run
 `plangraph host-sync --install-env writer-test-postgres` as the writer account
 after the site package provisioner installs the tools. The manifest then
 activates `plangraph-writer-test-postgres.service`.

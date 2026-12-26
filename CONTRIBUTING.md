@@ -385,9 +385,9 @@ The UI job (`UI tests in headless Chromium`) installs the Chromium system packag
 tests: the list comes from `playwright install-deps --dry-run`, the .deb files are cached by that list,
 and apt runs as root in at most 3 tries (process group killed on timeout, `dpkg --configure -a` before
 each; the third failure fails the job). `tests/test_ci_ui_browser_deps.py` checks the order, cache key,
-retry bound and job timeout; a workflow-only change selects it. Chromium is downloaded only when the
-browser cache has no exact key hit; the `browser_chromium` tests of
-`rust/plangraph-cli/tests/ci_workflow_rules.rs` check that.
+retry bound and job timeout; a workflow-only change selects it. The `browser_chromium` workflow
+tests check that an exact browser-cache hit skips the download and that the 585-second browser
+test step records its completion time for the prebuilt page probe's deadline.
 
 The `ui` job reuses those steps for the Chromium of `ui/`, with its browser cache keyed on
 `ui/package-lock.json`. Run its checks on a commit with `plangraph ci ui-check`; see
