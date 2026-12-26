@@ -5,6 +5,9 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::{Component, Path};
 
+#[path = "remote_admission.rs"]
+mod admission;
+
 const DRY: &str = "forwarded dry run\n";
 const STARTED: &str = "remote stdout\nfleet-launch: started 12345678-1234-1234-1234-123456789abc\n";
 
@@ -66,7 +69,12 @@ pub fn check(launcher: &Launcher) {
 
     fs::write(s.path("windows-kb"), "12582912\n").unwrap();
     let out = s.launch("writer").arg("--dry-run").output().unwrap();
-    s.expect(&out, 0, DRY, "");
+    let equal_floor = if matches!(launcher, Launcher::Rust(_)) {
+        "skip fixture-remote: mem 12288 MiB < need 12289 MiB\n"
+    } else {
+        ""
+    };
+    s.expect(&out, 0, DRY, equal_floor);
     assert_eq!(s.json("ssh.json")["payload"]["host"], "fixture-other");
     s.no_launch();
 
@@ -76,20 +84,26 @@ pub fn check(launcher: &Launcher) {
         .args(["--host", REMOTE, "--dry-run"])
         .output()
         .unwrap();
-    s.expect(&out, 2, "", concat!(
-        "skip fixture-remote: MemAvailable 11264 MB < floor 12288 MB\n",
-        "fleet-launch: fixture-remote below memory floor: 11264 MB available, floor 12288 MB (no queue)\n",
-    ));
+    let memory_refusal = if matches!(launcher, Launcher::Rust(_)) {
+        "skip fixture-remote: mem 11264 MiB < need 12289 MiB\n"
+    } else {
+        "skip fixture-remote: MemAvailable 11264 MB < floor 12288 MB\n"
+    };
+    let placement_refusal = if matches!(launcher, Launcher::Rust(_)) {
+        "fleet-launch: placement_unavailable: queue: no host admits (no queue)\n"
+    } else {
+        "fleet-launch: fixture-remote below memory floor: 11264 MB available, floor 12288 MB (no queue)\n"
+    };
+    s.expect(&out, 2, "", &format!("{memory_refusal}{placement_refusal}"));
     let out = s
         .launch("writer")
         .args(["--host", LOCAL, "--dry-run"])
         .output()
         .unwrap();
-    s.expect(&out, 2, "", concat!(
-        "skip fixture-remote: MemAvailable 11264 MB < floor 12288 MB\n",
+    s.expect(&out, 2, "", &format!("{memory_refusal}{}", concat!(
         "fleet-launch: refused: writer is a worker role and fixture-other has room; fixture-local is the last resort. ",
         "Launch with --host fixture-other (worktree on that host), or set FLEET_LAST_RESORT_REASON=<why it must run here>\n",
-    ));
+    )));
     let out = s
         .launch("writer")
         .args(["--host", LOCAL, "--dry-run"])
@@ -103,42 +117,9 @@ pub fn check(launcher: &Launcher) {
     s.no_launch();
 
     check_mirror(&s, matches!(launcher, Launcher::Rust(_)));
-    check_selection_errors(launcher);
-    check_local_memory(launcher);
+    admission::check_selection_errors(launcher);
+    admission::check_local_memory(launcher);
     check_destination(launcher);
-}
-
-fn check_local_memory(launcher: &Launcher) {
-    let s = Sandbox::new(launcher);
-    s.hosts(json!([
-        {"name":LOCAL, "memory_source":"windows", "memory_floor_gib":0.5},
-        {"name":REMOTE, "ssh":"fixture-hop", "memory_floor_gib":0},
-        {"name":"fixture-disabled", "enabled":false, "last_resort":true, "memory_floor_gib":0},
-    ]));
-    fs::write(s.path("windows-kb"), "0\n").unwrap();
-    fs::write(s.path("memory-fixture-hop"), "MemAvailable: 1024 kB\n").unwrap();
-    fs::write(s.path("ssh.stdout"), DRY).unwrap();
-    let out = s.launch("writer").arg("--dry-run").output().unwrap();
-    s.expect(
-        &out,
-        0,
-        DRY,
-        "skip fixture-local: MemAvailable 0 MB < floor 512 MB\n",
-    );
-    assert!(s.path("interop").exists());
-    fs::remove_file(s.path("interop")).unwrap();
-
-    s.hosts(json!([{"name":LOCAL, "memory_source":"windows", "memory_floor_gib":0}]));
-    let out = s
-        .launch("review")
-        .arg("--dry-run")
-        .env("FLEET_MEMINFO", s.path("unreadable-meminfo"))
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(0), "{}", s.normalize(&out.stderr));
-    assert!(s.normalize(&out.stdout).starts_with("cd $ROOT/work && "));
-    assert!(!s.path("interop").exists());
-    s.no_launch();
 }
 
 pub fn check_interruption(launcher: &Launcher) {
@@ -267,36 +248,6 @@ fn check_mirror(s: &Sandbox, rust: bool) {
     assert!(!s.path("ssh.json").exists());
 }
 
-fn check_selection_errors(launcher: &Launcher) {
-    let s = Sandbox::new(launcher);
-    s.hosts(json!([
-        {"name":"fixture-no-floor"},
-        {"name":"fixture-invalid", "memory_floor_gib":-1},
-        {"name":REMOTE, "ssh":"fixture-hop", "memory_floor_gib":1},
-    ]));
-    fs::write(s.path("memory-fixture-hop"), "invalid\n").unwrap();
-    let out = s.launch("review").arg("--dry-run").output().unwrap();
-    s.expect(
-        &out,
-        2,
-        "",
-        concat!(
-            "skip fixture-no-floor: no memory floor\n",
-            "skip fixture-invalid: invalid memory floor\n",
-            "skip fixture-remote: memory unknown\n",
-            "fleet-launch: no host above memory floor (no queue)\n",
-        ),
-    );
-    s.no_launch();
-
-    placement(&s);
-    let out = s.launch("routing").arg("--dry-run").output().unwrap();
-    assert_eq!(out.status.code(), Some(0), "{}", s.normalize(&out.stderr));
-    assert!(s.normalize(&out.stdout).starts_with("cd $ROOT/work && "));
-    assert!(!s.path("ssh.json").exists());
-    s.no_launch();
-}
-
 fn check_destination(launcher: &Launcher) {
     let s = Sandbox::new(launcher);
     placement(&s);
@@ -353,6 +304,17 @@ fn check_destination(launcher: &Launcher) {
     destination["memory_floor_gib"] = json!(0);
     s.write_json("hosts.json", policy);
 
+    if matches!(launcher, Launcher::Rust(_)) {
+        let work_free = s.path(&format!("work-free-{REMOTE}"));
+        fs::write(&work_free, "0").unwrap();
+        let refused = s.deliver(encoded, &payload);
+        assert_eq!(refused.status.code(), Some(2));
+        assert!(s
+            .normalize(&refused.stderr)
+            .contains("work disk (/fixture/work)"));
+        assert!(!s.path("child.json").exists());
+        fs::remove_file(work_free).unwrap();
+    }
     let output = s.deliver(encoded, &payload);
     assert_eq!(
         output.status.code(),
@@ -361,6 +323,11 @@ fn check_destination(launcher: &Launcher) {
         s.normalize(&output.stderr)
     );
     assert!(output.stderr.is_empty());
+    if matches!(launcher, Launcher::Rust(_)) {
+        let log = fs::read_to_string(s.path("xdg/plangraph/placement/decisions.jsonl")).unwrap();
+        let decision: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+        assert_eq!(decision["decision"]["host"], payload["host"]);
+    }
     let stdout = s.normalize(&output.stdout);
     let (session, record) = stdout.split_once("FLEET_REMOTE_SPEC=").unwrap();
     assert_eq!(

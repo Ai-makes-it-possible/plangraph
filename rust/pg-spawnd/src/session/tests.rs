@@ -202,41 +202,26 @@ fn cap_policy_and_saved_override() {
     assert_eq!(active.error, Some("invalid_override"));
 }
 
+/// Automatic sessions use every enabled policy host; explicit disabled hosts remain refused.
 #[test]
-fn legacy_fallback_prefers_the_next_enabled_host_and_can_warn_and_keep_local() {
+fn session_placement_keeps_enabled_and_explicit_host_rules() {
     use placement::Placement;
     use serde_json::json;
     let policy = json!({"hosts": [
         {"name": "previous", "memory_floor_gib": 2},
         {"name": "here", "memory_floor_gib": 2},
         {"name": "disabled", "memory_floor_gib": 1, "enabled": false},
-        {"name": "later", "memory_floor_gib": 4}
+        {"name": "manual", "enabled": false, "explicit_enabled": true},
+        {"name": "later", "memory_floor_gib": 4, "last_resort": true}
     ]});
     let placement = Placement::with_hostname(Some(&policy), None, "here".into(), "here".into());
-    let (host, notices) = placement
-        .fallback(None, |host| {
-            if host.is_some_and(|host| host.name() == "later") {
-                Ok(4 << 30)
-            } else {
-                Ok(1 << 30)
-            }
-        })
-        .unwrap();
-    assert_eq!(host.name(), "later");
+    let pool = placement.pool(None).unwrap();
     assert_eq!(
-        notices,
-        ["fleet-launch: here below 2 GiB floor; selecting later"]
+        pool.iter().map(placement::Host::name).collect::<Vec<_>>(),
+        ["previous", "here", "later"]
     );
-
-    let (host, notices) = placement.fallback(None, |_| Err(())).unwrap();
-    assert_eq!(host.name(), "here");
-    assert_eq!(
-        notices,
-        [
-            "fleet-launch: host later unreachable",
-            "fleet-launch: ALERT no host above floor; launching here on here (no queue)"
-        ]
-    );
+    assert!(placement.pool(Some("disabled")).is_err());
+    assert_eq!(placement.pool(Some("manual")).unwrap()[0].name(), "manual");
 }
 
 #[test]

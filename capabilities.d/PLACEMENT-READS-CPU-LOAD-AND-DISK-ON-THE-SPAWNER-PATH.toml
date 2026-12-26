@@ -1,0 +1,8 @@
+["pg-spawnd place --live"]
+documentation = "docs/host-tools.md#live-placement"
+
+["pg-spawnd place --refresh"]
+documentation = "docs/host-tools.md#live-placement"
+
+["plangraph oversight run --check placement.readings"]
+documentation = "docs/host-tools.md#live-placement"

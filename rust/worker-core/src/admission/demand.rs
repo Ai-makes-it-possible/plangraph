@@ -62,6 +62,11 @@ impl RunClass {
         self.builds() || self == Self::PytestShard
     }
 
+    /// Writers and build workloads need independent Cargo volume evidence.
+    pub(crate) fn needs_cargo(self) -> bool {
+        self == Self::Writer || self.builds()
+    }
+
     pub(crate) fn uses_harness(self) -> bool {
         self.session()
             || matches!(

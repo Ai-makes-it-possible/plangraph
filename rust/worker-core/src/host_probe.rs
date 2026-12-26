@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod placement;
+
 /// Default one-minute load per CPU above which a host yields new build jobs.
 pub const DEFAULT_CPU_LOAD_THRESHOLD: f64 = 0.8;
 
@@ -66,6 +68,30 @@ pub struct HostProbe {
     pub psi_mem_avg10: Option<f64>,
     pub psi_cpu_avg10: Option<f64>,
     pub swap_in_pages: Option<u64>,
+    #[serde(default)]
+    pub swap_in_pages_per_s: Option<f64>,
+    #[serde(default)]
+    pub psi_io_avg10: Option<f64>,
+    #[serde(default)]
+    pub pressure_error: Option<String>,
+    #[serde(default)]
+    pub work_free_bytes: Option<u64>,
+    #[serde(default)]
+    pub cargo_free_bytes: Option<u64>,
+    #[serde(default)]
+    pub cargo_tools_ok: Option<bool>,
+    #[serde(default)]
+    pub work_drive: Option<String>,
+    #[serde(default)]
+    pub cargo_drive: Option<String>,
+    #[serde(default)]
+    pub work_floor_bytes: Option<u64>,
+    #[serde(default)]
+    pub writers_running: Option<u64>,
+    #[serde(default)]
+    pub writer_places: Option<u64>,
+    #[serde(default)]
+    pub windows_free_mb: Option<u64>,
     pub ts_ms: u64,
 }
 
@@ -260,8 +286,19 @@ fn add_pressure_and_swap(reading: &mut HostProbe, proc_root: &std::path::Path) {
         let read = |name| std::fs::read_to_string(proc_root.join(name)).ok();
         reading.psi_mem_avg10 =
             read("pressure/memory").and_then(|text| parse_pressure(&text, "avg10"));
-        reading.psi_cpu_avg10 =
-            read("pressure/cpu").and_then(|text| parse_pressure(&text, "avg10"));
+        let mut pressure = |name, label| match std::fs::read_to_string(proc_root.join(name)) {
+            Ok(text) => parse_pressure(&text, "avg10").or_else(|| {
+                reading.pressure_error = Some(format!("unknown: malformed {label} pressure"));
+                None
+            }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => {
+                reading.pressure_error = Some(format!("unknown: unreadable {label} pressure"));
+                None
+            }
+        };
+        reading.psi_cpu_avg10 = pressure("pressure/cpu", "CPU");
+        reading.psi_io_avg10 = pressure("pressure/io", "I/O");
         reading.swap_in_pages = read("vmstat").and_then(|text| parse_swap_in(&text));
     }
 }
@@ -286,122 +323,21 @@ fn with_capacity(
         psi_mem_avg10: None,
         psi_cpu_avg10: None,
         swap_in_pages: None,
+        swap_in_pages_per_s: None,
+        psi_io_avg10: None,
+        pressure_error: None,
+        work_free_bytes: None,
+        cargo_free_bytes: None,
+        cargo_tools_ok: None,
+        work_drive: None,
+        cargo_drive: None,
+        work_floor_bytes: None,
+        writers_running: None,
+        writer_places: None,
+        windows_free_mb: None,
         ts_ms,
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const MEM: &str = "MemTotal:       16385000 kB\nMemFree: 100 kB\nMemAvailable:    8192500 kB\nBuffers: 123 kB\nSwapTotal: 2097152 kB\nSwapFree: 1048576 kB\n";
-
-    #[test]
-    fn meminfo_fixture() {
-        assert_eq!(
-            parse_meminfo(MEM).unwrap(),
-            MemInfo {
-                mem_total_mb: 16000,
-                mem_available_mb: 8000,
-                swap_total_mb: 2048,
-                swap_free_mb: 1024,
-            }
-        );
-    }
-
-    #[test]
-    fn meminfo_requires_available() {
-        assert!(parse_meminfo(&MEM.replace("MemAvailable:", "Missing:")).is_err());
-    }
-
-    #[test]
-    fn meminfo_requires_every_counter() {
-        for key in ["MemTotal:", "MemAvailable:", "SwapTotal:", "SwapFree:"] {
-            assert!(matches!(parse_meminfo(&MEM.replace(key, "Missing:")),
-                Err(HostProbeError::Invalid(missing)) if missing == key));
-        }
-    }
-
-    #[test]
-    fn meminfo_requires_exact_kb_unit() {
-        for key in ["MemTotal:", "MemAvailable:", "SwapTotal:", "SwapFree:"] {
-            for unit in ["B", "", "KB", "kB extra"] {
-                let text = MEM
-                    .lines()
-                    .map(|line| {
-                        if line.starts_with(key) {
-                            format!("{key} 1024 {unit}")
-                        } else {
-                            line.to_owned()
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                assert!(parse_meminfo(&text).is_err());
-            }
-        }
-    }
-
-    #[test]
-    #[cfg(windows)]
-    #[ignore = "live capacity smoke test; requires host capacity access"]
-    fn windows_capacity_shape() {
-        let (mem, loads) = capacity().unwrap();
-        assert!(mem.mem_total_mb > 0);
-        assert!(mem.mem_available_mb <= mem.mem_total_mb);
-        assert_eq!(loads, [None; 3]);
-    }
-
-    #[test]
-    fn meminfo_rejects_garbage() {
-        for value in ["garbage", "-1", "18446744073709551616"] {
-            assert!(parse_meminfo(&MEM.replace("8192500", value)).is_err());
-        }
-    }
-
-    #[test]
-    fn loadavg_fixture() {
-        assert_eq!(
-            parse_loadavg("0.12 1.34 2.56 1/234 567\n").unwrap(),
-            (0.12, 1.34, 2.56)
-        );
-    }
-
-    #[test]
-    fn loadavg_rejects_garbage() {
-        for text in ["garbage", "1 2", "NaN 1 2", "1 inf 2", "-1 0 0"] {
-            assert!(parse_loadavg(text).is_err());
-        }
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn load_is_optional_only_for_the_optional_probe() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("meminfo"), MEM).unwrap();
-        for loadavg in [None, Some("garbage")] {
-            if let Some(text) = loadavg {
-                std::fs::write(dir.path().join("loadavg"), text).unwrap();
-            }
-            assert!(capacity_at(dir.path(), true).is_err());
-            let p = probe_load_optional("h", dir.path()).unwrap();
-            assert_eq!((p.mem_available_mb, p.load1), (8000, None));
-        }
-        std::fs::write(dir.path().join("loadavg"), "1.5 1 1 1/2 3\n").unwrap();
-        assert_eq!(
-            probe_load_optional("h", dir.path()).unwrap().load1,
-            Some(1.5)
-        );
-        std::fs::remove_file(dir.path().join("meminfo")).unwrap();
-        assert!(probe_load_optional("h", dir.path()).is_err());
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    #[ignore = "live /proc smoke test; requires an unrestricted Linux host"]
-    fn live_host_probe() {
-        let result = probe("code").unwrap();
-        assert!(result.mem_available_mb <= result.mem_total_mb);
-        assert!(result.cpus >= 1);
-    }
-}
+mod tests;

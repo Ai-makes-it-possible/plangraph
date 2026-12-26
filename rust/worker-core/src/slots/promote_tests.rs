@@ -24,6 +24,8 @@ fn caps(
         max_seats,
         max_sessions,
         mem_floor_mb,
+        max_load_per_core: None,
+        min_free_gb: None,
     }
 }
 

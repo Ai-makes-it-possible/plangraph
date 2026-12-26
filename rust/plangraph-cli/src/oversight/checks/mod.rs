@@ -50,6 +50,7 @@ mod merged_open;
 #[cfg(test)]
 mod merged_open_tests;
 mod operational;
+mod placement_readings;
 mod quota;
 #[cfg(test)]
 mod quota_tests;
@@ -115,6 +116,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     cargo_cache::ID,
     memory::ID,
     host_load::ID,
+    placement_readings::ID,
     host_fleet_share::ID,
     wsl_interop::ID,
     ci_variables::ID,
@@ -180,6 +182,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         cargo_cache::ID => cargo_cache::evaluate(ctx),
         memory::ID => memory::evaluate(ctx),
         host_load::ID => host_load::evaluate(ctx),
+        placement_readings::ID => placement_readings::evaluate(ctx),
         host_fleet_share::ID => host_fleet_share::evaluate(ctx),
         wsl_interop::ID => wsl_interop::evaluate(ctx),
         ci_variables::ID => ci_variables::evaluate(ctx),

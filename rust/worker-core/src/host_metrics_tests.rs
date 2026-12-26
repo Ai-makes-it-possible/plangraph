@@ -29,6 +29,8 @@ fn registry() -> HostRegistry {
                     max_seats: 1,
                     max_sessions: 1,
                     mem_floor_mb: 1,
+                    max_load_per_core: None,
+                    min_free_gb: None,
                 },
                 warmup: Warmup {
                     warmup_s: 0,

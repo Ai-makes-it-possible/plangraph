@@ -1,4 +1,4 @@
-use super::{reading::age, RunClass};
+use super::RunClass;
 use serde::{Deserialize, Serialize};
 
 /// Only affirmative, fresh evidence satisfies a required capability.
@@ -19,8 +19,20 @@ pub struct Capabilities {
 }
 
 impl Capabilities {
-    pub(crate) fn require(&self, class: RunClass, now: u64) -> Result<(), String> {
-        age(now, self.checked_at, "readiness")?;
+    /// Readiness is slower than resource counters and has its own freshness window.
+    pub(crate) fn fresh(&self, now: u64) -> Result<(), String> {
+        let elapsed = now
+            .checked_sub(self.checked_at)
+            .ok_or("unknown: future readiness")?;
+        if elapsed > 300 {
+            return Err(format!("unknown: readiness {elapsed} s old"));
+        }
+        Ok(())
+    }
+
+    /// Require an affirmative capability for each gate used by this workload.
+    pub(crate) fn require(&self, class: RunClass, now: u64, cargo: bool) -> Result<(), String> {
+        self.fresh(now)?;
         for (required, observed, label) in [
             (class.uses_harness(), self.sandbox_ok, "sandbox"),
             (class.uses_harness(), self.tools_ok, "tools"),
@@ -28,9 +40,9 @@ impl Capabilities {
             // Hook trust gates runs that edit and run hooks; review and research stay placeable.
             (class.needs_trust(), self.trust_ok, "trust"),
             (true, self.run_root_ok, "run root writable"),
-            (class.builds(), self.target_dir_ok, "cargo target writable"),
+            (cargo, self.target_dir_ok, "cargo target writable"),
             (class.needs_keeper(), self.keeper_ok, "keeper"),
-            (class.builds(), self.cargo_tools_ok, "cargo tools"),
+            (cargo, self.cargo_tools_ok, "cargo tools"),
             (
                 matches!(class, RunClass::PythonTask | RunClass::PytestShard),
                 self.python_ok,

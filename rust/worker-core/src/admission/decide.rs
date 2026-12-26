@@ -6,14 +6,18 @@ use crate::{fleet_series::valid_host, slots::effective_free_mb_from_promises};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Debug, Deserialize)]
+mod cpu;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Policy {
     pub controller_mem_mb: u64,
     pub controller_cores: f64,
     pub strict_load: f64,
     pub loose_load: f64,
+    pub writer_load: f64,
     pub max_psi_cpu: f64,
+    pub max_psi_io: f64,
     pub max_psi_mem: f64,
     pub max_swap_in: f64,
     pub work_floor_bytes: u64,
@@ -31,7 +35,9 @@ impl Default for Policy {
             controller_cores: 2.0,
             strict_load: 0.85,
             loose_load: 2.0,
+            writer_load: 0.85,
             max_psi_cpu: 40.0,
+            max_psi_io: 40.0,
             max_psi_mem: 10.0,
             max_swap_in: 200.0,
             work_floor_bytes: disk,
@@ -49,10 +55,12 @@ pub struct Reservation {
     pub created_at: u64,
     pub demand: Demand,
     #[serde(default)]
+    pub writer: bool,
+    #[serde(default)]
     pub rss_mb: u64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Request {
     pub now: u64,
     pub class: RunClass,
@@ -75,7 +83,10 @@ pub struct Request {
 impl Request {
     pub(crate) fn demand_on(&self, host: &HostReading) -> Demand {
         let learned = super::learn::demand(
-            self.demand,
+            Demand {
+                mem_mb: host.ramp_mb.unwrap_or(self.demand.mem_mb),
+                ..self.demand
+            },
             &self.completed_runs,
             self.class,
             host.host_class,
@@ -91,13 +102,13 @@ impl Request {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Refusal {
     pub host: String,
     pub reason: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Choice {
     pub host: Option<String>,
     pub reason: String,
@@ -113,10 +124,12 @@ pub struct Choice {
 
 struct Fit {
     score: f64,
+    cpu_margin: f64,
     free_mb: u64,
     detail: String,
 }
 
+/// Apply the workload's resource and readiness gates to one sampled host.
 fn resources(
     host: &HostReading,
     request: &Request,
@@ -125,20 +138,30 @@ fn resources(
     let policy = &request.policy;
     let class = request.class;
     let demand = request.demand_on(host);
+    if !host.reachable {
+        return Err("unknown: host unreachable".into());
+    }
+    if let Some(reason) = &host.probe_error {
+        return Err(reason.clone());
+    }
     if !host.placement_open {
         return Err("placement closed".into());
     }
     if host.controller && class.heavy() {
         return Err("heavy command refused on controller".into());
     }
-    if !host.reachable {
-        return Err("unknown: host unreachable".into());
-    }
     age(request.now, host.ts, "reading")?;
+    if host.live && host.work_free_bytes.is_none() {
+        return Err("unknown: work disk free bytes".into());
+    }
     host.capabilities
         .as_ref()
         .ok_or("unknown: readiness")?
-        .require(class, request.now)?;
+        .require(
+            class,
+            request.now,
+            class.builds() || host.live && class.needs_cargo(),
+        )?;
 
     let total = host
         .mem_total_mb
@@ -178,43 +201,28 @@ fn resources(
         .checked_sub(need)
         .ok_or_else(|| format!("mem {effective} MiB < need {need} MiB"))?;
 
-    let load = nonnegative(host.load1, "load1")?;
-    let cpu = host
-        .cpus
-        .filter(|&cores| cores > 0)
-        .ok_or("unknown: cores")? as f64;
-    let reserve = if reserved {
+    if class == RunClass::Writer && host.live {
+        let writers = host.writers_running.ok_or("unknown: running writers")?;
+        let places = host.writer_places.ok_or("unknown: writer places")?;
+        if writers.saturating_add(live.iter().filter(|r| r.writer).count() as u64) >= places {
+            return Err(format!(
+                "no writer place: {writers} running, {places} places"
+            ));
+        }
+    }
+    let controller_cores = if reserved {
         policy.controller_cores
     } else {
         0.0
     };
     let promised = live.iter().map(|r| r.demand.cores).sum::<f64>();
-    let projected = (load + promised + demand.cores + reserve) / cpu;
-    let ceiling = if class.heavy() {
-        policy.strict_load
-    } else {
-        policy.loose_load
-    };
-    if policy
-        .cpu_watermarks
-        .closed(request.cpu_closed_hosts.contains(&host.host), load / cpu)
-    {
-        cpu_closed.insert(host.host.clone());
-        return Err(format!("CPU closed at load/core {:.2}", load / cpu));
-    }
-    cpu_closed.remove(&host.host);
-    if projected >= ceiling {
-        return Err(format!("load/core {projected:.2} >= {ceiling:.2}"));
-    }
-    if class.heavy() {
-        let psi_cpu = nonnegative(host.psi_cpu_avg10, "CPU pressure")?;
-        if psi_cpu >= policy.max_psi_cpu {
-            return Err(format!(
-                "CPU pressure {psi_cpu:.2} >= {:.2}",
-                policy.max_psi_cpu
-            ));
-        }
-    }
+    let cpu = cpu::headroom(
+        host,
+        request,
+        cpu_closed,
+        demand.cores,
+        promised + controller_cores,
+    )?;
     let swap_in = nonnegative(host.swap_in_pages_per_s, "swap-in rate")?;
     let psi_mem = nonnegative(host.psi_mem_avg10, "memory pressure")?;
     if swap_in > policy.max_swap_in || psi_mem > policy.max_psi_mem {
@@ -222,8 +230,20 @@ fn resources(
             "swap-in {swap_in:.2} pages/s, memory pressure {psi_mem:.2}"
         ));
     }
-    let work = disk_fraction(host.work_free_bytes, policy.work_floor_bytes, "work")?;
-    let disk = if class.builds() {
+    let host_disk_floor = host.min_free_gb.unwrap_or(0).saturating_mul(1 << 30);
+    let work = disk_fraction(
+        host.work_free_bytes,
+        policy
+            .work_floor_bytes
+            .max(host.work_floor_bytes.unwrap_or(0))
+            .max(host_disk_floor),
+        "work",
+        host.work_drive.as_deref(),
+    )?;
+    // Older frozen writer requests did not require a Cargo reading. Live writer starts do.
+    let disk = if class.builds()
+        || class.needs_cargo() && (host.live || host.cargo_free_bytes.is_some())
+    {
         if host.cargo_slots_free == Some(0)
             || (policy.require_cargo_slot && host.cargo_slots_free.is_none())
         {
@@ -231,29 +251,47 @@ fn resources(
         }
         work.min(disk_fraction(
             host.cargo_free_bytes,
-            policy.cargo_floor_bytes,
+            policy.cargo_floor_bytes.max(host_disk_floor),
             "cargo",
+            host.cargo_drive.as_deref(),
         )?)
     } else {
         work
     };
     Ok(Fit {
         score: (headroom as f64 / total as f64)
-            .min(ceiling - projected)
+            .min(cpu.margin)
+            .min(cpu.disk_pressure_margin)
             .min(disk),
+        cpu_margin: cpu.margin,
         free_mb: available,
         detail: format!(
-            "admitted: {headroom} MiB after demand; load/core {projected:.2}; work free {} bytes",
+            "admitted: {headroom} MiB after demand; {}; work free {} bytes",
+            cpu.description,
             host.work_free_bytes.unwrap()
         ),
     })
 }
 
-fn disk_fraction(free: Option<u64>, floor: u64, kind: &str) -> Result<f64, String> {
+/// A display name includes the selected volume when the input names one.
+fn volume_name(drive: Option<&str>) -> String {
+    drive.map_or_else(String::new, |path| format!(" ({path})"))
+}
+
+/// Measure the remaining fraction above the selected volume's floor.
+fn disk_fraction(
+    free: Option<u64>,
+    floor: u64,
+    kind: &str,
+    drive: Option<&str>,
+) -> Result<f64, String> {
     let free = free.ok_or_else(|| format!("unknown: {kind} disk free bytes"))?;
-    let remaining = free
-        .checked_sub(floor)
-        .ok_or_else(|| format!("{kind} disk {free} bytes < floor {floor} bytes"))?;
+    let remaining = free.checked_sub(floor).ok_or_else(|| {
+        format!(
+            "{kind} disk{} {free} bytes < floor {floor} bytes",
+            volume_name(drive)
+        )
+    })?;
     Ok(remaining as f64 / free.max(1) as f64)
 }
 
@@ -267,7 +305,9 @@ pub fn decide(request: &Request) -> Result<Choice, &'static str> {
             p.controller_cores,
             p.strict_load,
             p.loose_load,
+            p.writer_load,
             p.max_psi_cpu,
+            p.max_psi_io,
             p.max_psi_mem,
             p.max_swap_in,
         ]
@@ -300,7 +340,7 @@ pub fn decide(request: &Request) -> Result<Choice, &'static str> {
     }
     let tier = |host: &HostReading| {
         if request.class.session() {
-            (!host.controller, host.placement_fallback)
+            (host.placement_fallback, !host.controller)
         } else {
             (host.controller, host.placement_fallback)
         }
@@ -315,6 +355,7 @@ pub fn decide(request: &Request) -> Result<Choice, &'static str> {
         tier(a)
             .cmp(&tier(b))
             .then_with(|| right.score.total_cmp(&left.score))
+            .then_with(|| right.cpu_margin.total_cmp(&left.cpu_margin))
             .then_with(|| order(a).cmp(&order(b)))
             .then_with(|| a.host.cmp(&b.host))
     });

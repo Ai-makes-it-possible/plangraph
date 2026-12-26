@@ -21,6 +21,8 @@ pub struct HostReading {
     pub host_class: crate::hosts::HostClass,
     pub ts: u64,
     pub reachable: bool,
+    #[serde(default)]
+    pub probe_error: Option<String>,
     pub placement_open: bool,
     #[serde(default)]
     pub controller: bool,
@@ -29,6 +31,8 @@ pub struct HostReading {
     pub mem_total_mb: Option<u64>,
     pub mem_available_mb: Option<u64>,
     pub mem_floor_mb: u64,
+    #[serde(default)]
+    pub ramp_mb: Option<u64>,
     pub cpus: Option<usize>,
     pub load1: Option<f64>,
     pub load5: Option<f64>,
@@ -38,9 +42,27 @@ pub struct HostReading {
     pub swap_in_pages_per_s: Option<f64>,
     pub psi_mem_avg10: Option<f64>,
     pub psi_cpu_avg10: Option<f64>,
+    #[serde(default)]
+    pub psi_io_avg10: Option<f64>,
     pub work_free_bytes: Option<u64>,
     pub cargo_free_bytes: Option<u64>,
     pub cargo_slots_free: Option<usize>,
+    #[serde(default)]
+    pub work_drive: Option<String>,
+    #[serde(default)]
+    pub cargo_drive: Option<String>,
+    #[serde(default)]
+    pub work_floor_bytes: Option<u64>,
+    #[serde(default)]
+    pub min_free_gb: Option<u64>,
+    #[serde(default)]
+    pub max_load_per_core: Option<f64>,
+    #[serde(default)]
+    pub writers_running: Option<u64>,
+    #[serde(default)]
+    pub writer_places: Option<u64>,
+    #[serde(default)]
+    pub live: bool,
     #[serde(default)]
     pub top_rss: Option<Vec<Rss>>,
     pub capabilities: Option<Capabilities>,
@@ -74,7 +96,7 @@ impl HostReading {
         format!(
             "mem_available_mb={} load_per_core={load} work_free_gb={} cargo_free_gb={} \
              mem_total_mb={} swap_total_mb={} swap_used_mb={} swap_in_pages_per_s={} \
-             psi_mem_avg10={} top_rss={rss}",
+             psi_mem_avg10={} psi_cpu_avg10={} psi_io_avg10={} writers_running={} writer_places={} received_at={} top_rss={rss}",
             mb(self.mem_available_mb),
             gib(self.work_free_bytes),
             gib(self.cargo_free_bytes),
@@ -83,6 +105,11 @@ impl HostReading {
             mb(self.swap_used_mb),
             metric(self.swap_in_pages_per_s),
             metric(self.psi_mem_avg10),
+            metric(self.psi_cpu_avg10),
+            metric(self.psi_io_avg10),
+            mb(self.writers_running),
+            mb(self.writer_places),
+            self.ts,
         )
     }
 }

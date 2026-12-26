@@ -1,4 +1,4 @@
-use super::sandbox::{install_pinned_file, Launcher, Sandbox, PROMPT, SID};
+use super::sandbox::{install_pinned_file, Launcher, Sandbox, LOCAL, PROMPT, SID};
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Output};
 
@@ -147,6 +147,7 @@ pub fn check(checkout: &Path) {
 
 fn recycle(s: &Sandbox, rust: bool) -> Output {
     let candidate = if rust {
+        s.placement_registry("home", LOCAL);
         env!("CARGO_BIN_EXE_pg-spawnd")
     } else {
         ""

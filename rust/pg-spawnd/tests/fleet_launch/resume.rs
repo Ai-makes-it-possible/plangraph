@@ -93,6 +93,7 @@ pub fn forwarded_respawn_uses_destination_record(launcher: &Launcher) {
 
     let s = remote_sandbox(launcher);
     s.write_json(&format!("state/{RECORD}"), record(&s, REMOTE, SID));
+    s.placement_registry("home", REMOTE);
     let out = s
         .launch("writer")
         .args([

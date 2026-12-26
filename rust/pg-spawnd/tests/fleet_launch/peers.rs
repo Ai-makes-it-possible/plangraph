@@ -29,7 +29,13 @@ pub fn invoke(name: &str, args: Vec<String>) -> bool {
             .exec();
         panic!("starting Rust destination: {error}");
     }
-    if !matches!(name, "claude" | "ssh" | "powershell.exe") {
+    if name == "pg-spawnd" && args.first().is_none_or(|arg| arg != "probe") {
+        let error = process::Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+            .args(args)
+            .exec();
+        panic!("starting fixture spawner: {error}");
+    }
+    if !matches!(name, "claude" | "ssh" | "powershell.exe" | "pg-spawnd") {
         return false;
     }
     let root = PathBuf::from(env::var_os("FIXTURE_ROOT").unwrap());
@@ -84,9 +90,19 @@ pub fn invoke(name: &str, args: Vec<String>) -> bool {
             fs::write(root.join("interop"), "").unwrap();
             print!("{}", read("windows-kb"));
         }
+        "pg-spawnd" => {
+            let id = args.last().unwrap();
+            print_probe(&root, id, None);
+        }
         "ssh" => {
             let command = args.last().unwrap();
-            if command.contains("Get-CimInstance") {
+            if args.iter().any(|arg| arg == "--host-id") {
+                let route = args.iter().skip_while(|arg| *arg != "--").nth(1).unwrap();
+                print_probe(&root, command, Some(route));
+                if root.join("ssh-remove-after-probe").exists() {
+                    fs::remove_file(root.join("bin/ssh")).unwrap();
+                }
+            } else if command.contains("Get-CimInstance") {
                 print!("{}", read("windows-kb"));
             } else if command.contains("/proc/meminfo") {
                 let host = &args[args.len() - 2];
@@ -119,4 +135,44 @@ pub fn invoke(name: &str, args: Vec<String>) -> bool {
         _ => unreachable!(),
     }
     true
+}
+
+/// Serve fixture kernel and volume counters through the same probe protocol as deployment.
+fn print_probe(root: &std::path::Path, id: &str, route: Option<&str>) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let free = route.map_or(Some(60 * 1024), |route| {
+        fs::read_to_string(root.join(format!("memory-{route}")))
+            .ok()?
+            .split_whitespace()
+            .nth(1)?
+            .parse::<u64>()
+            .ok()
+            .map(|kb| kb / 1024)
+    });
+    let Some(free) = free else { process::exit(1) };
+    let windows = fs::read_to_string(root.join("windows-kb"))
+        .ok()
+        .and_then(|raw| {
+            if route.is_none() {
+                fs::write(root.join("interop"), "").unwrap();
+            }
+            raw.trim().parse::<u64>().ok().map(|kb| kb / 1024)
+        });
+    let work_free = fs::read_to_string(root.join(format!("work-free-{id}")))
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .unwrap_or(120_u64 << 30);
+    println!(
+        "{}",
+        json!({
+            "host_id":id,"ts_ms":now.as_millis(),"os":"linux","cpus":32,"load1":0.0,
+            "mem_total_mb":65536,"mem_available_mb":free,"swap_total_mb":0,"swap_free_mb":0,
+            "swap_in_pages_per_s":0.0,"psi_mem_avg10":0.0,
+        "work_free_bytes":work_free,"cargo_free_bytes":120_u64 << 30,
+            "work_drive":"/fixture/work","cargo_drive":"/fixture/cargo",
+            "writers_running":0,"writer_places":8,"windows_free_mb":windows,
+        })
+    );
 }

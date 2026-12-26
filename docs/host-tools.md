@@ -473,67 +473,60 @@ can then review the bwrap AppArmor profile or the user namespace sysctl.
 
 ### Three-host writer and review rollout
 
-Use `hosts.json` as the source for placement. Give each target its own host
-entry, current main checkout in `repos.plangraph.root`, role-specific
-reservations, and memory floor. List the repository IDs approved for SSH
-transport in the registry's `public_repos` field. A workstation WSL entry uses
-`os: linux`, the Windows SSH endpoint in `ssh_target`, and the distribution in
-`wsl_distro`. Set `env.PATH` to the guest's Linux tool path, including the
-directory where `pg-spawnd` is installed. Placement, readiness and status
-probes carry that PATH through `wsl.exe --exec` and send a JSON step plan on
-stdin. Install the matching `pg-spawnd steps` runner on the guest before using
-the route. When a registry entry sets `env.PATH`, Python WSL step plans fill
-in unset `PG_URL`, `PG_TOKEN_FILE`, `PLANGRAPH_HOST_NAME`, and
-`CLAUDE_CODE_SHELL` from the guest's `plangraph.env`. Set `PG_TOKEN_FILE` to an
-absolute or home-relative path on the guest. Doctor `skip` rows leave readiness
-passing when the remaining checks pass.
+Use `hosts.json` for the three-host rollout. Register each host's current main
+checkout in `repos.plangraph.root`, role reservations and memory floor. List
+public repository IDs under `public_repos`. For WSL use `os: linux`, the SSH
+endpoint in `ssh_target`, the guest in `wsl_distro`, and its tool path in
+`env.PATH`. Install `pg-spawnd steps` for Python readiness and status step
+plans. The guest's `plangraph.env` supplies unset Keeper, host and shell defaults.
 
-Set `placement_fallback: true` on the orchestration host to rank it after ready
-workers. Among ready worker hosts, placement uses free memory above each
-host's floor. The run record includes the selected host and placement reason.
+#### Live placement
 
-After merge, install the matching spawner and `pg-host-readiness` binaries on
-the three hosts and ensure noninteractive SSH can find them. Configure the
-registry on each host so `self` names that host. `host-sync --install-release`
-refreshes both projections and installs role-scoped user units during release
-activation. It installs the `plangraph` binary used by the live-page gate and publisher. `host-sync --check-release` reports manifest unit
-members and explicit unit copies. After a registry-only edit,
-run `python3 -m plangraph.fleet_sync genconfig write` to refresh them immediately.
-Host sync, Oversight, and the flow snapshot share the deploy role resolver.
-It reads `PG_HOST_ROLES`, then the `host-roles` config file, then the local
-registry entry's `env.PG_HOST_ROLES`.
-Role files, the registry, and the generated host projections share
-`${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`.
-Remote `ps` uses `genconfig sources-or-empty` for a bounded checkout lookup.
-The lookup checks `PATH` and the user installation and checkout release
-directories when the installed launcher has supplied no helper path.
-Restart the affected spawner units. Run
-`python3 -m plangraph.spawner.host_ready --json` on each placement origin.
-Confirm each host reports a trusted checkout, matching main SHA, working
-tools and login, a pre-push test interpreter (the checkout's `.venv`, else
-`PREFLIGHT_PYTHON`, else `python3`, resolved as the hook does) with `pytest` and `xdist`, the probe process's umask and the `UMask` of the host's
-session `.service` unit (when it has one) keeping the group and other write bits clear, and no failures. Refresh the `host_ready` readiness record before its
-ten-minute freshness window expires, and the `package-readiness` record before
-its 120-second window expires.
+`pg-spawnd place --live --class writer|reviewer|research|session --hosts a,b --run-id RUN`
+returns the chosen host, ranking, refusals, and the inputs used. It probes each
+candidate in parallel through its registry route and writes a private decision
+to `placement/decisions.jsonl` in spawner state. `--log FILE` copies the receipt.
+The session launcher uses the same chooser and honors disabled and last-resort
+hosts. Session previews take no reservation.
 
-The deploy manifest assigns the `host-ready.service` and `host-ready.timer`
-user units to the keeper role. Install the files from `deploy/host-ready/` in
-the orchestration user's `~/.config/systemd/user/`, run `systemctl --user
-daemon-reload`, then enable `host-ready.timer` with `systemctl --user enable
---now host-ready.timer`. The timer starts a sweep 30 seconds after boot and
-60 seconds after the previous sweep ends. Each sweep runs
-`python3 -m plangraph.spawner.host_ready` for all registry readiness candidates
-and writes `~/.local/state/plangraph/host-ready/<host>.json`. Check the schedule
-with `systemctl --user list-timers host-ready.timer` and individual results
-with `journalctl --user -u host-ready.service`. Check each host file's `ok` and
-`checked_at` fields before relying on it for placement.
+The probe measures free RAM, CPU and I/O pressure separately, running native
+writers, and free bytes on the selected worktree and Cargo volumes. Load per
+core is the CPU fallback when pressure is unavailable. Host I/O pressure of
+40 percent triggers a disk-busy refusal. A writer’s default
+load ceiling is 0.85. Host profiles can tighten it with
+`[limits].max_load_per_core`, cap writers with `max_writers`, and raise the
+volume floor with `min_free_gb`. Individual drive floors still apply.
+Genconfig projects the effective registry caps.
 
-Submit a writer and a review from a placement origin and verify both run types
-land on the remote Linux worker and on the workstation WSL. Record the run IDs
-and selected hosts, then attach a 24-hour sample showing work on all three
-hosts. Review requests send their exact base and head as a `diff_ref`.
-Unpublished commits in approved public repositories are transferred in a
-temporary Git bundle, so testing this path requires no push.
+An SSH probe has five seconds to reply. Older probes that omit the work
+volume are refused. Receive time governs the 120-second reading lifetime,
+source clocks must be within 30 seconds, and capability evidence expires
+after 300 seconds. Starts sharing a spawner state reserve demand under the same
+lock for 120 seconds. With no admitted candidate the choice has no host.
+
+The keeper's `host-ready.timer` starts 30 seconds after boot and 60 seconds
+after the previous sweep ends. After a successful readiness sweep,
+`pg-spawnd place --refresh` publishes `placement/readings.json` plus the
+implement, review and research requests in `placement-shadow/`. A failed
+readiness sweep skips the post-start refresh.
+`placement.readings` raises an urgent finding after ten minutes without a
+fresh sweep or three unknown readings in a row for a host. It warns about
+incomplete placement coverage and reports the last day's admissions by host.
+
+Install matching spawner and readiness binaries on every host before
+activating the callers and check `self` on each computer. Host sync installs
+role-scoped units and refreshes projections. For a registry-only edit run
+`python3 -m plangraph.fleet_sync genconfig write`. The config and projections
+share `${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`. Remote `ps` can obtain
+checkout routes through `genconfig sources-or-empty`.
+
+Check the timer and journal with `systemctl --user list-timers host-ready.timer`
+and `journalctl --user -u host-ready.service`. Check each readiness row's
+`ok` and `checked_at`, the tool and test environment (`pytest` and `xdist`)
+and non-writable group and other bits on the service umask. Package readiness
+expires after 120 seconds. Compare a placed run's host with its placement
+receipt. Review transfers use the exact base and head of `diff_ref`. Approved
+repositories can transfer unpublished commits in a temporary Git bundle.
 
 ### Fleet worker liveness and maintenance
 

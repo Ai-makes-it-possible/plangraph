@@ -1,0 +1,2 @@
+- Add live host placement for session starts and the spawner placement CLI, with parallel probes for CPU pressure, I/O pressure, memory, worktree and Cargo storage, and writer occupancy.
+- Reserve capacity across concurrent starts and publish private placement decisions and fleet sweeps. Oversight reports stale or incomplete measurements.

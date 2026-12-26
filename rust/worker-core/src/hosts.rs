@@ -75,6 +75,10 @@ pub struct Caps {
     pub max_seats: u64,
     pub max_sessions: u64,
     pub mem_floor_mb: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_load_per_core: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_free_gb: Option<u64>,
 }
 
 /// Warmup seconds and per-role ramp memory (V6).
@@ -343,6 +347,10 @@ impl HostEntry {
             .or_else(|| (self.transport == Transport::Ssh).then(|| self.id.clone()))
     }
 }
+
+mod placement_limits;
+pub use placement_limits::apply_placement_profiles;
+pub(crate) use placement_limits::valid_placement_limits;
 
 mod validate;
 pub(crate) use validate::{valid_id, valid_repo_id};
