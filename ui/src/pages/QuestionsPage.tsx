@@ -4,7 +4,8 @@ import { Button } from "@/components/ui/button"
 import { projectName, type GroupsFile } from "@/data/groups"
 import { chosenWords, reminding, savedKeys } from "@/data/owner"
 import type { Owner } from "@/data/useOwner"
-import { changeNote, cut, plural, stamp, UNREADABLE, wayLine } from "@/lib/format"
+import { changeNote, cut, UNREADABLE, wayLine } from "@/lib/format"
+import { useFormats } from "@/lib/locale"
 import { hrefOf } from "@/lib/route"
 import { isClosed, isTask } from "@/model/counts"
 import { checked, projectOf, reminders, sections, unanswered, type Question } from "@/model/questions"
@@ -28,7 +29,7 @@ const SHOWS = [
 const shows = (show: QuestionsView["show"], question: Question) => show === "all" || isTask(question.item) === (show === "tasks")
 
 /** "2 questions wait for your answer", with the tasks named where there are some. */
-function waitingWords(waiting: Question[]) {
+function waitingWords(waiting: Question[], plural: ReturnType<typeof useFormats>["plural"]) {
   const tasks = waiting.filter((q) => isTask(q.item)).length
   const questions = waiting.length - tasks
   if (!tasks) return `${plural(questions, "question waits", "questions wait")} for your answer`
@@ -49,6 +50,7 @@ interface Props {
 }
 
 export function QuestionsPage({ questions, groups, owner, now, cameFrom, view: [view, setView] }: Props) {
+  const { number, plural, time } = useFormats()
   const days = reminders(owner.state ? reminding(owner.state) : undefined, now)
   const all = sections(questions, owner.state ? savedKeys(owner.state) : undefined, days)
   const listed = [...[...all.waiting, ...all.unguided, ...all.answered, ...all.later, ...all.reminded].map((q) => q.item.project), ...all.gone.map(projectIn)]
@@ -65,7 +67,7 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom, view: [
     if (asked?.unreadable) return "You asked for more information; this page cannot read it."
     const request = asked?.request
     if (!request) return undefined
-    return request.itemChanged === false ? `You asked for more information on ${stamp(request.at)}` : "The text was changed since"
+    return request.itemChanged === false ? `You asked for more information on ${time(request.at)}` : "The text was changed since"
   }
   const bare = all.unguided.length
   // What the plan no longer holds cannot be told to be a question or a task.
@@ -98,7 +100,7 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom, view: [
           <p className="mt-1 text-sm text-muted-foreground">Nothing waits for your answer.{bare > 0 && ` ${plural(bare, "task has", "tasks have")} no guide yet.`}</p>
         ) : owner.state?.canWrite ? (
           <p className="mt-1 text-sm text-muted-foreground">
-            <span data-testid="waiting-count">{waitingWords(all.waiting)}</span>
+            <span data-testid="waiting-count">{waitingWords(all.waiting, plural)}</span>
             {bare > 0 && (
               <>
                 {" · "}
@@ -113,7 +115,7 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom, view: [
       <div role="group" aria-label="Show" className="flex flex-wrap gap-2">
         {SHOWS.map(([show, label]) => (
           <Button key={show} variant={view.show === show ? "default" : "outline"} className="h-10" aria-pressed={view.show === show} onClick={() => setView({ ...view, show })}>
-            {label} <span className="tabular-nums">{inProject.filter((q) => shows(show, q)).length}</span>
+            {label} <span className="tabular-nums">{number(inProject.filter((q) => shows(show, q)).length)}</span>
           </Button>
         ))}
       </div>
@@ -121,7 +123,7 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom, view: [
       {list("Waiting for your answer", waiting)}
       {answered.length + gone.length > 0 && (
         <section className="flex flex-col gap-2">
-          <h2 className="text-sm font-semibold">Answered ({answered.length + gone.length})</h2>
+          <h2 className="text-sm font-semibold">Answered ({number(answered.length + gone.length)})</h2>
           {list(
             "Answered",
             answered,
@@ -129,7 +131,7 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom, view: [
               const answer = owner.state!.answers.get(q.item.key)
               const note = answer ? changeNote(answer.itemChanged) : UNREADABLE
               if (!answer || note) return <span className="text-warn">{note}</span>
-              return wayLine(answer)
+              return wayLine(answer, time)
             },
             gone.map((key) => {
               const answer = owner.state!.answers.get(key)
@@ -164,13 +166,14 @@ interface FoldedProps {
 
 /** A closed line with its number; it stands open on the way back from one of its rows. */
 function Folded({ name, found, cameFrom, children }: FoldedProps) {
+  const { number } = useFormats()
   const [open, setOpen] = useState(() => found.some((q) => q.item.key === cameFrom.current))
   if (!found.length) return null
   return (
     <section className="flex flex-col gap-2">
       <Button variant="ghost" className="h-10 gap-2 self-start" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
-        {name} ({found.length})
+        {name} ({number(found.length)})
       </Button>
       {open && children}
     </section>
@@ -229,6 +232,7 @@ interface RowProps {
 }
 
 function Row({ question, groups, now, otherwise, line }: RowProps) {
+  const { plural } = useFormats()
   const { item, parts, blocked } = question
   const check = checked(parts.live, now)
   return (
@@ -243,7 +247,7 @@ function Row({ question, groups, now, otherwise, line }: RowProps) {
           <ProjectName project={item.project} name={projectOf(question, groups)} />
           {isTask(item) && <span>a task for you</span>}
           {blocked.length > 0 && <span>Blocks {plural(blocked.length, "item")}</span>}
-          <span>{age(item.createdAt, now)}</span>
+          <span>{age(item.createdAt, now, plural)}</span>
           <Deadline day={item.choices?.deadline ?? null} now={now} />
           <span className="font-mono text-[11px] [overflow-wrap:anywhere]">{item.key}</span>
         </span>

@@ -52,7 +52,10 @@ fn a_slow_lookup_of_the_take_leaves_the_state_and_says_it_is_not_known() {
     confirm(&web, seq);
     // Longer than the service has for a request.
     web.keeper().ack_delay = Some(std::time::Duration::from_secs(25));
-    let answer = message(&web);
+    let state = web.state();
+    let answer = &state["answers"]["demo:ASK"];
+    assert_eq!(state["settings"], json!({}));
+    assert!(state["editable_settings"].is_object());
     assert_eq!(answer["taken_known"], false, "{answer}");
     assert_eq!(answer["taken_at"], Value::Null);
     assert_eq!(answer["delivery"], "confirmed");

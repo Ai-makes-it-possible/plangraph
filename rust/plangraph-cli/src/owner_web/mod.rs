@@ -9,12 +9,15 @@ pub(crate) mod progress;
 mod requests;
 mod rights;
 mod serve;
+pub(crate) mod settings;
 mod store;
 
 pub use config::Config;
 pub use deliver::Delivery;
 pub(crate) use rights::check_readers;
 pub use serve::{bind, serve};
+#[doc(hidden)]
+pub use settings::editable_settings;
 pub(crate) use store::{answer_head, stored_digest, ANSWER_TRACE, SENDER};
 pub use store::{body_bytes, question_digest};
 
