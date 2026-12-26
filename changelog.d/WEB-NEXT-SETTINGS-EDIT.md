@@ -3,3 +3,4 @@
 - Keep pending settings edits through refresh failures and filters, verify source and running values before confirming an edit, and remove verified branches after a proposal is withdrawn.
 - Keep settings branches with outside changes and let the undo or newer settings request finish.
 - Keep settings publication off until the publisher is opted in and has a dedicated forge token.
+- Raise a release data alarm when settings publication is opted in and the dedicated token is unusable.

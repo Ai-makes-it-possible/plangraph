@@ -182,6 +182,10 @@ fn settings_release_gates_proposal_reads_and_reports_failure() {
     );
     assert!(settings(&site).get("changes").is_none());
     assert!(settings(&site).get("changes_unreadable").is_none());
+    assert!(!site
+        .alerts()
+        .iter()
+        .any(|line| line.contains("settings.json:")));
 
     site.env.insert(OPT_IN.into(), "1".into());
     assert_eq!(site.publish("no-settings-token"), 0);
@@ -205,6 +209,41 @@ fn settings_release_gates_proposal_reads_and_reports_failure() {
         crate::live_page::run_command("publish-settings", &[], &site.env),
         1
     );
+}
+
+/// An opted-in publisher alarms when it cannot load a dedicated token.
+#[test]
+fn settings_release_alarms_for_unusable_dedicated_token() {
+    for (file, contents, reason) in [
+        (None, None, "PLANGRAPH_SETTINGS_TOKEN_FILE is not set"),
+        (Some("missing"), None, "has no readable token"),
+        (Some("private"), None, "has no readable token"),
+        (Some("empty"), Some(""), "has no readable token"),
+        (
+            Some("settings-token"),
+            Some("GH_TOKEN=fixture-forge-token\n"),
+            "the settings token matches the check-reading token",
+        ),
+    ] {
+        let mut site = settings_release();
+        site.env.insert(OPT_IN.into(), "1".into());
+        if let Some(file) = file {
+            if let Some(contents) = contents {
+                site.write(file, contents);
+            }
+            site.env
+                .insert(TOKEN_FILE.into(), site.path(file).display().to_string());
+        }
+        assert_eq!(site.publish("unusable-settings-token"), 0, "{file:?}");
+        let alerts = site.alerts();
+        assert!(
+            alerts.iter().any(|line| line.contains("settings.json:")
+                && line.contains("settings proposals could not be read")
+                && line.contains(reason)),
+            "{file:?}: {alerts:?}"
+        );
+        assert!(!site.path("private/settings-forge.json").exists());
+    }
 }
 
 /// Configure a forge credential dedicated to writing settings proposals.

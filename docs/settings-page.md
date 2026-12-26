@@ -30,6 +30,7 @@ The same operation is available through `plangraph live-page publish-settings` w
 environment. It uses the publisher's Keeper read profile. The dedicated forge token needs permission
 to create and delete event branches and open and close pull requests in the configured repository.
 When the switch or a usable dedicated token is missing, the page and command report that publication is off and give the reason.
+When the switch is on and the dedicated token is unusable, the release also raises a data alarm with the reason.
 One Keeper event identifies one proposal. The publisher verifies the patch contains the requested
 source line and leaves review and landing to the normal repository process.
 

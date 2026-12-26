@@ -5,10 +5,11 @@ use crate::owner_web::settings::publication;
 use std::{collections::BTreeMap, path::Path};
 
 const TOKEN_FILE: &str = "PLANGRAPH_SETTINGS_TOKEN_FILE";
+const PROPOSALS_UNREADABLE: &str = "settings.json: settings proposals could not be read";
 
-/// A disabled publisher reports its reason without attempting reconciliation.
+/// A disabled publisher reports why it skipped reconciliation and whether it was opted in.
 pub(in crate::live_page) enum SettingsPublication {
-    Disabled(String),
+    Disabled { reason: String, opted_in: bool },
     Active(Result<serde_json::Value, Failure>),
 }
 
@@ -17,12 +18,19 @@ pub(in crate::live_page) fn sync_settings(
     cfg: &Config,
     env: &BTreeMap<String, String>,
 ) -> SettingsPublication {
-    let token = match settings_token(cfg, env) {
+    let opted_in = env.get(publication::ENABLED).map(String::as_str) == Some("1");
+    let token = if opted_in {
+        settings_token(cfg, env)
+    } else {
+        Err("PLANGRAPH_WEB_SETTINGS_WRITE is not set to 1")
+    };
+    let token = match token {
         Ok(token) => token,
         Err(reason) => {
-            return SettingsPublication::Disabled(format!(
-                "Settings publication is switched off. {reason}."
-            ));
+            return SettingsPublication::Disabled {
+                reason: format!("Settings publication is switched off. {reason}."),
+                opted_in,
+            };
         }
     };
     SettingsPublication::Active(publication::run(
@@ -33,11 +41,8 @@ pub(in crate::live_page) fn sync_settings(
     ))
 }
 
-/// Require opt-in and a dedicated credential before contacting Keeper or the forge.
+/// Read the dedicated credential and reject reuse of the check-reading token.
 fn settings_token(cfg: &Config, env: &BTreeMap<String, String>) -> Result<String, &'static str> {
-    if env.get(publication::ENABLED).map(String::as_str) != Some("1") {
-        return Err("PLANGRAPH_WEB_SETTINGS_WRITE is not set to 1");
-    }
     let path = env
         .get(TOKEN_FILE)
         .filter(|path| !path.is_empty())
@@ -50,7 +55,7 @@ fn settings_token(cfg: &Config, env: &BTreeMap<String, String>) -> Result<String
     Ok(token)
 }
 
-/// Add forge statuses to the owner-only settings data, preserving its service report.
+/// Add forge statuses to the owner-only settings data and alarm on opted-in failures.
 pub(super) fn publish_settings(
     cfg: &Config,
     web: &Web,
@@ -64,7 +69,10 @@ pub(super) fn publish_settings(
         return;
     };
     match sync_settings(cfg, &web.env) {
-        SettingsPublication::Disabled(reason) => {
+        SettingsPublication::Disabled { reason, opted_in } => {
+            if opted_in {
+                faults.push(format!("{PROPOSALS_UNREADABLE}: {reason}"));
+            }
             if let Some(warnings) = settings["faults"].as_array_mut() {
                 warnings.push(reason.into());
             }
@@ -81,7 +89,7 @@ pub(super) fn publish_settings(
             settings["changes"] = statuses;
         }
         SettingsPublication::Active(Err(_)) => {
-            faults.push("settings.json: settings proposals could not be read".into());
+            faults.push(PROPOSALS_UNREADABLE.into());
             settings["changes_unreadable"] = true.into();
         }
     }

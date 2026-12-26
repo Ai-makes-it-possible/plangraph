@@ -277,7 +277,7 @@ fn run_command(command: &str, args: &[String], env: &BTreeMap<String, String>) -
                         .any(|row| row["state"] == "unknown" || row["state"] == "refused")
                 }))
             }
-            web::SettingsPublication::Disabled(reason)
+            web::SettingsPublication::Disabled { reason, .. }
             | web::SettingsPublication::Active(Err(
                 crate::fleet_msg::Failure::Refused(reason)
                 | crate::fleet_msg::Failure::Transport(reason),

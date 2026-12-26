@@ -62,7 +62,8 @@ On this host, in this order:
 
 Request to the owner of the login proxy, for the vhost of the page (`plan.example.invalid` here):
 - Send exactly `GET /next/api/state`, `GET /next/api/history`, `POST /next/api/answer`, `POST /next/api/order`,
-  `POST /next/api/undo`, `POST /next/api/later`, `POST /next/api/more` and `POST /next/api/profile` to the sidecar
+  `POST /next/api/undo`, `POST /next/api/later`, `POST /next/api/more`, `POST /next/api/profile` and
+  `POST /next/api/setting` to the sidecar
   (`https://keeper.example.invalid:8788`, the mutual TLS client of step PG-PROXY-VHOST), after the login check
   with second factor. Keep the request's `Host`.
 - Remove any `Remote-User` the browser sends before the login check; set it only from the login check.
@@ -76,10 +77,9 @@ Request to the owner of the login proxy, for the vhost of the page (`plan.exampl
 Until the login proxy passes `history`, `later`, `more` and `profile`, it answers them 404. The page then says that the
 function is not switched on yet and keeps the text of the reader; answers are saved as before.
 
-The service has a further write route for the settings page, `POST /next/api/setting`.
-It needs the owner's login, a matching `Plangraph-Login` header and the page's origin.
-The login proxy forwards it only after the owner approves enabling the route. Until then
-it returns 404, and the page says saving a setting is switched off.
+The settings write route needs the owner's login, a matching `Plangraph-Login` header and the page's origin.
+Saving a setting stays switched off until the owner approves forwarding the route through the login proxy.
+Until then the proxy returns 404 and the page says saving a setting is “not switched on yet”.
 
 Live checks after the step. The routes are `GET /next/api/state`, `GET /next/api/history`,
 `POST /next/api/answer`, `POST /next/api/order`, `POST /next/api/undo`, `POST /next/api/later`,
