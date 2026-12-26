@@ -76,7 +76,9 @@ unbuilt writer on it. The inventory page asks the same function for its drive.
 A native start counts the writers from the run records of its computer. A record
 that cannot be read may be a writer's: the start refuses and names it. Of two
 starts that have not chosen their drives yet, only the later one, by start time and
-then run id, counts the other, so both cannot refuse each other. Only started,
+then run id, counts the other, so both cannot refuse each other. A native start holds
+`native-writer-admission.lock` from the inventory read through publication of its
+drives, including when the earlier timestamp has the later launch record. Only started,
 nonterminal writers reserve disk space. The writer cap and file-overlap checks
 also account for queued writers and active controllers. Standalone affected
 tests and check runs reserve no writer space.

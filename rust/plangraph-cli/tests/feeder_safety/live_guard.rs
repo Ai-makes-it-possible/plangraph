@@ -2,6 +2,7 @@
 
 use super::feeder_safety_support::{tick_row, Feeder, MARKER};
 use super::live::{live_computer, scheduled, starts, ON, POLICY, SETTING};
+use super::live_findings::{hand_writer, HAND_SESSION};
 use serde_json::{json, Value};
 use std::fs;
 
@@ -11,10 +12,9 @@ const RECORD: &str = ".local/state/plangraph/feeder/starts.jsonl";
 /// and the reserved start go back.
 #[test]
 fn a_hold_set_during_dispatch_stops_the_spawn() {
-    let other_writer = concat!(
-        "/bin/mkdir -p .local/state/routing/launch/sessions\n",
-        r#"printf '{"name":"writer","session_name":"hand","host":"fixture-writer","pid":1}' "#,
-        "> .local/state/routing/launch/sessions/hand.json\n",
+    let other_writer = format!(
+        "/bin/mkdir -p .local/state/routing/launch/sessions\nprintf '%s' '{}' > {HAND_SESSION}\n",
+        hand_writer(),
     );
     let one_writer = ON.replace("writers = 2", "writers = 1");
     let off = one_writer.replace("live = true", "live = false");
@@ -27,7 +27,7 @@ fn a_hold_set_during_dispatch_stops_the_spawn() {
     for (during, reason) in [
         (format!(": > {MARKER}\n"), "kill_switch"),
         (format!("printf '{off}' > {SETTING}\n"), "setting_off"),
-        (other_writer.to_owned(), "max_writers"),
+        (other_writer, "max_writers"),
         (registered.to_owned(), "max_writers"),
         (
             "/bin/cp elsewhere deploy/feeder/policy.toml\n".to_owned(),
@@ -105,8 +105,8 @@ fn an_ended_run_resumed_takes_a_writer_place() {
             "host":"fixture-writer"});
         json!({"runs":[run]}).to_string()
     };
-    let session = json!({"name":"writer","session_name":"hand","host":"fixture-writer",
-        "run_id":"run-old","pid":1});
+    let mut session = hand_writer();
+    session["run_id"] = json!("run-old");
     for (status, decision) in [("running", "refused"), ("completed", "spawned")] {
         let feeder = live_computer();
         feeder.write(SETTING, ON.replace("writers = 2", "writers = 1"));
@@ -136,8 +136,8 @@ fn an_ended_run_resumed_during_the_dispatch_takes_a_writer_place() {
             "host":"fixture-writer"});
         json!({"runs":[run]}).to_string()
     };
-    let session = json!({"name":"writer","session_name":"hand","host":"fixture-writer",
-        "run_id":"run-old","pid":1});
+    let mut session = hand_writer();
+    session["run_id"] = json!("run-old");
     for resumed in [true, false] {
         let feeder = live_computer();
         feeder.write(SETTING, ON.replace("writers = 2", "writers = 1"));

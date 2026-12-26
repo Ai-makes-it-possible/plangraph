@@ -190,6 +190,16 @@ pub fn validate_review_join_with_families(
     head: &str,
     writers: &[String],
 ) -> Result<(SeatVerdict, BTreeSet<String>), String> {
+    let (_, join) = inspected_review_join(group, head, writers)?;
+    Ok((join.verdict, join.passing_families))
+}
+
+/// Verify the transport receipt and retain the manifest indices, including mapped reuse.
+pub fn inspected_review_join(
+    group: &Value,
+    head: &str,
+    writers: &[String],
+) -> Result<(ReviewManifest, ReviewJoin), String> {
     let manifest: ReviewManifest = serde_json::from_value(group["manifest"].clone())
         .map_err(|_| "split review manifest missing or malformed")?;
     if group["manifest_digest"].as_str() != Some(&manifest.digest()) {
@@ -198,7 +208,7 @@ pub fn validate_review_join_with_families(
     let records = group["seats"]
         .as_array()
         .ok_or("split review witnesses missing")?;
-    let join = evaluate_review_join(
+    let mut join = evaluate_review_join(
         &manifest,
         head,
         writers,
@@ -208,9 +218,10 @@ pub fn validate_review_join_with_families(
     )?;
     // A stopped review keeps its findings and gives no approval.
     if group["stopped"].is_string() && join.verdict != SeatVerdict::RequestChanges {
-        return Ok((SeatVerdict::Fail, BTreeSet::new()));
+        join.verdict = SeatVerdict::Fail;
+        join.passing_families.clear();
     }
-    Ok((join.verdict, join.passing_families))
+    Ok((manifest, join))
 }
 
 /// Evaluate current and reused seats against the same manifest for dispatch and landing.

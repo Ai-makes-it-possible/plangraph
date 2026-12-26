@@ -3,13 +3,10 @@
 
 use super::feeder_safety_support::{Feeder, STATE};
 use super::live::{assert_stays_dry, live_computer, scheduled, starts, ON, POLICY, SETTING};
-use super::live_findings::{attempt, with_policy};
+use super::live_findings::{attempt, hand_writer, with_policy, HAND_SESSION};
 use super::live_guard::assert_stopped;
 use serde_json::json;
 use std::fs;
-
-const SESSIONS: &str = ".local/state/routing/launch/sessions/hand.json";
-const SESSION: &str = r#"{"name":"writer","session_name":"hand","host":"fixture-writer","pid":1}"#;
 
 /// A live computer with two places by the policy and by the setting, and these `lines` of policy.
 fn two_places(lines: &str) -> Feeder {
@@ -33,12 +30,13 @@ fn assert_untouched(feeder: &Feeder) {
 #[test]
 fn a_computer_without_a_recent_success_admits_no_second_writer() {
     let parked = r#"{"runs":[{"run_id":"run-hand","role":"implement","status":"running","host":"fixture-writer","writer_place_released":true}]}"#;
-    for before in [(SESSIONS, SESSION), ("runs.json", parked)] {
+    let session = hand_writer().to_string();
+    for (path, record) in [(HAND_SESSION, session.as_str()), ("runs.json", parked)] {
         let feeder = two_places("");
-        fs::create_dir_all(feeder.at(SESSIONS).parent().unwrap()).unwrap();
-        feeder.write(before.0, before.1);
+        fs::create_dir_all(feeder.at(path).parent().unwrap()).unwrap();
+        feeder.write(path, record);
         let (_, row) = scheduled(&feeder);
-        assert_eq!(row["reason"], "canary_in_progress", "{row}");
+        assert_eq!(row["reason"], "canary_in_progress", "{path}: {row}");
         assert_untouched(&feeder);
     }
 }

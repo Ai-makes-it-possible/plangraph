@@ -10,7 +10,10 @@ pub(crate) const TESTS_UNAVAILABLE: &str = "review_tests_unavailable";
 
 /// Whether an otherwise missing verdict is explained entirely by missing test evidence.
 pub(crate) fn missing_driver_tests(review: &Value) -> bool {
-    if review["verdict"] != "no_verdict" {
+    if review["verdict"] != "no_verdict"
+        || (review["review_parts_receipt"].is_object()
+            && review["unfilled_scopes"].as_u64() != Some(0))
+    {
         return false;
     }
     let Some(seats) = review["seats"].as_array() else {

@@ -95,6 +95,8 @@ fn late_review_test_gap_allows_a_fresh_ticket() {
             .unwrap();
         }
         assert!(recover(dir.path(), &pending, "abc").unwrap().is_none());
+        let artifact = fs::read_to_string(pending.with_extension("txt")).unwrap();
+        assert!(artifact.ends_with("VERDICT: NO_VERDICT\n"), "{artifact}");
         assert!(!pending.exists());
         assert!(!pending.with_extension("ready.json").exists());
     }

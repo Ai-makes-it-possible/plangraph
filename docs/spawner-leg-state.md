@@ -50,7 +50,8 @@ to apply.
 
 `plangraph-spawn probe --leg ID --despite-limit` reserves one call for that leg
 on this computer every 30 minutes. A confirmed local refusal releases the slot.
-The named probe uses its usual timeout setting and publishes to the ledger the
+The outer adapter deadline uses the named probe's timeout plus 30 seconds for
+cleanup. The probe publishes to the ledger the
 router reads under `XDG_STATE_HOME/plangraph` or `~/.local/state/plangraph`. A
 successful call retires the unscoped bookings captured before it started. A refusal keeps
 an active provider reset until the provider supplies a new one, including a

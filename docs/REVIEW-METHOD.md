@@ -220,6 +220,8 @@ for this implementation.
 Counted split review requires two distinct serving families on each exact
 manifest scope. Different scopes may receive different pairs from the
 [required review seat chain](routing.md#required-review-seat-chain).
+The native writer retries a missing verdict when a scope lacks either required seat,
+even if another seat reported missing test evidence.
 `chain_seat_legs` returns the legs from the admitted route that the required
 chain seats, in chain order.
 A witnessed negative verdict still blocks a scope with two passes. Guard

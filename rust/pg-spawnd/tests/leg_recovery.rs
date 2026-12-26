@@ -211,6 +211,22 @@ fn recovery_uses_the_normal_probe_timeout_default() {
     }
 }
 
+/// The outer adapter deadline honors the same environment value even when the adapter hangs.
+#[test]
+fn recovery_stops_a_hung_adapter_at_the_configured_deadline() {
+    let fixture = Fixture::new();
+    let adapter = fixture.directory.path().join("hung-probe");
+    write_executable(&adapter, "#!/bin/sh\nexec /bin/sleep 45\n");
+    let output = fixture
+        .command(&adapter)
+        .env("PLANGRAPH_LEG_PROBE_TIMEOUT_S", "0.1")
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(error.contains("adapter timed out"), "{error}");
+}
+
 #[test]
 fn recovery_refusal_preserves_the_reset_unless_the_provider_names_a_new_one() {
     let later = chrono::Local::now() + chrono::Duration::hours(1);

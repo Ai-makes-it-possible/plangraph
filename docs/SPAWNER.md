@@ -374,7 +374,7 @@ waits for any still-running attempt within the review deadline.
 A split review receipt counts when independent reviewers accept every manifest
 scope in both required slots. When SubQ is unavailable on the route, its
 designated DeepSeek leg can fill that slot. Landed approvals carry the joined
-receipt and preserve the reviewers' actual run and family identities.
+receipt and preserve the reviewers' actual run and family identities. The native writer keeps retrying a split review with an unfilled slot, even if another seat has a test-evidence gap.
 The spawner checks the group's writer exclusions before saving the joined receipt.
 Each native seat record retains the exclusions used for its launch, including
 the reviewed run and the pinned head's Writer trailers.

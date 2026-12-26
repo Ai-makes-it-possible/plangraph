@@ -1,6 +1,29 @@
 use super::*;
 use std::fs::File;
 
+/// A live PID keeps a writer place even if the procfs view hides its entry.
+#[cfg(target_os = "linux")]
+#[test]
+fn live_pid_only_lane_is_counted_when_procfs_hides_it() {
+    let fixture = tempfile::tempdir().unwrap();
+    let sessions = fixture.path().join("sessions");
+    let proc_root = fixture.path().join("proc");
+    fs::create_dir(&sessions).unwrap();
+    fs::create_dir(&proc_root).unwrap();
+    let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+    session(&sessions, "hand", json!({"pid":child.id()}));
+    let listed = BTreeSet::new();
+    let probe = |pid| pid_alive_in(pid, &proc_root);
+    let roster = || None;
+    let ev = evidence(&sessions, fixture.path(), &listed, &roster, &probe);
+    let live = live_lane_runs(&ev);
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    assert_eq!(ids(&live), ["lane:hand"]);
+    assert!(live_lane_runs(&ev).is_empty());
+}
+
 fn session(dir: &Path, name: &str, extra: Value) {
     let mut rec = json!({"name":"writer","session_name":name,"host":"workstation","ts":1000});
     for (k, v) in extra.as_object().unwrap() {

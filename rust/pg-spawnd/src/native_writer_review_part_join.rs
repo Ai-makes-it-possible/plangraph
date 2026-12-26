@@ -1,9 +1,12 @@
 //! Convert a joined split review to the native writer's verdict and findings.
 use crate::native_review_verdict::TESTS_UNAVAILABLE;
 use pg_worker_core::review_split::{
-    compact_receipt, validate_review_join, PartVote, ReviewManifest, SeatVerdict,
+    compact_receipt, inspected_review_join, parse_head_line_text, parse_test_gaming_text,
+    required_review_leg, PartVote, ReviewManifest, SeatVerdict, TestGaming, REQUIRED_SEATS,
 };
-use pg_worker_core::review_text::{completed_seat, completed_seat_verdict, record_answer};
+use pg_worker_core::review_text::{
+    completed_seat, completed_seat_verdict, record_answer, stated_identity,
+};
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path};
 
@@ -21,7 +24,8 @@ pub(crate) fn verdict(
         }
     }
     let group = &hydrated;
-    let joined = validate_review_join(group, head, writers)?;
+    let (manifest, joined) = inspected_review_join(group, head, writers)?;
+    let mut families = vec![BTreeSet::new(); manifest.parts.len()];
     let mut seats = Vec::new();
     let mut missing = Vec::new();
     let mut seen = BTreeSet::new();
@@ -58,9 +62,20 @@ pub(crate) fn verdict(
         seat["served_family"] = record["served_family"].clone();
         seat["served_model"] = record["served_model"].clone();
         seat["witness_kind"] = record["witness_kind"].clone();
+        if let Some(scope) = record["run_id"]
+            .as_str()
+            .and_then(|id| joined.delivered.get(id))
+        {
+            if let Some(leg) = record["chosen_leg"]["id"]
+                .as_str()
+                .and_then(required_review_leg)
+            {
+                families[*scope].insert(leg.family);
+            }
+        }
         seats.push(seat);
     }
-    let review = match joined {
+    let review = match joined.verdict {
         SeatVerdict::RequestChanges => "REQUEST_CHANGES",
         SeatVerdict::Pass if seats.iter().all(|seat| seat["verdict"] == "ACCEPT") => "ACCEPT",
         _ => "no_verdict",
@@ -77,14 +92,17 @@ pub(crate) fn verdict(
         result["reason"] = json!("NOREVIEW");
     }
     if review == "no_verdict" && group["stopped"].is_null() && !missing.is_empty() {
-        let manifest: ReviewManifest =
-            serde_json::from_value(group["manifest"].clone()).map_err(|error| error.to_string())?;
         let digest = manifest.digest();
-        seats.extend(
-            missing
-                .into_iter()
-                .map(|(record, answer)| missing_seat(group, &manifest, &digest, record, answer)),
-        );
+        let mut runs: BTreeSet<&str> = joined.delivered.keys().map(String::as_str).collect();
+        for (record, answer) in missing {
+            let (seat, gap) = missing_seat(group, &manifest, &digest, writers, record, answer);
+            if let Some((scope, family)) =
+                gap.filter(|_| record["run_id"].as_str().is_some_and(|id| runs.insert(id)))
+            {
+                families[scope].insert(family);
+            }
+            seats.push(seat);
+        }
     }
     result["head"] = json!(head);
     result["verdict"] = json!(review);
@@ -97,6 +115,10 @@ pub(crate) fn verdict(
     result["seat_run_ids"] = json!(seats.iter().map(|seat| &seat["run_id"]).collect::<Vec<_>>());
     result["tested"] = json!(!seats.is_empty() && seats.iter().all(|seat| seat["tested"] == true));
     result["seats"] = json!(seats);
+    result["unfilled_scopes"] = json!(families
+        .iter()
+        .filter(|scope| scope.len() < REQUIRED_SEATS)
+        .count());
     result["review_parts_receipt"] = compact_receipt(group);
     result["text"] = json!(format!(
         "{}\n\nHEAD: {head}\nVERDICT: {review}\n",
@@ -113,30 +135,53 @@ fn missing_seat(
     group: &Value,
     manifest: &ReviewManifest,
     digest: &str,
+    writers: &[String],
     record: &Value,
     answer: String,
-) -> Value {
+) -> (Value, Option<(usize, &'static str)>) {
     let weak = json!({"run_id":record["run_id"],"verdict":"no_verdict","reason":"split seat has no usable verdict"});
-    let bound_gap = record["role"] == "review"
-        && record["verdict"] == "no_verdict"
-        && record["reason"] == TESTS_UNAVAILABLE
-        && completed_seat(record)
-        && PartVote::from_record(record, "", SeatVerdict::Fail)
-            .is_some_and(|scope| scope.matches_scope(manifest, digest));
-    if !bound_gap {
-        return weak;
+    if record["role"] != "review"
+        || record["verdict"] != "no_verdict"
+        || record["reason"] != TESTS_UNAVAILABLE
+        || !completed_seat(record)
+    {
+        return (weak, None);
     }
-    let Ok(paths) = read_scope(group, record) else {
-        return weak;
+    let gap = || {
+        let leg = record["chosen_leg"]["id"]
+            .as_str()
+            .and_then(required_review_leg)?;
+        let assigned = record["chosen_leg"]["family"].as_str()?;
+        // The test guard can return before publishing the serving witness. The assignment only
+        // accounts for a completed slot here and conveys no approval.
+        let family = stated_identity(&record["served_family"]).unwrap_or(assigned);
+        let scope = PartVote::from_record(record, leg.family, SeatVerdict::Fail)?;
+        (leg.matches_family(assigned)
+            && leg.matches_family(family)
+            && !writers.iter().any(|writer| leg.matches_family(writer))
+            && record["served_model_mismatch"] != true
+            && scope.matches_scope(manifest, digest))
+        .then_some((scope.index, leg.family))
     };
-    super::review::scoped_review_answer_verdict(
+    let (Some(scope), Ok(paths)) = (gap(), read_scope(group, record)) else {
+        return (weak, None);
+    };
+    if parse_head_line_text(&answer).as_deref() != Some(manifest.head.as_str())
+        || parse_test_gaming_text(&answer) != TestGaming::No
+        || !crate::review_artifacts::has_repository_evidence(&answer, &paths)
+    {
+        return (weak, None);
+    }
+    let seat = super::review::scoped_review_answer_verdict(
         record,
         answer,
         &manifest.head,
         &paths,
         record["chosen_leg"]["id"].as_str(),
     )
-    .unwrap_or(weak)
+    .unwrap_or(weak);
+    let gap = (seat["reason"] == TESTS_UNAVAILABLE).then_some(scope);
+    (seat, gap)
 }
 
 /// The changed files a seat's `FILES READ:` line may name: those of its part, and of the whole
@@ -190,12 +235,19 @@ mod tests {
             ]
         })).unwrap();
         let digest = manifest.digest();
-        let seat = |index, family, leg, gap| {
+        let seat = |id, scope, family, leg, gap| {
+            let (patch, paths) = if scope == 1 {
+                ("patch", json!(["a.rs"]))
+            } else {
+                ("join", json!([]))
+            };
             json!({
                 "status":"completed","role":"review","exit_code":0,"host":"fixture-worker",
-                "run_id":format!("run-{index:032x}"),"head_sha":head,"chosen_leg":{"id":leg,"family":family},
-                "served_model":format!("{family}-reviewer"),"served_family":family,"witness_kind":"response-side-gateway-call-log",
-                "review_group":{"head":head,"manifest_digest":digest,"patch_digest":"patch","paths":["a.rs"],"index":1},
+                "run_id":format!("run-{id:032x}"),"head_sha":head,"chosen_leg":{"id":leg,"family":family},
+                "served_model":if gap { "unwitnessed".into() } else { format!("{family}-reviewer") },
+                "served_family":if gap { "unwitnessed" } else { family },
+                "witness_kind":if gap { None } else { Some("response-side-gateway-call-log") },
+                "review_group":{"head":head,"manifest_digest":digest,"patch_digest":patch,"paths":paths,"index":scope},
                 "stdout_tail":format!("HEAD: {head}\nFILES READ: a.rs\nTEST-GAMING: no\nVERDICT: ACCEPT"),
                 "verdict":if gap {"no_verdict"} else {"pass"},
                 "reason":if gap {"review_tests_unavailable"} else {""}
@@ -205,8 +257,10 @@ mod tests {
             let group = json!({
                 "manifest":manifest,"manifest_digest":digest,
                 "verdict":if all_gaps {"NOREVIEW"} else {"FAIL"},
-                "seats":[seat(1,"muse","opencode-go-muse-ember",all_gaps),
-                         seat(2,"subq","opencode-go-subq-savant",true)]
+                "seats":[seat(1,1,"muse","opencode-go-muse-ember",all_gaps),
+                         seat(2,1,"subq","opencode-go-subq-savant",true),
+                         seat(3,2,"muse","opencode-go-muse-ember",all_gaps),
+                         seat(4,2,"subq","opencode-go-subq-savant",all_gaps)]
             });
             let result = crate::native_writer_host::review_group::verdict(
                 dir.path(),
@@ -219,10 +273,42 @@ mod tests {
             .unwrap();
             assert_eq!(result["verdict"], "no_verdict", "{result}");
             assert_eq!(
-                result["seats"][1]["reason"], "review_tests_unavailable",
+                result["seats"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|seat| seat["reason"] == "review_tests_unavailable")
+                    .count(),
+                if all_gaps { 4 } else { 1 },
                 "{result}"
             );
             assert!(crate::native_review_verdict::missing_driver_tests(&result));
+            let mut legacy = result;
+            legacy.as_object_mut().unwrap().remove("unfilled_scopes");
+            assert!(!crate::native_review_verdict::missing_driver_tests(&legacy));
+
+            for remaining in [2, 3] {
+                let mut incomplete = group.clone();
+                incomplete["seats"]
+                    .as_array_mut()
+                    .unwrap()
+                    .truncate(remaining);
+                incomplete["family_groups"] = json!([{"incomplete":true,"unstarted_groups":1}]);
+                let result = crate::native_writer_host::review_group::verdict(
+                    dir.path(),
+                    &incomplete,
+                    &head,
+                    &[],
+                    &[],
+                    None,
+                )
+                .unwrap();
+                assert!(
+                    !crate::native_review_verdict::missing_driver_tests(&result),
+                    "{result}"
+                );
+            }
+
             let mut stale = group;
             stale["seats"][1]["review_group"]["head"] = json!("stale-head");
             let result = crate::native_writer_host::review_group::verdict(
