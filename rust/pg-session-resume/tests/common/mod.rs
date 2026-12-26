@@ -22,6 +22,7 @@ pub struct Fake {
     pub lines: Vec<String>,
     pub fail_run: bool,
     pub job: Option<JobState>,
+    pub resumed_job: Option<String>,
     /// pid -> start time of the live processes.
     pub procs: HashMap<u32, u64>,
     /// Every pid is unreadable (the /proc entry cannot be parsed).
@@ -33,6 +34,7 @@ pub struct Fake {
     pub clean: Option<bool>,
     pub transcript: Option<PathBuf>,
     pub lane_lock_on_terminate: Option<PathBuf>,
+    pub lane_lock_on_stop_log: Option<(PathBuf, PathBuf)>,
     /// The log cannot be appended to.
     pub log_fails: bool,
     /// Created as a directory while a stop command runs, so the record's next save fails.
@@ -77,6 +79,7 @@ impl Fake {
                 state: "done".into(),
                 tasks: Some(0),
             }),
+            resumed_job: None,
             procs: HashMap::new(),
             proc_unknown: false,
             survives: false,
@@ -85,6 +88,7 @@ impl Fake {
             clean: Some(true),
             transcript: None,
             lane_lock_on_terminate: None,
+            lane_lock_on_stop_log: None,
             log_fails: false,
             block_on_run: None,
             jam_on_run: None,
@@ -210,9 +214,9 @@ impl Host for Fake {
     fn transcript_file(&self, _: &Record) -> Option<PathBuf> {
         self.transcript.clone()
     }
-    /// The fixture has no external Claude roster.
+    /// Resolve the current fixture job if the simulated roster has learned it.
     fn resumed_job_id(&self, _: &Record) -> Option<String> {
-        None
+        self.resumed_job.clone()
     }
     fn activity_ts(&self, _: &Record) -> Option<u64> {
         let n = self.activity_reads.get() + 1;
@@ -230,6 +234,13 @@ impl Host for Fake {
     fn log(&mut self, line: &str) -> bool {
         if self.log_fails {
             return false;
+        }
+        if let (Some((lock, record)), true) =
+            (&self.lane_lock_on_stop_log, line.starts_with("event=stop "))
+        {
+            use pg_session_resume::lock::{Lock, LockError};
+            assert!(matches!(Lock::try_acquire(lock), Err(LockError::Busy)));
+            assert_eq!(read(record)["state"], "stopped");
         }
         self.lines.push(line.to_owned());
         if let (Some(p), true) = (&self.block_on_log, line.starts_with("event=stop ")) {
@@ -321,6 +332,8 @@ pub fn init_git(cwd: &Path) -> String {
             .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
             .env("GIT_COMMITTER_NAME", "Fixture")
             .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");

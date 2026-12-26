@@ -2,7 +2,6 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -22,14 +21,8 @@ impl Transcript {
     #[cfg(unix)]
     pub fn capture(path: &Path) -> io::Result<(Self, u64)> {
         use std::os::unix::fs::MetadataExt;
-        let mut file = File::open(path)?;
+        let mut file = crate::record::open_regular(path)?;
         let meta = file.metadata()?;
-        if !meta.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "expected a transcript file",
-            ));
-        }
         let offset = meta.len();
         let boundary = if offset == 0 {
             true
@@ -54,7 +47,7 @@ impl Transcript {
     #[cfg(unix)]
     pub fn has_receipt(&self, offset: u64, prompt: &str) -> io::Result<bool> {
         use std::os::unix::fs::MetadataExt;
-        let mut file = File::open(&self.path)?;
+        let mut file = crate::record::open_regular(&self.path)?;
         let meta = file.metadata()?;
         if self.device != meta.dev() || self.inode != meta.ino() || meta.len() < offset {
             return Err(io::Error::new(

@@ -6,7 +6,7 @@ use crate::record::{write_durable, Record};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 mod lane;
-pub(crate) use lane::record_order;
+pub(crate) use lane::launch_order;
 pub use lane::{repair_lane_copies, write_lane_resume};
 
 /// What a stop will publish, taken before anything is signalled.

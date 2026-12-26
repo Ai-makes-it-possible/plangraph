@@ -1,6 +1,6 @@
 //! The on-disk findings format shared by the producer, reaper and launch wrapper.
 
-use super::{parse_status, status_path};
+use super::{parse_status, read_status, status_path};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -28,7 +28,7 @@ pub fn valid_head(head: &str) -> bool {
 /// The latest lane head, with distinct unreadable and invalid status diagnostics.
 pub fn lane_head(dir: &Path, lane: &str) -> Result<String, FindingsError> {
     require_lane(lane)?;
-    let text = fs::read_to_string(status_path(dir, lane)).map_err(|_| "lane-status-unavailable")?;
+    let text = read_status(&status_path(dir, lane), None).map_err(|_| "lane-status-unavailable")?;
     parse_status(lane, &text).head.ok_or("lane-head-invalid")
 }
 

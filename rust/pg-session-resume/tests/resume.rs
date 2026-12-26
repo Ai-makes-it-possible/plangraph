@@ -108,7 +108,8 @@ fn eligible_round_resumes_same_handle_and_refuses_stale_head_or_worktree() {
                 t.host
                     .lines
                     .iter()
-                    .filter(|l| l.contains("reason=ram-insufficient"))
+                    .filter(|l| l.starts_with("event=resume-deferred ")
+                        && l.contains("reason=ram-insufficient"))
                     .count(),
                 1
             );
@@ -150,7 +151,8 @@ fn eligible_round_resumes_same_handle_and_refuses_stale_head_or_worktree() {
             t.host
                 .lines
                 .iter()
-                .filter(|l| l.contains(&format!("reason={why}")))
+                .filter(|l| l.starts_with("event=resume-refused ")
+                    && l.contains(&format!("reason={why}")))
                 .count(),
             1,
             "{:?}",
@@ -182,6 +184,23 @@ fn claim_only_advances_on_exact_user_message_or_bound_exec() {
         }
         assert_eq!(t.row()["resume"]["round"], 1);
         assert_eq!(t.host.claims.len(), 1);
+        t.tick(2048);
+        assert_eq!(
+            t.host
+                .lines
+                .iter()
+                .filter(|l| l.starts_with("event=resume "))
+                .count(),
+            1
+        );
+        assert_eq!(
+            t.host
+                .lines
+                .iter()
+                .filter(|l| l.starts_with("event=resume-acked "))
+                .count(),
+            1
+        );
         let rows = load_all(&t.rig.cfg.launch_dir);
         let archived =
             settled_receipt(t.rig._dir.path(), &t.rig.cfg.pr_dir, &rows[0], "lane-a", 1).unwrap();
@@ -245,7 +264,8 @@ fn attempt_limit_survives_admitting_a_different_round() {
     write(&t.rig, "lane-a.findings.0000000001.txt", PROMPT);
     t.host.now += 60;
     t.tick(2048);
-    assert_eq!(t.host.claims.len(), 4);
+    assert_eq!(t.host.claims.len(), 5);
+    assert_eq!(t.host.claims[4].round, 2);
 }
 
 /// Runtime activity without user input cannot acknowledge a Codex prompt.
@@ -374,3 +394,6 @@ fn live_resumed_writer_needs_fresh_turn_end_and_the_full_idle_age() {
         assert_eq!(!t.host.terminated.is_empty(), terminated);
     }
 }
+
+#[path = "resume/recovery.rs"]
+mod recovery;

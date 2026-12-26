@@ -1,9 +1,8 @@
 //! Stop at DONE and reap idle sessions (SESSION-AUTO-CLOSE). Every stop writes one log
 //! line; a refusal is logged once per cause.
 
-use crate::agent::claude_stop;
 use crate::contract::{glob_match, parse_status, read_status, status_path};
-use crate::host::{Host, Process};
+use crate::host::Host;
 use crate::persist::{
     drop_pending, pending_path, phase, read_pending, repair_lane_copies, snapshot,
     write_lane_resume, write_pending, write_stop_log, Phase, ATTEMPT, LOGGED, STOPPED,
@@ -12,7 +11,9 @@ use crate::record::{load_all, Agent, Record};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 mod reap;
+mod target;
 pub use reap::reap_idle;
+use target::{stop_target, Target};
 
 /// Never stopped (case-insensitive globs on name and session_name): live L1s, routing, planners,
 /// judges and oversight seats. A superset of the Python reaper's list (`session_reap/policy.py`).
@@ -71,63 +72,24 @@ fn save(host: &mut dyn Host, rec: &Record) -> bool {
 /// Log a refusal once per cause: a record that stays refused must not fill the log every tick.
 /// The cause is remembered only after its line is in the log, so a failed append is retried.
 fn refuse_once(host: &mut dyn Host, rec: &mut Record, line: &str, why: &str) {
-    if rec.str("stop_refused") == Some(why) || !host.log(line) {
+    remember_refusal(host, rec, line, why, "stop_refused");
+}
+
+/// Persist a cause for one independent lifecycle decision.
+fn remember_refusal(host: &mut dyn Host, rec: &mut Record, line: &str, why: &str, field: &str) {
+    if rec.str(field) == Some(why) || !host.log(line) {
         return;
     }
-    rec.set("stop_refused", json!(why));
+    rec.set(field, json!(why));
     save(host, rec);
 }
 
-enum Target {
-    /// Run this command to stop the session.
-    Stop(Vec<String>),
-    /// Signal this process (pid and start time) and wait for it to exit.
-    Signal(u32, u64),
-    /// The runtime already stopped it; only the record is missing.
-    AlreadyStopped,
-    /// Leave it running; the string says why.
-    Keep(String),
-}
-
-/// What stopping this session means right now, from the runtime's own state.
-fn stop_target(host: &dyn Host, rec: &Record) -> Target {
-    match rec.agent() {
-        Agent::Claude => match host.job_state(rec) {
-            None => Target::Keep("no-job-state".into()),
-            Some(j) if j.state == "stopped" => Target::AlreadyStopped,
-            Some(j) if j.state != "done" => Target::Keep(format!("job-{}", j.state)),
-            Some(j) => match j.tasks {
-                Some(0) => {
-                    claude_stop(rec).map_or(Target::Keep("no-stop-target".into()), Target::Stop)
-                }
-                Some(_) => Target::Keep("job-has-tasks".into()),
-                None => Target::Keep("job-tasks-unknown".into()),
-            },
-        },
-        Agent::Codex | Agent::OpenCode => {
-            let pid = rec
-                .u64("pid")
-                .filter(|p| *p > 1)
-                .and_then(|p| u32::try_from(p).ok());
-            let (Some(pid), Some(start)) = (pid, rec.u64("pid_start")) else {
-                return Target::Keep("no-process-identity".into());
-            };
-            match host.process(pid) {
-                // gone, or the pid belongs to another process now: nothing of ours to stop
-                Process::Gone => return Target::AlreadyStopped,
-                Process::Live(s) if s != start => return Target::AlreadyStopped,
-                Process::Live(_) => {}
-                Process::Unknown => return Target::Keep("no-runtime-state".into()),
-            }
-            // A model request in flight leaves no child process: only the runtime's own
-            // end-of-turn marker is a positive idle signal.
-            match (host.turn_ended(rec), host.has_children(pid)) {
-                (Some(true), Some(false)) => Target::Signal(pid, start),
-                (None, _) => Target::Keep("no-idle-signal".into()),
-                (_, None) => Target::Keep("no-runtime-state".into()),
-                (Some(false), _) => Target::Keep("turn-open".into()),
-                (_, Some(true)) => Target::Keep("has-children".into()),
-            }
+/// A resumed Claude launch may have been acknowledged before it had a usable roster entry.
+fn refresh_claude_job(host: &dyn Host, rec: &mut Record) {
+    if rec.agent() == Agent::Claude && rec.resume_boundary_ns().is_some() && rec.job_id().is_none()
+    {
+        if let Some(job) = host.resumed_job_id(rec) {
+            rec.set("job_id", json!(job));
         }
     }
 }
@@ -196,6 +158,8 @@ fn drive(
         );
         rec.set("stopped_ts", resume["stopped_ts"].clone());
         rec.set("stop_refused", Value::Null);
+        rec.remove("findings_refused");
+        rec.remove("reap_refused");
         rec.set("resume", resume);
         if !save(host, rec) {
             *failures += 1;
@@ -226,6 +190,7 @@ fn finish_pending(host: &mut dyn Host, cfg: &Config) -> u32 {
         if !pending_path(&rec).exists() {
             continue;
         }
+        refresh_claude_job(host, &mut rec);
         match read_pending(&rec) {
             Some(mut snap) => drive(host, cfg, &mut rec, &mut snap, &mut failures),
             None => drop_pending(host, &rec, &mut failures), // another launch's, or unreadable
@@ -242,12 +207,16 @@ struct Quiet {
     unknown_is_quiet: bool,
 }
 
-/// A resumed non-Claude child that is already gone needs no idle marker.
+/// A writer confirmed gone needs no idle marker where its launch identity is verifiable.
 fn quiet_enough(host: &dyn Host, rec: &Record, q: Quiet) -> bool {
     if !q.unknown_is_quiet
-        && rec.resume_boundary_ns().is_some()
-        && rec.agent() != Agent::Claude
-        && matches!(stop_target(host, rec), Target::AlreadyStopped)
+        && match rec.agent() {
+            Agent::Claude => host.claude_worker_gone(rec),
+            _ => {
+                rec.resume_boundary_ns().is_some()
+                    && matches!(stop_target(host, rec), Target::AlreadyStopped)
+            }
+        }
     {
         return true;
     }
@@ -364,6 +333,7 @@ pub fn stop_done(host: &mut dyn Host, cfg: &Config, quiet_s: u64, only: Option<&
         let Some(head) = facts.head.filter(|_| facts.done) else {
             continue;
         };
+        refresh_claude_job(host, &mut rec);
         if allowed(cfg, &rec) || !quiet_enough(host, &rec, quiet) {
             continue;
         }

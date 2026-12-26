@@ -16,15 +16,26 @@ fn legacy_order(row: &Value) -> (u64, u64, &str) {
     )
 }
 
-/// The canonical order used to select the newest stopped launch of a lane.
-pub(crate) fn record_order(rec: &Record) -> (u64, u64, String) {
-    (
-        rec.resume_u64("stopped_ts")
-            .or_else(|| rec.u64("stopped_ts"))
-            .unwrap_or(0),
-        rec.u64("ts").unwrap_or(0),
-        rec.label(),
-    )
+/// The launch order shared by admission and new-format marker projection.
+pub(crate) fn launch_order(rec: &Record) -> (u64, String, String) {
+    order(rec.u64("ts"), rec.label(), rec.str("run_id"))
+}
+
+/// Order genuine launches without using the time a predecessor happened to stop.
+fn order(ts: Option<u64>, name: String, run: Option<&str>) -> (u64, String, String) {
+    (ts.unwrap_or(0), name, run.unwrap_or_default().to_owned())
+}
+
+/// Resolve the runtime's host identity for launch records that did not save it.
+fn local_host() -> Option<String> {
+    std::env::var("FLEET_LOCAL_HOST")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let host = std::fs::read_to_string("/proc/sys/kernel/hostname").ok()?;
+            let host = host.trim();
+            (!host.is_empty()).then(|| host.to_owned())
+        })
 }
 
 /// Resolve compatible lane projections from the same canonical record.
@@ -39,7 +50,7 @@ fn body(rec: &Record, lane: &str, now: u64) -> Option<Value> {
     let handle = rec.resume_str("handle")?;
     Some(json!({
         "lane": lane, "state": state, "session_name": rec.label(), "agent": rec.agent().name(),
-        "host": rec.str("host").map(str::to_owned).or_else(|| std::env::var("FLEET_LOCAL_HOST").ok()),
+        "host": rec.str("host").map(str::to_owned).or_else(local_host),
         "handle": handle, "head": rec.resume_str("head"), "round": rec.resume_round(),
         "stopped_ts": rec.resume_u64("stopped_ts").or_else(|| rec.u64("stopped_ts")),
         "launch_ts": rec.u64("ts"), "launch_run": rec.str("run_id"),
@@ -49,22 +60,31 @@ fn body(rec: &Record, lane: &str, now: u64) -> Option<Value> {
 
 /// A newer launch wins; within one launch the lifecycle sequence orders even same-second writes.
 fn should_write(theirs: &Value, ours: &Value) -> bool {
-    let same = ["launch_ts", "launch_run", "session_name", "handle"]
+    let legacy = theirs["sequence"].is_null() && theirs["launch_run"].is_null();
+    let same = ["launch_ts", "session_name", "handle"]
         .into_iter()
-        .all(|key| ours[key] == theirs[key]);
+        .all(|key| ours[key] == theirs[key])
+        && (ours["launch_run"] == theirs["launch_run"] || legacy);
     if same {
         let old = theirs["sequence"].as_u64().unwrap_or(0);
         let current = ours["sequence"].as_u64().unwrap_or(0);
-        return old < current
-            || (old == current
-                && ["state", "round", "head"]
-                    .into_iter()
-                    .any(|key| theirs[key] != ours[key]));
+        let changed = ["state", "round", "head"]
+            .into_iter()
+            .any(|key| theirs[key] != ours[key]);
+        let recovered_host = theirs["host"].is_null() && ours["host"].is_string();
+        return legacy || old < current || (old == current && (changed || recovered_host));
     }
-    if theirs["sequence"].is_number() && ours["sequence"].is_number() {
-        let (their_stop, their_launch, their_name) = legacy_order(theirs);
-        let (our_stop, our_launch, our_name) = legacy_order(ours);
-        return (our_launch, our_stop, our_name) > (their_launch, their_stop, their_name);
+    let comparable_launches = theirs["sequence"].is_number()
+        || (ours["state"] == "running" && theirs["launch_ts"].is_number());
+    if comparable_launches {
+        let marker_order = |row: &Value| {
+            order(
+                row["launch_ts"].as_u64(),
+                row["session_name"].as_str().unwrap_or_default().to_owned(),
+                row["launch_run"].as_str(),
+            )
+        };
+        return marker_order(ours) > marker_order(theirs);
     }
     legacy_order(ours) > legacy_order(theirs)
 }

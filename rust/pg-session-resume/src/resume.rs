@@ -1,101 +1,25 @@
 //! Claim the earliest eligible findings round and reconcile its durable receipt.
 
+mod attempt;
+use attempt::{previous_attempts, Attempt};
 pub(crate) mod policy;
 mod receipt;
 
 use crate::engine::Config;
 use crate::host::Host;
 use crate::launch::{valid_claim, Claim};
-use crate::persist::{pending_path, record_order, repair_lane_copies};
+use crate::persist::{launch_order, pending_path, repair_lane_copies};
 use crate::record::{load_all_checked, Agent, Record};
 use crate::transcript::Transcript;
+pub(crate) use receipt::saved_receipt;
 pub use receipt::{settled_receipt, ReceiptKind, SettledReceipt};
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 pub const DEFAULT_MIN_AVAILABLE_MIB: u64 = policy::DEFAULT_MIN_MIB;
 const RETRY_DELAY_S: u64 = 60;
 const MAX_ATTEMPTS: u64 = 3;
-
-#[derive(Clone, Deserialize, Serialize)]
-struct Attempt {
-    #[serde(flatten)]
-    claim: Claim,
-    transcript: Option<Transcript>,
-    number: u64,
-    failed_at: Option<u64>,
-    failure: Option<String>,
-}
-
-impl Attempt {
-    /// Read a durable claim and retain malformed evidence as an explicit refusal.
-    fn read(rec: &Record) -> Result<Option<Self>, &'static str> {
-        let Some(value) = rec
-            .resume()
-            .and_then(|r| r.get("claim"))
-            .filter(|v| !v.is_null())
-        else {
-            return Ok(None);
-        };
-        let attempt: Self =
-            serde_json::from_value(value.clone()).map_err(|_| "claim-record-invalid")?;
-        if !valid_claim(&attempt.claim.id)
-            || attempt.number == 0
-            || attempt.number > MAX_ATTEMPTS
-            || attempt.failed_at.is_some() != attempt.failure.is_some()
-            || rec.lane().as_deref() != Some(&attempt.claim.lane)
-            || rec.resume_str("head") != Some(&attempt.claim.head)
-            || rec.resume_str("handle") != rec.handle()
-            || attempt.claim.round <= rec.resume_round()
-        {
-            return Err("claim-record-invalid");
-        }
-        Ok(Some(attempt))
-    }
-
-    /// Keep the old round's attempt ceiling when a different pair becomes eligible.
-    fn archive_previous(&self, rec: &mut Record) {
-        let Ok(Some(previous)) = Self::read(rec) else {
-            return;
-        };
-        if previous.claim.round == self.claim.round || previous.failed_at.is_none() {
-            return;
-        }
-        let mut history = rec.value["resume_failed_rounds"]
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
-        history.insert(previous.claim.round.to_string(), json!({
-            "lane": previous.claim.lane, "number": previous.number, "failed_at": previous.failed_at
-        }));
-        rec.set("resume_failed_rounds", Value::Object(history));
-    }
-}
-
-/// Find the largest known attempt number for this round, even after another round was admitted.
-fn previous_attempt(
-    rows: &[Record],
-    attempts: &[Attempt],
-    lane: &str,
-    round: u64,
-) -> Option<(u64, u64)> {
-    let key = round.to_string();
-    let archived = rows.iter().filter_map(|row| {
-        let old = row.value["resume_failed_rounds"].get(&key)?;
-        if old["lane"] != lane {
-            return None;
-        }
-        old["number"].as_u64().zip(old["failed_at"].as_u64())
-    });
-    attempts
-        .iter()
-        .filter(|a| a.claim.round == round)
-        .filter_map(|a| Some((a.number, a.failed_at?)))
-        .chain(archived)
-        .max()
-}
 
 /// Record the durable state or report its write failure.
 fn durable(host: &mut dyn Host, rec: &Record) -> bool {
@@ -185,6 +109,12 @@ struct Offer<'a> {
     number: u64,
 }
 
+/// Reserve capacity for asynchronous starts whose memory use may not be visible yet.
+struct Memory {
+    floor: u64,
+    reserved: u64,
+}
+
 /// Reserve the next attempt after checking stable checkout, transcript and available RAM.
 fn admit(
     host: &mut dyn Host,
@@ -197,7 +127,7 @@ fn admit(
         head,
         number,
     }: Offer<'_>,
-    min_mib: u64,
+    memory: &mut Memory,
 ) -> u32 {
     let refused = |host: &mut dyn Host, rec: &mut Record, why| {
         notice(host, rec, lane, round, "refused", why, "")
@@ -223,8 +153,10 @@ fn admit(
     let Some(id) = claim_id() else {
         return refused(host, rec, "claim-id-unavailable");
     };
-    let available = host.mem_available_mb();
-    if available.is_none_or(|mib| mib < min_mib) {
+    let available = host
+        .mem_available_mb()
+        .map(|mib| mib.saturating_sub(memory.reserved));
+    if available.is_none_or(|mib| mib < memory.floor) {
         let available = available.map_or_else(|| "unknown".to_owned(), |mib| mib.to_string());
         return notice(
             host,
@@ -233,7 +165,7 @@ fn admit(
             round,
             "deferred",
             "ram-insufficient",
-            &format!(" available_mib={available} required_mib={min_mib}"),
+            &format!(" available_mib={available} required_mib={}", memory.floor),
         );
     }
     let attempt = Attempt {
@@ -247,6 +179,7 @@ fn admit(
         },
         transcript,
         number,
+        claimed_at: Some(host.now()),
         failed_at: None,
         failure: None,
     };
@@ -263,6 +196,7 @@ fn admit(
     {
         return mark_failed(host, rec, attempt, "wrapper-spawn-failed");
     }
+    memory.reserved = memory.reserved.saturating_add(memory.floor);
     0
 }
 
@@ -273,7 +207,7 @@ fn lane(
     state: &Path,
     lane: &str,
     rows: &mut [Record],
-    min_mib: u64,
+    memory: &mut Memory,
 ) -> u32 {
     let mut failed = 0;
     for row in rows.iter_mut() {
@@ -291,49 +225,57 @@ fn lane(
             }
         }
     }
-    if failed > 0
-        || rows
-            .iter()
-            .any(|row| !row.stopped() || pending_path(row).exists())
-    {
+    if failed > 0 {
         return failed;
+    }
+    let after = rows.iter().map(Record::resume_round).max().unwrap_or(0);
+    let blocker = rows.iter_mut().find_map(|row| {
+        let reason = if pending_path(row).exists() {
+            "lane-pending-stop"
+        } else if !row.stopped() {
+            "lane-live"
+        } else if Attempt::read(row)
+            .ok()
+            .flatten()
+            .is_some_and(|a| a.failed_at.is_none())
+        {
+            "lane-unresolved-claim"
+        } else {
+            return None;
+        };
+        Some((row, reason))
+    });
+    if let Some((row, reason)) = blocker {
+        return match policy::first_reserved_round(cfg, lane, after) {
+            Some(round) => notice(host, row, lane, round, "deferred", reason, ""),
+            None => 0,
+        };
     }
     let attempts: Vec<_> = rows
         .iter()
         .filter_map(|row| Attempt::read(row).ok().flatten())
         .collect();
-    if attempts.iter().any(|a| a.failed_at.is_none()) {
-        return 0;
-    }
-    let after = rows.iter().map(Record::resume_round).max().unwrap_or(0);
+    let previous = previous_attempts(rows, &attempts, lane);
     let Some((index, rec)) = rows
         .iter()
         .enumerate()
-        .max_by_key(|(_, rec)| record_order(rec))
+        .max_by_key(|(_, rec)| launch_order(rec))
     else {
         return 0;
     };
-    let pending = match policy::pending(cfg, rec, lane, after) {
+    let pending = match policy::pending(cfg, rec, lane, after, |round| {
+        previous
+            .get(&round)
+            .is_some_and(|(number, _)| *number >= MAX_ATTEMPTS)
+    }) {
         Ok(Some(pending)) => pending,
         Ok(None) => return 0,
         Err((round, why)) => {
             return notice(host, &mut rows[index], lane, round, "refused", why, "")
         }
     };
-    let previous = previous_attempt(rows, &attempts, lane, pending.0);
     let rec = &mut rows[index];
-    let number = if let Some((number, failed_at)) = previous {
-        if number >= MAX_ATTEMPTS {
-            return notice(
-                host,
-                rec,
-                lane,
-                pending.0,
-                "refused",
-                "resume-attempts-exhausted",
-                "",
-            );
-        }
+    let number = if let Some(&(number, failed_at)) = previous.get(&pending.0) {
         if host
             .now()
             .checked_sub(failed_at)
@@ -357,14 +299,16 @@ fn lane(
             head,
             number,
         },
-        min_mib,
+        memory,
     )
 }
 
 /// Reconcile existing local claims and start at most one eligible writer per lane.
 pub fn resume_findings(host: &mut dyn Host, cfg: &Config, state: &Path, min_mib: u64) -> u32 {
     let Ok(records) = load_all_checked(&cfg.launch_dir) else {
-        host.log("event=resume-refused reason=launch-records-unreadable");
+        if !host.log_has("resume-refused", &[("reason", "launch-records-unreadable")]) {
+            host.log("event=resume-refused reason=launch-records-unreadable");
+        }
         return 1;
     };
     let mut lanes = BTreeMap::<String, Vec<Record>>::new();
@@ -374,9 +318,13 @@ pub fn resume_findings(host: &mut dyn Host, cfg: &Config, state: &Path, min_mib:
         }
     }
     let failures = repair_lane_copies(host, cfg);
+    let mut memory = Memory {
+        floor: min_mib,
+        reserved: 0,
+    };
     failures
         + lanes
             .into_iter()
-            .map(|(name, mut rows)| lane(host, cfg, state, &name, &mut rows, min_mib))
+            .map(|(name, mut rows)| lane(host, cfg, state, &name, &mut rows, &mut memory))
             .sum::<u32>()
 }

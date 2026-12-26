@@ -19,7 +19,9 @@ mod runtime;
 pub use runtime::{
     claude_config_dir, codex_rollouts, job_state_path, parse_job_state, transcript_path,
 };
-use runtime::{mtime_ns, runtime_claude_config};
+use runtime::{
+    claude_roster, claude_transcript, mtime_ns, open_runtime_file, runtime_claude_config, Worker,
+};
 
 /// How long a signalled process may take to exit before the stop counts as failed.
 pub const EXIT_WAIT_MS: i32 = 10_000;
@@ -248,11 +250,7 @@ impl Host for System {
         let home = PathBuf::from(std::env::var_os("HOME")?);
         let handle = rec.handle()?;
         match rec.agent() {
-            Agent::Claude => Some(transcript_path(
-                &runtime_claude_config(&home),
-                rec.str("cwd")?,
-                handle,
-            )),
+            Agent::Claude => claude_transcript(&runtime_claude_config(&home), rec),
             Agent::Codex => {
                 let mut rollouts = codex_rollouts(&home, handle);
                 if rollouts.len() == 1 {
@@ -267,11 +265,15 @@ impl Host for System {
 
     /// Read the current Claude job mapping without starting a daemon.
     fn resumed_job_id(&self, rec: &Record) -> Option<String> {
-        let home = PathBuf::from(std::env::var_os("HOME")?);
-        let config = runtime_claude_config(&home);
-        let path = std::env::var_os("CLAUDE_DAEMON_ROSTER")
-            .map_or_else(|| config.join("daemon/roster.json"), PathBuf::from);
-        self.roster_job(&path, rec.handle()?)
+        match self.roster_worker(&claude_roster()?, rec.handle()?, None) {
+            Worker::Live(job) => Some(job),
+            Worker::Gone | Worker::Unknown => None,
+        }
+    }
+
+    /// Confirm that neither the recorded child nor a matching daemon worker is live.
+    fn claude_worker_gone(&self, rec: &Record) -> bool {
+        self.recorded_claude_gone(rec)
     }
 
     /// Require resumed activity to be newer than the invocation's launch boundary.
@@ -286,10 +288,14 @@ impl Host for System {
         u64::try_from(activity / 1_000_000_000).ok()
     }
 
+    /// Read a job state belonging to this invocation.
     fn job_state(&self, rec: &Record) -> Option<JobState> {
+        use std::io::Read;
         let home = PathBuf::from(std::env::var_os("HOME")?);
-        let text =
-            std::fs::read_to_string(job_state_path(&runtime_claude_config(&home), rec)?).ok()?;
+        let path = job_state_path(&runtime_claude_config(&home), rec)?;
+        let mut file = open_runtime_file(&path, rec.resume_boundary_ns())?;
+        let mut text = String::new();
+        file.read_to_string(&mut text).ok()?;
         parse_job_state(&text)
     }
 

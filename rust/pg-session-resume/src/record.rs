@@ -2,6 +2,7 @@
 //! shared with the launcher and the Python spawner, so unknown fields are kept.
 
 use serde_json::Value;
+use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
 pub struct Record {
@@ -139,16 +140,7 @@ impl Record {
 
     /// The lower time bound for runtime evidence after an acknowledged resume.
     pub fn resume_boundary_ns(&self) -> Option<u64> {
-        let receipt = self
-            .value
-            .get("resume_receipts")?
-            .get(self.resume_round().to_string())?;
-        (receipt["launch_ts"].as_u64() == self.u64("ts")
-            && receipt["launch_run"].as_str() == self.str("run_id")
-            && receipt["handle"].as_str() == self.handle()
-            && receipt["session_name"] == self.label())
-        .then(|| receipt["launched_ns"].as_u64())
-        .flatten()
+        Some(crate::resume::saved_receipt(self, self.resume_round())?.launched_ns)
     }
 
     /// Update an existing stop or resume snapshot.
@@ -180,6 +172,25 @@ impl Record {
     }
 }
 
+/// Open a regular file without letting a FIFO block a Linux lifecycle command.
+pub(crate) fn open_regular(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "expected a regular file",
+        ));
+    }
+    Ok(file)
+}
+
 /// Replace `path` atomically with `bytes`. On Unix the temporary file starts at mode 0600.
 pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
@@ -197,10 +208,13 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         options.mode(0o600);
     }
     let mut file = options.open(&tmp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
+    let synced = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
-    std::fs::rename(tmp, path)
+    let published = synced.and_then(|()| std::fs::rename(&tmp, path));
+    if published.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    published
 }
 
 /// Make an atomic private replacement durable before exposing the next phase.
@@ -222,7 +236,22 @@ pub fn load_all(dir: &Path) -> Vec<Record> {
 
 /// Before admitting a new writer, retain uncertainty about every unreadable record.
 pub fn load_all_checked(dir: &Path) -> std::io::Result<Vec<Record>> {
-    record_paths(dir).map(|path| path.and_then(read)).collect()
+    record_paths(dir)
+        .filter_map(|path| match path {
+            Ok(path) => match read(path.clone()) {
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::NotFound
+                        && path
+                            .symlink_metadata()
+                            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+                {
+                    None // An entry removed after listing no longer owns a launch.
+                }
+                result => Some(result),
+            },
+            Err(error) => Some(Err(error)),
+        })
+        .collect()
 }
 
 /// Resolve the same ordered set of launch records for both readers.
@@ -247,7 +276,7 @@ fn record_paths(dir: &Path) -> impl Iterator<Item = std::io::Result<PathBuf>> {
 
 /// Decode a single JSON object as a durable launch record.
 fn read(path: PathBuf) -> std::io::Result<Record> {
-    let value: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    let value: Value = serde_json::from_reader(std::io::BufReader::new(open_regular(&path)?))?;
     if !value.is_object() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,

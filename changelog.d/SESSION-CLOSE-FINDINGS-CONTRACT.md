@@ -1,1 +1,2 @@
 - Publish durable, numbered findings for the reviewed head and resume the original stopped writer. Record each wrapper and child identity, advance the round on a verified receipt and preserve running and stopped lane markers across ticks. Deploy the updated pg-session-resume binary with the session resume rollout.
+- Recover interrupted claims with pre-exec proof, continue past exhausted findings rounds and preserve the selected writer's saved launch settings when resuming.

@@ -53,7 +53,7 @@ impl Launch {
                 "resume": {
                     "launch_ts": 1000, "handle": "session", "head": head, "round": 0, "worktree":worktree,
                     "claim": {"id": CLAIM, "lane": "lane-a", "round": 1, "head": head,
-                        "cwd": r.wt, "offset": 0}
+                        "cwd": r.wt, "offset": 0, "number":1, "claimed_at":1000}
                 }
             })
             .to_string(),
@@ -63,7 +63,7 @@ impl Launch {
         write(&r, "lane-a.findings.0000000001.head", &format!("{head}\n"));
         write(&r, "lane-a.findings.0000000001.txt", PROMPT);
         let script = "#!/bin/sh\nset -eu\ntest \"$#\" -eq 5 || exit 0\ncp \"$FIXTURE_SIDECAR\" \"$FIXTURE_OUTPUT.owner\"\nprintf '%s\\n' \"$PG_RESUME_CLAIM\" \"$1\" \"$2\" \"$3\" \"$4\" > \"$FIXTURE_OUTPUT.args\"\nprintf '%s' \"$5\" > \"$FIXTURE_OUTPUT\"\n";
-        let gate = "for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do\n  test ! -f \"$FIXTURE_OUTPUT.release\" || exit 7\n  sleep .1\ndone\n";
+        let gate = "while test -d \"$FIXTURE_DIR\"; do\n  test ! -f \"$FIXTURE_OUTPUT.release\" || exit 7\n  sleep .1\ndone\n";
         write_ready_executable(
             &program,
             format!("{script}{}exit 7\n", if hold { gate } else { "" }),
@@ -97,6 +97,7 @@ impl Launch {
             "PATH",
             format!("{}:/usr/bin:/bin", self.program.parent().unwrap().display()),
         )
+        .env("FIXTURE_DIR", self.r._dir.path())
         .env("FIXTURE_SIDECAR", &self.sidecar)
         .env("FIXTURE_OUTPUT", &self.output);
     }
@@ -215,7 +216,6 @@ fn unrelated_shell_with_handle_and_resume_flag_is_never_adopted() {
     unrelated.kill().unwrap();
     unrelated.wait().unwrap();
     assert_eq!(observed, ClaimProcess::Mismatch);
-    assert!(read_claim_sidecar(&launch.state, CLAIM).unwrap().is_none());
 }
 
 /// The subprocess that stands in for a tick and calls the production group launcher.
@@ -314,10 +314,12 @@ fn sidecar_records_child_exit_after_writer_exited() {
     assert!(sidecar["child"]["pid"].as_u64().unwrap() > 1);
     assert!(sidecar["child"]["start"].as_u64().unwrap() > 0);
     assert_eq!(sidecar["exit"]["code"], 7);
+    let duplicate = launch.command().output().unwrap();
     assert!(
-        !launch.command().output().unwrap().status.success(),
+        !duplicate.status.success(),
         "a completed claim cannot launch twice"
     );
+    assert!(String::from_utf8_lossy(&duplicate.stderr).contains("claim-already-owned"));
     assert_eq!(common::read(&launch.sidecar), sidecar);
 }
 
@@ -358,3 +360,6 @@ fn launch_refuses_a_tampered_pair_or_failed_owner_write_before_argv_delivery() {
         assert!(!launch.output.exists());
     }
 }
+
+#[path = "launch/argv.rs"]
+mod argv;

@@ -57,6 +57,10 @@ pub trait Host {
     fn transcript_file(&self, rec: &Record) -> Option<PathBuf>;
     /// Resolve the current background job id for a resumed Claude handle when the roster names it.
     fn resumed_job_id(&self, rec: &Record) -> Option<String>;
+    /// Positive evidence that neither the launch child nor a Claude daemon worker remains.
+    fn claude_worker_gone(&self, _rec: &Record) -> bool {
+        false
+    }
     /// Last sign of life of the session (unix seconds), None when the runtime offers none.
     fn activity_ts(&self, rec: &Record) -> Option<u64>;
     /// The runtime's own state of a Claude job, None when unreadable.

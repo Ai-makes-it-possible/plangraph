@@ -1,6 +1,9 @@
 //! Idle reaping shares a lane lock with findings publication through the stop.
 
-use super::{allowed, finish_pending, quiet_enough, refuse_once, stop_session, Config, Quiet};
+use super::{
+    allowed, finish_pending, quiet_enough, refresh_claude_job, remember_refusal, stop_session,
+    Config, Quiet,
+};
 use crate::contract::{findings_rounds, lane_head, read_findings_pair};
 use crate::deliver::lane_lock;
 use crate::host::Host;
@@ -36,7 +39,7 @@ fn may_reap(
     }
     if let Some(why) = refused {
         let line = format!("event=findings-refused name={} why={why}", rec.label());
-        refuse_once(host, rec, &line, why);
+        remember_refusal(host, rec, &line, why, "findings_refused");
     }
     true
 }
@@ -47,7 +50,7 @@ fn skipped(host: &mut dyn Host, rec: &mut Record, why: &str) {
         "event=stop-skipped name={} reason=idle why={why}",
         rec.label()
     );
-    refuse_once(host, rec, &line, why);
+    remember_refusal(host, rec, &line, why, "reap_refused");
 }
 
 /// Stop live sessions outside the allowlist that are idle and have no eligible findings.
@@ -58,14 +61,22 @@ pub fn reap_idle(host: &mut dyn Host, cfg: &Config) -> u32 {
         unknown_is_quiet: false,
     };
     for mut rec in load_all(&cfg.launch_dir) {
-        if rec.stopped() || allowed(cfg, &rec) || !quiet_enough(host, &rec, quiet) {
+        if rec.stopped() || allowed(cfg, &rec) {
+            continue;
+        }
+        refresh_claude_job(host, &mut rec);
+        if !quiet_enough(host, &rec, quiet) {
             continue;
         }
         let Some(lane) = rec.lane() else {
             skipped(host, &mut rec, "invalid-lane");
             continue;
         };
-        let _lock = match lane_lock(&cfg.pr_dir, &lane, Duration::ZERO) {
+        // A host with no status directory still needs the stable publication lock.
+        let lock = std::fs::create_dir_all(&cfg.pr_dir)
+            .map_err(|_| "findings-lock-io")
+            .and_then(|()| lane_lock(&cfg.pr_dir, &lane, Duration::ZERO));
+        let _lock = match lock {
             Ok(lock) => lock,
             Err(why) => {
                 skipped(host, &mut rec, why);

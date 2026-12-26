@@ -64,7 +64,57 @@ fn reap_holds_the_publication_lock_through_termination() {
     host.activity = Some(1000);
     host.procs.insert(45, 2);
     host.lane_lock_on_terminate = Some(path.clone());
+    host.lane_lock_on_stop_log = Some((path.clone(), r.cfg.launch_dir.join("writer-0644.json")));
     assert_eq!(reap_idle(&mut host, &r.cfg), 0);
     assert_eq!(host.terminated, [(45, 2)]);
     assert!(Lock::acquire(&path).is_some());
+}
+
+#[test]
+fn stale_findings_and_runtime_refusal_are_each_logged_once() {
+    let r = rig("writer", json!({}));
+    write(&r, "lane-a.status", &format!("HEAD: {HEAD}\n"));
+    write(
+        &r,
+        "lane-a.findings.0000000001.head",
+        &format!("{}\n", "c".repeat(40)),
+    );
+    write(&r, "lane-a.findings.0000000001.txt", "Fix the bug");
+    let mut host = Fake::new(3000);
+    host.activity = Some(1000);
+    host.job.as_mut().unwrap().state = "blocked".into();
+    for _ in 0..3 {
+        assert_eq!(reap_idle(&mut host, &r.cfg), 0);
+    }
+    for cause in ["head-mismatch", "job-blocked"] {
+        assert_eq!(
+            host.lines
+                .iter()
+                .filter(|line| line.contains(cause))
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn orphan_head_does_not_keep_idle_writer() {
+    let r = rig("writer", json!({}));
+    write(&r, "lane-a.status", &format!("HEAD: {HEAD}\n"));
+    write(&r, "lane-a.findings.0000000001.head", &format!("{HEAD}\n"));
+    let mut host = Fake::new(3000);
+    host.activity = Some(1000);
+    assert_eq!(reap_idle(&mut host, &r.cfg), 0);
+    assert_eq!(record(&r, "writer")["state"], "stopped");
+}
+
+#[test]
+fn an_absent_status_directory_still_allows_a_locked_stop() {
+    let r = rig("writer", json!({}));
+    std::fs::remove_dir(&r.cfg.pr_dir).unwrap();
+    let mut host = Fake::new(3000);
+    host.activity = Some(1000);
+    assert_eq!(reap_idle(&mut host, &r.cfg), 0);
+    assert_eq!(record(&r, "writer")["state"], "stopped");
+    assert!(r.cfg.pr_dir.join("lane-a.findings.lock").is_file());
 }

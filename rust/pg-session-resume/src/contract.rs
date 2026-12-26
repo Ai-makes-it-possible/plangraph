@@ -1,7 +1,6 @@
 //! The documented lane file (docs/SESSION-LIFECYCLE.md): the lane status file. Pure
 //! parsing, no policy.
 
-use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -25,7 +24,7 @@ pub fn status_path(dir: &Path, lane: &str) -> PathBuf {
 
 /// Read a status observation and, when required, prove it was written after resume.
 pub(crate) fn read_status(path: &Path, after_ns: Option<u64>) -> io::Result<String> {
-    let mut file = File::open(path)?;
+    let mut file = crate::record::open_regular(path)?;
     if let Some(after_ns) = after_ns {
         let written = file
             .metadata()?

@@ -11,7 +11,7 @@
 use pg_session_resume::deliver::deliver;
 use pg_session_resume::engine::{reap_idle, stop_done, Config, DEFAULT_ALLOW};
 use pg_session_resume::launch::launch;
-use pg_session_resume::lock::Lock;
+use pg_session_resume::lock::{Lock, LockError};
 use pg_session_resume::resume::{resume_findings, DEFAULT_MIN_AVAILABLE_MIB};
 use pg_session_resume::system::{System, EXIT_WAIT_MS};
 use std::collections::HashMap;
@@ -138,9 +138,13 @@ fn run() -> Result<(), String> {
     )?));
     // One tick at a time: a second one finds the lock held and leaves the work to the first.
     std::fs::create_dir_all(state.join("launch")).map_err(|e| e.to_string())?;
-    let Some(_lock) = Lock::acquire(&state.join("launch/pg-session-resume.lock")) else {
-        println!("pg-session-resume: another tick holds the lock");
-        return Ok(());
+    let _lock = match Lock::try_acquire(&state.join("launch/pg-session-resume.lock")) {
+        Ok(lock) => lock,
+        Err(LockError::Busy) => {
+            println!("pg-session-resume: another tick holds the lock");
+            return Ok(());
+        }
+        Err(LockError::Io) => return Err("tick-lock-io".into()),
     };
     let unsaved = match cmd.as_str() {
         "stop-done" => stop_done(&mut host, &cfg, quiet, only),

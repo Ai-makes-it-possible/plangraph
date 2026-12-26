@@ -1,16 +1,15 @@
 //! Execute a persisted claim and record which child received the findings argv.
 
 use super::{
-    claim_dir, read_claim_sidecar, record_claim, valid_claim, ChildExit, Claim, ClaimSidecar,
-    LaunchError,
+    claim_dir, claim_lock, read_claim_sidecar, record_claim, valid_claim, ChildExit, Claim,
+    ClaimSidecar, LaunchError,
 };
 use crate::agent::resume_cmd;
 use crate::contract::{lane_head, read_findings_pair};
-use crate::lock::{Lock, LockError};
 use crate::record::{load_all_checked, write_durable, Record};
 use crate::resume::policy::worktree;
 use crate::system::{read_identity, System};
-use std::fs::{self, File};
+use std::fs;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -26,6 +25,9 @@ fn claimed(state: &Path, id: &str) -> Result<(Record, Claim), LaunchError> {
     let (rec, claim) = matches.next().ok_or("no-launch-claim")?;
     if matches.next().is_some()
         || !rec.stopped()
+        || rec.resume().is_some_and(|resume| {
+            !resume["claim"]["failed_at"].is_null() || !resume["claim"]["failure"].is_null()
+        })
         || rec.lane().as_deref() != Some(&claim.lane)
         || rec.resume_str("head") != Some(&claim.head)
         || rec
@@ -79,23 +81,17 @@ pub fn launch(state: &Path, pr_dir: &Path, id: &str) -> Result<(), LaunchError> 
     if !valid_claim(id) || std::env::var("PG_RESUME_CLAIM").as_deref() != Ok(id) {
         return Err("invalid-claim");
     }
+    let _lock = claim_lock(state, id)?;
+    if read_claim_sidecar(state, id)?.is_some() {
+        return Err("claim-already-owned");
+    }
+    // Settlement can retire an unstarted claim while holding this lock.
     let (rec, claim) = claimed(state, id)?;
     let cwd = std::env::current_dir().map_err(|_| "claim-cwd-unreadable")?;
     if cwd != claim.cwd {
         return Err("claim-cwd-mismatch");
     }
     let dir = claim_dir(state);
-    fs::create_dir_all(&dir)
-        .and_then(|()| File::open(state.join("launch"))?.sync_all())
-        .map_err(|_| "claim-directory-io")?;
-    let _lock =
-        Lock::try_acquire(&dir.join(format!("{id}.lock"))).map_err(|error| match error {
-            LockError::Busy => "claim-lock-busy",
-            LockError::Io => "claim-lock-io",
-        })?;
-    if read_claim_sidecar(state, id)?.is_some() {
-        return Err("claim-already-owned");
-    }
     let proc_root = Path::new("/proc");
     let wrapper =
         read_identity(proc_root, std::process::id()).ok_or("wrapper-identity-unreadable")?;
@@ -109,6 +105,7 @@ pub fn launch(state: &Path, pr_dir: &Path, id: &str) -> Result<(), LaunchError> 
         offset: claim.offset,
         wrapper,
         spawned: false,
+        exec_pending: Some(false),
         child: None,
         launched_at: None,
         launched_ns: None,
@@ -130,11 +127,13 @@ pub fn launch(state: &Path, pr_dir: &Path, id: &str) -> Result<(), LaunchError> 
         Ok(prompt) => prompt,
         Err(why) => return failure(&path, sidecar, why),
     };
-    let argv = resume_cmd(
-        rec.agent(),
-        rec.handle().ok_or("invalid-launch-claim")?,
-        &prompt,
-    );
+    let argv = match resume_cmd(&rec, &prompt) {
+        Ok(argv) => argv,
+        Err(why) => return failure(&path, sidecar, why),
+    };
+    // A crash after this sync may have handed the prompt to the harness.
+    sidecar.exec_pending = Some(true);
+    save(&path, &sidecar)?;
     let Some(launched_ns) = launch_time() else {
         return failure(&path, sidecar, "launch-clock-unavailable");
     };

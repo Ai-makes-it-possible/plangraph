@@ -8,12 +8,21 @@ use std::path::{Path, PathBuf};
 
 pub(super) const DEFAULT_MIN_MIB: u64 = 2048;
 
+/// Attach a lane-wide deferral to the first round still waiting for a writer.
+pub(super) fn first_reserved_round(cfg: &Config, lane: &str, after: u64) -> Option<u64> {
+    findings_rounds(&cfg.pr_dir, lane)
+        .ok()?
+        .into_iter()
+        .find(|round| *round > after)
+}
+
 /// The earliest complete matching pair after the newest round already consumed in the lane.
 pub(super) fn pending(
     cfg: &Config,
     rec: &Record,
     lane: &str,
     after: u64,
+    exhausted: impl Fn(u64) -> bool,
 ) -> Result<Option<(u64, String)>, (u64, &'static str)> {
     let rounds = findings_rounds(&cfg.pr_dir, lane).map_err(|why| (after, why))?;
     let mut candidates = rounds.into_iter().filter(|n| *n > after).peekable();
@@ -32,7 +41,10 @@ pub(super) fn pending(
     let mut refusal = None;
     for round in candidates {
         match read_findings_pair(&cfg.pr_dir, lane, round, head) {
-            Ok(Some(_)) => return Ok(Some((round, head.to_owned()))),
+            Ok(Some(_)) if !exhausted(round) => return Ok(Some((round, head.to_owned()))),
+            Ok(Some(_)) => {
+                refusal.get_or_insert((round, "resume-attempts-exhausted"));
+            }
             Ok(None) => {}
             Err(why) => {
                 refusal.get_or_insert((

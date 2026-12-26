@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-//! The installed command drives a private writer through stop, claim and acknowledgement.
+//! The installed command drives a private writer from an existing stop through claim and acknowledgement.
 
 mod common;
 
@@ -91,4 +91,19 @@ fn tick_resumes_the_original_opencode_handle_with_exact_prompt() {
     assert_eq!(running["resume"]["round"], 1);
     assert_eq!(running["resume"]["handle"], "original");
     assert_eq!(read(&pr.join("lane-a.resume.json"))["state"], "running");
+}
+
+/// Filesystem errors taking the tick lock must fail instead of pretending to contend.
+#[test]
+fn tick_reports_lock_io_failure() {
+    let fixture = tempfile::tempdir().unwrap();
+    let launch = fixture.path().join("launch");
+    fs::create_dir_all(launch.join("pg-session-resume.lock")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pg-session-resume"))
+        .args(["tick", "--state"])
+        .arg(fixture.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("tick-lock-io"));
 }
