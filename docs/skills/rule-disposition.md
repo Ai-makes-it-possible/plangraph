@@ -69,26 +69,26 @@ role card.
 | R-lead-05 | card | role card: orchestrator | D-5658 prove live fixes with live runs |
 | R-lead-06 | card | role card: orchestrator | D-5658 route before seat family claims |
 | R-lead-07 | card | role card: orchestrator | D-5661 and D-7171 govern fresh writer bases and clean-merging review spawns. D-7267 carries forward stored passes for unchanged reviewed blobs. |
-| R-batch-01 | card | role card: batch | Assign one writer per related change set from green main. The attended operating model and AGENTS.md govern bases, review ownership and queue admission. |
-| R-batch-02 | card | role card: batch | D-5952 fixed brief fields and status line |
-| R-batch-03 | card | role card: batch | The card requires the exact-head fast-checks stamp before review. The attended operating model preserves that order for scripted review and specifies lightweight gates before native review, with affected checks and stamp validation before push. |
-| R-batch-04 | card | role card: batch | The native driver evaluates confirmed HIGH+MED counts in rust/pg-spawnd/src/round_progress.rs (tests in round_progress_tests.rs). Stop on no or slow progress or a ceiling of at most eight rounds. Only the driver grants one eligible narrow fix. Replan at the stop. |
-| R-batch-05 | card | role card: batch | AGENTS.md sets review order. The card excludes writer families and requires witnessed privileged review. For attended routing, follow the attended operating model, including its private-code checks and the G2a condition for routing required pairs without named slots. |
+| R-batch-01 | card | role card: batch | [Batch formation and ownership](../../skills/phase-batch-orchestration/SKILL.md#form-the-batch). |
+| R-batch-02 | card | role card: batch | [Batch brief](../../skills/phase-batch-orchestration/SKILL.md#form-the-batch) and [Run values](../../skills/batch-writer/SKILL.md). |
+| R-batch-03 | card | role card: batch | [Writer gates](../../skills/batch-writer/SKILL.md#when-all-items-are-committed). |
+| R-batch-04 | card | role card: batch | [Writer repair limit](../../skills/batch-writer/SKILL.md#when-all-items-are-committed) and [deployed admission backstop](../native-writer-progress-admission.md). |
+| R-batch-05 | card | role card: batch | [Independent review policy](../../skills/batch-writer/SKILL.md#review-policy). |
 | R-batch-06 | card | role card: batch | Bind writer ACCEPT or REQUEST_CHANGES to the full head SHA. The review skill holds the current seat formats and the G3 switch to one Rust grammar. |
 | R-batch-07 | card | role card: batch | D-5946 disk floor 5 GB, stop 2 GB |
 | R-batch-08 | card | role card: batch | D-5952 spawner host placement, no local launcher |
-| R-batch-09 | card | role card: batch | Submit one pull request per batch with green fast gates and bound reviews. The required queue checks govern landing under D-7267. |
+| R-batch-09 | card | role card: batch | [Chain landing](../../skills/phase-batch-orchestration/SKILL.md#land-and-prove). |
 | R-batch-10 | card | role card: batch | Bind keeper close evidence to the pull request, head, reviews and CI. Preserve the PLAN block for GO records and the Gate-Edit D-id for gate changes. |
 | R-batch-11 | card | role card: batch | Report the event and evidence in the same beat. The orchestrator deduplicates against existing lessons and assigns the fix. |
-| R-batch-12 | card | role card: batch | Close with bound GO and review evidence. Sweep only clean idle worktrees and branches using a restore list. Preserve dirty, unpushed, live and unit-referenced work. |
+| R-batch-12 | card | role card: batch | [Live proof, closure and cleanup](../../skills/phase-batch-orchestration/SKILL.md#land-and-prove). |
 | R-batch-14 | code | rust/pg-policy/tests/plan_item_trailers.rs::part_description_flags_every_key_missing_a_commit_trailer | D-6054 warn for every named key without a writer trailer |
 | R-batch-15 | card | role card: batch | D-6054 plan-order dry-run proof before DONE |
 | R-batch-16 | card | role card: batch | facts-first briefs; measured 2026-12-05 package runs |
-| R-batch-17 | card | role card: batch | Use the applicable review tiers and re-review only the delta since the last reviewed head. Reuse stored passes for unchanged reviewed blobs. Apply the attended operating model's L1 checks for imported votes. |
-| R-batch-18 | card | role card: batch | Run review, fixes, affected checks on a connected host and report their summaries. Required CI runs through the production pull request and the merge queue. |
+| R-batch-17 | card | role card: batch | [Review deltas and unchanged coverage](../../skills/batch-writer/SKILL.md#review-policy). |
+| R-batch-18 | card | role card: batch | [Writer gates](../../skills/batch-writer/SKILL.md#when-all-items-are-committed) and [landing evidence](../../skills/phase-batch-orchestration/SKILL.md#land-and-prove). |
 | R-batch-19 | card | role card: batch | The card routes by measured success, forbids hand pins and preserves pin fallthrough. For attended runs, the attended operating model governs exact authenticated owner choices, serving verification and mismatch reporting. |
 | R-batch-20 | card | role card: batch | The card gives broken tools an owner, delivers the workaround in briefs and requires completion to reach the spawning session. The attended waiting procedure requires current-attempt verification if delivery disagrees. Generation-bound recipient acknowledgement waits for U3. |
-| R-batch-21 | card | role card: batch | Queue independent pull requests when ready. GitHub merges them when green. Drop and fix red pull requests on their own branches. Keep land-train finish for keeper closes after rollout. |
+| R-batch-21 | card | role card: batch | [Chain landing and closure](../../skills/phase-batch-orchestration/SKILL.md#land-and-prove). |
 | R-worker-01 | card | role card: worker | derive cells from registry render |
 | R-worker-02 | card | role card: worker | portable failing-first tests |
 | R-worker-03 | card | role card: worker | keep runs cheap |

@@ -36,13 +36,8 @@ owner switches it on.
   2026-12-22, D-7466). Batch the attended calls into as few turns as the pass limits allow.
 - The attended session plans, orchestrates and oversees. Others write the code; the attended session writes
   only small unblocking edits on the affected pull request branch.
-- One coordinator session of another agent family (today a Codex session on its strongest model at high
-  effort) receives the batches and delegates them to its own workers. Name one review owner in
-  each brief. The attended session takes over blocked reviews only after reconciling the attempt.
-- The coordinator uses its quota to its real rate limit. Follow AGENTS.md for writer starts
-  at the quota ceiling and for reviewer fallbacks. An unwitnessed review earns no vote.
-- Replace a coordinator that does not coordinate as wanted; keep its sealed heads, bundles and board so no
-  work is lost.
+- For chain coordinators, use [phase-batch orchestration](../../phase-batch-orchestration/SKILL.md).
+  Reconcile a blocked review attempt before changing its owner.
 - The attended session decides everything off production itself and writes its own decision rows (rule
   3.125); it never waits on the routing session for a decision or a decision id.
 - A coordinator's question is answered in the pass it arrives, with a decision, not a question back. Standing
@@ -50,12 +45,7 @@ owner switches it on.
   removal is decided on the head that removes it, with its reason; a docs-only spec may name a planned change
   to any file; anything the owner keeps (the build host trust gate, the gateway sidecar, secrets) stays
   blocked and the coordinator works around it on other hosts, never through it.
-- Messages to a coordinator whose turn is running go through its steer channel, not the queue that is read
-  only when the turn ends. The coordinator is the strongest model available: send it goals, constraints,
-  priorities and done checks for whole batches, and prepare the next batches before the running ones end.
-- Rotate a coordinator at about 80% of its context within the same pass: start the successor from its own
-  handoff with the original's model, effort, full access and context window, check the settings in its
-  first turn record, and let the predecessor's jobs run on. Dispatch must never stand still between them.
+- Send messages to a running coordinator over its steer channel so they arrive during its turn.
 
 ## Order of work
 
@@ -63,26 +53,13 @@ owner switches it on.
   open HIGH or MED, give the attended session the checked keeper definition for batches 1
   and 2 and continue immediately. Check predecessors and clean spec reviews before dispatch.
   Follow the plan review instructions in `skills/plangraph-planning/SKILL.md` and use the
-  reviewer order in AGENTS.md. Only the owner adds reviews by hand.
+  [review policy](../../batch-writer/SKILL.md#review-policy). Only the owner adds reviews by hand.
 - Cite the pinned accepted plan for scope and owner decisions. Use keeper items for live status,
   specs and priority. Reconcile conflicting copies before dispatch. In force when item F1 lands.
   Read the versioned plan, specs and decisions from the keeper goal. Owner acceptance freezes the
   revision. Keep active claims on that revision and reject stale spec claims. Restart and schema
   changes need owner approval.
-- Keeper priority decides, never convenience: priority 10 first, then 9, then lower. A lower priority starts
-  only where every higher ready item is taken, blocked by a dependency, or shares a write set with running work.
-  Read the keeper ready list before each dispatch. Record beside a lower-priority batch why each higher
-  ready item cannot start.
-- Maximum parallelism: every batch without a dependency on running work and without a shared write set runs at
-  the same time, up to the free capacity of the connected hosts, unless it shares a capability. Serialize
-  batches sharing a capability even with disjoint paths. Record the order and reason and fill spare places
-  with independent work. Count busy writers and ready unbatched
-  high-priority items on every pass; below target, form new batches the same pass.
-- Batches carry 5 to 20 related items each, one area per batch, chosen from the keeper's unbuilt ready items by
-  priority and not from the incident at hand. Send a lone ready item alone when no related item
-  is ready or the accepted plan orders isolation. Hand the coordinator every ready batch at once,
-  not one per pass. Never pause: when batches finish, add the next most important batches for speed, stability
-  and cost, until plangraph is stable.
+- Apply the chain dispatch policy above and fill spare capacity with independent ready work.
 - Priority chooses what starts. Take each finished head to its pull request and review regardless
   of item priority. Finished work parked because it lacks a priority-10 or 9 key is a defect.
 - Order overlapping work behind its named dependency. Start from green main after it lands.
@@ -93,22 +70,10 @@ owner switches it on.
 
 ## Writer sessions
 
-- Deliver the header, selected role skill and rendered task once, in that order. Verify the
-  launcher's source revision. Correct wrong item premises before rendering. Include Run values,
-  FAST_CHECKS, REVIEW_CMD, ROUND_CAP and the driver.
-- Prove changes test-first. Run changed tests, the formatter, lints and other cheap checks at each commit.
-  Require only the deployed driver's pre-review checks and receipts. Never hold review for extra
-  owned-gate receipts, canonical stamps or witness bundles. With a scripted stamp gate, get the required
-  green receipt before review. In native mode return the head to the driver:
-  it runs lightweight gates, reviews the head, runs affected checks after acceptance and validates
-  the stamp before push. Only the driver may carry acceptance to a qualifying small check fix. Verify
-  `accepted_check_fix` against the reviewed and resulting heads. Follow the pull request delta
-  review and queue CI rules for landing.
-- Resolve or refute every HIGH and MED with evidence; with HIGH at 0 after the last repair round the
-  coordinator may accept one MED that only stops or delays and does not touch login, secrets or the close
-  decision (D-7733), recording that in one line. Verify each finding against code before reporting
-  or fixing it. Drop or label unverified claims and send the writer all verified findings of the round
-  together. Record LOW, NEW-REQ and PROCESS separately. Missing input leaves the scope uncovered.
+- Verify the launcher's source revision and follow the [batch writer](../../batch-writer/SKILL.md) for briefs, gates and repair rounds.
+  Verify any driver-recorded `accepted_check_fix` against the reviewed and resulting heads.
+  With HIGH at zero after the final repair, D-7733 permits the coordinator to accept one MED that
+  only stops or delays and leaves login, secrets and the close decision untouched. Record the recovery condition.
 - At most twelve native writers run on the workstation, six on the second build host and three on the controller (owner, 2026-12-12, raising D-7204 two- to threefold); the controller is used last. A build host without an explicit limit uses the smaller of one writer per four cores and one per 6 GiB of RAM.
 - Never lower the writer count because a host is the bottleneck (a full build pool, a refused readiness check, a
   missing directory): find the cause and fix it, on the host over SSH where it is host state (back up first), in the
@@ -142,8 +107,6 @@ owner switches it on.
 - For ordinary writer jobs the attended session reads only the final report and stamp. Leave diffs,
   seating, findings and fix briefs to the assigned loop. Intervene for a reconciled block, separate
   promotion proof or R1 review.
-- Briefs and handoffs never restate batch size, seat order or the review flow; where one disagrees with this
-  file, this file wins and the brief is corrected.
 
 ## Placement
 
@@ -168,8 +131,7 @@ never a checkout with unpushed commits) and the cause becomes a fix in the produ
 
 ## Integration and landing
 
-Start each batch on green `main` and open its own pull request into `main`. The attended
-session owns admission to the GitHub merge queue. Coordinators return bound heads, receipts
+The attended session owns admission to the GitHub merge queue. Coordinators return bound heads, receipts
 and blockers. Review and check independent pull requests in parallel. Once a pull request has
 the required review and checks, queue it. GitHub merges it automatically when the required
 queue checks are green. The plan item is the approval (D-7658): a head naming a prior plan item lands
@@ -204,9 +166,7 @@ with `gh pr merge` or the web page.
   reviews and CI. Identify a landing by its pull request number and head.
 - Run required CI through the production pull request and the merge queue. Avoid a
   duplicate manual dispatch on the same commit.
-- Read the landing procedure before queueing, rollout or close. The keeper never stops work:
-  close items after rollout in one scripted step (GO row, deploy rows, `close-merged`).
-  The keeper handles the close automatically. Report feeder state with each landing.
+- Read the landing procedure before queueing, rollout or close. Report feeder state with each landing.
 - The installed host-sync unit invokes `plangraph host-sync run` on each host to install the
   new main. Read it back. Fix a host that stays behind in host-sync and never update it by hand.
 - Keep the owner's approval for a keeper schema change, keeper restart or feeder switch.
@@ -220,7 +180,6 @@ with `gh pr merge` or the web page.
   between passes wait on one background command. Immediate action for production breaking and for
   a writer that ends BLOCKED on review: reconcile the attempt and seat the uncovered head at once.
 - A pass uses at most 20 tool calls (owner, 2026-12-16); work that does not fit goes first in the next pass.
-- Writer cards set effort high (owner, 2026-12-16, D-7223).
 - Cost efficiency: delegate reading and writing; parse large replies with scripts instead of reading them;
   no review rounds, questions or relays the owner did not ask for.
 - For sessions that transfer, hand off at 500k tokens of context. Keep the attended planning

@@ -22,7 +22,7 @@ Phase work arrives as ONE GO-REQ per phase branch (phase/<key> vs main), not per
 3. Model is resolved or pinned in the record. "assumed-default" alone does not count (D-206).
 4. Evidence exists (D-261, D-266, D-270): request-side = record model == CLI model == every DB turn; response-side = gateway call log, sessionTag-attributed, every status-200 row on the pinned served model.
 5. Verdict is valid grammar: `pass` or `fail-with-findings`. A PASS line with a BLOCKER inside is invalid and does not count (D-269).
-6. Check reviewer eligibility against AGENTS.md and the union of writer families.
+6. Check reviewer eligibility and covered commits against the [review policy](../batch-writer/SKILL.md#review-policy).
 
 ## 3. Sample (at least 1 in 3 records; always for HIGH)
 ```

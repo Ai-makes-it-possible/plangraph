@@ -1,2 +1,3 @@
 - Record the owner’s orchestration intent, centralize writer and reviewer order and guarded-list landing in AGENTS.md, and use the existing review tier to mark hard work.
 - Feeder cards request the catalog's GPT writer at medium effort for clear work or high effort for a high review tier or open spec points. The highest effort in a batch governs the launch. At the configured quota floor the feeder refuses the start and records `provider_quota`.
+- Put chain batches under one orchestrating session and one writer policy, with ordered review and repair, and close items from live proof on every target computer.

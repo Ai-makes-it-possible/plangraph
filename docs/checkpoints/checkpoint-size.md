@@ -3,10 +3,9 @@
 Interim PHASE-BATCH-SIZE-EXPERIMENT budget: **under 100,000 bytes AND at most
 25 files** per committed PR diff. Either breach refuses packaging. This is a
 conservative operational bound, not an experimentally established optimum.
-The Rust `checkpoint-size BASE HEAD` command in `pg-hook` enforces it. The
-[phase-batch skill](../../skills/phase-batch-orchestration/SKILL.md) requires it
-before pushes and seats, and describes stacked checkpoints. Existing hook
-installation and non-checkpoint pushes are unchanged.
+The Rust `checkpoint-size BASE HEAD` command in `pg-hook` enforces it. On a checkpoint
+that uses this guard, measure the candidate before pushing or seating, and recheck
+after each change to the head or target. Use [phase-batch orchestration](../../skills/phase-batch-orchestration/SKILL.md) for grouping.
 
 ## Batch size is computed
 

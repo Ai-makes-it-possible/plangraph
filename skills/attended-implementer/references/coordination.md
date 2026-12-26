@@ -11,7 +11,7 @@ Read when you start or replace a coordinator, or exchange messages with one.
 
 ## Starting and replacing a coordinator
 
-1. Start only what the owner allowed. Launch through the spawner (`plangraph_session_launch`,
+1. Start only what the owner allowed. For a chain owner follow [phase-batch orchestration](../../phase-batch-orchestration/SKILL.md#chain-and-session); use the general coordinator procedure below for other roles. Launch those roles through the spawner (`plangraph_session_launch`,
    `plangraph_session_relaunch`); no hand-rolled launcher.
 2. Read the original's launch spec first and copy its model, effort, host and options exactly.
    Check the new session's reported settings against it before you mark it ready

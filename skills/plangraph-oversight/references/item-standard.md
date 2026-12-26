@@ -20,17 +20,7 @@ field list below applies to complex items.
 
 `Why:` and `How:` are the keeper's own labels; the other fields are labelled lines under `How:`.
 
-Every item and every brief, small or complex, has these lines before the work. One that cannot
-fill them is not ready.
-
-- `Serves:` the wish of the owner, as the key of its `WISH-` item. Without a fitting wish ask the
-  overseer and invent none.
-- `Chain:` trigger -> each step with its program -> the visible result.
-- `Takes in:` what, from which `path::Symbol`.
-- `Gives:` what, to which `path::Symbol`.
-- `Reuses:` our own `path::Symbol` that is extended, else the proven tool or pattern of others.
-  `nothing found` names the searches that were made and why new code is needed.
-- `Replaces:` the old way, removed in the same batch, or `nothing`.
+Use the [batch item fields](../../phase-batch-orchestration/SKILL.md#form-the-batch) in every item and brief.
 
 | Field | Content |
 |---|---|
@@ -49,5 +39,4 @@ fill them is not ready.
 
 "Properly", "as needed" and "etc." are missing decisions. A path and a symbol, never pasted code.
 
-An old item that falls short gets its missing fields before it joins a batch, once, from whoever forms
-the batch. One that cannot be filled in is not ready; one that nobody can explain is cancelled.
+Cancel an item that nobody can explain.

@@ -12,8 +12,7 @@ Search the whole keeper for the cause, including closed and cancelled items. Ext
 with the new evidence. Reopen a done match and say why its gate missed the recurrence.
 Follow the item standard when the evidence changes the scope or acceptance criteria.
 
-Start the text of a new item with the lines `Serves:`, `Chain:`, `Takes in:`, `Gives:`,
-`Reuses:` and `Replaces:` of the item standard.
+Start each item with the [batch item fields](../phase-batch-orchestration/SKILL.md#form-the-batch).
 
 For a new cause, judge the work's complexity as the item author and record it in the item's
 `Size:` field alongside the estimate and risk tags. Draft the appropriate spec before defining

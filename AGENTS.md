@@ -12,7 +12,7 @@ to read it, and there is no separate index skill.
 Your brief or prompt names your role. Read the skill of that role before you act. When a
 brief starts with a skill's text, that text is the skill: do not look for another copy.
 
-- Batch writer (one or more items in one session, own review and fix loop):
+- Batch writer (when a batch brief assigns implementation or repairs):
   `skills/batch-writer/SKILL.md`
 - Implementer of one closed brief: `skills/implement/SKILL.md`
 - Attended implementer (the operator talks to you directly and delegates plangraph work):
@@ -32,9 +32,7 @@ brief starts with a skill's text, that text is the skill: do not look for anothe
 A writer gets its work in one of two modes. The first block of the brief says which, and
 an orchestrator may run both side by side.
 
-- Batch mode (the default): the brief starts with the batch-writer skill and lists one or
-  more items. The writer implements them, has its head reviewed by another model family
-  and fixes the findings, all in one session.
+- Batch mode (the default): follow [phase-batch orchestration](skills/phase-batch-orchestration/SKILL.md) and the [batch writer](skills/batch-writer/SKILL.md).
 - Single-task mode (work mode `piecewise`): the brief starts with the implement skill and
   holds one closed task. The writer implements it and reports; its orchestrator starts
   the review and sends findings back as a new brief.
@@ -44,27 +42,18 @@ skill text names the role in its first lines: follow that role's skill.
 
 ## Branches and landing
 
-Work moves from a `codex/batch-<topic>` branch based on green `main` to a pull request
-against `main`, through review and the GitHub merge queue, then to `main`. Pull requests
-run in parallel and merge automatically when the queue's required checks are green.
+Follow the batch skills above for branch ownership and the GitHub merge queue.
 
 - `alpha` and `beta` collect nothing. Push nothing new to either branch and cut no train or
   shared integration branch. Land the existing work on `alpha` through the D-7266 tranche
   pull requests, using the ledger of keys and paths per tranche. Keep PR #1449 open as
   the reference until the last tranche lands.
-- Start new writers on GPT 6.2 Sol (`gpt-6.2-sol`), at medium effort for clear work and high for hard work.
+- Start piecewise writers on GPT 6.2 Sol (`gpt-6.2-sol`), at medium effort for clear work and high for hard work.
   While GPT is rate limited, start new writers on Claude Sonnet 5.6 until 45 percent of the Claude week is
   used. After the GPT reset, start new writers on GPT again (D-7786).
 - Every model may read every repository for reviews and writing unless the owner excludes one (D-7790).
   Put no secret, credential or real account data in a prompt.
-- Review each pull request, including integration, with a family outside every writer family.
-  One reader is enough; a second family reads only where the item's card asks for it.
-  Muse Ember reviews first, then Gemini when it has quota. When both are unavailable, Claude Sonnet 5.6
-  at high effort reviews what GPT wrote and GPT 6.2 Sol what Claude wrote. Never wait for a model without quota.
-  Nobody reads a commit of the own family. Where GPT and Claude both wrote, each reads the commits of the
-  other. A merge resolved by hand counts as a commit of the one who resolved it. The votes of a mixed head
-  together cover the whole diff and every guarded path (D-7827, D-7828).
-  Require a delta vote for a strict fix tail.
+- Use the [review policy](skills/batch-writer/SKILL.md#review-policy) for pull requests, including integration.
 - D-7757 extends D-7658. Land a planned addition to a guarded list without asking the owner when its plan item predates
   the work, it serves the intent above, CI is green, and an independent other-family review has no HIGH on the exact head.
   For each guarded path, the review says what is added and confirms that only the planned addition gets through. A check
@@ -73,9 +62,6 @@ run in parallel and merge automatically when the queue's required checks are gre
 - Keep at most 3 code pull requests in the merge queue at once (D-7449). Never cancel or partly rerun the run of
   a merge group that stands in the queue. A test run whose result is thrown away (a group that left the queue, an
   older head, a closed pull request) may be stopped (D-7745); the land queue tick does it.
-- Re-review only the diff from the last reviewed head to the new head. A stored pass still
-  counts for unchanged reviewed blobs. A merge of `main` alone or a `.docs-map` union
-  requires no re-review of unchanged code.
 - Drop a red pull request from the queue and fix it on its own branch before requeueing. Keep fixes off shared branches.
 - A change declares a new capability in its own file `capabilities.d/<ITEM>.toml`
   (`capabilities.d/README.md`). Add nothing to `capabilities.toml`: two pull requests

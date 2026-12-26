@@ -70,7 +70,7 @@ directory. Admission counts numbered implement rounds and skips prompt-only
 directories, dry runs, refusals, and voided attempts. Malformed existing
 records refuse admission.
 
-The stop rule lives in `rust/pg-spawnd/src/round_progress.rs`. A count must be
+The [batch writer](../skills/batch-writer/SKILL.md#when-all-items-are-committed) sets the repair limit. The deployed admission backstop lives in `rust/pg-spawnd/src/round_progress.rs`. A count must be
 strictly below the earlier best to reset the miss streak. Round 1 counts as
 a miss. Three consecutive misses trigger `no_progress`. From round 3 at the
 initial level, a count above half the round-1 count triggers `slow_progress`.

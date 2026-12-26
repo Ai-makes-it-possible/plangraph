@@ -25,11 +25,7 @@ section's pre-work reading. Do not fetch keeper data on an isolated seat.
 
 ## Lenses
 
-First question, before the lenses: does the real path call the new code, from the trigger to the
-visible result, and is the old way it replaces gone? Name the caller as `path::Symbol`. New code
-that nothing calls, a second implementation of something the repository already has, or a second
-way left beside an old one is HIGH unless the brief names the part
-that connects or removes it.
+Apply the first question in the [batch review policy](../batch-writer/SKILL.md#review-policy) before the lenses.
 
 1. **Diff correctness.** Does each hunk do what the brief asks? Look for wrong
    conditions, off-by-one, unhandled errors, missing cases, changes outside the brief's
@@ -114,14 +110,10 @@ Read [seat output](references/seat-output.md) for CLI seats, merge-delta seats a
 Read [split review](references/split-review.md) before reviewing an assigned part or integration scope,
 or when the head exceeds the deployed planner's part limits.
 
-### Single task or batch head
+### Assigned scope
 
-- For a single task, apply the lenses to that one change.
-- For a batch, check the keys and criteria in the brief. Each done criterion needs matching
-  code and a test that fails without the change. For each skipped item, verify the reason
-  and that the range contains no partial edit. A skipped item is not a finding.
+Check each assigned key and criterion. Verify that skipped items have a reason and no partial edits.
 
-In round 1, review the whole assigned range BASE..HEAD.
 ## Inline seats
 
 If the role header says tool mode `inline`, use the supplied patch and the header's

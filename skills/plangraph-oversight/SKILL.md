@@ -34,11 +34,8 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
    Report merge queue attempts, CI runs per merged item, and how many attempts failed
    on a pull request defect. Track red pull requests removed from the queue and fixed on
    their own branches.
-2. **Fix rounds.** Rounds per open batch by cause (review finding, red CI, rebase, fast
-   check). Every fix round counts. After 3 rounds without fewer failures plus HIGH and MED
-   findings, the batch is replanned on a stronger model while the writer and the review seat
-   stay as the rule in force names them (rule 3.35); the ceiling is 8. A batch past that is a
-   finding now, not later.
+2. **Fix rounds.** Every fix round counts. Report rounds per open batch by cause and compare with the [repair limit](../batch-writer/SKILL.md#when-all-items-are-committed).
+   When auditing a run replanned on a stronger model, the ceiling is 8 in the deployed admission backstop. Use the writer policy for current repair decisions.
 3. **Merged but not live.** Units, timers and binaries on main that are not installed and
    active on their hosts; env files a unit needs that are missing; items whose done
    criteria name a live run without live evidence. Give the age since merge.
@@ -47,9 +44,7 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
    queue to work by hand.
 5. **Placement.** Runs per host and role against free memory. All writers on one host while
    another host admits is a finding, even when the placement items are done.
-6. **Reviews.** The seats actually used per head against the rule in force: one smart seat,
-   or two seats of two different families when only weaker models serve. Count seats that
-   ran against the rule.
+6. **Reviews.** Compare each head's seats with the [review policy](../batch-writer/SKILL.md#review-policy).
 7. **Telemetry alive.** The collectors and watchdogs that would catch a broken feeder,
    lander or close timer are installed, running and recent. A silent watchdog is a finding.
 8. **Work moving.** Read the idle line first: minutes since the last item closed, items
@@ -130,8 +125,7 @@ as the check: a silent alarm is itself a line-7 finding.
 ## Specs before work
 
 - The feeder takes an item only with its spec: docs/specs/<ID>.md, .card.yaml with the write set
-  and .tree.tsv. A batch takes an item that meets `references/item-standard.md`; the writer gets
-  its files and symbols from the item and never has to look for them.
+  and .tree.tsv. Follow the [batch readiness rule](../phase-batch-orchestration/SKILL.md#form-the-batch).
 - An item that falls short is the planning session's work before it is handed out, not the writer's.
 - Claims of a lane are checked for a spec on main. Before you set a project to `refuse`
   (`repos.<project>.spec_gate` in keeper.json), read its `needs_spec` and `unknown` keys in
@@ -145,18 +139,10 @@ as the check: a silent alarm is itself a line-7 finding.
 
 - Ask attended-feed for the priority order in one batch: speed and token waste first when the
   operator says so, then the rest. Re-rank when a measurement changes the order.
-- Send attended-impl concrete batches: 5 to 8 related items, one area each, disjoint
-  paths, unclaimed keys only.
-- A part that changes how all tests run lands alone.
-- Each batch gets its own pull request and required CI. A change to shared tests still lands
-  on its own pull request.
+- Use [phase-batch orchestration](../phase-batch-orchestration/SKILL.md) to turn ready items into work.
 
 ## Own writer lanes and landing
 
-- Work in batches of related items as the batch definition groups them (one area, disjoint
-  paths): one writer brief carries every item of the batch, and each distinct batch head
-  gets one fast-checks run, one review round under the seat policy and one fix round
-  for all findings. Never one writer, brief or review per item when the items belong to one batch.
 - Send a ready head (review ACCEPT, fast gates green) to attended-impl with its
   pull request, head SHA, item keys and evidence. The overseer sends no GO-REQ and
   leaves queue admission to the landing owner. Independent ready pull requests can

@@ -8,11 +8,11 @@ evidence_after_deploy: Record trial checkpoint heads, reviewed deltas, queue and
 
 ## Objective
 
-Measure whether sustained file-cluster writers and integrated checkpoint PRs reduce delivery overhead on the current merge-queue path.
+Measure the historical file-cluster trial's delivery overhead. Use [phase-batch orchestration](../../skills/phase-batch-orchestration/SKILL.md) for current batches.
 
 ## Decision sources
 
-D-2534 defines rule 3.1. D-5824, D-5835 and D-5840 authorize a trial with a long-lived Codex writer per file cluster and Claude orchestration, subject to the current routing registry. D-5837 keeps folded keys as evidence. D-7266 and `AGENTS.md::Branches and landing` replace the former GO and merge-part handoff with the protected-main queue. `skills/phase-batch-orchestration/SKILL.md::Packages and branches` supplies clustering and checkpoint sizing. Use the existing sizing checker and current authorized limit from the checkpoint ledger. Treat the digest's quota burn and gate delay as motivating observations unless a comparable historical sample is available.
+D-2534 defines rule 3.1. D-5824, D-5835 and D-5840 authorized the trial with one writer per file cluster and Claude orchestration. D-5837 kept folded keys as evidence. D-7266 and `AGENTS.md::Branches and landing` moved landing to the protected-main queue. The [checkpoint size page](../checkpoints/checkpoint-size.md) records the trial's bounds. Treat the digest's quota burn and gate delay as motivating observations unless a comparable historical sample is available.
 
 ## State and ownership
 
