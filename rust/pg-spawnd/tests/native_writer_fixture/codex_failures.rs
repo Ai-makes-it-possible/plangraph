@@ -5,7 +5,7 @@ use serde_json::json;
 use std::{fs, path::Path, process, time::SystemTime};
 
 /// Simulate missing output, a failed process or a killed session with a saved commit.
-pub(super) fn interrupted_turn(prompt: &str, assigned: bool, output: &mut fs::File) {
+pub(super) fn interrupted_turn(prompt: &str, output: &mut fs::File) {
     let attempts = Path::new("attempts");
     let attempt = if attempts.exists() {
         fs::read_to_string(attempts)
@@ -26,7 +26,7 @@ pub(super) fn interrupted_turn(prompt: &str, assigned: bool, output: &mut fs::Fi
             process::exit(0);
         }
         fs::write("partial.txt", "preserved writer work").unwrap();
-        commit("partial writer work", &["partial.txt"], assigned);
+        commit("partial writer work", &["partial.txt"]);
         let common_dir = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"]);
         let checkout = Path::new(&common_dir).parent().unwrap();
         fs::write(checkout.join("fresh.txt"), "new main base").unwrap();

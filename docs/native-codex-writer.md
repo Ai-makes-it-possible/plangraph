@@ -397,7 +397,9 @@ Codex: name (run ID), host, worktree, original brief, effort and `try_count`.
 A killed/crashed CLI, failed CLI execution (including exit 127), or exit without a
 `turn.completed` result event starts a new Codex session with the same brief.
 Before relaunch it checks the existing disk floor, fetches and merges origin/main
-into the same worktree, preserving writer commits. Dirty-tree or merge failures
+into the same worktree, preserving writer commits. If the refresh creates a merge
+commit for an assigned writer, its message carries an admitted `Plan-Item`.
+Dirty-tree or merge failures
 stop with BLOCKED; no reset or cleanup discards work. There are at most three
 writer attempts (two relaunches), separate from missing-review session resumes.
 A relaunched session receives the open findings of the last REQUEST_CHANGES review;

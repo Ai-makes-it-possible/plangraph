@@ -14,7 +14,6 @@ use std::{
     time::Duration,
 };
 
-const ITEM: &str = "demo:FIXTURE";
 const FOLLOW_UP: &str = "\n\n# Follow-up\n\n";
 
 /// Launch the fixture child with the real CLI arguments and a separate protocol stream.
@@ -101,17 +100,11 @@ fn codex_child() {
     };
     let typed = original.contains("### demo:FIXTURE");
     let record = read_json(&run.join("record.json"));
-    // The admitted roster is saved on the request card, including for plain briefs.
-    let assigned = typed
-        || (record["lane_admitted"] == true
-            && read_json(&run.join("native-request.json"))["card"]["item_keys"]
-                .as_array()
-                .is_some_and(|keys| keys.contains(&json!(ITEM))));
     if ["kill marker", "fail marker", "missing marker"]
         .iter()
         .any(|marker| prompt.contains(marker))
     {
-        interrupted_turn(prompt, assigned, &mut output);
+        interrupted_turn(prompt, &mut output);
     }
     assert!(
         ["brief marker", "requests changes", "external fix"]
@@ -135,9 +128,9 @@ fn codex_child() {
             .open("fix.txt")
             .unwrap();
         writeln!(fix, "fixed after review").unwrap();
-        commit("fix", &["fix.txt"], assigned);
+        commit("fix", &["fix.txt"]);
     } else {
-        write_turn(prompt, run, &record, assigned);
+        write_turn(prompt, run, &record);
         session(&mut output, "fixture-session");
         if prompt.contains("quota marker") {
             quota_stop(&mut output);
@@ -229,8 +222,10 @@ fn git(args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-/// Save a fixture change with its assigned item when the run requires a trailer.
-fn commit(message: &str, paths: &[&str], assigned: bool) {
+/// Save a fixture change using the roster the host shares with the head gate.
+fn commit(message: &str, paths: &[&str]) {
+    let items: Vec<String> =
+        serde_json::from_str(&env::var("PG_WRITER_PLAN_ITEMS").unwrap()).unwrap();
     let mut add = vec!["add"];
     add.extend(paths);
     git(&add);
@@ -243,9 +238,9 @@ fn commit(message: &str, paths: &[&str], assigned: bool) {
         "-m",
         message,
     ];
-    let trailer = format!("Plan-Item: {ITEM}");
-    if assigned {
-        args.extend(["-m", &trailer]);
+    let trailer = items.first().map(|item| format!("Plan-Item: {item}"));
+    if let Some(trailer) = trailer.as_deref() {
+        args.extend(["-m", trailer]);
     }
     git(&args);
 }
@@ -309,7 +304,7 @@ fn resume_turn(args: &[&str], original: &str, prompt: &str, cwd: &Path, record: 
 }
 
 /// Save the initial fixture change, with optional steering and deferred slices.
-fn write_turn(prompt: &str, run: &Path, record: &Value, assigned: bool) {
+fn write_turn(prompt: &str, run: &Path, record: &Value) {
     if prompt.contains("reject marker") {
         let reply = run_with_input(
             Command::new("pg-spawnd")
@@ -331,7 +326,7 @@ fn write_turn(prompt: &str, run: &Path, record: &Value, assigned: bool) {
         .find(|marker| prompt.contains(marker))
         .unwrap_or("");
     fs::write("writer.txt", format!("written on selected host\n{marker}")).unwrap();
-    commit("writer", &["writer.txt", "writer-path"], assigned);
+    commit("writer", &["writer.txt", "writer-path"]);
     if prompt.contains("deferred slices fixture") {
         let status = Path::new(record["writer_status_path"].as_str().unwrap());
         fs::create_dir_all(status.parent().unwrap()).unwrap();

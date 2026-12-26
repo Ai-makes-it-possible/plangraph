@@ -628,6 +628,7 @@ impl Driver for Host {
     fn prepare_hooks(&mut self) -> Result<(), String> {
         self.install_writer_hooks()
     }
+    /// Fetch main and merge it into the writer branch, binding a refresh commit to its run.
     fn refresh_base(&mut self) -> Result<String, String> {
         let _guard = crate::writer_control::mutation_guard(&self.record_path)?;
         self.git(&[
@@ -636,7 +637,14 @@ impl Driver for Host {
             "+refs/heads/main:refs/remotes/origin/main",
         ])?;
         // Preserve writer commits and dirty files: conflicts fail closed for the orchestrator.
-        self.git(&["merge", "--no-edit", "origin/main"])?;
+        let items = crate::native_writer_scope::trailer_keys(&self.record_path, &self.brief)?;
+        let mut args = vec!["merge", "--no-edit", "origin/main"];
+        let message;
+        if let Some(item) = items.first() {
+            message = format!("Merge origin/main\n\nPlan-Item: {item}");
+            args.extend(["-m", &message]);
+        }
+        self.git(&args)?;
         self.git(&["rev-parse", "origin/main"])
     }
     fn prepare_review(&mut self, head: &str) -> Result<Option<native_writer::ReviewBase>, String> {
