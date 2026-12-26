@@ -1321,3 +1321,81 @@ path = "rust/plangraph-cli/tests/keeper_snapshot_cache/protocol.rs"
 rule = "credential-shape"
 value_sha256 = "2d474f8f26c4fcc9d82168fab6bff3265b795ac6fcda45fb513411c07979fc8f"
 why = "Rust test doc comment describing authorization checks against an already warmed snapshot"
+
+[[scrub.allow_value]]
+path = "rust/plangraph-cli/tests/container_runner.rs"
+rule = "ipv4"
+value_sha256 = "9fee1dbd126b61ad5eb62f3d8f5e212f23c9b2e198dc972306821b4b2b9df745"
+why = "Shared-address-range example that the container runner config must refuse; not a real host"
+
+[[scrub.allow_value]]
+path = "setup/proxy.Dockerfile"
+rule = "ipv4"
+value_sha256 = "4b2228c26597aecab7d5894eb1ec83d915bc2e1a75d758b3b53471ce6aa2c91c"
+why = "Reserved public address ranges that the runner proxy blocks; no host address"
+
+[[scrub.allow_value]]
+path = "setup/proxy.Dockerfile"
+rule = "ipv6"
+value_sha256 = "19fe08267fc9e501ccfde9e4b4b774b515f4fd7215b4c6b6fe84cc49990c91a6"
+why = "Reserved public address ranges that the runner proxy blocks; no host address"
+
+[[scrub.allow_value]]
+path = "setup/runner.Dockerfile"
+rule = "credential-shape"
+value_sha256 = "f69bc3c69971d71c96f3c0d39c26d4f8bba44a1fabd8c8b98d9a6f55ca6c4064"
+why = "System path removed from the runner image so that a job has no sudo; not a credential"
+
+[[scrub.allow_value]]
+path = "setup/proxy.Dockerfile"
+rule = "ipv4"
+value_sha256 = "4fb0798e0eb02d5310d95142b51ddadf3d03fcd929382309589f573c0f923264"
+why = "Reserved public address ranges that the runner proxy blocks; no host address"
+
+[[scrub.allow_value]]
+path = "rust/plangraph-cli/tests/container_runner.rs"
+rule = "ipv4"
+value_sha256 = "f5047344122f0dee9974ba6761e61c6b8649e1f3968d13a635ebbf7be53a3a0d"
+why = "Private-range example that the container runner config must refuse; not a real host"
+
+[[scrub.allow_value]]
+path = "setup/proxy.Dockerfile"
+rule = "ipv6"
+value_sha256 = "a3ed9f61f7dd1b3af9a5a4366aee3123cd066b7aa01fe6fda1072afeb97d632f"
+why = "Reserved public address ranges that the runner proxy blocks; no host address"
+
+[[scrub.allow_value]]
+path = "setup/proxy.Dockerfile"
+rule = "ipv4"
+value_sha256 = "5da4236dba69f926f858153f06d49edc73f54ce8cd226d7239d1948e663610e0"
+why = "Reserved public address ranges that the runner proxy blocks; no host address"
+
+[[scrub.allow_value]]
+path = "setup/proxy.Dockerfile"
+rule = "ipv6"
+value_sha256 = "ae58a01f45ef367861102f380deaeb28e79bb695d6db255d03024e9884f5954c"
+why = "Reserved public address ranges that the runner proxy blocks; no host address"
+
+[[scrub.allow_value]]
+path = "setup/proxy.Dockerfile"
+rule = "ipv4"
+value_sha256 = "712b9956747edd3e9962e40b363c424f7e4e5125c1559e5bc32abf881bbf2907"
+why = "Reserved public address ranges that the runner proxy blocks; no host address"
+
+[[scrub.allow_value]]
+path = "setup/proxy.Dockerfile"
+rule = "ipv4"
+value_sha256 = "b0d56c1d28390f7e4ece0ae355b30ebe8c8618788c2d769736a939a7e0bb4dd4"
+why = "Reserved public address ranges that the runner proxy blocks; no host address"
+
+[[scrub.allow_value]]
+path = "setup/proxy.Dockerfile"
+rule = "ipv4"
+value_sha256 = "da51cf1afeda313d3202229979d5e0f29437e72637ecc26b4203fe4224ae797c"
+why = "Reserved public address ranges that the runner proxy blocks; no host address"
+
+[[scrub.allow_value]]
+path = "setup/proxy.Dockerfile"
+rule = "ipv4"
+value_sha256 = "ef1930c7065c8ac80b2cfae931b057d079e032dc9847731abb8155bcf2d8210c"
+why = "Reserved public address ranges that the runner proxy blocks; no host address"

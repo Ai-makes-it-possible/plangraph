@@ -324,7 +324,11 @@ pub(super) fn writer_attempt(
         if let Err((code, failure)) = final_gates(driver, record, &head) {
             record["pre_review_gate_failure"] = json!({"head":head, "output":failure});
             record["head_gate"] = pg_spawnd::head_gate::diagnostic(&base, &head, false, &failure);
-            if failure == STOPPED || session.is_empty() || gate_fixes == FAST_CHECK_FIXES {
+            if failure == STOPPED
+                || code == super::LEASE_SPENT
+                || session.is_empty()
+                || gate_fixes == FAST_CHECK_FIXES
+            {
                 return Err((code, failure));
             }
             gate_fixes += 1;
@@ -460,7 +464,9 @@ pub(super) fn writer_attempt(
             }
             fixes = 0;
             record.as_object_mut().unwrap().remove("check_fix_from");
-            driver.gates().map_err(|error| (7, error))?;
+            driver
+                .gates()
+                .map_err(|error| (super::exit_of(7, &error), error))?;
             verify_round_head(driver, record, &session, &head)?;
             record_head_acceptance(record, &head);
             driver.save(record).map_err(|error| (7, error))?;

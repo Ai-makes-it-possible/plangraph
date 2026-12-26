@@ -10,6 +10,9 @@ mod spawnd_env;
 mod test_python;
 
 #[cfg(target_os = "linux")]
+#[path = "fleet_launch/claims.rs"]
+mod claims;
+#[cfg(target_os = "linux")]
 #[path = "fleet_launch/dry_run.rs"]
 mod dry_run;
 #[cfg(target_os = "linux")]
@@ -79,6 +82,7 @@ fn main() {
     let rust = Launcher::Rust(None);
     if !flag("--exact") || flag("fleet_launch_unresolved_job") {
         records::check_unresolved_background_job(&rust);
+        claims::check(&rust);
         println!("fleet_launch_unresolved_job passed");
     }
     if !flag("--exact") || flag("fleet_launch_shadow") {

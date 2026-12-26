@@ -716,3 +716,9 @@ type = "user-units"
 family = "pg-fleet-revive"
 # The timer first, so it cannot start the service again.
 replaces = ["plangraph-session-revive.timer", "plangraph-session-revive.service"]
+
+[[unit]]
+name = "plangraph-container-runner"
+owner = "attended-impl"
+files = ["plangraph-container-runner@.service"]
+not_deployed = "docs/operations/ci-runners.md: enabled by hand on one build host per private repository after its configuration is written"

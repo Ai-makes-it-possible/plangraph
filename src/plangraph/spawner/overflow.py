@@ -934,7 +934,6 @@ async def native_spawn(self, card, options):
     binary = _projection_binary()
     card = await asyncio.to_thread(lane_admit, self, card, options.get('prompt', ''))
     from .host_ready import CARGO_BUILD, cargo_child_env, harness_path, refill_writer_host
-    from .probe_cleanup import acquire_cargo_lease
     tool_env = dict(os.environ)
     tool_env['PATH'] = harness_path(tool_env, native_writer=True)
     # Resolve on the placed host before creating a run or acknowledging admission.
@@ -993,12 +992,8 @@ async def native_spawn(self, card, options):
             request['cargo_build'] = cargo_build
         atomic_write_private(directory / 'native-request.json', json.dumps(request))
         self._save(record)
-    # The lease admits the launch only (refused while a reclaim holds it); the native writer
-    # takes it again around each writer turn and cargo check, so an idle run never blocks a trim.
-    lease = None
     try:
         env = cargo_child_env(os.environ)
-        lease = await acquire_cargo_lease(env['CARGO_TARGET_DIR'])
         process = await asyncio.create_subprocess_exec(binary, 'native-writer',
             str(directory / 'native-request.json'), stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE, start_new_session=True,
@@ -1007,8 +1002,6 @@ async def native_spawn(self, card, options):
         native_launch_failure(record, exc)
         self._save(record)
         return record
-    finally:
-        if lease: lease.close()
     from .proc_kill import root_identity
     identity = root_identity(process.pid)
     async def finish():

@@ -98,6 +98,12 @@ pub fn is_terminal_status(status: &str) -> bool {
     }
 }
 
+/// Whether an active run holds a writer place on its computer: every role but review and
+/// research, controllers and hand starts included.
+pub fn holds_writer_place(role: &str, status: &str) -> bool {
+    !releases_ownership(status) && role != "review" && role != "research"
+}
+
 /// Whether a persisted run status releases its item and worktree ownership.
 pub fn releases_ownership(status: &str) -> bool {
     !matches!(status, "limited" | "needs_input" | "orphaned") && is_terminal_status(status)
