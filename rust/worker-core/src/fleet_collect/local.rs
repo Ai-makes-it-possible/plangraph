@@ -4,9 +4,9 @@ use crate::{
     admission::source::swap_in_rate,
     disk_runtime::disk_space,
     host_probe,
-    hosts::HostEntry,
+    hosts::{same_name, HostEntry},
     run::{
-        record::valid_run_id,
+        record::{holds_writer_place, valid_run_id},
         record_file::{read_json, ReadError},
         record_io::{atomic_write_private, ensure_private_dir},
     },
@@ -49,7 +49,7 @@ pub fn collect_local(host: &HostEntry, state: &Path) -> io::Result<Observation> 
     let swap_in_pages_per_s = prior
         .as_ref()
         .and_then(|prior| swap_in_rate(&prior.probe, &probe));
-    let (runs, ready, sessions) = run_counts(state, &host.id)?;
+    let counts = run_counts(state, host)?;
     let row = Observation {
         probe,
         swap_in_pages_per_s,
@@ -57,9 +57,10 @@ pub fn collect_local(host: &HostEntry, state: &Path) -> io::Result<Observation> 
             .ok()
             .filter(|s| s.total > 0)
             .map(|s| 100.0 * s.total.saturating_sub(s.free) as f64 / s.total as f64),
-        runs,
-        ready,
-        sessions,
+        runs: counts.runs,
+        ready: counts.ready,
+        sessions: counts.sessions,
+        running_writers: counts.complete.then_some(counts.writers),
         oom_kill: fs::read_to_string(proc.join("vmstat"))
             .ok()
             .and_then(|text| {
@@ -72,16 +73,26 @@ pub fn collect_local(host: &HostEntry, state: &Path) -> io::Result<Observation> 
     Ok(row)
 }
 
-/// Count native queued and running records, collecting unique active session identifiers.
-fn run_counts(state: &Path, host: &str) -> io::Result<(u64, u64, BTreeSet<String>)> {
+#[derive(Default)]
+struct RunCounts {
+    runs: u64,
+    ready: u64,
+    writers: u64,
+    sessions: BTreeSet<String>,
+    complete: bool,
+}
+
+/// Count local records with the feeder's writer-place rule and mark incomplete inventories.
+fn run_counts(state: &Path, host: &HostEntry) -> io::Result<RunCounts> {
+    let mut counts = RunCounts {
+        complete: true,
+        ..RunCounts::default()
+    };
     let entries = match fs::read_dir(state.join("runs")) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Ok((0, 0, BTreeSet::new()))
-        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(counts),
         Err(error) => return Err(error),
     };
-    let (mut runs, mut ready, mut sessions) = (0, 0, BTreeSet::new());
     for entry in entries {
         let entry = entry?;
         let file = entry.file_name();
@@ -94,26 +105,39 @@ fn run_counts(state: &Path, host: &str) -> io::Result<(u64, u64, BTreeSet<String
         let row = match read_json(&entry.path().join("record.json")) {
             Ok(row) if row["run_id"] == id => row,
             Err(ReadError::Missing) => continue,
-            _ => return Err(io::Error::other("unreadable fleet run record")),
+            _ => {
+                counts.complete = false;
+                continue;
+            }
         };
-        if row["host"] != host {
+        let Some(name) = row["host"].as_str().filter(|name| !name.is_empty()) else {
+            counts.complete = false;
+            continue;
+        };
+        if !same_name(&host.id, name) && !host.aliases.iter().any(|alias| same_name(alias, name)) {
             continue;
         }
-        match row["status"].as_str() {
-            Some("queued") => ready += 1,
-            Some("running") => {
-                runs += 1;
+        let status = row["status"].as_str().unwrap_or_default();
+        if holds_writer_place(row["role"].as_str().unwrap_or_default(), status)
+            && row["writer_place_released"] != true
+        {
+            counts.writers += 1;
+        }
+        match status {
+            "queued" => counts.ready += 1,
+            "running" => {
+                counts.runs += 1;
                 if let Some(session) = row["session_id"]
                     .as_str()
                     .or_else(|| row["session"].as_str())
                 {
-                    sessions.insert(session.into());
+                    counts.sessions.insert(session.into());
                 }
             }
             _ => {}
         }
     }
-    Ok((runs, ready, sessions))
+    Ok(counts)
 }
 
 /// Keep the five largest local resident sets for OOM investigations.
@@ -153,4 +177,61 @@ fn top_rss(proc: &Path) -> Vec<Rss> {
     rows.sort_by_key(|row| (std::cmp::Reverse(row.rss_mb), row.pid));
     rows.truncate(5);
     rows
+}
+
+/// Run counts distinguish occupation from running status and retain valid rows after corruption.
+#[cfg(test)]
+#[test]
+fn run_counts_reads_record_files_and_matches_aliases() {
+    use crate::hosts::HostRegistry;
+    use serde_json::json;
+    let state = tempfile::tempdir().unwrap();
+    let registry = HostRegistry::from_json_str(&json!({"version":1,"self":"fern","hosts":[{
+        "id":"fern","aliases":["fern-box"],"os":"linux","transport":"local","roles":["implement"],
+        "state_dir":state.path(),"warmup":{"warmup_s":1,"ramp_mb":{"implement":4096}},
+        "caps":{"max_runs":4,"max_writers":4,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
+        "session_mb":4096,"repos":{}
+    }]}).to_string()).unwrap();
+    let write = |id: &str, row: serde_json::Value| {
+        let id = format!("run-{id}");
+        let path = state.path().join("runs").join(id);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("record.json"), row.to_string()).unwrap();
+    };
+    write(
+        "live",
+        json!({"run_id":"run-live","host":"FERN-BOX","status":"running","role":"implement","session_id":"active"}),
+    );
+    write(
+        "reviewer",
+        json!({"run_id":"run-reviewer","host":"fern","status":"running","role":"review","session":"review-session"}),
+    );
+    write(
+        "queued",
+        json!({"run_id":"run-queued","host":"FERN","status":"queued","role":"implement"}),
+    );
+    write(
+        "parked",
+        json!({"run_id":"run-parked","host":"fern","status":"waiting","role":"implement","writer_place_released":true}),
+    );
+    write(
+        "done",
+        json!({"run_id":"run-done","host":"fern","status":"completed","role":"implement"}),
+    );
+    write(
+        "other",
+        json!({"run_id":"run-other","host":"juniper","status":"running","role":"implement"}),
+    );
+    let verify = |complete| {
+        let counts = run_counts(state.path(), registry.self_host()).unwrap();
+        assert_eq!((counts.runs, counts.ready, counts.writers), (2, 1, 2));
+        assert_eq!(
+            counts.sessions,
+            ["active".into(), "review-session".into()].into()
+        );
+        assert_eq!(counts.complete, complete);
+    };
+    verify(true);
+    write("corrupt", json!({"run_id":"different-id"}));
+    verify(false);
 }

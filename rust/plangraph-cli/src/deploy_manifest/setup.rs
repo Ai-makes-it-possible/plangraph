@@ -1,6 +1,6 @@
 //! Typed requirements and applicability for components of the installed setup command.
 use super::{on_roles, Manifest, ALL, ROLES};
-use pg_worker_core::hosts::{HostEntry, Os};
+use pg_worker_core::hosts::{HostEntry, Os, Role};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -87,6 +87,8 @@ impl SetupComponent {
         self.selector.platform == host.os
             && (self.selector.hosts.contains(&host.id)
                 || on_roles(&self.selector.roles, roles)
+                || (matches!(self.kind, SetupKind::FleetSeries)
+                    && host.roles.contains(&Role::Implement))
                 || matches!(&self.kind, SetupKind::Directory { setting }
                     if host.env.contains_key(setting)))
     }

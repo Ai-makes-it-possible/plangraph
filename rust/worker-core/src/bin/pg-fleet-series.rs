@@ -27,8 +27,8 @@ fn run() -> io::Result<()> {
     }
     let state = fleet_collect::state_path(&home, |key| env::var_os(key));
     let sample = fleet_collect::collect_local(local, &state);
-    // The local measurement is already published before any remote read starts. If peers
-    // fire at the same instant, readers can still use their last fresh physical reading.
+    let local_error = sample.as_ref().err().map(ToString::to_string);
+    // Publish the local measurement before beginning remote reads.
     let sample = std::sync::Mutex::new(Some(sample));
     fleet_collect::publish(
         &state,
@@ -46,7 +46,8 @@ fn run() -> io::Result<()> {
             }
         },
         |host| fleet_collect::readiness(&home, &registry, host),
-    )
+    )?;
+    local_error.map_or(Ok(()), |error| Err(io::Error::other(error)))
 }
 
 /// Report sampler failures to the unit journal and give systemd a failing exit status.

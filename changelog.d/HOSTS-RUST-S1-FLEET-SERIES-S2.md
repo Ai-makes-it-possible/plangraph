@@ -1,1 +1,1 @@
-- Publish minute fleet histories and shared writer placement inputs on workers, with setup checks for timer drift and stale host readings.
+- Publish minute fleet histories and shared placement inputs on workers, refusing failed readiness and occupied writer places and reporting timer drift and stale readings in setup.

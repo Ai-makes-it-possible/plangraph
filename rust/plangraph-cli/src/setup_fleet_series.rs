@@ -116,7 +116,7 @@ fn check_readings(home: &Path, registry: &HostRegistry, report: &mut (i32, Vec<S
         let result = fleet_series::read(&dir.join(format!("{}.ndjson", host.id)))
             .map_err(|error| {
                 if error.kind() == io::ErrorKind::NotFound {
-                    "reading missing"
+                    "missing"
                 } else {
                     "history unreadable"
                 }
@@ -125,7 +125,7 @@ fn check_readings(home: &Path, registry: &HostRegistry, report: &mut (i32, Vec<S
             .and_then(|mut rows| {
                 rows.pop()
                     .filter(|row| row.host == host.id)
-                    .ok_or_else(|| "reading missing or identity mismatch".to_owned())
+                    .ok_or_else(|| "missing or identity mismatch".to_owned())
             })
             .and_then(|row| {
                 admission::reading_age(now, row.ts)?;

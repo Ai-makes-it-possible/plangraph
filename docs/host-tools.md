@@ -426,9 +426,10 @@ Terminal runs get a host-specific `oom_kill_delta` when both ends are covered.
 The same observations feed the [placement request](feeder-decision-evidence.md#placement-report).
 Installation and freshness checks use [fleet setup](setup-components.md).
 
-This first slice supplies storage, summaries and run attribution. The reference
-branch's collection module, sampler CLI and systemd service/timer remain open;
-no timer or live-host action is installed by this slice.
+Each host has a fixed timer delay of up to ten seconds to spread peer reads.
+The collector reports a damaged or locked history and still publishes the
+remaining histories and placement request. Unreadable run records leave writer
+occupancy unknown while the probe and counts from readable records remain available.
 
 
 ### Package host readiness

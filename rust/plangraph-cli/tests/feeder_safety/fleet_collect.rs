@@ -26,15 +26,19 @@ fn dry_feed_uses_three_collected_hosts_and_refuses_unknown_readings() {
     let observation = |host: &str, age: u64| {
         let load = match host {
             "fern" => 0.5,
-            "heather" => 2.0,
-            _ => 4.0,
+            "heather" => 4.0,
+            _ => 2.0,
         };
         Observation {
             probe: HostProbe {
                 host_id: host.into(),
                 os: "linux".into(),
                 mem_total_mb: 64000,
-                mem_available_mb: 24000,
+                mem_available_mb: match host {
+                    "fern" => 48000,
+                    "juniper" => 32000,
+                    _ => 24000,
+                },
                 swap_total_mb: 1024,
                 swap_free_mb: 1024,
                 cpus: 16,
@@ -50,13 +54,14 @@ fn dry_feed_uses_three_collected_hosts_and_refuses_unknown_readings() {
             disk_pct: Some(12.0),
             runs: 0,
             ready: 0,
+            running_writers: Some(0),
             sessions: Default::default(),
             oom_kill: Some(0),
             top_rss: Vec::new(),
         }
     };
     let ready = |_: &HostEntry| {
-        Some(Readiness {
+        Ok(Readiness {
             capabilities: Capabilities {
                 checked_at: at,
                 sandbox_ok: Some(true),
@@ -96,13 +101,17 @@ fn dry_feed_uses_three_collected_hosts_and_refuses_unknown_readings() {
     let available = |row: &Value| {
         let placement = &row["placement"];
         assert_eq!(placement["winner"], "fern", "{row}");
-        for (index, (host, load)) in hosts.into_iter().zip([0.5, 2.0, 4.0]).enumerate() {
+        for (index, (host, load)) in [("fern", 0.5), ("juniper", 2.0), ("heather", 4.0)]
+            .into_iter()
+            .enumerate()
+        {
             assert_eq!(
                 placement["candidates"][host]["load_per_core"],
                 load / 16.0,
                 "{row}"
             );
             assert_eq!(placement["candidates"][host]["rank"], index + 1, "{row}");
+            assert_eq!(placement["candidates"][host]["running_writers"], 0, "{row}");
         }
     };
     available(&tick());

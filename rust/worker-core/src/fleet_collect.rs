@@ -29,12 +29,16 @@ pub struct Observation {
     pub disk_pct: Option<f64>,
     pub runs: u64,
     pub ready: u64,
+    /// Active records holding writer places, absent when the inventory is incomplete.
+    #[serde(default)]
+    pub running_writers: Option<u64>,
     pub sessions: BTreeSet<String>,
     pub oom_kill: Option<u64>,
     pub top_rss: Vec<Rss>,
 }
 
 /// Placement capabilities and disk capacity from the existing host-ready report.
+#[derive(Debug)]
 pub struct Readiness {
     pub capabilities: Capabilities,
     pub work_free_bytes: Option<u64>,
@@ -86,7 +90,7 @@ pub fn publish(
     registry: &HostRegistry,
     clock: impl FnOnce() -> u64,
     read: impl Fn(&HostEntry) -> io::Result<Observation> + Sync,
-    ready: impl Fn(&HostEntry) -> Option<Readiness> + Sync,
+    ready: impl Fn(&HostEntry) -> Result<Readiness, String> + Sync,
 ) -> io::Result<()> {
     let dir = state.join("fleet");
     ensure_private_dir(&dir)?;
@@ -101,15 +105,13 @@ pub fn publish(
                 (
                     host,
                     scope.spawn(|| {
-                        let observation = read(host).and_then(|row| {
+                        read(host).and_then(|row| {
                             if row.probe.host_id == host.id {
-                                Ok(row)
+                                Ok((row, ready(host)))
                             } else {
                                 Err(io::Error::other("host reading identity mismatch"))
                             }
-                        });
-                        let readiness = observation.as_ref().ok().and_then(|_| ready(host));
-                        (observation, readiness)
+                        })
                     }),
                 )
             })
@@ -120,9 +122,10 @@ pub fn publish(
     });
     let now = clock();
     let mut hosts = Vec::new();
-    for (host, (observation, readiness)) in results {
+    let mut history_errors = Vec::new();
+    for (host, observation) in results {
         let (mut sample, reading, error) = match observation {
-            Ok(row) => {
+            Ok((row, readiness)) => {
                 let ts = row.probe.ts_ms / 1000;
                 match admission::reading_age(now, ts) {
                     Ok(()) => {
@@ -146,14 +149,19 @@ pub fn publish(
                 Some(error.to_string()),
             ),
         };
-        fleet_series::append_minute(&dir, &mut sample)
-            .map_err(|error| io::Error::other(format!("{} history: {error}", host.id)))?;
+        let history_error = fleet_series::append_minute(&dir, &mut sample)
+            .err()
+            .map(|error| format!("{} history: {error}", host.id));
         println!(
             "{}",
             serde_json::json!({"host":host.id,"at":now,"reading_at":reading.ts,
             "readiness_at":reading.capabilities.as_ref().map(|ready| ready.checked_at),
-            "collected":error.is_none(),"reason":error})
+            "readiness_refusal":reading.readiness_refusal,
+            "running_writers":reading.running_writers,
+            "runs":sample.reachable.then_some(sample.runs),"ready":sample.reachable.then_some(sample.ready),
+            "collected":error.is_none(),"reason":error,"history_error":history_error})
         );
+        history_errors.extend(history_error);
         hosts.push(reading);
     }
     // Identical registry snapshots need the same seed on every collecting worker.
@@ -164,15 +172,24 @@ pub fn publish(
             mem_mb: 4096,
             cores: 1.0,
         });
-    admission::shadow::write_writer(state, now, demand, &hosts)
+    admission::shadow::write_writer(state, now, demand, &hosts)?;
+    if history_errors.is_empty() {
+        Ok(())
+    } else {
+        Err(io::Error::other(history_errors.join("; ")))
+    }
 }
 
 /// Project shared metrics from the probe once, preserving nulls and the original sample time.
 fn project(
     host: &HostEntry,
     row: Observation,
-    readiness: Option<Readiness>,
+    readiness: Result<Readiness, String>,
 ) -> (Sample, HostReading) {
+    let (readiness, readiness_refusal) = match readiness {
+        Err(reason) => (None, Some(reason)),
+        Ok(ready) => (Some(ready), None),
+    };
     let probe = row.probe;
     let ts = probe.ts_ms / 1000;
     let swap_used = probe.swap_total_mb.checked_sub(probe.swap_free_mb);
@@ -195,6 +212,10 @@ fn project(
     };
     let reading = HostReading {
         reachable: true,
+        placement_open: row
+            .running_writers
+            .is_some_and(|n| n < host.writer_capacity()),
+        running_writers: row.running_writers,
         mem_total_mb: Some(probe.mem_total_mb),
         mem_available_mb: sample.mem_avail_mb,
         cpus: Some(sample.cores),
@@ -208,6 +229,7 @@ fn project(
         work_free_bytes: readiness.as_ref().and_then(|ready| ready.work_free_bytes),
         cargo_free_bytes: readiness.as_ref().and_then(|ready| ready.cargo_free_bytes),
         capabilities: readiness.map(|ready| ready.capabilities),
+        readiness_refusal,
         top_rss: Some(sample.top_rss.clone()),
         ..empty_reading(host, ts)
     };
@@ -229,7 +251,7 @@ fn empty_reading(host: &HostEntry, ts: u64) -> HostReading {
         host: host.id.clone(),
         host_class: host.class,
         ts,
-        placement_open: host.caps.max_writers > 0 && host.writer_places != Some(0),
+        placement_open: host.writer_capacity() > 0,
         controller: host.orchestration_only,
         placement_fallback: host.placement_fallback,
         mem_floor_mb: host.caps.mem_floor_mb,

@@ -49,10 +49,11 @@ esac
             "repos":{}
         })
     };
+    let mut local = host("fern", "local");
+    local.as_object_mut().unwrap().remove("env");
     fs::write(
         config.join("hosts.json"),
-        json!({"version":1,"self":"fern","hosts":[host("fern","local"),host("heather","ssh")]})
-            .to_string(),
+        json!({"version":1,"self":"fern","hosts":[local,host("heather","ssh")]}).to_string(),
     )
     .unwrap();
     let setup = |mode| {
@@ -95,6 +96,12 @@ esac
             && line.ends_with("drift")),
         "{lines}"
     );
+    for host in ["fern", "heather"] {
+        assert!(
+            lines.contains(&format!("pg-fleet-series {host} reading missing")),
+            "{lines}"
+        );
+    }
     fs::write(timer, saved_timer).unwrap();
 
     let clock = pg_worker_core::fleet_collect::now();
@@ -124,6 +131,20 @@ esac
             .any(|line| line.contains("heather") && line.contains("old")),
         "{lines}"
     );
+    fleet_series::append(
+        &state.join("fleet"),
+        &mut Sample {
+            host: "heather".into(),
+            ts: clock,
+            ..Sample::default()
+        },
+    )
+    .unwrap();
+    let unreachable = setup("check");
+    assert!(!unreachable.status.success(), "{unreachable:?}");
+    assert!(String::from_utf8(unreachable.stdout)
+        .unwrap()
+        .contains("heather reading host unreachable"));
     history("heather", clock);
     let healthy = setup("check");
     assert!(healthy.status.success(), "{healthy:?}");

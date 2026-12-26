@@ -58,15 +58,14 @@ pub fn read(
     request.hosts.retain_mut(|reading| {
         let Some(host) = registry.resolve(&reading.host).filter(|host| {
             host.id == reading.host
-                && (class != RunClass::Writer
-                    || (!host.inventory_only() && host.roles.contains(&Role::Implement)))
+                && (class != RunClass::Writer || host.roles.contains(&Role::Implement))
         }) else {
             return false;
         };
         reading.host_class = host.class;
         reading.mem_floor_mb = reading.mem_floor_mb.max(host.caps.mem_floor_mb);
         if class == RunClass::Writer {
-            reading.placement_open &= host.caps.max_writers > 0 && host.writer_places != Some(0);
+            reading.placement_open &= reading.running_writers.unwrap_or(0) < host.writer_capacity();
         }
         true
     });

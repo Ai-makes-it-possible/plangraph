@@ -31,7 +31,7 @@ pub(super) fn read(
         registry
             .hosts
             .iter()
-            .filter(|host| !host.inventory_only() && host.roles.contains(&Role::Implement))
+            .filter(|host| host.roles.contains(&Role::Implement))
     });
     let sample = || -> Option<Value> {
         let request = admission::shadow::read(&path, "implement", now.try_into().ok()?, || {
@@ -59,7 +59,7 @@ pub(super) fn read(
                 let checked = |row: &Value| {
                     let at =
                         chrono::DateTime::parse_from_rfc3339(row["checked_at"].as_str()?).ok()?;
-                    admission::reading_age(now.try_into().ok()?, at.timestamp().try_into().ok()?)
+                    admission::host_ready_age(now.try_into().ok()?, at.timestamp().try_into().ok()?)
                         .ok()
                         .map(|()| at)
                 };
@@ -154,9 +154,11 @@ fn evaluate(
             .map(|cpu| cpu.load_per_core);
         let refusal = choice.refusals.iter().find(|item| item.host == host.host).map(|item| &item.reason);
         let rank = choice.ranking.iter().position(|id| id == &host.host).map(|index| index + 1);
+        let running_writers = current.and_then(|host| host.running_writers)
+            .or_else(|| runs.map(|runs| occupancy(runs, &host.host, policy) as u64));
         (host_id(&host.host, known), json!({
             "at":host.ts,"load_per_core":load,"free_memory_mb":current.and_then(|host| host.mem_available_mb),
-            "build_free_bytes":current.and_then(|host| host.cargo_free_bytes),"running_writers":runs.map(|runs| occupancy(runs, &host.host, policy)),
+            "build_free_bytes":current.and_then(|host| host.cargo_free_bytes),"running_writers":running_writers,
             "rank":rank,"refusal":refusal
         }))
     }).collect();

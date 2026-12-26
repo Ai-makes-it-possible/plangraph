@@ -31,14 +31,19 @@ candidates recorded under a former computer name share the count and placement h
 the minute probes with the existing local or Keeper `host-ready` evidence.
 The request uses the same CPU, RAM and swap readings as fleet history.
 The feeder reads a bounded regular file and never waits for the collector.
-Both host readings and readiness checks expire after 120 seconds. Future
-timestamps are refused, and stale or unreachable readings supply no load or rank.
+Host load expires after 120 seconds. The existing host-ready limit is 600 seconds
+from the original sweep, covering both the 60-second sweep interval and the
+60-second publication interval. Future timestamps are refused. The chooser
+requires a matching host-ready report with `ok: true` and preserves sweep
+failures in the refusal. Full hosts and hosts with unknown writer occupancy
+have no open writer places. Stale or unreachable load readings supply no load or rank.
 When several names identify the same host, fractional seconds determine which
 readiness measurement is newest. Only single-component names are used to open
 readiness and fleet files.
 The request seeds memory from the largest configured writer warmup across the
 roster, with a 4 GiB default. Readers learn demand from completed native runs.
-The shared chooser ranks and explains every supplied candidate. The record
+The shared chooser ranks and explains every supplied candidate. The automatic
+spawner decision journal rotates at 4 MiB and keeps one previous segment. The record
 also lists registered writer hosts without readings. An available request
 limits proposals to the ranked winner and refuses when no candidate qualifies.
 A missing request remains visible as unavailable placement evidence, with the

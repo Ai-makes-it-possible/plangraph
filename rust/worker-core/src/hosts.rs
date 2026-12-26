@@ -323,6 +323,13 @@ impl HostRegistry {
 }
 
 impl HostEntry {
+    /// A configured number of writer places can further restrict the registry writer cap.
+    pub fn writer_capacity(&self) -> u64 {
+        self.writer_places
+            .unwrap_or(self.caps.max_writers)
+            .min(self.caps.max_writers)
+    }
+
     pub fn inventory_only(&self) -> bool {
         matches!(self.class, HostClass::Server | HostClass::Workstation)
             && self.roles.is_empty()

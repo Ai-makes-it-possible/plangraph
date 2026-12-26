@@ -17,6 +17,30 @@ fn reading(host: &str, total_gib: u64, free_gib: u64, cpus: usize, load: f64) ->
     })
 }
 
+/// A current probe can carry the previous sweep through another publication cycle.
+#[test]
+fn host_ready_age_is_independent_of_load_age() {
+    let mut host = reading("fixture", 32, 24, 8, 0.0);
+    host["ts"] = json!(1480);
+    let mut request: Request = serde_json::from_value(json!({
+        "now":1600, "class":"writer", "demand":{"mem_mb":1024,"cores":1.0},
+        "hosts":[host]
+    }))
+    .unwrap();
+    assert_eq!(decide(&request).unwrap().host.as_deref(), Some("fixture"));
+    request.hosts[0].ts += 1;
+    request.now += 1;
+    assert_eq!(
+        decide(&request).unwrap().refusals[0].reason,
+        "unknown: readiness 601 s old"
+    );
+    request.hosts[0].ts -= 1;
+    assert_eq!(
+        decide(&request).unwrap().refusals[0].reason,
+        "unknown: reading 121 s old"
+    );
+}
+
 #[test]
 fn unwritable_target_excludes_builds_and_unwritable_run_root_excludes_all_runs() {
     let host = reading("fixture", 32, 24, 8, 0.0);

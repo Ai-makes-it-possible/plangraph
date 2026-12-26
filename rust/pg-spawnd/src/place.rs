@@ -1,8 +1,17 @@
 use pg_spawnd::record_file::read_json;
-use pg_worker_core::admission::{decide, shadow as placement_shadow, Choice, Request};
-use std::{fs::OpenOptions, io::Write, path::Path, time::SystemTime};
+use pg_worker_core::{
+    admission::{decide, shadow as placement_shadow, Choice, Request},
+    lockfile,
+};
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::Path,
+    time::SystemTime,
+};
 
 const USAGE: &str = "usage: pg-spawnd place --json --readings FILE [--log FILE]";
+const ROUTE_LOG_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Replay placement from a supplied snapshot. This form never reads host state or reserves a slot.
 /// With `--log FILE` the decision and its inputs are appended as one JSON line.
@@ -45,7 +54,7 @@ fn observe(state: &Path, role: &str) -> Result<(), String> {
     let request = placement_shadow::read(state, role, now, crate::worker_liveness::registry)?;
     if let Some(request) = request {
         let choice = decide(&request)?;
-        log_decision(
+        log_route_decision(
             &state.join("placement-shadow/decisions.jsonl"),
             &request,
             &choice,
@@ -54,12 +63,50 @@ fn observe(state: &Path, role: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn log_decision(path: &Path, request: &Request, choice: &Choice) -> Result<(), String> {
-    let line = serde_json::json!({
+/// Encode the decision once for both the route journal and explicit replay logs.
+fn decision_line(request: &Request, choice: &Choice) -> String {
+    let value = serde_json::json!({
         "now": request.now,
         "class": request.class,
         "decision": choice,
     });
+    format!("{value}\n")
+}
+
+/// Retain the current route journal and one previous segment under the same lock.
+fn log_route_decision(path: &Path, request: &Request, choice: &Choice) -> Result<(), String> {
+    let line = decision_line(request, choice);
+    let line_bytes = line.len() as u64;
+    if line_bytes > ROUTE_LOG_BYTES {
+        return Err("placement decision exceeds route log limit".into());
+    }
+    let regular = crate::health_report_rows::regular;
+    let lock = path.with_extension("lock");
+    regular(&lock, false).map_err(|error| error.to_string())?;
+    let _guard = lockfile::try_lock(&lock)
+        .map_err(|error| error.to_string())?
+        .ok_or("placement log is busy")?;
+    regular(path, false).map_err(|error| error.to_string())?;
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.len().saturating_add(line_bytes) > ROUTE_LOG_BYTES => {
+            let previous = path.with_extension("jsonl.1");
+            regular(&previous, false).map_err(|error| error.to_string())?;
+            fs::rename(path, previous).map_err(|error| error.to_string())?;
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    append_decision(path, &line)
+}
+
+/// Append an explicit replay log at the caller's chosen path.
+fn log_decision(path: &Path, request: &Request, choice: &Choice) -> Result<(), String> {
+    append_decision(path, &decision_line(request, choice))
+}
+
+/// Append a complete private decision line to a regular file.
+fn append_decision(path: &Path, line: &str) -> Result<(), String> {
     crate::health_report_rows::regular(path, false).map_err(|_| "cannot open the placement log")?;
     let mut options = OpenOptions::new();
     options.create(true).append(true);
@@ -71,6 +118,31 @@ fn log_decision(path: &Path, request: &Request, choice: &Choice) -> Result<(), S
     options
         .open(path)
         .map_err(|_| "cannot open the placement log")?
-        .write_all(format!("{line}\n").as_bytes())
+        .write_all(line.as_bytes())
         .map_err(|_| "cannot write the placement log".into())
+}
+
+/// A full automatic route log replaces its previous segment and starts with the new decision.
+#[cfg(test)]
+#[test]
+fn automatic_route_log_rotates_at_its_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("decisions.jsonl");
+    let previous = path.with_extension("jsonl.1");
+    fs::write(&previous, "older").unwrap();
+    fs::File::create(&path)
+        .unwrap()
+        .set_len(ROUTE_LOG_BYTES)
+        .unwrap();
+    let request: Request = serde_json::from_value(serde_json::json!({
+        "now":1000, "class":"writer", "demand":{"mem_mb":1024,"cores":1.0}, "hosts":[]
+    }))
+    .unwrap();
+    let choice = decide(&request).unwrap();
+    log_route_decision(&path, &request, &choice).unwrap();
+    assert_eq!(fs::metadata(previous).unwrap().len(), ROUTE_LOG_BYTES);
+    let log = fs::read_to_string(path).unwrap();
+    assert_eq!(log.lines().count(), 1);
+    let row: serde_json::Value = serde_json::from_str(&log).unwrap();
+    assert_eq!(row["decision"]["reason"], "queue: no host admits");
 }
