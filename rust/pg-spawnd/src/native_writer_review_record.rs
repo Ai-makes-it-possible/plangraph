@@ -10,8 +10,12 @@ pub(crate) fn joined_answers(head: &str, verdict: &str, rows: &[Value]) -> Strin
         for line in
             pg_worker_core::review_split::unquoted_lines(row["text"].as_str().unwrap_or_default())
         {
-            if (pg_worker_core::review_text::finding_head(line).is_some()
-                || line.starts_with("FINDING-RESOLVED "))
+            if (pg_worker_core::review_text::finding_head(line).is_some_and(|(severity, _)| {
+                matches!(
+                    severity,
+                    "HIGH" | "MED" | "LOW" | "P1" | "P2" | "NEW-REQ" | "PROCESS"
+                )
+            }) || line.starts_with("FINDING-RESOLVED "))
                 && seen.insert(line)
             {
                 let _ = writeln!(text, "{line}");
@@ -157,10 +161,36 @@ pub(crate) fn seat_evidence(text: &str) -> Value {
     json!({"findings":counts,"guarded_path_sentence":guarded})
 }
 
+/// Resolve the canonical repository before paying for a seat on a local mirror.
+pub(crate) fn vote_repository(repo: &std::path::Path) -> Result<String, String> {
+    use pg_worker_core::lane_repo;
+    let canonical = |name: &str| {
+        name.split_once('/').is_some_and(|(owner, repo)| {
+            !owner.is_empty() && !repo.is_empty() && !repo.contains('/')
+        })
+    };
+    let origin = lane_repo::destination(repo, "origin")?;
+    if !origin.host.is_empty() && canonical(&origin.path) {
+        return Ok(origin.path);
+    }
+    let entries = crate::prompt::repos();
+    if let Some(id) = crate::checked_run_result::repository_in(&Value::Null, repo, &entries) {
+        if let Some(remote) = lane_repo::parse(&entries[&id].remote) {
+            if !remote.host.is_empty() && canonical(&remote.path) {
+                return Ok(remote.path);
+            }
+        }
+        if canonical(&id) {
+            return Ok(id);
+        }
+    }
+    Err("native review needs a configured owner/name for its vote repository".into())
+}
+
 /// Write the vote owned by this review step in the writer's chain directory.
 pub(crate) fn save_vote(
     state: &std::path::Path,
-    repo: &std::path::Path,
+    repository: String,
     writer: &Value,
     head: &str,
     result: &Value,
@@ -170,7 +200,6 @@ pub(crate) fn save_vote(
     let writer_id = writer["run_id"]
         .as_str()
         .ok_or("vote needs its writer run id")?;
-    let repository = pg_worker_core::lane_repo::destination(repo, "origin")?.path;
     let item_keys = writer["item_keys"]
         .as_array()
         .map(Vec::as_slice)
@@ -202,8 +231,12 @@ pub(crate) fn save_vote(
             .into(),
     };
     let mut seats = Vec::new();
+    let mut waiting = Vec::new();
     let mut pending = vec![result];
     while let Some(row) = pending.pop() {
+        if let Some(incomplete) = row.get("incomplete_review") {
+            pending.push(incomplete);
+        }
         let nested = row["review_comparisons"]
             .as_array()
             .or_else(|| row["seats"].as_array());
@@ -231,10 +264,10 @@ pub(crate) fn save_vote(
                 });
             }
         }
-    }
-    let mut waiting = Vec::new();
-    for row in [result, &result["incomplete_review"]] {
-        if row["status"] == "deferred_to_batch_seat" {
+        if matches!(
+            row["status"].as_str(),
+            Some("deferred_to_batch_seat" | "base_stale")
+        ) {
             let next_try = row["next_try"]
                 .as_f64()
                 .and_then(|seconds| {

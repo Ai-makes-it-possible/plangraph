@@ -35,44 +35,53 @@ card = json.loads(value('--card'))
 prompt = pathlib.Path(value('--prompt-file')).read_text()
 assert 'HIGH src/lib.rs:1 - previous finding' in prompt, prompt
 assert 'delta ' + card['diff_ref']['base'] + '..' + card['diff_ref']['head'] in prompt, prompt
-print(json.dumps(dict(run_id='run-retry', status='completed', host='fixture-worker', head_sha=card['diff_ref']['head'], stdout_tail='VERDICT: REQUEST_CHANGES')))
+print(json.dumps(dict(run_id='run-retry', role='review', exit_code=0, status='completed', host='fixture-worker', head_sha=card['diff_ref']['head'], chosen_leg=dict(id='agy-gemini-4-hydrogen-high',family='google',tool_mode='tools'), stdout_tail='MED src/lib.rs:1 - previous finding - ENTRY POINT src/lib.rs:1\nVERDICT: REQUEST_CHANGES')))
 "#).unwrap();
     let retried = host.review(head, Some(&previous)).unwrap();
     assert_eq!(retried["verdict"], "REQUEST_CHANGES", "{retried}");
 }
 
 pub(super) fn check_late_review_reuses_completed_run(host: &mut Host, head: &str, cli: &Path) {
+    let old_reviews = host.reviews.clone();
+    let writer = fs::read(&host.record_path).unwrap();
+    let mut first_round: Value = serde_json::from_slice(&writer).unwrap();
+    first_round["review_epoch"] = json!(0);
+    host.save(&first_round).unwrap();
+    host.reviews = old_reviews.join("legacy-receipt");
+    fs::create_dir_all(&host.reviews).unwrap();
     let run = host.state.join("runs/run-late");
     fs::create_dir_all(&run).unwrap();
     let record = run.join("record.json");
     let started = pg_worker_core::run::finalize::now().floor() as u64;
     let mut receipt = json!({"run_id":"run-late","status":"running","started":started});
     fs::write(&record, receipt.to_string()).unwrap();
-    write_review_transport_fixture(
-        cli,
-        format!(
-            "import sys\nassert sys.argv[sys.argv.index('--wait')+1] == '3600'\nprint({:?})\n",
-            receipt.to_string()
-        ),
+    fs::remove_file(cli).unwrap();
+    let pending = host.reviews.join(format!("late-review-{head}.json"));
+    crate::late_review::save_pending(
+        &pending,
+        &json!({"head":head,"run_id":"run-late",
+        "expected_end":started+3600,"changed_paths":["src/lib.rs"]}),
     )
     .unwrap();
     let running = host.review(head, None).unwrap();
-    assert_eq!(running["status"], "review_running");
+    assert_eq!(running["status"], "deferred_to_batch_seat");
     assert_eq!(running["run_id"], "run-late");
     assert_eq!(
         running["expected_end"].as_f64(),
         Some((started + 3600) as f64)
     );
-    let pending = host.reviews.join(format!("late-review-{head}.json"));
     assert!(pending.is_file());
     assert!(!pending.with_extension("txt").exists());
 
     receipt["status"] = json!("completed");
+    receipt["role"] = json!("review");
+    receipt["exit_code"] = json!(0);
+    receipt["chosen_leg"] =
+        json!({"id":"agy-gemini-4-hydrogen-high","family":"google","tool_mode":"tools"});
     receipt["head_sha"] = json!(head);
     receipt["host"] = json!("fixture-worker");
     receipt["stdout_tail"] = json!("FILES READ: src/lib.rs\nVERDICT: ACCEPT\n");
     fs::write(&record, receipt.to_string()).unwrap();
-    fs::remove_file(cli).unwrap();
     let reviewed = host.review(head, None).unwrap();
     assert_eq!(reviewed["run_id"], "run-late");
     assert_eq!(reviewed["verdict"], "ACCEPT");
@@ -82,14 +91,23 @@ pub(super) fn check_late_review_reuses_completed_run(host: &mut Host, head: &str
         artifact,
         format!("HEAD: {head}\nTESTS: none: reviewer supplied no test result\nFILES READ: src/lib.rs\nVERDICT: ACCEPT\n")
     );
+    host.reviews = old_reviews;
+    fs::write(&host.record_path, writer).unwrap();
 }
 
 pub(super) fn check_review_replaces_unreadable_run(host: &mut Host, head: &str, cli: &Path) {
-    let pending = host.reviews.join(format!("late-review-{head}.json"));
+    let old_reviews = host.reviews.clone();
+    let writer = fs::read(&host.record_path).unwrap();
+    let mut first_round: Value = serde_json::from_slice(&writer).unwrap();
+    first_round["review_epoch"] = json!(0);
+    host.save(&first_round).unwrap();
     let run = host.state.join("runs/run-pruned/record.json");
     fs::create_dir_all(run.parent().unwrap()).unwrap();
-    write_review_transport_fixture(cli, format!("import json\nprint(json.dumps(dict(run_id='run-replacement', status='completed', host='fixture-worker', head_sha={head:?}, stdout_tail='VERDICT: REQUEST_CHANGES')))\n")).unwrap();
+    write_review_transport_fixture(cli, format!("import json\nprint(json.dumps(dict(run_id='run-replacement', role='review', exit_code=0, status='completed', host='fixture-worker', head_sha={head:?}, chosen_leg=dict(id='agy-gemini-4-hydrogen-high',family='google',tool_mode='tools'), stdout_tail='MED src/lib.rs:1 - fixture finding - ENTRY POINT src/lib.rs:1\\nVERDICT: REQUEST_CHANGES')))\n")).unwrap();
     for corrupt in [false, true] {
+        host.reviews = old_reviews.join(format!("unreadable-{corrupt}"));
+        fs::create_dir_all(&host.reviews).unwrap();
+        let pending = host.reviews.join(format!("late-review-{head}.json"));
         fs::write(&run, "corrupt record").unwrap();
         fs::write(
             &pending,
@@ -103,6 +121,8 @@ pub(super) fn check_review_replaces_unreadable_run(host: &mut Host, head: &str, 
         assert_eq!(result["run_id"], "run-replacement");
         assert!(!pending.exists());
     }
+    host.reviews = old_reviews;
+    fs::write(&host.record_path, writer).unwrap();
 }
 
 pub(super) fn check_review_reads_fallback_seat_results(host: &mut Host, head: &str, cli: &Path) {
@@ -116,6 +136,7 @@ pub(super) fn check_review_reads_fallback_seat_results(host: &mut Host, head: &s
         "short_replacement",
         "unwitnessed",
     ] {
+        advance_fixture_review_epoch(host);
         fs::write(host.state.join("review-mode"), mode).unwrap();
         write_review_transport_fixture(
             cli,

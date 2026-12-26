@@ -74,7 +74,13 @@ pub(crate) fn admit_with_repository(
     }
     if let Some((base, head, _, part)) = scope(record) {
         let paths = part["paths"].as_array().map_or_else(
-            || crate::review_citation::diff_paths(checkout, Some(base), head),
+            || {
+                if record["review_binding"]["remerge"] == true {
+                    crate::review_citation::remerge_paths(checkout, head)
+                } else {
+                    crate::review_citation::diff_paths(checkout, Some(base), head)
+                }
+            },
             |paths| {
                 paths
                     .iter()

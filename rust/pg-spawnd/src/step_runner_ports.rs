@@ -44,5 +44,10 @@ pub trait StageSink {
         Ok(())
     }
 
+    /// Settle the review intent without committing an attempt or advancing the step.
+    fn review_deferred(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
     fn record(&mut self, steps: &BatchSteps) -> Result<(), String>;
 }

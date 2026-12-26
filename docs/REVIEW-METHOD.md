@@ -220,12 +220,15 @@ for this implementation.
 Counted split review requires two distinct serving families on each exact
 manifest scope. Different scopes may receive different pairs from the
 [required review seat chain](routing.md#required-review-seat-chain).
+D-7827 lets Claude vote on GPT's commits and GPT vote on Claude's commits, with one vote per range covering the exact head, a third family for guarded ranges, and planned seat membership whenever a pair is required.
 When SubQ is unavailable on the route, its designated DeepSeek leg can fill
 that slot. Landed approvals carry the joined receipt and retain the reviewers'
 actual run and family identities. Later heads can reuse passing seats for
 unchanged scopes.
 The native writer retries a missing verdict when a scope lacks either required seat,
 even if another seat reported missing test evidence.
+An unavailable split route records its per-leg causes and next try. A split
+follow-up releases approval only after fresh seats account for earlier findings.
 `chain_seat_legs` returns the legs from the admitted route that the required
 chain seats, in chain order.
 A witnessed negative verdict still blocks a scope with two passes. Guard

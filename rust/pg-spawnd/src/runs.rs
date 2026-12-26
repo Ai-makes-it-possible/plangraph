@@ -306,12 +306,17 @@ impl Runs {
         if let Some(review) = review {
             review.apply(&mut base);
         }
-        let pre_isolate_cwd = launch.cwd.clone();
-        let checkout = crate::cli_review::isolate(
+        let pre_isolate_cwd = if review_checkout.is_some() {
+            diff_repository(&args["card"]["diff_ref"], &launch.cwd)
+        } else {
+            launch.cwd.clone()
+        };
+        let checkout = crate::cli_review::use_checkout(
             &mut launch,
             leg,
             base["head_sha"].as_str(),
             (!dry).then_some(run_id),
+            review_checkout,
         )?;
         if checkout.is_some() {
             base["review_checkout"] = json!(launch.cwd);
@@ -417,7 +422,6 @@ impl Runs {
                 followup,
                 gateway,
             );
-            finish = crate::cli_review::finish_checkout(finish, review_checkout);
             if role == "review" {
                 finish = crate::review_cargo::finishing(
                     state,
@@ -481,7 +485,7 @@ impl Runs {
     }
 }
 /// Use the referenced checkout for review SHAs when the card names one.
-fn diff_repository(diff_ref: &Value, fallback: &Path) -> PathBuf {
+pub(crate) fn diff_repository(diff_ref: &Value, fallback: &Path) -> PathBuf {
     diff_ref
         .get("repo")
         .and_then(Value::as_str)

@@ -1,5 +1,7 @@
 # Landing train tools and keeper closes
 
+Native check-only replay reads the current vote's retry time before offering a deferred head for review.
+
 Use the [pull request and merge queue flow](../AGENTS.md#branches-and-landing) for new work.
 The train flow is retired. The builder, publication and recovery sections below document the
 legacy tools for reading existing train artifacts. Continue to use

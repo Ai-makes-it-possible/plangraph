@@ -22,13 +22,18 @@ substring (no longer matched under `pgrep -x --`) with a systemd unit name
 
 ## Local review result capture
 
+The installed spawn command supplies `refs/heads/main` for native writer cards
+with an omitted base, including cards supplied from a file.
+
 For reviews pinned to a registered checkout and exact diff, the Rust supervisor
 saves the complete rendered answer when the terminal attempt supplies a serving
 witness. The private artifact binds the repository, item scope, range, and
-attempt, including the manifest and part for split reviews. Its reference
+attempt, using the merge resolution's changed paths for remerge reviews and the
+manifest and part for split reviews. Its reference
 records the answer length and digest after the supervisor reads the artifact
 back. Retries clear the prior current reference. The installed queries continue
-to return run metadata.
+to return run metadata. An owner-local transport retry admits a fresh checkout
+against the same registered source and exact range.
 
 ## Checked review owner wire
 

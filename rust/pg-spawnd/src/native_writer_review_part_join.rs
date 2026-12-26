@@ -49,6 +49,13 @@ pub(crate) fn verdict(
         seat["served_model"] = record["served_model"].clone();
         seat["witness_kind"] = record["witness_kind"].clone();
         seat["reused"] = json!(record["head_sha"] != head);
+        let seat_manifest = if seat["reused"] == true {
+            &group["reuse_manifest"]
+        } else {
+            &group["manifest"]
+        };
+        seat["comparison_base"] = seat_manifest["base"].clone();
+        seat["comparison_head"] = record["head_sha"].clone();
         if let Some(scope) = record["run_id"]
             .as_str()
             .and_then(|id| joined.delivered.get(id))

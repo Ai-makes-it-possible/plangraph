@@ -8,6 +8,7 @@ use pg_worker_core::review_split::REVIEW_OUTPUT_SECTION;
 
 #[path = "native_writer_review_findings.rs"]
 mod findings;
+pub(crate) use findings::dispositions as finding_dispositions;
 #[path = "native_writer_review_join.rs"]
 mod join;
 #[path = "native_writer_review_launch.rs"]
@@ -393,25 +394,34 @@ impl Host {
         head: &str,
         previous: Option<&Value>,
     ) -> Result<Value, String> {
+        let writer = crate::records::read_record_file(&self.record_path).ok();
+        let publication = writer
+            .as_ref()
+            .filter(|writer| {
+                writer["run_kind"] == "native-codex" && writer["review_base"]["head"] == head
+            })
+            .map(|writer| {
+                crate::native_writer::review_record::vote_repository(&self.repo)
+                    .map(|repo| (writer, repo))
+            })
+            .transpose()?;
         let result = self.review_round_result(head, previous);
-        if let Ok(writer) = crate::records::read_record_file(&self.record_path) {
-            if writer["run_kind"] == "native-codex" && writer["review_base"]["head"] == head {
-                let failure;
-                let evidence = match &result {
-                    Ok(result) => result,
-                    Err(reason) => {
-                        failure = json!({"status":"refused","reason":reason});
-                        &failure
-                    }
-                };
-                crate::native_writer::review_record::save_vote(
-                    &self.state,
-                    &self.repo,
-                    &writer,
-                    head,
-                    evidence,
-                )?;
-            }
+        if let Some((writer, repository)) = publication {
+            let failure;
+            let evidence = match &result {
+                Ok(result) => result,
+                Err(reason) => {
+                    failure = json!({"status":"refused","reason":reason});
+                    &failure
+                }
+            };
+            crate::native_writer::review_record::save_vote(
+                &self.state,
+                repository,
+                writer,
+                head,
+                evidence,
+            )?;
         }
         result
     }
@@ -577,6 +587,22 @@ impl Host {
         let versioned =
             pg_worker_core::writer_families::render_review_brief(&context, "", &trusted_python)?;
         let mixed = !scopes.is_empty();
+        let door_paths = if mixed
+            && !self
+                .git(&[
+                    "ls-tree",
+                    "--name-only",
+                    base,
+                    "--",
+                    "tools/ci_commit_gate.py",
+                ])?
+                .is_empty()
+        {
+            let source = self.git(&["show", &format!("{base}:tools/ci_commit_gate.py")])?;
+            Some(pg_worker_core::gate_path_tables::DoorPaths::read(&source)?)
+        } else {
+            None
+        };
         let split =
             !mixed && pg_worker_core::review_split::needs_review_parts(&self.cwd, base, head)?;
         if split {
@@ -595,15 +621,35 @@ impl Host {
                 self.review_prompt((base, base), head, prev, &families, &versioned, &skill)?;
             if let Some((_, text)) = prev {
                 findings::append_protocol(&mut prompt, text);
+                card["review_disposition_count"] = json!(findings::disposition_count(text));
             }
-            let group = pg_worker_core::review_split::dispatch_review_parts(
+            use pg_worker_core::review_split::ReviewPartsError;
+            let group = match pg_worker_core::review_split::dispatch_review_parts_typed(
                 &self.cwd,
                 card,
                 &prompt,
                 &families,
                 u64::from(max_min) * 60,
                 false,
-            )?;
+            ) {
+                Ok(group) => group,
+                Err(ReviewPartsError::Refused(cause)) => {
+                    let next = cause
+                        .reasons
+                        .iter()
+                        .filter_map(|row| {
+                            ["limited_until", "reset_at", "next_try"]
+                                .iter()
+                                .find_map(|field| row[field].as_f64())
+                        })
+                        .min_by(f64::total_cmp);
+                    return Ok(json!({"status":"deferred_to_batch_seat","head":head,
+                        "comparison_base":base,"reason":cause.reason,"causes":cause.reasons,
+                        "next_try":next
+                            .unwrap_or_else(|| pg_worker_core::run::finalize::now() + 60.0)}));
+                }
+                Err(error) => return Err(error.into()),
+            };
             let paths = crate::review_citation::diff_paths(&self.cwd, Some(base), head);
             let mut result = review_group::verdict(
                 &self.state,
@@ -622,7 +668,7 @@ impl Host {
             scopes.push(scopes::CommitScope {
                 base: diff_base.into(),
                 head: head.into(),
-                families,
+                families: families.clone(),
                 merge: false,
                 commits: Vec::new(),
             });
@@ -688,6 +734,20 @@ impl Host {
             } else {
                 crate::review_citation::diff_paths(&self.cwd, Some(&scope.base), &scope.head)
             };
+            let guarded = mixed
+                && paths.iter().any(|path| {
+                    pg_worker_core::gate_path_tables::normalize_path(path).is_some_and(|path| {
+                        path.starts_with(".github/")
+                            || path.starts_with("deploy/")
+                            || matches!(
+                                path.as_str(),
+                                "tools/new_code_allowlist.txt" | ".filesize-allow"
+                            )
+                            || door_paths
+                                .as_ref()
+                                .is_some_and(|doors| doors.matches(&path))
+                    })
+                });
             if scope.merge {
                 let configured = scoped_card["paths"]
                     .as_array()
@@ -713,7 +773,7 @@ impl Host {
                     admission_head,
                     paths: &paths,
                     local,
-                    families: &scope.families,
+                    families: if guarded { &families } else { &scope.families },
                     readers: &readers,
                     prompt: &prompt,
                     pending: &pending,

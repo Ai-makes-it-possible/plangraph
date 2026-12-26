@@ -343,6 +343,12 @@ impl Runner {
             } = &step
             {
                 if let Some((reason, next)) = actions.review_wait() {
+                    if let Err(reason) = sink.review_deferred() {
+                        return Outcome::NotSaved {
+                            step_index: index,
+                            reason,
+                        };
+                    }
                     return Outcome::WaitingForReview {
                         head: head.clone(),
                         reason: reason.into(),

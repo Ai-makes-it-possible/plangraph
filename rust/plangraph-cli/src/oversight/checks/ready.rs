@@ -315,6 +315,27 @@ fn receipts(
                 continue;
             }
         };
+        let vote = if row["run_kind"] == "native-codex" {
+            let state = root.parent().ok_or("run directory has no state root")?;
+            match row["run_id"]
+                .as_str()
+                .filter(|id| dir.file_name().is_some_and(|name| name == *id))
+            {
+                Some(id) => match pg_worker_core::run::chain_record::read::<
+                    pg_worker_core::run::chain_record::Vote,
+                >(state, id)
+                {
+                    Ok(vote) => vote,
+                    Err(error) => {
+                        broken(&path, sha(&row["final_head"]), error.to_string())?;
+                        continue;
+                    }
+                },
+                None => None,
+            }
+        } else {
+            None
+        };
         for review in row["reviews"].as_array().into_iter().flatten() {
             let receipt = &review["head_acceptance"];
             let Some(head) = sha(&receipt["head"]) else {
@@ -329,6 +350,19 @@ fn receipts(
             else {
                 continue;
             };
+            if let Some(vote) = vote.as_ref().filter(|vote| vote.step.exact_head == head) {
+                if vote.state != "accepted"
+                    || !vote.step.waiting.is_empty()
+                    || !vote.run.repository.eq_ignore_ascii_case(slug)
+                    || !runs.iter().all(|id| {
+                        vote.step.seats.iter().any(|seat| {
+                            id.as_str() == Some(seat.run_id.as_str()) && seat.verdict == "ACCEPT"
+                        })
+                    })
+                {
+                    continue;
+                }
+            }
             if !known.contains(head)
                 && !row["repo"].as_str().is_some_and(|path| {
                     path.eq_ignore_ascii_case(slug)

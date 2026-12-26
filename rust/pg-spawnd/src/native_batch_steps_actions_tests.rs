@@ -281,7 +281,8 @@ fn review_base_stale_retries_stop_at_the_native_review_try_budget() {
     actions.claim(&items).unwrap();
     let checks = actions.fast_checks(&head).unwrap();
     let error = actions.review(&head, &checks.stamp).unwrap_err();
-    assert!(error.contains("base_stale"), "{error}");
+    assert_eq!(error, "waiting for a review seat");
+    assert!(actions.review_wait().unwrap().0.starts_with("base_stale:"));
     assert_eq!(
         fs::read_to_string(root.path().join("stale-count")).unwrap(),
         "3"

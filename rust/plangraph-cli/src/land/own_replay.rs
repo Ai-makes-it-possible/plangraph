@@ -1,7 +1,7 @@
 //! Prepare the train merge's second parent from an accepted batch's own commits.
 use super::train::PartIn;
 use super::{cut, git};
-use pg_worker_core::run::record::valid_run_id;
+use pg_worker_core::run::{chain_record, record::valid_run_id};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -200,7 +200,12 @@ fn read_native_batches(
         let Some(base) = base.filter(|sha| super::chain::full_sha(sha)) else {
             continue;
         };
-        if let Some((head, at)) = writer_checked_head(&record, base) {
+        let state = root
+            .parent()
+            .ok_or("native run directory has no state root")?;
+        let vote = chain_record::read::<chain_record::Vote>(state, writer)
+            .map_err(|error| format!("native writer vote: {error}"))?;
+        if let Some((head, at)) = writer_checked_head(&record, base, vote.as_ref()) {
             merge_batch(
                 &mut batches.accepted,
                 head,
@@ -247,19 +252,33 @@ fn read_native_batches(
 }
 
 /// Read a check-only receipt bound to the current writer head and an empty review route.
-fn writer_checked_head<'a>(record: &'a serde_json::Value, base: &str) -> Option<(&'a str, i64)> {
+fn writer_checked_head<'a>(
+    record: &'a serde_json::Value,
+    base: &str,
+    vote: Option<&chain_record::Record<chain_record::Vote>>,
+) -> Option<(&'a str, i64)> {
     let checked = &record["writer_checks_only"];
     let head = checked["head"].as_str()?;
     let at = checked["accepted_at"].as_f64()?;
+    let can_retry = if let Some(vote) = vote.filter(|vote| vote.step.exact_head == head) {
+        vote.state == "waiting"
+            && vote
+                .step
+                .waiting
+                .iter()
+                .any(|seat| seat.next_try <= chrono::Utc::now())
+    } else {
+        record["review_causes"]
+            .as_array()
+            .is_some_and(|causes| !causes.is_empty())
+    };
     (head != base
         && super::chain::full_sha(head)
         && at.is_finite()
         && at >= 1.0
         && record["final_head"] == head
         && record["review_status"] == "deferred_to_batch_seat"
-        && record["review_causes"]
-            .as_array()
-            .is_some_and(|causes| !causes.is_empty())
+        && can_retry
         && checked_head(record, head))
     .then_some((head, at as i64))
 }

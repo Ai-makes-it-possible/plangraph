@@ -63,12 +63,12 @@ impl Host {
             let mut fields = row.split_whitespace();
             let sha = fields.next().ok_or("review commit identity missing")?;
             let parent = fields.next().ok_or("review commit parent missing")?;
-            let merge = fields.next().is_some();
+            let parents = fields.count() + 1;
+            let merge = parents == 2;
             let mut authors = by_sha
                 .remove(sha)
                 .ok_or("review commit attribution missing")?;
             if merge
-                && fields.next().is_none()
                 && self
                     .git(&[
                         "--no-replace-objects",
@@ -87,7 +87,7 @@ impl Host {
             }
             let families: Vec<_> = authors.into_iter().collect();
             if let Some(last) = scopes.last_mut().filter(|last| {
-                !merge && !last.merge && last.head == parent && last.families == families
+                parents == 1 && !last.merge && last.head == parent && last.families == families
             }) {
                 last.head = sha.into();
                 last.commits.push(sha.into());
@@ -174,7 +174,7 @@ impl Host {
             if index == 1 && !pair {
                 break;
             }
-            let required = (index == 0 && comparison.mixed)
+            let required = (index == 0 && comparison.mixed && !pair)
                 .then(|| reciprocal_family(families))
                 .flatten();
             let excluded = families
@@ -189,27 +189,33 @@ impl Host {
             let request = json!({"range":[base,scope_head],"head":head,"card":identity_card,
                 "excluded":excluded,"required":required,"position":index+1,"prompt":prompt});
             let digest = format!("{:x}", Sha256::digest(request.to_string().as_bytes()));
+            let legacy = pending;
             let pending = pending.with_extension(format!("{digest}.json"));
             let ready = pending.with_extension("ready.json");
             let mut launch_card = card.clone();
-            launch_card["native_review_request_digest"] = json!(digest);
             launch_card["native_review_scope_writers"] = json!(families);
             if comparison.local {
                 launch_card["native_review_local"] = json!(true);
             }
-            let result = if let Some(result) =
-                late_review::recover_scoped(&self.state, &pending, head)?
-            {
+            let mut recovered = late_review::recover_scoped(&self.state, &pending, head)?;
+            if recovered.is_none() && index == 0 && !comparison.mixed {
+                recovered = self.recover_legacy_review(legacy, head, families, pair)?;
+            }
+            let result = if let Some(result) = recovered {
                 pair |= result["comparison_pair"] == true;
                 Ok(result)
             } else {
-                let preview = self.review_preflight(
-                    &mut command(self.command(&self.review_cli[0])),
-                    &self.repo,
-                    &launch_card,
-                    families,
-                    head,
-                )?;
+                let preview = if self.review_override.is_some() {
+                    ReviewPreview::Routed(json!({}))
+                } else {
+                    self.review_preflight(
+                        &mut command(self.command(&self.review_cli[0])),
+                        &self.repo,
+                        &launch_card,
+                        families,
+                        head,
+                    )?
+                };
                 let mut plan = match preview {
                     ReviewPreview::Routed(plan) => plan,
                     ReviewPreview::Deferred(waiting) => {
@@ -223,14 +229,12 @@ impl Host {
                     }
                     ReviewPreview::Placement(plan) => plan,
                 };
-                pair |= plan["reasons"].as_array().is_some_and(|reasons| {
-                    reasons
-                        .iter()
-                        .any(|reason| reason == "required_review_pair")
-                });
+                pair |= planned_pair(&plan);
                 if !comparison.local
-                    && plan["placement"]["overflow_remote"] == true
-                    && (pair || required.is_some() || readers.ordered())
+                    && (pair
+                        || plan["placement"]["overflow_remote"] == true
+                            && (comparison.mixed || readers.ordered()))
+                    && plan["legs"].as_array().is_none_or(Vec::is_empty)
                 {
                     if let Some(placed) = self.placed_review_route(
                         &plan["placement"],
@@ -241,12 +245,9 @@ impl Host {
                         plan = placed;
                     }
                 }
-                pair |= plan["reasons"].as_array().is_some_and(|reasons| {
-                    reasons
-                        .iter()
-                        .any(|reason| reason == "required_review_pair")
-                });
-                if (comparison.local || pair || required.is_some() || readers.ordered())
+                pair |= planned_pair(&plan);
+                if self.review_override.is_none()
+                    && (comparison.local || pair || comparison.mixed || readers.ordered())
                     && plan["legs"].as_array().is_none_or(Vec::is_empty)
                 {
                     return super::join::comparison_wait(
@@ -271,7 +272,7 @@ impl Host {
                             families: &excluded,
                             pin,
                             enforce_family: expected,
-                            try_next: self.review_override.is_none(),
+                            try_next: pin.is_some() && self.review_override.is_none(),
                             prompt_path: &prompt_path,
                             pending: &pending,
                             max_min,
@@ -284,7 +285,7 @@ impl Host {
                         Some((leg.as_str(), reason.as_str())),
                         required.unwrap_or(""),
                     )
-                } else if !pair && required.is_none() && !readers.ordered() && !comparison.local {
+                } else if !pair && !comparison.mixed && !readers.ordered() && !comparison.local {
                     start(None, "")
                 } else {
                     let python = || {
@@ -296,7 +297,7 @@ impl Host {
                     let candidates = crate::cli_review::comparison_seat(
                         &plan,
                         &excluded,
-                        required,
+                        required.filter(|_| !pair),
                         pair,
                         readers.order(),
                         &python,
@@ -304,7 +305,20 @@ impl Host {
                     let mut causes = Vec::new();
                     let mut answer = None;
                     for (leg, family) in candidates {
-                        let result = start(Some((leg, "native writer comparison route")), &family)?;
+                        let result =
+                            match start(Some((leg, "native writer comparison route")), &family) {
+                                Ok(result) => result,
+                                Err(reason) => {
+                                    return finish_partial(
+                                        head,
+                                        results,
+                                        Err(reason),
+                                        &self.reviews,
+                                        tag,
+                                        false,
+                                    )
+                                }
+                            };
                         if result["status"] != "reader_unavailable" {
                             answer = Some(result);
                             break;
@@ -343,6 +357,16 @@ impl Host {
                 }
                 other => return finish_partial(head, results, other, &self.reviews, tag, false),
             };
+            if result["seat_group"].is_string() && !comparison.mixed {
+                if let Some(seats) = result["seats"].as_array_mut() {
+                    for seat in seats {
+                        seat["comparison_base"] = json!(base);
+                        seat["comparison_head"] = json!(head);
+                    }
+                }
+                late_review::save_pending(&ready, &result)?;
+                return Ok(result);
+            }
             if result["head"] != head || !result["reader_family"].is_string() {
                 return Err(
                     "review comparison receipt has a different commit or no reader family".into(),
@@ -352,7 +376,6 @@ impl Host {
             result["comparison_head"] = json!(scope_head);
             result["comparison_pair"] = json!(pair);
             result["comparison_position"] = json!(index + 1);
-            result["comparison_request_digest"] = json!(digest);
             let id = result["run_id"]
                 .as_str()
                 .filter(|id| pg_worker_core::run::record::valid_run_id(id))
@@ -372,6 +395,15 @@ impl Host {
         }
         join_comparisons(head, results, &self.reviews, tag, false)
     }
+}
+
+/// Recognize an independently ordered pair required by the planner.
+fn planned_pair(plan: &Value) -> bool {
+    plan["reasons"].as_array().is_some_and(|reasons| {
+        reasons
+            .iter()
+            .any(|reason| reason == "required_review_pair")
+    })
 }
 
 /// The first reader of a reciprocal comparison is chosen by the authors of its commits.

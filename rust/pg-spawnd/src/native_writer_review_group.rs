@@ -21,30 +21,6 @@ pub(crate) fn live(group: &Value) -> bool {
         || seats(group).is_ok_and(|seats| seats.iter().any(crate::late_review::live))
 }
 
-/// A settled pair request needs two seats before their individual evidence can count.
-pub(crate) fn require_pair(group: Option<&Value>) -> Result<(), String> {
-    if group.is_some_and(|group| seats(group).is_ok_and(|seats| seats.len() >= 2)) {
-        return Ok(());
-    }
-    Err("review did not return the required independent pair".into())
-}
-
-/// Verify the required reciprocal reader using each verified serving family.
-pub(crate) fn require_reader(result: &mut Value, family: Option<&str>) -> Result<(), String> {
-    if let Some(family) = family.filter(|family| !family.is_empty()) {
-        if !result["seats"]
-            .as_array()
-            .is_some_and(|seats| seats.iter().any(|seat| seat["reader_family"] == family))
-        {
-            return Err(format!(
-                "review group did not return the required {family} reader"
-            ));
-        }
-        result["reader_family"] = json!(family);
-    }
-    Ok(())
-}
-
 fn group_id(group: &Value) -> Result<&str, String> {
     group["seat_group"]
         .as_str()

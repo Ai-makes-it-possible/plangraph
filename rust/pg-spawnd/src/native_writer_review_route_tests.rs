@@ -173,4 +173,14 @@ fn native_review_credential_order_stays_inside_the_admitted_pair() {
             ("fixture-gpt", "openai".into()),
         ]
     );
+    let pins = crate::cli_review::comparison_seat(
+        &plan,
+        &[],
+        Some("google"),
+        true,
+        readers.order(),
+        &python,
+    )
+    .unwrap();
+    assert!(pins.is_empty(), "{pins:?}");
 }

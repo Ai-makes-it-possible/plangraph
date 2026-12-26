@@ -20,6 +20,21 @@ pub(super) fn append_protocol(prompt: &mut String, previous: &str) {
     }
 }
 
+/// Count the dispositions a split follow-up must provide before publishing approval.
+pub(super) fn disposition_count(previous: &str) -> usize {
+    findings(previous).count()
+}
+
+/// Read current dispositions from unquoted protocol lines.
+pub(crate) fn dispositions(text: &str) -> impl Iterator<Item = usize> + '_ {
+    unquoted_lines(text).filter_map(|line| {
+        let (number, evidence) = line.strip_prefix("FINDING-RESOLVED ")?.split_once('|')?;
+        (!evidence.trim().is_empty())
+            .then(|| number.trim().parse().ok())
+            .flatten()
+    })
+}
+
 /// Keep open findings actionable even when the current answer omits them.
 pub(super) fn preserve(
     result: &mut Value,
@@ -28,14 +43,7 @@ pub(super) fn preserve(
     tag: &str,
 ) -> Result<(), String> {
     let text = result["text"].as_str().unwrap_or_default();
-    let addressed: BTreeSet<usize> = unquoted_lines(text)
-        .filter_map(|line| {
-            let (number, evidence) = line.strip_prefix("FINDING-RESOLVED ")?.split_once('|')?;
-            (!evidence.trim().is_empty())
-                .then(|| number.trim().parse().ok())
-                .flatten()
-        })
-        .collect();
+    let addressed: BTreeSet<_> = dispositions(text).collect();
     let delivered: BTreeSet<_> = findings(text).collect();
     let open: Vec<_> = findings(previous)
         .enumerate()

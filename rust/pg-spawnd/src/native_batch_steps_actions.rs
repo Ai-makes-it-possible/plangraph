@@ -249,10 +249,8 @@ impl Actions {
         }
         if run["status"] == "base_stale" {
             self.record["review_base_retry"] = run.clone();
-            return Err(run["reason"]
-                .as_str()
-                .unwrap_or("base_stale: native review basis changed after fast checks")
-                .to_owned());
+            run["status"] = json!("deferred_to_batch_seat");
+            run["next_try"] = json!(pg_worker_core::run::finalize::now() + 60.0);
         }
         Ok(run)
     }

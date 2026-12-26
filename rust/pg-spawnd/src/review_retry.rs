@@ -404,7 +404,20 @@ fn prepare(
         .unwrap();
     let run_id = value["run_id"].as_str().unwrap();
     let job_id = new_job_id();
-    let cwd = if crate::cli_review::eligible(leg) {
+    let checkout = if crate::placement::role_is_local_comparison(args) {
+        crate::review_test_evidence::admit_local_scope(state, &args["card"])?;
+        let diff = &args["card"]["diff_ref"];
+        Some(crate::cli_review::disposable(
+            Path::new(diff["repo"].as_str().unwrap()),
+            diff["head"].as_str().unwrap(),
+            Some(run_id),
+        )?)
+    } else {
+        None
+    };
+    let cwd = if let Some(checkout) = &checkout {
+        checkout.path().into()
+    } else if crate::cli_review::eligible(leg) {
         crate::cli_review::cwd(args, value["cwd"].as_str().unwrap().into())?
     } else {
         value["cwd"].as_str().unwrap().into()
@@ -420,6 +433,15 @@ fn prepare(
         &mut request,
         Duration::from_secs(30),
     )?;
+    if checkout
+        .as_ref()
+        .is_some_and(|checkout| checkout.path() != launch.spec.cwd)
+    {
+        return Err(crate::placement::parameter(
+            "native review retry moved the disposable checkout",
+        ));
+    }
+    launch.review_checkout = checkout;
     if let (Some(previous), Some(resolved)) = (
         value["head_sha"].as_str(),
         crate::launch::resolved_review_head(&request),
@@ -430,7 +452,17 @@ fn prepare(
             ));
         }
     }
-    let review = crate::prompt::prepare_launch_group(args, leg, &mut launch.spec, false, group)?;
+    let mut review =
+        crate::prompt::prepare_launch_group(args, leg, &mut launch.spec, false, group)?;
+    if launch.review_checkout.is_some() && review.is_none() {
+        let diff = &args["card"]["diff_ref"];
+        review = Some(crate::cli_review::Dispatch::with_remerge(
+            &launch.spec.cwd,
+            diff["head"].as_str().unwrap().into(),
+            diff,
+            args["card"]["native_review_remerge"] == true,
+        )?);
+    }
     crate::launch::verify_review_head(&request, review.as_ref())?;
     if let Some(dispatch) = &review {
         if value["head_sha"]
@@ -477,7 +509,7 @@ fn advance(
     let crate::launch::PreparedLaunch {
         spec: mut launch,
         cargo_target,
-        review_checkout: _,
+        review_checkout,
     } = prepared_launch;
     let mut metadata = json!({"cwd":launch.cwd});
     let mut plan = value["plan"].clone();
@@ -493,7 +525,11 @@ fn advance(
         metadata["review_binding"] = Value::Null;
         metadata["review_base"] = Value::Null;
     }
-    let pre_isolate_cwd = launch.cwd.clone();
+    let pre_isolate_cwd = if review_checkout.is_some() {
+        runs::diff_repository(&args["card"]["diff_ref"], &launch.cwd)
+    } else {
+        launch.cwd.clone()
+    };
     let mut candidate = value.clone();
     for (key, field) in metadata.as_object().unwrap() {
         candidate[key] = field.clone();
@@ -526,11 +562,12 @@ fn advance(
             }
         }
     }
-    let checkout = crate::cli_review::isolate(
+    let checkout = crate::cli_review::use_checkout(
         &mut launch,
         &leg,
         metadata["head_sha"].as_str(),
         Some(run_id),
+        review_checkout,
     )?;
     metadata["review_checkout"] = if checkout.is_some() {
         json!(launch.cwd)

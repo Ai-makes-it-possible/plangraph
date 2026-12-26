@@ -200,6 +200,23 @@ pub(crate) fn route(state: &Path, args: &Args) -> Result<String, ToolError> {
     let text = crate::seat_admission::stamp_route(text, crate::seat_admission::clock())?;
     // A named leg is the caller's choice: neither health pass moves it.
     if args.contains_key("leg") {
+        if role_is_local_comparison(args) {
+            let mut plan: Value = serde_json::from_str(&text)
+                .map_err(|_| ToolError::Internal("invalid comparison route".into()))?;
+            let selected = args.get("leg").and_then(Value::as_str);
+            let leg = plan["legs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|leg| leg["id"].as_str() == selected && leg["tool_mode"] == "tools")
+                .cloned()
+                .ok_or_else(|| {
+                    parameter("not_served_on_host: native comparison leg unavailable")
+                })?;
+            plan["first_leg"] = leg.clone();
+            plan["legs"] = serde_json::json!([leg]);
+            return Ok(plan.to_string());
+        }
         return Ok(text);
     }
     let role = args
@@ -227,6 +244,12 @@ pub(crate) fn route(state: &Path, args: &Args) -> Result<String, ToolError> {
         text
     };
     crate::overlay::apply(state, role, text)
+}
+
+/// Comparisons on the writer owner must keep their selected leg across every route refresh.
+pub(crate) fn role_is_local_comparison(args: &Args) -> bool {
+    args.get("role").is_some_and(|role| role == "review")
+        && args["card"]["native_review_local"] == true
 }
 
 fn resolve_work_mode(
@@ -297,10 +320,18 @@ pub(crate) fn native_spawn(state: &Path, args: &Args) -> Result<Value, ToolError
     }
     crate::native_writer_host::check_launch_card(&args["card"]).map_err(parameter)?;
     let mut args = args.clone();
-    if args["card"]["base_ref"].as_str().is_none_or(str::is_empty) {
-        args.get_mut("card").unwrap()["base_ref"] = Value::from("refs/heads/main");
-    }
+    native_base_default(args.get_mut("card").unwrap());
     spawn_adapter(state, &args, Vec::new())
+}
+
+/// Supply the forge ref at the Rust boundary shared by both spawn entry points.
+pub(crate) fn native_base_default(card: &mut Value) -> bool {
+    if card["run_kind"] == "native-codex" && card["base_ref"].as_str().is_none_or(str::is_empty) {
+        card["base_ref"] = Value::from("refs/heads/main");
+        true
+    } else {
+        false
+    }
 }
 
 /// Explicit writer checkouts use the same admission and SSH transfer as the spawn CLI.

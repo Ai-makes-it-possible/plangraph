@@ -27,10 +27,11 @@ pub(super) fn finish_partial(
         .any(|row| row["verdict"] == "REQUEST_CHANGES")
     {
         let mut joined = join_comparisons(head, results, reviews, tag, mixed)?;
-        joined["incomplete_review"] = match other {
+        let incomplete = match other {
             Ok(result) => result,
             Err(reason) => json!({"reason":reason}),
         };
+        add_incomplete(&mut joined, incomplete);
         Ok(joined)
     } else {
         other.map(|mut result| {
@@ -43,6 +44,17 @@ pub(super) fn finish_partial(
             }
             overall_status(result, head)
         })
+    }
+}
+
+/// Retain every unresolved scope when assembling a rejection across comparisons.
+fn add_incomplete(result: &mut Value, incomplete: Value) {
+    if result["incomplete_review"].is_null() {
+        result["incomplete_review"] = incomplete;
+    } else {
+        let mut prior = result["incomplete_review"].take();
+        add_incomplete(&mut prior, incomplete);
+        result["incomplete_review"] = prior;
     }
 }
 
@@ -147,14 +159,19 @@ pub(super) fn join_comparisons(
         })
         .max_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, value)| value);
-    Ok(
-        json!({"head":head, "verdict":verdict, "status":"completed", "text":text,
+    let mut joined = json!({"head":head, "verdict":verdict, "status":"completed", "text":text,
         "accepted_at":accepted_at.filter(|_| verdict == "ACCEPT"),
         "test_gap":(!gaps.is_empty()).then(|| gaps.into_iter().collect::<Vec<_>>().join("\n")),
         "path":path, "tested":results.iter().all(|row| row["tested"] == true),
         "run_id":primary["run_id"], "leg":primary["leg"], "host":primary["host"],
-        "harness":primary["harness"], "review_comparisons":receipts}),
-    )
+        "harness":primary["harness"], "review_comparisons":receipts});
+    for incomplete in results
+        .iter()
+        .filter_map(|result| result.get("incomplete_review"))
+    {
+        add_incomplete(&mut joined, incomplete.clone());
+    }
+    Ok(joined)
 }
 
 #[test]
@@ -210,6 +227,7 @@ pub(super) fn comparison_wait(
         .unwrap_or_else(|| "no admitted reader available for comparison".into());
     let next = waiting["expected_end"]
         .as_f64()
+        .or_else(|| waiting["next_try"].as_f64())
         .or_else(|| {
             waiting["causes"]
                 .as_array()

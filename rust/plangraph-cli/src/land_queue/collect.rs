@@ -77,7 +77,12 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
         ready::required_checks(world.gh),
     );
     let known = source(&mut unread, ctx.home, "keeper-items", (world.items)());
-    let records = source(&mut unread, ctx.home, "run-records", votes::read(ctx.home));
+    let records = source(
+        &mut unread,
+        ctx.home,
+        "run-records",
+        votes::read(ctx.home, ctx.slug),
+    );
     let order = source(&mut unread, ctx.home, "order-file", pace::order(ctx.home));
     let answer = (world.main)();
     let state = match &answer.state {
@@ -198,6 +203,7 @@ impl Read {
 
 /// What a vote has to cover for one head, from its range, the reviews and the local checks.
 fn work(
+    repo: &std::path::Path,
     sources: &Sources,
     canonical: &HashMap<String, String>,
     answers: &Answers,
@@ -205,13 +211,16 @@ fn work(
     body: &str,
 ) -> Result<Work, String> {
     let reviews = sources.records.reviews.get(&read.head);
-    let votes = if read.reviewed(&sources.records) {
+    let mut votes = if read.reviewed(&sources.records) {
         let writers: BTreeSet<String> = answers.get(read.check("writers"))?;
         let reviews = reviews.map(Vec::as_slice).unwrap_or_default();
         votes::count(reviews, &read.approval, &writers, canonical)
     } else {
         Default::default()
     };
+    if let Some(native) = sources.records.native.get(&read.head) {
+        votes::include_native(&mut votes, repo, &read.range.merge_base, &read.head, native)?;
+    }
     let lost: Vec<(String, String)> = answers.get(read.check("lost"))?;
     Ok(Work {
         keys: pull_requests::trailer_items(&read.range.messages, body),
@@ -233,6 +242,7 @@ fn work(
 
 /// Judgeable facts of one pull request.
 fn facts(
+    repo: &std::path::Path,
     world: &mut World<'_>,
     sources: &Sources,
     canonical: &HashMap<String, String>,
@@ -241,10 +251,10 @@ fn facts(
     (own, parts): &(Read, Vec<Read>),
 ) -> Result<Facts, String> {
     let body = pull.rest["body"].as_str().unwrap_or_default();
-    let head = work(sources, canonical, answers, own, body)?;
+    let head = work(repo, sources, canonical, answers, own, body)?;
     let parts = parts
         .iter()
-        .map(|part| work(sources, canonical, answers, part, ""))
+        .map(|part| work(repo, sources, canonical, answers, part, ""))
         .collect::<Result<_, _>>()?;
     let ci_green = matches!(
         ready::gates(world.gh, &own.head, &sources.required)?,
@@ -331,8 +341,9 @@ pub(super) fn candidates(
                     parked: pull.labels.iter().any(|label| label == "parked"),
                     base_is_main: pull.rest["base"]["ref"] == "main",
                 },
-                facts: read
-                    .and_then(|read| facts(world, sources, &canonical, &answers, pull, &read)),
+                facts: read.and_then(|read| {
+                    facts(ctx.repo, world, sources, &canonical, &answers, pull, &read)
+                }),
             }
         })
         .collect())

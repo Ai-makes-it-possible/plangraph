@@ -267,9 +267,7 @@ for tool in ('cargo', 'git', 'codex'):
     let bin = dir.join("bin");
     fs::create_dir_all(&bin).unwrap();
     let home = dir.join("home");
-    if !systemd_path {
-        card_fixture::write_local_registry(&home, &repo);
-    }
+    card_fixture::write_local_registry(&home, &repo);
     let codex = if systemd_path {
         let node_bin = home.join(".nvm/versions/node/v24.19.0/bin");
         fs::create_dir_all(&node_bin).unwrap();
@@ -336,10 +334,10 @@ if 'reject marker' in marker or 'client marker' in marker:
 else:
     # A counted Sonnet review must report a test result to count as ACCEPT.
     tests = 'TESTS: cargo test -p fixture — 1 passed\n'
-    text = 'FILES READ: writer.txt\n' + tests + 'HEAD: ' + head + '\nVERDICT: ACCEPT\n'
+    text = 'FILES READ: writer.txt\n' + tests + ('FINDING-RESOLVED 1 | Verified the fix in writer.txt\n' if 'FINDING-RESOLVED N' in prompt else '') + 'HEAD: ' + head + '\nVERDICT: ACCEPT\n'
 (run / 'live.log').write_text(json.dumps({'type':'result','is_error':False,'result':text}) + '\n')
 (run / 'verdict.json').write_text(json.dumps(dict(status='skipped', reason='no Keeper access')))
-print(json.dumps({'run_id':run_id,'status':'completed','head_sha':head,'host':'fixture-worker','item_key':card['item_key'],'overflow_remote':True,'stdout_tail':text,'chosen_leg':{'id':'claude-sonnet-5-5-high','harness':'claude','tool_mode':'tools'}}))
+print(json.dumps({'run_id':run_id,'role':'review','exit_code':0,'status':'completed','head_sha':head,'host':'fixture-worker','item_key':card['item_key'],'overflow_remote':True,'stdout_tail':text,'chosen_leg':{'id':'claude-sonnet-5-5-high','family':'anthropic','harness':'claude','tool_mode':'tools'}}))
 "#).unwrap();
     fs::create_dir_all(dir.join("supervisor-bin")).unwrap();
     // The fixture does not depend on free space on the host's /tmp mount.
@@ -766,12 +764,13 @@ async def check():
             pending = receipts[0]
             receipt = json.loads(pending.read_text())
             assert receipt['head'] == head and receipt['expected_leg'] == 'claude-sonnet-5-5-high', receipt
-            assert final['exit_code'] == 4 and receipt['run_id'] in final['reason'], final
-            assert 'expected end' in final['reason'], final
+            assert final['exit_code'] == 0 and final['status_line'] == 'DEFERRED', final
+            vote = json.loads((root/'state'/'runs'/final['run_id']/'chain'/'vote.json').read_text())
+            assert vote['state'] == 'waiting' and receipt['run_id'] in vote['waiting'][0]['reason'], vote
             run_file = root/'state'/'runs'/receipt['run_id']/'record.json'
             run = json.loads(run_file.read_text())
-            run.update(status='completed', host='fixture-worker', head_sha=head, overflow_remote=True,
-                       chosen_leg={'id':'claude-sonnet-5-5-high','harness':'claude','tool_mode':'tools'},
+            run.update(status='completed', role='review', exit_code=0, host='fixture-worker', head_sha=head, overflow_remote=True,
+                       chosen_leg={'id':'claude-sonnet-5-5-high','family':'anthropic','harness':'claude','tool_mode':'tools'},
                        stdout_tail='FILES READ: writer.txt\nTESTS: cargo test -p fixture — 1 passed\nVERDICT: ACCEPT\n')
             updated = run_file.with_suffix('.tmp')
             updated.write_text(json.dumps(run))

@@ -645,6 +645,7 @@ A green PR remains pending while the forge computes mergeability.
 
 `plangraph pull-requests` reads acceptance receipts with the code of the `pr.ready` check. It also reads the approval
 files `approval-<sha>.txt` in the folder `reviews` of the common Git directory. An unreadable record does not end it.
+When a native writer has a typed vote for the head, the acceptance reader checks the repository and each counted seat against it.
 `oversight/timers.toml` lists `plangraph-pull-requests.timer`,
 so `timer.failed` and `timer.late` cover it.
 It also lists the templates `pg-quota-facts@.timer`, with a period of 5 minutes,

@@ -273,7 +273,7 @@ fn spawn_options(args: &[OsString]) -> Result<SpawnOptions<'_>, String> {
 /// Submit once with the compatibility adapter and wait on the admitted Rust run view.
 fn spawn(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
     let SpawnOptions {
-        forwarded,
+        mut forwarded,
         state,
         wait,
         review,
@@ -282,6 +282,7 @@ fn spawn(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
     if review {
         return compat(args);
     }
+    default_native_card(&mut forwarded);
     if wait.is_zero() {
         return compat(&forwarded);
     }
@@ -304,6 +305,53 @@ fn spawn(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
     }
     write_json(out, &row)?;
     Ok(code)
+}
+
+/// Give compatibility placement the same explicit writer base as supervisor admission.
+fn default_native_card(args: &mut [OsString]) {
+    let mut flags = args.iter_mut();
+    while let Some(flag) = flags.next() {
+        let (argument, prefix) = match flag.to_str() {
+            Some("--card") => match flags.next() {
+                Some(value) => (value, ""),
+                None => break,
+            },
+            Some("--") => break,
+            Some(value) if value.starts_with("--card=") => (flag, "--card="),
+            _ => continue,
+        };
+        if let Some(value) = argument
+            .to_str()
+            .and_then(|value| value.strip_prefix(prefix))
+        {
+            let card = match value.strip_prefix('@') {
+                Some(path) => std::fs::read(path)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice(&bytes).ok()),
+                None => serde_json::from_str(value).ok(),
+            };
+            if let Some(mut card) = card {
+                if crate::placement::native_base_default(&mut card) {
+                    *argument = format!("{prefix}{card}").into();
+                }
+            }
+        }
+    }
+}
+
+/// The compatibility adapter receives the default for both CLI card spellings.
+#[test]
+fn installed_spawn_supplies_main_before_compatibility_placement() {
+    let card = r#"{"run_kind":"native-codex"}"#;
+    let mut args = vec!["spawn".into(), "--card".into(), card.into()];
+    default_native_card(&mut args);
+    let normalized: Value = serde_json::from_str(args[2].to_str().unwrap()).unwrap();
+    assert_eq!(normalized["base_ref"], "refs/heads/main");
+    let mut args = vec!["spawn".into(), format!("--card={card}").into()];
+    default_native_card(&mut args);
+    let normalized: Value =
+        serde_json::from_str(args[1].to_str().unwrap().strip_prefix("--card=").unwrap()).unwrap();
+    assert_eq!(normalized["base_ref"], "refs/heads/main");
 }
 
 /// Preserve the first writer failure and require a seat capable of delivering a verdict.

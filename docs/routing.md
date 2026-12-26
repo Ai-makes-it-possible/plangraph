@@ -384,10 +384,14 @@ executor applies the preference within its required two-family chain.
 A malformed settings file stops the review. On a mixed head with GPT and Claude
 commits, GPT reads Claude's commits and Claude reads GPT's commits. Contiguous
 commits with the same authors share a comparison and every writer of that range
-is excluded. The second reader also excludes the first reader's family.
+is excluded. Guarded ranges exclude every family that wrote the mixed head.
+Both readers of a required pair come from the planned seat membership, and
+the second reader also excludes the first reader's family. An explicit pin
+uses its audited spawn request directly. A movable review with a local pair
+shortage can check eligible workers for the complete pair.
 Conflicting intermediate comparisons stay on the writer's computer. The remerge
-diff supplies the merge resolution and determines whether that comparison contains
-changes. Commits reachable from the checked upstream and mechanical merges add
+diff supplies two-parent merge resolutions. An octopus merge uses its diff
+against the first parent. Commits reachable from the checked upstream and mechanical two-parent merges add
 no assignment. A request for changes survives a later assignment's deferral.
 
 On a follow-up, the bounded brief includes the writer's status evidence. Each

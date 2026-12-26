@@ -3,7 +3,7 @@ use super::judge::{sentences, Votes};
 use pg_worker_core::{
     review_split::{unquoted_lines, SeatVerdict},
     review_text,
-    run::review_signal,
+    run::{chain_record, review_signal},
 };
 use regex::Regex;
 use serde_json::Value;
@@ -34,6 +34,7 @@ pub(crate) struct Review {
 pub(crate) struct Records {
     pub reviews: BTreeMap<String, Vec<Review>>,
     pub damaged: BTreeSet<String>,
+    pub native: BTreeMap<String, Vec<chain_record::Record<chain_record::Vote>>>,
 }
 
 /// The seat of a record. `None` for another role, an unfinished run, a shadow review, a copy of
@@ -65,9 +66,10 @@ fn review(record: &Value) -> Option<Review> {
 }
 
 /// Read every run record once. A missing or unlistable run folder is an unreadable source.
-pub(crate) fn read(home: &Path) -> Result<Records, String> {
-    let root = home.join(".local/state/plangraph/runs");
-    let runs = fs::read_dir(root).map_err(|error| format!("run records: {}", error.kind()))?;
+pub(crate) fn read(home: &Path, repository: &str) -> Result<Records, String> {
+    let state = home.join(".local/state/plangraph");
+    let runs = fs::read_dir(state.join("runs"))
+        .map_err(|error| format!("run records: {}", error.kind()))?;
     let mut records = Records::default();
     for run in runs {
         let run = run.map_err(|error| format!("run records: {}", error.kind()))?;
@@ -86,6 +88,14 @@ pub(crate) fn read(home: &Path) -> Result<Records, String> {
         };
         match serde_json::from_slice::<Value>(&bytes) {
             Ok(record) if record.is_object() => {
+                if record["run_kind"] == "native-codex" && !review_signal::is_origin_copy(&record) {
+                    if let Some(id) = record["run_id"]
+                        .as_str()
+                        .filter(|id| run.file_name() == *id)
+                    {
+                        read_native(&mut records, &state, repository, id, &record);
+                    }
+                }
                 let head = record["head_sha"].as_str().unwrap_or_default();
                 if let Some(seat) = review(&record) {
                     records
@@ -101,6 +111,71 @@ pub(crate) fn read(home: &Path) -> Result<Records, String> {
         }
     }
     Ok(records)
+}
+
+/// Read the current vote only from its owning run and bind it to the repository and basis.
+fn read_native(records: &mut Records, state: &Path, repository: &str, id: &str, writer: &Value) {
+    let Some(head) = writer["final_head"]
+        .as_str()
+        .filter(|head| pg_worker_core::lane_delete::valid_sha(head))
+    else {
+        return;
+    };
+    match chain_record::read::<chain_record::Vote>(state, id) {
+        Ok(Some(vote))
+            if vote.run.repository.eq_ignore_ascii_case(repository)
+                && vote.step.exact_head == head
+                && vote.step.basis == writer["review_base"] =>
+        {
+            records.native.entry(head.into()).or_default().push(vote);
+        }
+        Err(_) => {
+            records.damaged.insert(head.into());
+        }
+        _ => {}
+    }
+}
+
+/// Use the writer's joined vote only when its reviewed ranges cover every non-merge commit.
+pub(super) fn include_native(
+    votes: &mut Votes,
+    repo: &Path,
+    base: &str,
+    head: &str,
+    native: &[chain_record::Record<chain_record::Vote>],
+) -> Result<(), String> {
+    let commits = |base, head| {
+        super::git::text(
+            repo,
+            &["rev-list", "--no-merges", &format!("{base}..{head}")],
+        )
+        .map(|rows| rows.lines().map(str::to_owned).collect::<BTreeSet<_>>())
+    };
+    for vote in native {
+        votes.high |= vote.step.seats.iter().any(|seat| seat.findings.high > 0);
+        if votes.counting
+            || vote.state != "accepted"
+            || !vote.step.waiting.is_empty()
+            || vote.step.seats.is_empty()
+        {
+            continue;
+        }
+        let required = commits(base, head)?;
+        let mut covered = BTreeSet::new();
+        for seat in &vote.step.seats {
+            if seat.verdict != "ACCEPT"
+                || !pg_worker_core::lane_delete::valid_sha(&seat.range.base)
+                || !pg_worker_core::lane_delete::valid_sha(&seat.range.head)
+                || !super::git::is_ancestor(repo, &seat.range.head, head)?
+            {
+                covered.clear();
+                break;
+            }
+            covered.extend(commits(&seat.range.base, &seat.range.head)?);
+        }
+        votes.counting |= !required.is_empty() && required.is_subset(&covered);
+    }
+    Ok(())
 }
 
 /// The votes of the families outside `writers`. `approval` holds the families of the stored

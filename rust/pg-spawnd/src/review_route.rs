@@ -160,9 +160,7 @@ pub(crate) fn comparison_seat<'a>(
         .iter()
         .filter(|leg| {
             leg["tool_mode"] == "tools"
-                && (required.is_some()
-                    || !paired
-                    || membership.iter().any(|seat| seat["id"] == leg["id"]))
+                && (!paired || membership.iter().any(|seat| seat["id"] == leg["id"]))
         })
         .collect();
     let names = legs

@@ -154,11 +154,12 @@ commits brought in by integration merges.
 The worker requests an independent seat for each comparison. The launch card's
 paths, write set, risk tags and verified request digest travel with the review
 card. Each receipt binds the exact writer head, comparison range, items, reader
-constraints and seat position. A completed receipt stays recoverable while the
-writer publishes its vote to `chain/vote.json` in the run directory. The vote
-records seat identities, covered ranges, findings and review availability.
-`batch-steps` records a review wait and its next retry without consuming a
-failure attempt.
+constraints and seat position. A resumed writer can recover earlier round receipts.
+The writer publishes seat identities, actual comparison ranges, findings and
+retry times to `chain/vote.json`. A local Git origin uses the registry's
+canonical repository identity, which the writer resolves before review starts.
+`batch-steps` settles the review intent on a wait. The next invocation resumes
+the same checked head and recovers existing seats without another writer turn.
 
 An automatic review group checks assigned families against the full writer-family set.
 When every seat lacks a parseable verdict, the group reports `NOREVIEW` and

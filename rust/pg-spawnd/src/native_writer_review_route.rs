@@ -162,7 +162,8 @@ impl Host {
                 })
             {
                 return Ok(if movable {
-                    ReviewPreview::Placement(json!({"reasons":["required_review_pair"]}))
+                    ReviewPreview::Placement(json!({"reasons":["required_review_pair"],
+                        "skipped":[{"reason":stderr.trim()}]}))
                 } else {
                     ReviewPreview::Deferred(json!({"head":head,"reason":stderr.trim()}))
                 });
@@ -191,8 +192,9 @@ impl Host {
         }
         let causes = plan["skipped"]
             .as_array()
+            .cloned()
             .filter(|causes| !causes.is_empty())
-            .ok_or("empty review route has no per-leg causes")?;
+            .unwrap_or_else(|| vec![json!({"reason":"no admitted review leg"})]);
         Ok(ReviewPreview::Deferred(
             json!({"status":"deferred_to_batch_seat","head":head,"causes":causes}),
         ))
@@ -206,63 +208,86 @@ impl Host {
         paths: &[String],
         families: &[String],
     ) -> Result<Option<Value>, String> {
-        let Some(name) = placement["host"].as_str() else {
+        let Ok(registry) = crate::worker_liveness::registry() else {
             return Ok(None);
         };
-        let registry = crate::worker_liveness::registry()?;
-        let Some(worker) = registry.resolve(name).filter(|worker| {
+        let preferred = placement["host"]
+            .as_str()
+            .and_then(|name| registry.resolve(name));
+        let workers = preferred.into_iter().chain(
+            registry
+                .hosts
+                .iter()
+                .filter(|worker| preferred.is_none_or(|preferred| preferred.id != worker.id)),
+        );
+        let repository = pg_worker_core::lane_repo::destination(&self.repo, "origin")?;
+        for worker in workers.filter(|worker| {
             worker.remote_placement
                 && !worker.orchestration_only
                 && worker.id != registry.self_host().id
-        }) else {
-            return Ok(None);
-        };
-        let repository = pg_worker_core::lane_repo::destination(&self.repo, "origin")?;
-        let Some(repo) = registry
-            .public_repos
-            .iter()
-            .filter_map(|id| worker.repo(id))
-            .find(|repo| {
-                pg_worker_core::lane_repo::parse(&repo.remote).as_ref() == Some(&repository)
-            })
-        else {
-            return Ok(None);
-        };
-        let mut proposed = card.clone();
-        let fields = proposed
-            .as_object_mut()
-            .ok_or("review card is unreadable")?;
-        fields.remove("diff_ref");
-        let changes = fields
-            .get("paths")
-            .or_else(|| fields.get("write_set"))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .chain(paths.iter().map(String::as_str))
-            .collect::<Vec<_>>();
-        fields.insert("paths".into(), json!(changes));
-        fields.insert("repo".into(), json!(repo.root));
-        let input = json!({"role":"review","card":proposed,"writer_families":families});
-        let mut command = crate::worker_liveness::remote(worker)?;
-        command.args(["pg-spawnd", "review-route"]);
-        let (code, bytes, last) = crate::adapter::run_command_input(
-            command,
-            std::time::Duration::from_secs(30),
-            Some(&input.to_string()),
-        )
-        .map_err(|error| error.into_error_data().message.into_owned())?;
-        if code != 0 {
-            if last.contains("two distinct review families unavailable") {
-                return Ok(None);
+        }) {
+            let Some(repo) = registry
+                .public_repos
+                .iter()
+                .filter_map(|id| worker.repo(id))
+                .find(|repo| {
+                    pg_worker_core::lane_repo::parse(&repo.remote).as_ref() == Some(&repository)
+                })
+            else {
+                continue;
+            };
+            if let Ok(Some(route)) = placed_route(worker, repo, card, paths, families) {
+                return Ok(Some(route));
             }
-            return Err(format!("placed review route refused: {last}"));
         }
-        serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|error| error.to_string())
+        Ok(None)
     }
+}
+
+/// Ask one authorized worker for the same review policy against its registered repository.
+fn placed_route(
+    worker: &pg_worker_core::hosts::HostEntry,
+    repo: &pg_worker_core::hosts::RepoEntry,
+    card: &Value,
+    paths: &[String],
+    families: &[String],
+) -> Result<Option<Value>, String> {
+    let mut proposed = card.clone();
+    let fields = proposed
+        .as_object_mut()
+        .ok_or("review card is unreadable")?;
+    fields.remove("diff_ref");
+    let changes = fields
+        .get("paths")
+        .or_else(|| fields.get("write_set"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .chain(paths.iter().map(String::as_str))
+        .collect::<Vec<_>>();
+    fields.insert("paths".into(), json!(changes));
+    fields.insert("repo".into(), json!(repo.root));
+    let input = json!({"role":"review","card":proposed,"writer_families":families});
+    let mut command = crate::worker_liveness::remote(worker)?;
+    command.args(["pg-spawnd", "review-route"]);
+    let (code, bytes, last) = crate::adapter::run_command_input(
+        command,
+        std::time::Duration::from_secs(30),
+        Some(&input.to_string()),
+    )
+    .map_err(|error| error.into_error_data().message.into_owned())?;
+    if code != 0 {
+        if last.contains("two distinct review families unavailable") {
+            return Ok(None);
+        }
+        return Err(format!("placed review route refused: {last}"));
+    }
+    let route: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+    Ok(route["legs"]
+        .as_array()
+        .is_some_and(|legs| !legs.is_empty())
+        .then_some(route))
 }
 /// Optional card pin with the same audited reason bar as other explicit legs.
 pub(super) fn review_override(card: &Value) -> Result<Option<(String, String)>, String> {

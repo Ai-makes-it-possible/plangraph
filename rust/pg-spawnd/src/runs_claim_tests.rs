@@ -5,6 +5,110 @@ use pg_worker_core::{
     slots::SlotClass,
 };
 
+/// The process uses the prepared agy checkout while the vote is admitted against its source.
+#[cfg(unix)]
+#[test]
+fn local_agy_comparison_uses_one_checkout_and_its_registered_source() {
+    const FIXTURE: &str = "PG_LOCAL_AGY_COMPARISON_FIXTURE";
+    let root = tempfile::tempdir().unwrap();
+    if std::env::var_os(FIXTURE).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(FIXTURE, "1")
+            .env("XDG_CONFIG_HOME", root.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+        return;
+    }
+    let repo = root.path().join("repo");
+    let state = root.path().join("state");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let output = pg_worker_core::git_test_support::command(&repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "--allow-empty", "-qm", "base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    std::fs::write(repo.join("review.rs"), "// review fixture\n").unwrap();
+    git(&["add", "review.rs"]);
+    git(&["commit", "-qm", "change"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    let config = crate::prompt::config_root();
+    std::fs::create_dir_all(&config).unwrap();
+    let registry = json!({"version":1,"self":"fixture","hosts":[{
+        "id":"fixture","aliases":[],"transport":"local","os":"linux","state_dir":state,
+        "caps":{"max_runs":4,"max_writers":2,"max_seats":2,"max_sessions":5,"mem_floor_mb":1024},
+        "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":1,"roles":[],
+        "repos":{"demo":{"root":repo,"worktrees_root":root.path().join("trees"),
+            "remote":"https://example.invalid/demo/repo.git","import_roots":[],"cache_env":{}}}
+    }]});
+    std::fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
+    let supervisor = Supervisor::new(SupervisorCfg::new(Config {
+        state_dir: state.clone(),
+        confinement: pg_worker_core::run::group::Confinement::Plain,
+        ..Config::default()
+    }))
+    .unwrap();
+    let runs = Runs::new(Arc::new(supervisor));
+    let run = new_run_id();
+    let checkout = crate::cli_review::disposable(&repo, &head, None)
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let cwd = checkout.path().to_owned();
+    let diff = json!({"repo":repo,"base":base,"head":head});
+    let binding = crate::cli_review::Dispatch::new(&cwd, head, &diff)
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let leg = json!({"id":"agy-gemini-4-hydrogen-high","harness":"agy","family":"google","tool_mode":"tools"});
+    let spec = crate::launch::LaunchSpec {
+        argv: ["/bin/sh", "-c", "/bin/cat >/dev/null && test \"$(pwd -P)\" = \"$REVIEW_ROOT\" && test -f review.rs && printf 'prepared checkout reached\\n'", "fixture", "--settings", "{}"].map(str::to_owned).to_vec(),
+        cwd:cwd.clone(), env:BTreeMap::from([("REVIEW_ROOT".into(),cwd.display().to_string())]),
+        stdin:Some("Review the local comparison fixture.".into()),prompt:Some("Review the local comparison fixture.".into()),warnings:None,events:None,max_request_tokens:None,split_inline_diff:false,
+    };
+    let args = json!({"role":"review","card":{"native_review_local":true,"diff_ref":diff}});
+    let started = runs
+        .start_prepared(
+            &state,
+            args.as_object().unwrap(),
+            "fixture",
+            &json!("review"),
+            &json!({"first_leg":leg,"legs":[leg]}),
+            &leg,
+            &run,
+            &new_job_id(),
+            PreparedLaunch {
+                spec,
+                cargo_target: None,
+                review_checkout: Some(checkout),
+            },
+            Some(&binding),
+            &json!({}),
+            false,
+            None,
+        )
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(started["status"], "running", "{started}");
+    let record = wait(&state, &run, Duration::from_secs(10))
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(record["checked_review_repository"], "demo", "{record}");
+    assert_eq!(record["review_checkout"], json!(cwd));
+    assert!(
+        record["stdout_tail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("prepared checkout reached"),
+        "{record}"
+    );
+    assert!(!cwd.exists());
+}
+
 /// The live launch adapter and the saved review share caller, source, and head writers.
 #[cfg(unix)]
 #[test]

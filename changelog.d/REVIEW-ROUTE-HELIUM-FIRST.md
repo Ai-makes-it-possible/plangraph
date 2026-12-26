@@ -3,3 +3,5 @@ D-7758 routes ordinary reviews to Muse Ember on OpenCode Go or Meta, then quota-
 Native writer reviews keep launch risk metadata, recover independent seat receipts by request, and record each vote in the writer's run directory. Mixed GPT and Claude comparisons use reciprocal readers. Conflicting intermediate comparisons stay with the writer and use the remerge diff. Deferred seats record when to retry, and follow-up reviews parse findings from each answer before joining them.
 
 Later split reviews retain unchanged passing scopes and take finding dispositions from fresh seats. Late test-evidence gaps allow a fresh ticket, while completed comparison receipts survive a restart.
+
+Deferred batch reviews resume the same checked head, and local comparisons use one disposable checkout tied to the registered source repository. Split follow-ups wait for finding dispositions before releasing approval. Landing and acceptance evidence read the typed native vote.

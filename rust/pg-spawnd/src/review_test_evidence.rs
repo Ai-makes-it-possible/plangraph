@@ -38,6 +38,23 @@ pub(crate) fn driver_started(state: &Path, card: &Value, head: &str) -> bool {
 
 /// Validate a ticket locally or ask the registered computer that issued it.
 pub(crate) fn driver_started_on_owner(state: &Path, card: &Value, head: &str) -> bool {
+    driver_started_on_owner_with(
+        state,
+        card,
+        head,
+        crate::worker_liveness::registry,
+        crate::worker_liveness::remote,
+    )
+}
+
+/// Resolve the owner and bind the transport response to all four request fields.
+fn driver_started_on_owner_with(
+    state: &Path,
+    card: &Value,
+    head: &str,
+    registry: impl FnOnce() -> Result<pg_worker_core::hosts::HostRegistry, String>,
+    remote: impl FnOnce(&pg_worker_core::hosts::HostEntry) -> Result<std::process::Command, String>,
+) -> bool {
     if driver_started(state, card, head) {
         return true;
     }
@@ -56,7 +73,7 @@ pub(crate) fn driver_started_on_owner(state: &Path, card: &Value, head: &str) ->
     {
         return false;
     }
-    let Ok(registry) = crate::worker_liveness::registry() else {
+    let Ok(registry) = registry() else {
         return false;
     };
     let Some(host) = registry
@@ -72,7 +89,7 @@ pub(crate) fn driver_started_on_owner(state: &Path, card: &Value, head: &str) ->
     {
         return false;
     }
-    let Ok(mut command) = crate::worker_liveness::remote(host) else {
+    let Ok(mut command) = remote(host) else {
         return false;
     };
     command.args([
@@ -304,6 +321,56 @@ pub(crate) fn reported(text: &str) -> Option<&str> {
 mod tests {
     use super::{reported, required};
     use serde_json::json;
+
+    /// A remote reply cannot waive tests for a different owner, run, ticket or head.
+    #[cfg(unix)]
+    #[test]
+    fn remote_review_ticket_requires_the_exact_owner_reply() {
+        let state = tempfile::tempdir().unwrap();
+        let head = "a".repeat(40);
+        let card = json!({"native_writer_run":"run-writer", "native_review_ticket":"review-ticket-run-issued",
+            "native_review_owner":"fixture-owner"});
+        let host = |id, transport, ssh| {
+            json!({
+                "id":id, "aliases":[], "transport":transport, "ssh_target":ssh,
+                "os":"linux", "state_dir":state.path(),
+                "caps":{"max_runs":4,"max_writers":2,"max_seats":2,"max_sessions":5,"mem_floor_mb":1024},
+                "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":1,"roles":[],"repos":{}
+            })
+        };
+        let registry = || {
+            Ok(pg_worker_core::hosts::HostRegistry::from_json_str(&json!({
+            "version":1, "self":"fixture-reader", "hosts":[host("fixture-reader", "local", None),
+                host("fixture-owner", "ssh", Some("fixture-owner"))]
+        }).to_string()).unwrap())
+        };
+        for mismatch in [
+            None,
+            Some("owner"),
+            Some("run_id"),
+            Some("ticket"),
+            Some("head"),
+        ] {
+            let verifies = super::driver_started_on_owner_with(
+                state.path(),
+                &card,
+                &head,
+                registry,
+                |host| {
+                    assert_eq!(host.id, "fixture-owner");
+                    let mut reply = json!({"owner":host.id, "run_id":"run-writer", "ticket":"review-ticket-run-issued", "head":head});
+                    if let Some(field) = mismatch {
+                        reply[field] = json!("different");
+                    }
+                    let mut command = std::process::Command::new("/bin/sh");
+                    command.args(["-c", "test \"$2 $3 $4 $5 $6 $7\" = \"pg-spawnd review-ticket-owner fixture-owner run-writer review-ticket-run-issued $HEAD_SHA\" && printf '%s' \"$1\"", "fixture", &reply.to_string()]);
+                    command.env("HEAD_SHA", &head);
+                    Ok(command)
+                },
+            );
+            assert_eq!(verifies, mismatch.is_none(), "{mismatch:?}");
+        }
+    }
 
     /// Exercise the verdict poster for stored and current Sonnet model names.
     #[test]

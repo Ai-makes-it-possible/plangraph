@@ -22,17 +22,20 @@ pub(crate) fn dispatch(
 ) -> Result<Value, ToolError> {
     use pg_worker_core::review_split as core;
     let deadline = std::time::Instant::now() + crate::runs::wait_duration(args.get("wait_seconds"));
-    let seat_plans = ordered_seat_plans(
+    let seat_plans = match ordered_seat_plans(
         route,
         args["card"].get("native_writer_review_order"),
         &|| pg_worker_core::writer_families::python_command(None),
-    )
-    .map_err(|error| {
-        parameter(format!(
-            "verdict=MISSING second family: {}",
-            error.into_error_data().message
-        ))
-    })?;
+    ) {
+        Ok(plans) => plans,
+        Err(error) => {
+            let error = error.into_error_data();
+            if error.message.starts_with("seat_fallback_unavailable:") {
+                return Ok(split_route_wait(&error.message, &route["skipped"]));
+            }
+            return Err(parameter(error.message));
+        }
+    };
     let (primary, spares) = seat_plans.split_at(REQUIRED_SEATS);
     let dry = args.get("dry_run") == Some(&json!(true));
     let fallback = !dry && args.get("no_fallthrough") != Some(&json!(true));
@@ -220,8 +223,14 @@ pub(crate) fn dispatch(
         result["stopped"] = json!(reason);
         result["reason"] = json!(reason);
     }
+    let omitted = verdict == core::SeatVerdict::Pass.as_str()
+        && !split_dispositions_complete(args, &result, &review);
+    if omitted {
+        verdict = core::SeatVerdict::RequestChanges.as_str();
+        result["reason"] = json!("earlier review findings still require dispositions");
+    }
     save_join_history(state, &mut result, &head, verdict)?;
-    let credit = credit.filter(|_| ended.is_none());
+    let credit = credit.filter(|_| ended.is_none() && !omitted);
     match credit {
         Some(Ok(Some(admission))) => {
             if let Err(error) =
@@ -242,6 +251,47 @@ pub(crate) fn dispatch(
         crate::review_part_shadow::start(state, args, host, runs, route, &result);
     }
     Ok(result)
+}
+
+/// Report prelaunch capacity with the planner's per-leg causes intact.
+pub(crate) fn split_route_wait(reason: &str, skipped: &Value) -> Value {
+    use pg_worker_core::batch_steps::{ReviewRouteCause, ReviewRouteKind, ReviewRouteStage};
+    let mut cause = ReviewRouteCause::new(
+        ReviewRouteKind::Policy,
+        ReviewRouteStage::SplitDispatch,
+        "required_review_family_unavailable",
+    );
+    cause.reasons = skipped
+        .as_array()
+        .cloned()
+        .filter(|rows| !rows.is_empty())
+        .unwrap_or_else(|| vec![json!({"reason":reason})]);
+    json!({"status":"review_route_refusal","cause":cause})
+}
+
+/// Only fresh seats accepted into the current split matrix can dispose of earlier findings.
+fn split_dispositions_complete(args: &Args, result: &Value, review: &ReviewJoin) -> bool {
+    let required = args["card"]["review_disposition_count"]
+        .as_u64()
+        .unwrap_or(0);
+    if required == 0 {
+        return true;
+    }
+    let addressed: std::collections::BTreeSet<_> = result["seats"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|seat| {
+            seat["run_id"]
+                .as_str()
+                .is_some_and(|id| review.delivered.contains_key(id))
+        })
+        .filter_map(pg_worker_core::review_text::record_answer)
+        .flat_map(|answer| {
+            crate::native_writer_host::finding_dispositions(&answer).collect::<Vec<_>>()
+        })
+        .collect();
+    (1..=required as usize).all(|number| addressed.contains(&number))
 }
 
 /// Project the chain onto admitted repository-capable legs for both preview and execution.

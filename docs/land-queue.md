@@ -53,6 +53,8 @@ commit of the head:
 PLANNED-ADDITION: plangraph:SOME-ITEM deploy/manifest.toml
 ```
 
+The tick reads a native writer's typed vote for the exact repository and head.
+Accepted ranges must cover the candidate's commits for the joined vote to count.
 Votes are read on the computer that runs the tick: run records and stored approvals. A run record
 votes with the family witnessed for its run (`served_family`): without a known one it is no vote,
 and the family of the declared leg never stands in. A shadow review and a copy of another

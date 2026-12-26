@@ -18,6 +18,30 @@ pub(crate) fn isolate(
         return Ok(None);
     };
     let clone = disposable(&launch.cwd, head, run_id)?;
+    agy_permissions(launch)?;
+    launch.cwd = clone.path().into();
+    Ok(Some(clone))
+}
+
+/// Reuse a prepared checkout or isolate an ordinary Agy attempt before supervision.
+pub(crate) fn use_checkout(
+    launch: &mut LaunchSpec,
+    leg: &Value,
+    head: Option<&str>,
+    run_id: Option<&str>,
+    prepared: Option<Disposable>,
+) -> Result<Option<Disposable>, ToolError> {
+    if prepared.is_none() {
+        return isolate(launch, leg, head, run_id);
+    }
+    if leg["harness"] == "agy" {
+        agy_permissions(launch)?;
+    }
+    Ok(prepared)
+}
+
+/// Permit agy tools only inside a disposable checkout already owned by this launch.
+fn agy_permissions(launch: &mut LaunchSpec) -> Result<(), ToolError> {
     // D-6054: headless permission globs cannot reliably constrain commands.
     // Allow commands only after switching to a remote-free disposable clone.
     let settings = launch
@@ -42,8 +66,7 @@ pub(crate) fn isolate(
     }
     drop(argv);
     launch.argv = isolated;
-    launch.cwd = clone.path().into();
-    Ok(Some(clone))
+    Ok(())
 }
 
 /// Open a remote-free disposable clone at the exact comparison commit.

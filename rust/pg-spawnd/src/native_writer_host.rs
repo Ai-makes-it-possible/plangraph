@@ -930,6 +930,7 @@ mod drops;
 mod lease_wait;
 #[path = "native_writer_review.rs"]
 mod review;
+pub(crate) use review::finding_dispositions;
 #[path = "native_writer_review_group.rs"]
 pub(crate) mod review_group;
 #[path = "native_writer_review_part_join.rs"]

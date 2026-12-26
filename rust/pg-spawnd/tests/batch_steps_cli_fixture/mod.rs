@@ -277,6 +277,11 @@ struct Actions {
 }
 
 impl Actions {
+    /// Waiting resumes the first head, while the fix-round fixtures land their second head.
+    fn landing_head(&self) -> String {
+        head(if self.mode == "after-wait" { 1 } else { 2 })
+    }
+
     fn step(&self, name: &str) {
         let mut file = OpenOptions::new()
             .create(true)
@@ -327,7 +332,10 @@ impl StepActions for Actions {
     fn review(&mut self, commit: &str, stamp: &str) -> Result<Review, String> {
         assert_eq!(stamp, format!("stamp-{commit}"));
         self.step("review");
-        let verdict = if commit == head(1) || self.mode == "reject" {
+        if self.mode == "wait" {
+            return Err("fixture seat unavailable".into());
+        }
+        let verdict = if (commit == head(1) && self.mode != "after-wait") || self.mode == "reject" {
             Verdict::RequestChanges
         } else {
             Verdict::Accept
@@ -336,6 +344,9 @@ impl StepActions for Actions {
             verdict,
             review: format!("review-{commit}"),
         })
+    }
+    fn review_wait(&self) -> Option<(&str, f64)> {
+        (self.mode == "wait").then_some(("fixture seat unavailable", 25.0))
     }
     fn fix(&mut self, commit: &str, session: &str, review: &str) -> Result<Fix, String> {
         assert_eq!(session, SESSION);
@@ -353,7 +364,7 @@ impl StepActions for Actions {
     }
     fn ci_class(&mut self, commit: &str, pr: u64) -> Result<CiClass, String> {
         self.step("ci_class");
-        assert_eq!((commit, pr), (head(2).as_str(), 7));
+        assert_eq!((commit, pr), (self.landing_head().as_str(), 7));
         Ok(CiClass {
             classification: Classification::Green,
             run: 9,
@@ -368,7 +379,10 @@ impl StepActions for Actions {
         attempt: u32,
     ) -> Result<TrainJoin, String> {
         self.step("train_join");
-        assert_eq!((commit, pr, run, attempt), (head(2).as_str(), 7, 9, 1));
+        assert_eq!(
+            (commit, pr, run, attempt),
+            (self.landing_head().as_str(), 7, 9, 1)
+        );
         Ok(TrainJoin {
             train: "fixture-train".into(),
             manifest: "fixture-manifest".into(),

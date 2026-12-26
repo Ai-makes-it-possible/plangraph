@@ -20,6 +20,39 @@ pub(super) struct ReviewLaunch<'a> {
 }
 
 impl Host {
+    /// Recover the legacy whole-round receipt and verify old single-seat assignments.
+    pub(super) fn recover_legacy_review(
+        &self,
+        pending: &Path,
+        head: &str,
+        writers: &[String],
+        pair: bool,
+    ) -> Result<Option<Value>, String> {
+        let Some(mut result) = late_review::recover_scoped(&self.state, pending, head)? else {
+            return Ok(None);
+        };
+        if result["status"] == "review_running" {
+            return Ok(Some(result));
+        }
+        if result["seat_group"].is_string() {
+            return Ok((!pair || review_group::seats(&result)?.len() >= 2).then_some(result));
+        }
+        if pair {
+            return Ok(None);
+        }
+        if result["reader_family"].is_null() {
+            let record = crate::records::read_record(&self.state, &result["run_id"])
+                .map_err(|error| error.into_error_data().message.into_owned())?;
+            result["reader_family"] = json!(checked_reader_family(
+                &record,
+                writers,
+                "",
+                self.python_src.as_deref(),
+            )?);
+        }
+        Ok(Some(result))
+    }
+
     /// Use the normal spawner admission and validate exact-head receipts, including late results.
     pub(super) fn launch_native_review(
         &self,
@@ -59,7 +92,10 @@ impl Host {
                 false,
             ) {
                 Ok(record) => record,
-                Err(error) if try_next && reader_unavailable(&error) => {
+                Err(error) if stale_basis(&error) => {
+                    return Ok(json!({"status":"base_stale","head":head,"reason":error}))
+                }
+                Err(error) if reader_unavailable(&error) => {
                     return Ok(json!({"status":"reader_unavailable","head":head,"reason":error}))
                 }
                 Err(error) => return Err(error),
@@ -86,6 +122,8 @@ impl Host {
                     reason,
                     "--no-fallthrough",
                 ]);
+            } else {
+                command.arg("--seats");
             }
             let printed = command
                 .arg("--prompt-file")
@@ -96,6 +134,9 @@ impl Host {
                 .map_err(|e| e.to_string())?;
             let stderr = String::from_utf8_lossy(&printed.stderr);
             let record = printed_record(&String::from_utf8_lossy(&printed.stdout));
+            if record.is_none() && stale_basis(&stderr) {
+                return Ok(json!({"status":"base_stale","head":head,"reason":stderr.trim()}));
+            }
             if printed.status.code() == Some(10) {
                 let stderr_tail = record
                     .as_ref()
@@ -130,7 +171,7 @@ impl Host {
                 };
                 return Err(format!("review CLI failed with exit code 10: {detail}"));
             }
-            if try_next && record.is_none() && reader_unavailable(stderr.trim()) {
+            if record.is_none() && reader_unavailable(stderr.trim()) {
                 return Ok(
                     json!({"status":"reader_unavailable","head":head,"reason":stderr.trim()}),
                 );
@@ -138,6 +179,33 @@ impl Host {
             record.ok_or_else(|| format!("review run returned no record: {}", stderr.trim()))?
         };
         let expected_leg = pin.map(|(leg, _)| leg);
+        if expected_leg.is_none() {
+            let group = record["seat_group"].is_string().then_some(&record);
+            if let Some(group) = group.filter(|group| {
+                group["pending_replacement"] == true
+                    || group["replaced_run"].is_string()
+                    || review_group::seats(group).is_ok_and(|seats| seats.len() != 1)
+            }) {
+                if !review_group::live(group) {
+                    return review_group::verdict(
+                        &self.state,
+                        group,
+                        head,
+                        paths,
+                        families,
+                        self.python_src.as_deref(),
+                    );
+                }
+                let primary = &review_group::seats(group)?[0];
+                let ids = review_group::run_ids(group)?;
+                let request = json!({"head":head,"run_id":primary["run_id"],"changed_paths":paths,
+                    "expected_end":deadline(primary, max_min),"writer_families":families,"python_src":self.python_src,
+                    "group":{"seat_group":group["seat_group"],"replaced_run":group["replaced_run"],
+                        "pending_replacement":group["pending_replacement"],
+                        "seats":ids.iter().map(|id| json!({"run_id":id})).collect::<Vec<_>>()}});
+                return save_wait(&self.state, pending, &request);
+            }
+        }
         if !record["seat_fallback"].is_null() || record["pending_replacement"] == true {
             return Err("one comparison reader cannot use a replacement group".into());
         }
@@ -150,26 +218,15 @@ impl Host {
             &record
         };
         if late_review::live(seat) {
-            let started = seat["started"]
-                .as_f64()
-                .unwrap_or_else(pg_worker_core::run::finalize::now);
             let request = json!({"head":head,"run_id":seat["run_id"],"expected_leg":expected_leg,
-                "expected_end":started + f64::from(max_min * 60),"changed_paths":paths,
+                "expected_end":deadline(seat, max_min),"changed_paths":paths,
                 "scope_request":true,"comparison_pair":card["native_review_comparison_pair"],
                 "reader_family":enforce_family,"writer_families":families,"python_src":self.python_src});
-            late_review::save_pending(pending, &request)?;
-            let mut result = late_review::pending_result(&request);
-            if let Err(error) = late_review::start(&self.state, pending) {
-                result["reason"] = json!(format!(
-                    "{}; finisher launch failed: {error}",
-                    result["reason"].as_str().unwrap_or("review_running")
-                ));
-            }
-            return Ok(result);
+            return save_wait(&self.state, pending, &request);
         }
         if seat["status"] != "completed" {
             let reason = seat["reason"].as_str().unwrap_or_default();
-            if try_next && reader_unavailable(reason) {
+            if reader_unavailable(reason) {
                 return Ok(
                     json!({"status":"reader_unavailable","head":head,"reason":reason,
                     "next_try":seat["limited_until"],"run_id":seat["run_id"]}),
@@ -191,6 +248,27 @@ impl Host {
         )?);
         Ok(verdict)
     }
+}
+
+/// Use the launch deadline even when the wait returns a group before it starts.
+fn deadline(seat: &Value, max_min: u32) -> f64 {
+    seat["started"]
+        .as_f64()
+        .unwrap_or_else(pg_worker_core::run::finalize::now)
+        + f64::from(max_min * 60)
+}
+
+/// Persist the launch before starting the optional background finisher.
+fn save_wait(state: &Path, pending: &Path, request: &Value) -> Result<Value, String> {
+    late_review::save_pending(pending, request)?;
+    let mut result = late_review::pending_result(request);
+    if let Err(error) = late_review::start(state, pending) {
+        result["reason"] = json!(format!(
+            "{}; finisher launch failed: {error}",
+            result["reason"].as_str().unwrap_or("review_running")
+        ));
+    }
+    Ok(result)
 }
 
 /// Advance an ordered route only for recognized availability stops.
@@ -216,8 +294,15 @@ fn reader_unavailable(reason: &str) -> bool {
                     | "gateway_unavailable"
                     | "transport_unavailable"
                     | "seat_full"
+                    | "seat_queue_timeout"
+                    | "seat_leg_limited"
             )
         })
+}
+
+/// Recognize a moving upstream before a review process has produced a record.
+fn stale_basis(reason: &str) -> bool {
+    reason.split_whitespace().any(|word| word == "base_stale:")
 }
 
 /// Provider capacity limits advance the same one-reader request.

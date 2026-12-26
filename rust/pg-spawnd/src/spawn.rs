@@ -342,22 +342,28 @@ pub(crate) fn spawn(
     admitted.remove(crate::seat_fallback::FLAG);
     admitted.remove(crate::seat_fallback::SELECTED_GROUP);
     let args = &admitted;
-    let mut plan: Value = serde_json::from_str(&placement::route(state, args)?)
+    if placement::role_is_local_comparison(args)
+        && args.get("leg").and_then(Value::as_str).is_none()
+    {
+        return Err(parameter("native comparison needs one admitted leg"));
+    }
+    let split = role == "review" && args["card"]["review_parts"] == true;
+    let route = match placement::route(state, args) {
+        Ok(route) => route,
+        Err(ToolError::Refused { message, .. })
+            if split && message.starts_with("two distinct review families unavailable:") =>
+        {
+            return Ok(crate::review_part_families::split_route_wait(
+                &message,
+                &Value::Null,
+            ));
+        }
+        Err(error) => return Err(error),
+    };
+    let plan: Value = serde_json::from_str(&route)
         .map_err(|_| ToolError::Internal("route adapter returned invalid output".into()))?;
-    if role == "review" && args["card"]["native_review_local"] == true {
-        let selected = args
-            .get("leg")
-            .and_then(Value::as_str)
-            .ok_or_else(|| parameter("native comparison needs one admitted leg"))?;
-        let leg = plan["legs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|leg| leg["id"] == selected && leg["tool_mode"] == "tools")
-            .cloned()
-            .ok_or_else(|| parameter("not_served_on_host: native comparison leg unavailable"))?;
-        plan["first_leg"] = leg.clone();
-        plan["legs"] = json!([leg]);
+    if split {
+        return crate::review_part_families::dispatch(state, args, host, runs, &plan);
     }
     let leg = &plan["first_leg"];
     if !plan["legs"].is_array()
@@ -367,9 +373,6 @@ pub(crate) fn spawn(
             .any(|k| !leg[k].is_string())
     {
         return Err(ToolError::Internal("route adapter returned no leg".into()));
-    }
-    if role == "review" && args["card"]["review_parts"] == true {
-        return crate::review_part_families::dispatch(state, args, host, runs, &plan);
     }
     if args.get("seats") == Some(&json!(true)) {
         return crate::seat_fallback::selected_pair(state, host, args, &plan, |seat, plan| {

@@ -629,6 +629,26 @@ fn native_recheck_reviews_and_checks_the_unchanged_head_without_a_writer_turn() 
 }
 
 #[test]
+fn native_recheck_revisits_a_rejected_head_without_a_writer_turn() {
+    let mut driver = Fake {
+        head_script: vec!["final-head"],
+        ..fake()
+    };
+    let record = run_recheck(
+        &mut driver,
+        json!({
+            "base_sha":"base", "final_head":"final-head", "session_id":"same-session",
+            "review":{"verdict":"REQUEST_CHANGES","head":"final-head"},
+            "fast_checks":{"status":"passed","head":"final-head"}
+        }),
+    );
+    assert_eq!(record["exit_code"], 0, "{record}");
+    assert!(driver.calls.is_empty());
+    assert_eq!(driver.reviews.len(), 1);
+    assert_eq!(driver.stamped, ["final-head"]);
+}
+
+#[test]
 fn batch_driver_reviews_before_running_affected_checks() {
     let mut driver = fake();
     let record = run(&mut driver, json!({"item_key": "batch-1"}), "brief");

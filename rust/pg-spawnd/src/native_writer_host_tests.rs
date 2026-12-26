@@ -378,7 +378,7 @@ fn host_stamps_fast_checks_and_reads_the_verdict_from_the_review_run_record() {
             "commit",
             "-q",
             "-m",
-            "writer\n\nSKIPPED plangraph:OTHER-HOST-ITEM Fixture contract unavailable.\nSKIPPED plangraph:UNLISTED-ITEM Not in this brief.\nSKIPPED plangraph:HOST-TEST-ITEM Waiting for fixture.\n\nPlan-Item: plangraph:HOST-TEST-ITEM\nWriter: gemini-4-hydrogen-high run-6f00f4b3\nWriter: claude-opus-5-5 session_abc\nWriter: gpt-6.2-sol fixture",
+            "writer\n\nSKIPPED plangraph:OTHER-HOST-ITEM Fixture contract unavailable.\nSKIPPED plangraph:UNLISTED-ITEM Not in this brief.\nSKIPPED plangraph:HOST-TEST-ITEM Waiting for fixture.\n\nPlan-Item: plangraph:HOST-TEST-ITEM\nWriter: claude-opus-5-5 session_abc\nWriter: gpt-6.2-sol fixture",
         ],
     );
     fs::write(cwd.join("src/more.rs"), "pub fn fixture_symbol() {}\n").unwrap();
@@ -389,7 +389,7 @@ fn host_stamps_fast_checks_and_reads_the_verdict_from_the_review_run_record() {
             "commit",
             "-q",
             "-m",
-            "claude\n\nPlan-Item: plangraph:HOST-TEST-ITEM\nWriter: claude-opus-5-5 session_abc\nWriter: gemini-4-hydrogen-high run-6f00f4b3\nWriter: gpt-6.2-sol fixture",
+            "claude\n\nPlan-Item: plangraph:HOST-TEST-ITEM\nWriter: claude-opus-5-5 session_abc\nWriter: gpt-6.2-sol fixture",
         ],
     );
     let head = git(&cwd, &["rev-parse", "HEAD"]);
@@ -440,8 +440,8 @@ if verb == 'route':
     sys.exit(0)
 assert verb == 'spawn' and '--cwd' not in argv
 families = [argv[i + 1] for i, a in enumerate(argv) if a == '--exclude-family']
-# The Writer trailers of base..head (google, anthropic) and the served writer model (openai).
-assert sorted(families) == ['anthropic', 'google', 'openai'], families
+# The Writer trailers and the served writer model cover both writer families.
+assert sorted(families) == ['anthropic', 'openai'], families
 assert 'cwd' not in card
 prompt = resolve_prompt(None, value('--prompt-file'))
 assert prompt.startswith('[tools-only]'), prompt
@@ -459,7 +459,7 @@ assert 'Writer brief' in prompt and 'the item brief' in prompt and head in promp
 assert 'SKIPPED plangraph:OTHER-HOST-ITEM Fixture contract unavailable.\n' in prompt, prompt
 assert 'SKIPPED plangraph:UNLISTED-ITEM' not in prompt, prompt
 assert 'SKIPPED plangraph:HOST-TEST-ITEM' not in prompt, prompt
-assert 'excluded from this review): anthropic, google, openai.' in prompt, prompt
+assert 'excluded from this review): anthropic, openai.' in prompt, prompt
 body = prompt.split('[/review-skill]\n\n', 1)[1]
 assert inline.split('\n\n', 1)[1] == body, inline
 assert 'git diff ' not in inline and 'Open callers' not in inline and 'CARGO_TARGET_DIR' not in inline, inline
@@ -490,7 +490,7 @@ run.mkdir(parents=True, exist_ok=True)
 text = 'FILES READ: src/lib.rs:1\nHEAD: ' + head + '\nVERDICT: ACCEPT\n'
 (run / 'live.log').write_text(json.dumps({'type': 'result', 'is_error': False, 'result': text}) + '\n')
 print('banner line')
-print(json.dumps({'run_id': 'run-rv1', 'status': 'completed', 'host': 'fixture-worker', 'head_sha': head, 'live_log': str(run / 'live.log'), 'chosen_leg': {'id': 'agy-gemini-4-hydrogen-high', 'harness': 'agy', 'tool_mode': 'inline-only' if (state / 'inline-seat').exists() else 'tools'}}, indent=2))
+print(json.dumps({'run_id': 'run-rv1', 'role': 'review', 'exit_code': 0, 'status': 'completed', 'host': 'fixture-worker', 'head_sha': head, 'live_log': str(run / 'live.log'), 'chosen_leg': {'id': 'agy-gemini-4-hydrogen-high', 'family': 'google', 'harness': 'agy', 'tool_mode': 'inline-only' if (state / 'inline-seat').exists() else 'tools'}}, indent=2))
 "#,
     )
     .unwrap();
@@ -589,6 +589,7 @@ print(json.dumps({'run_id': 'run-rv1', 'status': 'completed', 'host': 'fixture-w
         "REQUEST_CHANGES"
     );
     fs::write(state.join("inline-seat"), "").unwrap();
+    advance_fixture_review_epoch(&mut host);
     let inline = host.review(&head, None).unwrap();
     assert_eq!(inline["verdict"], "no_verdict", "{inline}");
     assert_eq!(inline["reason"], "repository_review_tools_unavailable");
@@ -608,6 +609,7 @@ print(json.dumps({'run_id': 'run-rv1', 'status': 'completed', 'host': 'fixture-w
     check_review_replaces_unreadable_run(&mut host, &head, &cli);
     check_review_reads_fallback_seat_results(&mut host, &head, &cli);
     check_review_refuses_an_unexpanded_prompt(&mut host, &head, &cli);
+    advance_fixture_review_epoch(&mut host);
     write_review_transport_fixture(
         &cli,
         "import sys\nprint('wrapper failure', file=sys.stderr)\nsys.exit(10)\n",
@@ -626,6 +628,14 @@ print(json.dumps({'run_id': 'run-rv1', 'status': 'completed', 'host': 'fixture-w
         .unwrap_err()
         .starts_with("review run returned no record"));
     super::review_tests::assert_item_trailers_bound_to_brief(&mut host, |args| git(&cwd, args));
+}
+
+/// Give the next fixture review its own round while keeping the writer head unchanged.
+fn advance_fixture_review_epoch(host: &mut Host) {
+    let mut writer = crate::records::read_record_file(&host.record_path)
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    writer["review_epoch"] = json!(writer["review_epoch"].as_u64().unwrap_or_default() + 1);
+    host.save(&writer).unwrap();
 }
 
 #[test]

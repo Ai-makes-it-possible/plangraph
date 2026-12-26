@@ -385,6 +385,11 @@ impl StageSink for BatchSink {
         Ok(())
     }
 
+    /// A deferred review resumes at the last checkpoint, using any saved seat receipts.
+    fn review_deferred(&mut self) -> Result<(), String> {
+        remove_intent(&self.intent_path)
+    }
+
     fn record(&mut self, steps: &BatchSteps) -> Result<(), String> {
         self.record_checkpoint(steps)?;
         if steps

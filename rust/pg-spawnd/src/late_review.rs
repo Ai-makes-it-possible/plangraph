@@ -141,7 +141,7 @@ fn read_run(state: &Path, request: &Value) -> Result<Value, String> {
 pub(crate) fn pending_result(request: &Value) -> Value {
     json!({
         "status":"review_running","head":request["head"],"run_id":request["run_id"],
-        "comparison_pair":request["comparison_pair"],
+        "comparison_pair":request["comparison_pair"] == true || request["required_review_pair"] == true,
         "expected_end":request["expected_end"],
         "reason":format!("review_running: {} expected end {} (Unix time)",
             request["run_id"], request["expected_end"])
@@ -163,8 +163,11 @@ fn publish(
     {
         return Err("one comparison request cannot recover a seat group".into());
     }
-    if request["required_review_pair"] == true && !response_live(record) {
-        review_group::require_pair(request["group"].is_object().then_some(record))?;
+    // Older round receipts reserved the pair as one group. New requests store one seat each.
+    if request["required_review_pair"] == true
+        && (request["group"].is_null() || review_group::seats(record)?.len() < 2)
+    {
+        return Err("review did not return the required independent pair".into());
     }
     let mut result = if !request["group"].is_null() {
         if response_live(record) {
@@ -172,7 +175,7 @@ fn publish(
         }
         let writers = serde_json::from_value::<Vec<String>>(request["writer_families"].clone())
             .map_err(|e| e.to_string())?;
-        let mut result = review_group::verdict(
+        let result = review_group::verdict(
             state,
             record,
             head,
@@ -180,7 +183,19 @@ fn publish(
             &writers,
             request["python_src"].as_str().map(Path::new),
         )?;
-        review_group::require_reader(&mut result, request["reader_family"].as_str())?;
+        if let Some(family) = request["reader_family"]
+            .as_str()
+            .filter(|family| !family.is_empty())
+        {
+            if !result["seats"]
+                .as_array()
+                .is_some_and(|seats| seats.iter().any(|seat| seat["reader_family"] == family))
+            {
+                return Err(format!(
+                    "review group did not return the required {family} reader"
+                ));
+            }
+        }
         result
     } else {
         if request["run_id"] != record["run_id"] {
@@ -208,7 +223,8 @@ fn publish(
         }
         verdict
     };
-    result["comparison_pair"] = request["comparison_pair"].clone();
+    result["comparison_pair"] =
+        json!(request["comparison_pair"] == true || request["required_review_pair"] == true);
     let text = result["text"].as_str().unwrap_or_default();
     let file = pending.with_extension("txt");
     let artifact = if result["verdict"] == "no_verdict" {
@@ -454,20 +470,3 @@ mod tests {
 #[cfg(test)]
 #[path = "late_review_group_tests.rs"]
 mod group_tests;
-
-/// A completed single receipt cannot pass a recovered request for independent readers.
-#[test]
-fn native_review_late_pair_requires_two_seats() {
-    let dir = tempfile::tempdir().unwrap();
-    let result = publish(
-        dir.path(),
-        &dir.path().join("review.json"),
-        &json!({"head":"fixture", "run_id":"run-fixture", "changed_paths":[],
-            "required_review_pair":true}),
-        &json!({"status":"completed","run_id":"run-fixture"}),
-    );
-    assert_eq!(
-        result.unwrap_err(),
-        "review did not return the required independent pair"
-    );
-}

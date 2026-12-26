@@ -54,6 +54,7 @@ verdict=ACCEPT
 finding=''
 served="$family"
 case "$mode:$family" in
+    pair-wait:google) status=failed; reason=seat_queue_timeout ;;
     fallback:anthropic) status=failed; reason=harness_limit ;;
     wrong-family:anthropic) served=google ;;
     writer-family:anthropic) served=openai ;;
@@ -175,7 +176,24 @@ fn native_review_settings_and_commit_scopes() {
     config_mode("overflow");
     settings(1, &[]);
     review(&gpt, &[format!("{gpt} {base} fixture-google openai")]);
+
+    settings(2, &["anthropic", "google"]);
+    fs::write(&record_path, json!({"review_epoch":42}).to_string()).unwrap();
+    config_mode("pair-wait");
+    fs::write(&trace, "").unwrap();
+    let waiting = host.review_run(&gpt, None).unwrap();
+    assert_eq!(waiting["status"], "deferred_to_batch_seat", "{waiting}");
+    assert!(waiting["verdict"].is_null());
+    assert_eq!(waiting["review_comparisons"].as_array().unwrap().len(), 1);
+    assert_eq!(waiting["position"], 2);
     config_mode("");
+    fs::write(&trace, "").unwrap();
+    let resumed = host.review_run(&gpt, None).unwrap();
+    assert_eq!(resumed["verdict"], "ACCEPT", "{resumed}");
+    assert_eq!(
+        fs::read_to_string(&trace).unwrap().trim(),
+        format!("{gpt} {base} fixture-google openai anthropic")
+    );
 
     let claude = commit(&host, "claude-sonnet-5-6");
     settings(1, &["openai", "anthropic", "google"]);

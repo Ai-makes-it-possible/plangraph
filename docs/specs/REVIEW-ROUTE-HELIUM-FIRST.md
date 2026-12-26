@@ -17,6 +17,7 @@ requests beyond the ordinary window.
 
 Seat one family outside all writer families on cards without a credential part,
 including high and witness-required reviews (D-7461, D-7758, D-7765).
+D-7827 lets Claude vote on GPT's commits and GPT vote on Claude's commits, with one vote per range covering the exact head, a third family for guarded ranges, and planned seat membership whenever a pair is required.
 A card with a credential part and a card with `required_review_pair` seat two
 independent families using the required chain, and are refused when fewer than
 two are admitted. Credential reviews keep the Claude availability lock.

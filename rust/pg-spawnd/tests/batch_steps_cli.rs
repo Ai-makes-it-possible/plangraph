@@ -255,6 +255,40 @@ fn killed_batch_steps_resumes_with_original_session() {
 }
 
 #[test]
+fn waiting_batch_steps_resumes_the_same_head_without_a_new_write() {
+    let fixture = Fixture::new();
+    fixture.run("wait").receipt(
+        0,
+        json!({
+            "batch_key":"batch-1", "steps":fixture.steps(), "outcome":"waiting_for_review",
+            "head":format!("{:040x}", 1), "reason":"fixture seat unavailable", "next_try_ms":25000
+        }),
+    );
+    assert_eq!(fixture.rows().len(), 4);
+    fixture.run("after-wait").receipt(
+        0,
+        json!({
+            "batch_key":"batch-1", "steps":fixture.steps(), "outcome":"joined",
+            "train":"fixture-train", "manifest":"fixture-manifest"
+        }),
+    );
+    assert_eq!(
+        fixture.calls(),
+        [
+            "claim",
+            "worktree",
+            "write",
+            "fast_checks",
+            "review",
+            "review",
+            "push",
+            "ci_class",
+            "train_join"
+        ]
+    );
+}
+
+#[test]
 fn batch_steps_refuses_mismatched_or_uncertain_resume() {
     let fixture = Fixture::new();
     fixture.interrupt("after-review");

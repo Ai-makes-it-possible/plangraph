@@ -43,8 +43,8 @@ pub(super) fn writer_attempt(
     let prompt = super::blocked::prompt(record, &base, prompt);
     let prompt = prompt.as_ref();
     // A head whose gate could not run still needs to be checked on resume.
-    let mut checked_head = match record["fast_checks"]["status"].as_str() {
-        Some("busy" | "running" | "unavailable") => None,
+    let mut checked_head = match (recheck, record["fast_checks"]["status"].as_str()) {
+        (true, _) | (_, Some("busy" | "running" | "unavailable")) => None,
         _ => record["fast_checks"]["head"]
             .as_str()
             .or_else(|| {
@@ -230,20 +230,14 @@ pub(super) fn writer_attempt(
             record["review_wait_started"] = Value::Null;
             stage::record(record, "review", &head, started);
             driver.save(record).map_err(|error| (6, error))?;
-            let review = review?;
+            let mut review = review?;
             if review["status"] == "base_stale" {
                 base_retries += 1;
-                record["review_base_retry"] = review;
-                if base_retries >= REVIEW_TRIES {
-                    return Err((
-                        7,
-                        record["review_base_retry"]["reason"]
-                            .as_str()
-                            .unwrap_or("base_stale")
-                            .to_owned(),
-                    ));
+                record["review_base_retry"] = review.clone();
+                if base_retries < REVIEW_TRIES {
+                    continue;
                 }
-                continue;
+                review["status"] = json!(REVIEW_DEFERRED);
             }
             base_retries = 0;
             if review["status"] == REVIEW_DEFERRED {
@@ -264,8 +258,6 @@ pub(super) fn writer_attempt(
                 });
                 record["review_status"] = json!(REVIEW_DEFERRED);
                 record["review_causes"] = review["causes"].clone();
-                record["review_next_try"] = review["next_try"].clone();
-                record["review_wait_reason"] = review["reason"].clone();
                 record["status_line"] = json!("DEFERRED");
                 return Ok(0);
             }

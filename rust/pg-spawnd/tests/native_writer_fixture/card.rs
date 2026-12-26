@@ -19,10 +19,13 @@ pub(super) fn write_local_registry(home: &Path, repo: &Path) {
             "hosts": [{
                 "id": "fixture",
                 "transport": "local",
+                "aliases": [], "os":"linux", "state_dir":home.join(".local/state/plangraph"),
+                "session_mb":1,"roles":["implement","review"],
                 "writer_places": 1,
-                "repos": {"plangraph": {"root": repo}},
-                "caps": {"mem_floor_mb": 3000},
-                "warmup": {"ramp_mb": {"implement": 2048}}
+                "repos": {"plangraph": {"root":repo, "remote":"https://example.invalid/demo/repo.git",
+                    "worktrees_root":home.join("worktrees"),"import_roots":[],"cache_env":{}}},
+                "caps": {"max_runs":4,"max_writers":2,"max_seats":2,"max_sessions":5,"mem_floor_mb":3000},
+                "warmup": {"warmup_s":1,"ramp_mb": {"implement": 2048}}
             }]
         })
         .to_string(),
