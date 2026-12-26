@@ -231,6 +231,10 @@ fn only_router_and_l1_write_a_row() {
     let mut router = row("Source: operator; Closes: other:UNKNOWN");
     router["by"] = json!("operator");
     keeper.json("decision_rows", Some(router));
+    keeper.json(
+        "decision_rows",
+        Some(row("HOLD idle-claim other:UNKNOWN 1 2027-03-01T00:00:00Z")),
+    );
     for role in ["worker", "reviewer", "spawner", "system"] {
         let token = format!("fixture-principal-{role}");
         let digest = hash(&token);

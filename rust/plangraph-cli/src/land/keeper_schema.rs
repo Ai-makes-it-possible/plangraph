@@ -66,8 +66,8 @@ pub fn parse_latest(python: &dyn Fn() -> Command, text: &str) -> Result<u32, Str
         .map_err(|e| format!("the keeper registry reader printed no version: {e}"))
 }
 
-/// The keeper schema version at `rev`; 0 when the revision exists and has no schema file. A revision that
-/// is not a commit of this repository is an error: a bad `--base` or `--head` must not read as version 0.
+/// The latest Keeper schema at `rev`, or 0 when an existing commit has no schema file.
+/// Native revisions before `LATEST` declared their latest migration in `VERSION`.
 pub fn at(repo: &Path, rev: &str, python: &dyn Fn() -> Command) -> Result<u32, String> {
     git::out(
         repo,
@@ -100,10 +100,17 @@ pub fn at(repo: &Path, rev: &str, python: &dyn Fn() -> Command) -> Result<u32, S
     let version = std::str::from_utf8(&content)
         .ok()
         .and_then(|source| {
-            source
-                .lines()
-                .find_map(|line| line.strip_prefix("pub const VERSION: u32 = "))
+            let declaration = |name| {
+                source.lines().find_map(|line| {
+                    let rest = line.trim().strip_prefix("pub const ")?.strip_prefix(name)?;
+                    (rest.is_empty()
+                        || rest.starts_with(|ch: char| ch == ':' || ch.is_whitespace()))
+                    .then_some(rest)
+                })
+            };
+            declaration("LATEST").or_else(|| declaration("VERSION"))
         })
+        .and_then(|value| value.strip_prefix(": u32 = "))
         .and_then(|value| value.strip_suffix(';'))
         .and_then(|value| value.parse::<u32>().ok())
         .ok_or_else(|| format!("native Keeper migration version is unreadable at {rev}"))?;

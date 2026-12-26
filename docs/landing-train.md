@@ -873,9 +873,9 @@ workflow order. It accepts literal Cargo test commands and rejects malformed
 arguments before the caller constructs a PowerShell invocation.
 The spawner command uses the worker-core parser for both Windows job layouts.
 
-Native Keeper migrations also raise the effective schema version reported by
-`plangraph land-train keeper-schema`. Put the exact `MIGRATION` declaration
-on the protected GO for the reviewed head.
+The landing and deployment gates read native Keeper `LATEST` at each pinned
+revision, using `VERSION` for revisions that predate `LATEST`. Put the exact
+`MIGRATION` declaration on the protected GO for the reviewed head.
 
 When installing the writer PostgreSQL test fixture, the host deployment step
 passes the landed checkout to the installer for its Python client probe.

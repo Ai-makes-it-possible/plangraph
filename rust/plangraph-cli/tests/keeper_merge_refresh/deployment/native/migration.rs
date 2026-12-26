@@ -148,7 +148,7 @@ fn deployment_migration_apply_uses_a_separate_backup_login() {
     );
     let archive = root.join("archive");
     let stop_log = root.join("stop-attempted");
-    let apply = |decision, backup_login: &Path, fail_restore, fail_start| {
+    let apply = |decision: &str, backup_login: &Path, fail_restore, fail_start| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
         keeper.python_env(&mut command);
         prepend_tools(&mut command, &tools);
@@ -368,21 +368,32 @@ fn deployment_migration_apply_uses_a_separate_backup_login() {
     }
     reader.batch_execute("ROLLBACK").unwrap();
 
-    let historic = format!("| D-46 | project | {cell} | fixture | fixture |");
-    admin.execute("INSERT INTO decision_rows(id,project,line,kind,recorded_by) VALUES (46,'project',$1,'go','fixture-router')",
-        &[&historic]).unwrap();
-    let foreign = format!("| D-47 | other | {cell} | fixture | fixture |");
-    admin.execute("INSERT INTO decision_rows(id,project,line,kind,recorded_by) VALUES (47,'other',$1,'go','fixture-router')",
-        &[&foreign]).unwrap();
+    let principal = "INSERT INTO principals(name,role,projects,token_sha256,active) VALUES
+        ('fixture-holder','l1','[\"project\"]','fixture-holder',1)";
+    admin.batch_execute(principal).unwrap();
     keeper.configure(json!({"decision_source":"keeper"}));
-    let denied = apply("D-47", &backup_dsn_file, false, false);
-    assert!(!denied.status.success(), "{denied:?}");
-    assert!(
-        String::from_utf8_lossy(&denied.stderr)
-            .contains("migration GO must belong to the repository project"),
-        "{denied:?}"
-    );
-    let result = apply("D-46", &backup_dsn_file, false, false);
-    assert!(result.status.success(), "{result:?}");
-    assert!(String::from_utf8_lossy(&result.stdout).contains("already_installed"));
+    let router_required = "must be recorded by a router principal";
+    let wrong_project = "must belong to the repository project";
+    for (id, project, author, expected) in [
+        (46i64, "project", "router", "already_installed"),
+        (47, "other", "router", wrong_project),
+        (48, "project", "fixture-holder", router_required),
+        (49, "project", "", router_required),
+    ] {
+        let line = format!("| D-{id} | {project} | {cell} | router | fixture |");
+        admin.execute(
+            "INSERT INTO decision_rows(id,project,line,kind,recorded_by) VALUES ($1,$2,$3,'go',$4)",
+            &[&id, &project, &line, &author],
+        ).unwrap();
+        let result = apply(&format!("D-{id}"), &backup_dsn_file, false, false);
+        let success = id == 46;
+        assert_eq!(result.status.success(), success, "{result:?}");
+        let output = if success {
+            &result.stdout
+        } else {
+            &result.stderr
+        };
+        let message = String::from_utf8_lossy(output);
+        assert!(message.contains(expected), "{result:?}");
+    }
 }

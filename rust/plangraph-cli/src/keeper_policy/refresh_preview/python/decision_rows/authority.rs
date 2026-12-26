@@ -3,6 +3,7 @@ use super::store::{self, document, head, select};
 use super::{refused, visible, Object, Python, Result};
 use crate::{
     decision_ledger::digest,
+    keeper_policy::claim_activity::{hold_fields, seconds},
     land::{decision_go_statement, finish_row, go_statement},
 };
 use regex::Regex;
@@ -55,13 +56,14 @@ impl Row {
     }
 }
 
-/// Check close and GO references against existing items, including the direct-close form.
+/// Check item effects and retirement targets against the principal's projects.
 fn scoped_effects(
     py: &Python,
     conn: &Object<'_>,
     row: &Row,
     projects: &[String],
     log: &str,
+    hold_key: Option<&str>,
 ) -> Result<bool> {
     static OPERATOR: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)\b(?:source\s*:\s*operator\b|waiver\s*:|waives\s*:|waives-seats\s*:)")
@@ -96,6 +98,7 @@ fn scoped_effects(
         .method("list", &[&supersedes])?
         .decode_json()?;
     keys.extend(supersedes);
+    keys.extend(hold_key.map(str::to_owned));
     for text in [&row.text, &row.by, &row.why] {
         keys.extend(
             CLOSE
@@ -192,6 +195,27 @@ pub(super) fn append<'py>(
     if let Err(reason) = row.validate() {
         return refused(py, "validation", &reason);
     }
+    let hold_key = if let Some(mut fields) = hold_fields(&row.text) {
+        let invalid = "invalid claim hold: expected HOLD idle-claim KEY EPOCH EXPIRY";
+        let (Some(key), Some(epoch), Some(expiry), None) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            return refused(py, "validation", invalid);
+        };
+        if epoch.parse::<i64>().is_err()
+            || seconds(expiry).is_none()
+            || !py
+                .module("plangraph.keeper.context_sources")?
+                .attr("_KEY_RE")?
+                .method("fullmatch", &[&py.text(key)?])?
+                .truth()?
+        {
+            return refused(py, "validation", invalid);
+        }
+        Some(key)
+    } else {
+        None
+    };
     if row.kind == "go" {
         let (accepted, reason): (bool, String) = py
             .module("plangraph.keeper.store_runs")?
@@ -217,7 +241,7 @@ pub(super) fn append<'py>(
     let hash = digest([project, by, identity, why, kind].join("\n").as_bytes());
     let position = head(py, conn)?;
     let log = document(py, conn, &position)?;
-    if !router && !scoped_effects(py, conn, &row, projects, &log)? {
+    if !router && !scoped_effects(py, conn, &row, projects, &log, hold_key)? {
         return refused(
             py,
             "forbidden",

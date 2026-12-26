@@ -3,6 +3,42 @@ use super::keeper_schema_tests::{commit, python, registry};
 use super::require_migration::*;
 use std::collections::BTreeMap;
 
+/// A native migration rise reaches the PR-body gate even when the startup minimum stays put.
+#[test]
+fn latest_native_schema_requires_its_migration_line() {
+    use super::build_tests::g;
+    use super::keeper_schema::{at, rise};
+
+    let fx = Fx::new();
+    let repo = fx.path();
+    let registry = commit(&fx, Some(&registry(1..=29)));
+    g(repo, &["checkout", "-q", "--detach", &registry]);
+    let path = crate::keeper_deployment_schema::PATH;
+    std::fs::create_dir_all(repo.join(path).parent().unwrap()).unwrap();
+    let revision = |extra: &str| {
+        std::fs::write(
+            repo.join(path),
+            format!("pub const VERSION: u32 = 30;\n{extra}"),
+        )
+        .unwrap();
+        g(repo, &["add", path]);
+        g(repo, &["commit", "-qm", "native schema"]);
+        g(repo, &["rev-parse", "HEAD"])
+    };
+    let base = revision("");
+    let head = revision("pub const LATEST: u32 = 31;\n");
+    assert_eq!(at(repo, &base, &python), Ok(30));
+    assert_eq!(rise(repo, &base, &head, &python), Ok(Some(31)));
+    assert!(refused(&fx, &base, &head, "")
+        .unwrap_err()
+        .contains("needs one line `MIGRATION 31`"));
+    assert!(refused(&fx, &base, &head, "MIGRATION 31").is_ok());
+    let invalid = revision("pub const LATEST: u32 = invalid;\n");
+    assert!(at(repo, &invalid, &python)
+        .unwrap_err()
+        .contains("unreadable"));
+}
+
 fn refused(fx: &Fx, base: &str, head: &str, body: &str) -> Result<String, String> {
     check(fx.path(), base, head, body, &python)
 }

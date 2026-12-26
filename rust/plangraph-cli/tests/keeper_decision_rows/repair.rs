@@ -137,17 +137,19 @@ fn scoped_decisions_cannot_affect_existing_foreign_items_or_operator_rows() {
         "create_items",
         Some(json!({"items":[daemon::lane("ITEM"), foreign]})),
     );
-    for text in [
-        "Closes: other:ITEM",
-        "Supersedes: other:ITEM",
-        "withdraws D-14",
-        "withdraws D-15",
+    for (text, expected) in [
+        ("Closes: other:ITEM", 403),
+        ("Supersedes: other:ITEM", 403),
+        ("withdraws D-14", 403),
+        ("withdraws D-15", 403),
+        ("withdraws D-16", 200),
+        ("`HOLD idle-claim demo:ITEM 1 2027-03-01T00:00:00Z`", 200),
+        ("`HOLD idle-claim other:ITEM 1 2027-03-01T00:00:00Z`", 403),
+        ("HOLD idle-claim demo:ITEM old 2027-03-01T00:00:00Z", 400),
     ] {
         let (code, response) = keeper.post_as_holder("decision_rows", decision(text));
-        assert_eq!(code, 403, "{text}: {response}");
+        assert_eq!(code, expected, "{text}: {response}");
     }
-    let (code, response) = keeper.post_as_holder("decision_rows", decision("withdraws D-16"));
-    assert_eq!(code, 200, "{response}");
     assert!(keeper.json("decision_document", None)["document"]
         .as_str()
         .unwrap()

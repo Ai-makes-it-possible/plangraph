@@ -87,7 +87,7 @@ ledger, and keep the existing GO validation. Grant checks and the shadow decisio
 feed also use the configured source. Match the source across clients and the Keeper
 before resuming writers. A migration GO must bind the actual batch PR and head.
 Its project cell must be the repository name, such as `project`, or the full
-`owner/project`. The router records that approval through the Keeper's
+`owner/project`. The authenticated router principal must record that approval through the Keeper's
 `POST /v1/decision_rows` with `kind = "go"`. For a corrected finished GO with
 changed evidence, first withdraw or supersede the earlier GO in a decision row.
 On retry, `land-train finish` and `go-publish` use active GOs and refuse to
@@ -96,6 +96,8 @@ checks the withdrawn approval's PR, head, merge commit and CI run. A list
 in a withdrawal retires every named earlier decision, including live feeder
 grants, named merge-close grants, and idle-claim holds. A scoped writer needs
 authority over each decision in the list.
+An idle-claim hold must name a key, an integer epoch and an RFC 3339 expiry.
+An L1 can place a hold only on an item in its project scope. The router can hold any key.
 
 If startup cannot fetch the protected log, it reports the fallback and checks the
 last fetched `origin/main`. Keep the log-edit refusal active for the entire switch.

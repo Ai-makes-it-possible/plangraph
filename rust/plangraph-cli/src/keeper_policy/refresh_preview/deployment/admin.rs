@@ -60,6 +60,36 @@ fn exception_class(printed: &str) -> Option<String> {
     exception_line(printed).map(|line| line.split(':').next().unwrap_or_default().to_owned())
 }
 
+/// Require the authenticated author of the selected native GO to have the router role.
+fn require_router_author(
+    py: &refresh::Python,
+    conn: &refresh::Object<'_>,
+    number: u64,
+    line: &str,
+) -> refresh::Result<()> {
+    use refresh::python::decision_rows::store;
+    let refusal = "migration GO must be recorded by a router principal";
+    let author: Option<String> = store::select(
+        py,
+        conn,
+        "SELECT COALESCE((SELECT to_json(recorded_by)::text FROM decision_rows
+        WHERE id=? AND line=? AND kind='go'),'null')",
+        &[&py.json(&number)?, &py.text(line)?],
+    )?;
+    let author = author.filter(|name| !name.is_empty()).ok_or(refusal)?;
+    let principal = py
+        .module("plangraph.keeper.auth")?
+        .method("get_principal", &[conn, &py.text(&author)?])?;
+    if !principal.truth()? {
+        return Err(refusal.into());
+    }
+    py.module("plangraph.keeper.store")?
+        .attr("Store")?
+        .method("_require_role", &[&principal, &py.text("router")?])
+        .map(|_| ())
+        .map_err(|_| refusal.into())
+}
+
 /// Validate the protected GO and install the native schema under the existing Keeper locks.
 pub(crate) fn migrate(
     config: &Path,
@@ -119,7 +149,7 @@ pub(crate) fn migrate(
         .method("verifier_context", &[&cfg])?;
     let decisions = ctx.attr("decisions")?;
     let decision = py.text(decision)?;
-    let check_go = |from_ledger| {
+    let check_go = |ledger: Option<&refresh::Object<'_>>| {
         let rows = decisions.method("_rows_strict", &[])?;
         let canonical = decisions.method("_canonical", &[&decision])?;
         let id: Option<String> = canonical.decode_json()?;
@@ -132,11 +162,12 @@ pub(crate) fn migrate(
         if crate::decision_ledger::retired_ids(&document).contains(&number) {
             return Err("migration GO has been superseded or withdrawn".into());
         }
-        let cell = if from_ledger {
+        let cell = if let Some(conn) = ledger {
             let rows: BTreeMap<String, Vec<String>> = rows.decode_json()?;
             let Some([line]) = rows.get(&id).map(Vec::as_slice) else {
                 return Err("migration GO must identify one protected decision".into());
             };
+            require_router_author(&py, conn, number, line)?;
             let project = slug.rsplit('/').next().unwrap_or(slug);
             if !crate::decision_ledger::row_cells(line)
                 .is_some_and(|(_, scope)| scope == slug || scope == project)
@@ -157,7 +188,7 @@ pub(crate) fn migrate(
         crate::land::migration_declaration(cell.trim(), slug, pr, head, LATEST)
     };
     if !from_ledger {
-        py.with(&decisions.method("snapshot", &[])?, |_| check_go(false))?;
+        py.with(&decisions.method("snapshot", &[])?, |_| check_go(None))?;
     }
     let pg = py.module("plangraph.keeper.db_pg")?;
     let admin = &database.admin;
@@ -199,7 +230,7 @@ pub(crate) fn migrate(
                         .attr("_local")?
                         .attr("snapshot")?
                         .method("__setitem__", &[&py.text("text")?, &py.text(&document)?])?;
-                    check_go(true)
+                    check_go(Some(&conn))
                 })?;
             }
             let before = scalar("SELECT COALESCE(MAX(seq),0) FROM events")?;

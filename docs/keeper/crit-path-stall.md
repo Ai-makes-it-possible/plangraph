@@ -45,7 +45,9 @@ message to the same recipients. At six hours, release is eligible for priorities
 9 and 10. In shadow mode the digest reports `would_release`.
 
 A protected decision can hold an exact epoch with the cell
-`HOLD idle-claim PROJECT:KEY EPOCH UTC-EXPIRY`. A later withdrawal or supersession
+`HOLD idle-claim PROJECT:KEY EPOCH UTC-EXPIRY`. The Keeper ledger validates new
+holds and checks the held item's project against an L1 writer's scope.
+A later withdrawal or supersession
 retires the hold even when its D-id appears later in a list. A malformed hold naming the claim
 leaves its eligibility unreadable. The release rechecks the live claim and
 repository refs after the external reads. Keeper fetches and parses the
