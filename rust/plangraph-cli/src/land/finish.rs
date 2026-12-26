@@ -14,6 +14,7 @@ use crate::keeper_commit_map::Aliases;
 use crate::wait::{Options, Outcome};
 use crate::wait_ci::{latest_run, Run};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -41,6 +42,11 @@ pub struct Finish {
 /// Everything `finish` does outside its own memory, so that a test can stand in for GitHub,
 /// the keeper and the clock while git runs for real.
 pub trait Host {
+    /// Resolve retired decision IDs using the checkout's Keeper policy.
+    fn retired_decisions(&self, repo: &Path, text: &str) -> Result<BTreeSet<u64>, String> {
+        crate::decision_ledger::retired_ids(repo, text)
+    }
+
     /// Read aliases for the landed project; local fakes use identity resolution by default.
     fn commit_aliases(&self, _project: &str) -> Result<Aliases, String> {
         Ok(Aliases::default())
@@ -279,7 +285,7 @@ pub fn finish(f: &Finish, host: &mut dyn Host) -> Result<Vec<String>, String> {
     let changelog = show(host, CHANGELOG)?;
     // Resume the existing row unless main has taken its decision ID.
     let mut stale = None;
-    let found = match resume::find_row(&log, f.pr, &landed)? {
+    let found = match resume::find_row(log.lines(), f.pr, &landed)? {
         Some((decision, cell)) => Some((decision, cell, Stage::Merged)),
         None => match resume::pushed_row(host, &f.data_repo, f.pr, &landed)? {
             Some((decision, _, Stage::Pushed { branch, .. }))

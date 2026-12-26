@@ -1,7 +1,8 @@
 //! Where an earlier `land-train finish` of the same train stopped: a GO row already on the data
 //! repository's main, a pushed row branch whose PR did not merge, or keys already closed. A rerun
-//! continues from there and never writes a second row or decision id for the train.
+//! continues from there or resumes from the active GO in the Keeper.
 use super::{close, git, keeper, row, Finish, Host, Landed, BASE};
+use crate::decision_ledger;
 use crate::land::finish_row::{Go, DECISIONS_LOG};
 use crate::land::go_statement;
 use regex::Regex;
@@ -37,13 +38,13 @@ impl Stage {
 }
 
 /// Prefer a literal GO over a mapped GO and require proof of the verified merge.
-pub(super) fn find_row(
-    log: &str,
+pub(super) fn find_row<'a>(
+    lines: impl Iterator<Item = &'a str>,
     pr: u64,
     landed: &Landed,
 ) -> Result<Option<(u64, String)>, String> {
     let row =
-        log.lines()
+        lines
             .filter_map(|line| {
                 let mut cells = line.strip_prefix("| D-")?.split('|').map(str::trim);
                 let id = cells.next()?.parse().ok()?;
@@ -100,7 +101,7 @@ pub(super) fn pushed_row(
     };
     host.run(git(data_repo, &["fetch", "-q", "origin", &branch]))?;
     let log = host.run(git(data_repo, &["show", &format!("{sha}:{DECISIONS_LOG}")]))?;
-    let (decision, cell) = find_row(&log, pr, landed)?.ok_or_else(|| {
+    let (decision, cell) = find_row(log.lines(), pr, landed)?.ok_or_else(|| {
         format!(
             "{branch} carries no GO row for #{pr} at {}: remove it or finish by hand",
             landed.head
@@ -132,11 +133,16 @@ pub(in super::super) fn finish_keeper(
     f: &Finish,
     host: &mut dyn Host,
     document: impl FnOnce() -> Result<String, String>,
-    record: impl FnOnce(&str, &str, &str) -> Result<crate::decision_ledger::Recorded, String>,
+    record: impl FnOnce(&str, &str, &str) -> Result<decision_ledger::Recorded, String>,
 ) -> Result<Vec<String>, String> {
     let landed = super::read_landed(f, host, false)?;
     let text = document()?;
-    let found = find_row(&text, f.pr, &landed)?;
+    let retired = host.retired_decisions(&f.repo, &text)?;
+    let found = find_row(
+        decision_ledger::active_lines(&text, &retired),
+        f.pr,
+        &landed,
+    )?;
     let cell = found
         .as_ref()
         .map(|(_, cell)| cell.clone())
@@ -160,6 +166,9 @@ pub(in super::super) fn finish_keeper(
         vec![format!("D-{id} GO #{} already in the Keeper", f.pr)]
     } else {
         let saved = record(&landed.project, &f.by, &cell)?;
+        if retired.contains(&saved.id) {
+            return Err(format!("D-{} is withdrawn or superseded", saved.id));
+        }
         vec![format!("D-{} in the Keeper seq {}", saved.id, saved.seq)]
     };
     close::record_and_close(f, host, &landed.project, &landed.keys, lines)

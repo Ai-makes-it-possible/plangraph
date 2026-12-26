@@ -392,7 +392,8 @@ A paged GitHub observation requires a JSON page, including an empty array when t
    --exclude <previous main>`, which must answer `accept`.
 3. With `--apply` and the default source, it commits the row and changelog on `land/d<n>-go-<pr>`
    in a temporary data worktree and merges the pull request after `--data-workflow` turns green.
-   With the Keeper source, it confirms the existing row or appends it and reads it back.
+   With the Keeper source, it confirms the active row or appends it and reads it back.
+   A later withdrawal or supersession removes the earlier GO from finish selection.
    The [decision source configuration](decision-record.md) also controls `decision record`
    and the computed GO publisher.
 4. It writes one deploy evidence row per key and `--deploy` (l1 role). It then runs
@@ -401,7 +402,8 @@ A paged GitHub observation requires a JSON page, including an empty array when t
    A failed evidence write is reported and the other writes go on. The close
    pass waits until every delivered key has its deployment evidence.
 
-Run it again after any failure: it resumes and never writes a second row or decision id. A GO row
+Run it again after any failure to resume. An active Keeper GO keeps its decision ID on retry.
+When an earlier Keeper GO has been withdrawn, finish can use its correction. A GO row
 for the same PR, head and merge already on the data main is reused (its cell is checked again); a pushed
 `land/d<n>-go-<pr>` branch is merged through its open PR (or a new one) with its own D-id, unless
 another row took that D-id on the data main meanwhile: then the row is written again with a fresh

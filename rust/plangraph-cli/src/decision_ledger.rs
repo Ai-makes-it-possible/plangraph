@@ -3,7 +3,10 @@ use crate::{keeper_events::Client, land::finish_row};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 pub(crate) mod transfer;
 
 const DOCUMENT_LIMIT: u64 = 64 * 1024 * 1024;
@@ -148,6 +151,38 @@ pub(crate) fn read_document(home: &Path, env: &BTreeMap<String, String>) -> Resu
         .as_str()
         .map(str::to_owned)
         .ok_or_else(|| format!("Keeper decision source, profile {profile}: document missing"))
+}
+
+/// Apply the Keeper's retirement rules to the same document the caller uses for GO selection.
+pub(crate) fn retired_ids(repo: &Path, text: &str) -> Result<BTreeSet<u64>, String> {
+    use pyo3::{prelude::*, types::PyList};
+
+    let retired: BTreeMap<String, String> = Python::attach(|py| {
+        let path = py.import("sys")?.getattr("path")?.cast_into::<PyList>()?;
+        path.insert(0, repo.join("src").to_string_lossy().as_ref())?;
+        let adapter = py.import("plangraph.keeper.evidence_decisions");
+        path.del_item(0)?;
+        let adapter = adapter?;
+        let rows = adapter.call_method1("parse_rows", (text,))?;
+        adapter.call_method1("superseded_map", (rows,))?.extract()
+    })
+    .map_err(|error| format!("Keeper decision retirement: {error}"))?;
+    Ok(retired
+        .keys()
+        .filter_map(|id| id.strip_prefix("D-")?.parse().ok())
+        .collect())
+}
+
+/// Preserve document order while removing withdrawn and superseded decision rows.
+pub(crate) fn active_lines<'a>(
+    text: &'a str,
+    retired: &'a BTreeSet<u64>,
+) -> impl Iterator<Item = &'a str> {
+    text.lines().filter(|line| {
+        row_cells(line)
+            .and_then(|(id, _)| id.parse().ok())
+            .is_none_or(|id| !retired.contains(&id))
+    })
 }
 
 /// Resolve home using the same effective environment as the CLI.

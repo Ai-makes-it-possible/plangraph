@@ -2,6 +2,49 @@
 use super::*;
 use crate::decision_ledger::Recorded;
 
+/// A withdrawn GO with incorrect merge proof gives way to its active replacement.
+#[test]
+fn keeper_finish_reuses_the_correction_to_a_withdrawn_go() {
+    let fx = fixture();
+    let stale = format!("GO #1347 GO-HEAD {HEAD} merged as {PREVIOUS} (CI 1 green)");
+    let corrected = format!("GO #1347 GO-HEAD {HEAD} merged as {MERGE} (CI 47488100687 green)");
+    // Put the withdrawn row first so it would win the existing binding preference.
+    let document = format!(
+        "{LOG}| D-8000 | plangraph | {stale} |\n\
+         | D-8001 | plangraph | Withdraws D-08000. |\n\
+         | D-8002 | plangraph | {corrected} |\n\
+         ```markdown\n| D-8003 | plangraph | Withdraws D-8002. |\n```\n"
+    );
+    for apply in [false, true] {
+        let mut host = Fake::new();
+        let result = finish_keeper(
+            &args(&fx, apply),
+            &mut host,
+            || Ok(document.clone()),
+            |_, _, _| panic!("Keeper finish attempted to publish another GO"),
+        )
+        .unwrap();
+        assert!(result[0].contains("D-8002 GO #1347 already in the Keeper"));
+        assert!(host.called(&["go-row", "check", &corrected]));
+        assert_eq!(host.called(&["merge-close"]), apply);
+    }
+
+    let withdrawn = format!(
+        "{LOG}| D-8000 | plangraph | {stale} |\n\
+         | D-8001 | plangraph | Withdraws D-8000. |\n"
+    );
+    let mut host = Fake::new();
+    let refusal = finish_keeper(
+        &args(&fx, true),
+        &mut host,
+        || Ok(withdrawn),
+        |_, _, _| Ok(Recorded { id: 8000, seq: 42 }),
+    )
+    .unwrap_err();
+    assert_eq!(refusal, "D-8000 is withdrawn or superseded");
+    assert!(!host.called(&["merge-close"]));
+}
+
 /// Preview writes nothing, apply records the GO, and restart uses the stored identity.
 #[test]
 fn keeper_finish_previews_applies_and_reuses_the_published_row() {

@@ -90,6 +90,8 @@ Its project cell must be the repository name, such as `project`, or the full
 `owner/project`. The router records that approval through the Keeper's
 `POST /v1/decision_rows` with `kind = "go"`. For a corrected finished GO with
 changed evidence, first withdraw or supersede the earlier GO in a decision row.
+On retry, `land-train finish` checks the active GO and refuses a Keeper receipt
+that identifies a withdrawn or superseded row.
 
 If startup cannot fetch the protected log, it reports the fallback and checks the
 last fetched `origin/main`. Keep the log-edit refusal active for the entire switch.

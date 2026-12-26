@@ -17,8 +17,10 @@ fn keeper_migration_go_matches_only_the_batch_head_and_project() {
     let foreign = approval(2, "other", 45, &batch_head);
     let wrong_head = approval(3, "name", 45, &evidence.head);
     let wrong = train + &foreign + &wrong_head;
-    let select =
-        |text: &str| super::go_land::ledger_migration_row(text, &evidence, 45, &batch_head);
+    let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let select = |text: &str| {
+        super::go_land::ledger_migration_row(&checkout, text, &evidence, 45, &batch_head)
+    };
     assert!(select(&wrong)
         .unwrap_err()
         .contains("bound to the batch PR and head"));
@@ -31,6 +33,15 @@ fn keeper_migration_go_matches_only_the_batch_head_and_project() {
         select(&format!("{batch}{}", approval(5, "name", 45, &batch_head)))
             .unwrap_err()
             .contains("multiple")
+    );
+    let retired = format!("{batch}| D-6 | name | Withdraws D-4. | router | |\n");
+    assert!(select(&retired)
+        .unwrap_err()
+        .contains("bound to the batch PR and head"));
+    let corrected = approval(7, "name", 45, &batch_head);
+    assert_eq!(
+        select(&(retired + &corrected)).unwrap(),
+        corrected.trim_end()
     );
 }
 
@@ -155,8 +166,17 @@ fn keeper_migration_ignores_the_supplied_go_file() {
             }),
         )],
         |env| {
-            let error = super::go_land::migration_row(dir.path(), env, &land, &evidence, 45, &head)
-                .unwrap_err();
+            let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let error = super::go_land::migration_row(
+                dir.path(),
+                &checkout,
+                env,
+                &land,
+                &evidence,
+                45,
+                &head,
+            )
+            .unwrap_err();
             assert!(error.contains("bound to the batch PR and head"), "{error}");
         },
     );

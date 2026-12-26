@@ -220,7 +220,7 @@ fn merge(home: &Path, repo: &Path, land: &Land, evidence: &Evidence) -> Result<(
         .arg(approval_file);
     if evidence.keeper_schema.head > evidence.keeper_schema.base {
         let env = crate::env::configured_process()?;
-        let row = migration_row(home, &env, land, evidence, batch_pr, batch_head)?;
+        let row = migration_row(home, repo, &env, land, evidence, batch_pr, batch_head)?;
         if row.contains("EXCEPTION:main-red-fix") {
             return Err("computed landing requires green main".into());
         }
@@ -247,6 +247,7 @@ fn merge(home: &Path, repo: &Path, land: &Land, evidence: &Evidence) -> Result<(
 /// Find the approved batch binding in the selected decision source.
 pub(super) fn migration_row(
     home: &Path,
+    repo: &Path,
     env: &BTreeMap<String, String>,
     land: &Land,
     evidence: &Evidence,
@@ -259,17 +260,19 @@ pub(super) fn migration_row(
         return std::fs::read_to_string(path).map_err(|e| format!("migration GO row: {e}"));
     }
     let text = decision_ledger::read_document(home, env)?;
-    ledger_migration_row(&text, evidence, batch_pr, batch_head)
+    ledger_migration_row(repo, &text, evidence, batch_pr, batch_head)
 }
 
-/// Find one migration approval for the batch being landed and its exact head.
+/// Find one active Keeper migration approval for the batch being landed and its exact head.
 pub(super) fn ledger_migration_row(
+    repo: &Path,
     text: &str,
     evidence: &Evidence,
     batch_pr: u64,
     batch_head: &str,
 ) -> Result<String, String> {
-    let mut matching = text.lines().filter(|line| {
+    let retired = crate::decision_ledger::retired_ids(repo, text)?;
+    let mut matching = crate::decision_ledger::active_lines(text, &retired).filter(|line| {
         let project = evidence.repo.rsplit('/').next().unwrap_or(&evidence.repo);
         if !crate::decision_ledger::row_cells(line)
             .is_some_and(|(_, scope)| scope == project || scope == evidence.repo)
