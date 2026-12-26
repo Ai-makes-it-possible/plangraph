@@ -20,6 +20,16 @@ field list below applies to complex items.
 
 `Why:` and `How:` are the keeper's own labels; the other fields are labelled lines under `How:`.
 
+Every item and every brief, small or complex, has these lines before the work. One that cannot
+fill them is not ready.
+
+- `Serves:` the wish of the owner, as the key of its `WISH-` item. Without a fitting wish ask the
+  overseer and invent none.
+- `Chain:` trigger -> each step with its program -> the visible result.
+- `Takes in:` what, from which `path::Symbol`.
+- `Gives:` what, to which `path::Symbol`.
+- `Replaces:` the old way, removed in the same batch, or `nothing`.
+
 | Field | Content |
 |---|---|
 | Why | what happens, measured: date, run or file, number, whom it stops |
