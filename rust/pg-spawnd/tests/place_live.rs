@@ -125,6 +125,8 @@ fn decisions(root: &Path) -> Vec<Value> {
 
 #[path = "place_live/evidence.rs"]
 mod evidence;
+#[path = "../../test_support/python.rs"]
+mod test_python;
 
 /// Live ranking uses the same chooser for writers, reviews and sessions.
 #[test]

@@ -18,6 +18,9 @@ host profile. It fixes local hardware at one writer place and supplies a
 build-drive mount on debug Linux or a pinned legacy Cargo target on other
 builds, so disk refusal checks are independent of the runner's setup.
 
+Registered managed seat spawns use the [live chooser](host-tools.md#live-placement)
+for CPU, memory and disk admission. A full candidate set returns one refusal.
+The rules below describe standalone overflow and its memory-based fallback.
 Healthy, fresh targets are ranked by available RAM above their floor, then name.
 The overflow routing file supplies `hosts`, the `public_repos` allowlist and
 the orchestration thresholds below; legacy local limit overrides are ignored. A repository absent from the allowlist

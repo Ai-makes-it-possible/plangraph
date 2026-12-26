@@ -156,3 +156,205 @@ fn log_failure_preserves_the_choice() {
         assert!(fleet.root.path().join("admission-ledger.json").is_file());
     }
 }
+
+/// The managed spawn entry point refuses a full fleet and sends a card only once to a free worker.
+#[test]
+fn managed_spawn_uses_live_cpu_placement() {
+    let fleet = Fleet::new(&["worker"]);
+    let root = fleet.root.path();
+    let registry = root.join("config/plangraph/hosts.json");
+    let mut hosts: Value = serde_json::from_slice(&fs::read(&registry).unwrap()).unwrap();
+    let repo = root.join("checkout");
+    fs::create_dir(&repo).unwrap();
+    let checkout = json!({
+        "root":repo, "worktrees_root":root.join("work"), "remote":"origin",
+        "import_roots":[], "cache_env":{}
+    });
+    hosts["public_repos"] = json!(["plangraph"]);
+    for index in 0..2 {
+        hosts["hosts"][index]["repos"]["plangraph"] = checkout.clone();
+        hosts["hosts"][index]["caps"]["min_free_gb"] = json!(0);
+    }
+    hosts["hosts"][0]["caps"]["max_load_per_core"] = json!(0.000001);
+    fs::write(&registry, hosts.to_string()).unwrap();
+
+    let release = root.join(".local/state/plangraph");
+    fs::create_dir_all(&release).unwrap();
+    fs::write(
+        release.join("release-built-tree.json"),
+        json!({
+            "schema":2, "activated_head":"0".repeat(40),
+            "binaries":{"pg-spawnd":{}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    fleet.host("origin", 0.0, 0, 0, Some(80 << 30));
+    let ready = root.join(".local/state/plangraph/host-ready");
+    fs::create_dir_all(&ready).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        root.join("ssh"),
+        r#"#!/bin/sh
+for arg do previous=$last; last=$arg; done
+case "$previous" in
+  --host-id) exec cat "$FIXTURE_FLEET/$last.json" ;;
+esac
+case "$last" in
+  'mktemp -d') test ! -f "$FIXTURE_FLEET/fail-staging" || exit 1; printf '%s\n' /fixture/staging ;;
+  *PLANGRAPH_RECEIPT_*)
+    printf '%s\n' "$previous" >> "$FIXTURE_FLEET/starts"
+    begin=$(printf '%s' "$last" | sed -n 's/.*\(PLANGRAPH_RECEIPT_[a-z0-9]*_BEGIN\).*/\1/p')
+    end=${begin%_BEGIN}_END
+    printf '%s\n%s\n%s\n' "$begin" '{"run_id":"run-fixture","status":"running","role":"review"}' "$end"
+    ;;
+esac
+"#,
+    );
+    pg_worker_core::executable_test_support::write_executable(
+        root.join("scp"),
+        "#!/bin/sh\nexit 0\n",
+    );
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_pg-spawnd"), root.join("pg-spawnd")).unwrap();
+
+    let spawn = |load, subject: &str| {
+        fleet.host("worker", load, 0, 0, Some(80 << 30));
+        for host in ["origin", "worker"] {
+            let filename = format!("{host}.json");
+            let mut report: Value =
+                serde_json::from_slice(&fs::read(root.join("host-ready").join(&filename)).unwrap())
+                    .unwrap();
+            report["checked_at"] = json!(chrono::Utc::now().to_rfc3339());
+            report["mem_available_mb"] = json!(30000);
+            report["live_runs"] = json!(0);
+            if host == "worker" && subject == "unserved harness" {
+                report["served_legs_checked_at"] = json!(pg_worker_core::fleet_collect::now());
+                report["served_legs"] =
+                    json!({"fixture-leg":{"served":false,"reason":"fixture harness unavailable"}});
+            }
+            fs::write(ready.join(filename), report.to_string()).unwrap();
+        }
+        let card = json!({"repo":repo, "title":subject}).to_string();
+        let fixture = fleet.command(&[]);
+        let mut command = super::test_python::command();
+        super::test_python::copy_command_env(&fixture, &mut command);
+        if subject == "pinned origin" {
+            command.env("PLANGRAPH_PLACED_HOST", "origin");
+        }
+        command
+            .current_dir(&repo)
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .env("PLANGRAPH_SUPERVISOR_SCOPE", "0")
+            .env("PLANGRAPH_DISK_FLOOR_GB", "0")
+            .env("PLANGRAPH_ADMISSION_WAIT_S", "0")
+            .args(["-c", SPAWN_FIXTURE, "--state"])
+            .arg(root)
+            .args([
+                "spawn",
+                "--json",
+                "--card",
+                &card,
+                "--role",
+                "review",
+                "--leg",
+                "fixture-leg",
+                "fixture",
+            ])
+            .output()
+            .unwrap()
+    };
+
+    let refused = spawn(48.0, "full");
+    let log = root.join("placement/decisions.jsonl");
+    assert!(log.is_file(), "spawn bypassed live placement: {refused:?}");
+    let rows = decisions(root);
+    assert!(rows[0]["decision"]["host"].is_null(), "{rows:?}");
+    for host in ["origin", "worker"] {
+        assert!(
+            rows[0]["decision"]["refusals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["host"] == host
+                    && row["reason"].as_str().unwrap().contains("load/core")),
+            "{rows:?}"
+        );
+    }
+    assert!(!refused.status.success(), "{refused:?}");
+    let refused: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    let reason = refused["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("worker:") && reason.contains("load/core"),
+        "{refused}"
+    );
+    assert!(!root.join("starts").exists());
+    let ledger = root.join("admission-ledger.json");
+    assert!(!ledger.exists(), "refusal reserved capacity");
+
+    for (subject, reason) in [
+        ("pinned origin", "origin:"),
+        ("unserved harness", "fixture harness unavailable"),
+    ] {
+        let refused = spawn(0.0, subject);
+        assert!(!refused.status.success(), "{refused:?}");
+        assert!(
+            String::from_utf8_lossy(&refused.stdout).contains(reason),
+            "{refused:?}"
+        );
+        assert!(!root.join("starts").exists(), "{subject}");
+    }
+
+    hosts["public_repos"] = json!([]);
+    fs::write(&registry, hosts.to_string()).unwrap();
+    let private = spawn(0.0, "private checkout");
+    assert!(!private.status.success(), "{private:?}");
+    assert!(!root.join("starts").exists(), "{private:?}");
+    hosts["public_repos"] = json!(["plangraph"]);
+    fs::write(&registry, hosts.to_string()).unwrap();
+
+    let fail_staging = root.join("fail-staging");
+    fs::write(&fail_staging, "").unwrap();
+    let rejected = spawn(0.0, "admitted");
+    assert!(!rejected.status.success(), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("remote staging failed"),
+        "{rejected:?}"
+    );
+    assert!(!root.join("starts").exists());
+    let reservations: Value = serde_json::from_slice(&fs::read(&ledger).unwrap()).unwrap();
+    assert_eq!(reservations, json!({}), "{reservations}");
+    fs::remove_file(fail_staging).unwrap();
+
+    for _ in 0..2 {
+        let started = spawn(0.0, "admitted");
+        assert!(started.status.success(), "{started:?}");
+        let record: Value = serde_json::from_slice(&started.stdout).unwrap();
+        assert_eq!(record["host"], "worker", "{record}");
+        assert_eq!(record["placement"]["free_mb"], 30000, "{record}");
+        let reservation = record["placement"]["reservation_id"].as_str().unwrap();
+        let reservations: Value = serde_json::from_slice(&fs::read(&ledger).unwrap()).unwrap();
+        assert_eq!(reservations.as_object().unwrap().len(), 1, "{reservations}");
+        assert_eq!(reservations[reservation]["reservation"]["host"], "worker");
+    }
+    assert_eq!(fs::read_to_string(root.join("starts")).unwrap(), "worker\n");
+}
+
+const SPAWN_FIXTURE: &str = r#"
+import asyncio
+import faulthandler
+faulthandler.dump_traceback_later(15, exit=True)
+from unittest.mock import patch
+from plangraph.spawner import cli, host_ready, seat_spawn
+
+async def local_start(*args, **kwargs):
+    return dict(run_id='run-local', status='completed', role='review', host='origin', exit_code=0)
+
+async def call_inline(function, /, *args, **kwargs):
+    return function(*args, **kwargs)
+
+with patch.object(cli, 'live_runner', return_value=True), \
+     patch.object(asyncio, 'to_thread', call_inline), \
+     patch.object(host_ready, 'local_disk_admission', return_value=(None, None)), \
+     patch.object(seat_spawn, 'fresh_spawn', local_start):
+    raise SystemExit(cli.main())
+"#;

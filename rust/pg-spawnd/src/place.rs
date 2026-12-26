@@ -11,6 +11,7 @@ use std::{
 };
 
 mod live;
+mod managed;
 pub(crate) use live::enrich_probe;
 
 const USAGE: &str = "usage: pg-spawnd place --json --readings FILE [--log FILE]\n       pg-spawnd place --live --class writer|reviewer|research|session --hosts a,b,c --run-id RUN [--log FILE]\n       pg-spawnd place --refresh";
@@ -21,6 +22,9 @@ const ROUTE_LOG_BYTES: u64 = 4 * 1024 * 1024;
 pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
     match args {
         [flag] if flag == "--refresh" => return live::refresh(out),
+        [flag, mode, rest @ ..] if flag == "--live" && mode == "--managed" => {
+            return managed::execute(rest, out);
+        }
         [flag, rest @ ..] if flag == "--live" => return live::execute(rest, out),
         [flag] if matches!(flag.as_str(), "--help" | "-h") => {
             return writeln!(out, "{USAGE}").map_err(|error| error.to_string());

@@ -474,6 +474,11 @@ hosts. Session previews read outstanding reservations without taking one or
 reconciling run records. Forwarded sessions carry the origin's placement ID and
 readiness to the target. The target checks its own resources, including Windows
 free physical RAM when required, and records its decision under the same ID.
+Managed seat spawns apply the same live resource checks to the local computer
+and the eligible workers. The origin reserves capacity once and repeated
+identical requests reuse the origin receipt. A failed start releases the
+reservation. The adapter still applies the public-repository allowlist,
+checkout pins and per-leg readiness before dispatch.
 Live choices and refresh requests
 apply the coordinator's worker liveness and maintenance holds.
 

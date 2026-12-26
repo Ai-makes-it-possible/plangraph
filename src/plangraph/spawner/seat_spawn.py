@@ -381,13 +381,6 @@ def admit(service, options, *, card=None, preview=False):
         if row['ok'] is not True:
             return 'local readiness failed'
         return None if row['fresh'] else 'local readiness stale'
-    if (not (remote_first or compare_local) and not disk
-            and not overflow.memory_refusal(memory, role_mb, floor)
-            and not local_readiness_refusal(public=False)):
-        if native or placed:
-            options['_placement'] = dict(host=local, reason=os.environ.get(
-                'PLANGRAPH_PLACEMENT_REASON', 'local room'), free_mb=memory)
-        return use_local()
     public = overflow.repos_public(config, repo, (card or {}).get('diff_ref'))
     def load_rows():
         rows = overflow.apply_worker_refusals(overflow.ready_records(config, role), state)
@@ -445,6 +438,8 @@ def admit(service, options, *, card=None, preview=False):
         # The remote has no benchmark rows to satisfy a strict bench routing the controller already did.
         if options.get(key) and not (key == 'require_bench' and options.get('benchmark') is not None):
             flags.append('--' + key.replace('_', '-'))
+    live = options['_placement'] = json.loads(overflow.subprocess.check_output([__import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'place', '--live', '--managed', str(state)], timeout=30, input=json.dumps([role, local, disk or local_readiness_refusal(public), {name: row.get('refusal') or overflow.readiness_leg_refusal(row, selected_leg) for name, row in rows.items()} if public and not pinned_cwd else {}, str(selected or repo) if named else None, preview or placed, [card, role, selected_leg, str(repo), options.get('prompt'), flags]]).encode())) if config.get('registry') and local_host else {}
+    if live and (receipt := live.pop('receipt', None)): return receipt
     try:
         while True:
             if queued is not None and _queue_status(service, queued) != 'queued':
@@ -457,14 +452,14 @@ def admit(service, options, *, card=None, preview=False):
                                        last_resort=(development_last_resort or
                                                     (orchestration_only and explicit_cwd and role == 'implement'))
                                        and not local_repository_review,
-                                       remote_required=remote_required, leg=selected_leg)
+                                       remote_required=remote_required, leg=selected_leg) if not live else overflow.Decision(live['host'] if live['host'] != local else None, live['reason'])
             if orchestration_only and explicit_cwd and decision.host is None and not public:
                 decision = overflow.Decision(None, decision.reason + '; explicit cwd cannot be placed: repository is not public')
-            placement = dict(host=decision.host or (None if remote_required else local), reason=decision.reason,
+            placement = live or dict(host=decision.host or (None if remote_required else local), reason=decision.reason,
                              free_mb=rows[decision.host]['mem_available_mb'] if decision.host else memory)
             if preview:
                 return dict(placement, overflow_remote=True) if decision.host else placement
-            if ((compare_local or (native and queued is not None and not remote_first))
+            if (live and live['host'] == local) or ((decision.reason == 'local room' or compare_local or (native and queued is not None and not remote_first))
                     and decision.host is None and not health and not overflow.memory_refusal(memory, role_mb, floor)):
                 if (settled := release_queue()) is not None:
                     return settled
@@ -511,12 +506,6 @@ def admit(service, options, *, card=None, preview=False):
                         selected, disk = disk_admission()
                         health = local_health(disk)
                         rows = load_rows()
-                        if not capacity_wait and not health and not overflow.memory_refusal(memory, role_mb, floor):
-                            taken = _close_queue(service, queued)
-                            if taken is not None:
-                                return taken
-                            if native: options['_placement'] = dict(host=local, reason='local room', free_mb=memory)
-                            return use_local()
                         continue
                     if target_refusal is None:
                         return _close_queue(service, queued, **placement_refusal(
@@ -577,13 +566,14 @@ def admit(service, options, *, card=None, preview=False):
                     record['wait_cmd'] = spawn_command('wait', record['run_id'])
                 record.setdefault('status', 'unknown')
                 break
+            if live: raise SpawnRefused(refusal)
             rows[name]['refusal'] = keep_lane(held, name, refusal)
     except Exception as exc:
         if queued is not None:
             _close_queue(service, queued, status='failed', exit_code=1, reason='admission_failed',
                          error=f'admission failed: {type(exc).__name__}')
         raise
-    if remote_first or compare_local:
+    if live or remote_first or compare_local:
         record.update(host=placement['host'], placement=placement)
     record.setdefault('role', role or 'implement')
     record.setdefault('started', time.time())
@@ -620,6 +610,7 @@ class SeatSpawnMixin:
     def admit_spawn(self, options, *, card=None):
         """Check admission and persist any queued or remote run through the service."""
         record = admit(self, options, card=card)
+        if record and record.pop('_placement_replay', False): return record
         if record is not None and 'seat_group' in record:
             from .seat_artifact import save_remote_review_group
             save_remote_review_group(self, record)
@@ -668,7 +659,7 @@ class SeatSpawnMixin:
                         record = await native_spawn(self, card, options)
                         break
                     except WriterPlaceUnavailable as exc:
-                        if os.environ.get('PLANGRAPH_PLACED_HOST'):
+                        if options.get('_placement', {}).get('reservation_id') or os.environ.get('PLANGRAPH_PLACED_HOST'):
                             record = self.save_refusal(exc, card=card, placement=options.get('_placement'),
                                                        reason=NO_WRITER_PLACE)
                             break
@@ -715,6 +706,7 @@ class SeatSpawnMixin:
                 _close_queue(self, queued, status='completed', child_run_id=refused['run_id'])
             raise
         finally:
+            if (reservation := (options.get('_placement') or {}).get('reservation_id')): __import__('subprocess').run([__import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'place', '--live', '--managed', str(self.state), reservation], check=True, timeout=30)
             if cargo_scope is not None:
                 CARGO_BUILD.reset(cargo_scope)
 

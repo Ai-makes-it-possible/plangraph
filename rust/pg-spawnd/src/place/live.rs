@@ -123,13 +123,13 @@ pub(super) fn refresh(out: &mut dyn Write) -> Result<(), String> {
 }
 
 /// Read the same profile overlay that genconfig projects into the spawner's route views.
-fn placement_registry() -> Result<HostRegistry, String> {
+pub(super) fn placement_registry() -> Result<HostRegistry, String> {
     let home = std::env::home_dir().ok_or("missing home for placement profile lookup")?;
     live::registry(&home)
 }
 
 /// Use the registered host's default candidate restrictions.
-fn candidate(host: &HostEntry) -> live::Candidate<'_> {
+pub(super) fn candidate(host: &HostEntry) -> live::Candidate<'_> {
     live::Candidate {
         host,
         last_resort: false,
@@ -139,7 +139,7 @@ fn candidate(host: &HostEntry) -> live::Candidate<'_> {
 }
 
 /// Use the same local probe for the live CLI and the refresh sweep.
-fn local_probe(id: &str, registry: &HostRegistry) -> Option<HostProbe> {
+pub(super) fn local_probe(id: &str, registry: &HostRegistry) -> Option<HostProbe> {
     let mut probe = host_probe::probe(id).ok()?;
     let state = run_state(registry).ok()?;
     measure(&mut probe, &state, registry);
@@ -238,7 +238,7 @@ fn run_state(registry: &HostRegistry) -> Result<PathBuf, String> {
 }
 
 /// Write a single JSON response.
-fn print_json(out: &mut dyn Write, value: &impl Serialize) -> Result<(), String> {
+pub(super) fn print_json(out: &mut dyn Write, value: &impl Serialize) -> Result<(), String> {
     serde_json::to_writer(&mut *out, value).map_err(|error| error.to_string())?;
     writeln!(out).map_err(|error| error.to_string())
 }
