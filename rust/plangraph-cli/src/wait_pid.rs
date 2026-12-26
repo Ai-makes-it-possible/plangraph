@@ -131,32 +131,41 @@ fn is_zombie_stat(stat: &str) -> bool {
         .is_some_and(|state| matches!(state, "Z" | "X"))
 }
 
+/// Read the command from the same procfs view used to check its state.
 #[cfg(unix)]
-fn proc_cmdline_matches(pid: u32, expect: &str) -> io::Result<bool> {
-    let path = PathBuf::from(format!("/proc/{pid}/cmdline"));
-    match fs::read(&path) {
+fn proc_cmdline_matches(record: &Path, expect: &str, proc_root: &Path) -> io::Result<bool> {
+    let path = record.join("cmdline");
+    match fs::read(path) {
         Ok(bytes) => {
             let cmd = String::from_utf8_lossy(&bytes).replace('\0', " ");
             Ok(cmd.contains(expect))
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             // Treat missing /proc/<pid>/cmdline as exited only when procfs is mounted.
-            Ok(!Path::new("/proc").is_dir())
+            Ok(!proc_root.is_dir())
         }
         Err(err) if err.kind() == io::ErrorKind::PermissionDenied => Ok(true),
         Err(err) => Err(err),
     }
 }
 
+/// Query a process from the system's default procfs view.
 #[cfg(unix)]
 pub fn is_pid_alive(pid: u32, expect: Option<&str>) -> io::Result<bool> {
+    unix_pid_alive(pid, expect, Path::new("/proc"))
+}
+
+/// Check the PID with signal zero when the procfs view cannot show its state.
+#[cfg(unix)]
+pub(crate) fn unix_pid_alive(pid: u32, expect: Option<&str>, proc_root: &Path) -> io::Result<bool> {
     if pid == 0 || pid == std::process::id() {
         return Ok(false);
     }
     let Ok(raw_pid) = libc::pid_t::try_from(pid) else {
         return Ok(false);
     };
-    if let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) {
+    let record = proc_root.join(pid.to_string());
+    if let Ok(stat) = fs::read_to_string(record.join("stat")) {
         if is_zombie_stat(&stat) {
             return Ok(false);
         }
@@ -165,19 +174,15 @@ pub fn is_pid_alive(pid: u32, expect: Option<&str>) -> io::Result<bool> {
     let rc = unsafe { libc::kill(raw_pid, 0) };
     if rc != 0 {
         let err = io::Error::last_os_error();
-        return match err.raw_os_error() {
-            Some(libc::ESRCH) => Ok(false),
-            Some(libc::EPERM) => match expect {
-                Some(substr) => proc_cmdline_matches(pid, substr),
-                None => Ok(true),
-            },
-            _ => Err(err),
-        };
+        match err.raw_os_error() {
+            Some(libc::ESRCH) => return Ok(false),
+            Some(libc::EPERM) => (),
+            _ => return Err(err),
+        }
     }
-    match expect {
-        Some(substr) => proc_cmdline_matches(pid, substr),
-        None => Ok(true),
-    }
+    expect.map_or(Ok(true), |substr| {
+        proc_cmdline_matches(&record, substr, proc_root)
+    })
 }
 
 #[cfg(windows)]

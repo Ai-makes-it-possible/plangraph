@@ -1,4 +1,5 @@
 //! Register out-of-process harnesses in the host lifecycle journal.
+pub use crate::state::WRITER_ADMISSION_LOCK;
 pub use crate::unix_process::pid_gone;
 use pg_worker_core::run::{
     finalize::now,
@@ -12,14 +13,9 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     process,
-    time::Duration,
 };
 
 pub const FLEET_OUTCOMES: &str = "fleet-session-outcomes";
-/// The lock file the native writer admission of the same state directory holds.
-pub const WRITER_ADMISSION_LOCK: &str = "native-writer-admission.lock";
-/// An admission holds its lock for two short policy calls.
-const ADMISSION_WAIT: Duration = Duration::from_secs(120);
 
 fn process_identity(pid: u32) -> Value {
     json!({"pid":pid,"start":proc_start_time(Path::new("/proc"), pid)})
@@ -46,13 +42,12 @@ pub struct Registered {
 }
 
 impl Registered {
+    /// Register an external writer under the host writer admission lock.
     pub fn start(state: PathBuf, mut record: Value) -> io::Result<Self> {
         // The native writer admission counts and saves under this lock: a registration lands
         // before its count or after its record, never between them.
         fs::create_dir_all(&state)?;
-        let _admission =
-            pg_worker_core::lockfile::lock_for(&state.join(WRITER_ADMISSION_LOCK), ADMISSION_WAIT)
-                .map_err(io::Error::other)?;
+        let _admission = crate::state::writer_admission_lock(&state).map_err(io::Error::other)?;
         let id = new_run_id();
         let path = run_dir(&state, &id)
             .map_err(io::Error::other)?

@@ -1,0 +1,2 @@
+["plangraph-spawn probe --despite-limit"]
+documentation = "docs/spawner-leg-state.md#explicit-recovery-probe"

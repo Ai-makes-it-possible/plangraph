@@ -117,7 +117,8 @@ unreachable-host diagnostics do not prove a writer exists.
 Fleet-launch writers also consume a slot on their host and hold every plangraph
 item key on their card. The feeder matches launcher records to spawner rows by
 run ID and counts each run once. A recent working job record, an active Claude
-roster entry or a live PID establishes liveness for sessions absent from ps.
+roster entry or a live PID establishes liveness for sessions absent from ps. On
+Linux, the kernel can confirm a PID even when the feeder's procfs hides its entry.
 Whole item-key tokens in fleet-session rows carry the same scope before the
 launcher's session record appears.
 An item-level claim refusal records its key/reason in `skipped` and tries the next
@@ -198,8 +199,8 @@ Live hosts admit by free RAM above `ram_floor_bytes`, divided by
 `writer_places` or `max_writers` caps the resulting writer limit, with the
 feeder's configured limit as the fallback. Low work disk or a build queue with
 at least one waiting writer per pool slot pauses new writers. Active builds
-consume pool slots. Parked writers count toward the queue while their run
-is still active and their writer place has been released for the build lease.
+consume pool slots. Live selection and the final start check use the smaller of
+the local and policy caps. Parked writers count toward both the ceiling and the queue.
 The native writer supervisor publishes the affected build host and the start
 of the wait during backoff, then clears the wait before retrying.
 The decision records the queue depth and limit, writer ceiling and the
@@ -275,7 +276,7 @@ limits its own account or leg; an older booking is unknown, whatever reset it na
 bookings apply to their combo. An active unscoped limit on the native writer leg
 stops that leg. Codex harness limits cover all the aliases written for the same
 credential scope. A real success or a verified quota reprobe can clear older
-harness alias bookings in that scope. An unreadable booking store adds
+harness alias bookings in that scope. The feeder reads the [routing ledger](spawner-leg-state.md). An unreadable booking store adds
 `quota_booking_unreadable` (D-7462).
 
 For manual planning, run `plangraph batch form [--repo PATH] [--reviews PATH] [--policy PATH]`.

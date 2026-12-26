@@ -46,6 +46,19 @@ every ten minutes. An exact successful reply retires the unscoped 429
 bookings captured before the call. Newer and account-scoped bookings continue
 to apply.
 
+### Explicit recovery probe
+
+`plangraph-spawn probe --leg ID --despite-limit` reserves one call for that leg
+on this computer every 30 minutes. A confirmed local refusal releases the slot.
+The outer adapter deadline uses the named probe's timeout plus 30 seconds for
+cleanup. The probe publishes to the ledger the
+router reads under `XDG_STATE_HOME/plangraph` or `~/.local/state/plangraph`. A
+successful call retires the unscoped bookings captured before it started. A refusal keeps
+an active provider reset until the provider supplies a new one, including a
+Codex wall-clock reset with no date or year. The first successful native writer
+turn records serving evidence for its model and scope at the start of that
+turn, so a booking written during the call stays in force.
+
 Resolver results include state/evidence on every candidate (including excluded
 limited candidates) and the selected leg. MCP catalog queries retain limited
 legs for inspection. `views.leg_state(candidates)` exposes a pure web projection
@@ -210,6 +223,11 @@ clock. It records whether execution crosses the same dispatch fence used by
 the runner.
 
 ## Evidence age
+
+`plangraph-spawn route --role review --json` reports `probe_age_seconds` for
+candidates with probe timestamps. For eligible models, it also looks up the
+latest unscoped local attempt, including a failed probe. A failed ledger read
+appears as `probe_evidence_error`.
 
 Usage-limit and capacity evidence may drive a decision only for six hours
 (`rust/worker-core/src/usage_evidence.rs`). A missing, future or older measurement is unknown.

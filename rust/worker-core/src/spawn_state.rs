@@ -1,6 +1,17 @@
 //! The spawner's state folder: one rule for every program that reads or names it.
-use std::ffi::OsString;
-use std::path::PathBuf;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+
+/// The route and feeder ledger lives under XDG state, independently of the spawner run store.
+pub fn routing_ledger(
+    xdg: Option<&OsStr>,
+    home: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    xdg.map(Path::new)
+        .map(Path::to_owned)
+        .or_else(|| home().map(|dir| dir.join(".local/state")))
+        .map(|base| base.join("plangraph/leg-state.sqlite"))
+}
 
 /// Resolve the state folder from the flag, `PLANGRAPH_SPAWN_STATE`, `XDG_STATE_HOME` or the
 /// home folder, in that order. Empty values count as unset (unlike Python).

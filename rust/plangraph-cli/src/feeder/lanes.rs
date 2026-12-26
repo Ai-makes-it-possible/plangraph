@@ -78,10 +78,20 @@ pub(super) fn item_keys(card: &str) -> Vec<&str> {
         .collect()
 }
 
+/// A Linux PID may exist even when procfs hides it from the feeder's user.
 #[cfg(target_os = "linux")]
 pub(super) fn pid_alive(pid: u64) -> bool {
-    Path::new(&format!("/proc/{pid}")).exists()
+    pid_alive_in(pid, Path::new("/proc"))
 }
+
+/// Use the kernel's PID probe even if this procfs view has no entry for the process.
+#[cfg(target_os = "linux")]
+fn pid_alive_in(pid: u64, proc_root: &Path) -> bool {
+    u32::try_from(pid)
+        .is_ok_and(|pid| crate::wait_pid::unix_pid_alive(pid, None, proc_root).unwrap_or(true))
+}
+
+/// Other platforms use the session roster and job record for liveness.
 #[cfg(not(target_os = "linux"))]
 pub(super) fn pid_alive(_: u64) -> bool {
     false
