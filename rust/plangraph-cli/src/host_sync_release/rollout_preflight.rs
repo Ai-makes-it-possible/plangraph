@@ -97,6 +97,7 @@ impl Cycle<'_> {
             "OK bad-release",
             format!("{} has no bad or schema hold marker", prefix.display()),
         );
+        self.step = "checkout";
         if self.dry_run
             && git(
                 repo,
@@ -106,46 +107,49 @@ impl Cycle<'_> {
         {
             return Err(format!("{} is unavailable locally; the live fetch is required before ancestry and schema can be checked", self.sha));
         }
-        self.step = "full-ci";
-        super::full_ci::check(
-            &mut gh,
-            repo,
-            &config.github_repo,
-            &shared,
-            &self.sha,
-            self.dry_run,
-        )?;
-        self.step = "checks";
-        if !release_gate(&mut gh, &self.sha)? {
-            return defer("required checks are pending");
-        }
-        self.trace(
-            "OK checks",
-            format!(
-                "{} required checks green on {}",
-                config.github_repo, self.sha
-            ),
-        );
-        self.step = "canary";
-        if config.host != config.canary && !receipt(&shared, &self.sha, &config.canary)? {
-            return defer(&format!(
-                "waiting for the canary receipt from {}",
-                config.canary
-            ));
-        }
-        self.trace(
-            "OK canary",
-            if config.host == config.canary {
-                format!("{} is the canary", config.host)
-            } else {
-                format!(
-                    "verified {}",
-                    receipt_path(&shared, &self.sha, &config.canary).display()
-                )
-            },
-        );
-        self.step = "checkout";
         let base = git(repo, &["rev-parse", "HEAD"]).map_err(|e| e.to_string())?;
+        let already_receipted = base == self.sha && receipt(&shared, &self.sha, &config.host)?;
+        if !already_receipted {
+            self.step = "full-ci";
+            super::full_ci::check(
+                &mut gh,
+                repo,
+                &config.github_repo,
+                &shared,
+                &self.sha,
+                self.dry_run,
+            )?;
+            self.step = "checks";
+            if !release_gate(&mut gh, &self.sha)? {
+                return defer("required checks are pending");
+            }
+            self.trace(
+                "OK checks",
+                format!(
+                    "{} required checks green on {}",
+                    config.github_repo, self.sha
+                ),
+            );
+            self.step = "canary";
+            if config.host != config.canary && !receipt(&shared, &self.sha, &config.canary)? {
+                return defer(&format!(
+                    "waiting for the canary receipt from {}",
+                    config.canary
+                ));
+            }
+            self.trace(
+                "OK canary",
+                if config.host == config.canary {
+                    format!("{} is the canary", config.host)
+                } else {
+                    format!(
+                        "verified {}",
+                        receipt_path(&shared, &self.sha, &config.canary).display()
+                    )
+                },
+            );
+        }
+        self.step = "checkout";
         if !git(
             repo,
             &[
@@ -202,7 +206,6 @@ impl Cycle<'_> {
                 prior_good.is_some()
             ),
         );
-        let already_receipted = base == self.sha && receipt(&shared, &self.sha, &config.host)?;
         if already_receipted {
             self.step = "readback";
             match readback(

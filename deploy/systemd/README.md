@@ -494,8 +494,9 @@ using the configured rollout checkout. The command reads the local
 `host-sync.json` by default and accepts a config path after the reason. Under the fleet
 rollout lock, the command records the reason, host, time, and marker names in a
 shared `<sha>.clear-*.json` audit entry and removes the health markers for that
-head. The overseer can use the same command to except a full main CI hold.
-The audit binds it to the candidate and attempt. A later green full baseline covering the failed head lifts the hold.
+head. The overseer can use `plangraph host-sync --clear-full-ci REPO FULL_HEAD --reason TEXT`
+to except the CI hold. Its audit names the candidate and every unresolved failed attempt.
+A later verified green full baseline covering the failed head lifts the hold.
 Keeper schema holds and existing revert requests retain their own records.
 
 The tracked `plangraph-host-sync.timer` runs `plangraph host-sync run`. Replace

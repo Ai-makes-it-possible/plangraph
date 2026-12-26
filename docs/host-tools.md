@@ -863,6 +863,8 @@ drive is writable and prints a path in the native spelling that Git accepts.
 ## Worker environment from host profiles
 
 `host-sync run` applies the registered local profile during rollout.
+The overseer uses `host-sync --clear-full-ci REPO FULL_HEAD --reason TEXT [CONFIG]`
+to record a candidate-specific exception for the full CI failures shown by the hold.
 `plangraph host-sync --install-host-profile PROFILE` applies a specific file.
 The generated environment carries the ordered build and worktree mount lists,
 the drive policies, and the configured writer cap. An eligible build drive

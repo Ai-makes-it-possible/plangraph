@@ -872,3 +872,5 @@ on the protected GO for the reviewed head.
 
 When installing the writer PostgreSQL test fixture, the host deployment step
 passes the landed checkout to the installer for its Python client probe.
+
+CI Watch and release rollout use the forge commit comparison when the baseline head is missing locally.

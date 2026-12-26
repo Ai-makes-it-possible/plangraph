@@ -1,1 +1,1 @@
-- Record full main coverage only when every suite passed, run Windows on the daily baseline and opt-in main dispatches, and hold rollout when full main CI fails.
+- Record full main coverage only when every suite passed, run Windows on the daily baseline and opt-in main dispatches, and hold rollout when full main CI fails. CI Watch retries missing evidence and groups repeated diagnoses. Rollout recognizes verified reruns and audits explicit full CI exceptions.

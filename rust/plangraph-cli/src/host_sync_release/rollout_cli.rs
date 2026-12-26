@@ -25,7 +25,8 @@ pub(in crate::host_sync) fn run(args: &[OsString]) -> i32 {
                 eprintln!("{line}");
             })
         }
-        [verb, rest @ ..] if verb == "--clear-bad" => clear_bad(rest),
+        [verb, rest @ ..] if verb == "--clear-bad" => clear_markers(rest, false),
+        [verb, rest @ ..] if verb == "--clear-full-ci" => clear_markers(rest, true),
         _ => 2,
     }
 }
@@ -36,7 +37,8 @@ fn read_config(path: &Path) -> io::Result<Config> {
 }
 
 /// Validate the override arguments before opening any rollout state.
-fn clear_bad(args: &[OsString]) -> i32 {
+fn clear_markers(args: &[OsString], ci: bool) -> i32 {
+    let verb = if ci { "--clear-full-ci" } else { "--clear-bad" };
     let parsed = match args {
         [repo, head, flag, reason, config @ ..]
             if flag == "--reason" && !repo.is_empty() && config.len() <= 1 =>
@@ -54,7 +56,7 @@ fn clear_bad(args: &[OsString]) -> i32 {
         _ => None,
     };
     let Some((repo, head, reason, config_path)) = parsed else {
-        eprintln!("usage: host-sync --clear-bad REPO FULL_HEAD --reason TEXT [CONFIG]");
+        eprintln!("usage: host-sync {verb} REPO FULL_HEAD --reason TEXT [CONFIG]");
         return 2;
     };
     let env = Env::from_process();
@@ -68,14 +70,15 @@ fn clear_bad(args: &[OsString]) -> i32 {
     );
     let result = read_config(&path)
         .map_err(|error| format!("configuration: {error}"))
-        .and_then(|config| markers::clear(&config, repo, head, reason));
+        .and_then(|config| markers::clear(&config, repo, head, reason, ci));
     match result {
         Ok(()) => {
-            println!("Cleared host-sync health markers for {head}");
+            let kind = if ci { "full CI hold" } else { "health markers" };
+            println!("Cleared host-sync {kind} for {head}");
             0
         }
         Err(error) => {
-            eprintln!("FAIL host-sync clear-bad: {}", redact::redact(&error));
+            eprintln!("FAIL host-sync {}: {}", &verb[2..], redact::redact(&error));
             1
         }
     }

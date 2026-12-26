@@ -174,16 +174,17 @@ The two container files of the disposable runner (`setup/runner.Dockerfile`,
 `setup/proxy.Dockerfile`) are compiled into the CLI and are registered too.
 
 Every six hours the schedule checks the exact main commit. It idles only with a verified green full attempt
-started on the current UTC day. A new merge or a newer red baseline needs fresh coverage. The tests workflow
+started on the current UTC day. A new merge, a newer red baseline, or a newer rerun without a verified full receipt needs fresh coverage. The tests workflow
 on main accepts a boolean `full` input for the same coverage. Only these full main runs start both Windows jobs.
 Idle runs publish no coverage. The scheduled changelog job relies on the landing checks of the changed range.
 The gate lists each suite by job name and reports failures, skips, cancellations and missing results in the run summary.
 Its `ci-main-coverage` status encodes the suite list and identifies the run and attempt. Only a trusted, complete
 receipt for a successful attempt establishes full coverage. A legacy or unreadable receipt leaves the schedule active.
 Pushes can still reuse successful queue attempts when their caches exist.
-CI Watch files one incident per red full main run, with failure names from its pinned attempt. Host sync uses the existing
-release hold until a later verified green baseline covers the failed commit and is included in the candidate. The active
-release stays in place. The overseer can except the candidate and observed failure with `host-sync --clear-bad` and a reason.
+CI Watch diagnoses the latest full main run from its pinned attempt and records repeat failures as sightings on the open
+incident. Host sync holds activation until a later verified green baseline covers each failed commit and is included in the
+candidate. It recovers red attempts from rerun history and continues maintenance on an already receipted release. The overseer
+can except the candidate and the recorded set of failures with `host-sync --clear-full-ci` and a reason.
 
 ### Writer gates
 

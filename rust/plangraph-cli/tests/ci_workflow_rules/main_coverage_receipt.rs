@@ -9,6 +9,14 @@ pub(super) fn round_trip() {
         .as_str()
         .unwrap()
         .contains("github.event_name == 'merge_group'"));
+    assert!(step["if"]
+        .as_str()
+        .unwrap()
+        .contains("always() && !cancelled()"));
+    assert_eq!(
+        step["env"]["RESULT"],
+        "${{ job.status == 'success' && 'success' || 'failure' }}"
+    );
     let script = step["run"].as_str().unwrap();
     let root = tempfile::tempdir().unwrap();
     let head = "a".repeat(40);
@@ -29,9 +37,11 @@ env() {
     fi
 }
 "#;
-    for (event, full, coverage) in [
-        ("merge_group", false, "selected"),
-        ("schedule", true, "full"),
+    for (event, full, coverage, outcome) in [
+        ("merge_group", false, "selected", "success"),
+        ("schedule", false, "selected", "success"),
+        ("schedule", true, "full", "failure"),
+        ("schedule", true, "full", "success"),
     ] {
         let mut needs = json!({"select": {"result": "success", "outputs": {"full": "true"}}});
         for job in SUITES.into_iter().chain([
@@ -53,7 +63,7 @@ env() {
             "display_title":"Main full coverage","head_branch":"main","head_sha":head,
             "run_started_at":chrono::Utc::now().to_rfc3339(),
             "repository":{"id":7},"head_repository":{"id":7},
-            "status":"completed","conclusion":"success","path":".github/workflows/tests.yml"}]}),
+            "status":"completed","conclusion":outcome,"path":".github/workflows/tests.yml"}]}),
         );
         let result = std::process::Command::new("bash")
             .args(["-ec", &format!("{shim}\n{script}")])
@@ -65,7 +75,7 @@ env() {
                 if event == "merge_group" { cli } else { "" },
             )
             .env("NEEDS_JSON", needs.to_string())
-            .env("RESULT", "success")
+            .env("RESULT", outcome)
             .env("GITHUB_EVENT_NAME", event)
             .env("GITHUB_REPOSITORY", "fixture/repo")
             .env("GITHUB_SHA", &head)
@@ -89,6 +99,7 @@ env() {
             call.lines().nth(1),
             Some(format!("repos/fixture/repo/statuses/{head}").as_str())
         );
+        assert_eq!(fields["state"], outcome);
         assert!(fields["description"].starts_with(&format!("{coverage} run 42 attempt 2 suites ")));
         write(
             "statuses",
@@ -109,7 +120,7 @@ env() {
             String::from_utf8(output.stdout)
                 .unwrap()
                 .contains("schedule-idle=true"),
-            full
+            full && outcome == "success"
         );
     }
 }

@@ -6,7 +6,7 @@ use crate::fast_checks::red::{cargo_target, RustFailures};
 use pg_worker_core::host_command::capture;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeSet, path::Path, process::Command, sync::LazyLock, time::Duration};
+use std::{collections::BTreeSet, path::Path, process::Command, time::Duration};
 
 const BUDGET: Duration = Duration::from_secs(900);
 
@@ -40,9 +40,7 @@ fn failed_log(gh: &mut impl Github, red: &Red, job: u64) -> String {
 
 /// Collect exact nextest, libtest and pytest selectors from one job.
 fn named(log: &str) -> BTreeSet<Check> {
-    static ANSI: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").unwrap());
-    let plain = ANSI.replace_all(log, "");
+    let plain = logs::plain(log);
     let mut checks = BTreeSet::new();
     let normalized = plain.lines().map(log_line).collect::<Vec<_>>().join("\n");
     for name in logs::named_failures(&normalized) {

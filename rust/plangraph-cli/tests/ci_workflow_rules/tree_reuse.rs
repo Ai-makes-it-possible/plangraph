@@ -62,7 +62,7 @@ fn gate_command(
         needs[job] = json!({"result": "success"});
     }
     needs["rust-test"] = json!({"result": archive});
-    if event == "schedule" && outputs["full"] == "true" {
+    if (event == "schedule" || outputs["windows-required"] == "true") && outputs["full"] == "true" {
         for job in [
             "helper",
             "rust-lint",

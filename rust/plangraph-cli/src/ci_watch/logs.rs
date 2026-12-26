@@ -2,36 +2,62 @@ use super::fix_key::{JOB_FAILURE, WORKFLOW_JOB};
 use super::github::Github;
 use super::main_freeze::Diagnosis;
 use regex::Regex;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 
 pub const LOG_CAP: usize = 1024 * 1024;
 
-/// Diagnose a completed attempt, preserving job identities when their logs lack test names.
-pub(super) fn diagnose_attempt(gh: &mut impl Github, run: u64, attempt: u32) -> Diagnosis {
-    let jobs = gh
-        .pages(
-            &format!("actions/runs/{run}/attempts/{attempt}/jobs?per_page=100"),
-            Some("jobs"),
-        )
-        .unwrap_or_default();
-    let mut found = Diagnosis::default();
-    for job in jobs.iter().filter(|job| super::failed(job)) {
-        if let Some(log) = job["id"].as_u64().and_then(|id| gh.log(id).ok()) {
-            found.incomplete |= log.contains("[log truncated");
-            let tests = named_failures(&log);
-            if !tests.is_empty() {
-                found.tests.extend(tests);
-                continue;
-            }
-        }
-        let name = scrub(job["name"].as_str().unwrap_or(WORKFLOW_JOB));
-        found.jobs_without_tests.push(name);
-    }
-    found.incomplete |= found.tests.is_empty() || !found.jobs_without_tests.is_empty();
-    found
+/// List the jobs of the pinned attempt so a rerun cannot replace its evidence.
+pub(super) fn attempt_jobs(
+    gh: &mut impl Github,
+    run: u64,
+    attempt: u64,
+) -> super::Result<Vec<serde_json::Value>> {
+    gh.pages(
+        &format!("actions/runs/{run}/attempts/{attempt}/jobs?per_page=100"),
+        Some("jobs"),
+    )
 }
 
-/// Collect named failure evidence without the placeholder for an unnamed job failure.
+/// Diagnose a completed attempt, preserving job identities when their logs lack test names.
+pub(super) fn diagnose_attempt(
+    gh: &mut impl Github,
+    run: u64,
+    attempt: u32,
+) -> super::Result<Diagnosis> {
+    let jobs = attempt_jobs(gh, run, u64::from(attempt))?;
+    let mut found = Diagnosis::default();
+    for job in jobs.iter().filter(|job| super::failed(job)) {
+        let log = gh.log(super::number(job, "id")?)?;
+        found.incomplete |= log.contains("[log truncated");
+        let tests = failures(&log);
+        if tests.contains_key(JOB_FAILURE) {
+            found
+                .jobs_without_tests
+                .push(scrub(job["name"].as_str().unwrap_or(WORKFLOW_JOB)));
+        } else {
+            found.tests.extend(tests.into_keys());
+        }
+    }
+    found.tests.sort_unstable();
+    found.tests.dedup();
+    found.jobs_without_tests.sort_unstable();
+    found.jobs_without_tests.dedup();
+    found.incomplete |= found.tests.is_empty() || !found.jobs_without_tests.is_empty();
+    Ok(found)
+}
+
+/// Remove colour escapes before matching the CI output.
+pub(crate) fn plain(log: &str) -> Cow<'_, str> {
+    static ANSI: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").unwrap());
+    ANSI.replace_all(log, "")
+}
+
+/// Collect binary-qualified Rust and Python selectors for replay.
 pub(crate) fn named_failures(log: &str) -> BTreeSet<String> {
     nextest_failures(log)
         .into_iter()
@@ -41,17 +67,34 @@ pub(crate) fn named_failures(log: &str) -> BTreeSet<String> {
 
 /// Extract fully qualified nextest failures for replay without changing the keeper failure IDs.
 pub(super) fn nextest_failures(log: &str) -> BTreeSet<String> {
-    let line = Regex::new(concat!(
-        r"^(?:\d{4}-\d{2}-\d{2}T[\d:.]+Z)?[ \t]*FAIL[ \t]+",
-        r"\[[ \t]*\d+(?:\.\d+)?s\][ \t]+(?:\([ \t]*\d+/[ \t]*\d+\)[ \t]+)?",
-        r"(\S+)[ \t]+(\S+)[ \t]*$",
-    ))
-    .unwrap();
-    log.lines()
-        .filter_map(|row| line.captures(row))
-        .map(|fields| scrub(&format!("{} {}", &fields[1], &fields[2])))
-        .filter(|case| super::train_reds::rust_case(case).is_some())
+    let pattern = nextest_pattern("FAIL");
+    plain(log)
+        .lines()
+        .filter_map(|row| nextest_case(&pattern, row))
+        .map(|(binary, test)| scrub(&format!("{binary} {test}")))
         .collect()
+}
+
+/// Match the entire nextest result row, optionally prefixed with an Actions timestamp.
+fn nextest_pattern(label: &str) -> Regex {
+    Regex::new(&format!(
+        concat!(
+            r"^(?:\d{{4}}-\d{{2}}-\d{{2}}T[\d:.]+Z)?[ 	]*{}[ 	]+",
+            r"\[[ 	]*\d+(?:\.\d+)?s\][ 	]+(?:\([ 	]*\d+/[ 	]*\d+\)[ 	]+)?",
+            r"(\S+)[ 	]+(\S+)[ 	]*$",
+        ),
+        label
+    ))
+    .unwrap()
+}
+
+/// Accept only a valid nextest binary and exact test selector.
+fn nextest_case<'a>(pattern: &Regex, row: &'a str) -> Option<(&'a str, &'a str)> {
+    let fields = pattern.captures(row)?;
+    let binary = fields.get(1)?.as_str();
+    let test = fields.get(2)?.as_str();
+    super::train_reds::rust_case(&format!("{binary} {test}"))?;
+    Some((binary, test))
 }
 
 pub fn scrub(text: &str) -> String {
@@ -75,25 +118,21 @@ pub fn scrub(text: &str) -> String {
 
 /// Extracts named failures and their scrubbed excerpts from a failed CI job log.
 pub fn failures(log: &str) -> BTreeMap<String, String> {
-    let sanitized = scrub(log);
+    let sanitized = scrub(&plain(log));
     let lines: Vec<_> = sanitized.lines().collect();
     let pytest = Regex::new(r"\b(?:FAILED|ERROR)\s+(.+)$").unwrap();
     let rust = Regex::new(r"\btest\s+(\S+)\s+\.\.\.\s+FAILED\b").unwrap();
     let panic = Regex::new(r"thread '([^']+)' panicked").unwrap();
-    let nextest_timeout = Regex::new(concat!(
-        r"^(?:\d{4}-\d{2}-\d{2}T[\d:.]+Z)?[ \t]*TIMEOUT[ \t]+",
-        r"\[[ \t]*\d+(?:\.\d+)?s\][ \t]+(?:\([ \t]*\d+/[ \t]*\d+\)[ \t]+)?",
-        r"(\S+)[ \t]+(\S+)[ \t]*$",
-    ))
-    .unwrap();
+    let nextest_timeout = nextest_pattern("TIMEOUT");
+    let nextest_fail = nextest_pattern("FAIL");
     let mut found = BTreeMap::new();
     for (i, line) in lines.iter().enumerate() {
         let pytest = capture_id(&pytest, line)
             .map(pytest_id)
             .filter(|id| id.contains("::") || id.ends_with(".py"));
-        let nextest = nextest_timeout
-            .captures(line)
-            .map(|fields| format!("{} {}", &fields[1], &fields[2]));
+        let nextest =
+            nextest_case(&nextest_timeout, line).map(|(binary, test)| format!("{binary} {test}"));
+        let failed = nextest_case(&nextest_fail, line).map(|(_, test)| test.to_owned());
         let ids = pytest
             .into_iter()
             .chain(
@@ -103,7 +142,8 @@ pub fn failures(log: &str) -> BTreeMap<String, String> {
             )
             .filter(|id| *id != "main")
             .map(str::to_owned)
-            .chain(nextest);
+            .chain(nextest)
+            .chain(failed);
         for id in ids {
             let start = i.saturating_sub(19);
             let end = (start + 40).min(lines.len());
@@ -182,5 +222,19 @@ mod tests {
             ],
         );
         assert!(failed["example::alpha tests::waits"].contains("stack for alpha"));
+    }
+}
+
+#[cfg(test)]
+mod diagnosis_tests {
+    /// CI Watch uses the same bare failure ID for a coloured nextest result and its panic.
+    #[test]
+    fn nextest_diagnosis_matches_scan_and_flake_keys() {
+        let log = "\x1b[31mFAIL\x1b[0m [ 0.01s] example::integration tests::breaks\nthread 'tests::breaks' panicked\nFAIL [ 0.01s] example tests::without_panic";
+        let failed = super::failures(log);
+        assert_eq!(
+            failed.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["tests::breaks", "tests::without_panic"]
+        );
     }
 }

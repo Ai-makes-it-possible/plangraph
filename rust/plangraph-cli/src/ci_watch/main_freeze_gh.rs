@@ -23,115 +23,7 @@ pub struct GhEffects<
     pub close: C,
 }
 
-impl<G: Github, F: FnMut(&mut Task) -> Result<bool>, C: FnMut(&str) -> Result<bool>> Effects
-    for GhEffects<'_, G, F, C>
-{
-    fn attempts(&mut self, run: u64) -> Result<(u32, bool)> {
-        let latest = self.gh.value(&format!("actions/runs/{run}"))?["run_attempt"]
-            .as_u64()
-            .ok_or("run without attempt")? as u32;
-        let info = self
-            .gh
-            .value(&format!("actions/runs/{run}/attempts/{latest}"))?;
-        Ok((latest, info["status"] == "completed"))
-    }
-    fn latest_conclusion(&mut self, run: u64) -> Option<String> {
-        let latest = self.attempts(run).ok()?.0;
-        let info = self
-            .gh
-            .value(&format!("actions/runs/{run}/attempts/{latest}"))
-            .ok()?;
-        info["conclusion"].as_str().map(str::to_owned)
-    }
-    fn diagnose(&mut self, run: u64, attempt: u32) -> Diagnosis {
-        logs::diagnose_attempt(self.gh, run, attempt)
-    }
-    fn request(&mut self, run: u64, kind: Kind) -> Result<()> {
-        let verb = match kind {
-            Kind::RerunFailed => "rerun-failed",
-            Kind::RerunAll => "rerun",
-            Kind::Cancel => "cancel",
-        };
-        self.gh.run_verb(run, verb)
-    }
-    /// Reuse the scan incident for a full baseline when recovery needs a fix.
-    fn fix_task_key(&self, run: u64, episode: u32, diagnosis: &Diagnosis) -> Result<String> {
-        let tasks = super::load_tasks(&self.dir.join("tasks.jsonl"))?;
-        let baseline = super::main_coverage::key(&self.repo, run);
-        if tasks.contains_key(&baseline) {
-            return Ok(baseline);
-        }
-        let (job, test) = fix_key::diagnosed_failure(diagnosis);
-        let (key, existing) = fix_key::observed_key(&self.repo, "main", job, test, &tasks);
-        if episode == 0 || existing {
-            Ok(key)
-        } else {
-            Ok(format!("{key}-e{episode}"))
-        }
-    }
-    /// Preserve a run-scoped baseline incident and otherwise deliver the ordinary fix task.
-    fn fix_task(&mut self, run: u64, episode: u32, diagnosis: &Diagnosis) -> Result<String> {
-        let (job, test) = fix_key::diagnosed_failure(diagnosis);
-        let key = self.fix_task_key(run, episode, diagnosis)?;
-        let task_path = self.dir.join("tasks.jsonl");
-        let mut tasks = super::load_tasks(&task_path)?;
-        let old = tasks.get(&key).cloned();
-        if old
-            .as_ref()
-            .is_some_and(|task| task.job == super::main_coverage::JOB)
-        {
-            return Ok(key);
-        }
-        let mut task = Task {
-            key: key.clone(),
-            head: "main".into(),
-            pr: None,
-            run_id: run,
-            job: job.into(),
-            test: test.into(),
-            excerpt: format!("main is red; failing tests {:?}", diagnosis.tests),
-            priority: 10,
-            keeper_defined: old
-                .as_ref()
-                .is_some_and(|t| t.keeper_defined && t.run_id == run),
-            keeper_key: old.as_ref().and_then(|t| t.keeper_key.clone()),
-            sha: None,
-            sightings: vec![],
-        };
-        super::fix_key::add_sighting(&mut task, old.as_ref());
-        let mut output = Vec::new();
-        output.extend(super::fix_key::sighting_line(&task, old.as_ref()));
-        let pending =
-            super::store_task(&task_path, &mut tasks, task, &mut self.define, &mut output)?;
-        output.into_iter().for_each(|l| println!("{l}"));
-        if pending {
-            // Persisted locally; the keeper has not confirmed it, so the handler tries again next pass.
-            return Err("keeper delivery pending".into());
-        }
-        Ok(key)
-    }
-    /// Retire the ordinary main fix after recovery.
-    fn close_fix_task(&mut self, key: &str) -> Result<bool> {
-        // A green push verdict need not have run the full suite. Leave this incident for the fixer.
-        if super::load_tasks(&self.dir.join("tasks.jsonl"))?
-            .get(key)
-            .is_some_and(|task| task.job == super::main_coverage::JOB)
-        {
-            return Ok(true);
-        }
-        let keeper_key = super::load_tasks(&self.dir.join("tasks.jsonl"))?
-            .get(key)
-            .and_then(|t| t.keeper_key.clone())
-            .unwrap_or_else(|| key.to_owned());
-        let closed = (self.close)(&keeper_key)?;
-        if closed {
-            super::update_tasks(&self.dir.join("tasks.jsonl"), |tasks| {
-                tasks.remove(key);
-            })?;
-        }
-        Ok(closed)
-    }
-}
+mod effects;
 
 /// Delivery through the command named by `CI_WATCH_DELIVER_CMD` (`<cmd> <writer> <record file>`); without it
 /// every delivery fails and the open record escalates to plan-order.
@@ -280,7 +172,9 @@ pub fn pass<G: Github, F: FnMut(&mut Task) -> Result<bool>, C: FnMut(&str) -> Re
     if matches!(&answer.state, State::Green) {
         // A scan can file fixes before main-freeze records its own fix intent.
         for task in super::load_tasks(&dir.join("tasks.jsonl"))?.into_values() {
-            if fix_key::belongs_to_main(&fx.repo, &task) {
+            if fix_key::belongs_to_main(&fx.repo, &task)
+                || super::main_coverage::belongs(&fx.repo, &task)
+            {
                 state.fix_tasks.entry(task.key).or_insert(task.run_id);
             }
         }

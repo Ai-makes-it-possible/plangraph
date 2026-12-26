@@ -280,3 +280,6 @@ fn invalid_timer_hold_record_withholds_only_its_family() {
     let commands = fs::read_to_string(fixture.home.join("commands")).unwrap();
     assert!(!commands.contains("enable pg-feeder.timer"), "{commands}");
 }
+
+#[path = "full_ci.rs"]
+mod full_ci;

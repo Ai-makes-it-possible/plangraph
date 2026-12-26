@@ -6,3 +6,6 @@ documentation = "docs/ci-gate.md#queue-and-scheduled-coverage"
 
 ["Release hold on a failed main baseline"]
 documentation = "docs/ci-gate.md#queue-and-scheduled-coverage"
+
+["plangraph host-sync --clear-full-ci"]
+documentation = "docs/ci-gate.md#queue-and-scheduled-coverage"

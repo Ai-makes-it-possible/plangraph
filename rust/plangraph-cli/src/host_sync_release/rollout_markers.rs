@@ -71,7 +71,13 @@ pub(super) fn clear_pending(shared: &Path, sha: &str) -> Result<(), String> {
 }
 
 /// Clear the requested health markers after recording the operator's reason under the fleet lock.
-pub(super) fn clear(config: &Config, repo: &Path, sha: &str, reason: &str) -> Result<(), String> {
+pub(super) fn clear(
+    config: &Config,
+    repo: &Path,
+    sha: &str,
+    reason: &str,
+    ci: bool,
+) -> Result<(), String> {
     config.validate()?;
     let configured = config.repo.canonicalize().map_err(|e| e.to_string())?;
     if repo.canonicalize().map_err(|e| e.to_string())? != configured {
@@ -85,20 +91,24 @@ pub(super) fn clear(config: &Config, repo: &Path, sha: &str, reason: &str) -> Re
         return Err("another fleet rollout is running".into());
     };
     let mut markers = Vec::new();
-    for suffix in ["pending", "bad"] {
-        let path = shared.join(format!("{sha}.{suffix}"));
-        if read_marker(&path)?.is_some_and(|value| value != SCHEMA_HOLD) {
-            markers.push(suffix);
-        }
-    }
-    let full_ci_hold = read_marker(&shared.join(format!("{sha}.held")))?
-        .filter(|marker| super::full_ci::is_hold(marker));
-    if full_ci_hold.is_some() {
+    let full_ci_hold = if ci {
+        let hold = read_marker(&shared.join(format!("{sha}.held")))?
+            .filter(|marker| super::full_ci::is_hold(marker))
+            .ok_or("the head has no full CI hold marker")?;
         markers.push("held");
-    }
-    if markers.is_empty() {
-        return Err("the head has no bad or pending health marker".into());
-    }
+        Some(hold)
+    } else {
+        for suffix in ["pending", "bad"] {
+            let path = shared.join(format!("{sha}.{suffix}"));
+            if read_marker(&path)?.is_some_and(|value| value != SCHEMA_HOLD) {
+                markers.push(suffix);
+            }
+        }
+        if markers.is_empty() {
+            return Err("the head has no bad or pending health marker".into());
+        }
+        None
+    };
     let now = chrono::Utc::now();
     let mut audit = serde_json::json!({
         "head": sha,

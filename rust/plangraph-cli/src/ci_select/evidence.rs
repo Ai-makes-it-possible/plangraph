@@ -86,19 +86,26 @@ pub(super) fn main_has_full(statuses: &[Value], runs: &Value, head: &str, reposi
         return false;
     };
     let today = chrono::Utc::now().date_naive();
-    let mut red = rows.iter().filter(|run| {
-        run["head_sha"] == head && main_baseline(run, repository) && crate::ci_watch::failed(run)
-    });
-    let Some(latest_red) = red.try_fold(None, |latest, run| {
-        Some(std::cmp::max(latest, Some(started(run)?)))
-    }) else {
-        return false;
-    };
-    rows.iter().any(|run| {
-        started(run).is_some_and(|time| {
-            time.date_naive() == today && latest_red.is_none_or(|red| time > red)
-        }) && run_has_full(statuses, run, head, repository)
-    })
+    let mut newest_full = None;
+    let mut newest_unverified = None;
+    for run in rows
+        .iter()
+        .filter(|run| run["head_sha"] == head && main_baseline(run, repository))
+    {
+        if run_has_full(statuses, run, head, repository) {
+            if let Some(time) = started(run).filter(|time| time.date_naive() == today) {
+                newest_full = std::cmp::max(newest_full, Some(time));
+            }
+        } else if crate::ci_watch::failed(run) || run["run_attempt"].as_u64().is_some_and(|n| n > 1)
+        {
+            // The latest attempt can hide an earlier failure. Without a receipt, ask for fresh coverage.
+            let Some(time) = started(run) else {
+                return false;
+            };
+            newest_unverified = std::cmp::max(newest_unverified, Some(time));
+        }
+    }
+    newest_full > newest_unverified
 }
 
 /// Parse the start of the exact attempt in UTC for chronological comparison.

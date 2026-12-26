@@ -1,6 +1,7 @@
 use super::*;
 use crate::wait_ci::verified_non_test_run;
 
+mod jobs;
 mod targets;
 use targets::{targets_of, Head};
 
@@ -15,10 +16,19 @@ pub(super) fn scan_and_sweep(
     dry: bool,
     define: impl FnMut(&mut Task) -> Result<bool>,
     owner: impl FnMut(&mut Task) -> Result<bool>,
-    cancel: impl FnMut(&str, Option<&str>) -> Result<keeper::Cancellation>,
+    mut cancel: impl FnMut(&str, Option<&str>) -> Result<keeper::Cancellation>,
 ) -> Result<Vec<String>> {
-    let mut rows = sweep::sweep(gh, dir, dry, cancel)?;
-    rows.extend(scan_with_owner(gh, repo, dir, flakes, dry, define, owner)?);
+    let mut rows = sweep::sweep(gh, dir, dry, &mut cancel)?;
+    rows.extend(scan_with_owner(
+        gh,
+        repo,
+        dir,
+        flakes,
+        dry,
+        define,
+        owner,
+        |key| sweep::close_main(dir, key, &mut cancel),
+    )?);
     Ok(rows)
 }
 
@@ -32,11 +42,21 @@ pub(super) fn scan(
     dry: bool,
     define: impl FnMut(&mut Task) -> Result<bool>,
 ) -> Result<Vec<String>> {
-    scan_with_owner(gh, repo, dir, flakes, dry, define, |_| Ok(false))
+    scan_with_owner(
+        gh,
+        repo,
+        dir,
+        flakes,
+        dry,
+        define,
+        |_| Ok(false),
+        |_| Ok(false),
+    )
 }
 
 /// `owner` hears the failures of landing trains (true when a recorded batch took it); `define` files
 /// the fix items of main and records other live pull request failures locally.
+#[allow(clippy::too_many_arguments)]
 fn scan_with_owner(
     gh: &mut impl Github,
     repo: &str,
@@ -45,6 +65,7 @@ fn scan_with_owner(
     dry: bool,
     mut define: impl FnMut(&mut Task) -> Result<bool>,
     mut owner: impl FnMut(&mut Task) -> Result<bool>,
+    mut close: impl FnMut(&str) -> Result<bool>,
 ) -> Result<Vec<String>> {
     // Dry runs do not create even a lock file or directory.
     let _lock = if dry {
@@ -89,19 +110,7 @@ fn scan_with_owner(
     let (mut output, mut new_flake_lessons) = (Vec::new(), BTreeSet::new());
     let mut artifact_runs = BTreeMap::new();
     for run in runs {
-        if failed(&run) && super::main_coverage::baseline(&run, repo) {
-            super::main_coverage::record(
-                gh,
-                repo,
-                &run,
-                &task_path,
-                &mut tasks,
-                dry,
-                &mut define,
-                &mut output,
-            )?;
-            continue;
-        }
+        let baseline = super::main_coverage::baseline(&run, repo);
         let sha = text(&run, "head_sha")?;
         let event = text(&run, "event")?;
         let targets = targets_of(&run, sha, event, &heads);
@@ -114,6 +123,7 @@ fn scan_with_owner(
                 Some(pr) => format!("pr-{pr}"),
                 None => "main".to_owned(),
             };
+            let event = if baseline { "full-baseline" } else { event };
             let selection = format!("{repo}/{head}/{event}");
             // Our rerun temporarily disappears from the completed-only response.
             // Never walk backwards into older failures while that attempt runs.
@@ -143,6 +153,33 @@ fn scan_with_owner(
                     continue;
                 }
             }
+            if baseline && !failed(&run) {
+                match super::main_coverage::verified_green(gh, &run) {
+                    Ok(true) => {
+                        super::main_coverage::close_recovered(
+                            gh,
+                            repo,
+                            &run,
+                            &task_path,
+                            &mut tasks,
+                            dry,
+                            &mut close,
+                            &mut output,
+                        )?;
+                    }
+                    Ok(false) => {
+                        seen.remove(&(head.clone(), event.to_owned()));
+                        continue;
+                    }
+                    Err(error) => {
+                        output.push(format!(
+                            "baseline coverage pending: run {run_id}: {}",
+                            logs::scrub(&error)
+                        ));
+                        continue;
+                    }
+                }
+            }
             if !dry && reruns.newest.get(&selection) != Some(&run_id) {
                 reruns.newest.insert(selection, run_id);
                 save(&dir.join("reruns.json"), &reruns)?;
@@ -155,12 +192,6 @@ fn scan_with_owner(
                 }
                 continue;
             }
-            let jobs = gh
-                .pages(
-                    &format!("actions/runs/{run_id}/jobs?filter=latest&per_page=100"),
-                    Some("jobs"),
-                )
-                .unwrap_or_default();
             let corroborated = match artifact_runs.entry((run_id, run["run_attempt"].as_u64())) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::btree_map::Entry::Vacant(entry) => {
@@ -175,50 +206,28 @@ fn scan_with_owner(
                     )?)
                 }
             };
-            let mut failures = Vec::new();
-            let mut rust_regressions = BTreeSet::new();
-            let mut classified = false;
-            for job in jobs {
-                if !failed(&job) {
-                    continue;
-                }
-                let name = logs::scrub(text(&job, "name")?);
-                let job_id = number(&job, "id")?;
-                let log = gh.log(job_id).unwrap_or_else(|_| {
-                    "Job log unavailable; inspect the failed job on GitHub".into()
-                });
-                if owner_only && !dry {
-                    rust_regressions.extend(logs::nextest_failures(&log));
-                }
-                for (test, excerpt) in logs::failures(&log) {
-                    let test = logs::scrub(&test);
-                    // The lesson owns this failure, but a train still needs its red-run notification.
-                    if owner_only
-                        || !corroborated
-                            .get(&job_id)
-                            .is_some_and(|ids| ids.contains(&test))
-                    {
-                        failures.push((name.clone(), test, excerpt));
-                    } else {
-                        classified = true;
-                    }
-                }
-            }
-            if failures.is_empty() && !classified {
-                failures.push((
-                    fix_key::WORKFLOW_JOB.into(),
-                    fix_key::JOB_FAILURE.into(),
-                    "No failing job logs available".into(),
-                ));
-            }
+            let Some((failures, rust_regressions)) = jobs::read_failures(
+                gh,
+                &run,
+                baseline,
+                owner_only,
+                dry,
+                corroborated,
+                &mut output,
+            )?
+            else {
+                continue;
+            };
             let known: BTreeSet<_> = failures
                 .iter()
                 .filter_map(|(_, test, _)| flakes.get(test).cloned())
                 .collect();
-            let attempted =
-                run["run_attempt"].as_u64().unwrap_or(1) > 1 || reruns.runs.contains(&run_id);
+            let attempt = run["run_attempt"].as_u64().unwrap_or(1);
+            let reserved = reruns.runs.contains(&run_id);
+            let attempted = attempt > 1 || reserved;
             let mut rerun_failed = false;
-            if !known.is_empty() {
+            // A reserved request can still appear as the first completed attempt until GitHub starts it.
+            if !known.is_empty() && (!baseline || !reserved || attempt > 1) {
                 let action = if attempted {
                     "recurrence"
                 } else {
@@ -267,6 +276,32 @@ fn scan_with_owner(
                 if changed {
                     save(&dir.join("reruns.json"), &reruns)?;
                 }
+            }
+            if baseline {
+                if failures
+                    .iter()
+                    .any(|(_, test, _)| attempt > 1 || rerun_failed || !flakes.contains_key(test))
+                {
+                    let mut diagnosis = main_freeze::Diagnosis::default();
+                    for (job, test, _) in failures {
+                        if test == fix_key::JOB_FAILURE {
+                            diagnosis.jobs_without_tests.push(job);
+                        } else {
+                            diagnosis.tests.push(test);
+                        }
+                    }
+                    super::main_coverage::record(
+                        repo,
+                        &run,
+                        diagnosis,
+                        &task_path,
+                        &mut tasks,
+                        dry,
+                        &mut define,
+                        &mut output,
+                    )?;
+                }
+                continue;
             }
             for (job, test, excerpt) in failures {
                 if !attempted && !rerun_failed && flakes.contains_key(&test) {

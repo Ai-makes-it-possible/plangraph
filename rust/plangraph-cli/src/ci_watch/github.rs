@@ -38,6 +38,32 @@ pub trait Github {
         Err("complete listings are not supported here".into())
     }
 }
+/// Check whether a commit is included in a tip when the local Git objects are unavailable.
+pub(crate) fn contains_commit(
+    gh: &mut impl Github,
+    base: &str,
+    head: &str,
+) -> Result<bool, String> {
+    if base == head {
+        return Ok(true);
+    }
+    let comparison = gh.value(&format!("compare/{base}...{head}"))?;
+    if comparison["base_commit"]["sha"] != base {
+        return Err(format!("invalid full CI comparison base {base}"));
+    }
+    match comparison["status"].as_str() {
+        Some("ahead" | "identical") if comparison["merge_base_commit"]["sha"] == base => Ok(true),
+        Some("behind" | "diverged")
+            if comparison["merge_base_commit"]["sha"]
+                .as_str()
+                .is_some_and(pg_worker_core::ci_docs_only::is_full_sha) =>
+        {
+            Ok(false)
+        }
+        _ => Err(format!("could not check full CI ancestry {base} to {head}")),
+    }
+}
+
 pub struct Gh {
     pub repo: String,
 }
