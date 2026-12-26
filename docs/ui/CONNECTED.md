@@ -20,7 +20,7 @@ reported separately from running matches.
 The plan's Keeper read and the agents' collection have a 15-minute limit. Other files
 have a 24-hour limit. The checker uses the groups source file time, the last successful
 pull-request refresh, the knowledge export time, the settings and telemetry projection
-times, and the last resource history observation. A pull-request collector error
+times, the batch publication time, and the last resource history observation. A pull-request collector error
 fails even if the last successful refresh is recent. Inspect telemetry chart coverage
 and source warnings in the signed-in page.
 The release test checks the copied groups file against its source modification time.
@@ -38,6 +38,7 @@ The release test checks the copied groups file against its source modification t
 | settings | Read settings.json and its age | `connected::tests::each_data_file_fails_when_missing_invalid_or_old` and `settings.spec.ts` |
 | telemetry | Read telemetry.json and its age | `connected::tests::each_data_file_fails_when_missing_invalid_or_old` and `telemetry.spec.ts` |
 | history | Read resource-history.json and its age | `connected::tests::each_data_file_fails_when_missing_invalid_or_old` and `resource-history.spec.ts` |
+| batches | Check anonymous refusal, then read the owner's batches.json and its age | `connected::tests::each_data_file_fails_when_missing_invalid_or_old` and `now-batches.spec.ts` |
 | knowledge | Read kg-export.json and its age | `connected::tests::each_data_file_fails_when_missing_invalid_or_old` |
 | state | GET /next/api/state gives 401 | `connected::tests::anonymous_api_requires_401` |
 | answer-history | GET /next/api/history gives 401 | `connected::tests::anonymous_api_requires_401` |
@@ -57,7 +58,7 @@ The release test checks the copied groups file against its source modification t
 | phone | Use the signed-in site | `shell.spec.ts` and `profile.spec.ts` exercise fixtures. The owner opens the pages at 390 px and 1,400 px and checks for sideways scrolling. |
 
 `anonymous_inventory_covers_every_owner_endpoint` matches the checklist to the owner service.
-The owner checks reader-specific plan and group files after signing in as a reader.
+The owner checks reader-specific plan and group files and refusal of `batches.json` after signing in as a reader.
 The anonymous audit cannot verify which projects a signed-in reader is allowed to see.
 The Server repository owns rollout changes to the login proxy and web container.
 

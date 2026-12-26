@@ -1,8 +1,11 @@
 //! Publish the receipt projection through the live release and report its first failure.
 use super::{web_history, web_release::Files};
-use crate::throughput::batches::{self, Batch, Stage};
+use crate::throughput::batches::{self, Batch, Stage, UnmatchedRun};
 use pg_worker_core::{
-    lane_delete::valid_sha, private_words::PrivateWords, redact::redact,
+    hosts::{names::registry_names, HostRegistry},
+    lane_delete::valid_sha,
+    private_words::PrivateWords,
+    redact::redact,
     run::record::valid_item_key,
 };
 use serde_json::{json, Value};
@@ -10,11 +13,12 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
+    path::Path,
 };
 
 pub(super) const FILE: &str = "batches.json";
 
-/// Publish from the plan and fleet labels used by Now, and apply the mask before reporting faults.
+/// Publish batches tied to the visible plan and apply the mask before reporting faults.
 pub(super) fn publish(
     files: &mut Files,
     env: &BTreeMap<String, String>,
@@ -30,30 +34,101 @@ pub(super) fn publish(
     };
     let plan = json_file("plan.json");
     let groups = json_file("groups.json");
-    let agents = json_file("agents.json");
-    let local = ["PLANGRAPH_HOST", "PLANGRAPH_HOST_NAME", "HOST_LINK_ID"]
+    let registry = ["HOME", "XDG_CONFIG_HOME"]
         .into_iter()
-        .find_map(|key| env.get(key).filter(|value| !value.is_empty()).cloned())
-        .unwrap_or_else(pg_worker_core::cargo_pool::host_name);
+        .find_map(|key| env.get(key).filter(|value| !value.is_empty()))
+        .and_then(|home| {
+            HostRegistry::load(
+                &crate::paths::config_from_env(Path::new(home), env).join("hosts.json"),
+            )
+            .ok()
+        });
+    let local = registry
+        .as_ref()
+        .map(|hosts| hosts.self_host().id.clone())
+        .unwrap_or_else(|| {
+            ["PLANGRAPH_HOST", "PLANGRAPH_HOST_NAME", "HOST_LINK_ID"]
+                .into_iter()
+                .find_map(|key| env.get(key).filter(|value| !value.is_empty()).cloned())
+                .unwrap_or_else(pg_worker_core::cargo_pool::host_name)
+        });
+    let known = registry.as_ref().map(registry_names).unwrap_or_default();
+    let words = crate::settings_page::words(env);
     let state =
-        pg_worker_core::spawn_state::resolve_state(None, |key| env.get(key).map(OsString::from))
-            .and_then(|state| {
-                batches::read(&state, &local).map_err(|_| "Batch records could not be read.".into())
-            });
-    let (rows, reason) = match state {
-        Ok(runs) => (batches::project(runs, now), None),
-        Err(reason) => (vec![], Some(reason)),
+        pg_worker_core::spawn_state::resolve_state(None, |key| env.get(key).map(OsString::from));
+    let (rows, mut problems) = match state {
+        Ok(state) => {
+            let sources = batches::read(&state, &local, &known);
+            let mut problems: Vec<_> = sources.problems.into_iter().map(str::to_owned).collect();
+            if let Some(words) = words.as_ref() {
+                problems.extend(unmatched_writers(sources.unmatched, repo, now, words));
+            }
+            (batches::project(sources.runs, now), problems)
+        }
+        Err(reason) => (vec![], vec![reason]),
     };
     let rows: Vec<_> = rows
         .into_iter()
         .filter(|row| row.repository == repo)
         .collect();
-    let words = crate::settings_page::words(env);
     if let Some(words) = words.as_ref() {
         report(&rows, &plan, words, alarm);
+    } else {
+        problems
+            .push("Batch records are held back until the private-word list is available.".into());
     }
-    let bytes = data(rows, &plan, &groups, &agents, words.as_ref(), now, reason);
+    let reason = (!problems.is_empty()).then(|| problems.join(" "));
+    let bytes = data(rows, &plan, &groups, words.as_ref(), now, reason);
     files.insert(FILE.into(), bytes);
+}
+
+/// Count recent runs whose source is unverified, including runs without a batch identity.
+fn unmatched_writers(
+    runs: Vec<UnmatchedRun>,
+    repo: &str,
+    now: i64,
+    words: &PrivateWords,
+) -> Option<String> {
+    let mut count = 0;
+    let mut computers = BTreeSet::new();
+    for run in runs {
+        if run.repository != repo
+            || !(now.saturating_sub(batches::WINDOW)..=now).contains(&run.started)
+        {
+            continue;
+        }
+        count += 1;
+        computers.insert(
+            if !run.computer.is_empty() && words.mask(&run.computer) == run.computer {
+                run.computer
+            } else {
+                "unavailable name".into()
+            },
+        );
+    }
+    if count == 0 {
+        return None;
+    }
+    let mut names_bytes = 0;
+    let shown: Vec<_> = computers
+        .iter()
+        .take_while(|name| {
+            names_bytes += name.len() + 2;
+            names_bytes <= web_history::PUBLIC_LIMIT / 4
+        })
+        .map(String::as_str)
+        .collect();
+    let more = computers.len() - shown.len();
+    let suffix = if more > 0 {
+        format!(" and {more} more")
+    } else {
+        String::new()
+    };
+    let noun = if count == 1 { "run" } else { "runs" };
+    Some(format!(
+        "{count} {noun} with unmatched writer computers: {}{suffix}.",
+        shown.join(", ")
+    ))
 }
 
 /// Deliver only the first fault to the lane owner, using the same identifier as the public batch.
@@ -121,21 +196,19 @@ fn allows_public_text(words: &PrivateWords, text: &str) -> bool {
     words.mask(text) == redact(text)
 }
 
-/// Retain only public items and known computer labels, with the current private-word policy.
+/// Retain visible items and mask computer labels and evidence with the current private-word policy.
 fn data(
     mut rows: Vec<Batch>,
     plan: &Value,
     groups: &Value,
-    agents: &Value,
     words: Option<&PrivateWords>,
     now: i64,
     reason: Option<String>,
 ) -> Vec<u8> {
     let Some(words) = words else {
-        return json!({"schema":1,"generated_at":now,"batches":[],
-            "reason":"Batch records are held back until the private-word list is available."})
-        .to_string()
-        .into_bytes();
+        return json!({"schema":1,"generated_at":now,"batches":[],"reason":reason})
+            .to_string()
+            .into_bytes();
     };
     let hidden: BTreeSet<_> = groups["projects"]
         .as_array()
@@ -156,9 +229,6 @@ fn data(
         .filter_map(|row| row["key"].as_str())
         .filter(|key| allows_public_text(words, key))
         .collect();
-    let computers: BTreeSet<_> = web_history::hosts(agents)
-        .map(|(_, name, _)| name)
-        .collect();
     rows.retain_mut(|batch| {
         if words.mask(&batch.repository) != batch.repository
             || !batch.items.iter().all(|item| keys.contains(item.as_str()))
@@ -169,9 +239,7 @@ fn data(
             return false;
         };
         batch.id = id;
-        if !computers.contains(batch.computer.as_str())
-            || words.mask(&batch.computer) != batch.computer
-        {
+        if words.mask(&batch.computer) != batch.computer {
             batch.computer.clear();
         }
         let public_link = |link: String| proof_link(words, &batch.repository, &keys, &link);
@@ -197,10 +265,29 @@ fn data(
         }
         true
     });
-    web_history::bounded(
-        &json!({"schema":1,"generated_at":now,"batches":rows,"reason":reason}),
-        || json!({"schema":1,"generated_at":now,"batches":[],"reason":"Batch records exceed the publication limit."}),
-    )
+    bounded(rows, now, reason)
+}
+
+/// Keep the longest leading prefix that fits, accounting for JSON commas and the omission count.
+fn bounded(rows: Vec<Batch>, now: i64, reason: Option<String>) -> Vec<u8> {
+    let mut file = json!({"schema":1,"generated_at":now,"batches":[],"reason":reason,"omitted":0});
+    let envelope_bytes = file.to_string().len() - 1; // The zero placeholder is replaced below.
+    let total = rows.len();
+    let mut retained = Vec::new();
+    let mut row_bytes = 0;
+    for row in rows {
+        let row = json!(row);
+        let next_bytes = row_bytes + usize::from(!retained.is_empty()) + row.to_string().len();
+        let omitted = total - retained.len() - 1;
+        if envelope_bytes + next_bytes + omitted.to_string().len() > web_history::PUBLIC_LIMIT {
+            break;
+        }
+        retained.push(row);
+        row_bytes = next_bytes;
+    }
+    file["omitted"] = json!(total - retained.len());
+    file["batches"] = Value::Array(retained);
+    file.to_string().into_bytes()
 }
 
 /// Hold back diagnostics with control characters or local filesystem paths.

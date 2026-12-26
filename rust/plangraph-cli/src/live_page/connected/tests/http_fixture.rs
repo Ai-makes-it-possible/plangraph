@@ -93,7 +93,7 @@ fn connected_reports_protection_and_fails_on_exposure() {
         Fixture::serve(move |method, path| match (method, path) {
             ("GET", "/") => response("302 Found", "", "Location: next/\r\n", ""),
             ("GET", "/referrer") => response("200 OK", "text/html", "", "<a href=/next/>Plan</a>"),
-            ("GET", "/next/plan.json") if exposed => {
+            ("GET", "/next/plan.json" | "/next/batches.json") if exposed => {
                 response("200 OK", "application/json", "", "{}")
             }
             ("GET", path) if !path.starts_with("/next/api/") => {
@@ -129,6 +129,7 @@ fn connected_reports_protection_and_fails_on_exposure() {
         assert!(lines.iter().any(|line| line.starts_with("answer: ok")));
         if exposed {
             assert!(lines.iter().any(|line| line.starts_with("plan: bad")));
+            assert!(lines.iter().any(|line| line.starts_with("batches: bad")));
         }
         args.extend(["--observe".into(), "plan".into()]);
         assert_eq!(run(&args), i32::from(exposed));

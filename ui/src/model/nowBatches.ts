@@ -30,6 +30,7 @@ interface Batch {
 export interface BatchesFile {
   batches: Batch[]
   reason: string | null
+  omitted: number
 }
 
 const object = (input: unknown): Record<string, unknown> => {
@@ -73,8 +74,11 @@ export function readBatches(input: unknown): BatchesFile {
   const file = object(input)
   if (file.schema !== 1 || !Array.isArray(file.batches)) throw new Error("Invalid batch file")
   const generated = seconds(file.generated_at)
+  const omitted = file.omitted === undefined ? 0 : file.omitted
+  if (typeof omitted !== "number" || !Number.isSafeInteger(omitted) || omitted < 0) throw new Error("Invalid omitted batch count")
   return {
     reason: text(file.reason),
+    omitted,
     batches: file.batches.map((input) => {
       const row = object(input)
       const id = text(row.id)

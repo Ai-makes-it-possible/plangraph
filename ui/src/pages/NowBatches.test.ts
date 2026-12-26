@@ -2,6 +2,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { expect, test } from "vitest"
 import { BatchList } from "./NowBatches"
+import { loadFile } from "@/data/load"
 import { BATCH_STEPS, readBatches } from "@/model/nowBatches"
 
 const at = 1_800_000_000
@@ -45,4 +46,20 @@ test("a broken batch renders the program reason", () => {
 test("an untrusted proof link is not rendered", () => {
   const view = batch("done", null, "https://untrusted.example/fake")
   expect(view).not.toContain("https://untrusted.example/fake")
+})
+
+test("a refused batch file has no section while a server error remains visible", async () => {
+  for (const status of [401, 403, 500]) {
+    const batches = await loadFile("./batches.json", readBatches, async () => new Response(null, { status }))
+    const view = renderToStaticMarkup(createElement(BatchList, { batches }))
+    if (status === 500) expect(view).toContain("The batch records could not be read.")
+    else expect(view).toBe("")
+  }
+})
+
+test("the batch section reports how many rows the publisher left out", () => {
+  const data = readBatches({ schema: 1, generated_at: at, batches: [], omitted: 1 })
+  const view = renderToStaticMarkup(createElement(BatchList, { batches: { ok: true, data } }))
+  expect(view).toContain("1 batch left out because of the publication size limit.")
+  expect(view).not.toContain("No recorded batches")
 })

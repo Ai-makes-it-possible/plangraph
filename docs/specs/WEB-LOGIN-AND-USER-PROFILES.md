@@ -68,6 +68,7 @@ reader gets only the projects given to them.
   `depends_on`. A file that cannot be read or is not valid gives no reader files and an alert.
   A state read that changes a tab's project grants or reader status clears its plan data and learned
   questions, then fetches the files again for the current grants.
+  Batch receipts are owner-only. A reader whose request for `batches.json` is refused sees Now without a batch section.
 
 ## Hand-over: the proxy of the published data (Server repository, not done here)
 
@@ -105,7 +106,7 @@ location ~ ^/(plan|groups|agents|pull-requests|kg-export)\.json$ {
     if ($plan_access = "")       { return 403; }
     if ($plan_access = "reader") { rewrite ^ /readers/$plan_reader$uri break; }
 }
-location ~ ^/(settings|resource-history|telemetry)\.json$ {
+location ~ ^/(settings|resource-history|telemetry|batches)\.json$ {
     root /srv/plan/site/current;
     add_header Cache-Control "no-store" always;
     if ($plan_access != "owner") { return 403; }
@@ -117,8 +118,8 @@ location = /plan-cdn.html   { if ($plan_access != "owner") { return 403; } root 
 `/plan`, `/plan/` and the old start page (`PLANGRAPH_WEB_MAIN=old`) hold the whole plan and are denied in
 the same way to all but the owner. Live check: as the owner and as a reader, saving the profile on the page
 (`POST /next/api/profile`) returns 200; as a reader, `plan.json` holds only the given projects and
-`readers/<other>/plan.json` is not found. Confirm the owner gets `settings.json`, `resource-history.json`
-and `telemetry.json` and a reader gets HTTP 403 for all three. A login without rights or with a letter
+`readers/<other>/plan.json` is not found. Confirm the owner gets `settings.json`, `resource-history.json`,
+`telemetry.json` and `batches.json` and a reader gets HTTP 403 for each. A login without rights or with a letter
 in a different case is refused every data file.
 
 ## Reuse

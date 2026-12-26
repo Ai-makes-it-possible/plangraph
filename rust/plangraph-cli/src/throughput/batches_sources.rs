@@ -1,18 +1,54 @@
 //! Bind receipt reads to the writer and to controller-owned facts.
 use super::{BatchIdentity, Run};
-use pg_worker_core::run::{
-    chain_record::{self, label, Step},
-    record::{run_dir, valid_item_key, valid_run_id},
-    record_file,
-    review_signal::is_origin_copy,
+use pg_worker_core::{
+    hosts::names::{host_id, same_host, KnownNames},
+    run::{
+        chain_record::{self, label, ChainRecord, Evidence, Step},
+        record::{run_dir, valid_item_key, valid_run_id},
+        record_file::{self, ReadError},
+        review_signal::is_origin_copy,
+    },
 };
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, io, path::Path};
 
-/// Read retained writer folders and the daemon's authenticated owner snapshot.
-pub(crate) fn read(state: &Path, local_computer: &str) -> io::Result<Vec<Run>> {
-    let snapshot = record_file::read_json(&state.join("run-lifecycle/owner-projection.json"))
-        .unwrap_or_default();
+pub(crate) struct RunSources {
+    pub runs: Vec<Run>,
+    pub problems: Vec<&'static str>,
+    pub unmatched: Vec<UnmatchedRun>,
+}
+
+pub(crate) struct UnmatchedRun {
+    pub computer: String,
+    pub repository: String,
+    pub started: i64,
+}
+
+/// Read retained writers and the authenticated owner snapshot, recording incomplete sources.
+pub(crate) fn read(state: &Path, local_computer: &str, known: &KnownNames) -> RunSources {
+    let mut problems = Vec::new();
+    let mut unmatched = Vec::new();
+    let snapshot = match record_file::read_json(&state.join("run-lifecycle/owner-projection.json"))
+    {
+        Ok(snapshot)
+            if snapshot["hosts"]
+                .as_object()
+                .is_some_and(|hosts| hosts.values().all(|owner| owner["runs"].is_object())) =>
+        {
+            snapshot
+        }
+        result => {
+            problems.push(if matches!(result, Err(ReadError::Missing)) {
+                "Remote batch records are unavailable: owner-projection.json is missing."
+            } else {
+                "Remote batch records are unavailable: owner-projection.json is unreadable or invalid."
+            });
+            Value::Null
+        }
+    };
+    let remote = remote(&snapshot);
+    let local = host_id(local_computer, known);
+    let matches_local = |name: &str| name == "local" || same_host(name, &local, known);
     let mut runs = BTreeMap::new();
     match fs::read_dir(state.join("runs")) {
         Ok(entries) => {
@@ -32,21 +68,42 @@ pub(crate) fn read(state: &Path, local_computer: &str) -> io::Result<Vec<Run>> {
                 let Ok(base) = record_file::read_json(&path.join("record.json")) else {
                     continue;
                 };
-                let Some(computer) = base["host"].as_str().filter(|name| label(name, 63)) else {
-                    continue;
-                };
-                if base["run_id"] != id || computer != local_computer || is_origin_copy(&base) {
+                if base["run_id"] != id || is_origin_copy(&base) {
                     continue;
                 }
-                let receipts = Step::ALL
-                    .into_iter()
-                    .filter_map(|step| chain_record::read(&path, step).ok().map(|row| (step, row)))
-                    .collect();
+                let name = base["host"].as_str().unwrap_or_default();
+                let (computer, receipts) = if matches_local(name) {
+                    let receipts = Step::ALL
+                        .into_iter()
+                        .filter_map(|step| {
+                            let mut row = chain_record::read(&path, step).ok()?;
+                            normalize_admission(&mut row, &local, matches_local);
+                            Some((step, row))
+                        })
+                        .collect();
+                    (local.clone(), receipts)
+                } else {
+                    if remote.contains_key(id.as_str()) {
+                        continue;
+                    }
+                    let computer = if label(name, 63) { name } else { "" }.to_owned();
+                    if let (Some(repo), Some(started)) = (
+                        base["repository"].as_str(),
+                        super::super::runs::seconds(&base["started"]),
+                    ) {
+                        unmatched.push(UnmatchedRun {
+                            computer: computer.clone(),
+                            repository: repo.into(),
+                            started,
+                        });
+                    }
+                    (computer, Vec::new())
+                };
                 runs.insert(
                     id.clone(),
                     Run {
                         id,
-                        computer: computer.into(),
+                        computer,
                         batch: identity(&base),
                         receipts,
                     },
@@ -54,21 +111,22 @@ pub(crate) fn read(state: &Path, local_computer: &str) -> io::Result<Vec<Run>> {
             }
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
+        Err(_) => problems.push("Local batch records could not be read."),
     }
-    for (id, (host, base)) in remote(&snapshot) {
+    for (id, (host, base)) in remote {
         // A retained writer record takes precedence over a fetched copy of it.
         runs.entry(id.to_owned()).or_insert_with(|| {
             let path = run_dir(state, id).expect("validated writer run ID");
             let receipts = Step::ALL
                 .into_iter()
                 .filter_map(|step| {
-                    let row = if step.controller_owned() {
+                    let mut row = if step.controller_owned() {
                         chain_record::read(&path, step).ok()
                     } else {
                         let digest = base["chain"][step.file()].as_str()?;
                         chain_record::read_fetched(&path, step, digest).ok()
                     }?;
+                    normalize_admission(&mut row, host, |name| same_host(name, host, known));
                     Some((step, row))
                 })
                 .collect();
@@ -80,7 +138,20 @@ pub(crate) fn read(state: &Path, local_computer: &str) -> io::Result<Vec<Run>> {
             }
         });
     }
-    Ok(runs.into_values().collect())
+    RunSources {
+        runs: runs.into_values().collect(),
+        problems,
+        unmatched,
+    }
+}
+
+/// Keep the receipt on its verified writer when the admission used another name for it.
+fn normalize_admission(row: &mut ChainRecord, computer: &str, matches: impl Fn(&str) -> bool) {
+    if let Evidence::Admission(admission) = &mut row.evidence {
+        if matches(&admission.computer) {
+            computer.clone_into(&mut admission.computer);
+        }
+    }
 }
 
 /// A remote receipt's provenance is the authenticated host map, never a host field in a local copy.

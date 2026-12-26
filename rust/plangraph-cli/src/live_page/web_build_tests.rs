@@ -231,7 +231,33 @@ fn a_file_of_another_kind_refuses_the_build_by_its_name() {
         "assets/a.css\nassets/b.woff2\nassets/c.svg\nassets/d.png\n",
     );
     assert_eq!(site.publish("one"), 0);
-    assert_eq!(site.release().len(), 8);
+    assert_eq!(site.release().len(), 9);
+}
+
+/// The retained interface can publish batch data alongside all allowed asset types.
+#[test]
+fn the_release_with_extra_assets_includes_batch_data() {
+    let site = Fixture::new();
+    site.seed();
+    fs::remove_file(site.cfg.export().join("ui/package-lock.json")).unwrap();
+    for asset in ["a.css", "b.woff2", "c.svg", "d.png"] {
+        site.write(&format!("private/web-builds/0a/assets/{asset}"), "fixture");
+    }
+    assert_eq!(site.publish("one"), 0);
+    assert_eq!(
+        site.release(),
+        [
+            "assets/a.css",
+            "assets/b.woff2",
+            "assets/c.svg",
+            "assets/d.png",
+            "assets/index-main.js",
+            "batches.json",
+            "index.html",
+            "plan.json",
+            "telemetry.json",
+        ]
+    );
 }
 
 #[test]

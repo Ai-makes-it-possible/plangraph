@@ -109,7 +109,8 @@ fn remote_files_require_the_fetchers_digest_and_the_controller_owns_outcome() {
     }
     let base = json!({"run_id":"run-fixture","host":"fixture-node"});
     fs::write(run.join("record.json"), base.to_string()).unwrap();
-    assert!(project(read(root.path(), "fixture-controller").unwrap(), NOW).is_empty());
+    let read_runs = || read(root.path(), "fixture-controller", &Default::default()).runs;
+    assert!(project(read_runs(), NOW).is_empty());
 
     let folder = root.path().join("run-lifecycle");
     fs::create_dir(&folder).unwrap();
@@ -130,7 +131,7 @@ fn remote_files_require_the_fetchers_digest_and_the_controller_owns_outcome() {
         .to_string(),
     )
     .unwrap();
-    let rows = project(read(root.path(), "fixture-controller").unwrap(), NOW);
+    let rows = project(read_runs(), NOW);
     assert_eq!(rows[0].steps[1].state, Status::Done);
     assert_eq!(rows[0].steps[2].state, Status::Missing);
     assert_eq!(rows[0].steps[4].state, Status::Done);
@@ -139,7 +140,7 @@ fn remote_files_require_the_fetchers_digest_and_the_controller_owns_outcome() {
     receipts[1].1.header.attempt = 2;
     write(&run, Step::Admission, &receipts[1].1).unwrap();
     fs::remove_file(run.join("chain/outcome.json")).unwrap();
-    let rows = project(read(root.path(), "fixture-controller").unwrap(), NOW);
+    let rows = project(read_runs(), NOW);
     assert_eq!(rows[0].steps[1].state, Status::Missing);
     assert_eq!(rows[0].steps[6].state, Status::Missing);
 }
@@ -156,6 +157,24 @@ fn a_contradictory_attempt_or_old_head_does_not_prove_review() {
         write.head = Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into());
     }
     let rows = project([run(stale)], NOW);
+    assert_eq!(rows[0].steps[3].state, Status::Missing);
+    assert_eq!(rows[0].steps[4].state, Status::Missing);
+}
+
+/// A new headless write cannot reuse proof from the prior attempt.
+#[test]
+fn a_new_write_attempt_without_a_head_withholds_old_review_and_landing() {
+    let mut records = full();
+    let mut pending = records[2].1.clone();
+    pending.header.attempt = 2;
+    pending.header.state = State::Running;
+    let Evidence::Write(write) = &mut pending.evidence else {
+        unreachable!();
+    };
+    write.head = None;
+    records.push((Step::Write, pending));
+    let rows = project([run(records)], NOW);
+    assert_eq!(rows[0].steps[2].state, Status::Running);
     assert_eq!(rows[0].steps[3].state, Status::Missing);
     assert_eq!(rows[0].steps[4].state, Status::Missing);
 }

@@ -26,6 +26,7 @@ const CHECKS: &[(&str, &str)] = &[
     ("settings", "settings.json"),
     ("telemetry", "telemetry.json"),
     ("history", "resource-history.json"),
+    ("batches", super::web_batches::FILE),
     ("knowledge", "kg-export.json"),
     ("state", "GET"),
     ("answer-history", "GET"),
@@ -311,7 +312,7 @@ fn observation(id: &str) -> Option<&'static str> {
     Some(match id {
         "start" | "libraries" | "build" | "container" => "requires a signed-in release inspection",
         "plan" | "groups" | "agents" | "pulls" | "settings" | "telemetry" | "history"
-        | "knowledge" => "requires a signed-in data inspection",
+        | "batches" | "knowledge" => "requires a signed-in data inspection",
         "old-root" | "old-page" => "requires a signed-in bookmark check",
         "project-links" => "requires signing in to inspect a referring page",
         "fleet" => "requires a signed-in agents snapshot and a local spawner inventory",

@@ -1,4 +1,5 @@
 import { plan } from "./support/fixtures.ts"
+import { Stub } from "./support/owner.ts"
 import { expect, noSidewaysOverflow, test } from "./support/test.ts"
 
 const at = 1_800_000_000
@@ -55,4 +56,29 @@ test("Now shows a broken batch and its reason on a narrow screen", async ({ app,
   await expect(row.getByText("Broken", { exact: true })).toBeVisible()
   await expect(row.getByText("Checks failed", { exact: true })).toBeVisible()
   await noSidewaysOverflow(page)
+})
+
+test("Now leaves out the batch section when a reader is refused the owner file", async ({ app, page }) => {
+  const service = new Stub()
+  service.become("guest")
+  service.canWrite = false
+  service.reader = ["sample"]
+  await service.attach(page)
+  await page.route("**/batches.json", (route) => route.fulfill({ status: 403 }))
+  const refused = page.waitForResponse((response) => response.url().endsWith("/batches.json") && response.status() === 403)
+  await app.open("#/now")
+  await refused
+  await expect(page.getByTestId("user-name")).toHaveText("guest")
+  await expect(page.getByRole("heading", { name: "Now" })).toBeAttached()
+  await expect(page.getByRole("region", { name: "Batches" })).toHaveCount(0)
+})
+
+test("Now shows the number of batches omitted by the release size limit", async ({ app, page }) => {
+  app.files = {
+    "plan.json": plan([]),
+    "batches.json": { schema: 1, generated_at: at, batches: [batch("kept")], omitted: 12 },
+  }
+  await app.open("#/now")
+  await expect(page.getByRole("article", { name: "kept" })).toBeVisible()
+  await expect(page.getByText("12 batches left out because of the publication size limit.")).toBeVisible()
 })

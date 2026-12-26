@@ -5,12 +5,12 @@ use std::{cmp::Reverse, collections::BTreeMap};
 
 #[path = "batches_sources.rs"]
 mod sources;
-pub(crate) use sources::read;
+pub(crate) use sources::{read, UnmatchedRun};
 #[path = "batches_steps.rs"]
 mod steps;
 use steps::milestone;
 
-const WINDOW: i64 = 48 * 60 * 60;
+pub(crate) const WINDOW: i64 = 48 * 60 * 60;
 const DATA_LINK: &str = "./batches.json";
 
 pub(crate) struct Run {
@@ -267,10 +267,9 @@ impl Candidate {
 
     /// An old vote or landing row cannot prove the latest writer head.
     fn proves_head(&self, recorded: &str) -> bool {
-        self.get(Step::Write).is_none_or(|row| match &row.evidence {
-            Evidence::Write(write) => write.head.as_deref().is_none_or(|head| head == recorded),
-            _ => false,
-        })
+        !self.steps.contains_key(&Step::Write)
+            || matches!(self.get(Step::Write).map(|row| &row.evidence),
+                Some(Evidence::Write(write)) if write.head.as_deref() == Some(recorded))
     }
 
     /// Prefer the queue's state for the same PR and head, leaving a stale queue row unused.

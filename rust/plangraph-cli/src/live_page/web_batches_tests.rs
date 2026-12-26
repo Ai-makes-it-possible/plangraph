@@ -2,6 +2,9 @@ use super::*;
 use crate::throughput::batches::{Milestone, Status};
 use std::{cell::RefCell, fs, path::Path};
 
+#[path = "web_batches_tests/regressions.rs"]
+mod regressions;
+
 const AT: i64 = 1_798_279_200;
 const REPO: &str = "example/sample";
 const PICK: &str = "plangraph:ONE-PIPELINE-H1-FIXTURE";
@@ -112,15 +115,7 @@ fn b6_incidents_are_shown_without_creating_an_h8_alarm() {
     report(std::slice::from_ref(&row), &plan(), &words, |_, _, _| {
         panic!("B6 owns this incident")
     });
-    let bytes = data(
-        vec![row],
-        &plan(),
-        &Value::Null,
-        &json!({"hosts":[{"host":"fixture-writer"}]}),
-        Some(&words),
-        AT,
-        None,
-    );
+    let bytes = data(vec![row], &plan(), &Value::Null, Some(&words), AT, None);
     let output: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
         output["batches"][0]["steps"][5]["incident"],
@@ -130,10 +125,11 @@ fn b6_incidents_are_shown_without_creating_an_h8_alarm() {
 
 /// Published evidence retains public links and withholds private targets.
 #[test]
-fn the_page_uses_the_published_roster_and_withholds_hidden_items_and_unsafe_proof() {
+fn the_page_masks_private_computers_and_withholds_hidden_items_and_unsafe_proof() {
     let root = tempfile::tempdir().unwrap();
     let words = fixture_words(root.path(), "fixture-secret\nre:/pull/42$\n");
     let mut row = broken(&[Stage::Review]);
+    row.computer = "fixture-secret".into();
     row.steps[3].reason = Some("Wait for fixture-secret".into());
     row.steps[3].link = Some("https://github.com/example/other/pull/42".into());
     let commit = format!("https://github.com/{REPO}/commit/{}", "a1".repeat(20));
@@ -148,15 +144,7 @@ fn the_page_uses_the_published_roster_and_withholds_hidden_items_and_unsafe_proo
         .unwrap()
         .push(json!({"project":"hidden","key":"hidden:JOB"}));
     let groups = json!({"projects":[{"project":"hidden","hidden":true}]});
-    let bytes = data(
-        vec![row, hidden],
-        &plan,
-        &groups,
-        &Value::Null,
-        Some(&words),
-        AT,
-        None,
-    );
+    let bytes = data(vec![row, hidden], &plan, &groups, Some(&words), AT, None);
     let output: Value = serde_json::from_slice(&bytes).unwrap();
     let rows = output["batches"].as_array().unwrap();
     assert_eq!(rows.len(), 1);
@@ -316,15 +304,7 @@ fn masked_opaque_ids_keep_the_batch_row_without_releasing_the_id() {
     let mut row = broken(&[]);
     row.id = format!("run-{}", "a1".repeat(16));
     let raw = row.id.clone();
-    let bytes = data(
-        vec![row],
-        &plan(),
-        &Value::Null,
-        &Value::Null,
-        Some(&words),
-        AT,
-        None,
-    );
+    let bytes = data(vec![row], &plan(), &Value::Null, Some(&words), AT, None);
     let output: Value = serde_json::from_slice(&bytes).unwrap();
     let shown = output["batches"][0]["id"].as_str().unwrap();
     assert!(shown.starts_with("batch-"));

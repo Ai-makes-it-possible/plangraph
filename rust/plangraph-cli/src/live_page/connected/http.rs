@@ -1,6 +1,7 @@
 //! HTTP and release-file checks for the anonymous connection audit.
 
 use super::{DAY, FLEET_AGE};
+use crate::live_page::web_batches::FILE as BATCHES;
 use crate::live_page::{web_check, web_release::Files};
 use serde_json::Value;
 use std::{
@@ -177,6 +178,9 @@ pub(super) fn data_reply(reply: &Reply, path: &str, now: i64) -> Result<(Value, 
     if path == "pull-requests.json" && data.get("error") != Some(&Value::Null) {
         return Err("pull-request collector has an error or an unreadable status".into());
     }
+    if path == BATCHES && (data["schema"] != 1 || !data["batches"].is_array()) {
+        return Err("batch records unreadable".into());
+    }
     let (stamp, limit) = match path {
         "agents.json" => (data["generated_at"].as_str().and_then(timestamp), FLEET_AGE),
         "plan.json" => (
@@ -187,7 +191,7 @@ pub(super) fn data_reply(reply: &Reply, path: &str, now: i64) -> Result<(Value, 
         "pull-requests.json" => (data["last_good_at"].as_str().and_then(timestamp), DAY),
         "kg-export.json" => (data["generated"].as_str().and_then(timestamp), DAY),
         "resource-history.json" => (data["last_observed_at"].as_i64(), DAY),
-        "telemetry.json" => (data["generated_at"].as_i64(), DAY),
+        "telemetry.json" | BATCHES => (data["generated_at"].as_i64(), DAY),
         _ => (data["generated_at"].as_str().and_then(timestamp), DAY),
     };
     let elapsed = age(stamp, now, limit)?;

@@ -12,9 +12,9 @@ const CLOCK = new Intl.DateTimeFormat(undefined, {
 })
 const PROOF_LINK = "flex min-h-10 items-center text-sm font-medium underline underline-offset-4"
 
-/** Keep batch receipts readable independently of the fleet's agent inventory. */
+/** Show the owner projection when access is granted, including any publication gaps. */
 export function BatchList({ batches }: { batches: Loaded<BatchesFile> | undefined }) {
-  if (!batches) return null
+  if (!batches || (!batches.ok && (batches.status === 401 || batches.status === 403))) return null
   return (
     <section aria-labelledby="now-batches" className="min-w-0 space-y-2">
       <h2 id="now-batches" className="text-base font-semibold">Batches</h2>
@@ -23,7 +23,10 @@ export function BatchList({ batches }: { batches: Loaded<BatchesFile> | undefine
       ) : (
         <>
           {batches.data.reason && <p className="text-sm text-warn">{batches.data.reason}</p>}
-          {!batches.data.batches.length && !batches.data.reason && <p className="text-sm text-muted-foreground">No recorded batches in the last 48 hours.</p>}
+          {batches.data.omitted > 0 && (
+            <p className="text-sm text-warn">{batches.data.omitted} {batches.data.omitted === 1 ? "batch" : "batches"} left out because of the publication size limit.</p>
+          )}
+          {!batches.data.batches.length && !batches.data.reason && !batches.data.omitted && <p className="text-sm text-muted-foreground">No recorded batches in the last 48 hours.</p>}
           {batches.data.batches.map((batch) => (
             <article key={batch.id} aria-label={batch.id} className="min-w-0 rounded-lg border bg-card p-3">
               <div className="mb-2 flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
