@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 pub(crate) fn full_reads(sql: &str) -> (usize, usize) {
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r#"(?s)--[^\n]*|/\*.*?\*/|'(?:''|[^'])*'|"(?:""|[^"])*"|[a-zA-Z_][\w$]*|[().,;]"#,
+            r#"(?s)--[^\n]*|/\*.*?\*/|'(?:''|[^'])*'|"(?:""|[^"])*"|[a-zA-Z_][\w$]*|[0-9]+|\S"#,
         )
         .unwrap()
     });
@@ -54,10 +54,27 @@ pub(crate) fn full_reads(sql: &str) -> (usize, usize) {
         {
             continue;
         }
-        let filtered = (i + 1..tokens.len())
-            .take_while(|&j| !(boundary(j) || here(j) && tokens[j] == "UNION"))
-            .filter(|&j| here(j))
-            .any(|j| matches!(tokens[j].as_str(), "WHERE" | "LIMIT" | "FETCH"));
+        let arm_end = (i + 1..end)
+            .find(|&j| here(j) && tokens[j] == "UNION")
+            .unwrap_or(end);
+        let filtered = (i + 1..arm_end).filter(|&j| here(j)).any(|j| {
+            match tokens[j].as_str() {
+                "LIMIT" | "FETCH" => true,
+                "WHERE" => {
+                    let predicate_end = (j + 1..arm_end)
+                        .filter(|&k| here(k))
+                        .find(|&k| {
+                            matches!(
+                                tokens[k].as_str(),
+                                "GROUP" | "ORDER" | "WINDOW" | "LIMIT" | "FETCH" | "FOR"
+                            )
+                        })
+                        .unwrap_or(arm_end);
+                    !literal_true(&tokens[j + 1..predicate_end])
+                }
+                _ => false,
+            }
+        });
         if filtered {
             continue;
         }
@@ -76,6 +93,18 @@ pub(crate) fn full_reads(sql: &str) -> (usize, usize) {
     reads
 }
 
+/// Recognize the literal predicates that leave every row eligible.
+fn literal_true(mut predicate: &[String]) -> bool {
+    while let [open, inner @ .., close] = predicate {
+        if open != "(" || close != ")" {
+            break;
+        }
+        predicate = inner;
+    }
+    matches!(predicate, [value] if matches!(value.as_str(), "TRUE" | "1"))
+        || matches!(predicate, [left, equal, right] if left == "1" && equal == "=" && right == "1")
+}
+
 /// Count equivalent reads without treating a delta comparison as a full fetch.
 #[test]
 fn counts_equivalent_full_reads_and_ignores_filtered_queries() {
@@ -84,11 +113,17 @@ fn counts_equivalent_full_reads_and_ignores_filtered_queries() {
         " select i.key, i.state\n from /* fixture */ \"items\" as i ",
         "SELECT * FROM (SELECT * FROM public.items) AS graph",
         "WITH graph AS (SELECT key FROM items) SELECT * FROM graph",
+        "SELECT * FROM items WHERE TRUE",
+        "SELECT * FROM items WHERE ((true)) ORDER BY key",
+        "SELECT key FROM items WHERE 1=1 UNION ALL SELECT src FROM edges WHERE dst=?",
     ] {
         assert_eq!(full_reads(sql), (1, 0), "{sql}");
     }
     assert_eq!(full_reads("SELECT dst, src FROM EDGES e"), (0, 1));
     assert_eq!(full_reads("SELECT * FROM items AS i WHERE i.key=?"), (0, 0));
+    assert_eq!(full_reads("SELECT * FROM items WHERE TRUE AND key=?"), (0, 0));
+    assert_eq!(full_reads("SELECT * FROM items WHERE TRUE = FALSE"), (0, 0));
+    assert_eq!(full_reads("SELECT * FROM items WHERE TRUE LIMIT 1"), (0, 0));
     assert_eq!(
         full_reads("SELECT key FROM items EXCEPT SELECT key FROM prior_items"),
         (0, 0)

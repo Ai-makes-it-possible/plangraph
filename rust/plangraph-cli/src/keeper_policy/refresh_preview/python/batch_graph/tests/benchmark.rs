@@ -1,6 +1,7 @@
 //! Measure the mixed batch with counters on the actual SQL calls.
 use super::fixture;
 use pyo3::{
+    exceptions::PyValueError,
     prelude::*,
     types::{PyCFunction, PyDict},
 };
@@ -12,6 +13,24 @@ use std::{
 };
 
 type Phase = Arc<Mutex<Option<f64>>>;
+
+#[test]
+/// An undersized sample must fail before it opens or seeds a database.
+fn rejects_an_undersized_fixture_before_seeding() {
+    let Some(_interpreter) = super::interpreter(
+        module_path!(),
+        "rejects_an_undersized_fixture_before_seeding",
+    ) else {
+        return;
+    };
+    Python::attach(|py| {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("fixture.db");
+        let error = run(py, &path, 1, 1).unwrap_err();
+        assert!(error.is_instance_of::<PyValueError>(py));
+        assert!(!path.exists());
+    });
+}
 
 /// Time one of the existing batch phases without changing its outcome.
 fn phase(store: &Bound<'_, PyAny>, name: &str) -> PyResult<Phase> {
@@ -28,8 +47,13 @@ fn phase(store: &Bound<'_, PyAny>, name: &str) -> PyResult<Phase> {
     Ok(elapsed)
 }
 
-/// Measure one disposable fixture at the specified size.
+/// Measure one disposable fixture with enough lanes for all changes.
 pub(super) fn run(py: Python<'_>, path: &Path, n: usize, groups: usize) -> PyResult<Value> {
+    if groups == 0 || groups > n.saturating_sub(2) / 4 {
+        return Err(PyValueError::new_err(format!(
+            "batch fixture needs at least one group and 4 lane items per group plus 2 root items (items={n}, groups={groups})"
+        )));
+    }
     let raw = fixture::open_sqlite(py, path)?;
     let router = fixture::router(&raw)?;
     fixture::seed(&raw, n, groups)?;

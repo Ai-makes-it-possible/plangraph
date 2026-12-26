@@ -15,6 +15,7 @@ use std::sync::{
 enum Case {
     Slice,
     Oversight,
+    OversightRelease,
     UnsupportedKey,
     Startup,
 }
@@ -31,6 +32,15 @@ fn cold_oversight_uses_the_prefetch_before_and_after_begin() {
     check(
         "cold_oversight_uses_the_prefetch_before_and_after_begin",
         Case::Oversight,
+    );
+}
+
+#[test]
+/// A release after prefetch must prevent a stale refusal from using the denied budget.
+fn oversight_rechecks_a_prefetched_refusal_after_release() {
+    check(
+        "oversight_rechecks_a_prefetched_refusal_after_release",
+        Case::OversightRelease,
     );
 }
 
@@ -129,7 +139,7 @@ fn request(py: Python<'_>, case: Case) -> PyResult<()> {
                 .collect();
             (router, json!({"ops":ops}), 2)
         }
-        Case::Oversight => (
+        Case::Oversight | Case::OversightRelease => (
             fixture::oversight(&raw, &store, &router)?,
             json!({"batch_ref":"fixture", "ops":[{
                 "op":"priority", "key":"demo:K0002", "priority":5,
@@ -144,6 +154,10 @@ fn request(py: Python<'_>, case: Case) -> PyResult<()> {
         ),
     };
 
+    let released = matches!(case, Case::OversightRelease);
+    if released {
+        release_before_oversight_gate(&store, &raw, &path)?;
+    }
     store.setattr("conn", &writer.connection)?;
     let body = fixture::payload(py, body)?;
     let result = timed_request(&handler, &lock, body, principal);
@@ -154,6 +168,20 @@ fn request(py: Python<'_>, case: Case) -> PyResult<()> {
             "idempotency key is unsupported for this write verb"
         );
     } else {
+        if released {
+            let denied = raw
+                .call_method1(
+                    "execute",
+                    ("SELECT count(*) FROM oversight_ops WHERE outcome='denied'",),
+                )?
+                .call_method0("fetchone")?
+                .get_item(0)?
+                .extract::<usize>()?;
+            assert_eq!(
+                denied, 0,
+                "the stale refusal used the denied budget: {result:?}"
+            );
+        }
         assert_eq!(
             result?
                 .get_item(0)?
@@ -171,7 +199,7 @@ fn request(py: Python<'_>, case: Case) -> PyResult<()> {
             written.locked_items,
             written.locked_edges
         ),
-        (0, 0, 0, 0),
+        if released { (1, 1, 1, 1) } else { (0, 0, 0, 0) },
         "{written:?}"
     );
     let expected = usize::from(!matches!(case, Case::UnsupportedKey));
@@ -184,6 +212,34 @@ fn request(py: Python<'_>, case: Case) -> PyResult<()> {
     raw.call_method0("close")?;
     read_conn.call_method0("close")?;
     Ok(())
+}
+
+/// Use a second connection to commit a release after the request loaded its graph.
+fn release_before_oversight_gate(
+    store: &Bound<'_, PyAny>,
+    raw: &Bound<'_, PyAny>,
+    path: &std::path::Path,
+) -> PyResult<()> {
+    let py = store.py();
+    raw.call_method1(
+        "execute",
+        ("UPDATE items SET state='claimed' WHERE key='demo:K0002'",),
+    )?;
+    let foreign = Mutex::new(Some(fixture::connect_sqlite(py, path)?.unbind()));
+    let budget = store.getattr("_oversight_budget")?.unbind();
+    let release = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
+        let pending = foreign.lock().unwrap().take();
+        if let Some(connection) = pending {
+            let connection = connection.bind(args.py());
+            connection.call_method1(
+                "execute",
+                ("UPDATE items SET state='open' WHERE key='demo:K0002'",),
+            )?;
+            connection.call_method0("close")?;
+        }
+        budget.bind(args.py()).call(args, kwargs).map(Bound::unbind)
+    })?;
+    store.setattr("_oversight_budget", release)
 }
 
 /// Build the real handler without starting a socket server for the fixture.

@@ -151,8 +151,8 @@ fn prelock(
     Ok(result.unbind())
 }
 
-/// Give the first oversight check the prefetched rows. The second gets the
-/// transaction's reconciled rows directly from the Store.
+/// Confirm a prefetched refusal against current rows before the Store audits it.
+/// The transactional check still receives the Store's reconciled rows directly.
 fn oversight_gate(
     original: &Bound<'_, PyAny>,
     args: &Bound<'_, PyTuple>,
@@ -162,9 +162,25 @@ fn oversight_gate(
         let store = args.get_item(0)?;
         if let Some(batch) = active(&store) {
             if let Some(items) = batch.early_items(store.py())? {
-                return original
-                    .call1((store, args.get_item(1)?, args.get_item(2)?, items))
-                    .map(Bound::unbind);
+                let principal = args.get_item(1)?;
+                let ops = args.get_item(2)?;
+                let py = store.py();
+                return match original.call1((&store, &principal, &ops, items)) {
+                    Err(error)
+                        if error.value(py).is_instance(
+                            &py.import("plangraph.keeper.errors")?.getattr("Refused")?,
+                        )? =>
+                    {
+                        // The first verdict's audit details are stale too.
+                        store.setattr("_oversight_fail", py.None())?;
+                        let deps = store.call_method0("_build_dep_map")?;
+                        let current = store.call_method1("_build_items", (deps,))?;
+                        original
+                            .call1((store, principal, ops, current))
+                            .map(Bound::unbind)
+                    }
+                    result => result.map(Bound::unbind),
+                };
             }
         }
     }
