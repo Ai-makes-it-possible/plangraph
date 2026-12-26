@@ -1,4 +1,5 @@
 //! Assemble, verify and publish one decision import in the Keeper transaction.
+use super::super::decision_reads::head::UNDER_LOCK_SECONDS;
 use super::store::{self, document, execute, head, select, since};
 use super::{refused, Object, Python, Result};
 use crate::decision_ledger::{digest, log_text, Import, Part};
@@ -8,7 +9,7 @@ use crate::land::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 const VALID: &str = "invalid decision import metadata";
 
@@ -107,7 +108,12 @@ fn protected_floor(
             )
             .is_ok_and(|bytes| digest(&bytes) == want);
         verified
-            .then(|| crate::decision_ledger::transfer::remote_floor(repo))
+            .then(|| {
+                crate::decision_ledger::transfer::remote_floor(
+                    repo,
+                    Duration::from_secs(UNDER_LOCK_SECONDS as u64),
+                )
+            })
             .transpose()
     })
 }

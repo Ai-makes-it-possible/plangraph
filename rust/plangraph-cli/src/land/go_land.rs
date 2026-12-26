@@ -22,7 +22,7 @@ struct Request {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Land {
+pub(super) struct Land {
     batch: String,
     approval: PathBuf,
     go_row: Option<PathBuf>,
@@ -219,7 +219,8 @@ fn merge(home: &Path, repo: &Path, land: &Land, evidence: &Evidence) -> Result<(
         ])
         .arg(approval_file);
     if evidence.keeper_schema.head > evidence.keeper_schema.base {
-        let row = migration_row(home, land, evidence, batch_pr, batch_head)?;
+        let env = crate::env::configured_process()?;
+        let row = migration_row(home, &env, land, evidence, batch_pr, batch_head)?;
         if row.contains("EXCEPTION:main-red-fix") {
             return Err("computed landing requires green main".into());
         }
@@ -244,20 +245,20 @@ fn merge(home: &Path, repo: &Path, land: &Land, evidence: &Evidence) -> Result<(
 }
 
 /// Find the approved batch binding in the selected decision source.
-fn migration_row(
+pub(super) fn migration_row(
     home: &Path,
+    env: &BTreeMap<String, String>,
     land: &Land,
     evidence: &Evidence,
     batch_pr: u64,
     batch_head: &str,
 ) -> Result<String, String> {
     use crate::decision_ledger::{self, Source};
-    let env = crate::env::configured_process()?;
-    if decision_ledger::source(home, &env)? == Source::Log {
+    if decision_ledger::source(home, env)? == Source::Log {
         let path = land.go_row.as_ref().ok_or("missing migration GO row")?;
         return std::fs::read_to_string(path).map_err(|e| format!("migration GO row: {e}"));
     }
-    let text = decision_ledger::read_document(home, &env)?;
+    let text = decision_ledger::read_document(home, env)?;
     ledger_migration_row(&text, evidence, batch_pr, batch_head)
 }
 

@@ -237,7 +237,7 @@ pub(super) fn append<'py>(
     let (id, seq) = if let Some(row) = existing {
         row
     } else {
-        if kind == "go" && finished_go_exists(&log, project, text) {
+        if kind == "go" && finished_go_exists(py, &log, project, text)? {
             return refused(
                 py,
                 "conflict",
@@ -285,8 +285,8 @@ pub(super) fn append<'py>(
     py.json(&json!({"id":id,"seq":seq})).map(Some)
 }
 
-/// Refuse a second finished GO after a competing request supplied different evidence.
-fn finished_go_exists(log: &str, project: &str, text: &str) -> bool {
+/// Check for an active finished GO with the same train binding.
+fn finished_go_exists(py: &Python, log: &str, project: &str, text: &str) -> Result<bool> {
     let binding = |cell: &str| {
         let statement = go_statement::statement(cell)?;
         if !statement.starts_with("GO #") || !statement.contains(" merged as ") {
@@ -295,17 +295,26 @@ fn finished_go_exists(log: &str, project: &str, text: &str) -> bool {
         go_statement::binding(statement, project)
     };
     let Some(wanted) = binding(text) else {
-        return false;
+        return Ok(false);
     };
-    log.lines().any(|line| {
-        crate::decision_ledger::row_cells(line).is_some_and(|(_, scope)| scope == project)
-            && line
-                .split('|')
-                .nth(3)
-                .and_then(|cell| binding(cell.trim()))
-                .as_ref()
-                == Some(&wanted)
-    })
+    let mut matching = log
+        .lines()
+        .filter_map(|line| {
+            let (id, scope) = crate::decision_ledger::row_cells(line)?;
+            if scope != project || binding(line.split('|').nth(3)?.trim())? != wanted {
+                return None;
+            }
+            Some(id)
+        })
+        .peekable();
+    if matching.peek().is_none() {
+        return Ok(false);
+    }
+    let adapter = py.module("plangraph.keeper.evidence_decisions")?;
+    let rows = adapter.method("parse_rows", &[&py.text(log)?])?;
+    let retired: std::collections::BTreeMap<String, String> =
+        adapter.method("superseded_map", &[&rows])?.decode_json()?;
+    Ok(matching.any(|id| !retired.contains_key(&format!("D-{}", store::canonical(id)))))
 }
 
 /// The first separator must place an appended row where the frozen readers can see it.

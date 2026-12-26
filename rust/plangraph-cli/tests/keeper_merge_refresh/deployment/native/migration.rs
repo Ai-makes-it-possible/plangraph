@@ -371,7 +371,17 @@ fn deployment_migration_apply_uses_a_separate_backup_login() {
     let historic = format!("| D-46 | project | {cell} | fixture | fixture |");
     admin.execute("INSERT INTO decision_rows(id,project,line,kind,recorded_by) VALUES (46,'project',$1,'go','fixture-router')",
         &[&historic]).unwrap();
+    let foreign = format!("| D-47 | other | {cell} | fixture | fixture |");
+    admin.execute("INSERT INTO decision_rows(id,project,line,kind,recorded_by) VALUES (47,'other',$1,'go','fixture-router')",
+        &[&foreign]).unwrap();
     keeper.configure(json!({"decision_source":"keeper"}));
+    let denied = apply("D-47", &backup_dsn_file, false, false);
+    assert!(!denied.status.success(), "{denied:?}");
+    assert!(
+        String::from_utf8_lossy(&denied.stderr)
+            .contains("migration GO must belong to the repository project"),
+        "{denied:?}"
+    );
     let result = apply("D-46", &backup_dsn_file, false, false);
     assert!(result.status.success(), "{result:?}");
     assert!(String::from_utf8_lossy(&result.stdout).contains("already_installed"));

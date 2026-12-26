@@ -387,4 +387,10 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
     .unwrap();
     assert_eq!(tail.len(), 1);
     assert!(tail[0].line.contains(&format!("withdraws {id}")));
+    super::super::decision_reads::assert_keeper_commit_session_loss(&py, &conn, |pid| {
+        assert!(admin
+            .query_one("SELECT pg_terminate_backend($1, 3000)", &[&(pid as i32)])
+            .unwrap()
+            .get::<_, bool>(0));
+    });
 }

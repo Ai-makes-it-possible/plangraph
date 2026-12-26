@@ -12,13 +12,25 @@ fn powershell_go_gate_requires_interpreter_output() {
     assert!(gate.contains("$outLines.Count -ne 1 -or $outLines[0] -cne $expected"));
 }
 
-fn verify(root: &Path, reference: &str, offline: bool) -> Output {
+/// Build a verifier invocation isolated from the host's source and profile.
+fn command(root: &Path, reference: &str) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_plangraph"));
     cmd.args(["omniroute-go", "verify-ref", "--ref", reference, "--root"])
         .arg(root)
+        .env("HOME", root)
+        .env("PLANGRAPH_ENV_FILE", root.join("fixture.env"))
+        .env_remove("PLANGRAPH_SITE_CONFIG")
+        .env_remove("PG_URL")
+        .env_remove("PG_TOKEN_FILE")
         .env_remove("AUTOOS_DECISIONS_LOG")
         .env_remove("AUTOOS_WORKERS_DIR")
         .env("AUTOOS_ROUTING_DIR", root);
+    cmd
+}
+
+/// Run the verification in the fixture environment.
+fn verify(root: &Path, reference: &str, offline: bool) -> Output {
+    let mut cmd = command(root, reference);
     if offline {
         cmd.arg("--offline");
     }
@@ -66,4 +78,27 @@ fn proof_requires_an_exact_artefact_or_explicit_offline_choice() {
     let offline = verify(root, "D-42", true);
     assert!(offline.status.success());
     assert_eq!(offline.stdout, b"GO-OFFLINE: D-42 unverified\n");
+}
+
+/// A matching legacy log cannot satisfy OmniRoute when the configured Keeper is unavailable.
+#[test]
+fn a_log_override_cannot_satisfy_the_selected_keeper_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let log = root.join("DECISIONS.md");
+    let site = root.join("site.toml");
+    let token = root.join("token");
+    fs::write(&log, "| D-42 | demo | Go ahead. | operator | |\n").unwrap();
+    fs::write(&site, "[keeper]\ndecision_source = \"keeper\"\n").unwrap();
+    fs::write(&token, "fixture-token").unwrap();
+    let output = command(root, "D-42")
+        .env("AUTOOS_DECISIONS_LOG", log)
+        .env("PLANGRAPH_SITE_CONFIG", site)
+        .env("PG_URL", "http://127.0.0.1:0")
+        .env("PG_TOKEN_FILE", token)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Keeper decision source"));
 }

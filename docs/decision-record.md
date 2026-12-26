@@ -47,13 +47,18 @@ decision or GO row pull requests, then stages the log in line-sized batches. The
 publishes the import only when the rebuilt document matches the received bytes.
 An identical import returns the original receipt. A replay requesting a higher ID floor
 is refused. An all-project L1 can archive protected Git history and its reserved range.
-Use the router profile for a reservation above that range.
+Use the router profile for a reservation above that range. For an L1
+import, the Keeper gives its remote reservation check five seconds while holding
+the import transaction.
+A remote check that fails or exceeds the limit refuses the import.
 
 Export writes an imported Keeper document to stdout or atomically to the requested file,
 preserving an existing file's permissions. An L1 may receive a filtered document.
 Use `--partial` for a visibility-limited export.
-Authority checks require a complete document. The ledger verbs use the effective
-`PG_URL` and `PG_TOKEN_FILE`, or the router profile in `site.toml`.
+Authority checks require a complete document. Ledger commands and landing authority checks use
+the router profile in `site.toml` when both `PG_URL` and `PG_TOKEN_FILE` are unset.
+Process settings override `plangraph.env`. Set both values for an explicit login, and
+use a credential with full decision visibility for a landing authority check.
 
 ## Switch the decision source
 
@@ -81,8 +86,10 @@ It accepts `--data-repo` for compatibility. The landing commands read and write 
 ledger, and keep the existing GO validation. Grant checks and the shadow decision
 feed also use the configured source. Match the source across clients and the Keeper
 before resuming writers. A migration GO must bind the actual batch PR and head.
-The router records that approval through the Keeper's `POST /v1/decision_rows`
-with `kind = "go"`. The train GO alone cannot authorize a batch migration.
+Its project cell must be the repository name, such as `project`, or the full
+`owner/project`. The router records that approval through the Keeper's
+`POST /v1/decision_rows` with `kind = "go"`. For a corrected finished GO with
+changed evidence, first withdraw or supersede the earlier GO in a decision row.
 
 If startup cannot fetch the protected log, it reports the fallback and checks the
 last fetched `origin/main`. Keep the log-edit refusal active for the entire switch.

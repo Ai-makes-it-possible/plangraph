@@ -325,3 +325,41 @@ pub(super) fn assert_keeper_commit_fence(py: &Python, conn: &Object<'_>) {
         .unwrap();
     assert_eq!(ledger::stamp(&store::head(py, conn).unwrap()), before);
 }
+
+/// A COMMIT whose decision head query loses its session fails in the statement phase.
+#[cfg(test)]
+pub(super) fn assert_keeper_commit_session_loss(
+    py: &Python,
+    conn: &Object<'_>,
+    terminate: impl FnOnce(i64),
+) {
+    use super::decision_rows::store;
+
+    let before = ledger::stamp(&store::head(py, conn).unwrap());
+    let pid = store::select(py, conn, "SELECT pg_backend_pid()::text", &[]).unwrap();
+    conn.method("execute", &[&py.text("BEGIN IMMEDIATE").unwrap()])
+        .unwrap();
+    let execute = conn.attr("execute").unwrap();
+    let commit = py.text("COMMIT").unwrap();
+    SCOPE.set(Some(Scope {
+        armed: true,
+        used: true,
+        head: Some(before),
+        ..Scope::default()
+    }));
+    terminate(pid);
+    let result = execute
+        .call_preserving_error(&[&commit], || Ok(()))
+        .unwrap();
+    SCOPE.set(None);
+    assert!(result.is_none(), "a lost session appeared to commit");
+    let (kind, error, _) = py.take_exception().unwrap();
+    assert_eq!(
+        py.decode(&kind.attr("__name__").unwrap()).unwrap(),
+        "ConnectionLost"
+    );
+    assert_eq!(
+        py.decode(&error.attr("phase").unwrap()).unwrap(),
+        "statement"
+    );
+}

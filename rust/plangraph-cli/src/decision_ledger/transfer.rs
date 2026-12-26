@@ -2,7 +2,7 @@
 use super::{digest, home, log_text, login, row_cells, Import, Part, DOCUMENT_LIMIT};
 use crate::land::finish_row;
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, io::Write, path::Path};
+use std::{collections::BTreeMap, io::Write, path::Path, time::Duration};
 
 pub(super) const PART_LIMIT: usize = 900 * 1024;
 
@@ -62,18 +62,18 @@ pub(super) fn parts(log: &str, blob: &str) -> Result<Vec<Part>, String> {
         .collect())
 }
 
-/// The highest decision reservation on origin, checked even for a preview.
-pub(crate) fn remote_floor(repo: &Path) -> Result<u64, String> {
+/// Read the next unreserved ID within the caller's Git time budget.
+pub(crate) fn remote_floor(repo: &Path, timeout: Duration) -> Result<u64, String> {
     let mut git = crate::land::git::command(repo, None);
     git.args(["ls-remote", "--refs", "origin", "refs/decision-ids/*"]);
     let refusal = "cannot read remote decision reservations";
-    let output = pg_worker_core::host_command::capture_before(
+    let output = pg_worker_core::host_command::capture_with_stdout_limit(
         &mut git,
-        std::time::Duration::from_secs(20),
-        None,
+        timeout,
+        DOCUMENT_LIMIT as usize,
     )
     .map_err(|_| refusal)?;
-    if !output.status.success() || output.stdout.len() as u64 > DOCUMENT_LIMIT {
+    if !output.status.success() {
         return Err(refusal.into());
     }
     let refs = std::str::from_utf8(&output.stdout).map_err(|_| refusal)?;
@@ -187,7 +187,7 @@ pub(super) fn import(env: &BTreeMap<String, String>, args: &[String]) -> Result<
         .unwrap_or(1);
     let next = next
         .max(finish_row::next_decision(&[log]))
-        .max(remote_floor(repo)?);
+        .max(remote_floor(repo, Duration::from_secs(20))?);
     let blob_sha256 = digest(&bytes);
     let chunks = parts(log, &blob_sha256)?;
     let rows = log.lines().filter(|line| row_cells(line).is_some()).count();

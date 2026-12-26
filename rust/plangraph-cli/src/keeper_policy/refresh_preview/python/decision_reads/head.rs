@@ -330,3 +330,71 @@ impl Beside<'_> {
         })
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::{
+        keeper_policy::refresh_preview::daemon::test_support::interpreter_with, land::git,
+    };
+    use std::fs;
+
+    /// Startup reads the last tracking commit when a stalled fetch consumes its own budget.
+    #[test]
+    fn startup_uses_the_tracking_ref_after_a_stalled_fetch() {
+        let Some(py) = interpreter_with(
+            module_path!(),
+            "startup_uses_the_tracking_ref_after_a_stalled_fetch",
+            |child| {
+                let bin = tempfile::tempdir().unwrap();
+                let git =
+                    pg_worker_core::env_check::find_cli("git", std::env::var_os("PATH").as_deref())
+                        .unwrap();
+                pg_worker_core::executable_test_support::write_private_executable(
+                    bin.path().join("git"),
+                    format!("#!/bin/sh\ncase \" $* \" in *' fetch '*) exec sleep 8;; esac\nexec \"{}\" \"$@\"\n", git.display()),
+                );
+                let path = std::env::var_os("PATH").unwrap();
+                child.env(
+                    "PATH",
+                    std::env::join_paths(
+                        std::iter::once(bin.path().to_owned()).chain(std::env::split_paths(&path)),
+                    )
+                    .unwrap(),
+                );
+                bin
+            },
+        ) else {
+            return;
+        };
+
+        let repo = tempfile::tempdir().unwrap();
+        let path = repo.path().join("decisions.md");
+        let log = "| D-42 | demo | Cached decision. | fixture | |\n";
+        fs::write(&path, log).unwrap();
+        for args in [
+            &["init", "-qb", "main"][..],
+            &["add", "decisions.md"],
+            &["commit", "-qm", "fixture"],
+            &["update-ref", "refs/remotes/origin/main", "HEAD"],
+        ] {
+            git::out(repo.path(), args).unwrap();
+        }
+        let expected_head = git::out(repo.path(), &["rev-parse", "HEAD"]).unwrap();
+        let adapter = py
+            .module("types")
+            .unwrap()
+            .method("SimpleNamespace", &[])
+            .unwrap();
+        let path = py
+            .module("pathlib")
+            .unwrap()
+            .method("Path", &[&py.text(path.to_str().unwrap()).unwrap()])
+            .unwrap();
+        adapter.set("_path", &path).unwrap();
+        adapter.set("_read_timeout_s", &py.int(4).unwrap()).unwrap();
+        let document = read_origin(&py, &adapter, true).unwrap().unwrap();
+        assert_eq!(document.head, expected_head);
+        assert_eq!(py.decode(&document.text).unwrap(), log);
+    }
+}

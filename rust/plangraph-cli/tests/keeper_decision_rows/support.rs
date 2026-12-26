@@ -105,3 +105,66 @@ pub(super) fn cli(
 pub(super) fn decision(text: &str) -> Value {
     json!({"project":"demo","by":"fixture-holder","text":text,"why":"","kind":"decision"})
 }
+
+/// Terminate the fixture backend waiting on the ledger head query and collect its HTTP reply.
+pub(super) fn lose_decision_read(keeper: &mut Keeper) -> (u16, Value) {
+    use std::time::{Duration, Instant};
+
+    let (address, authorization) = keeper.endpoint();
+    let mut lock = keeper.admin.transaction().unwrap();
+    lock.batch_execute("LOCK decision_imports IN ACCESS EXCLUSIVE MODE")
+        .unwrap();
+    let request = std::thread::spawn(move || {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(10)))
+            .build()
+            .into();
+        let mut reply = agent
+            .get(format!("http://{address}/v1/decision_document"))
+            .header("Authorization", &authorization)
+            .call()
+            .unwrap();
+        (
+            reply.status().as_u16(),
+            reply.body_mut().read_json::<Value>().unwrap(),
+        )
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        lock.simple_query("SELECT pg_stat_clear_snapshot()")
+            .unwrap();
+        let killed = lock
+            .query_opt(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+             WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))
+             AND query LIKE 'SELECT jsonb_build_object%decision_imports%'",
+                &[],
+            )
+            .unwrap();
+        if let Some(row) = killed {
+            assert!(row.get::<_, bool>(0));
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "decision read did not reach its head query"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    lock.rollback().unwrap();
+    request.join().unwrap()
+}
+
+/// Add a large sorted set of refs to the fixture origin without creating loose files.
+pub(super) fn pack_reservations(root: &Path, head: &str, ids: std::ops::Range<u64>) {
+    use std::io::{BufWriter, Write};
+
+    let mut packed = BufWriter::new(fs::File::create(root.join("origin.git/packed-refs")).unwrap());
+    writeln!(packed, "# pack-refs with: peeled fully-peeled sorted").unwrap();
+    for id in ids {
+        writeln!(packed, "{head} refs/decision-ids/D-{id}").unwrap();
+    }
+    packed.flush().unwrap();
+}

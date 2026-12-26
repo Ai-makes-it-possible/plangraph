@@ -2,34 +2,54 @@
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
-/// Finished GO publication keeps one receipt even when concurrent clients use different clocks.
+/// A finished GO is idempotent across clocks and blocks changed evidence until withdrawal.
 #[test]
 fn two_finished_go_requests_at_different_minutes_reuse_the_same_row() {
     let (root, head) = log_repo(HEADER.as_bytes());
     let Some(keeper) = ledger(root.path(), "keeper", Some((&head, HEADER))) else {
         return;
     };
-    let go = |minute| {
+    let go = |minute, run| {
         let mut request = decision(&format!(
-            "({minute}Z, date -u) GO #7 GO-HEAD {head} merged as {head} (CI 8 green) GO-KEYS [demo:ITEM]"
+            "({minute}Z, date -u) GO #7 GO-HEAD {head} merged as {head} (CI {run} green) GO-KEYS [demo:ITEM]"
         ));
         request["kind"] = json!("go");
         request
     };
     let requests = ["09:00", "09:01"].map(|time| {
         let post = keeper.poster();
-        let row = go(time);
+        let row = go(time, 8);
         std::thread::spawn(move || post("decision_rows", row))
     });
     let [(first, a), (second, b)] = requests.map(|request| request.join().unwrap());
     assert_eq!((first, second), (200, 200), "{a} {b}");
     assert_eq!(a, b);
+    keeper.refusal(
+        "decision_rows",
+        go("09:02", 9),
+        false,
+        409,
+        "different finished GO",
+    );
     assert_eq!(
         keeper.json("decision_document?since=0", None)["rows"]
             .as_array()
             .unwrap()
             .len(),
         1
+    );
+    keeper.json(
+        "decision_rows",
+        Some(decision(&format!("withdraws D-{}", a["id"]))),
+    );
+    let replacement = keeper.json("decision_rows", Some(go("09:03", 9)));
+    assert_ne!(replacement["id"], a["id"]);
+    keeper.refusal(
+        "decision_rows",
+        go("09:04", 10),
+        false,
+        409,
+        "different finished GO",
     );
 }
 
@@ -104,7 +124,8 @@ fn scoped_since_reports_the_import_boundary_and_keeps_advancing() {
 fn scoped_decisions_cannot_affect_existing_foreign_items_or_operator_rows() {
     let log = format!(
         "{HEADER}| D-14 | other | Foreign decision. | fixture | |\n\
-         | D-15 | demo | Local operator decision. | operator | |\n"
+         | D-15 | demo | Local operator decision. | operator | |\n\
+         | D-16 | demo | Local holder decision. | fixture-holder | |\n"
     );
     let (root, head) = log_repo(log.as_bytes());
     let Some(keeper) = ledger(root.path(), "keeper", Some((&head, &log))) else {
@@ -125,6 +146,13 @@ fn scoped_decisions_cannot_affect_existing_foreign_items_or_operator_rows() {
         let (code, response) = keeper.post_as_holder("decision_rows", decision(text));
         assert_eq!(code, 403, "{text}: {response}");
     }
+    let (code, response) = keeper.post_as_holder("decision_rows", decision("withdraws D-16"));
+    assert_eq!(code, 200, "{response}");
+    assert!(keeper.json("decision_document", None)["document"]
+        .as_str()
+        .unwrap()
+        .contains("withdraws D-16"));
+
     for (repo, key, expected) in [
         ("demo", "other:ITEM", 403),
         ("other", "demo:ITEM", 403),
@@ -266,4 +294,103 @@ fn decision_record_publishes_and_reads_back_through_the_router_profile() {
         ),
         head
     );
+}
+
+/// A decision import can preview a remote with more than 1 MiB of reservations.
+#[test]
+fn remote_reservation_floor_includes_large_ref_listings() {
+    let (root, head) = log_repo(HEADER.as_bytes());
+    pack_reservations(root.path(), &head, 10000..28000);
+    let output = preview(root.path(), &head);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["next_id"], 28000);
+}
+
+/// An all-project L1 may archive the protected floor but cannot raise it.
+#[test]
+fn only_the_router_may_raise_the_protected_import_floor() {
+    let (root, head) = log_repo(HEADER.as_bytes());
+    let Some(mut keeper) = ledger(root.path(), "log", None) else {
+        return;
+    };
+    keeper
+        .admin
+        .execute(
+            "UPDATE principals SET projects=$1 WHERE name='fixture-holder'",
+            &[&r#"["demo","other"]"#],
+        )
+        .unwrap();
+    let blob = hash(HEADER);
+    let (code, reply) = keeper.post_as_holder(
+        "decision_import",
+        json!({
+            "blob_sha256":blob,"part":1,"parts":1,"content":HEADER
+        }),
+    );
+    assert_eq!(code, 200, "{reply}");
+    let close = |next_id| {
+        json!({
+            "commit_sha":head,"blob_sha256":blob,"parts":1,"next_id":next_id
+        })
+    };
+    let (code, reply) = keeper.post_as_holder("decision_import", close(9002));
+    assert_eq!(code, 403, "{reply}");
+    assert!(reply["msg"]
+        .as_str()
+        .unwrap()
+        .contains("only router may reserve IDs"));
+    assert!(keeper.json("decision_document", None)["import_id"].is_null());
+    let (code, reply) = keeper.post_as_holder("decision_import", close(9001));
+    assert_eq!(code, 200, "{reply}");
+    assert_eq!(reply["next_id"], 9001);
+}
+
+/// Invalid newly carried IDs refuse the close without publishing any part of the document.
+#[test]
+fn import_refuses_zero_and_repeated_carried_ids() {
+    let (root, head) = log_repo(HEADER.as_bytes());
+    let Some(keeper) = ledger(root.path(), "keeper", Some((&head, HEADER))) else {
+        return;
+    };
+    keeper.json("decision_rows", Some(decision("Existing native row.")));
+    let before = keeper.json("decision_document", None);
+    let document = before["document"].as_str().unwrap();
+    for (id, extra) in [
+        (0, "| D-0 | demo | Zero. | fixture | |\n"),
+        (
+            88,
+            "| D-88 | demo | First. | fixture | |\n| D-88 | demo | Second. | fixture | |\n",
+        ),
+    ] {
+        let log = format!("{document}{extra}");
+        let blob = hash(&log);
+        keeper.json(
+            "decision_import",
+            Some(json!({
+                "blob_sha256":blob,"part":1,"parts":1,"content":log
+            })),
+        );
+        keeper.refusal(
+            "decision_import",
+            json!({"commit_sha":head,"blob_sha256":blob,"parts":1,"next_id":9002}),
+            false,
+            409,
+            &format!("invalid or repeated carried row D-{id}"),
+        );
+        assert_eq!(keeper.json("decision_document", None), before);
+    }
+}
+
+/// A backend lost while reading the ledger returns a read-specific 503.
+#[test]
+fn decision_document_reports_a_lost_read_connection() {
+    let (root, head) = log_repo(HEADER.as_bytes());
+    let Some(mut keeper) = ledger(root.path(), "keeper", Some((&head, HEADER))) else {
+        return;
+    };
+    let (code, reply) = lose_decision_read(&mut keeper);
+    assert_eq!(code, 503, "{reply}");
+    assert_eq!(reply["msg"], "keeper read connection unavailable");
+    assert_eq!(keeper.json("decision_document", None)["document"], HEADER);
 }

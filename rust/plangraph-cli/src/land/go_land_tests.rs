@@ -124,3 +124,40 @@ fn scheduled_landing_binds_the_pushed_batch_and_its_train_part() {
     state["head"] = json!(fixture.commit(&head, "unreviewed", "unreviewed"));
     assert!(binding(&state).is_err());
 }
+
+/// A caller-supplied file cannot authorize a migration when Keeper supplies no batch GO.
+#[test]
+fn keeper_migration_ignores_the_supplied_go_file() {
+    use crate::decision_ledger::tests::with_replies;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let evidence = green();
+    let head = "b".repeat(40);
+    let file = dir.path().join("go.md");
+    std::fs::write(
+        &file,
+        format!(
+        "| D-42 | name | GO #45 GO-HEAD {head}; MIGRATION {}; GO-KEYS [name:ITEM] | router | |\n",
+        evidence.keeper_schema.head
+    ),
+    )
+    .unwrap();
+    let land =
+        serde_json::from_value(json!({"batch":"fixture","approval":"approval.md","go_row":file}))
+            .unwrap();
+    with_replies(
+        dir.path(),
+        &[(
+            "GET /v1/decision_document",
+            json!({
+                "source":"keeper", "withheld":0, "partial":false, "document":""
+            }),
+        )],
+        |env| {
+            let error = super::go_land::migration_row(dir.path(), env, &land, &evidence, 45, &head)
+                .unwrap_err();
+            assert!(error.contains("bound to the batch PR and head"), "{error}");
+        },
+    );
+}

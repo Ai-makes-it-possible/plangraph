@@ -239,4 +239,4 @@ fn same_finished_go(actual: &str, expected: &str) -> bool {
 
 #[cfg(test)]
 #[path = "decision_ledger_tests.rs"]
-mod tests;
+pub(crate) mod tests;
