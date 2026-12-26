@@ -1,7 +1,8 @@
 use super::*;
 
 #[test]
-fn native_writer_collects_a_committed_head_on_success_and_failure() {
+/// End both a successful and a failed run with its observed head recorded locally.
+fn writer_launch_policy_retains_terminal_heads_without_alpha_publication() {
     for (result, expected_exit) in [(Ok(0), 0), (Err((7, "failed after commit".into())), 7)] {
         let mut driver = Fake {
             head_script: vec!["writer"],
@@ -13,7 +14,7 @@ fn native_writer_collects_a_committed_head_on_success_and_failure() {
             result,
         );
         assert_eq!(record["exit_code"], expected_exit);
-        assert_eq!(driver.alpha_heads, ["writer"]);
-        assert_eq!(record["alpha"]["writer"], "writer");
+        assert_eq!(record["final_head"], "writer");
+        assert!(record["alpha"].is_null());
     }
 }

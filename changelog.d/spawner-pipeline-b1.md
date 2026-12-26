@@ -1,1 +1,1 @@
-- Native writer commit hooks and trailer checks use the lane's admitted item roster, including card-only assignments. Writer admission refuses an empty roster before worktree creation.
+- Native writer commit hooks and trailer checks use the lane's admitted item roster, including card-only assignments. Writer admission refuses an empty roster, defaults to main and accepts medium effort. Terminal runs record their observed head locally.

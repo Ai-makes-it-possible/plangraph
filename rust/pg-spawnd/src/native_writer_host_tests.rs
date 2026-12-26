@@ -325,30 +325,6 @@ fn batch_fix_unset_writer_effort_is_high() {
     assert_eq!(writer_effort(&json!({"effort":null})).unwrap(), "high");
 }
 
-#[test]
-fn writer_effort_requires_a_decision_to_override_the_default() {
-    assert_eq!(WRITER_MODEL, "gpt-6.2-sol");
-    assert_eq!(writer_effort(&json!({"effort":"high"})).unwrap(), "high");
-    assert_eq!(
-        writer_effort(&json!({"effort":"xhigh","effort_decision":"D-6397"})).unwrap(),
-        "xhigh"
-    );
-    for card in [
-        json!({"effort":"medium"}),
-        json!({"effort":"medium","effort_decision":"because"}),
-        json!({"effort":"medium","effort_decision":"D-"}),
-    ] {
-        assert!(writer_effort(&card)
-            .unwrap_err()
-            .starts_with("effort_needs_decision"));
-    }
-    assert!(writer_effort(&json!({"effort":"low"}))
-        .unwrap_err()
-        .starts_with("effort_invalid"));
-    assert_eq!(model_args("high")[3], "model_reasoning_effort=high");
-    assert_eq!(model_args(WRITER_EFFORT)[5], "model_context_window=1000000");
-}
-
 #[cfg(unix)]
 #[test]
 fn host_stamps_fast_checks_and_reads_the_verdict_from_the_review_run_record() {

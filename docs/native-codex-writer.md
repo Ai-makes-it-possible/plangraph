@@ -59,8 +59,8 @@ An installation or disk refusal ends the run with its reason. A successful
 batch retry clears that reason before the turn. Fresh and resumed turns use the
 same admitted item keys at the commit hook and trailer gate, including approved scope additions.
 
-The Rust worker fetches the pushed base into a per-run ref, refuses ancestry
-behind fetched origin/main, and creates a detached worktree in the
+The Rust worker defaults to main, fetches the base into a per-run ref, refuses
+ancestry behind fetched origin/main, and creates a detached worktree in the
 run state directory under `runs/<run-id>/worktree`, outside the repository. It runs gpt-6.2-sol
 with the brief on stdin and defaults to high effort. Before the first turn, and again after a
 relaunch onto a refreshed base, it runs `pg-ctx nav-build --commit <base> --default` in the
@@ -77,11 +77,10 @@ branch or tag refs. The worker pins both refs and starts an uncommitted merge
 in a fresh checkout, including when the base is behind main. The writer receives
 Git's unmerged index. Review requires a committed head containing both source-pinned operands.
 
-A card may name `effort` `medium` or `xhigh` only
-together with `effort_decision: "D-<n>"`; any other effort refuses with
-`effort_invalid` or `effort_needs_decision` before Codex starts. The manifest
+A card may name `effort` `medium` or `high` directly. `xhigh` requires
+`effort_decision: "D-<n>"`. Invalid settings refuse before Codex starts. The manifest
 and ledger record the effort used. The feeder supplies the card's effort under
-D-7758. [Feeder model and effort](writer-feeder.md#writer-model-and-effort)
+D-7758. Terminal collection records the observed head locally. [Feeder model and effort](writer-feeder.md#writer-model-and-effort)
 
 The worker leases a private Cargo target
 for the run. Before every writer turn it ensures that directory exists on the

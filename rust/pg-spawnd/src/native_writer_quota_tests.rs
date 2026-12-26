@@ -92,7 +92,7 @@ fn usage_limit_in_review_fix_does_not_publish_a_mid_round_commit() {
     assert_eq!(record["final_head"], "final-head-2");
     assert_eq!(driver.reviews.len(), 1);
     assert!(driver.pushed.is_empty());
-    assert!(driver.alpha_heads.is_empty());
+    assert!(record["alpha"].is_null());
     assert_eq!(record["writer_fix_round"]["status"], "running");
 }
 

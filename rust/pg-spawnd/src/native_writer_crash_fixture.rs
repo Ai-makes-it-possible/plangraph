@@ -47,10 +47,6 @@ impl Driver for CrashOnSecond<'_> {
     fn push(&mut self, head: &str) -> Result<Option<String>, String> {
         self.inner.push(head)
     }
-    /// Record the same terminal head as the unwrapped driver.
-    fn collect_alpha(&mut self, head: &str) -> Result<Option<serde_json::Value>, String> {
-        self.inner.collect_alpha(head)
-    }
     fn save(&mut self, record: &serde_json::Value) -> Result<(), String> {
         self.inner.save(record)
     }

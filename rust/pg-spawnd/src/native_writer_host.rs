@@ -24,7 +24,7 @@ use std::{
 /// Native Codex writer model (operator D-7223).
 const WRITER_MODEL: &str = "gpt-6.2-sol";
 const WRITER_EFFORT: &str = "high";
-/// Use high effort unless the card carries an operator decision for a different effort.
+/// Default to high effort and require an operator decision for xhigh.
 pub(crate) fn writer_effort(card: &Value) -> Result<String, String> {
     let Some(effort) = card.get("effort").filter(|v| !v.is_null()) else {
         return Ok(WRITER_EFFORT.into());
@@ -37,7 +37,7 @@ pub(crate) fn writer_effort(card: &Value) -> Result<String, String> {
         d.strip_prefix("D-")
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     });
-    if effort != WRITER_EFFORT && !decided {
+    if effort == "xhigh" && !decided {
         return Err(format!(
             "effort_needs_decision: card.effort {effort} requires card.effort_decision D-<n>"
         ));
@@ -734,24 +734,6 @@ impl Driver for Host {
             "--untracked-files=all",
         ])
         .map(|status| status.is_empty())
-    }
-    /// Pin the commit even if the intake command is unavailable.
-    fn collect_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
-        let reference = format!("refs/plangraph/alpha-outbox/{head}");
-        if self.merge_other.is_some() {
-            self.mirror_merge_head(head, &reference)?;
-        } else {
-            self.git(&["update-ref", &reference, head])?;
-        }
-        let row = output(
-            self.command("plangraph")
-                .args(["land-train", "alpha", "--repo"])
-                .arg(&self.repo)
-                .args(["--head", head, "--publish", "yes"]),
-        )?;
-        serde_json::from_str(&row)
-            .map(Some)
-            .map_err(|error| error.to_string())
     }
     fn has_commits_beyond(&mut self, base: &str, head: &str) -> Result<bool, String> {
         self.git(&[

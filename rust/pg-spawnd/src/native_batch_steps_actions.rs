@@ -277,6 +277,7 @@ impl StepActions for Actions {
         self.restore_checkpoint(steps)
     }
 
+    /// Save the terminal outcome and the last head observed in the writer checkout.
     fn finish(&mut self, code: i32) -> Result<(), String> {
         if self.terminal_replay && self.record["exit_code"] == code {
             return Ok(());
@@ -284,7 +285,6 @@ impl StepActions for Actions {
         self.record["exit_code"] = json!(code);
         if let Ok(head) = self.host.head() {
             self.record["final_head"] = json!(head);
-            native_writer::collect_terminal_head(&mut self.host, &mut self.record, &head);
         }
         self.record["status"] = json!(if code == 0 { "completed" } else { "failed" });
         self.record["ended"] = json!(pg_worker_core::run::finalize::now());

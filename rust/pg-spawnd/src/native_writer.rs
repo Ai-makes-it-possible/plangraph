@@ -70,10 +70,6 @@ pub(crate) trait Driver {
         record["review_dir"].as_str().map(std::path::Path::new)
     }
     fn has_commits_beyond(&mut self, base: &str, head: &str) -> Result<bool, String>;
-    /// Preserve a terminal writer head and hand it to alpha intake.
-    fn collect_alpha(&mut self, _head: &str) -> Result<Option<Value>, String> {
-        Ok(None)
-    }
     /// Run the fast checks on `head`; success writes that head's stamp.
     fn fast_checks(&mut self, head: &str) -> Result<(), String>;
     /// Count the failed check steps for this head.
@@ -414,7 +410,6 @@ fn finish(
             reason = Some("HEAD changed after review".into());
         }
         record["final_head"] = json!(head);
-        collect_terminal_head(driver, &mut record, &head);
     }
     record["exit_code"] = json!(exit);
     record["status"] = json!(if reason.as_deref() == Some(STOPPED) {
@@ -456,31 +451,6 @@ fn finish(
     record
 }
 
-/// Send only commits made beyond the original writer base to alpha.
-pub(super) fn collect_terminal_head(driver: &mut impl Driver, record: &mut Value, head: &str) {
-    if record["writer_fix_round"]["status"] == "running"
-        || record["gitconfig_gate_failure"].is_string()
-    {
-        return;
-    }
-    let Some(base) = record["admitted_base_sha"]
-        .as_str()
-        .or_else(|| record["base_sha"].as_str())
-    else {
-        return;
-    };
-    match driver.has_commits_beyond(base, head).and_then(|changed| {
-        if changed {
-            driver.collect_alpha(head)
-        } else {
-            Ok(None)
-        }
-    }) {
-        Ok(Some(intake)) => record["alpha"] = intake,
-        Ok(None) => (),
-        Err(error) => record["alpha"] = json!({"writer": head, "state": "error", "error": error}),
-    }
-}
 /// Available filesystem bytes and the path where they were measured.
 pub(crate) struct DiskSample {
     pub path: PathBuf,

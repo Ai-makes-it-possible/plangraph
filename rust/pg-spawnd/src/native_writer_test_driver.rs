@@ -44,7 +44,6 @@ struct Fake {
     defer_review_on: Option<usize>,
     fail_first_review: bool,
     pushed: Vec<String>,
-    alpha_heads: Vec<String>,
     push_failures: usize,
     push_error: Option<&'static str>,
     /// The step, `turn` or `gates`, whose Cargo lease wait uses up its bound.
@@ -173,10 +172,6 @@ impl Driver for Fake {
         _record: &'a serde_json::Value,
     ) -> Option<&'a std::path::Path> {
         self.blocked_root.as_deref()
-    }
-    fn collect_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
-        self.alpha_heads.push(head.into());
-        Ok(Some(json!({"writer": head, "state": "integrated"})))
     }
     fn fast_checks(&mut self, head: &str) -> Result<(), String> {
         if self.fast_failures > 0 {
