@@ -41,6 +41,8 @@ exercise the rows derived from it. A file is always read whole, and a part the p
 The write service's `pass_dir` is a path and is shown as hidden; its `overseer_role` shows the
 default `overseer`. The host profile limit `fleet_share.allowed_cpus` stands with the other fleet
 share limits and shows `no limit` where a host leaves it unset.
+The registry key `build` of a computer stands under the subject Builds: `receive` means that it installs
+releases another computer built.
 
 A computer's own file is read where its service reads it: below `XDG_CONFIG_HOME` for a source with
 `xdg = true`, from the variable of `named_by` where that is set, else from the home.
