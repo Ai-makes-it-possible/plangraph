@@ -1,0 +1,293 @@
+//! Prepare close evidence against a committed read before the Keeper writer is borrowed.
+use super::*;
+use crate::keeper_policy::refresh_preview::close_proof::LegacyLanding;
+use crate::keeper_policy::refresh_preview::deployment::Classification;
+use std::{collections::BTreeSet, path::PathBuf};
+
+/// The HTTP dispatcher calls this after authentication and before acquiring the request lock.
+pub(in super::super) fn begin(
+    py: &Python,
+    handler: &Object<'_>,
+    verb: &Object<'_>,
+    body: &Object<'_>,
+) -> Result<()> {
+    let verb = py.decode(verb)?;
+    if !matches!(
+        verb.as_str(),
+        "close_merged"
+            | "close_merged_auto"
+            | "close_on_decision"
+            | "answer"
+            | "verdict"
+            | "apply_ops"
+    ) {
+        return Ok(());
+    }
+    let body: Value = body.decode_json()?;
+    if verb == "verdict" && body["ok"] != true {
+        return Ok(());
+    }
+    let mut keys = BTreeSet::new();
+    if let Some(key) = body["key"].as_str() {
+        keys.insert(key.to_owned());
+    }
+    if verb == "apply_ops" {
+        for op in body["ops"].as_array().into_iter().flatten() {
+            if matches!(
+                op["op"].as_str(),
+                Some("close_on_decision" | "answer" | "close_merged" | "verdict")
+            ) {
+                if let Some(key) = op["key"].as_str() {
+                    keys.insert(key.to_owned());
+                }
+            }
+        }
+        if keys.is_empty() {
+            return Ok(());
+        }
+    }
+    let auto = verb == "close_merged_auto";
+    if auto && (body["refresh"].is_string() || body["repos_only"] == true) {
+        return Ok(());
+    }
+    let server = handler.attr("server")?;
+    if auto && body["refresh"].is_object() {
+        // These pages already use a detached, committed reader for every candidate.
+        catalog(py, true);
+        return Ok(());
+    }
+    let reader = server.method("read_store", &[])?;
+    py.with(&reader, |view| {
+        if auto {
+            let rows = view.method(
+                "_auto_merge_candidates",
+                &[
+                    &py.json(&body["project"])?,
+                    &py.json(&body["after"])?,
+                    &py.json(
+                        &body["limit"]
+                            .as_u64()
+                            .or_else(|| (body["watch"] != true).then_some(25)),
+                    )?,
+                ],
+            )?;
+            for row in rows.decode_json::<Vec<Value>>()? {
+                if let Some(key) = row["key"].as_str() {
+                    keys.insert(key.to_owned());
+                }
+            }
+        }
+        for key in keys {
+            let resolved = view.method("resolve_key", &[&py.text(&key)?])?;
+            if let Some(key) = resolved.decode_json::<Option<String>>()? {
+                let item = view.method("_item", &[&py.text(&key)?])?;
+                if item.truth()? {
+                    prepare(
+                        py,
+                        &view,
+                        &item,
+                        &item,
+                        matches!(verb.as_str(), "close_on_decision" | "answer" | "apply_ops"),
+                        None,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+fn catalog(py: &Python, receipts: bool) -> Rc<Catalog> {
+    if let Some(catalog) = REQUEST.with_borrow(|request| request.catalog.clone()) {
+        return catalog;
+    }
+    let state = std::env::var_os("PLANGRAPH_SPAWN_STATE")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(|home| crate::host_sync::release::state_path(&PathBuf::from(home)))
+        })
+        .unwrap_or_default();
+    let hosts = std::env::var_os("PG_LANDING_HOSTS")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
+    let catalog = Rc::new(py.native(|| Catalog::read(state, hosts.as_deref(), receipts)));
+    REQUEST.with_borrow_mut(|request| request.catalog = Some(catalog.clone()));
+    catalog
+}
+
+fn prepare(
+    py: &Python,
+    view: &Object<'_>,
+    item: &Object<'_>,
+    merge_item: &Object<'_>,
+    verify_decision: bool,
+    duties: Option<&Classification>,
+) -> Result<()> {
+    let row: Value = item.decode_json()?;
+    let key = row["key"]
+        .as_str()
+        .ok_or("item key is unavailable")?
+        .to_owned();
+    if !crate::merge_close::named::qualified(&key) {
+        return Ok(());
+    }
+    let git = view.method("_adapter", &[&py.text("git")?])?;
+    let repo: Option<PathBuf> = if git.truth()? {
+        let project = view.method("_merge_project", &[merge_item])?;
+        git.method("repo_path", &[&project])?.decode_json()?
+    } else {
+        None
+    };
+    let hosts = py
+        .module("plangraph.keeper.evidence")?
+        .method("deploy_hosts", &[item])?;
+    let mut hosts: BTreeSet<String> = py
+        .module("builtins")?
+        .method("list", &[&hosts])?
+        .decode_json()?;
+    if let Some(duties) = duties {
+        hosts.extend(duties.duties.iter().map(|duty| duty.host.clone()));
+    }
+    let catalog = catalog(py, true);
+    let fallback = if repo.is_some() && !verify_decision && !catalog.has_landing(&key) {
+        legacy_landing(py, view, merge_item)?
+    } else {
+        None
+    };
+    let prepared = py.native(|| {
+        catalog.prepare(
+            row,
+            repo.as_deref(),
+            fallback.as_ref(),
+            hosts,
+            verify_decision,
+        )
+    });
+    REQUEST.with_borrow_mut(|request| {
+        request.prepared.insert(key, prepared);
+    });
+    Ok(())
+}
+
+/// Native close pages call this around a detached Store preview or apply pass.
+pub(in crate::keeper_policy::refresh_preview) fn detached<T>(work: impl FnOnce() -> T) -> T {
+    let before = DETACHED.replace(true);
+    let result = work();
+    DETACHED.set(before);
+    result
+}
+
+/// Before the candidate's Store transaction, pin its row and the already warmed merge fallback.
+pub(in super::super) fn prepare_candidate(
+    py: &Python,
+    view: &Object<'_>,
+    args: &Object<'_>,
+    duties: Option<&Classification>,
+) -> Result<()> {
+    if !DETACHED.get() || REQUEST.with_borrow(|request| request.catalog.is_none()) {
+        return Ok(());
+    }
+    let item = args.tuple_at(2)?;
+    let key = item.method("__getitem__", &[&py.text("key")?])?;
+    let key_text = py.decode(&key)?;
+    if REQUEST.with_borrow(|request| request.prepared.contains_key(&key_text)) {
+        return Ok(());
+    }
+    let row = view.method("_item", &[&key])?;
+    if !row.truth()? {
+        return Ok(());
+    }
+    prepare(py, view, &row, &item, false, duties)?;
+    if args.tuple_at(4)?.truth()? {
+        REQUEST.with_borrow_mut(|request| {
+            if let Some(prepared) = request.prepared.get(&key_text).filter(|p| p.failed) {
+                let reason = Refusal(vec![
+                    "acceptance check failed during the install watch".into()
+                ]);
+                if let Some(publication) = Publication::from_prepared(prepared, Some(&reason)) {
+                    request.publications.insert(key_text, publication);
+                }
+            }
+        });
+    }
+    Ok(())
+}
+
+/// Use the previous merge-close reader while a landing has no chain record.
+fn legacy_landing(
+    py: &Python,
+    view: &Object<'_>,
+    item: &Object<'_>,
+) -> Result<Option<LegacyLanding>> {
+    let Some(pin) = view
+        .attr("_pin_close")?
+        .call_preserving_error(&[item], || Ok(()))?
+    else {
+        py.clear_exception();
+        return Ok(None);
+    };
+    let Some(proofs) = view
+        .attr("_merged_auto_proofs")?
+        .call_preserving_error(&[&pin], || Ok(()))?
+    else {
+        py.clear_exception();
+        return Ok(None);
+    };
+    let rows: Vec<Value> = proofs.decode_json()?;
+    let [proof] = rows.as_slice() else {
+        return Ok(None);
+    };
+    let Some(merge) = proof["merge_sha"].as_str() else {
+        return Ok(None);
+    };
+    let now = view.method("now", &[])?;
+    let required = py.module("builtins")?.attr("True")?;
+    let reviewed = match view
+        .attr("_auto_seats")?
+        .call_preserving_error(&[&pin, &proofs, &now, &required], || Ok(()))?
+    {
+        Some(seats) => seats.tuple_at(0)?.truth()?,
+        None => {
+            py.clear_exception();
+            false
+        }
+    };
+    Ok(Some(LegacyLanding {
+        merge: merge.into(),
+        reviewed,
+    }))
+}
+
+pub(in super::super) fn ordinary_auto<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    original: &Object<'py>,
+    args: &Object<'py>,
+) -> Result<Option<Object<'py>>> {
+    prepare_candidate(py, store, args, None)?;
+    let result = original.forward_preserving_error(args, || Ok(()))?;
+    if let Some(row) = &result {
+        if let Some(reason) = preview_reason(py, store, args, row)? {
+            return refused(py, "evidence_unverified", &reason);
+        }
+    }
+    Ok(result)
+}
+
+pub(in super::super) fn preview_reason(
+    py: &Python,
+    store: &Object<'_>,
+    args: &Object<'_>,
+    row: &Object<'_>,
+) -> Result<Option<String>> {
+    if args.tuple_at(4)?.truth()?
+        || REQUEST.with_borrow(|request| request.catalog.is_none())
+        || !row.method("__contains__", &[&py.text("key")?])?.truth()?
+    {
+        return Ok(None);
+    }
+    let item = args.tuple_at(2)?;
+    evaluate(py, store, &item, false)
+}

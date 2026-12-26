@@ -44,6 +44,34 @@ pub struct Acceptance {
 }
 
 impl Acceptance {
+    /// Key of the Keeper item named by this declaration.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// Check source declarations against the test tree and installed program inventory.
+    pub fn validate_sources(
+        &self,
+        test_exists: impl Fn(&NamedTest) -> bool,
+        program_installed: impl Fn(&str) -> bool,
+    ) -> Result<(), String> {
+        for entry in &self.checks {
+            match entry.check() {
+                Some(Check::Test(test)) if !test_exists(test) => {
+                    return Err(format!("test {} in {} is missing", test.name, test.file));
+                }
+                Some(Check::Live(live)) if !program_installed(&live.command[0]) => {
+                    return Err(format!(
+                        "program {} is outside the install inventory",
+                        live.command[0]
+                    ));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Read one reviewed file, keeping the digest of its exact bytes for proof binding.
     pub fn parse(stem: &str, bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() > 256 * 1024 {
@@ -114,7 +142,7 @@ impl Acceptance {
     }
 
     /// Return the validated mapping for this item without reading any external source.
-    pub(super) fn for_item(&self, item: &Item<'_>) -> Result<Vec<Check<'_>>, String> {
+    pub(crate) fn for_item(&self, item: &Item<'_>) -> Result<Vec<Check<'_>>, String> {
         if item.key != self.key {
             return Err("unknown acceptance item".into());
         }
@@ -138,7 +166,7 @@ impl Acceptance {
     }
 
     /// Look up the sole reviewed check for the exact words of a point.
-    pub(super) fn check(&self, point: &str) -> Option<Check<'_>> {
+    pub(crate) fn check(&self, point: &str) -> Option<Check<'_>> {
         self.checks
             .iter()
             .find(|entry| entry.point == point)?

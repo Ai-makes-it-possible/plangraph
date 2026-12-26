@@ -8,6 +8,10 @@ pub(super) mod question;
 #[cfg(test)]
 mod claim_activity_tests;
 #[cfg(test)]
+mod close_proof_tests;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use close_proof_tests::fixture_watch_write;
+#[cfg(test)]
 mod dep_audit_tests;
 #[cfg(test)]
 mod fixture;

@@ -168,7 +168,9 @@ unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
         let selected = store.attr_or_none(POLICY)?;
         let item = args.tuple_at(2)?;
         match scheduled_close::rules(py, &store, &selected, &item)? {
-            Rules::Ordinary => return original.forward_preserving_error(&args, || Ok(())),
+            Rules::Ordinary => {
+                return super::close_proof::ordinary_auto(py, &store, &original, &args)
+            }
             Rules::Refuse(code, reason) => return refused(py, code, &reason),
             Rules::MergeOnly => {}
         }
@@ -176,6 +178,7 @@ unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
         let none = py.module("builtins")?.attr("None")?;
         let classification = classify(py, &store, &item)
             .unwrap_or_else(|_| Classification::unknown("delivery_attribution_unavailable"));
+        super::close_proof::prepare_candidate(py, &store, &args, Some(&classification))?;
         let project = store.method("_merge_project", &[&item])?;
         let warmed = store.attr("_warmed")?.method("get", &[&project])?;
         let pin = warmed.method("get", &[&py.text("target")?])?;
@@ -187,7 +190,6 @@ unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
         let replacements = [
             ("_auto_deploy_scan", py.scoped_callable(&SCAN, &store)?),
             ("_live_status", py.select_page(&none)?),
-            ("_require_live_evidence", py.select_page(&none)?),
             ("_frozen_release_coverage", py.select_page(&py.dict()?)?),
             (
                 "_deploy_pending",
@@ -213,6 +215,9 @@ unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
             Ok(())
         })?;
         if let Some(row) = &result {
+            if let Some(reason) = super::close_proof::preview_reason(py, &store, &args, row)? {
+                return refused(py, "evidence_unverified", &reason);
+            }
             let mut deployment =
                 serde_json::to_value(&classification).map_err(|error| error.to_string())?;
             deployment["version"] = json!(1);

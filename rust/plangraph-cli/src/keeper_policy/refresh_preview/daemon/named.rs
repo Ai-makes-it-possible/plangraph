@@ -31,7 +31,9 @@ pub(in super::super) fn control<'py>(
         let manager = timing.method("outside_request_lock", &[&server.attr("lock")?])?;
         py.with(&manager, |_| {
             let budget = timing.method("io_budget", &[&py.int(345)?])?;
-            py.with(&budget, |_| run(py, server, &request))
+            py.with(&budget, |_| {
+                super::super::python::close_proof::detached(|| run(py, server, &request))
+            })
         })
     });
     let reply = match result {

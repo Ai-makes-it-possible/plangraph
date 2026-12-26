@@ -22,8 +22,10 @@ marker applies to the following points. The merge, CI and independent review
 points use the landing evidence.
 
 Specify one check per point. Test checks name the repository-relative source file
-and case. A trusted main CI result must identify both the case and the acceptance
-file it applied to. Live checks name the executables as they appear in release
+and case. The test must exist in the merge tree and the landing's merge run must
+be green. A changed test file in the landed range or an exact pass in the run's
+stored report supplies the case proof. CI checks the TOML, test declarations and
+installed program names. Live checks name the executables as they appear in release
 receipts, with the platform suffix resolved by host-sync. Use literal argv and
 exact stdout, including a final newline if the program writes one. Use a timeout
 from 1 to 300 seconds. Each computer needs its own current result.
@@ -31,5 +33,7 @@ from 1 to 300 seconds. Each computer needs its own current result.
 Host-sync reads the plan from the activated Git revision. A command starts only
 when its executable matches a current release artifact. The watch records the
 three possible answers in the writer run's private `chain/install.json`.
+The manual `close-proof run` reads the current item and refuses a declaration
+whose points are absent or have changed.
 The acceptance file must contain only public values. Output and arguments that
 require redaction cannot produce a passing result.

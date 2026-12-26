@@ -7,6 +7,9 @@ Type=simple
 WorkingDirectory=%h/code/plangraph/.claude/worktrees/proposal
 Environment=PYTHONPATH=%h/code/plangraph/.claude/worktrees/proposal/src
 Environment=PG_LANDING_HOSTS=%h/.config/plangraph/hosts.json
+# Remove this line to enforce close proof before the shadow deadline.
+Environment="PG_CLOSE_PROOF=shadow 2026-12-30"
+EnvironmentFile=-%h/.config/plangraph/close-proof-incident.env
 # Keeper threads can retain separate allocator arenas. Two arenas limit memory growth from fragmentation.
 Environment=MALLOC_ARENA_MAX=2
 StateDirectory=plangraph-keeper

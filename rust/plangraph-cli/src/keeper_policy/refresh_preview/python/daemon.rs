@@ -41,6 +41,7 @@ impl Python {
     ) -> Result<i32> {
         self.bind_store_rules()?;
         let store = self.module("plangraph.keeper.store")?.attr("Store")?;
+        super::close_proof::bind(self, &store)?;
         self.bind_spec_gate(&store, &config.attr("_data")?)?;
         super::http_errors::install(self)?;
         super::project_access::install(self, &store)?;

@@ -101,6 +101,9 @@ fn collect(registry: &HostRegistry, deadline: Instant) -> BTreeMap<&str, Option<
             return None;
         }
         let mut report = json!({"revision": revision, "binaries": binaries});
+        if let Some(installed) = result["installed_at_ms"].as_u64() {
+            report["installed_at_ms"] = json!(installed);
+        }
         for key in ["process_reader_current", "process_reader_artifact_current"] {
             if let Some(current) = result[key].as_bool() {
                 report[key] = json!(current);

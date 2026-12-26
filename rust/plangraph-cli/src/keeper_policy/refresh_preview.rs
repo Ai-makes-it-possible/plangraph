@@ -1,5 +1,6 @@
 //! Run the existing Keeper refresh and close preview in a private, read-only view.
 mod claim_landings;
+mod close_proof;
 mod daemon;
 pub(crate) mod decision_row;
 pub(crate) mod deployment;
@@ -23,6 +24,8 @@ mod writer_tests;
 use super::merge_scope::cursor::Ledger;
 use installation::{interpreter, shared_library, validate_prefix};
 use options::{Options, USAGE};
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use python::fixture_watch_write;
 use python::named_close::NamedPage;
 use python::{Object, Python, Result};
 use report::{Proposals, Timing};

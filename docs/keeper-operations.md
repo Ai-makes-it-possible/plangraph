@@ -594,6 +594,15 @@ proof and cited Git parts for that pinned item. The watched
 `reconcile-merged --dry-run` computes the report outside the writer lock and
 takes the lock briefly to record the alert observation.
 
+The Keeper service's `Environment="PG_CLOSE_PROOF=shadow YYYY-MM-DD"` line
+enables close proof shadow through the end of that UTC day. The gate is in force
+starting at midnight UTC the next day, or immediately if the date is missing or invalid.
+An item with an acceptance file uses the gate immediately. The watched state
+file carries the shadow's `would refuse` rows under `close_proof_shadow`.
+For watch incidents the Keeper service takes `PG_URL` and
+`PG_CLOSE_PROOF_INCIDENT_TOKEN_FILE` from its optional `close-proof-incident.env`.
+The credential needs permission to append incidents to the affected items.
+
 `pg-merge-close` and `pg-reconcile-merged` skip a scheduled pass when the Keeper
 says that a refresh or another close pass is running: `scan: "running"`, the
 scoped reason `merge close pass already running` or HTTP 409

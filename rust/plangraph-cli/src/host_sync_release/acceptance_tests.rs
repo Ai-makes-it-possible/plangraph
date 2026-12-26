@@ -1,11 +1,12 @@
 use super::*;
-use crate::close_proof::{Item, LiveEvidence, Proofs};
+use crate::close_proof::{Acceptance, LiveEvidence, Proofs};
+use pg_worker_core::executable_test_support;
 use pg_worker_core::run::chain_record::{Answer, Common, ItemRevision, Landing};
 use serde_json::json;
 use std::cell::Cell;
 
-const KEY: &str = "fixture:WATCH";
-const PLAN: &str = r#"key = "fixture:WATCH"
+const KEY: &str = "demo:LAMPS";
+const PLAN: &str = r#"key = "demo:LAMPS"
 [[checks]]
 point = "Release reports ready"
 live = { command = ["probe", "ready\n"], expected = "ready\n", timeout_secs = 2, computers = ["node-a"] }
@@ -45,7 +46,7 @@ fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
     git(&["init", "-q"]);
     fs::write(repo.join("base"), "fixture\n").unwrap();
     commit("base");
-    fs::write(repo.join("acceptance.d/WATCH.toml"), PLAN).unwrap();
+    fs::write(repo.join("acceptance.d/LAMPS.toml"), PLAN).unwrap();
     let merge = commit("squashed change");
     let time = "2026-12-26T16:00:00Z";
     let merged_ms = chrono::DateTime::parse_from_rfc3339(time)
@@ -78,7 +79,10 @@ fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
     landing.write(&state).unwrap();
     let bin = root.path().join("bin");
     fs::create_dir(&bin).unwrap();
-    fs::copy("/usr/bin/printf", bin.join("probe")).unwrap();
+    executable_test_support::write_ready_executable(
+        bin.join("probe"),
+        fs::read("/usr/bin/printf").unwrap(),
+    );
     let binaries = json!({"probe": sha256_file(&bin.join("probe")).unwrap()});
     let time = Cell::new(merged_ms + 100);
     let release = Release {
@@ -93,7 +97,21 @@ fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
         deadline: Instant::now() + TICK_BUDGET,
         clock: &|| time.get(),
     };
-    assert_eq!(release.run_due(&state, Some(KEY)).unwrap(), 1);
+    let item = Item {
+        key: KEY,
+        kind: "lane",
+        done: "Live: Release reports ready.",
+        evidence_kinds: &[],
+    };
+    let changed = Item {
+        done: "Live: Some other point.",
+        ..item
+    };
+    assert!(release
+        .run_due(&state, Some(&changed))
+        .unwrap_err()
+        .contains("point is absent"));
+    assert_eq!(release.run_due(&state, Some(&item)).unwrap(), 1);
     let initial = ChainRecord::<Install>::read(&state, writer).unwrap();
     assert_eq!(
         initial.step.entries[0].answers["Release reports ready"]
@@ -114,7 +132,7 @@ fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
         done: "Live: Release reports ready.",
         evidence_kinds: &[],
     };
-    let plan = Acceptance::parse("WATCH", PLAN.as_bytes()).unwrap();
+    let plan = Acceptance::parse("LAMPS", PLAN.as_bytes()).unwrap();
     let facts = Proofs {
         merged: true,
         ci_run: Some(1),
@@ -133,6 +151,17 @@ fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
         ..Proofs::default()
     };
     assert_eq!(facts.decide(&item, Some(&plan)), Ok(()));
+    crate::keeper_policy::refresh_preview::fixture_watch_write(
+        (
+            module_path!(),
+            "a_merged_fixture_passes_after_two_ticks_on_one_activation",
+        ),
+        plan,
+        facts,
+        &state,
+        landing,
+        watched,
+    );
 }
 
 /// The direct command loader refuses an interpreter script, even if it is indexed in a receipt.

@@ -13,7 +13,7 @@ const ARTIFACT_RECEIPT_ENV: &str = "PLANGRAPH_RELEASE_ARTIFACT_RECEIPT";
 
 #[path = "host_sync_release/acceptance.rs"]
 mod acceptance;
-pub(crate) use rollout::run_acceptance;
+pub(crate) use rollout::{acceptance_receipt, run_acceptance, AcceptanceReceipt};
 #[path = "host_sync_release/build.rs"]
 mod build;
 #[path = "host_sync_release/claude_hooks.rs"]

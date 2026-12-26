@@ -1,6 +1,7 @@
 //! Run scoped automatic closes inside Keeper's existing authenticated writer.
-use super::{installation, python::scheduled_close, repos, scope};
+use super::{installation, python, repos, scope};
 use super::{Ledger, Object, Options, Python, Result, Session};
+use python::{close_proof::detached, scheduled_close};
 #[path = "daemon_pages.rs"]
 mod daemon_pages;
 use daemon_pages::{publish_snapshot, Pages};
@@ -202,7 +203,7 @@ fn run_pass(
             eprintln!("keeper: deployment duty retry failed: {error}");
         }
     }
-    let report = pages(&session, scope.as_ref(), &request, apply_started);
+    let report = detached(|| pages(&session, scope.as_ref(), &request, apply_started));
     // Individual transactions can commit before a later page or cursor settlement fails.
     if *apply_started {
         if let Err(error) = publish_snapshot(&session) {
@@ -248,6 +249,7 @@ fn run_pass(
         "closed": report.closed, "listed": report.listed, "would_close": report.would_close,
         "scan_errors": report.errors, "deployment_pending": report.deployments,
         "parts": report.parts, "merged_not_done": report.pending.len(),
+        "close_proof_shadow": python::close_proof::shadow_lines(),
     });
     if !seeded_from.is_empty() {
         response["seeded_from"] = json!(seeded_from);

@@ -14,6 +14,10 @@ scope. See [compiler admission](docs/ci-gate.md#preflight-compiler-admission) an
 cleanup](docs/operations/spawner-disk-admission.md). For md-sync changes, use a temporary `XDG_STATE_HOME` when testing repeated syncs so the invalid-row diagnostics ledger starts empty. md-sync screens closes using verified deploy evidence from the
 snapshot's current item epoch. Moving an open item into review advances its epoch, so the importer holds its close until the next import if it needs deploy proof. Keeper checks the latest landing when it applies a close.
 
+Use fixture credentials when testing the Keeper incident client. An acceptance
+watch uses the conditional incident write so a closed item cannot receive a
+new regression through that watch.
+
 On Linux, preflight calls `pg-spawnd host post-run-cargo` after all checks
 finish and the build leases have been released. Older pg-spawnd installs
 skip this extra trim until upgraded. The helper trims idle

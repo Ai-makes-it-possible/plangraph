@@ -1,16 +1,19 @@
 //! Parse and evaluate the checked evidence for an item's current done criteria.
 mod acceptance;
 mod points;
+pub(crate) mod source;
+mod source_report;
 
 pub use acceptance::{Acceptance, Check, LiveCommand, NamedTest};
 pub use points::{points, Point, PointKind};
+pub use source::named_test;
 
 use crate::feeder::{Env, SlowKeeper, Transport};
 use chrono::{DateTime, Utc};
 use pg_worker_core::redact::redact;
 use pg_worker_core::run::chain_record::InstallEntry;
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Item<'a> {
     pub key: &'a str,
@@ -63,11 +66,13 @@ pub struct Proofs {
     pub merged: bool,
     pub ci_run: Option<u64>,
     pub reviewed: bool,
+    pub review_required: bool,
     pub verified_decision: bool,
     pub tests: Vec<TestProof>,
     pub live: Vec<LiveEvidence>,
     pub required_installs: BTreeSet<String>,
     pub current_installs: BTreeSet<String>,
+    pub research_files: BTreeMap<String, String>,
 }
 
 impl Proofs {
@@ -103,12 +108,20 @@ impl Proofs {
             .difference(&self.current_installs)
             .map(|computer| format!("installation on {computer}"))
             .collect();
+        if self.review_required && !self.reviewed {
+            missing.push("reviewed outside every writer family".into());
+        }
         let plan = plan.filter(|plan| plan.for_item(item).is_ok());
         if current.is_empty() {
             missing.push("done criteria".into());
         }
         for point in current {
-            if !self.proves(&point, item.key, plan) {
+            let proved = if item.kind == "research" && matches!(point.kind, PointKind::Goal) {
+                self.research_files.contains_key(point.words)
+            } else {
+                self.proves(&point, item.key, plan)
+            };
+            if !proved {
                 let words = redact(point.words)
                     .split_whitespace()
                     .collect::<Vec<_>>()
@@ -137,7 +150,7 @@ impl Proofs {
                 };
                 match plan.check(point.words) {
                     Some(Check::Test(test)) => self.tests.iter().any(|proof| {
-                        proof.run != 0
+                        Some(proof.run) == self.ci_run
                             && &proof.test == test
                             && proof.point == point.words
                             && proof.acceptance_digest == plan.digest()
@@ -157,6 +170,44 @@ impl Proofs {
             }
         }
     }
+}
+
+/// Use a full day for the services that write and close the work.
+pub(crate) fn watch_seconds(paths: &str) -> u64 {
+    if paths.lines().any(|path| {
+        path.starts_with("rust/pg-spawnd/")
+            || path.starts_with("src/plangraph/keeper/")
+            || [
+                "feeder",
+                "keeper_policy",
+                "land",
+                "land_queue",
+                "merge_close",
+            ]
+            .iter()
+            .any(|module| {
+                path.strip_prefix("rust/plangraph-cli/src/")
+                    .is_some_and(|tail| {
+                        tail == format!("{module}.rs") || tail.starts_with(&format!("{module}/"))
+                    })
+            })
+    }) {
+        86400
+    } else {
+        7200
+    }
+}
+
+#[test]
+fn landing_program_uses_a_full_day_watch() {
+    assert_eq!(
+        watch_seconds("rust/plangraph-cli/src/land_queue/mod.rs\n"),
+        86400
+    );
+    assert_eq!(
+        watch_seconds("rust/plangraph-cli/src/pull_requests.rs\n"),
+        7200
+    );
 }
 
 impl LiveEvidence {
@@ -189,27 +240,35 @@ pub fn run(env: &Env, args: &[String]) -> i32 {
         eprintln!("usage: plangraph close-proof (points|run) KEY");
         return 2;
     }
-    if verb == "run" {
-        return match crate::host_sync::release::run_acceptance(key) {
-            Ok(count) => {
-                println!("{key}: {count} due live checks recorded");
-                0
-            }
-            Err(error) => {
-                eprintln!("close-proof: {}", redact(&error));
-                1
-            }
-        };
-    }
     let keeper = SlowKeeper {
         env,
         max_time_secs: 20,
     };
     let route = format!("show?key={}", key.replace(':', "%3A"));
-    let output = keeper.call(&route, None).and_then(|item| {
-        let done = item["done_criteria"]
+    let output = keeper.call(&route, None).and_then(|reply| {
+        let row = if reply["item"].is_object() {
+            &reply["item"]
+        } else {
+            &reply
+        };
+        let done = row["done_criteria"]
             .as_str()
             .ok_or("item has no done text")?;
+        if verb == "run" {
+            if row["key"] != *key {
+                return Err("unknown acceptance item".into());
+            }
+            let kinds: Vec<String> =
+                serde_json::from_value(row["evidence_kinds"].clone()).unwrap_or_default();
+            let item = Item {
+                key,
+                done,
+                evidence_kinds: &kinds,
+                kind: row["kind"].as_str().unwrap_or_default(),
+            };
+            let count = crate::host_sync::release::run_acceptance(&item)?;
+            return Ok(format!("{key}: {count} due live checks recorded"));
+        }
         serde_json::to_string_pretty(&points(done)).map_err(|error| error.to_string())
     });
     match output {
@@ -218,7 +277,7 @@ pub fn run(env: &Env, args: &[String]) -> i32 {
             0
         }
         Err(error) => {
-            eprintln!("close-proof: {error}");
+            eprintln!("close-proof: {}", redact(&error));
             1
         }
     }

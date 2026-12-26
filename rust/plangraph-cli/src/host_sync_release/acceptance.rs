@@ -1,6 +1,6 @@
 //! Evaluate due acceptance checks against the activated release of this computer.
 use super::{binary_dir, executable, object_id, restart_plan, sha256_file, state_path};
-use crate::close_proof::{Acceptance, LiveCommand};
+use crate::close_proof::{Item, LiveCommand};
 use pg_worker_core::{
     host_command::{isolate_git, output_before},
     live_probe::{run_bound, Spec},
@@ -42,7 +42,7 @@ pub(super) fn tick(
     repository: &str,
     computer: &str,
     receipt: &Value,
-    selected: Option<&str>,
+    selected: Option<&Item<'_>>,
 ) -> Result<usize, String> {
     let deadline = Instant::now() + TICK_BUDGET;
     let revision = receipt["activated_head"]
@@ -78,7 +78,7 @@ pub(super) fn tick(
         revision,
         activated_at_ms: published_at_ms.max(installed_at_ms),
         binaries,
-        activation: format!("activation-{published_at_ms}-{installed_at_ms}"),
+        activation: activation_id(published_at_ms, installed_at_ms),
         bin: binary_dir(home),
         deadline,
         clock: &now_ms,
@@ -86,9 +86,14 @@ pub(super) fn tick(
     release.run_due(&state, selected)
 }
 
+/// Identify one published installation, including when its revision is reactivated.
+pub(super) fn activation_id(published: u64, installed: u64) -> String {
+    format!("activation-{published}-{installed}")
+}
+
 impl Release<'_> {
     /// Process only valid merged chain records in this installation's repository.
-    fn run_due(&self, state: &Path, selected: Option<&str>) -> Result<usize, String> {
+    fn run_due(&self, state: &Path, selected: Option<&Item<'_>>) -> Result<usize, String> {
         let dirs = match fs::read_dir(state.join("runs")) {
             Ok(dirs) => dirs,
             Err(error) if selected.is_none() && error.kind() == io::ErrorKind::NotFound => {
@@ -112,8 +117,13 @@ impl Release<'_> {
             };
             if landing.common.repository != self.repository
                 || landing.common.state != "merged"
-                || selected
-                    .is_some_and(|key| !landing.common.items.iter().any(|item| item.key == key))
+                || selected.is_some_and(|selected| {
+                    !landing
+                        .common
+                        .items
+                        .iter()
+                        .any(|item| item.key == selected.key)
+                })
             {
                 continue;
             }
@@ -123,7 +133,7 @@ impl Release<'_> {
             let Ok(changed) = self.landed_paths(merge) else {
                 continue;
             };
-            let watch_secs = if long_watch(&changed) { 86400 } else { 7200 };
+            let watch_secs = crate::close_proof::watch_seconds(&changed);
             recognized = true;
             match self.run_one(state, &landing, merge, watch_secs, selected) {
                 Ok(ran) => checks += ran,
@@ -160,7 +170,7 @@ impl Release<'_> {
         landing: &ChainRecord<LandingQueue>,
         merge: &str,
         watch_secs: u64,
-        selected: Option<&str>,
+        selected: Option<&Item<'_>>,
     ) -> Result<usize, String> {
         let mut record = match ChainRecord::<Install>::read(state, &landing.common.writer_run_id) {
             Ok(record) => record,
@@ -187,17 +197,24 @@ impl Release<'_> {
             if Instant::now() >= self.deadline {
                 break;
             }
-            if selected.is_some_and(|key| item.key != key) {
+            if selected.is_some_and(|selected| item.key != selected.key) {
                 continue;
             }
-            let Some((_, id)) = item.key.split_once(':') else {
+            let source = crate::close_proof::source::Source {
+                repo: self.repo,
+                deadline: self.deadline,
+            };
+            let Some(plan) = source.plan(self.revision, &item.key)? else {
+                if selected.is_some() {
+                    return Err(
+                        "item has no acceptance declaration on the installed revision".into(),
+                    );
+                }
                 continue;
             };
-            let path = format!("{}:acceptance.d/{id}.toml", self.revision);
-            let Ok(bytes) = self.git(&["show", &path]) else {
-                continue;
-            };
-            let plan = Acceptance::parse(id, bytes.as_bytes())?;
+            if let Some(selected) = selected {
+                plan.for_item(selected)?;
+            }
             let live = plan.live_on(&item.key, self.computer);
             if live.is_empty() {
                 continue;
@@ -341,23 +358,6 @@ fn native_binary(path: &Path) -> bool {
             | [0xbe | 0xbf, 0xba, 0xfe, 0xca] => cfg!(target_os = "macos"),
             _ => false,
         }
-}
-
-/// Use the 24-hour window for the controller and worker orchestration components.
-fn long_watch(paths: &str) -> bool {
-    paths.lines().any(|path| {
-        path.starts_with("rust/pg-spawnd/")
-            || path.starts_with("src/plangraph/keeper/")
-            || ["feeder", "keeper_policy", "land", "merge_close"]
-                .iter()
-                .any(|module| {
-                    path.strip_prefix("rust/plangraph-cli/src/")
-                        .is_some_and(|tail| {
-                            tail == format!("{module}.rs")
-                                || tail.starts_with(&format!("{module}/"))
-                        })
-                })
-    })
 }
 
 /// Record UTC wall time after a command has finished.

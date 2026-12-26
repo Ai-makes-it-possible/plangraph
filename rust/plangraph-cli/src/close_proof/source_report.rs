@@ -1,0 +1,157 @@
+//! Read nextest's passing test rows from the exact green workflow run.
+use super::{source::Source, NamedTest};
+use crate::ci_watch::github::{self, Gh, Github};
+use quick_xml::{events::Event, Reader};
+use std::{fs, path::Path, time::Instant};
+
+pub(super) struct Reports(Option<tempfile::TempDir>);
+
+impl Reports {
+    /// One attempt has one set of named artifacts. Leave a rerun unclear without attempt binding.
+    pub fn download(repository: &str, run: u64, deadline: Instant) -> Self {
+        let dir = (|| {
+            let mut gh = Gh {
+                repo: repository.into(),
+            };
+            let run_json =
+                github::bounded(deadline.saturating_duration_since(Instant::now()), || {
+                    gh.value(&format!("repos/{repository}/actions/runs/{run}"))
+                })
+                .ok()?;
+            if run_json["run_attempt"] != 1 || run_json["id"].as_u64() != Some(run) {
+                return None;
+            }
+            let dir = tempfile::tempdir().ok()?;
+            github::bounded(deadline.saturating_duration_since(Instant::now()), || {
+                github::command(
+                    "gh",
+                    &[
+                        "run",
+                        "download",
+                        &run.to_string(),
+                        "--repo",
+                        repository,
+                        "--pattern",
+                        "rust-junit-shard-*",
+                        "--dir",
+                        dir.path().to_str().unwrap_or_default(),
+                    ],
+                )
+            })
+            .ok()?;
+            Some(dir)
+        })();
+        Self(dir)
+    }
+
+    pub fn passed(&self, source: &Source<'_>, merge: &str, test: &NamedTest) -> bool {
+        let Some(dir) = &self.0 else { return false };
+        let Some(suite) = integration_suite(source, merge, test) else {
+            return false;
+        };
+        (1..=3).any(|shard| {
+            let xml = dir
+                .path()
+                .join(format!("rust-junit-shard-{shard}/junit.xml"));
+            if !xml
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.len() <= 16 << 20)
+            {
+                return false;
+            }
+            fs::read(xml).is_ok_and(|bytes| passed(&bytes, &suite, &test.name))
+        })
+    }
+}
+
+/// Identify a standalone integration target from its checked-in Cargo package and test file.
+fn integration_suite(source: &Source<'_>, merge: &str, test: &NamedTest) -> Option<String> {
+    let (root, file) = test.file.rsplit_once("/tests/")?;
+    if file.contains('/') {
+        return None;
+    }
+    let target = Path::new(file).file_stem()?.to_str()?;
+    let manifest = source
+        .git(&["show", &format!("{merge}:{root}/Cargo.toml")])
+        .ok()?;
+    let manifest: toml::Value = toml::from_str(&manifest).ok()?;
+    let package = manifest.get("package")?.get("name")?.as_str()?;
+    Some(format!("{package}::{target}"))
+}
+
+/// A failure, skipped case or retry failure is never interpreted as a passing row.
+fn passed(bytes: &[u8], wanted_suite: &str, wanted_case: &str) -> bool {
+    let mut reader = Reader::from_reader(bytes);
+    let mut suites = Vec::new();
+    let mut case = None;
+    let mut result = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(element)) if element.name().as_ref() == b"testsuite" => {
+                let name = element
+                    .try_get_attribute("name")
+                    .ok()
+                    .flatten()
+                    .and_then(|a| {
+                        a.decode_and_unescape_value(reader.decoder())
+                            .ok()
+                            .map(|v| v.into_owned())
+                    });
+                suites.push(name.is_some_and(|name| name == wanted_suite));
+            }
+            Ok(Event::End(element)) if element.name().as_ref() == b"testsuite" => {
+                suites.pop();
+            }
+            Ok(event @ (Event::Start(_) | Event::Empty(_))) => {
+                let (element, empty) = match event {
+                    Event::Start(e) => (e, false),
+                    Event::Empty(e) => (e, true),
+                    _ => unreachable!(),
+                };
+                match element.name().as_ref() {
+                    b"testcase" if suites.last() == Some(&true) => {
+                        let matches = element
+                            .try_get_attribute("name")
+                            .ok()
+                            .flatten()
+                            .and_then(|a| {
+                                a.decode_and_unescape_value(reader.decoder())
+                                    .ok()
+                                    .map(|v| v.into_owned())
+                            })
+                            .is_some_and(|name| name == wanted_case);
+                        if empty {
+                            result |= matches;
+                        } else {
+                            case = Some(matches);
+                        }
+                    }
+                    b"failure" | b"error" | b"skipped" | b"rerunFailure" | b"flakyFailure"
+                        if case.is_some() =>
+                    {
+                        case = Some(false)
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::End(element)) if element.name().as_ref() == b"testcase" => {
+                result |= case.take() == Some(true);
+            }
+            Ok(Event::Eof) => return result && suites.is_empty() && case.is_none(),
+            Err(_) => return false,
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn a_report_proves_only_the_exact_passing_test() {
+    let xml = br#"<testsuites><testsuite name="crate::target">
+        <testcase name="pass"/><testcase name="did_not_run"><skipped/></testcase>
+        <testcase name="bad"><failure/></testcase>
+        </testsuite></testsuites>"#;
+    assert!(passed(xml, "crate::target", "pass"));
+    assert!(!passed(xml, "crate::other", "pass"));
+    assert!(!passed(xml, "crate::target", "bad"));
+    assert!(!passed(xml, "crate::target", "did_not_run"));
+}

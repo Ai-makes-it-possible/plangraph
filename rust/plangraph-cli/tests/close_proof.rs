@@ -161,3 +161,97 @@ fn an_owner_question_still_closes_on_its_decision() {
     .decide(&item, None)
     .is_ok());
 }
+
+#[test]
+fn repository_acceptance_files_name_real_tests_and_installed_programs() {
+    use plangraph_cli::{close_proof::named_test, deploy_manifest::Manifest};
+    use std::{fs, path::Path};
+
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let programs: BTreeSet<_> = Manifest::load_from_repo(&repo)
+        .unwrap()
+        .binary
+        .into_iter()
+        .filter(|binary| binary.not_deployed.is_none())
+        .map(|binary| binary.bin)
+        .collect();
+    for entry in fs::read_dir(repo.join("acceptance.d")).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("toml") {
+            continue;
+        }
+        assert!(
+            entry.file_type().unwrap().is_file(),
+            "{} must be a regular file",
+            path.display()
+        );
+        let id = path.file_stem().unwrap().to_str().unwrap();
+        let checked = Acceptance::parse(id, &fs::read(&path).unwrap()).and_then(|plan| {
+            plan.validate_sources(
+                |test| {
+                    let source = repo.join(&test.file);
+                    source
+                        .canonicalize()
+                        .is_ok_and(|file| file.starts_with(repo.canonicalize().unwrap()))
+                        && fs::read_to_string(source).is_ok_and(|text| named_test(test, &text))
+                },
+                |program| programs.contains(program),
+            )
+        });
+        assert!(
+            checked.is_ok(),
+            "{}: {}",
+            path.display(),
+            checked.unwrap_err()
+        );
+    }
+}
+
+#[test]
+fn an_item_with_nothing_to_install_closes_after_a_green_merge() {
+    let plan = Acceptance::parse(
+        "DOCS",
+        br#"
+key = "fixture:DOCS"
+[[checks]]
+point = "Documented behavior is exercised"
+test = { file = "rust/example/tests/docs.rs", name = "documented_behavior" }
+"#,
+    )
+    .unwrap();
+    let item = Item {
+        key: "fixture:DOCS",
+        kind: "lane",
+        done: "By test: Documented behavior is exercised.",
+        evidence_kinds: &[],
+    };
+    let Check::Test(test) = plan
+        .validate(
+            &item,
+            |test| {
+                plangraph_cli::close_proof::named_test(test, "#[test]\nfn documented_behavior() {}")
+            },
+            |_| None,
+        )
+        .unwrap()[0]
+    else {
+        panic!("expected the declared test");
+    };
+    let mut proofs = Proofs {
+        merged: true,
+        reviewed: true,
+        tests: vec![TestProof {
+            test: test.clone(),
+            run: 42,
+            point: "Documented behavior is exercised".into(),
+            acceptance_digest: plan.digest().into(),
+        }],
+        ..Proofs::default()
+    };
+    assert!(proofs.decide(&item, Some(&plan)).is_err());
+    proofs.ci_run = Some(41);
+    assert!(proofs.decide(&item, Some(&plan)).is_err());
+    proofs.ci_run = Some(42);
+    assert!(proofs.decide(&item, Some(&plan)).is_ok());
+}

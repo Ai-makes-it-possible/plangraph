@@ -9,6 +9,11 @@ landing record locally available, host-sync runs due checks after publishing an
 activation and on healthy ordinary ticks. `plangraph close-proof run PROJECT:ITEM`
 runs the same due checks for one item on the verified local release.
 
+Keeper compares the current item, the pinned main ref, the chain records and
+the local activation before the write. A watch deadline and the checks still
+due appear in the merge-close report. A remote computer's journal requires
+authenticated transport from that computer's daemon.
+
 The current revision, activation, acceptance digest, point and computer bind
 each observation. A completed command with the expected whole stdout and zero
 exit status passes. An output mismatch or nonzero exit fails. Timeout, command

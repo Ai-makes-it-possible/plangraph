@@ -84,10 +84,20 @@ fn wrap(py: &Python, class: &Object<'_>, name: &str, native: &'static MethodDef)
 unsafe extern "C" fn handle(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let handler = args.tuple_at(0)?;
+        super::close_proof::reset();
         SCOPE.set(None);
         HANDLER.set(handler.value as usize);
         let reply = original.forward_keywords(&args, ptr::null_mut())?;
         HANDLER.set(0);
+        let finish = || super::close_proof::finish(py, &handler);
+        if reply.is_none() {
+            py.preserve_error(finish)?;
+        } else if let Err(error) = finish() {
+            eprintln!(
+                "keeper: close proof publication: {}",
+                pg_worker_core::redact::redact(&error)
+            );
+        }
         if SCOPE.take().is_none() {
             return Ok(reply);
         }
@@ -110,6 +120,14 @@ unsafe extern "C" fn label(original: Raw, args: Raw) -> Raw {
             // The running `_handle` holds its handler.
             unsafe { (py.0.incref)(address as Raw) };
             let handler = py.object(address as Raw, "request handler")?;
+            if let Err(error) =
+                super::close_proof::begin(py, &handler, &args.tuple_at(0)?, &args.tuple_at(1)?)
+            {
+                eprintln!(
+                    "keeper: close proof preparation: {}",
+                    pg_worker_core::redact::redact(&error)
+                );
+            }
             // An error here fails the request: it is never served without its check.
             begin(py, &handler, &args.tuple_at(0)?, &args.tuple_at(1)?)?;
         }
@@ -241,6 +259,11 @@ fn read(py: &Python, adapter: &Object<'_>) -> Result<()> {
 /// Run the verb; when the decisions moved before its commit, read again and run it again.
 unsafe extern "C" fn write(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
+        if py.decode(&args.tuple_at(1)?)? == "incident" {
+            if let Some(reply) = super::close_proof::incident_condition(py, &args)? {
+                return super::delivery::refused(py, "bad_state", &reply);
+            }
+        }
         let signal = head::moved_signal(py)?;
         loop {
             let armed = scoped(|scope| {
@@ -260,6 +283,9 @@ unsafe extern "C" fn write(original: Raw, args: Raw) -> Raw {
                 || reply.is_some()
                 || unsafe { (py.0.error_matches)(signal.value) } == 0
             {
+                if let Some(reply) = &reply {
+                    super::close_proof::attach_shadow(py, reply, &args.tuple_at(1)?)?;
+                }
                 return Ok(reply);
             }
             py.clear_exception();

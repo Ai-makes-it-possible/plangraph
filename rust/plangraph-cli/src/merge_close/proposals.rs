@@ -58,6 +58,7 @@ pub(super) fn batch(report: &Value, count: u64, alert: bool) -> Result<Value, St
               "deployment_pending_count": duties.len(),
               "proof_missing": proof_missing,
               "proof_missing_count": proof_missing.len(),
+              "close_proof_shadow": report["close_proof_shadow"],
               // The oversight alarm on overdue merges reads these two from the state file.
               "merged_open": report["merged_open"],
               "merged_open_unread": report["merged_open_unread"],
@@ -72,6 +73,9 @@ pub(super) fn missing_points(reason: &str) -> Option<Vec<&str>> {
     let reason = reason
         .strip_prefix("evidence_unverified: ")
         .unwrap_or(reason);
+    let reason = reason
+        .split_once(" | ")
+        .map_or(reason, |(points, _)| points);
     Some(
         reason
             .strip_prefix("proof_missing: ")?
@@ -101,7 +105,8 @@ mod tests {
     fn the_state_file_lists_the_missing_points() {
         let report = json!({
             "would_close": [],
-            "listed": [{"key":"demo:GOAL","reason":"proof_missing: Alpha; Beta"}],
+            "listed": [{"key":"demo:GOAL","reason":"proof_missing: Alpha; Beta | watch on node-a until noon"}],
+            "close_proof_shadow": [{"key":"demo:TRIAL","state":"would refuse","reason":"proof_missing: Gamma"}],
         });
         let state = batch(&report, 1, false).unwrap();
         assert_eq!(state["proof_missing_count"], 1);
@@ -112,6 +117,7 @@ mod tests {
         );
         assert_eq!(state["refusals"], json!({}));
         assert_eq!(state["proposals"], json!([]));
+        assert_eq!(state["close_proof_shadow"][0]["state"], "would refuse");
     }
 
     /// A hold the deploy scan found is a duty; any other hold stays a refusal.

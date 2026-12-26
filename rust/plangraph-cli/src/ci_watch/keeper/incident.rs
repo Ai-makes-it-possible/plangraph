@@ -5,6 +5,20 @@ use std::collections::BTreeMap;
 impl Http {
     /// Append one Keeper incident using the authenticated client shared with item creation.
     pub(crate) fn incident(&self, key: &str, text: &str) -> Result<()> {
+        self.append_incident(key, text, false)
+    }
+
+    /// Report a current watch failure without opening a regression on a closed item.
+    #[cfg(unix)]
+    pub(crate) fn incident_if_open(&self, key: &str, text: &str) -> Result<()> {
+        self.append_incident(key, text, true)
+    }
+
+    fn append_incident(&self, key: &str, text: &str, if_open: bool) -> Result<()> {
+        let mut body = serde_json::json!({"key":key,"text":text});
+        if if_open {
+            body["if_open"] = true.into();
+        }
         let mut response = self
             .agent
             .post(format!("{}/v1/incident", self.base))
@@ -12,7 +26,7 @@ impl Http {
             .config()
             .http_status_as_error(false)
             .build()
-            .send_json(serde_json::json!({"key":key,"text":text}))
+            .send_json(body)
             .map_err(|_| "keeper incident request failed".to_owned())?;
         let status = response.status();
         let answer: Value = response

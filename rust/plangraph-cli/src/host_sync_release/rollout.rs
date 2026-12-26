@@ -36,7 +36,7 @@ pub(super) mod unit_owner;
 #[path = "rollout_unit_retry.rs"]
 mod unit_retry;
 pub(in crate::host_sync) use cli::run;
-pub(crate) use cli::run_acceptance;
+pub(crate) use cli::{acceptance_receipt, run_acceptance, AcceptanceReceipt};
 
 #[path = "rollout_config.rs"]
 mod config;

@@ -4,7 +4,7 @@ use super::{markers, oversight, redact, Config, Cycle};
 use crate::setup::wsl_interop::{self, Status};
 use std::{
     ffi::OsString,
-    fs::File,
+    fs::{self, File},
     io,
     path::{Path, PathBuf},
 };
@@ -35,8 +35,77 @@ fn read_config(path: &Path) -> io::Result<Config> {
     File::open(path).and_then(|file| serde_json::from_reader(file).map_err(io::Error::other))
 }
 
+/// A locally verified release receipt and the files that pin its activation.
+pub(crate) struct AcceptanceReceipt {
+    pub id: String,
+    pub activated_at_ms: u64,
+    revision: String,
+    marker: PathBuf,
+    stamp: PathBuf,
+    published: u64,
+    installed: u64,
+    lock: PathBuf,
+}
+
+impl AcceptanceReceipt {
+    /// Recheck only small publication files while Keeper holds the write lock.
+    pub fn current(&self) -> bool {
+        let Ok(lock) = File::open(&self.lock) else {
+            return false;
+        };
+        lock.try_lock_shared().is_ok()
+            && modified(&self.stamp) == Some(self.installed)
+            && modified(&self.marker) == Some(self.published)
+            && fs::read_to_string(&self.marker).ok().as_deref() == Some(&self.revision)
+    }
+}
+
+fn modified(path: &Path) -> Option<u64> {
+    super::super::restart_plan::modified_ms(&File::open(path).ok()?).ok()
+}
+
+/// Bind an authenticated local fleet receipt to the published activation that produced it.
+pub(crate) fn acceptance_receipt(
+    repository: &str,
+    computer: &str,
+    receipt: &serde_json::Value,
+) -> Option<AcceptanceReceipt> {
+    let env = Env::from_process();
+    let home = env.home.as_deref()?;
+    let config = read_config(&policy_path(home, env.xdg_config_home.as_deref())).ok()?;
+    if !config.github_repo.eq_ignore_ascii_case(repository) || config.host != computer {
+        return None;
+    }
+    let revision = receipt["revision"].as_str().filter(|sha| object_id(sha))?;
+    let installed = receipt["installed_at_ms"].as_u64()?;
+    let marker = config
+        .shared_dir()
+        .join(format!("{revision}.{computer}.good"));
+    let published = modified(&marker)?;
+    let state = super::super::state_path(home);
+    let mut stamps = [false, true]
+        .map(|keeper| super::super::stamp_path(&state, keeper))
+        .into_iter()
+        .filter(|stamp| modified(stamp) == Some(installed));
+    let stamp = stamps.next()?;
+    if stamps.next().is_some() {
+        return None;
+    }
+    let observed = AcceptanceReceipt {
+        id: super::super::acceptance::activation_id(published, installed),
+        activated_at_ms: published.max(installed),
+        revision: revision.into(),
+        marker,
+        stamp,
+        published,
+        installed,
+        lock: state.join("release-install.lock"),
+    };
+    observed.current().then_some(observed)
+}
+
 /// Run due checks for a single item on the current, independently verified installation.
-pub(crate) fn run_acceptance(key: &str) -> Result<usize, String> {
+pub(crate) fn run_acceptance(item: &crate::close_proof::Item<'_>) -> Result<usize, String> {
     let env = Env::from_process();
     let home = env.home.as_deref().ok_or("HOME is not set")?;
     let mut config = read_config(&policy_path(home, env.xdg_config_home.as_deref()))
@@ -60,7 +129,7 @@ pub(crate) fn run_acceptance(key: &str) -> Result<usize, String> {
         &config.github_repo,
         &config.host,
         &receipt,
-        Some(key),
+        Some(item),
     )
 }
 

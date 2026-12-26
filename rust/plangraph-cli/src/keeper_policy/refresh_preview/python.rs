@@ -5,6 +5,9 @@ mod batch;
 pub(super) mod budget_test;
 pub(super) mod claim;
 mod claim_activity;
+pub(super) mod close_proof;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use keeper_rules::fixture_watch_write;
 #[cfg(all(test, target_os = "linux", target_env = "gnu"))]
 mod close_memory_test;
 mod commit_alias;

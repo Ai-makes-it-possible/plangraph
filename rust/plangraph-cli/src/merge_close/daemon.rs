@@ -200,11 +200,23 @@ fn reasons(report: &Value) -> String {
     for row in report["parts"].as_array().into_iter().flatten() {
         part_text(&mut lines, row);
     }
+    for row in report["close_proof_shadow"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let key = row["key"].as_str().unwrap_or("?");
+        let reason = row["reason"].as_str().unwrap_or("?");
+        let _ = writeln!(lines, "would refuse\t{key}\t{reason}");
+    }
     for row in report["listed"].as_array().into_iter().flatten() {
         let key = row["key"].as_str().unwrap_or("?");
         let reason = row["reason"].as_str().unwrap_or("?");
-        if let Some(points) = super::proposals::missing_points(reason) {
-            let _ = writeln!(lines, "merged, proof missing\t{key}\t{}", points.join("; "));
+        if super::proposals::missing_points(reason).is_some() {
+            let detail = reason
+                .strip_prefix("evidence_unverified: ")
+                .unwrap_or(reason);
+            let _ = writeln!(lines, "merged, proof missing\t{key}\t{detail}");
             continue;
         }
         let _ = writeln!(lines, "listed\t{key}\t{reason}");
