@@ -75,6 +75,11 @@ Runner or environment trials run on a branch, never on main. Procedure to change
 A red trial is repaired on the branch. `deploy/ci-watch/matrix.toml` lists the expected jobs of each tier;
 change it with the workflow.
 
+Merge-queue jobs also require a fresh pool record from the landing host. Each refresh revokes queue eligibility
+from runners whose computer reaches its configured load cutoff or has no usable load reading. A publisher
+without a host registry does not judge load. When the record
+offers no online runner, new merge runs use GitHub's runners. See the [merge-queue runner setup](operations/ci-runners.md#merge-queue-canary-and-pool).
+
 ## Bounded Python CI steps (D-6054)
 
 Every step in the pytest and pytest-postgres jobs has a deadline below its job

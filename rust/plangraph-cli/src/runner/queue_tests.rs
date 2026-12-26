@@ -4,6 +4,8 @@ use std::collections::HashMap;
 
 #[path = "queue/hand_out_tests.rs"]
 mod hand_out_cases;
+#[path = "queue/load_tests.rs"]
+mod load_cases;
 
 const LABEL: &str = "plangraph-linux-dell";
 const POOL: &str = "plangraph-queue-pool-test";
@@ -118,6 +120,8 @@ struct Fake {
     runners: Vec<Value>,
     jobs: Vec<Value>,
     lists: HashMap<(String, String), Vec<Value>>,
+    load1: Option<f64>,
+    no_host_list: bool,
 }
 
 impl Fake {
@@ -164,33 +168,12 @@ impl Github for Fake {
     }
 }
 
-/// Model GitHub's label mutation and record write so tests see the order.
-impl PoolWriter for Fake {
-    fn label(&mut self, id: u64, label: &str, add: bool) -> Result<(), String> {
-        let entry = self
-            .runners
-            .iter_mut()
-            .find(|runner| runner["id"] == id)
-            .unwrap();
-        let labels = entry["labels"].as_array_mut().unwrap();
-        if add {
-            labels.push(json!({"name": label, "type": "custom"}));
-        } else {
-            labels.retain(|v| v["name"] != label);
-        }
-        Ok(())
-    }
-
-    fn publish(&mut self, pool: &Pool) -> Result<(), String> {
-        self.reads
-            .insert(POOL_VARIABLE.into(), serde_json::to_value(pool).unwrap());
-        Ok(())
-    }
-}
-
 /// Model the repository inventory and successful job as independent forge responses.
 fn forge() -> Fake {
-    let mut api = Fake::default();
+    let mut api = Fake {
+        load1: Some(0.1),
+        ..Fake::default()
+    };
     api.reads.insert(
         "actions/runs/11".into(),
         json!({

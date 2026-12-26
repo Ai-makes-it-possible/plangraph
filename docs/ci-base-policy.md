@@ -108,6 +108,7 @@ select, every suite runs and the mode is the pull request program's. The list of
 `rust/worker-core/src/ci_base_policy.rs`; the base program prints it. `Cargo.lock` and the
 toolchain pin are not on it: the selector matches their names and never reads them. Without a base
 program that has this command, the pull request's program selects alone.
+It includes the path and lock file modules, because the runner placement finds its state folder and guards its refresh through them.
 
 A merge group passes no `--full`: it takes the same route as a pull request, with the queue entry's own
 base and head. A merge group with a changed selector therefore runs every suite either program names.
