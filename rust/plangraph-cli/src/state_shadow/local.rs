@@ -90,8 +90,65 @@ fn git(config: &Config, args: &[&str], deadline: Instant) -> Result<String> {
     command(cmd, deadline)
 }
 
-pub(super) fn decisions(config: &Config, cursor: Value, deadline: Instant) -> Result<Observation> {
+/// Observe the configured decision source using the shadow's authenticated Keeper client.
+pub(super) fn decision_source(
+    config: &Config,
+    keeper: &crate::keeper_events::Client,
+    cursor: Value,
+    deadline: Instant,
+) -> Result<Observation> {
+    use crate::decision_ledger::{self, Source};
+    let env = std::env::vars().collect();
+    if decision_ledger::source(&decision_ledger::home(&env), &env)? == Source::Log {
+        return decisions(config, cursor, deadline);
+    }
+    let bookmark = cursor.as_str().unwrap_or(&config.decision_base);
+    let since: u64 = if let Some(seq) = bookmark.strip_prefix("keeper:") {
+        seq.parse()
+            .map_err(|_| "invalid Keeper decision bookmark")?
+    } else if sha(bookmark) {
+        decision_ledger::read(keeper, "?head=1", "state-shadow")?["switch_seq"]
+            .as_u64()
+            .ok_or("Keeper decision document did not report the switch sequence")?
+    } else {
+        return Err("invalid decision bookmark".into());
+    };
+    let reply = decision_ledger::read(keeper, &format!("?since={since}"), "state-shadow")?;
+    let next = reply["seq"]
+        .as_u64()
+        .filter(|seq| *seq >= since)
+        .ok_or("Keeper decision sequence moved backwards or was omitted")?;
+    let mut events = Vec::new();
+    let mut previous = since;
+    for row in reply["rows"]
+        .as_array()
+        .ok_or("Keeper decision changes omitted rows")?
+    {
+        let seq = row["seq"]
+            .as_u64()
+            .filter(|seq| *seq > previous && *seq <= next)
+            .ok_or("invalid sequence in Keeper decision changes")?;
+        let line = row["line"]
+            .as_str()
+            .ok_or("missing line in Keeper decision changes")?;
+        if let Some(event) = decision_event(config, &format!("keeper:{seq}"), line) {
+            events.push(event);
+        }
+        previous = seq;
+    }
+    Ok((json!(format!("keeper:{next}")), events, false))
+}
+
+/// Observe the decision lines introduced by protected Git commits.
+fn decisions(config: &Config, cursor: Value, deadline: Instant) -> Result<Observation> {
     let since = cursor.as_str().unwrap_or(&config.decision_base);
+    if since
+        .strip_prefix("keeper:")
+        .is_some_and(|seq| seq.parse::<u64>().is_ok())
+    {
+        let tip = git(config, &["rev-parse", "refs/remotes/origin/main"], deadline)?;
+        return Ok((json!(tip.trim()), Vec::new(), false));
+    }
     if !sha(since) {
         return Err("invalid decision bookmark".into());
     }
@@ -137,26 +194,9 @@ pub(super) fn decisions(config: &Config, cursor: Value, deadline: Instant) -> Re
             .filter_map(|line| line.strip_prefix('+'))
             .filter(|line| !line.starts_with("++"))
         {
-            let words: Vec<_> = line
-                .split(|ch: char| ch.is_whitespace() || "|,();`".contains(ch))
-                .collect();
-            if !words.iter().any(|word| {
-                *word == config.role
-                    || *word == config.principal
-                    || config.item_keys.iter().any(|key| word == key)
-            }) {
-                continue;
+            if let Some(event) = decision_event(config, commit, line) {
+                events.push(event);
             }
-            let kind = if words.contains(&"GO") {
-                "go"
-            } else if words.iter().any(|word| word.eq_ignore_ascii_case("grant")) {
-                "grant"
-            } else {
-                "decision"
-            };
-            let mut event = Event::new("decisions", kind, json!({"commit":commit,"line":line}));
-            event.urgent = kind == "go" || kind == "grant";
-            events.push(event);
         }
     }
     let next = commits
@@ -164,6 +204,30 @@ pub(super) fn decisions(config: &Config, cursor: Value, deadline: Instant) -> Re
         .nth(100)
         .map_or(tip, |_| commits.lines().nth(99).unwrap());
     Ok((json!(next), events, false))
+}
+
+/// Project a decision line into an event for the role, principal, or a watched item.
+fn decision_event(config: &Config, bookmark: &str, line: &str) -> Option<Event> {
+    let words: Vec<_> = line
+        .split(|ch: char| ch.is_whitespace() || "|,();`".contains(ch))
+        .collect();
+    if !words.iter().any(|word| {
+        *word == config.role
+            || *word == config.principal
+            || config.item_keys.iter().any(|key| word == key)
+    }) {
+        return None;
+    }
+    let kind = if words.contains(&"GO") {
+        "go"
+    } else if words.iter().any(|word| word.eq_ignore_ascii_case("grant")) {
+        "grant"
+    } else {
+        "decision"
+    };
+    let mut event = Event::new("decisions", kind, json!({"commit":bookmark,"line":line}));
+    event.urgent = kind == "go" || kind == "grant";
+    Some(event)
 }
 
 pub(super) fn quota(config: &Config, cursor: Value) -> Result<Observation> {

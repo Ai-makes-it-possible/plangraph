@@ -54,6 +54,24 @@ pub(super) fn close(
     Ok(())
 }
 
+/// Resume from a confirmed Keeper row or publish after the current train still passes its gates.
+pub(super) fn publish_keeper(
+    home: &Path,
+    env: &BTreeMap<String, String>,
+    project: &str,
+    by: &str,
+    cell: &str,
+    evidence: &Evidence,
+    revalidate: impl FnOnce() -> Result<(), String>,
+) -> Result<u64, String> {
+    let text = crate::decision_ledger::read_document(home, env)?;
+    if let Some(decision) = readback(&text, project, cell, evidence)? {
+        return Ok(decision);
+    }
+    revalidate()?;
+    Ok(finish::data::record_go(home, env, project, by, cell)?.id)
+}
+
 /// Find the base of a single row commit followed only by merges from protected decisions history.
 pub(super) fn row_fork(repo: &Path, tip: &str, head: &str) -> Result<Option<String>, String> {
     let history = git::out(repo, &["rev-list", "--parents", &format!("{tip}..{head}")])?;
@@ -108,4 +126,41 @@ fn a_stale_branch_must_have_introduced_this_trains_go() {
     let mut foreign = e;
     foreign.repo = "elsewhere/repository".into();
     assert!(!owns_row("", &row, 42, &foreign));
+}
+
+/// Require a single matching row and its canonical PR and head binding on the protected branch.
+pub(super) fn readback(
+    text: &str,
+    project: &str,
+    cell: &str,
+    e: &Evidence,
+) -> Result<Option<u64>, String> {
+    let mut found = None;
+    for line in text.lines() {
+        let columns = line.split('|').map(str::trim).collect::<Vec<_>>();
+        let ["", id, scope, decision, ..] = columns.as_slice() else {
+            continue;
+        };
+        if *scope != project || *decision != cell {
+            continue;
+        }
+        let number = id
+            .strip_prefix("D-")
+            .and_then(|id| id.parse().ok())
+            .filter(|id| *id > 0)
+            .ok_or("go-publish: invalid decision ID")?;
+        if found.replace(number).is_some()
+            || text
+                .lines()
+                .filter(|line| line.starts_with(&format!("| {id} |")))
+                .count()
+                != 1
+            || !go_statement::statement(decision)
+                .and_then(|s| go_statement::binding(s, &e.repo))
+                .is_some_and(|(pr, head)| pr == e.pr && head == e.head)
+        {
+            return Err("go-publish: protected GO is ambiguous or has the wrong binding".into());
+        }
+    }
+    Ok(found)
 }

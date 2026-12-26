@@ -43,6 +43,7 @@ tail_lines = 45                                       # lines kept per command
 url = "http://keeper.example.invalid:8000"
 python = "python3"
 timeout_s = 60
+decision_source = "log"                               # keeper selects the imported decision ledger
 
 [keeper.profiles.plan-order]
 token_file = "~/.config/plangraph/plan-order.token"

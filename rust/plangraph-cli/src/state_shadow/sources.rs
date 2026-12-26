@@ -276,7 +276,7 @@ pub(super) fn read(
         }),
         "inbox" => local::lines(config, source, &config.inbox, cursor),
         "transcript" => local::lines(config, source, &config.transcript, cursor),
-        "decisions" => local::decisions(config, cursor, deadline),
+        "decisions" => local::decision_source(config, keeper, cursor, deadline),
         "github" => github::history(config, cursor, deadline),
         "main" => github::main(config, cursor, deadline),
         _ => Err("unknown source".into()),

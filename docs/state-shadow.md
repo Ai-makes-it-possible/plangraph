@@ -35,7 +35,9 @@ positions should cover the shadow observation window. The source checkout
 synchronizer refreshes `origin/main`. The collector follows the committed launch
 record when a session is recycled or the watchdog adopts a replacement. It looks
 for the new session ID across Claude project directories. Decision rows are included when they address the role or
-reference one of its explicitly scoped item keys. Run transitions are included
+reference one of its explicitly scoped item keys. The Keeper decision source
+resumes from a ledger sequence, using the import boundary for a Git bookmark.
+Run transitions are included
 when the run's role matches the collector or its item belongs to a project
 authorized by the current keeper identity. A router identity covers every run.
 Only messages addressed to the role or principal are written from the keeper

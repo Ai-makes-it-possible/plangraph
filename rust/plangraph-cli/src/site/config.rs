@@ -116,6 +116,7 @@ pub struct Keeper {
     pub python: String,
     pub timeout_s: u64,
     pub profiles: BTreeMap<String, KeeperProfile>,
+    pub decision_source: crate::decision_ledger::Source,
 }
 
 impl Default for Keeper {
@@ -125,6 +126,7 @@ impl Default for Keeper {
             python: "python3".into(),
             timeout_s: 60,
             profiles: BTreeMap::new(),
+            decision_source: crate::decision_ledger::Source::Log,
         }
     }
 }

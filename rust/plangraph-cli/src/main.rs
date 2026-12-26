@@ -443,7 +443,7 @@ fn run() -> i32 {
         return plangraph_cli::land_queue::run(&home, &effective, &args[1..]);
     }
     if args.first().is_some_and(|s| s == "decision") {
-        return plangraph_cli::decision_record::run(&effective, &args[1..]);
+        return plangraph_cli::decision_ledger::run(&effective, &args[1..]);
     }
     if args.first().is_some_and(|s| s == "landing") {
         return plangraph_cli::landing::run(&effective, &args[1..]);

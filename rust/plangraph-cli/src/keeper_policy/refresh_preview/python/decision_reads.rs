@@ -1,5 +1,6 @@
 //! One read of the decisions per request, taken before the request lock.
-pub(super) mod head;
+pub(in crate::keeper_policy::refresh_preview) mod head;
+mod ledger;
 
 use super::{
     batch::{invoke, method},
@@ -59,7 +60,11 @@ fn scoped<T>(work: impl FnOnce(&mut Scope) -> T) -> Option<T> {
 }
 
 /// Wrap the request's steps; the Keeper's own code stays as it is.
-pub(super) fn install(py: &Python) -> Result<()> {
+pub(in crate::keeper_policy::refresh_preview) fn install(
+    py: &Python,
+    config: &Object<'_>,
+) -> Result<()> {
+    ledger::install(py, config)?;
     let handler = py.module("plangraph.keeper.api")?.attr("KeeperHandler")?;
     wrap(py, &handler, "_handle", &HANDLE)?;
     wrap(py, &handler, "_write", &WRITE)?;
@@ -125,7 +130,9 @@ fn begin(py: &Python, handler: &Object<'_>, verb: &Object<'_>, body: &Object<'_>
     }
     let adapter = adapter(py, handler)?;
     let from_origin = adapter.attr_or_none("_from_origin")?.truth()?;
-    if !from_origin || !adapter.attr_or_none("_path")?.truth()? {
+    if ledger::config(&adapter)?.is_none()
+        && (!from_origin || !adapter.attr_or_none("_path")?.truth()?)
+    {
         return Ok(());
     }
     enter(handler, &adapter)?;
@@ -280,4 +287,41 @@ fn again(py: &Python, handler: &Object<'_>) -> Result<()> {
         scoped(|scope| (scope.head, scope.failed) = (None, None));
         read(py, &adapter)
     })
+}
+
+/// Exercise the real commit fence with a stale stamp and a transaction-local append.
+#[cfg(all(test, unix))]
+pub(super) fn assert_keeper_commit_fence(py: &Python, conn: &Object<'_>) {
+    use super::decision_rows::store;
+    let before = ledger::stamp(&store::head(py, conn).unwrap());
+    conn.method("execute", &[&py.text("BEGIN IMMEDIATE").unwrap()])
+        .unwrap();
+    conn.method(
+        "execute",
+        &[&py
+            .text(
+                "INSERT INTO decision_rows(id,project,line,kind,recorded_by) VALUES
+        (19999,'demo','fixture stale premise','decision','fixture-router')",
+            )
+            .unwrap()],
+    )
+    .unwrap();
+    SCOPE.set(Some(Scope {
+        armed: true,
+        used: true,
+        head: Some(before.clone()),
+        ..Scope::default()
+    }));
+    let commit = conn
+        .attr("execute")
+        .unwrap()
+        .call_preserving_error(&[&py.text("COMMIT").unwrap()], || Ok(()))
+        .unwrap();
+    assert!(commit.is_none(), "an outdated document committed");
+    assert!(py.clear_if(&head::moved_signal(py).unwrap()));
+    assert_eq!(scoped(|scope| scope.moved), Some(true));
+    SCOPE.set(None);
+    conn.method("execute", &[&py.text("ROLLBACK").unwrap()])
+        .unwrap();
+    assert_eq!(ledger::stamp(&store::head(py, conn).unwrap()), before);
 }

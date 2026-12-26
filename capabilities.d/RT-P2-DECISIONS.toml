@@ -1,0 +1,8 @@
+["plangraph decision import"]
+documentation = "docs/decision-record.md#import-and-export"
+
+["plangraph decision export"]
+documentation = "docs/decision-record.md#import-and-export"
+
+["Keeper decision ledger"]
+documentation = "docs/decision-record.md#switch-the-decision-source"

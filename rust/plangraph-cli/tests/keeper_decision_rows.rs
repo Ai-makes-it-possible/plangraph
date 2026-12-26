@@ -1,0 +1,385 @@
+//! Decision import and authorization through the CLI and the authenticated Keeper routes.
+#![cfg(unix)]
+
+#[allow(dead_code)]
+#[path = "keeper_merge_refresh/prerequisites/daemon.rs"]
+mod daemon;
+#[allow(dead_code)]
+#[path = "keeper_merge_refresh/prerequisites/fixture.rs"]
+mod fixture;
+#[path = "../../test_support/keeper_postgres.rs"]
+mod keeper_postgres;
+#[path = "../../test_support/python.rs"]
+mod test_python;
+
+use daemon::{Keeper, Setup};
+#[path = "keeper_decision_rows/support.rs"]
+mod support;
+use fixture::git;
+use plangraph_cli::land::finish_row::DECISIONS_LOG;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+use support::*;
+
+/// Make a main branch and its local bare origin with a decision log at the requested revision.
+fn log_repo(bytes: &[u8]) -> (tempfile::TempDir, String) {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    fs::create_dir(&data).unwrap();
+    git(&data, &["init", "-qb", "main"]);
+    git(root.path(), &["init", "-q", "--bare", "origin.git"]);
+    git(&data, &["remote", "add", "origin", "../origin.git"]);
+    let log = data.join(DECISIONS_LOG);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    fs::write(&log, bytes).unwrap();
+    git(&data, &["add", DECISIONS_LOG]);
+    git(&data, &["commit", "-qm", "fixture log"]);
+    git(&data, &["push", "-q", "origin", "main"]);
+    git(
+        &data,
+        &["push", "-q", "origin", "HEAD:refs/decision-ids/D-9000"],
+    );
+    let head = git(&data, &["rev-parse", "HEAD"]);
+    (root, head)
+}
+
+/// Read the candidate blob and reference floor with no Keeper or credentials.
+fn preview(root: &Path, head: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .current_dir(root)
+        .env("PLANGRAPH_ENV_FILE", root.join("fixture.env"))
+        .env_remove("PG_URL")
+        .env_remove("PG_TOKEN_FILE")
+        .args([
+            "decision",
+            "import",
+            "--data-repo",
+            "data",
+            "--commit",
+            head,
+        ])
+        .output()
+        .unwrap()
+}
+
+/// X3. Large input, legacy rows and either final delimiter survive the import and its retry.
+#[test]
+fn an_import_gives_back_the_same_bytes() {
+    for ending in ["", "\n"] {
+        let log = format!(
+            "| ID | project | decision |\n|---|---|---|\n| D-1701b | demo | old |\n\
+             | D-25 | demo |\n| D-24 | demo | some | other | cells | are | here | too |\n\
+             stray line\n```\n| D-15 | demo | example |\n```\n{}last{ending}",
+            "historical context ☃\n".repeat(130_000)
+        );
+        assert!(log.len() > 2 * 1024 * 1024);
+        let (root, head) = log_repo(log.as_bytes());
+        let report = preview(root.path(), &head);
+        assert!(report.status.success(), "{report:?}");
+        let out = String::from_utf8(report.stdout).unwrap();
+        assert!(out.contains(&format!("{:x}", Sha256::digest(&log))));
+        assert!(out.contains("9001"), "{out}");
+        let Some(mut keeper) = ledger(root.path(), "log", None) else {
+            continue;
+        };
+        assert_eq!(keeper.json("decision_document", None)["document"], "");
+        let args = [
+            "decision",
+            "import",
+            "--data-repo",
+            "data",
+            "--commit",
+            &head,
+            "--apply",
+        ];
+        let path = fixture_gh(root.path(), "");
+        let imported = cli(root.path(), &keeper, &args, path.clone());
+        assert!(imported.status.success(), "{imported:?}");
+        let repeat = cli(root.path(), &keeper, &args, path.clone());
+        assert!(repeat.status.success(), "{repeat:?}");
+        assert_eq!(imported.stdout, repeat.stdout);
+        assert_eq!(
+            keeper
+                .admin
+                .query_one("SELECT count(*) FROM decision_imports", &[])
+                .unwrap()
+                .get::<_, i64>(0),
+            1
+        );
+        let exported = cli(root.path(), &keeper, &["decision", "export"], path);
+        assert!(exported.status.success(), "{exported:?}");
+        assert_eq!(exported.stdout, log.as_bytes());
+    }
+}
+
+/// X4. Invalid input is rejected at its original line before any transfer.
+#[test]
+fn a_broken_import_leaves_nothing() {
+    for bad in [
+        b"ok\nbad\rline".as_slice(),
+        b"ok\nbad\xffline",
+        b"ok\nbad\0line",
+    ] {
+        let (root, head) = log_repo(bad);
+        let report = preview(root.path(), &head);
+        assert!(!report.status.success(), "{report:?}");
+        assert!(
+            String::from_utf8_lossy(&report.stderr).contains("line 2"),
+            "{report:?}"
+        );
+    }
+    let (root, commit) = log_repo(HEADER.as_bytes());
+    let blocked = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .current_dir(root.path())
+        .env(
+            "PATH",
+            fixture_gh(root.path(), "123\tland/computed-d123-go-4\n"),
+        )
+        .args([
+            "decision",
+            "import",
+            "--data-repo",
+            "data",
+            "--commit",
+            &commit,
+            "--apply",
+        ])
+        .output()
+        .unwrap();
+    assert!(!blocked.status.success());
+    assert!(
+        String::from_utf8_lossy(&blocked.stderr).contains("pull request #123"),
+        "{blocked:?}"
+    );
+    let Some(mut keeper) = ledger(root.path(), "log", None) else {
+        return;
+    };
+    let blob = hash(HEADER);
+    let mut lines = HEADER.split_inclusive('\n');
+    let first = json!({"blob_sha256":blob,"part":1,"parts":2,"content":lines.next().unwrap()});
+    let second = json!({"blob_sha256":blob,"part":2,"parts":2,"content":lines.next().unwrap()});
+    let close = json!({"blob_sha256":blob,"commit_sha":commit,"parts":2,"next_id":9001});
+    keeper.json("decision_import", Some(first.clone()));
+    let mut changed = first;
+    changed["content"] = json!("different\n");
+    keeper.refusal("decision_import", changed, false, 409, "other content");
+    keeper.refusal(
+        "decision_import",
+        close.clone(),
+        false,
+        400,
+        "missing a part",
+    );
+    keeper.json("decision_import", Some(second));
+    keeper
+        .admin
+        .batch_execute(
+            "CREATE FUNCTION fixture_refuse_line() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION 'fixture line refusal'; END; $$;
+        CREATE TRIGGER fixture_refuse_line BEFORE INSERT ON decision_import_lines
+        FOR EACH ROW WHEN (NEW.line_no=2) EXECUTE FUNCTION fixture_refuse_line()",
+        )
+        .unwrap();
+    assert_eq!(
+        keeper
+            .call("decision_import", Some(&close), None, false)
+            .status(),
+        500
+    );
+    for table in ["decision_imports", "decision_import_lines"] {
+        assert_eq!(
+            keeper
+                .admin
+                .query_one(&format!("SELECT count(*) FROM {table}"), &[])
+                .unwrap()
+                .get::<_, i64>(0),
+            0
+        );
+    }
+}
+
+/// X5. A scoped principal may write for its own project with its own authority.
+#[test]
+fn only_router_and_l1_write_a_row() {
+    let (root, commit) = log_repo(HEADER.as_bytes());
+    let Some(mut keeper) = ledger(root.path(), "keeper", Some((&commit, HEADER))) else {
+        return;
+    };
+    let row = |text| json!({"project":"demo","by":"fixture-holder","text":text,"why":"","kind":"decision"});
+    let (status, reply) = keeper.post_as_holder("decision_rows", row("ordinary decision"));
+    assert_eq!(status, 200, "{reply}");
+    let actor: String = keeper
+        .admin
+        .query_one("SELECT recorded_by FROM decision_rows", &[])
+        .unwrap()
+        .get(0);
+    assert_eq!(actor, "fixture-holder");
+    let mut router = row("Source: operator; Closes: other:UNKNOWN");
+    router["by"] = json!("operator");
+    keeper.json("decision_rows", Some(router));
+    for role in ["worker", "reviewer", "spawner", "system"] {
+        let token = format!("fixture-principal-{role}");
+        let digest = hash(&token);
+        keeper.admin.execute("INSERT INTO principals(name,role,projects,token_sha256,active) VALUES ($1,$1,'[\"demo\"]',$2,1)",
+            &[&role,&digest]).unwrap();
+        let reply = keeper.call_as("decision_rows", Some(&row("not authorized")), None, &token);
+        assert_eq!(reply.status(), 403, "{role}");
+    }
+    for text in [
+        "Source: operator",
+        "Waiver: anything",
+        "Waives: anything",
+        "Waives-seats: anything",
+        "Closes: other:UNKNOWN",
+        "supersedes D-829",
+        "withdraws D-830",
+        "GO #6",
+        "contains | a bar",
+        "contains\na line break",
+    ] {
+        let (status, reply) = keeper.post_as_holder("decision_rows", row(text));
+        assert!(matches!(status, 400 | 403), "{text}: {reply}");
+    }
+    for (field, value) in [
+        ("by", json!("fixture-holder + Operator")),
+        ("project", json!("demo/other")),
+        ("recorded_by", json!("different-principal")),
+    ] {
+        let mut body = row("decision");
+        body[field] = value;
+        let (status, reply) = keeper.post_as_holder("decision_rows", body);
+        assert!(matches!(status, 400 | 403), "{field}: {reply}");
+    }
+}
+
+/// X13. At the cutover the ID floor includes reservations that are absent from the log.
+#[test]
+fn no_switch_loses_a_row() {
+    let (root, head) =
+        log_repo(b"| Id | project | decision |\n|---|---|---|\n| D-8 | demo | row |\n");
+    let report = preview(root.path(), &head);
+    assert!(report.status.success(), "{report:?}");
+    assert!(String::from_utf8(report.stdout).unwrap().contains("9001"));
+}
+
+/// X6. Concurrent writes allocate distinct IDs and a retry returns the original receipt.
+#[test]
+fn two_writers_at_once_get_two_ids_and_a_repeat_gets_the_same() {
+    let (root, commit) = log_repo(HEADER.as_bytes());
+    let Some(keeper) = ledger(root.path(), "keeper", Some((&commit, HEADER))) else {
+        return;
+    };
+    let post = keeper.poster();
+    let first = std::thread::spawn(move || post("decision_rows", decision("first")));
+    let second = keeper.json("decision_rows", Some(decision("second")));
+    let (status, first) = first.join().unwrap();
+    assert_eq!(status, 200, "{first}");
+    assert_ne!(first["id"], second["id"]);
+    assert!(first["id"].as_u64().unwrap() >= 9001);
+    assert_eq!(keeper.json("decision_rows", Some(decision("first"))), first);
+    assert_eq!(
+        keeper.json("decision_document?since=0", None)["rows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+/// X7. Append-only storage rejects UPDATE, DELETE and TRUNCATE even for the schema owner.
+#[test]
+fn a_stored_row_cannot_be_changed() {
+    let Some(runtime) = keeper_postgres::runtime() else {
+        return;
+    };
+    let dsn = runtime
+        .get_envs()
+        .find_map(|(key, value)| (key == "PG_DSN").then_some(value).flatten()?.to_str())
+        .unwrap();
+    let mut client = postgres::Client::connect(dsn, postgres::NoTls).unwrap();
+    let mut txn = client.transaction().unwrap();
+    txn.batch_execute(
+        "CREATE SCHEMA ledger_immutability; SET LOCAL search_path TO ledger_immutability;
+        CREATE ROLE ledger_runtime; GRANT USAGE ON SCHEMA ledger_immutability TO ledger_runtime;",
+    )
+    .unwrap();
+    txn.batch_execute(plangraph_cli::keeper_deployment_schema::DECISION_ROWS)
+        .unwrap();
+    txn.batch_execute("GRANT SELECT,INSERT ON decision_imports,decision_import_lines,decision_import_parts,decision_rows TO ledger_runtime;
+        SET LOCAL ROLE ledger_runtime;
+        INSERT INTO decision_rows(id,project,line,kind,recorded_by) VALUES (1,'demo','line','decision','fixture-router');
+        RESET ROLE;").unwrap();
+    for table in [
+        "decision_imports",
+        "decision_import_lines",
+        "decision_import_parts",
+        "decision_rows",
+    ] {
+        let column = update_column(table);
+        for statement in [
+            format!("UPDATE {table} SET {column} = {column}"),
+            format!("DELETE FROM {table}"),
+            format!("TRUNCATE {table} CASCADE"),
+        ] {
+            for role in ["CURRENT_USER", "ledger_runtime"] {
+                let mut savepoint = txn.savepoint("immutable").unwrap();
+                if role != "CURRENT_USER" {
+                    savepoint
+                        .batch_execute("SET LOCAL ROLE ledger_runtime")
+                        .unwrap();
+                }
+                let error = savepoint.batch_execute(&statement).unwrap_err();
+                let expected = if role == "ledger_runtime" {
+                    "42501"
+                } else {
+                    "55000"
+                };
+                assert_eq!(
+                    error.code().unwrap().code(),
+                    expected,
+                    "{role}: {statement}"
+                );
+                savepoint.rollback().unwrap();
+            }
+        }
+    }
+    assert_eq!(
+        txn.query_one("SELECT count(*) FROM decision_rows", &[])
+            .unwrap()
+            .get::<_, i64>(0),
+        1
+    );
+}
+
+/// Use ordinary columns so the append-only trigger can refuse the owner update.
+fn update_column(table: &str) -> &str {
+    match table {
+        "decision_imports" => "line_count",
+        "decision_import_lines" => "line_no",
+        "decision_import_parts" => "part",
+        _ => "line",
+    }
+}
+
+/// X8. The scoped GET withholds mixed and unknown projects, along with non-row lines.
+#[test]
+fn a_scoped_reader_sees_only_its_projects() {
+    let log = format!("{HEADER}| D-9 | other | visible | holder | why |\n| D-8 | demo + other | mixed | holder | why |\n| D-7 | unknown | unknown | holder | why |\n~~~\n| D-6 | other | fenced example |\n~~~\n| D-5 | other | ambiguous line\u{2028}| D-4 | demo | embedded foreign line |\n");
+    let (root, commit) = log_repo(log.as_bytes());
+    let Some(keeper) = ledger(root.path(), "keeper", Some((&commit, &log))) else {
+        return;
+    };
+    let mut reply = keeper.call("decision_document", None, None, true);
+    assert_eq!(reply.status(), 200);
+    let value: Value = reply.body_mut().read_json().unwrap();
+    assert_eq!(value["withheld"], 4);
+    assert_eq!(
+        value["document"],
+        "| D-9 | other | visible | holder | why |\n"
+    );
+}

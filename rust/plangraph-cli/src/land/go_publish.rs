@@ -22,8 +22,13 @@ pub(super) fn run(
     review_run: Option<String>,
     python: &dyn Fn() -> Command,
 ) -> Result<String, String> {
+    use crate::decision_ledger::{self, Source};
+    let env = std::env::vars().collect();
+    let source = decision_ledger::source(home, &env)?;
     let data = flags.get("data-repo").ok_or("missing --data-repo")?;
-    decision_snapshot(Path::new(data))?;
+    if source == Source::Log {
+        decision_snapshot(Path::new(data))?;
+    }
     let collect = || {
         go_collect_cli::collect_live(
             home,
@@ -61,7 +66,6 @@ pub(super) fn run(
         finish_args.push("--apply".into());
     }
     let f = finish_cli::parse(&finish_args, &|key| std::env::var(key).ok())?;
-    let data_slug = github::repository(&git::out(&f.data_repo, &["remote", "get-url", "origin"])?)?;
     let accept = AcceptGate::configured(
         PathBuf::from(flags.get("accept-dir").ok_or("missing --accept-dir")?),
         flags.get("single-seat").map(String::as_str),
@@ -106,6 +110,25 @@ pub(super) fn run(
         return Ok(cell);
     }
 
+    if source == Source::Keeper {
+        let decision =
+            stale_rows::publish_keeper(home, &env, project, &f.by, &cell, &evidence, || {
+                let fresh = collect()?;
+                if fresh.observed != evidence.observed
+                    || fresh.ci != evidence.ci
+                    || fresh.replay != evidence.replay
+                {
+                    return Err("GO evidence changed while publishing".into());
+                }
+                gate(&mut host, &fresh)
+            })?;
+        return Ok(format!(
+            "GO-PUBLISHED D-{decision} #{} {}",
+            evidence.pr, evidence.head
+        ));
+    }
+
+    let data_slug = github::repository(&git::out(&f.data_repo, &["remote", "get-url", "origin"])?)?;
     let common = git::out(
         &f.data_repo,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -293,38 +316,6 @@ fn decision_snapshot(repo: &Path) -> Result<(String, String), String> {
     Ok((tip, text))
 }
 
-/// Require a single matching row and its canonical PR and head binding on the protected branch.
-fn readback(text: &str, project: &str, cell: &str, e: &Evidence) -> Result<Option<u64>, String> {
-    let mut found = None;
-    for line in text.lines() {
-        let columns = line.split('|').map(str::trim).collect::<Vec<_>>();
-        let ["", id, scope, decision, ..] = columns.as_slice() else {
-            continue;
-        };
-        if *scope != project || *decision != cell {
-            continue;
-        }
-        let number = id
-            .strip_prefix("D-")
-            .and_then(|id| id.parse().ok())
-            .filter(|id| *id > 0)
-            .ok_or("go-publish: invalid decision ID")?;
-        if found.replace(number).is_some()
-            || text
-                .lines()
-                .filter(|line| line.starts_with(&format!("| {id} |")))
-                .count()
-                != 1
-            || !go_statement::statement(decision)
-                .and_then(|s| go_statement::binding(s, &e.repo))
-                .is_some_and(|(pr, head)| pr == e.pr && head == e.head)
-        {
-            return Err("go-publish: protected GO is ambiguous or has the wrong binding".into());
-        }
-    }
-    Ok(found)
-}
-
 /// Bind the publication branch to the snapshot and exact row it introduces.
 fn row_branch(decision: u64, pr: u64, tip: &str, row: &str) -> String {
     let digest = format!("{:x}", Sha256::digest(format!("{tip}\n{row}")));
@@ -382,3 +373,5 @@ fn publish_row(
 #[cfg(test)]
 #[path = "go_publish_tests.rs"]
 mod tests;
+
+use stale_rows::readback;

@@ -10,7 +10,7 @@ leading dashes, with string values. Supply `manifest`, `open`, `freeze`,
 `result`, `parts`, `pr`, `ci-run`, `attempt`, `data-repo`, `item`, and
 `review-run`. Supply `resolution-log` and `protected` when the replay requires
 them. The tick replays the train, checks its delta review, and collects live
-evidence from the forge and the protected decisions log. The computed GO must
+evidence from the forge and the [configured decision source](decision-record.md). The computed GO must
 bind the exact repository, PR, base, head, tree, manifest, CI run and attempt.
 
 Start with tick `mode` set to `shadow`. The `would_land` record includes the

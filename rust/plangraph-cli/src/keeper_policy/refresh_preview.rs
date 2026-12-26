@@ -219,6 +219,9 @@ impl<'py> Session<'py> {
                 cfg.set(name, &value)?;
             }
         }
+        if python::decision_rows::source(py, &cfg)? == "keeper" {
+            python::decision_reads::install(py, &cfg)?;
+        }
         let adapters = config_module.method("verifier_context", &[&cfg])?;
         let store = py.module("plangraph.keeper.store")?.attr("Store")?.call(
             &[&none],

@@ -153,6 +153,7 @@ fn run_request(home: &Path, repo: &Path, data: &[u8], apply: bool) -> Result<Val
         chrono::Utc::now().timestamp(),
         &mut |candidate| {
             merge(
+                home,
                 repo,
                 request
                     .land
@@ -165,7 +166,7 @@ fn run_request(home: &Path, repo: &Path, data: &[u8], apply: bool) -> Result<Val
 }
 
 /// Delegate to the guarded land command with an approval snapshot for the computed head.
-fn merge(repo: &Path, land: &Land, evidence: &Evidence) -> Result<(), String> {
+fn merge(home: &Path, repo: &Path, land: &Land, evidence: &Evidence) -> Result<(), String> {
     if land.batch.len() > 48
         || !land
             .batch
@@ -218,8 +219,7 @@ fn merge(repo: &Path, land: &Land, evidence: &Evidence) -> Result<(), String> {
         ])
         .arg(approval_file);
     if evidence.keeper_schema.head > evidence.keeper_schema.base {
-        let row = land.go_row.as_deref().ok_or("missing migration GO row")?;
-        let row = std::fs::read_to_string(row).map_err(|e| format!("migration GO row: {e}"))?;
+        let row = migration_row(home, land, evidence, batch_pr, batch_head)?;
         if row.contains("EXCEPTION:main-red-fix") {
             return Err("computed landing requires green main".into());
         }
@@ -241,6 +241,49 @@ fn merge(repo: &Path, land: &Land, evidence: &Evidence) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Use an explicit migration artifact or find the verified approval in the Keeper document.
+fn migration_row(
+    home: &Path,
+    land: &Land,
+    evidence: &Evidence,
+    batch_pr: u64,
+    batch_head: &str,
+) -> Result<String, String> {
+    if let Some(path) = &land.go_row {
+        return std::fs::read_to_string(path).map_err(|e| format!("migration GO row: {e}"));
+    }
+    use crate::decision_ledger::{self, Source};
+    let env = std::env::vars().collect();
+    if decision_ledger::source(home, &env)? == Source::Log {
+        return Err("missing migration GO row".into());
+    }
+    let text = decision_ledger::read_document(home, &env)?;
+    let mut matching = text.lines().filter(|line| {
+        if decision_ledger::row_cells(line).is_none() {
+            return false;
+        }
+        let Some(statement) = line
+            .split('|')
+            .nth(3)
+            .map(str::trim)
+            .and_then(super::go_statement::statement)
+        else {
+            return false;
+        };
+        super::go_statement::binding(statement, &evidence.repo)
+            .is_some_and(|(pr, head)| pr == batch_pr && head == batch_head)
+            && super::go_statement::migration_field(statement)
+                == Ok(Some(evidence.keeper_schema.head))
+    });
+    let row = matching
+        .next()
+        .ok_or("Keeper document does not hold the approved migration GO")?;
+    if matching.next().is_some() {
+        return Err("Keeper document holds multiple approved migration GO rows".into());
+    }
+    Ok(row.to_owned())
 }
 
 /// Bind the computed train as a recorded part of the pushed batch with the tested tree.

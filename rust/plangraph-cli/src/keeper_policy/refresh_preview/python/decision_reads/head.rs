@@ -1,7 +1,7 @@
 //! Tie the document a request read to a commit and ask for that commit again before COMMIT.
 use super::{
     super::{batch::invoke, delivery::refused, MethodCall, MethodDef, Object, Python, Raw, Result},
-    scoped,
+    ledger, scoped,
 };
 use std::ptr;
 
@@ -56,6 +56,18 @@ pub(super) fn moved_signal(py: &Python) -> Result<Object<'_>> {
 unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let adapter = args.tuple_at(0)?;
+        if let Some(config) = ledger::config(&adapter)? {
+            return match ledger::document(py, &config) {
+                Ok((head, text)) => {
+                    scoped(|scope| {
+                        scope.head.get_or_insert(head);
+                        scope.used |= scope.armed;
+                    });
+                    Ok(Some(text))
+                }
+                Err(_) => unreadable(py, FETCH_FAILED),
+            };
+        }
         if scoped(|scope| scope.adapter) != Some(adapter.value as usize) {
             return original.forward_keywords(&args, keywords);
         }
@@ -180,22 +192,37 @@ fn within<'py, T>(
 }
 
 /// A protected document and the origin to check before using it for a write.
-pub(in crate::keeper_policy::refresh_preview::python) struct Document<'py> {
+pub(in crate::keeper_policy::refresh_preview) struct Document<'py> {
     head: String,
-    pub(in crate::keeper_policy::refresh_preview::python) text: Object<'py>,
-    origin: Beside<'py>,
+    pub(in crate::keeper_policy::refresh_preview) text: Object<'py>,
+    origin: Origin<'py>,
+}
+
+/// The authority that supplied a document and can confirm its current position.
+enum Origin<'py> {
+    Git(Beside<'py>),
+    Keeper(&'py Python, Object<'py>),
 }
 
 impl Document<'_> {
     /// Confirm the observed commit without another fetch or credential lookup.
     pub(in crate::keeper_policy::refresh_preview::python) fn is_current(&self) -> Result<bool> {
-        let py = self.origin.py;
-        within(py, &py.int(UNDER_LOCK_SECONDS.into())?, |over| {
-            Ok(self
-                .origin
-                .remote_head(over)?
-                .is_ok_and(|head| head == self.head))
-        })
+        match &self.origin {
+            Origin::Git(origin) => {
+                let py = origin.py;
+                within(py, &py.int(UNDER_LOCK_SECONDS.into())?, |over| {
+                    Ok(origin
+                        .remote_head(over)?
+                        .is_ok_and(|head| head == self.head))
+                })
+            }
+            Origin::Keeper(py, config) => {
+                use super::super::decision_rows::{connection, store};
+                py.with(&connection(py, config)?, |conn| {
+                    Ok(ledger::stamp(&store::head(py, &conn)?) == self.head)
+                })
+            }
+        }
     }
 }
 
@@ -204,6 +231,24 @@ impl Document<'_> {
 pub(in crate::keeper_policy::refresh_preview::python) fn read_at_a_commit<'py>(
     py: &'py Python,
     adapter: &Object<'py>,
+) -> Result<std::result::Result<Document<'py>, &'static str>> {
+    if let Some(config) = ledger::config(adapter)? {
+        return Ok(ledger::document(py, &config)
+            .map(|(head, text)| Document {
+                head,
+                text,
+                origin: Origin::Keeper(py, config),
+            })
+            .map_err(|_| FETCH_FAILED));
+    }
+    read_origin(py, adapter, false)
+}
+
+/// Pin the Git log and report whether it was read from a fresh fetch.
+pub(in crate::keeper_policy::refresh_preview) fn read_origin<'py>(
+    py: &'py Python,
+    adapter: &Object<'py>,
+    allow_cached: bool,
 ) -> Result<std::result::Result<Document<'py>, &'static str>> {
     let timing = py.module("plangraph.keeper.timing")?;
     let limit = timing.method("io_timeout", &[&adapter.attr("_read_timeout_s")?])?;
@@ -218,7 +263,10 @@ pub(in crate::keeper_policy::refresh_preview::python) fn read_at_a_commit<'py>(
             "+refs/heads/main:refs/remotes/origin/main",
         ];
         if at.git(&fetch, 60)?.is_none() {
-            return Ok(Err(FETCH_FAILED));
+            if !allow_cached {
+                return Ok(Err(FETCH_FAILED));
+            }
+            eprintln!("keeper: decisions origin/main fetch failed at startup; checking the last fetched tracking ref");
         }
         let main = ["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"];
         let Some(head) = at.git(&main, 30)? else {
@@ -235,7 +283,7 @@ pub(in crate::keeper_policy::refresh_preview::python) fn read_at_a_commit<'py>(
             Ok(Document {
                 head,
                 text,
-                origin: at,
+                origin: Origin::Git(at),
             })
         })
     })
@@ -288,19 +336,29 @@ unsafe extern "C" fn commit(original: Raw, args: Raw) -> Raw {
             _ => None,
         };
         if let Some(used) = used {
-            let Some(address) = scoped(|scope| scope.adapter) else {
-                return Err("decision scope lost its adapter".into());
-            };
-            // The server holds its adapter for as long as it serves.
-            unsafe { (py.0.incref)(address as Raw) };
-            let adapter = py.object(address as Raw, "decisions adapter")?;
-            let head = within(py, &py.int(UNDER_LOCK_SECONDS.into())?, |over| {
-                Beside::new(py, &adapter)?.remote_head(over)
-            })?;
-            match head {
-                Err((code, reason)) => return refused(py, code, reason),
-                Ok(now) if now != used => return moved(py),
-                Ok(_) => {}
+            if used.starts_with("keeper:") {
+                use super::super::decision_rows::store;
+                let connection = args.tuple_at(0)?;
+                match store::head(py, &connection) {
+                    Ok(now) if ledger::stamp(&now) != used => return moved(py),
+                    Err(_) => return refused(py, "conflict", UNCHECKED),
+                    Ok(_) => {}
+                }
+            } else {
+                let Some(address) = scoped(|scope| scope.adapter) else {
+                    return Err("decision scope lost its adapter".into());
+                };
+                // The server holds its adapter for as long as it serves.
+                unsafe { (py.0.incref)(address as Raw) };
+                let adapter = py.object(address as Raw, "decisions adapter")?;
+                let head = within(py, &py.int(UNDER_LOCK_SECONDS.into())?, |over| {
+                    Beside::new(py, &adapter)?.remote_head(over)
+                })?;
+                match head {
+                    Err((code, reason)) => return refused(py, code, reason),
+                    Ok(now) if now != used => return moved(py),
+                    Ok(_) => {}
+                }
             }
         }
         let done = original.forward_keywords(&args, ptr::null_mut())?;

@@ -740,9 +740,9 @@ ready. Its evidence includes the window and the tick's admission count.
 ### Overdue retirement and operator work
 
 The keeper host sends `retirement.overdue` findings to
-`plangraph oversight inbox --role attended-impl --open`. Give oversight
-`PG_OVERSIGHT_DECISIONS_LOG` pointing to the authoritative decisions table with
-a `By` column, and the same `PG_URL` and `PG_TOKEN_FILE` used for keeper reads.
+`plangraph oversight inbox --role attended-impl --open`. Set
+`PG_OVERSIGHT_DECISIONS_LOG` for an explicit table with a `By` column, or configure the
+[Keeper decision source](decision-record.md) and use its full document.
 `PG_ALPHA_REPO` selects the checkout whose committed `configuration/retired.toml`
 and source are inspected. The check reports remaining matches after seven UTC
 days and items with a verified operator decision and no recorded start after

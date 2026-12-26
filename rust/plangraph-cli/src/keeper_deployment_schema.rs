@@ -1,7 +1,19 @@
 //! Additive Keeper deployment state. The legacy event sequence and item rows stay readable.
 
-/// Effective Keeper schema version when this native migration is present.
+/// The minimum native schema needed by the default decision source.
 pub const VERSION: u32 = 30;
+
+/// The latest schema installed by protected migration administration.
+pub const LATEST: u32 = 31;
+
+/// Native migrations in installation order.
+pub const INSTALLS: &[(u32, &str, &str)] = &[
+    (30, "native_deployment_state", DEPLOYMENT_STATE),
+    (31, "native_decision_rows", DECISION_ROWS),
+];
+
+/// Deployment-state fixture SQL for callers that specifically exercise version 30.
+pub const INSTALL: &str = DEPLOYMENT_STATE;
 
 /// Verify a copy's backup and print its named-close and readiness deltas.
 #[cfg(unix)]
@@ -18,7 +30,7 @@ pub fn rehearse(
 pub const PATH: &str = "rust/plangraph-cli/src/keeper_deployment_schema.rs";
 
 /// Migrate only historical done rows, with a separate audit relation for native changes.
-pub const INSTALL: &str = r#"
+pub const DEPLOYMENT_STATE: &str = r#"
 CREATE TABLE keeper_deployment (
     key TEXT COLLATE "C" NOT NULL,
     epoch BIGINT NOT NULL,
@@ -93,6 +105,81 @@ WITH backfill AS (
 INSERT INTO keeper_deployment_audit (key, event_seq, kind, detail)
 SELECT key, close_seq, 'backfill', '{"disposition":"unknown"}'::jsonb FROM backfill;
 "#;
+
+/// Preserve original line delimiters while keeping native rows independently addressable.
+pub const DECISION_ROWS: &str = r#"
+CREATE TABLE decision_imports (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    commit_sha TEXT NOT NULL,
+    blob_sha256 TEXT NOT NULL UNIQUE,
+    line_count BIGINT NOT NULL,
+    next_id BIGINT NOT NULL CHECK (next_id > 0),
+    imported_by TEXT NOT NULL,
+    imported_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE decision_import_lines (
+    import_id BIGINT NOT NULL REFERENCES decision_imports(id),
+    line_no BIGINT NOT NULL,
+    line TEXT NOT NULL,
+    PRIMARY KEY (import_id, line_no)
+);
+CREATE TABLE decision_import_parts (
+    blob_sha256 TEXT NOT NULL,
+    part INT NOT NULL CHECK (part > 0),
+    parts INT NOT NULL CHECK (parts >= part),
+    content TEXT NOT NULL,
+    PRIMARY KEY (blob_sha256, part)
+);
+CREATE TABLE decision_rows (
+    seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    id BIGINT UNIQUE CHECK (id > 0),
+    project TEXT NOT NULL,
+    line TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('decision', 'go', 'carried')),
+    request_sha256 TEXT UNIQUE,
+    recorded_by TEXT NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (id IS NOT NULL OR kind = 'carried')
+);
+CREATE FUNCTION keeper_immutable_decision() RETURNS trigger LANGUAGE plpgsql AS $body$
+BEGIN
+    RAISE EXCEPTION 'decision ledger is append-only' USING ERRCODE = '55000';
+END;
+$body$;
+CREATE TRIGGER immutable_decision_imports BEFORE UPDATE OR DELETE OR TRUNCATE ON decision_imports
+    FOR EACH STATEMENT EXECUTE FUNCTION keeper_immutable_decision();
+CREATE TRIGGER immutable_decision_import_lines BEFORE UPDATE OR DELETE OR TRUNCATE ON decision_import_lines
+    FOR EACH STATEMENT EXECUTE FUNCTION keeper_immutable_decision();
+CREATE TRIGGER immutable_decision_import_parts BEFORE UPDATE OR DELETE OR TRUNCATE ON decision_import_parts
+    FOR EACH STATEMENT EXECUTE FUNCTION keeper_immutable_decision();
+CREATE TRIGGER immutable_decision_rows BEFORE UPDATE OR DELETE OR TRUNCATE ON decision_rows
+    FOR EACH STATEMENT EXECUTE FUNCTION keeper_immutable_decision();
+"#;
+
+/// Grant the runtime role only the access needed by each migration's callers.
+pub(crate) fn grants(version: u32, quoted_role: &str) -> Result<String, String> {
+    let sql = match version {
+        30 => format!(
+            "GRANT SELECT ON keeper_current_deployment TO {quoted_role};
+             GRANT SELECT,INSERT,UPDATE ON keeper_deployment TO {quoted_role};
+             GRANT SELECT,INSERT ON keeper_deployment_audit TO {quoted_role};
+             GRANT SELECT,INSERT,UPDATE,DELETE ON keeper_deployed_edges TO {quoted_role};
+             GRANT USAGE ON SEQUENCE keeper_deployment_audit_id_seq TO {quoted_role}"
+        ),
+        31 => format!(
+            "REVOKE ALL ON decision_imports, decision_import_lines,
+                decision_import_parts, decision_rows FROM {quoted_role}, PUBLIC;
+             GRANT SELECT, INSERT ON decision_imports, decision_import_lines,
+                decision_import_parts, decision_rows TO {quoted_role}"
+        ),
+        _ => {
+            return Err(format!(
+                "native migration {version} has no runtime grant declaration"
+            ))
+        }
+    };
+    Ok(sql)
+}
 
 /// Run native migration administration with the caller-provided Keeper environment.
 #[cfg(unix)]

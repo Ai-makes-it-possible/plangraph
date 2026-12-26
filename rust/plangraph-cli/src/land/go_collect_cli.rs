@@ -57,7 +57,14 @@ pub(super) fn approvals(
 }
 
 /// Read the decisions log from the data repository's forge main, rechecking the ref before use.
-fn decision_ledger(data: &Path, observed: &Observed) -> Result<Vec<Approval>, String> {
+fn decision_ledger(home: &Path, data: &Path, observed: &Observed) -> Result<Vec<Approval>, String> {
+    use crate::decision_ledger::{self, Source};
+    let env = std::env::vars().collect();
+    if decision_ledger::source(home, &env)? == Source::Keeper {
+        let text = decision_ledger::read_document(home, &env)?;
+        let project = observed.repo.rsplit('/').next().unwrap_or(&observed.repo);
+        return approvals(&text, observed, &Aliases::configured(project)?);
+    }
     let repo = origin(data)?;
     let mut data_gh = Gh { repo };
     let read_tip = |gh: &mut Gh| {
@@ -208,7 +215,7 @@ pub(super) fn collect_live(
         Ok(Local {
             tree,
             workflow_sha256: format!("{:x}", Sha256::digest(workflow)),
-            approvals: decision_ledger(data, observed)?,
+            approvals: decision_ledger(home, data, observed)?,
             delta,
             changed_paths,
             main,

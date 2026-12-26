@@ -50,12 +50,16 @@ fn assemble(
 
 /// Consult operator authority independently of the source-code retirement counts.
 fn ordered_work(ctx: &Context<'_>) -> Result<Vec<Signal>, String> {
-    let decision_log = ctx
-        .env
-        .get("PG_OVERSIGHT_DECISIONS_LOG")
-        .ok_or("PG_OVERSIGHT_DECISIONS_LOG required")?;
-    let directions = fs::read_to_string(decision_log)
-        .map_err(|error| format!("cannot read operator decision log: {}", error.kind()))?;
+    let directions = if let Some(path) = ctx.env.get("PG_OVERSIGHT_DECISIONS_LOG") {
+        fs::read_to_string(path)
+            .map_err(|error| format!("cannot read operator decision log: {}", error.kind()))?
+    } else {
+        use crate::decision_ledger::{self, Source};
+        match decision_ledger::source(ctx.home, ctx.env)? {
+            Source::Keeper => decision_ledger::read_document(ctx.home, ctx.env)?,
+            Source::Log => return Err("PG_OVERSIGHT_DECISIONS_LOG required".into()),
+        }
+    };
     let snapshot: Value = Client::new(ctx.env)?.get("v1/snapshot?open=1&blocks=items,activity")?;
     Ok(retired_orders::unstarted(&snapshot, &directions, ctx.now)?
         .into_iter()

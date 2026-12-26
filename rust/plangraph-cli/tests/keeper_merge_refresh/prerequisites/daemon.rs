@@ -42,6 +42,16 @@ impl Keeper {
 
     /// Start with extra settings, a command prefix on PATH, or without the native hooks.
     pub(super) fn start_with(repo: &Path, reference: &str, setup: &Setup) -> Option<Self> {
+        Self::start_prepared(repo, reference, setup, |_| {})
+    }
+
+    /// Seed a versioned projection after Keeper init and before the HTTP daemon starts.
+    pub(super) fn start_prepared(
+        repo: &Path,
+        reference: &str,
+        setup: &Setup,
+        prepare: impl FnOnce(&mut Db),
+    ) -> Option<Self> {
         let postgres = keeper_postgres::command()?;
         let dsn = postgres
             .get_envs()
@@ -89,6 +99,7 @@ impl Keeper {
         admin
             .batch_execute(&format!("SET search_path TO {schema}"))
             .unwrap();
+        prepare(&mut admin);
         // The native daemon writes this file once its hooks are installed.
         let ready = (!setup.plain).then(|| dir.path().join("ready.json"));
         let mut daemon = if setup.plain {
@@ -203,7 +214,7 @@ impl Keeper {
     }
 
     /// Send an authenticated fixture request with the selected credential.
-    fn call_as(
+    pub(super) fn call_as(
         &self,
         path: &str,
         body: Option<&Value>,

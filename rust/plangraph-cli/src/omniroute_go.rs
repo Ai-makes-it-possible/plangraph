@@ -151,6 +151,24 @@ fn verify(args: &[String]) -> Result<String, String> {
     if offline {
         return Ok(format!("GO-OFFLINE: {reference} unverified"));
     }
+    if matches!(kind, Kind::Decision) && configured_path("AUTOOS_DECISIONS_LOG").is_none() {
+        use crate::decision_ledger::{self, Source};
+        let environment = env::vars().collect();
+        let home = decision_ledger::home(&environment);
+        if decision_ledger::source(&home, &environment)? == Source::Keeper {
+            let text = decision_ledger::read_document(&home, &environment)?;
+            if text.lines().any(|line| {
+                line.split('|')
+                    .nth(1)
+                    .is_some_and(|id| id.trim() == reference)
+            }) {
+                return Ok("GO-VERIFIED".into());
+            }
+            return Err(format!(
+                "{tool}: Keeper decision document has no {reference}"
+            ));
+        }
+    }
     let sources = kind.sources(Path::new(root));
     let mut readable = false;
     for source in &sources {

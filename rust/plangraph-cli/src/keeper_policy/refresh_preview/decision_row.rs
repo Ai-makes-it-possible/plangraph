@@ -34,9 +34,36 @@ fn row(
     let adapter = module
         .attr("DecisionsAdapter")?
         .call(&[&py.text(log)?], &[("from_origin", &py.int(1)?)])?;
-    // The strict read raises when the log cannot be fetched or read.
-    let rows = adapter.method("_rows_strict", &[])?;
-    let id: Option<String> = adapter
+    let text = adapter
+        .attr("_read_document")?
+        .call(&[], &[("_strict", &py.int(1)?)])?;
+    check_row(&py, &text, id)
+}
+
+/// Evaluate the same grant semantics on text from the Keeper transport.
+pub(crate) fn read_text(python: Option<PathBuf>, text: &str, id: &str) -> Value {
+    let result = (|| {
+        let py = installation::load(&installation::executable(python)?)?;
+        let text = py.text(text)?;
+        check_row(&py, &text, id)
+    })();
+    match result {
+        Ok(Ok(cell)) => json!({"cell":cell}),
+        Ok(Err(held)) => json!({"held":held}),
+        Err(_) => json!({"held":"decision_unreadable"}),
+    }
+}
+
+/// Parse and check one active row, using the frozen Keeper's retirement semantics.
+pub(in crate::keeper_policy::refresh_preview) fn check_row(
+    py: &super::Python,
+    text: &super::Object<'_>,
+    id: &str,
+) -> Result<std::result::Result<String, &'static str>> {
+    let module = py.module("plangraph.keeper.evidence_decisions")?;
+    let rows = module.method("parse_rows", &[text])?;
+    let id: Option<String> = module
+        .attr("DecisionsAdapter")?
         .method("_canonical", &[&py.text(id)?])?
         .decode_json()?;
     let lines: BTreeMap<String, Vec<String>> = rows.decode_json()?;

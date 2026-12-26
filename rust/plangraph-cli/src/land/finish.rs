@@ -9,7 +9,7 @@
 //! A rerun resumes: a row already on the data main is reused, a pushed row branch is merged, and a
 //! key the keeper shows done is skipped, so a train never gets a second row or decision id.
 //! A dry run (the default) does every read and the `go-row check`, and prints what `--apply` writes.
-use super::finish_row::{self as row, Go, CHANGELOG, DECISIONS_LOG};
+use super::finish_row::{self as row, CHANGELOG, DECISIONS_LOG};
 use crate::keeper_commit_map::Aliases;
 use crate::wait::{Options, Outcome};
 use crate::wait_ci::{latest_run, Run};
@@ -170,14 +170,18 @@ struct Landed {
 }
 
 /// Verify the forge's landed merge before reading evidence and canonical Git history.
-fn read_landed(f: &Finish, host: &mut dyn Host) -> Result<Landed, String> {
+fn read_landed(f: &Finish, host: &mut dyn Host, git_decisions: bool) -> Result<Landed, String> {
     let slug = slug_of(host, &f.repo)?;
     let project = f
         .project
         .clone()
         .unwrap_or_else(|| slug.rsplit('/').next().unwrap_or(&slug).into());
     let aliases = host.commit_aliases(&project)?;
-    let data_slug = slug_of(host, &f.data_repo)?;
+    let data_slug = if git_decisions {
+        slug_of(host, &f.data_repo)?
+    } else {
+        String::new()
+    };
     let pr = f.pr.to_string();
     let view = host.run(gh(&[
         "pr",
@@ -262,7 +266,7 @@ pub(super) fn train_keys(
 
 /// Finish a merged train by recording its GO and deploy evidence and asking Keeper to close it.
 pub fn finish(f: &Finish, host: &mut dyn Host) -> Result<Vec<String>, String> {
-    let landed = read_landed(f, host)?;
+    let landed = read_landed(f, host, true)?;
     let project = &landed.project;
     host.run(git(&f.data_repo, &["fetch", "-q", "origin", BASE]))?;
     let show = |host: &mut dyn Host, path: &str| {
@@ -292,17 +296,7 @@ pub fn finish(f: &Finish, host: &mut dyn Host) -> Result<Vec<String>, String> {
         None => {
             let decision = row::next_decision(&[&log, &changelog]);
             let time = host.time();
-            let go = Go {
-                pr: f.pr,
-                head: &landed.head,
-                merge: &landed.merge,
-                ci_run: landed.run,
-                keys: &landed.keys,
-                note: f.note.as_deref(),
-                migration: landed.migration,
-                by: &f.by,
-                time: &time,
-            };
+            let go = landed.go(f, &time);
             let cell = row::go_cell(&go);
             let stage = Stage::New {
                 table_row: row::table_row(decision, project, &cell),
@@ -389,6 +383,7 @@ mod close;
 pub(crate) mod data;
 #[path = "finish_resume.rs"]
 mod resume;
+pub(super) use resume::finish_keeper;
 use resume::Stage;
 #[cfg(test)]
 #[path = "finish_flow_tests.rs"]

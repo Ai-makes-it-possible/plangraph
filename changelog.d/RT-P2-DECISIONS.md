@@ -1,0 +1,1 @@
+- Add an opt-in Keeper decision ledger with verified, byte-preserving imports and on-demand exports. The default decision source is the Git log.

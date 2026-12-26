@@ -34,7 +34,7 @@ The how-to (add, modify, remove, tier order, live reads) is the
 | Keys file | `configuration/api-keys.yml` in this checkout (git-ignored, mode 0600; shape in `api-keys.example.yml`); `AUTOOS_KEYS_FILE` overrides |
 | Self-hosted endpoints | a provider with `base_from_keys: true` reads its base URL from `<key_name>_base_url` in the keys file and is skipped when that is missing, so site URLs never enter this public repo |
 | Gateway | `AUTOOS_OMNIROUTE_URL`, or `OMNIROUTE_PORT` for loopback (no default port; local startup needs it). With no URL set and the docker AI stack active (its `stack.env` and `stack.active` marker), the CLI uses that stack's manage-scoped key |
-| GO | `--go <D-id> --go-sha <sha>`, checked by `plangraph omniroute-go verify-ref` against the decisions log; `--dry-run` needs none |
+| GO | `--go <D-id> --go-sha <sha>`, verified against the [configured decision source](../../docs/decision-record.md) or an explicit log; `--dry-run` needs none |
 
 ## Central gateway cutover (D-7226)
 

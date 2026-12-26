@@ -390,12 +390,11 @@ A paged GitHub observation requires a JSON page, including an empty array when t
    GO-KEYS [...]` with the next free `D-<n>` (the highest in the data repository's decisions log
    and changelog, plus one) and checks the cell with the keeper's `go-row check --repo --head
    --exclude <previous main>`, which must answer `accept`.
-3. With `--apply` it commits the row and its changelog line on `land/d<n>-go-<pr>` in a temporary
-   worktree of the data repository, opens the pull request (REST), waits for its checks
-   (`--data-workflow`, default `router-tests.yml`) and merges it at the pushed commit. A data PR
-   whose checks are not green stays open and nothing is closed.
-   `plangraph decision record` publishes its row through the same data pull request steps
-   ([decision record](decision-record.md)).
+3. With `--apply` and the default source, it commits the row and changelog on `land/d<n>-go-<pr>`
+   in a temporary data worktree and merges the pull request after `--data-workflow` turns green.
+   With the Keeper source, it confirms the existing row or appends it and reads it back.
+   The [decision source configuration](decision-record.md) also controls `decision record`
+   and the computed GO publisher.
 4. It writes one deploy evidence row per key and `--deploy` (l1 role). It then runs
    `plangraph merge-close --project <project>` once with the system Keeper credentials.
    The pass reports closed and outstanding items using the standing merge-close decision.

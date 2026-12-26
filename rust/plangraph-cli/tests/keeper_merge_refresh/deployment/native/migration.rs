@@ -1,7 +1,10 @@
 //! Run the protected migration command with real psycopg and a disposable schema.
 use super::{fs, json, Command, Keeper, Path, Value};
-use pg_worker_core::executable_test_support::{write_executable, write_executable_with_mode};
-use postgres::{config::Host, Client, NoTls};
+use pg_worker_core::executable_test_support::write_executable_with_mode;
+use postgres::{Client, NoTls};
+#[path = "migration/tools.rs"]
+mod tools;
+pub(super) use tools::{migration_tools, prepend_tools, role_dsn, write_dsn};
 
 struct Runtime<'a> {
     keeper: &'a mut Keeper,
@@ -21,128 +24,6 @@ impl Drop for Runtime<'_> {
             ))
             .unwrap();
     }
-}
-
-/// Build fixture DSNs without passing any connection values in command arguments.
-pub(super) fn role_dsn(admin: &str, role: &str, auth: &str, database: Option<&str>) -> String {
-    let config: postgres::Config = admin.parse().unwrap();
-    let host = match &config.get_hosts()[0] {
-        Host::Tcp(name) => name.as_str(),
-        Host::Unix(path) => path.to_str().unwrap(),
-    };
-    let port = config.get_ports().first().copied().unwrap_or(5432);
-    let database = database
-        .or_else(|| config.get_dbname())
-        .or_else(|| config.get_user())
-        .unwrap();
-    let quote = |value: &str| format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"));
-    format!(
-        "host={} port={port} dbname={} user={} password={}",
-        quote(host),
-        quote(database),
-        quote(role),
-        quote(auth)
-    )
-}
-
-/// Provide the service and backup fixture tools.
-pub(super) fn migration_tools(root: &Path, checkout: &Path, config: &Path) -> std::path::PathBuf {
-    let tools = root.join("tools");
-    fs::create_dir(&tools).unwrap();
-    let executable = env!("CARGO_BIN_EXE_plangraph");
-    let property = |value: Value| json!({"data":value}).to_string();
-    let properties = [
-        property(json!(checkout)),
-        property(json!([[
-            executable,
-            [
-                executable,
-                "keeper-policy",
-                "serve-merge-refresh",
-                "--config",
-                config,
-                "--cursor-state",
-                root.join("cursor.json")
-            ],
-            []
-        ]])),
-        property(json!([])),
-        property(json!([])),
-        property(json!([])),
-    ]
-    .join("\n");
-    fs::write(tools.join("properties"), properties + "\n").unwrap();
-    write_executable(
-        tools.join("busctl"),
-        r#"#!/bin/sh
-case "$3" in
-  call) printf '%s\n' '{"data":["/fixture"]}' ;;
-  get-property) cat "$(dirname "$0")/properties" ;;
-  *) exit 3 ;;
-esac
-"#,
-    );
-    write_executable(
-        tools.join("systemctl"),
-        r#"#!/bin/sh
-case "$*" in
-  *pg-merge-close*) printf 'ActiveState=inactive\nUnitFileState=disabled\n' ;;
-  *ActiveState*) printf 'inactive\n' ;;
-  *InvocationID*) printf '11111111111111111111111111111111\n' ;;
-  *' start '*) [ "${KEEPER_FIXTURE_FAIL_START:-0}" = 0 ] ;;
-  *' stop '*)
-    touch "$KEEPER_FIXTURE_STOP_LOG"
-    [ "${KEEPER_FIXTURE_FAIL_START:-0}" = 0 ] ;;
-  *) exit 3 ;;
-esac
-"#,
-    );
-    write_executable(
-        tools.join("journalctl"),
-        "#!/bin/sh\nprintf '%s\\n' 'keeper: native merge refresh installed'\n",
-    );
-    // Substitute only the installed backup executable. Run its external dump
-    // against the exact libpq environment supplied by the migration.
-    write_executable(
-        tools.join("pg-keeper-backup"),
-        r#"#!/bin/sh
-set -eu
-[ "$1" = dump ] && [ "$2" = --verify ] && [ "$3" = --schema ] && [ "$7" = --dir ]
-[ "$PGPORT" -ge 1 ]
-mkdir -p "$8"
-pg_dump --format=custom --schema="$4" --file="$8/fixture.dump"
-pg_restore --list "$8/fixture.dump" > "$8/contents"
-seq=$(psql -XAtq -v ON_ERROR_STOP=1 -c "SELECT COALESCE(MAX(seq),0) FROM $4.events")
-scratch="keeper_fixture_$$"
-psql -Xq -v ON_ERROR_STOP=1 -c "CREATE DATABASE $scratch TEMPLATE template0"
-trap 'psql -Xq -v ON_ERROR_STOP=1 -c "DROP DATABASE $scratch"' EXIT
-if [ "${KEEPER_FIXTURE_FAIL_RESTORE:-0}" = 1 ]; then
-    printf 'isolated restore fixture refused for %s@%s:%s/%s\n' "$PGUSER" "$PGHOST" "$PGPORT" "$PGDATABASE" >&2
-    exit 9
-fi
-pg_restore --dbname="$scratch" --no-owner --no-acl --exit-on-error "$8/fixture.dump"
-printf 'verified=yes seq=%s file=%s-30.dump\n' "$seq" "$PGDATABASE"
-"#,
-    );
-    tools
-}
-
-/// Write a fixture DSN with the same private file mode used by the operator.
-pub(super) fn write_dsn(path: &Path, dsn: &str) {
-    write_executable_with_mode(path, dsn, 0o600);
-}
-
-/// Put the temporary backup and service programs ahead of the fixture's regular tools.
-pub(super) fn prepend_tools(command: &mut Command, tools: &Path) {
-    let path = command
-        .get_envs()
-        .find_map(|(key, value)| (key == "PATH").then_some(value).flatten())
-        .unwrap();
-    let path = std::env::join_paths(
-        std::iter::once(tools.to_path_buf()).chain(std::env::split_paths(path)),
-    )
-    .unwrap();
-    command.env("PATH", path);
 }
 
 /// Apply with a schema owner lacking CREATEDB, and verify that backup refusals precede writes.
@@ -227,9 +108,10 @@ fn deployment_migration_apply_uses_a_separate_backup_login() {
         &checkout,
         &["update-ref", "refs/remotes/origin/main", &head],
     );
-    let cell = format!("GO fixture/project PR #9 GO-HEAD {head}; MIGRATION 30");
+    let latest = plangraph_cli::keeper_deployment_schema::LATEST;
+    let cell = format!("GO fixture/project PR #9 GO-HEAD {head}; MIGRATION {latest}");
     fs::write(authority.join("DECISIONS.md"), format!(
-        "| id | by | decision |\n|---|---|---|\n| D-42 | fixture | {cell} |\n         | D-43 | fixture | {cell} |\n| D-44 | fixture | withdraws D-43 |\n"
+        "| id | by | decision |\n|---|---|---|\n| D-42 | fixture | {cell} |\n         | D-43 | fixture | {cell} |\n| D-44 | fixture | withdraws D-43 |\n| D-45 | fixture | GO fixture/project PR #9 GO-HEAD {head}; MIGRATION 30 |\n"
     )).unwrap();
     crate::git(&authority, &["add", "."]);
     crate::git(&authority, &["commit", "-qm", "protected GO"]);
@@ -301,6 +183,9 @@ fn deployment_migration_apply_uses_a_separate_backup_login() {
             .output()
             .unwrap()
     };
+    let old_go = apply("D-45", &backup_dsn_file, false, false);
+    assert!(!old_go.status.success());
+    assert!(String::from_utf8_lossy(&old_go.stderr).contains(&format!("MIGRATION {latest}")));
     let withdrawn = apply("D-43", &backup_dsn_file, false, false);
     assert!(!withdrawn.status.success());
     assert!(String::from_utf8_lossy(&withdrawn.stderr).contains("superseded or withdrawn"));
@@ -357,6 +242,28 @@ fn deployment_migration_apply_uses_a_separate_backup_login() {
     assert!(stderr.contains("InsufficientPrivilege: permission denied for schema"));
     assert!(!stop_log.exists());
     admin.batch_execute(&create("GRANT", "TO")).unwrap();
+    let archived = admin
+        .query_one(
+            &format!(
+                "DELETE FROM {}.schema_migrations WHERE version=29 RETURNING name,applied_at",
+                keeper.schema
+            ),
+            &[],
+        )
+        .unwrap();
+    let early = apply("D-42", &backup_dsn_file, false, false);
+    assert!(!early.status.success());
+    assert!(String::from_utf8_lossy(&early.stderr)
+        .contains("requires a Keeper at the preceding schema version"));
+    admin
+        .execute(
+            &format!(
+                "INSERT INTO {}.schema_migrations VALUES (29,$1,$2)",
+                keeper.schema
+            ),
+            &[&archived.get::<_, String>(0), &archived.get::<_, String>(1)],
+        )
+        .unwrap();
     // A failure that names every login value, one of them with a line break.
     admin
         .batch_execute(&format!(
@@ -414,7 +321,7 @@ fn deployment_migration_apply_uses_a_separate_backup_login() {
         )
         .unwrap()
         .get::<_, i32>(0);
-    assert_eq!(version, 30);
+    assert_eq!(version, latest as i32);
     reader
         .query_one(
             &format!(
@@ -429,4 +336,24 @@ fn deployment_migration_apply_uses_a_separate_backup_login() {
         result.status.success(),
         "restart after the committed migration failed"
     );
+    assert!(String::from_utf8_lossy(&result.stdout).contains("already_installed"));
+    admin
+        .batch_execute(&format!(
+            "SET search_path TO {}; DROP TABLE decision_import_lines, decision_imports,
+        decision_import_parts,decision_rows; DROP FUNCTION keeper_immutable_decision();
+        DELETE FROM schema_migrations WHERE version={latest}",
+            keeper.schema
+        ))
+        .unwrap();
+    let result = apply("D-42", &backup_dsn_file, false, false);
+    assert!(result.status.success(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stdout).contains("\"outcome\":\"installed\""));
+
+    let historic = format!("| D-46 | fixture | {cell} | fixture | fixture |");
+    admin.execute("INSERT INTO decision_rows(id,project,line,kind,recorded_by) VALUES (46,'fixture',$1,'go','fixture-router')",
+        &[&historic]).unwrap();
+    keeper.configure(json!({"decision_source":"keeper"}));
+    let result = apply("D-46", &backup_dsn_file, false, false);
+    assert!(result.status.success(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stdout).contains("already_installed"));
 }
