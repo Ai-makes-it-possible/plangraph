@@ -1,22 +1,33 @@
 use super::*;
 
-/// Only the first successful turn records a serving observation in the writer's state.
+/// The first success reaches the routing ledger without obscuring a concurrent scoped hold.
 #[test]
 fn native_first_turn_records_success_before_later_failure() {
     let dir = tempfile::tempdir().unwrap();
     let mut driver = Fake {
-        round_state: Some(dir.path().to_owned()),
+        round_state: Some(dir.path().join("spawn")),
+        leg_state_path: Some(dir.path().join("routing/leg-state.sqlite")),
+        during_turn: Some(|driver| {
+            if driver.calls.len() == 1 {
+                let db = crate::leg_state::open(driver.leg_state_path.as_deref().unwrap()).unwrap();
+                db.execute(
+                    "INSERT INTO leg_events (leg_key,account,combo,status,ts,source)
+                     VALUES ('fixture-writer-model','fixture-account','fixture-combo',429,?1,'provider-response')",
+                    [pg_worker_core::run::finalize::now()],
+                ).unwrap();
+            }
+        }),
         quota_from: Some(2),
         fast_failures: 1,
         ..fake()
     };
     let record = run(
         &mut driver,
-        json!({"requested_model":"fixture-writer-model"}),
+        json!({"requested_model":"fixture-writer-model","account":"fixture-account","combo":"fixture-combo"}),
         "brief",
     );
     assert_eq!(record["exit_code"], 11, "{record}");
-    let db = rusqlite::Connection::open(dir.path().join("leg-state.sqlite")).unwrap();
+    let db = rusqlite::Connection::open(dir.path().join("routing/leg-state.sqlite")).unwrap();
     let rows: (String, i64, i64) = db
         .query_row(
             "SELECT min(leg_key), min(status), count(*) FROM leg_events WHERE source='provider-probe'",
@@ -25,6 +36,40 @@ fn native_first_turn_records_success_before_later_failure() {
         )
         .unwrap();
     assert_eq!(rows, ("fixture-writer-model".into(), 200, 1));
+    let latest: i64 = db.query_row(
+        "SELECT status FROM leg_events WHERE account='fixture-account' AND combo='fixture-combo'
+         ORDER BY ts DESC, id DESC LIMIT 1", [], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(latest, 429);
+    assert!(!dir.path().join("spawn/leg-state.sqlite").exists());
+}
+
+/// A killed first attempt leaves the first successful relaunch eligible to book once.
+#[test]
+fn native_first_turn_books_the_first_success_after_a_kill() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut driver = Fake {
+        leg_state_path: Some(dir.path().join("leg-state.sqlite")),
+        failures: 1,
+        fast_failures: 1,
+        ..fake()
+    };
+    let record = run(
+        &mut driver,
+        json!({"requested_model":"fixture-writer-model"}),
+        "brief",
+    );
+    assert_eq!(record["exit_code"], 0, "{record}");
+    assert_eq!(driver.calls.len(), 3);
+    let db = rusqlite::Connection::open(dir.path().join("leg-state.sqlite")).unwrap();
+    let rows: i64 = db
+        .query_row(
+            "SELECT count(*) FROM leg_events WHERE status=200",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 1);
 }
 
 #[test]

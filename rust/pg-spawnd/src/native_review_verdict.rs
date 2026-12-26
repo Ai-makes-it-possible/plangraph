@@ -8,6 +8,21 @@ use serde_json::{json, Value};
 /// A seat's recorded refusal to count an acceptance without test evidence.
 pub(crate) const TESTS_UNAVAILABLE: &str = "review_tests_unavailable";
 
+/// Whether an otherwise missing verdict is explained entirely by missing test evidence.
+pub(crate) fn missing_driver_tests(review: &Value) -> bool {
+    if review["verdict"] != "no_verdict" {
+        return false;
+    }
+    let Some(seats) = review["seats"].as_array() else {
+        return review["reason"] == TESTS_UNAVAILABLE;
+    };
+    let mut missing = seats
+        .iter()
+        .filter(|seat| seat["verdict"] != "ACCEPT")
+        .peekable();
+    missing.peek().is_some() && missing.all(|seat| seat["reason"] == TESTS_UNAVAILABLE)
+}
+
 /// Evaluate an unguarded answer for the native verdict tests.
 #[cfg(test)]
 pub(crate) fn review_verdict(text: &str, head: &str, paths: &[String]) -> Value {

@@ -1,12 +1,11 @@
 //! Native CLI writer lifecycle, independent of placement and transport.
 use crate::writer_control::STOPPED;
-use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use serde_json::Value;
+use std::path::PathBuf;
 #[path = "native_writer_blocked.rs"]
 pub(crate) mod blocked;
 #[path = "native_writer_flow.rs"]
 mod flow;
-use flow::writer_attempt;
 #[path = "native_writer_nav.rs"]
 pub(crate) mod nav;
 #[path = "native_writer_prompt.rs"]
@@ -83,6 +82,12 @@ pub(crate) trait Driver {
     /// Return the host state that owns this writer's round ledger.
     fn round_state(&self) -> Option<&std::path::Path> {
         None
+    }
+    /// The routing ledger that observes a successful provider turn on this host.
+    fn leg_state_path(&self) -> Result<Option<PathBuf>, String> {
+        self.round_state()
+            .map(|_| crate::leg_state::path())
+            .transpose()
     }
     /// Release the build target and reclaim it after a terminal run.
     fn end_cargo_target(&mut self, _completed: bool) {}
@@ -216,8 +221,21 @@ pub(super) fn exit_of(code: i32, failure: &str) -> i32 {
         code
     }
 }
-include!("native_writer_checks.rs");
-include!("native_writer_lifecycle.rs");
+#[path = "native_writer_checks.rs"]
+mod checks;
+use checks::{
+    fast_checks_through_infra, final_gates, push_failure, resume, review_round, round_cap,
+};
+pub(crate) use checks::{high_med, round_stop};
+#[path = "native_writer_lifecycle.rs"]
+mod lifecycle;
+#[cfg(test)]
+use lifecycle::finish;
+pub(super) use lifecycle::{admit_disk, collect_terminal_head};
+pub(crate) use lifecycle::{
+    clear_ended, run, run_recheck, run_resume, DiskSample, RESUME_REOPEN_FIELDS,
+    SAVED_REOPEN_FIELDS,
+};
 
 #[cfg(test)]
 #[path = "native_writer_infra_tests.rs"]

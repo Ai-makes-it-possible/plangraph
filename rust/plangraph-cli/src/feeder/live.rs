@@ -4,10 +4,10 @@
 //! The kill switch `feeder.off` is read before both and wins over them.
 //!
 //! A tick decides once, on one set of readings, and starts what it decided. The spawner starts at
-//! most [`AGE_LIMIT`] after the first of those readings. Right before the spawner process, this
-//! computer's writers are counted once more against the setting, and then the stop switches are
-//! read. Any other change in the world within that time is accepted: the Keeper reservation, the
-//! cap of one start per tick and the next tick bound it.
+//! most [`AGE_LIMIT`] after the first of those readings. Before launch, the feeder counts
+//! active and parked writers again. The final check uses the smaller of the local
+//! setting and the current policy cap, with the stop switches read after the inventory.
+//! The Keeper reservation, one start per tick and the next tick bound other changes.
 
 use super::capacity::Cpu;
 use super::runtime::Options;

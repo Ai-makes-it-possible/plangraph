@@ -275,7 +275,7 @@ limits its own account or leg; an older booking is unknown, whatever reset it na
 bookings apply to their combo. An active unscoped limit on the native writer leg
 stops that leg. Codex harness limits cover all the aliases written for the same
 credential scope. A real success or a verified quota reprobe can clear older
-harness alias bookings in that scope. An unreadable booking store adds
+harness alias bookings in that scope. The feeder reads the [routing ledger](spawner-leg-state.md). An unreadable booking store adds
 `quota_booking_unreadable` (D-7462).
 
 For manual planning, run `plangraph batch form [--repo PATH] [--reviews PATH] [--policy PATH]`.

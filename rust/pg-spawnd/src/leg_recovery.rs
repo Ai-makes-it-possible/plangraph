@@ -1,10 +1,10 @@
 //! One explicit provider check with independent, atomically published evidence.
-use crate::{adapter, leg_state};
+use crate::{adapter, errors::ToolError, leg_state};
 use serde_json::Value;
 use std::{ffi::OsString, io::Write, time::Duration};
 
-const RESULT: &str = "plangraph/leg-state.sqlite";
 const USAGE: &str = "probe --leg ID --despite-limit [--timeout SECONDS] [--json]";
+const TIMEOUT_ENV: &str = "PLANGRAPH_LEG_PROBE_TIMEOUT_S";
 
 struct Options<'a> {
     state: Option<&'a str>,
@@ -62,16 +62,20 @@ fn arguments(args: &[OsString]) -> Result<Options<'_>, String> {
         }
     }
     let leg = leg.filter(|_| despite).ok_or(USAGE)?;
-    let timeout = seconds.unwrap_or(180.);
+    let timeout = match (seconds, std::env::var_os(TIMEOUT_ENV)) {
+        (Some(seconds), _) => seconds,
+        (None, None) => 180.,
+        (None, Some(value)) => value
+            .to_str()
+            .and_then(|text| text.trim().parse::<f64>().ok())
+            .filter(|n| n.is_finite() && *n > 0.)
+            .ok_or_else(|| format!("invalid {TIMEOUT_ENV}"))?,
+    };
     let deadline = Duration::try_from_secs_f64(timeout + 30.).map_err(|_| USAGE)?;
-    let forwarded = vec![
-        "probe".into(),
-        "--leg".into(),
-        leg.into(),
-        "--timeout".into(),
-        timeout.to_string().into(),
-        "--json".into(),
-    ];
+    let mut forwarded = vec!["probe".into(), "--leg".into(), leg.into(), "--json".into()];
+    if let Some(seconds) = seconds {
+        forwarded.extend([OsString::from("--timeout"), seconds.to_string().into()]);
+    }
     Ok(Options {
         state,
         leg,
@@ -91,8 +95,11 @@ pub(crate) fn run(args: &[OsString], out: &mut dyn Write) -> Result<i32, String>
         forwarded,
     } = arguments(args)?;
     let state = crate::state::resolve_state(state, |name| std::env::var_os(name))?;
-    let mut db = leg_state::open(&state)?;
+    let mut db = leg_state::open(&leg_state::path()?)?;
     let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let observed =
+        pg_worker_core::spawn_state::routing_ledger(Some(scratch.path().as_os_str()), || None)
+            .expect("staging state home is supplied");
     let mut cmd = adapter::command(false).map_err(message)?;
     // Keep the usual harness executable, config and credentials. The legacy probe writes only
     // its own observation to a disposable state home so a fallback cannot alter a live booking.
@@ -102,11 +109,33 @@ pub(crate) fn run(args: &[OsString], out: &mut dyn Write) -> Result<i32, String>
         .env("XDG_STATE_HOME", scratch.path());
     let reservation = leg_state::reserve(&mut db, leg, pg_worker_core::run::finalize::now())?;
     let (code, bytes, stderr) =
-        adapter::run_command(pg_worker_core::priority::agent(cmd), deadline).map_err(message)?;
+        match adapter::run_command(pg_worker_core::priority::agent(cmd), deadline) {
+            Ok(output) => output,
+            Err(error @ ToolError::AdapterStart(_)) => {
+                leg_state::release(&db, reservation)?;
+                return Err(message(error));
+            }
+            Err(error) => return Err(message(error)),
+        };
+    let result: Value = serde_json::from_slice(&bytes).map_err(|_| {
+        if code == 0 {
+            "invalid probe response".into()
+        } else {
+            format!("probe adapter exited {code}: {stderr}")
+        }
+    })?;
+    if code == 2 && result["refusal"] == "ParameterRefused" {
+        leg_state::release(&db, reservation)?;
+        let reason = result["error"].as_str().unwrap_or("parameter refused");
+        return Err(format!("probe adapter refused: {reason}"));
+    }
     if !matches!(code, 0 | 1 | 3) {
         return Err(format!("probe adapter exited {code}: {stderr}"));
     }
-    let result: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid probe response")?;
+    if result["probes"].as_array().is_some_and(Vec::is_empty) {
+        leg_state::release(&db, reservation)?;
+        return Err("probe did not report the selected leg".into());
+    }
     let Some([report]) = result["probes"].as_array().map(Vec::as_slice) else {
         return Err("probe did not report the selected leg".into());
     };
@@ -114,8 +143,9 @@ pub(crate) fn run(args: &[OsString], out: &mut dyn Write) -> Result<i32, String>
         return Err("probe reported a different leg".into());
     }
     let ok = code == 0 && result["ok"] == true && report["ok"] == true;
-    let observed = scratch.path().join(RESULT);
-    if ok || observed.exists() {
+    if code == 3 && report["state"] == "host-not-ready" {
+        leg_state::release(&db, reservation)?;
+    } else if ok || observed.exists() {
         leg_state::finish(&mut db, &observed, reservation, ok)
             .map_err(|e| format!("could not book probe evidence for {leg}: {e}"))?;
     }

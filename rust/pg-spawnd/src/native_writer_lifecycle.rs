@@ -1,4 +1,14 @@
-// Admission, terminal publication and run records.
+//! Admission, terminal publication and run records.
+use super::{
+    checks::{latest_push_failure, push_failure},
+    flow::writer_attempt,
+    nav, prompt_text, push, quota, Driver, DISK_FLOOR_GB, FAST_CHECKS_BUSY, LEASE_SPENT,
+    REVIEW_SETUP_GAP, STOPPED,
+};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+/// Admit a native writer and drive its run to a terminal record.
 pub(crate) fn run(driver: &mut impl Driver, mut record: Value, brief: &str) -> Value {
     if let Some(result) = push::retry(driver, &mut record) {
         return finish(driver, record, result);
@@ -13,6 +23,7 @@ pub(crate) fn run(driver: &mut impl Driver, mut record: Value, brief: &str) -> V
     finish(driver, record, result)
 }
 
+/// Resume a saved session and record the resulting terminal outcome.
 pub(crate) fn run_resume(
     driver: &mut impl Driver,
     mut record: Value,
@@ -52,7 +63,8 @@ pub(crate) fn run_recheck(driver: &mut impl Driver, mut record: Value) -> Value 
 }
 
 /// Preserve the terminal head, record the outcome, and release its build target.
-fn finish(
+/// Persist the terminal outcome and send an eligible committed head to intake.
+pub(super) fn finish(
     driver: &mut impl Driver,
     mut record: Value,
     result: Result<i32, (i32, String)>,
@@ -134,7 +146,7 @@ fn finish(
 }
 
 /// Send only commits made beyond the original writer base to alpha.
-pub(super) fn collect_terminal_head(driver: &mut impl Driver, record: &mut Value, head: &str) {
+pub(crate) fn collect_terminal_head(driver: &mut impl Driver, record: &mut Value, head: &str) {
     if record["writer_fix_round"]["status"] == "running"
         || record["gitconfig_gate_failure"].is_string()
     {
@@ -200,7 +212,7 @@ fn device_of(path: &Path) -> String {
 }
 
 /// Apply the start floor to the writer's limiting filesystem.
-pub(super) fn admit_disk(driver: &mut impl Driver) -> Result<(), (i32, String)> {
+pub(crate) fn admit_disk(driver: &mut impl Driver) -> Result<(), (i32, String)> {
     driver
         .disk_free()
         .and_then(|sample| sample.require(DISK_FLOOR_GB))

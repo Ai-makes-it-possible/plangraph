@@ -23,7 +23,9 @@ impl Fixture {
     /// Seed a provider booking that is still active on this computer.
     fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let db = Connection::open(directory.path().join("leg-state.sqlite")).unwrap();
+        let routing = directory.path().join("routing/plangraph");
+        std::fs::create_dir_all(&routing).unwrap();
+        let db = Connection::open(routing.join("leg-state.sqlite")).unwrap();
         db.execute(SCHEMA, []).unwrap();
         let now = pg_worker_core::run::finalize::now();
         let reset = now + 7_200.;
@@ -45,17 +47,17 @@ impl Fixture {
         let fake = Connection::open(fixture.join("fake.sqlite")).unwrap();
         fake.execute_batch(SCHEMA).unwrap();
         fake.execute(
-            "INSERT INTO leg_events VALUES (NULL,?1,NULL,NULL,?2,?3,NULL,?4,?5,'review-probe',?6)",
+            "INSERT INTO leg_events VALUES (NULL,?1,NULL,NULL,?2,?3,NULL,?4,?5,'leg-probe',?6)",
             (
                 MODEL,
                 status,
                 body,
                 reset,
                 pg_worker_core::run::finalize::now(),
-                if status == 200 {
-                    "provider-probe"
-                } else {
-                    "harness-stderr"
+                match status {
+                    200 => "provider-probe",
+                    503 => "liveness-probe",
+                    _ => "harness-stderr",
                 },
             ),
         )
@@ -71,17 +73,27 @@ impl Fixture {
             "printf '{\"ok\":%s,\"probes\":[{\"id\":\"fixture-review\",\"ok\":%s}]}\\n' \"$PASS\" \"$PASS\"\n",
             "test \"$PASS\" = true\n",
         ));
-        let output = Command::new(env!("CARGO_BIN_EXE_plangraph-spawn"))
-            .args(["--state"])
-            .arg(fixture)
-            .args(["probe", "--leg", LEG, "--despite-limit", "--json"])
-            .env("PG_SPAWND_ADAPTER", adapter)
+        let output = self
+            .command(&adapter)
             .env("FIXTURE", fixture)
             .env("PASS", if status == 200 { "true" } else { "false" })
             .output()
             .unwrap();
         std::fs::remove_file(fixture.join("fake.sqlite")).unwrap();
         output
+    }
+
+    /// Give the installed command distinct spawner and routing state roots.
+    fn command(&self, adapter: &std::path::Path) -> Command {
+        let root = self.directory.path();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_plangraph-spawn"));
+        cmd.arg("--state")
+            .arg(root)
+            .args(["probe", "--leg", LEG, "--despite-limit", "--json"])
+            .env("XDG_STATE_HOME", root.join("routing"))
+            .env("PLANGRAPH_SPAWN_STATE", root.join("spawn-env"))
+            .env("PG_SPAWND_ADAPTER", adapter);
+        cmd
     }
 
     /// Return the still-active booking and the number of fake provider calls.
@@ -110,23 +122,112 @@ fn recovery_success_clears_the_mark_and_a_repeat_cannot_call_the_adapter() {
         true
     );
     assert_eq!(fixture.remaining(), None);
+    assert!(!fixture.directory.path().join("leg-state.sqlite").exists());
+    let caller: String = fixture
+        .db
+        .query_row(
+            "SELECT caller FROM leg_events WHERE status = 200",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(caller, "leg-probe");
     let repeated = fixture.probe(200, "", None);
     assert_eq!(repeated.status.code(), Some(2), "{repeated:?}");
     assert!(String::from_utf8_lossy(&repeated.stderr).contains("recovery probe cooldown"));
     assert_eq!(fixture.calls(), 1);
 }
 
+/// A local refusal has no provider call to count toward the cooldown.
+#[test]
+fn recovery_local_refusals_do_not_consume_the_cooldown() {
+    for (reply, code) in [
+        (r#"{"status":"refused","refusal":"ParameterRefused"}"#, 2),
+        (r#"{"ok":true,"probes":[]}"#, 0),
+        (
+            r#"{"ok":false,"probes":[{"id":"fixture-review","ok":false,"state":"host-not-ready","infra":true}]}"#,
+            3,
+        ),
+    ] {
+        let fixture = Fixture::new();
+        let adapter = fixture.directory.path().join("local-refusal");
+        write_executable(
+            &adapter,
+            format!("#!/bin/sh\nprintf '%s\\n' '{reply}'\nexit {code}\n"),
+        );
+        assert!(!fixture.command(&adapter).output().unwrap().status.success());
+        let output = fixture.probe(200, "", None);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(fixture.calls(), 1);
+    }
+    let fixture = Fixture::new();
+    assert!(!fixture
+        .command(&fixture.directory.path().join("missing-adapter"))
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let output = fixture.probe(200, "", None);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fixture.calls(), 1);
+}
+
+/// An ordinary writer liveness failure keeps its caller and cannot pose as a scheduled review.
+#[test]
+fn recovery_preserves_the_writer_probe_caller_on_failure() {
+    let fixture = Fixture::new();
+    fixture.db.execute("DELETE FROM leg_events", []).unwrap();
+    let output = fixture.probe(503, "no commit", None);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let evidence: (String, String) = fixture
+        .db
+        .query_row(
+            "SELECT caller,source FROM leg_events WHERE status=503",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(evidence, ("leg-probe".into(), "liveness-probe".into()));
+}
+
+/// The adapter supplies its configured timeout unless the user supplies one explicitly.
+#[test]
+fn recovery_uses_the_normal_probe_timeout_default() {
+    let fixture = Fixture::new();
+    let adapter = fixture.directory.path().join("record-probe-timeout");
+    write_executable(&adapter, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS\"\nprintf '%s\\n' '{\"ok\":true,\"probes\":[]}'\n");
+    let path = fixture.directory.path().join("adapter-args");
+    for explicit in [false, true] {
+        let mut cmd = fixture.command(&adapter);
+        cmd.env("ARGS", &path)
+            .env("PLANGRAPH_LEG_PROBE_TIMEOUT_S", "41");
+        if explicit {
+            cmd.args(["--timeout", "17"]);
+        }
+        let _ = cmd.output().unwrap();
+        let args = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(args.contains("--timeout\n17\n"), explicit, "{args}");
+        assert_eq!(args.contains("--timeout\n"), explicit, "{args}");
+    }
+}
+
 #[test]
 fn recovery_refusal_preserves_the_reset_unless_the_provider_names_a_new_one() {
-    for named in [false, true] {
+    let later = chrono::Local::now() + chrono::Duration::hours(1);
+    for (message, named) in [
+        ("HTTP 429: quota".into(), false),
+        ("HTTP 429: quota resets in 1 hour".into(), true),
+        (
+            format!(
+                "You've hit your usage limit. Try again at {}.",
+                later.format("%I:%M %p")
+            ),
+            true,
+        ),
+    ] {
         let fixture = Fixture::new();
         let new_reset = fixture.reset - 3_600.;
-        let message = if named {
-            "HTTP 429: quota resets in 1 hour"
-        } else {
-            "HTTP 429: quota"
-        };
-        let output = fixture.probe(429, message, Some(new_reset));
+        let output = fixture.probe(429, &message, Some(new_reset));
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert_eq!(
             fixture.remaining(),
@@ -163,6 +264,7 @@ fn review_route_reports_probe_age_without_changing_admission() {
         .arg(root)
         .args(["route", "--role", "review", "--json"])
         .env("PG_SPAWND_ADAPTER", adapter)
+        .env("XDG_STATE_HOME", root.join("routing"))
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");

@@ -3,6 +3,8 @@
 #[derive(Default)]
 struct Fake {
     round_state: Option<std::path::PathBuf>,
+    leg_state_path: Option<std::path::PathBuf>,
+    during_turn: Option<fn(&Self)>,
     calls: Vec<Option<String>>,
     heads: usize,
     stale: bool,
@@ -44,6 +46,7 @@ struct Fake {
     defer_review_on: Option<usize>,
     fail_first_review: bool,
     review_test_gap: bool,
+    group_review_reason: Option<&'static str>,
     pushed: Vec<String>,
     alpha_heads: Vec<String>,
     push_failures: usize,
@@ -66,6 +69,10 @@ struct Fake {
     slice_refusal: Option<&'static str>,
 }
 impl Driver for Fake {
+    /// Keep the test ledger isolated from both the host and the run store.
+    fn leg_state_path(&self) -> Result<Option<std::path::PathBuf>, String> {
+        Ok(self.leg_state_path.clone())
+    }
     fn round_state(&self) -> Option<&std::path::Path> {
         self.round_state.as_deref()
     }
@@ -109,6 +116,9 @@ impl Driver for Fake {
         self.turn_indexes.push(self.last_saved["nav_index"].clone());
         self.calls.push(session.map(str::to_owned));
         self.prompts.push(prompt.into());
+        if let Some(during_turn) = self.during_turn {
+            during_turn(self);
+        }
         if !self.statuses.is_empty() {
             let path = self.last_saved["writer_status_path"].as_str().unwrap();
             std::fs::write(path, self.statuses.remove(0)).unwrap();
@@ -203,6 +213,13 @@ impl Driver for Fake {
         self.reviews.push(previous.cloned());
         if self.review_test_gap {
             return Ok(json!({"head":head,"verdict":"no_verdict","reason":"review_tests_unavailable"}));
+        }
+        if let Some(reason) = self.group_review_reason {
+            return Ok(json!({
+                "head":head,"verdict":"no_verdict","status":"no_verdict",
+                "reason":"review seat group did not produce enough verdicts",
+                "seats":[{"verdict":"ACCEPT"},{"verdict":"no_verdict","reason":reason}]
+            }));
         }
         if self.fail_first_review && self.reviews.len() == 1 {
             return Err("temporary route preview failure".into());

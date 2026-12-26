@@ -70,6 +70,23 @@ fn the_policy_cap_still_holds_after_dispatch() {
     assert_stopped(&feeder, &row, "max_writers");
 }
 
+/// A parked writer fills the policy cap during selection even with a higher local cap.
+#[test]
+fn a_parked_writer_fills_the_policy_cap_before_dispatch() {
+    let feeder = live_computer();
+    feeder.write(SETTING, ON);
+    feeder.write(
+        "runs.json",
+        json!({"runs":[{"run_id":"run-parked","role":"implement",
+        "status":"running","host":"fixture-writer","writer_place_released":true}]})
+        .to_string(),
+    );
+    let (exit, row) = scheduled(&feeder);
+    assert_eq!(exit, 0, "{row}");
+    assert_eq!(row["reason"], "max_writers", "{row}");
+    assert!(!feeder.at("claims").exists() && !feeder.at("spawns").exists());
+}
+
 /// No spawner ran, both claims are gone and the reserved start went back.
 pub(super) fn assert_stopped(feeder: &Feeder, row: &Value, reason: &str) {
     assert_eq!(row["reason"], reason, "{row}");

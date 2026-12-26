@@ -49,11 +49,14 @@ to apply.
 ### Explicit recovery probe
 
 `plangraph-spawn probe --leg ID --despite-limit` reserves one call for that leg
-on this computer every 30 minutes. The usual named probe verifies the response
-and Rust publishes its evidence to the local store. A successful call retires
-the unscoped bookings captured before it started. A refusal keeps an active
-provider reset until the provider supplies a new reset. The first successful
-turn of a native writer records a serving observation for its model and scope.
+on this computer every 30 minutes. A confirmed local refusal releases the slot.
+The named probe uses its usual timeout setting and publishes to the ledger the
+router reads under `XDG_STATE_HOME/plangraph` or `~/.local/state/plangraph`. A
+successful call retires the unscoped bookings captured before it started. A refusal keeps
+an active provider reset until the provider supplies a new one, including a
+Codex wall-clock reset with no date or year. The first successful native writer
+turn records serving evidence for its model and scope at the start of that
+turn, so a booking written during the call stays in force.
 
 Resolver results include state/evidence on every candidate (including excluded
 limited candidates) and the selected leg. MCP catalog queries retain limited

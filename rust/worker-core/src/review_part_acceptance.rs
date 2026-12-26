@@ -88,6 +88,17 @@ impl<'a> PartVote<'a> {
             verdict,
         })
     }
+
+    /// Check the run's identity and exact scope without counting it as a vote.
+    pub fn matches_scope(&self, manifest: &ReviewManifest, digest: &str) -> bool {
+        self.head == manifest.head
+            && self.manifest_digest == digest
+            && valid_run_id(self.run)
+            && manifest
+                .parts
+                .get(self.index)
+                .is_some_and(|part| part.digest == self.patch_digest)
+    }
 }
 
 /// Evaluate exact family-by-part coverage, with one unique witnessed run per slot.
@@ -107,17 +118,6 @@ pub fn joined_part_verdict<'a>(
     .map(|(verdict, _)| verdict)
 }
 
-/// Check the run and scope binding shared by votes and guard rejections.
-fn scope_matches(manifest: &ReviewManifest, digest: &str, vote: &PartVote<'_>) -> bool {
-    vote.head == manifest.head
-        && vote.manifest_digest == digest
-        && valid_run_id(vote.run)
-        && manifest
-            .parts
-            .get(vote.index)
-            .is_some_and(|part| part.digest == vote.patch_digest)
-}
-
 /// Require enough distinct eligible families on every individual scope.
 fn join_votes<'a>(
     manifest: &ReviewManifest,
@@ -133,7 +133,7 @@ fn join_votes<'a>(
     let mut runs = BTreeSet::new();
     let mut matrix = BTreeMap::new();
     for vote in votes {
-        if !scope_matches(manifest, &digest, &vote)
+        if !vote.matches_scope(manifest, &digest)
             || !eligible(vote.family)
             || !runs.insert(vote.run)
             || matrix
@@ -254,7 +254,7 @@ pub fn evaluate_review_join<'a>(
         if decision == AnswerDecision::GuardFailure {
             let scope = PartVote::from_record(record, "", verdict)
                 .ok_or("split review scope binding missing")?;
-            if record["head_sha"] != head || !scope_matches(manifest, &digest, &scope) {
+            if record["head_sha"] != head || !scope.matches_scope(manifest, &digest) {
                 return Err(
                     "split review guard rejection does not match its manifest scope".into(),
                 );

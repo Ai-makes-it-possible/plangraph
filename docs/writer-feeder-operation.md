@@ -259,23 +259,14 @@ moves forward. Older readings start nothing (`facts_too_old`): the claims and th
 back, and neither the hour nor the token budget counts the start (a `withdrawn` row in the start
 record). If that row cannot be written, the start stays counted and the tick is an error.
 
-Right before the spawner process the tick reads two things once more. First it lists the writers of
-this computer again, with the same strict reader as before: when they reach the setting's
-`writers`, parked ones included, nothing starts (`max_writers`), and a listing that cannot be read
-stops the start as a fault (`writers_unreadable`, or `writer_admission_busy`, which is no fault,
-while another start holds the lock). Then it reads the stop switches: the kill switch, `live_host`
-and the setting file. The claims and the reserved start go back as above.
+Before launch, the feeder lists the local writers again and reads the kill switch, `live_host` and
+local setting. The smaller of the current `writers` and `[max_writers]` caps stops the start
+(`max_writers`), counting parked writers too. An unreadable listing stops it as a fault
+(`writers_unreadable`). A held lock yields `writer_admission_busy`. A stopped start releases its claims
+and reservation. The Keeper reservation and one start per tick bound other changes within the window.
 
-Nothing else is read again. Any other change in the world within these 60 seconds, for example a
-grant withdrawn or an item changed, is accepted: the Keeper reservation, the cap of one start per
-tick and the next tick bound it. This is a decision, not an open point. The same holds for the
-policy cap, which the second count does not apply.
-
-* Writer places. The limit is the smallest of `writers`, the policy cap of this computer
-  (`[max_writers]`), the ceiling of its host profile and what free memory allows. `writers` counts
-  parked writers; the cap counts those that hold a place. Until the computer has a successful writer
-  in the last day, any writer present, a parked or hand started one included, stops the start
-  (`canary_in_progress`).
+* At selection, parked writers use both caps. Host profile and free memory further limit active places.
+  With no success in the last day, any writer present blocks a start (`canary_in_progress`).
 * The writers of this computer are listed from the spawner's records of this computer and the
   launcher's session records. That list decides their places and their write sets, also where the
   listing of the fleet says otherwise; a writer whose records name no host is one of this computer.

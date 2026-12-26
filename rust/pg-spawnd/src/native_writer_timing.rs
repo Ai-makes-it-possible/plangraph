@@ -85,9 +85,10 @@ fn execute_one_turn(
     turns.push(json!({"started": chrono::Utc::now().to_rfc3339()}));
     driver.save(record).map_err(|e| (6, e))?;
     let started = super::stage::now();
+    let leg_boundary = pg_worker_core::run::finalize::now();
     let result = driver.execute(session, prompt);
-    if index == 0 && result.is_ok() {
-        book_first_turn(driver, record);
+    if result.is_ok() && record["first_turn_leg_evidence_at"].is_null() {
+        book_first_turn(driver, record, leg_boundary);
     }
     if let Err(failure) = &result {
         if failure.starts_with(crate::gitconfig_guard::turn::FAILURE) {
@@ -148,19 +149,34 @@ fn execute_one_turn(
     })
 }
 
-/// Record first-turn success in the same local state directory as the writer's other evidence.
-fn book_first_turn(driver: &impl Driver, record: &mut Value) {
-    let (Some(state), Some(model)) = (driver.round_state(), record["requested_model"].as_str())
-    else {
+/// Record the first successful turn at its start so concurrent bookings remain visible.
+fn book_first_turn(driver: &impl Driver, record: &mut Value, started: f64) {
+    let Some(model) = record["requested_model"].as_str() else {
         return;
     };
-    if let Err(error) = crate::leg_state::writer_success(
-        state,
-        model,
-        record["account"].as_str(),
-        record["combo"].as_str(),
-    ) {
-        record["first_turn_leg_evidence_error"] = json!(error);
+    let booked = driver.leg_state_path().and_then(|path| {
+        let Some(path) = path else {
+            return Ok(false);
+        };
+        crate::leg_state::writer_success(
+            &path,
+            model,
+            record["account"].as_str(),
+            record["combo"].as_str(),
+            started,
+        )?;
+        Ok(true)
+    });
+    match booked {
+        Ok(true) => {
+            record["first_turn_leg_evidence_at"] = json!(started);
+            record
+                .as_object_mut()
+                .unwrap()
+                .remove("first_turn_leg_evidence_error");
+        }
+        Ok(false) => (),
+        Err(error) => record["first_turn_leg_evidence_error"] = json!(error),
     }
 }
 

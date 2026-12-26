@@ -1,5 +1,5 @@
 //! Project probe ages onto the installed read-only review route.
-use crate::{adapter, run_query_cli, state};
+use crate::{adapter, leg_state, run_query_cli};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, ffi::OsString, io::Write, path::Path, process::Stdio};
@@ -39,8 +39,7 @@ pub(super) fn route(args: &[OsString], out: &mut dyn Write) -> Result<i32, Strin
     }
     let mut plan: Value = serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
     let now = pg_worker_core::run::finalize::now();
-    let observed = state::resolve_state(option(args, "--state"), |key| std::env::var_os(key))
-        .and_then(|state| annotate(&state, &mut plan, now));
+    let observed = leg_state::path().and_then(|path| annotate(&path, &mut plan, now));
     if let Err(error) = observed {
         plan["probe_evidence_error"] = json!(error);
     }
@@ -49,7 +48,7 @@ pub(super) fn route(args: &[OsString], out: &mut dyn Write) -> Result<i32, Strin
 }
 
 /// Preserve the adapter's scoped timestamps and fill ordinary model probe ages from the store.
-fn annotate(state: &Path, plan: &mut Value, now: f64) -> Result<(), String> {
+fn annotate(path: &Path, plan: &mut Value, now: f64) -> Result<(), String> {
     let models: BTreeMap<String, String> = plan["legs"]
         .as_array()
         .into_iter()
@@ -59,7 +58,7 @@ fn annotate(state: &Path, plan: &mut Value, now: f64) -> Result<(), String> {
     let Some(rows) = plan["candidates"].as_array_mut() else {
         return Ok(());
     };
-    let samples = read(state, &models, now)?;
+    let samples = read(path, &models, now)?;
     for row in rows {
         let stamp = row["last_probe_at"].as_f64().or_else(|| {
             let model = models.get(row["leg"].as_str()?)?;
@@ -75,12 +74,11 @@ fn annotate(state: &Path, plan: &mut Value, now: f64) -> Result<(), String> {
 
 /// Read one unscoped result per eligible model. Route previews never create a database.
 fn read(
-    state: &Path,
+    path: &Path,
     models: &BTreeMap<String, String>,
     now: f64,
 ) -> Result<BTreeMap<String, f64>, String> {
-    let path = state.join("leg-state.sqlite");
-    match std::fs::metadata(&path) {
+    match std::fs::metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(error) => return Err(error.to_string()),
         Ok(_) if models.is_empty() => return Ok(BTreeMap::new()),

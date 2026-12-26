@@ -1,7 +1,14 @@
-// Review retries, the fast-check gate and writer continuation.
+//! Review retries, the fast-check gate and writer continuation.
+use super::{
+    exit_of, infra_cause, prompt_text, rounds, stage, timing, Driver, FAST_CHECKS_BUSY,
+    FAST_CHECK_BUSY_TRIES, INFRA_RERUNS, LEASE_SPENT, REVIEW_DEFERRED, REVIEW_SETUP_GAP,
+    REVIEW_TRIES, STOPPED,
+};
+use serde_json::{json, Value};
+
 /// Fast checks on `head`, rerun on the same head with backoff while they fail only on an
 /// infrastructure refusal; no writer turn runs in between.
-fn fast_checks_through_infra(
+pub(super) fn fast_checks_through_infra(
     driver: &mut impl Driver,
     record: &mut Value,
     head: &str,
@@ -115,21 +122,24 @@ pub(crate) fn high_med(text: &str) -> u64 {
         .filter(|line| crate::pre_review::finding_description(line).is_some())
         .count() as u64
 }
-fn latest_push_failure(record: &Value) -> Option<&str> {
+/// The last publication refusal still relevant to the recorded reviewed head.
+pub(super) fn latest_push_failure(record: &Value) -> Option<&str> {
     let failure = record["push_failures"].as_array()?.last()?;
     (record["review"]["head"] == failure["head"])
         .then(|| failure["output"].as_str())
         .flatten()
 }
 
-fn round_cap(record: &Value) -> bool {
+/// Whether the tracked or legacy review budget is exhausted.
+pub(super) fn round_cap(record: &Value) -> bool {
     if rounds::tracked(record) {
         return rounds::at_cap(record);
     }
     record["review_rounds"].as_u64().unwrap_or(0) >= crate::round_progress::MAX_ROUNDS
 }
 
-fn push_failure(record: &mut Value, head: &str, failure: &str) -> usize {
+/// Save a publication refusal and return the current retry count.
+pub(super) fn push_failure(record: &mut Value, head: &str, failure: &str) -> usize {
     let history = record
         .as_object_mut()
         .unwrap()
@@ -148,7 +158,8 @@ fn push_failure(record: &mut Value, head: &str, failure: &str) -> usize {
     usize::try_from(retries).unwrap_or(usize::MAX)
 }
 
-fn resume(
+/// Resume the writer with any admitted steering messages.
+pub(super) fn resume(
     driver: &mut impl Driver,
     record: &mut Value,
     session: &str,
@@ -190,23 +201,8 @@ fn resume(
     }
     Ok(())
 }
-/// An exact-head review can be held solely because a seat lacks test evidence.
-fn missing_driver_tests(review: &Value) -> bool {
-    use crate::native_review_verdict::TESTS_UNAVAILABLE;
-    if review["reason"] == TESTS_UNAVAILABLE {
-        return true;
-    }
-    let mut missing = review["seats"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|seat| seat["verdict"] != "ACCEPT")
-        .peekable();
-    missing.peek().is_some() && missing.all(|seat| seat["reason"] == TESTS_UNAVAILABLE)
-}
-
 /// Retry an ordinary missing verdict. A seat that needs driver test evidence leaves a setup gap.
-fn review_round(
+pub(super) fn review_round(
     driver: &mut impl Driver,
     head: &str,
     previous: Option<&Value>,
@@ -245,7 +241,10 @@ fn review_round(
                         .to_owned(),
                 ));
             }
-            Ok(review) if review["head"] == head && missing_driver_tests(&review) => {
+            Ok(review)
+                if review["head"] == head
+                    && crate::native_review_verdict::missing_driver_tests(&review) =>
+            {
                 return Err((
                     4,
                     format!(
@@ -268,7 +267,8 @@ fn review_round(
         format!("weak_verdict: no review run returned a verdict on {head}: {last}"),
     ))
 }
-fn final_gates(
+/// Run the short pre-review gates and check that they left HEAD intact.
+pub(super) fn final_gates(
     driver: &mut impl Driver,
     record: &mut Value,
     head: &str,

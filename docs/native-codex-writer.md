@@ -243,8 +243,8 @@ A deferred review records `review_status: deferred_to_batch_seat`.
 `review_causes` copies skipped legs, reasons and evidence from the review route.
 Quota resets appear as `evidence.reset_at`. Before batch review, the worker runs
 fast checks, verifies the head and records acceptance in `writer_checks_only`.
-A missing test vote (`review_tests_unavailable`) ends one attempt as
-`review_setup_gap` and sends the head through terminal intake.
+If missing test evidence alone prevents a verdict, single, paired and split reviews end after one attempt as `review_setup_gap` and send the head through terminal intake.
+A resumed writer can issue a fresh ticket after a late review returns a test gap.
 The card's `review_dir` selects a target-host directory; the default is
 `<worktree>/reviews`. The run record stores `writer_status_path` and
 `writer_slices_path`. A card can set either path explicitly using an absolute
