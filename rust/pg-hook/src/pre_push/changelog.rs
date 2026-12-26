@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-// Leave time for an older hook's 60-second outer timeout to receive the warning.
+// Bound the advisory even when the wrapper needs a cold build.
 const DOCS_LIMIT: Duration = Duration::from_secs(55);
 
 /// Bind the prepared policy to this advisory call, or run the wrapper supplied by the caller.
@@ -88,15 +88,4 @@ fn warn_changelog_docs(command: &mut Command, deadline: Instant) -> i32 {
         Err(error) => eprintln!("warning: check-changelog-docs: {error}"),
     }
     0
-}
-
-#[cfg(test)]
-mod changelog_tests {
-    use super::*;
-
-    /// The older Python hook must receive the Rust warning before its subprocess expires.
-    #[test]
-    fn changelog_deadline_precedes_legacy_timeout() {
-        assert!(DOCS_LIMIT < Duration::from_secs(60));
-    }
 }

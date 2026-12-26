@@ -34,7 +34,7 @@ fn installed_hook_reuses_policy_for_the_changelog_warning() {
     );
 }
 
-/// Exercise the older protected hook whose original Python subprocess had a 60-second limit.
+/// Exercise both policy paths through a checkout with the older Python advisory call.
 #[test]
 fn older_protected_hook_reuses_policy_without_exporting_the_checker() {
     let hook = include_str!("../../../../tools/hooks/pre-push");
@@ -54,7 +54,14 @@ fn older_protected_hook_reuses_policy_without_exporting_the_checker() {
         .unwrap();
     check_changelog_warning(
         &hook.replace(modern_call, old_call),
-        &[("ordinary", true, "prepared changelog policy ran")],
+        &[
+            ("ordinary", true, "prepared changelog policy ran"),
+            (
+                "unprepared-docs-timeout",
+                true,
+                "warning: check-changelog-docs: command timed out",
+            ),
+        ],
     );
 }
 
@@ -101,6 +108,11 @@ fn check_changelog_warning(legacy: &str, scenarios: &[(&str, bool, &str)]) {
     let push = |scenario: &str, override_policy: Option<&Path>| {
         fs::write(&cargo_log, []).unwrap();
         let mut push = fixture.push_command(&root);
+        let (branch, cargo_calls) = if scenario == "unprepared-docs-timeout" {
+            ("topic", "run\n")
+        } else {
+            ("batch", "build\n")
+        };
         for key in ["PG_POLICY_BIN", "PG_CHANGELOG_DOCS_BIN"] {
             if let Some(policy) = override_policy {
                 push.env(key, policy);
@@ -112,7 +124,7 @@ fn check_changelog_warning(legacy: &str, scenarios: &[(&str, bool, &str)]) {
             .args([
                 "push",
                 "origin",
-                &format!("HEAD:refs/heads/batch-{scenario}"),
+                &format!("HEAD:refs/heads/{branch}-{scenario}"),
             ])
             .env("PG_FIXTURE_CARGO_LOG", &cargo_log)
             .env("PG_FIXTURE_SCENARIO", scenario)
@@ -124,7 +136,7 @@ fn check_changelog_warning(legacy: &str, scenarios: &[(&str, bool, &str)]) {
             .env("PG_FIXTURE_MANIFEST", root.join("rust/Cargo.toml"))
             .output()
             .unwrap();
-        assert_eq!(fs::read_to_string(&cargo_log).unwrap(), "build\n");
+        assert_eq!(fs::read_to_string(&cargo_log).unwrap(), cargo_calls);
         output
     };
     for &(scenario, success, expected) in scenarios {

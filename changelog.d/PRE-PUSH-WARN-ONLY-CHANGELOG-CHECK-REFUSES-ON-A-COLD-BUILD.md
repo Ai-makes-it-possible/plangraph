@@ -1,1 +1,1 @@
-- Reuse the prepared policy for managed pre-push changelog checks and warn when the advisory check times out.
+- Bound the pre-push changelog advisory for older and current hooks, reusing prepared policy when available and warning if the check times out.

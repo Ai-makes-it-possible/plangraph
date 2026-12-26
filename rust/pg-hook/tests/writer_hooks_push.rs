@@ -124,7 +124,7 @@ impl Fixture {
         write_ready_executable(
             tools.join("cargo"),
             format!(
-                "#!/bin/sh\nif [ \"$1\" = run ]; then\n  [ \"$5\" = \"$PG_FIXTURE_MANIFEST\" ] || exit 97\n  printf 'wrapper checkout policy ran\\n'\n  exit 0\nfi\n\
+                "#!/bin/sh\nif [ \"$1\" = run ]; then\n  [ \"$5\" = \"$PG_FIXTURE_MANIFEST\" ] || exit 97\n  case \"$PG_FIXTURE_SCENARIO:$*\" in\n    unprepared-docs-timeout:*--warn-only) printf 'run\\n' >> \"$PG_FIXTURE_CARGO_LOG\"; exec sleep 120 ;;\n  esac\n  printf 'wrapper checkout policy ran\\n'\n  exit 0\nfi\n\
                  if [ -n \"${{PG_FIXTURE_CARGO_LOG:-}}\" ]; then printf '%s\\n' \"$1\" >> \"$PG_FIXTURE_CARGO_LOG\"; fi\n\
                  case \"$*\" in\n*pg-hook*) name=commit-msg built='{}' ;;\n\
                  *) name=pg-policy built='{}' ;;\nesac\n\

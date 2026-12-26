@@ -19,8 +19,10 @@ logs/
 /tools/hooks/commit-msg
 /tools/hooks/.commit-msg-gate
 
-# Writer handoffs belong outside the checkout, at every depth.
+# Local writer handoffs and commit drafts
 STATUS-*.txt
+/reviews/status-*.txt
+/reviews/commit-message-*.txt
 
 # Optional checkout-local site configuration.
 /site.toml

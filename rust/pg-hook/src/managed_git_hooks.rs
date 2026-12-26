@@ -228,7 +228,7 @@ pub(super) fn custom_commit() -> Result<()> {
     Ok(())
 }
 
-/// Warm protected policy before letting the legacy pre-push invoke its bounded Rust child.
+/// Prepare policy when required and replay pre-push with a bounded advisory.
 pub(super) fn push() -> Result<i32> {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
     let [remote, _] = arguments.as_slice() else {
@@ -295,21 +295,23 @@ pub(super) fn push() -> Result<i32> {
         || repo.join("tools/hooks/pre-push"),
         |preparation| preparation.legacy_hook(),
     );
-    let adapted = if prepared.is_some() {
+    let has_docs = has_updates
+        && hook
+            .parent()
+            .and_then(Path::parent)
+            .is_some_and(|tools| tools.join("check_changelog_docs.py").is_file());
+    let adapted = if has_docs {
         adapt_legacy_advisory(&hook)?
     } else {
         None
     };
-    if has_updates
-        && hook.parent().and_then(Path::parent).is_some_and(|tools| {
-            tools.join("check_changelog_docs.py").is_file()
-                && (adapted.is_some()
-                    || fs::read_to_string(&hook).is_ok_and(|source| source.contains(DOCS_CALL)))
-        })
+    if has_docs
+        && (adapted.is_some()
+            || fs::read_to_string(&hook).is_ok_and(|source| source.contains(DOCS_CALL)))
     {
         warn_if_older_cli(&repo);
     }
-    let mut legacy = if prepared.is_some() {
+    let mut legacy = if prepared.is_some() || adapted.is_some() {
         let python = writer_publish::python_interpreter(&repo, None)?;
         let mut command = Command::new(python);
         command
@@ -332,9 +334,10 @@ pub(super) fn push() -> Result<i32> {
     replay(&mut legacy, &input)
 }
 
-/// Replay the older protected hook with the installed advisory call beside its original imports.
+/// Stage the older advisory beside the selected hook to keep its original imports.
 fn adapt_legacy_advisory(hook: &Path) -> Result<Option<tempfile::NamedTempFile>> {
-    let source = fs::read_to_string(hook)?;
+    let source = fs::read(hook)?;
+    let source = std::str::from_utf8(&source).unwrap_or_default();
     let Some((before, after)) = source.split_once(OLD_DOCS_CALL) else {
         return Ok(None);
     };
