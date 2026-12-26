@@ -109,7 +109,17 @@ impl Preparation {
 pub fn prepare_publication(
     repository: &Path,
     base: &str,
+    cargo: Command,
+) -> Result<Preparation, String> {
+    prepare_with(repository, base, cargo, policy_lease)
+}
+
+/// Prepare with the build lease of the caller's choice for the protected checkout.
+fn prepare_with(
+    repository: &Path,
+    base: &str,
     mut cargo: Command,
+    lease: impl FnOnce(&Path, &mut Command) -> Result<Lease, String>,
 ) -> Result<Preparation, String> {
     let checkout = detached(repository, base)?;
     let root = checkout.path();
@@ -134,7 +144,7 @@ pub fn prepare_publication(
     }
     run_git(publication_git(root).args(["update-ref", MAIN, base]))
         .map_err(|_| "writer publication: cannot set the protected hook checkout pin")?;
-    let lease = policy_lease(root, &mut cargo).map_err(|error| {
+    let lease = lease(root, &mut cargo).map_err(|error| {
         format!(
             "writer publication: policy lease: {}",
             crate::redact::redact(&error)
@@ -174,8 +184,20 @@ pub fn check(
     python: &Path,
     cargo: Command,
 ) -> Result<Checks, String> {
+    check_with(repository, head, remote, python, cargo, policy_lease)
+}
+
+/// `check` for a caller that already holds its build lease and must not wait for another.
+pub fn check_with(
+    repository: &Path,
+    head: &str,
+    remote: &str,
+    python: &Path,
+    cargo: Command,
+    lease: impl FnOnce(&Path, &mut Command) -> Result<Lease, String>,
+) -> Result<Checks, String> {
     let base = resolve_protected_base(repository)?;
-    let preparation = prepare_publication(repository, &base, cargo)?;
+    let preparation = prepare_with(repository, &base, cargo, lease)?;
     check_prepared(
         repository,
         &base,

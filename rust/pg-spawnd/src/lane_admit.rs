@@ -89,7 +89,10 @@ pub(crate) fn admit_lane(state: &Path, args: &Args) -> Result<Args, ToolError> {
         state,
         args,
         std::env::var("PLANGRAPH_SPAWN_ITEM").ok(),
-        pg_spawnd::lane_keeper::admit,
+        |keys, repo, reason| {
+            let presented = pg_spawnd::lane_claim::presented(&args["card"]["claim_epochs"])?;
+            pg_spawnd::lane_keeper::admit(keys, repo, reason, &presented)
+        },
     )
 }
 
@@ -123,7 +126,12 @@ fn admit_with(
         })
         .transpose()?;
     let override_used = pg_spawnd::lane_launch::check_writer_lanes(
-        state, repo, &keys, reason, keeper,
+        state,
+        repo,
+        card["push_ref"].as_str(),
+        &keys,
+        reason,
+        keeper,
     )
     .map_err(|refusal| match refusal.code {
         "batch_input" => parameter(refusal.message),

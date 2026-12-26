@@ -17,16 +17,18 @@ mod push;
 pub(crate) mod quota;
 #[path = "native_writer_review_record.rs"]
 mod review_record;
+#[path = "native_writer_round.rs"]
+pub(crate) mod rounds;
 pub(crate) use review_record::{record_head_acceptance, record_review};
 #[path = "native_writer_stage.rs"]
 mod stage;
 #[path = "native_writer_timing.rs"]
 mod timing;
-#[cfg(target_os = "linux")]
-pub(crate) use timing::execute_turn as batch_turn;
 use timing::resume_review_fix;
 pub(crate) use timing::writer_slice_keys;
 pub(super) use timing::{begin_fix_round, complete_fix_round, verify_round_head};
+#[cfg(target_os = "linux")]
+pub(crate) use timing::{execute_turn as batch_turn, fix_prompt};
 /// Drive the whole batch through review, affected checks and publication in one session.
 pub(crate) trait Driver {
     fn prepare(&mut self) -> Result<String, String>;
@@ -74,6 +76,14 @@ pub(crate) trait Driver {
     }
     /// Run the fast checks on `head`; success writes that head's stamp.
     fn fast_checks(&mut self, head: &str) -> Result<(), String>;
+    /// Count the failed check steps for this head.
+    fn failed_check_count(&self, _head: &str) -> u64 {
+        1
+    }
+    /// Return the host state that owns this writer's round ledger.
+    fn round_state(&self) -> Option<&std::path::Path> {
+        None
+    }
     /// Release the build target and reclaim it after a terminal run.
     fn end_cargo_target(&mut self, _completed: bool) {}
     /// Collect the admission record for this run, including wait duration and holder identity.
@@ -195,6 +205,16 @@ pub(crate) fn infra_cause(failure: &str) -> Option<&'static str> {
 pub(crate) fn check_ran(failure: &str) -> bool {
     failure != STOPPED && !failure.starts_with(FAST_CHECKS_BUSY) && infra_cause(failure).is_none()
 }
+/// The exit of a turn or gate whose Cargo lease wait used up its bound. Nothing retries it.
+pub(super) const LEASE_SPENT: i32 = 12;
+/// `code`, or `LEASE_SPENT` for a failure that carries a spent lease wait.
+pub(super) fn exit_of(code: i32, failure: &str) -> i32 {
+    if pg_worker_core::cargo_lease_wait::is_spent(failure) {
+        LEASE_SPENT
+    } else {
+        code
+    }
+}
 /// Fast checks on `head`, rerun on the same head with backoff while they fail only on an
 /// infrastructure refusal; no writer turn runs in between.
 fn fast_checks_through_infra(
@@ -227,6 +247,9 @@ fn fast_checks_through_infra(
         };
         if failure == STOPPED {
             return Err((10, STOPPED.into()));
+        }
+        if exit_of(7, &failure) == LEASE_SPENT {
+            return Err((LEASE_SPENT, failure));
         }
         let wait_reason = if failure.starts_with(FAST_CHECKS_BUSY) {
             // The writer's host is the fallback when the remote cannot complete these checks.
@@ -411,7 +434,7 @@ fn finish(
             "untested"
         });
     }
-    if matches!(exit, 4 | 9)
+    if matches!(exit, 4 | 9 | LEASE_SPENT)
         || (exit == 7
             && reason
                 .as_deref()
@@ -435,7 +458,9 @@ fn finish(
 
 /// Send only commits made beyond the original writer base to alpha.
 pub(super) fn collect_terminal_head(driver: &mut impl Driver, record: &mut Value, head: &str) {
-    if record["writer_fix_round"]["status"] == "running" {
+    if record["writer_fix_round"]["status"] == "running"
+        || record["gitconfig_gate_failure"].is_string()
+    {
         return;
     }
     let Some(base) = record["admitted_base_sha"]
@@ -668,6 +693,9 @@ fn latest_push_failure(record: &Value) -> Option<&str> {
 }
 
 fn round_cap(record: &Value) -> bool {
+    if rounds::tracked(record) {
+        return rounds::at_cap(record);
+    }
     record["review_rounds"].as_u64().unwrap_or(0) >= crate::round_progress::MAX_ROUNDS
 }
 
@@ -794,7 +822,7 @@ fn final_gates(
     let started = stage::now();
     let gates = driver.pre_review_gates();
     stage::record(record, "final_gates", head, started);
-    gates.map_err(|e| (7, e))?;
+    gates.map_err(|e| (exit_of(7, &e), e))?;
     if driver.head().map_err(|e| (7, e))? != head {
         return Err((7, "HEAD changed during final gates".into()));
     }

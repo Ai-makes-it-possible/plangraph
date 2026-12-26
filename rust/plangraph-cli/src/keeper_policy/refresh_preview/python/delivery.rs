@@ -38,6 +38,7 @@ impl Python {
     /// Bind the same evidence filter to the writer and its committed read views.
     pub(in super::super) fn bind_delivery_gate(&self) -> Result<()> {
         self.bind_release_proof()?;
+        self.bind_moved_gates()?;
         let class = self
             .module("plangraph.keeper.store_waiver")?
             .attr("WaiverMixin")?;

@@ -55,7 +55,7 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
   // It is read before a choice; folded once it needs no answer, and where a change of it is to be shown.
   // What is over is read as it was asked: its text, its options and what was answered.
   const over = isClosed(item)
-  const { items: recorded } = useRecorded(!!owner.state?.canWrite && (over || !item.waitsOnOperator))
+  const { items: recorded } = useRecorded(owner, over || !item.waitsOnOperator)
   const past = over || !item.waitsOnOperator ? historyOf([item], owner.state?.answers, owner.state?.unreadable ?? new Map(), recorded).find((each) => each.key === item.key) : undefined
   const upfront = !!parts.body && (over || waitsForOwner(item)) && answer?.itemChanged !== false && !changed?.differed
   // Nothing is saved against a text that was not open since it changed: until a save, it cannot be folded.

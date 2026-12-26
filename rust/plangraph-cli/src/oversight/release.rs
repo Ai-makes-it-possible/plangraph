@@ -180,6 +180,32 @@ pub(crate) fn release_reprobe(
     })
 }
 
+/// Keep one finding per destination while an alarm of the live page cannot be delivered there.
+pub(crate) fn live_page_alarm(
+    home: &Path,
+    env: &std::collections::BTreeMap<String, String>,
+    destination: &str,
+    undelivered: Option<&str>,
+) -> Result<(), String> {
+    let host = ["PLANGRAPH_HOST_NAME", "HOSTNAME"]
+        .into_iter()
+        .filter_map(|name| env.get(name))
+        .find(|host| super::config::valid_id(host))
+        .map_or("local", String::as_str);
+    let signals = undelivered
+        .map(|alarm| {
+            let alarm = pg_worker_core::redact::redact(alarm);
+            let text = format!("live-page alarm not delivered by {destination}: {alarm}");
+            let mut signal = Signal::new(destination, Severity::Warn, &text);
+            signal.evidence = serde_json::json!({"destination": destination, "alarm": alarm});
+            signal
+        })
+        .into_iter()
+        .collect();
+    let check = format!("live-page.{destination}");
+    release_observation(home, host, &check, signals, true, false)
+}
+
 /// Apply a release observation through the shared finding lifecycle.
 fn release_observation(
     home: &Path,

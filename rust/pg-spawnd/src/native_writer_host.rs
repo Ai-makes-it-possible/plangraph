@@ -404,7 +404,7 @@ impl Host {
     /// Run the owned gates and the selected host's checks for an exact head.
     #[rustfmt::skip]
     fn fast_checks_with_scrub_at(&mut self, head: &str, scrub: Option<&Path>, placement: &Value) -> Result<(), Box<dyn std::error::Error>> {
-        let _guard = crate::writer_control::mutation_guard(&self.record_path)?;
+        let _guard = self.lock_fast_checks(placement["remote"].is_null())?;
         if self.git(&["rev-parse", "HEAD"])? != head {
             return Err(format!("worktree is not at {head}").into());
         }
@@ -604,6 +604,16 @@ fn run_review_stand_in(host: &Host, argv: &[String], head: &str) -> Result<Value
 }
 
 impl Driver for Host {
+    /// Query the shared ledger on the host that owns this writer.
+    fn round_state(&self) -> Option<&Path> {
+        Some(&self.state)
+    }
+
+    /// Keep the actual number of failed receipt steps, with one for a failed early gate.
+    fn failed_check_count(&self, head: &str) -> u64 {
+        crate::native_writer::rounds::failed_checks(&self.cwd, head)
+    }
+
     /// Report the limiting filesystem and its available bytes.
     fn disk_free(&mut self) -> Result<DiskSample, String> {
         #[cfg(all(test, unix))]
@@ -679,14 +689,15 @@ impl Driver for Host {
         self.save(record)?;
         outcome
     }
+    /// Run one writer turn with its Git configuration pinned.
     fn execute(&mut self, session_id: Option<&str>, prompt: &str) -> Result<String, String> {
-        #[cfg(test)]
-        {
+        crate::gitconfig_guard::turn::guard(&self.cwd, || {
+            #[cfg(test)]
             if let Some(argv) = test_seam::turn() {
                 return run_turn_stand_in(self, &argv, session_id);
             }
-        }
-        session::execute(self, session_id, prompt)
+            session::execute(self, session_id, prompt)
+        })
     }
     fn language_refusal(&self) -> Result<Option<String>, String> {
         session::language_refusal(self)
@@ -835,7 +846,7 @@ impl Driver for Host {
         let Some(target) = self.push_ref.clone() else {
             return Ok(None);
         };
-        let _guard = crate::writer_control::mutation_guard(&self.record_path)?;
+        let _guard = self.lock_publication()?;
         self.publish_head(head, &target)?;
         if self.lab.enabled {
             let branch = target
@@ -862,23 +873,7 @@ impl Driver for Host {
         Ok(Some(target))
     }
     fn record_quota(&mut self, limit: &crate::native_writer::quota::Limit) -> Result<(), String> {
-        let mut argv = vec![
-            "quota-result".into(),
-            "--model".into(),
-            WRITER_MODEL.into(),
-            "--harness".into(),
-            "codex".into(),
-            "--error".into(),
-            "Error: usage limit reached.".into(),
-        ];
-        if let Some(reset) = limit.reset_epoch {
-            argv.extend(["--reset-at".into(), reset.to_string()]);
-        }
-        match crate::adapter::Adapter(&self.state).run(&argv, std::time::Duration::from_secs(10)) {
-            Ok((0, _, _)) => Ok(()),
-            Ok((code, _, stderr)) => Err(format!("quota-result exit {code}: {stderr}")),
-            Err(_) => Err("quota-result adapter did not run".into()),
-        }
+        crate::native_writer::quota::report(&self.state, WRITER_MODEL, limit)
     }
     fn pending_steer(&self, record: &Value) -> Result<Vec<crate::native_steer::Message>, String> {
         let directory = self
@@ -898,9 +893,7 @@ impl Driver for Host {
         record["cwd"] = json!(self.cwd);
         record["review_dir"] = json!(self.reviews);
         self.bind_writer_artifact_paths(&mut record);
-        if let Some(lease) = self.cargo_slot.get() {
-            record["cargo_slot"] = json!({"index": lease.slot_index, "target": lease.path});
-        }
+        self.record_leases(&mut record);
         if record["plan"]["effort"].is_object() {
             record["attempt_capture"] = json!(1);
         }
@@ -950,6 +943,8 @@ mod context;
 #[cfg(test)]
 #[path = "native_writer_drops.rs"]
 mod drops;
+#[path = "native_writer_lease_wait.rs"]
+mod lease_wait;
 #[path = "native_writer_review.rs"]
 mod review;
 #[path = "native_writer_review_group.rs"]
@@ -985,6 +980,10 @@ mod tests;
 #[cfg(test)]
 #[path = "native_writer_host_sandbox_tests.rs"]
 mod sandbox_tests;
+
+#[cfg(test)]
+#[path = "native_writer_gitconfig_tests.rs"]
+mod gitconfig_tests;
 
 #[path = "native_writer_slices.rs"]
 mod slices;

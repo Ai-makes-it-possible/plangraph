@@ -100,11 +100,13 @@ use super::{
     timing::{measured, Costs},
     Object, Python, Result as BridgeResult,
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub(super) struct Selectors {
     filters: Option<Value>,
     pub text: bool,
+    /// How old a kept generation this reader takes without a wait.
+    pub max_age: Option<Duration>,
 }
 
 impl Selectors {
@@ -128,7 +130,10 @@ pub(super) fn selectors(py: &Python, query: &Object<'_>) -> BridgeResult<Option<
     let filters = py.dict()?;
     let list = py.module("builtins")?.method("list", &[])?;
     let mut text = false;
-    for field in ["open", "closed", "since", "fields", "blocks", "fmt"] {
+    let mut max_age = None;
+    for field in [
+        "open", "closed", "since", "fields", "blocks", "fmt", "max_age",
+    ] {
         let name = py.text(field)?;
         let values: Vec<String> = query.method("get", &[&name, &list])?.decode_json()?;
         let mut values = values.iter().filter(|value| !value.is_empty());
@@ -138,6 +143,17 @@ pub(super) fn selectors(py: &Python, query: &Object<'_>) -> BridgeResult<Option<
         if values.next().is_some() {
             refuse(py, "validation", field)?;
             return Ok(None);
+        }
+        if field == "max_age" {
+            let seconds = value.parse::<u64>().ok().filter(|seconds| {
+                (1..=600).contains(seconds) && value.bytes().all(|byte| byte.is_ascii_digit())
+            });
+            let Some(seconds) = seconds else {
+                refuse(py, "validation", field)?;
+                return Ok(None);
+            };
+            max_age = Some(Duration::from_secs(seconds));
+            continue;
         }
         if field == "fmt" {
             text = value == "text";
@@ -170,7 +186,11 @@ pub(super) fn selectors(py: &Python, query: &Object<'_>) -> BridgeResult<Option<
     } else {
         None
     };
-    Ok(Some(Selectors { filters, text }))
+    Ok(Some(Selectors {
+        filters,
+        text,
+        max_age,
+    }))
 }
 
 /// Encode a derived view once and copy canonical hits directly into the HTTP bytes object.
@@ -260,6 +280,7 @@ pub(super) fn prepare<'py>(
     };
     Ok(Generation {
         head,
+        reader_start: costs.reader_start,
         body,
         file,
         signature,

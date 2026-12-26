@@ -2,16 +2,22 @@
 mod bridge;
 pub(in crate::keeper_policy) mod cache;
 mod projection;
+mod publish;
 mod timing;
 use bridge::{forward, keyword, keywords, run_gate, wrap, Exception, SnapshotResult};
 pub(in crate::keeper_policy) mod views;
+mod writer;
 
 use super::{
     batch::{invoke, method},
     MethodDef, Object, Python, Raw, Result,
 };
-use cache::{Admission, Generation, Head, HTTP_WAIT};
-use std::{ptr, sync::Arc, time::Instant};
+use cache::{Admission, Generation, Head, Required, HTTP_WAIT};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use writer::{committed, without_writer_lock, write};
 
 static READ: MethodDef = keywords(c"native_snapshot_read", read);
 static READ_STORE: MethodDef = keywords(c"native_snapshot_read_store", read_store);
@@ -104,34 +110,34 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         let mut costs = timing::Costs::new();
         costs.reader_start = timing::start().unwrap_or(costs.reader_start);
         let deadline = timing::deadline().unwrap_or_else(|| Instant::now() + HTTP_WAIT);
+        let mut ask = Ask {
+            deadline: Some(deadline),
+            max_age: filters.max_age,
+            required: timing::required(),
+        };
         let result = if let Some(store) = store {
             let manager = handler.attr("_native_snapshot_reader")?;
-            let generated = resolve(
-                py,
-                &server,
-                &store,
-                &now,
-                Some(deadline),
-                &mut costs,
-                || Exception::call(&manager.attr("gen")?.attr("close")?, &[], &[]).map(drop),
-            );
+            let generated = resolve(py, &server, &store, &now, &mut ask, &mut costs, || {
+                Exception::call(&manager.attr("gen")?.attr("close")?, &[], &[]).map(drop)
+            });
             generated.and_then(|resolution| {
                 response(py, resolution, filters, &mut costs).map_err(Into::into)
             })
         } else {
             without_writer_lock(py, &server, || {
                 Ok((|| {
-                    let generated =
-                        match committed(py, &server, Some(&now), Some(deadline), &mut costs) {
-                            Err(error) if error.report_reader_loss(&handler)? => {
-                                Resolution::Unavailable
-                            }
-                            result => result?,
-                        };
+                    let sampled = committed(py, &server, Some(&now), &mut ask, &mut costs);
+                    let generated = match sampled {
+                        Err(error) if error.report_reader_loss(&handler)? => {
+                            Resolution::Unavailable
+                        }
+                        result => result?,
+                    };
                     Ok(response(py, generated, filters, &mut costs)?)
                 })())
             })?
         };
+        timing::require(ask.required);
         timing::record(costs);
         match result {
             Ok(None) => refuse(py, "unavailable", "snapshot generation unavailable"),
@@ -179,13 +185,22 @@ enum Resolution {
     Unavailable,
 }
 
+/// What one request asks of the cache: how long it waits, the age it accepts, and the head of
+/// its first read.
+#[derive(Default)]
+pub(in crate::keeper_policy) struct Ask {
+    deadline: Option<Instant>,
+    max_age: Option<Duration>,
+    required: Option<Required>,
+}
+
 /// Close the read view in every branch before building bytes, waiting, or sending.
 fn resolve<'py>(
     py: &'py Python,
     server: &Object<'py>,
     store: &Object<'py>,
     now: &Object<'py>,
-    deadline: Option<Instant>,
+    ask: &mut Ask,
     costs: &mut timing::Costs,
     close: impl FnOnce() -> SnapshotResult<'py, ()>,
 ) -> SnapshotResult<'py, Resolution> {
@@ -226,6 +241,16 @@ fn resolve<'py>(
             return Ok(Resolution::Unavailable);
         }
     }
+    let required = ask.required.get_or_insert_with(|| Required::new(&head));
+    let kept = ask
+        .max_age
+        .and_then(|age| cache.recent(&head, age))
+        .or_else(|| cache.completed(required));
+    if let Some(value) = kept {
+        close()?;
+        costs.cache = "hit";
+        return Ok(Resolution::Ready(value));
+    }
     let admission = cache.admit(&head);
     match admission {
         Admission::Hit(value) => {
@@ -246,10 +271,11 @@ fn resolve<'py>(
         Admission::Wait(flight) => {
             close()?;
             costs.cache = "wait";
+            let deadline = ask.deadline;
             let done = py.native(|| flight.wait(deadline));
             Ok(match done {
                 Some(true) => cache
-                    .completed(&head)
+                    .completed(required)
                     .map_or(Resolution::Retry, Resolution::Ready),
                 Some(false) if flight.head != head || cache.observed().as_ref() != Some(&head) => {
                     Resolution::Retry
@@ -270,114 +296,4 @@ fn resolve<'py>(
             Ok(Resolution::Unavailable)
         }
     }
-}
-
-/// Sample a separate committed reader for file callers and mutable oversight credentials.
-fn committed<'py>(
-    py: &'py Python,
-    server: &Object<'py>,
-    now: Option<&Object<'py>>,
-    deadline: Option<Instant>,
-    costs: &mut timing::Costs,
-) -> SnapshotResult<'py, Resolution> {
-    let none = py.module("builtins")?.attr("None")?;
-    let yes = py.module("builtins")?.attr("True")?;
-    costs.reader_start = Instant::now();
-    let manager = Exception::call(&server.attr("read_store")?, &[], &[("defer_audit", &yes)])?;
-    let store = Exception::call(&manager.attr("__enter__")?, &[], &[])?;
-    let closed = std::cell::Cell::new(false);
-    let close = || {
-        closed.set(true);
-        Exception::call(&manager.attr("__exit__")?, &[&none, &none, &none], &[]).map(drop)
-    };
-    let result = (|| {
-        let sampled;
-        let now = if let Some(now) = now {
-            now
-        } else {
-            sampled = authorize(py, &store, &server.attr("system")?)?
-                .map_or_else(|| Exception::take(py).and_then(Err), Ok)?;
-            &sampled
-        };
-        resolve(py, server, &store, now, deadline, costs, close)
-    })();
-    if !closed.get() {
-        close()?;
-    }
-    result
-}
-
-/// Suspend an owned single-depth timed writer lock using the existing lock accounting.
-fn without_writer_lock<T>(
-    py: &Python,
-    server: &Object<'_>,
-    work: impl FnOnce() -> Result<T>,
-) -> Result<T> {
-    let lock = server.attr("lock")?;
-    if !lock.method("_is_owned", &[])?.truth()? {
-        return work();
-    }
-    let timing = py.module("plangraph.keeper.timing")?;
-    let timer = timing.attr("_request_timer")?.method("get", &[])?;
-    if timer.attr_or_none("lock")?.value != lock.value
-        || lock.method("depth", &[])?.decode_json::<u32>()? != 1
-        || server
-            .attr("store")?
-            .attr("conn")?
-            .attr("in_transaction")?
-            .truth()?
-    {
-        return Err(
-            "configured snapshot requires a committed single-depth request or no request lock"
-                .into(),
-        );
-    }
-    py.with(&timing.method("outside_request_lock", &[&lock])?, |_| {
-        work()
-    })
-}
-
-/// Publish a reusable artifact through the existing writer scheduling and retry paths.
-unsafe extern "C" fn write(original: Raw, args: Raw) -> Raw {
-    invoke(original, args, |py, original, args| {
-        let server = args.tuple_at(0)?;
-        if !server.attr_or_none("read_path")?.truth()? {
-            return Ok(forward(&original, &args, ptr::null_mut()));
-        }
-        let mut costs = timing::Costs::new();
-        let result = without_writer_lock(py, &server, || {
-            Ok((|| -> SnapshotResult<'_, ()> {
-                let publication = server.attr("snapshot_publication")?;
-                // Ticket order is read order only while one writer at a time holds both.
-                let (ticket, artifact) = py.with(&publication.attr("capture")?, |_| {
-                    Ok((|| -> SnapshotResult<'_, _> {
-                        let ticket = py.with(&publication.attr("lock")?, |_| {
-                            publication.method("reserve", &[])
-                        })?;
-                        loop {
-                            match committed(py, &server, None, None, &mut costs) {
-                                Ok(Resolution::Ready(artifact)) => break Ok((ticket, artifact)),
-                                Ok(Resolution::Retry) => continue,
-                                Ok(Resolution::Unavailable) => {
-                                    break Err("snapshot generation unavailable".into())
-                                }
-                                // The reaper stops Keeper on ConnectionLost, which means the writer.
-                                Err(error) if error.connection_lost(py)? => {
-                                    break Err("snapshot reader session lost".into())
-                                }
-                                Err(error) => break Err(error),
-                            }
-                        }
-                    })())
-                })??;
-                costs.bytes = cache::publish(py, &server, &publication, &ticket, &artifact)?;
-                Ok(())
-            })())
-        });
-        costs.emit_file(matches!(result, Ok(Ok(()))));
-        if let Err(error) = result? {
-            return error.raise();
-        }
-        py.module("builtins")?.attr("None").map(Some)
-    })
 }

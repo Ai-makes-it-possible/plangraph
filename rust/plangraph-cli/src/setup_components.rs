@@ -70,7 +70,7 @@ pub(super) fn run(
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::{Mode, Report};
+    use super::{super::fleet::row, Mode, Report};
     use crate::{
         atomic,
         deploy_manifest::setup::{Package, SetupComponent, SetupKind, SiteRequirement},
@@ -117,13 +117,13 @@ mod linux {
                 let (code, status) = directory_status(home, config, host, setting, mode);
                 row(report, name, setting, status, code);
             }
+            kind => {
+                for (what, status, code) in super::super::fleet::run(home, config, host, mode, kind)
+                {
+                    row(report, name, &what, status, code);
+                }
+            }
         }
-    }
-
-    /// Report a requirement using the validated manifest name and a fixed status.
-    fn row(report: &mut Report, name: &str, requirement: &str, status: &'static str, code: i32) {
-        report.0 = report.0.max(code);
-        report.1.push(format!("{name} {requirement} {status}"));
     }
 
     #[derive(Clone, Copy, PartialEq, Eq)]

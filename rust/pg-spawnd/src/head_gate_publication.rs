@@ -1,4 +1,5 @@
 //! Provision the managed Git hooks and enforce protected native publishing.
+use super::lease_wait::{Locked, Needs};
 use super::*;
 
 #[cfg(test)]
@@ -83,9 +84,10 @@ pub(crate) fn install_publication_fixture(repo: &Path, tools: &Path) {
 }
 
 impl Host {
-    /// Push `head` to `target` with its receipt in one push (a lane gets its designated receipt
-    /// ref, any other branch is pushed alone). The caller holds the mutation guard.
-    pub(super) fn publish_head(&mut self, head: &str, target: &str) -> Result<(), String> {
+    /// Free the writer's target and make room for the push build, then take the leases the push
+    /// needs and the control lock.
+    pub(super) fn lock_publication(&mut self) -> Result<Locked, String> {
+        crate::writer_control::stop_requested(&self.record_path)?;
         // Writer work is done. Host reclamation takes its own exclusive lease.
         self.end_cargo_target(false);
         // Resolve the target on the owning host, outside the Codex .git masks.
@@ -99,6 +101,15 @@ impl Host {
             pg_worker_core::disk_runtime::pre_push_cargo(&self.cwd, &pin)
                 .map_err(|error| format!("cargo push preflight: {error}"))?;
         }
+        self.lock_worktree(Needs {
+            target: true,
+            policy: pg_worker_core::writer_publish::is_managed_repository(&self.repo),
+        })
+    }
+
+    /// Push `head` to `target` with its receipt in one push (a lane gets its designated receipt
+    /// ref, any other branch is pushed alone). The caller holds `lock_publication`.
+    pub(super) fn publish_head(&mut self, head: &str, target: &str) -> Result<(), String> {
         pg_worker_core::writer_hooks::require(
             &self.cwd,
             &pg_worker_core::writer_hooks::host_registry(),
@@ -112,7 +123,9 @@ impl Host {
                     .arg("-C")
                     .arg(&self.cwd)
                     .args(args)
-                    .env("PLANGRAPH_NATIVE_PUSH_RECORD", "1"),
+                    .env("PLANGRAPH_NATIVE_PUSH_RECORD", "1")
+                    // The hook runs under the control lock and never waits there.
+                    .env(pg_worker_core::cargo_lease_wait::BOUND_ENV, "0"),
             )
         })
     }
@@ -124,7 +137,14 @@ impl Host {
             return Ok(());
         }
         let python = writer_publish::python_interpreter(&self.cwd, Some(self.tool_path.as_ref()))?;
-        writer_publish::check(&self.cwd, head, "origin", &python, self.command("cargo"))?;
+        writer_publish::check_with(
+            &self.cwd,
+            head,
+            "origin",
+            &python,
+            self.command("cargo"),
+            |root, cargo| self.held_policy_lease(root, cargo),
+        )?;
         if self.git(&["rev-parse", "HEAD"])? != head {
             return Err("writer publication head changed during checks".into());
         }
@@ -141,7 +161,10 @@ impl Host {
         if !writer_publish::is_managed_repository(&self.repo) {
             return Ok(());
         }
-        let _guard = crate::writer_control::mutation_guard(&self.record_path)?;
+        let _guard = self.lock_worktree(Needs {
+            target: true,
+            ..Needs::default()
+        })?;
         let mut cargo = self.command("cargo");
         self.prepare_cargo_build(&mut cargo)?;
         pg_worker_core::writer_hooks::install(&self.repo, &self.cwd, cargo, |installer| {

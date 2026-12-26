@@ -285,3 +285,79 @@ fn a_future_dated_attended_marker_counts_as_attended_for_a_stop_and_stays() {
     assert!(crate::session::is_attended_for_stop(&marker, 1800, now));
     assert!(marker.exists());
 }
+
+#[test]
+fn restart_prompt_restarts_twice_without_stacking_legacy_lines() {
+    use crate::session::restart::{lifecycle::launch, prepare};
+    use crate::session::{arguments::Arguments, paths::Paths, Request};
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path());
+    let work = dir.path().join("work");
+    let (source, handoff) = (work.join("prompt.md"), work.join("h.md"));
+    let restart = dir.path().join("state/launch/routing.restart.md");
+    let body = "Role: x\r\n> Restart from handoff /quoted.md.\r\nModel: example\r\n";
+    fs::write(
+        &source,
+        format!("\u{feff}\r\nRestart from handoff /a.md. Run `resume-digest` first.\r\n{body}"),
+    )
+    .unwrap();
+    let spec = json!({"model": "m", "effort": "e", "prompt_file": source, "cwd": "/work"});
+    let host = Fake::new(vec![], vec![NEW1, NEW2], vec![]);
+    let ctx = ctx(dir.path());
+    let line = |name: &std::path::Path| {
+        format!(
+            "Restart from handoff {}. Run `plangraph resume-digest --role routing` first.\n",
+            name.display()
+        )
+    };
+    for handoff in [&handoff, &work.join("h2.md")] {
+        launch(&host, &ctx, "routing", &spec, handoff, false).unwrap();
+        let prompt = fs::read_to_string(&restart).unwrap();
+        assert_eq!(prompt, format!("{}\n{body}", line(handoff)));
+        fs::write(&source, prompt).unwrap();
+    }
+
+    // A named original that cannot be read fails the launch and leaves the prompt as it was.
+    let kept = fs::read_to_string(&restart).unwrap();
+    let gone = json!({"model": "m", "effort": "e", "prompt_file": work.join("gone.md")});
+    let error = launch(&host, &ctx, "routing", &gone, &handoff, false).unwrap_err();
+    assert!(error.contains("original_missing"), "{error}");
+    assert_eq!(fs::read_to_string(&restart).unwrap(), kept);
+    assert_eq!(host.launches(), 2);
+
+    // The launcher's own preamble renders through the same normalisation.
+    let card = work.join("h.card.md");
+    fs::write(&card, "# card · routing-0001 · 2026-12-20T10:00Z\n").unwrap();
+    let stale = "Restart from handoff /c.md. Run `resume-digest` first.\n\
+        Restart from handoff /b.md. Run `plangraph resume-digest --role routing` first.\n\n\
+        Model: old\nEffort: old\nCaps: handoff 1, hard 2.\n\
+        This preamble is current and wins over any older handoff path, caps or window named below.\n\n\
+        Model: kept\nRole: x\n";
+    fs::write(&source, stale).unwrap();
+    let mut args: Vec<String> = ["routing", work.to_str().unwrap(), "m", "e"]
+        .map(str::to_owned)
+        .to_vec();
+    args.push(source.display().to_string());
+    args.push("--respawn".into());
+    for (flag, path) in [("--card", &card), ("--handoff", &handoff)] {
+        args.extend([flag.to_owned(), path.display().to_string()]);
+    }
+    let paths = Paths {
+        state: ctx.state.clone(),
+        home: dir.path().join("home"),
+        ops: dir.path().join("ops"),
+    };
+    let request = Request::new(Arguments::parse(args).unwrap(), &paths).unwrap();
+    let prompt = prepare(&request, &paths, None).unwrap().unwrap().prompt;
+    assert!(
+        prompt.starts_with(&line(&handoff.canonicalize().unwrap())),
+        "{prompt}"
+    );
+    assert_eq!(
+        prompt.matches("Restart from handoff ").count(),
+        1,
+        "{prompt}"
+    );
+    assert_eq!(prompt.matches("Model: ").count(), 2, "{prompt}");
+    assert!(prompt.ends_with("\n\nModel: kept\nRole: x\n"), "{prompt}");
+}

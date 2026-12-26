@@ -1,0 +1,13 @@
+# Installed by `plangraph setup apply --component fleet-revive` (docs/setup-components.md).
+[Unit]
+Description=Resume required fleet roles whose session ended
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-%h/.config/plangraph/fleet-revive.env
+ExecStart=%h/.local/bin/pg-spawnd session-lifecycle revive --apply
+TimeoutStartSec=10min
+# The terminal server a pass starts outlives it.
+KillMode=process
+UMask=0077

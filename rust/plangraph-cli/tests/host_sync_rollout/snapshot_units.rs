@@ -34,7 +34,10 @@ fn release_metadata_includes_the_og_memory_snapshot_cli() {
     .unwrap();
     fs::write(
         fixture.home.join("metadata.json"),
-        json!({"packages":[memory]}).to_string(),
+        json!({"packages":[memory, {"name":"controller",
+            "metadata":{"plangraph":{"host-binaries":["plangraph","pg-spawnd"]}},
+            "targets":[{"name":"plangraph","kind":["bin"]},{"name":"pg-spawnd","kind":["bin"]}]}]})
+        .to_string(),
     )
     .unwrap();
     write_executable(
@@ -50,6 +53,7 @@ if [ "$1" = metadata ]; then
 else
   mkdir -p "$CARGO_TARGET_DIR/release"
   mv "$HOME/snapshot-cli" "$CARGO_TARGET_DIR/release/og-memory"
+  /usr/bin/cp "$HOME/controller-release/plangraph" "$HOME/controller-release/pg-spawnd" "$CARGO_TARGET_DIR/release/"
 fi
 "#,
     );

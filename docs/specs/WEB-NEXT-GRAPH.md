@@ -50,6 +50,6 @@ Editing the plan; arrows to other projects in the graph (the item details show t
 
 ## Acceptance
 
-First view shows groups only and no arrow until a box is pointed at, focused or the switch is on, then one per direction; no arrow runs over another box; an item waits for the owner only when unfinished and no decision; after a click the opened group is readable and a neighbour shows; groups open in place and close by name, Close all and Escape; at most 150 items drawn with the hidden count; search jumps; G1 to G7, by keyboard, at 390 px, in light and dark; no overlap; scripts at most 700 kB compressed; with a failing worker a reason and a plain list.
+First view shows groups only and no arrow until a box is pointed at, focused or the switch is on, then one per direction; no arrow runs over another box; an item waits for the owner only when unfinished and no decision; after a click the opened group is readable and a neighbour shows; groups open in place and close by name, Close all and Escape; at most 150 items drawn with the hidden count; search jumps; G1 to G7, by keyboard, at 390 px, in light and dark; no overlap; the scripts a page loads at most 700 kB compressed and all scripts together at most 1 MB; with a failing worker a reason and a plain list.
 
 Written by the implementer together with the change; no separate design review ran.

@@ -10,6 +10,12 @@ mod spawnd_env;
 mod test_python;
 
 #[cfg(target_os = "linux")]
+#[path = "fleet_launch/claims.rs"]
+mod claims;
+#[cfg(target_os = "linux")]
+#[path = "fleet_launch/compaction.rs"]
+mod compaction;
+#[cfg(target_os = "linux")]
 #[path = "fleet_launch/dry_run.rs"]
 mod dry_run;
 #[cfg(target_os = "linux")]
@@ -72,13 +78,23 @@ fn main() {
             println!("fleet_launch_parity: test");
             println!("fleet_launch_shadow: test");
             println!("fleet_launch_unresolved_job: test");
+            for (name, _) in compaction::TESTS {
+                println!("{name}: test");
+            }
         }
         return;
+    }
+    for (name, test) in compaction::TESTS {
+        if !flag("--exact") || flag(name) {
+            test();
+            println!("{name} passed");
+        }
     }
     use sandbox::Launcher;
     let rust = Launcher::Rust(None);
     if !flag("--exact") || flag("fleet_launch_unresolved_job") {
         records::check_unresolved_background_job(&rust);
+        claims::check(&rust);
         println!("fleet_launch_unresolved_job passed");
     }
     if !flag("--exact") || flag("fleet_launch_shadow") {

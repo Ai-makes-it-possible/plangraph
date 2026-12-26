@@ -162,7 +162,7 @@ fn writes_need_the_owner_through_the_proxy() {
     assert_eq!(mine["answers"]["demo:ASK"]["login"], "owner", "{mine}");
     assert_eq!(mine["order"]["order"], order["order"], "{mine}");
     let guest = web.send(&Request::get("/next/api/state").with("Remote-User", "guest"));
-    let nothing = json!({"can_write": false, "login": "guest", "answers": {},
+    let nothing = json!({"can_write": false, "login_header": false, "login": "guest", "answers": {},
         "order": {"order": [], "login": null, "at": null, "seq": 0}, "can_undo": false});
     assert_eq!(guest, (200, nothing));
 }
@@ -179,9 +179,23 @@ fn service(dir: &std::path::Path, proxy_uid: u32) -> Child {
         .arg(&file)
         .env("HOME", dir)
         .env_remove("PLANGRAPH_ENV_FILE")
+        .env_remove("XDG_STATE_HOME")
         .stderr(Stdio::piped())
         .spawn()
         .unwrap()
+}
+
+#[test]
+fn a_service_with_no_pass_folder_named_delivers_from_the_one_below_its_state_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = service(dir.path(), 4_000_000);
+    let record = dir
+        .path()
+        .join(".local/state/plangraph/pass/owner-web.sent.json");
+    let made = wait_for(|| record.is_file());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(made, "no delivery without pass_dir");
 }
 
 /// Wait until `done` holds, for at most half a minute.
@@ -279,6 +293,7 @@ fn proxy_location_passes_only_what_the_service_checks() {
             "Sec-Fetch-Site $http_sec_fetch_site;",
             "Content-Type $content_type;",
             "Remote-User $http_remote_user;",
+            "Plangraph-Login $http_plangraph_login;",
         ]
     );
     assert!(!location.contains("proxy_pass_header") && !location.contains("include "));

@@ -225,7 +225,9 @@ The same pass also looks after the folders of leg probes, the direct folders
 belong to its user. A process group is an orphan of a probe only when every
 member works inside that folder, started within the minimum age after the folder
 was made, is older than the minimum age, and was adopted by init or the user's
-service manager. A live launcher, a terminal session, a service's own control
+service manager. The kernel gives the boot time in whole seconds and a start in
+whole ticks, so a start may read up to one second and one tick before the folder;
+a refusal prints both times and their difference. A live launcher, a terminal session, a service's own control
 group, a protected path of any member or a run record that still owns the folder
 keeps the group. Orphans are stopped like other candidates, also a detached one
 whose probe folder is already gone.

@@ -34,6 +34,8 @@ fn config(dir: &Path) -> Config {
 
 #[path = "coverage_tests.rs"]
 mod coverage;
+#[path = "renamed_tests.rs"]
+mod renamed;
 
 fn run_row(sha: &str, event: &str, branch: &str, status: &str, conclusion: Value) -> Value {
     json!({

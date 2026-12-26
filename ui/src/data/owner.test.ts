@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, test } from "vitest"
-import { digest, loadOwnerState, merge, noteAnswer, noteOrder, readState, saveAnswer, saveLater, saveMore, saveOrder, undoOrder, type OwnerState } from "./owner"
+import { loadHistory, loadOwnerState, merge, noteAnswer, noteOrder, readState, type OwnerState } from "./owner"
+import { digest, saveAnswer, saveLater, saveMore, saveOrder, undoOrder } from "./send"
 import { shownParts } from "./plan"
 
 const wire = {
@@ -29,6 +30,17 @@ function service(...replies: (Response | "lost")[]) {
 }
 
 describe("reading the state", () => {
+  test("the first read probes the login header and the owner can answer without it", async () => {
+    const seen: (string | null)[] = []
+    const get = async (_url: string, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers).get("Plangraph-Login"))
+      return json({ ...wire, login_header: false })
+    }
+    const result = await loadOwnerState(get)
+    expect(seen).toEqual(["probe"])
+    expect(result).toMatchObject({ ok: true, data: { loginHeader: false, canWrite: true } })
+  })
+
   test("the fields of the spec", async () => {
     const { sent, get } = service(json(wire))
     const result = await loadOwnerState(get)
@@ -37,6 +49,7 @@ describe("reading the state", () => {
       ok: true,
       data: {
         canWrite: true,
+        loginHeader: false,
         login: "alex",
         canUndo: true,
         order: { order: ["beta", "alpha"], login: "alex", at: "2030-01-02T09:00:00Z", seq: 5 },
@@ -46,6 +59,16 @@ describe("reading the state", () => {
         ]),
       },
     })
+  })
+
+  test("how far an answer got to the asker is read for the answer it names", () => {
+    const way = (sent: unknown) => readState({ ...wire, ...(sent !== undefined && { sent: { "alpha:Q-1": sent } }) }).answers.get("alpha:Q-1")!.way
+    expect(way({ seq: 7, state: "delivered", to: "writer", at: "2030-01-02T10:06:00Z" })).toEqual({ state: "delivered", to: "writer", at: "2030-01-02T10:06:00Z" })
+    expect(way({ seq: 7, state: "saved" })).toEqual({ state: "saved", to: null, at: null })
+    // Of another save, in an unknown word, or not said: nothing.
+    expect([way({ seq: 6, state: "saved" }), way({ seq: 7, state: "lost" }), way(undefined)]).toEqual([undefined, undefined, undefined])
+    // Delivered to nobody it names.
+    expect(way({ seq: 7, state: "delivered", at: "2030-01-02T10:06:00Z" })).toBeUndefined()
   })
 
   test("what the service cannot read is listed by key, and whether an item changed may be left out", () => {
@@ -106,6 +129,14 @@ describe("the replies of the service", () => {
   const request = { request_id: "r", order: ["demo"], replaces: 0 }
   const outcome = async (name: string) => saveOrder(request, { get: service(json(table[name]!.body, table[name]!.status)).get, pauseMs: 0 })
 
+  test("history distinguishes a refused login from a temporarily failed or missing route", async () => {
+    const read = (status: number) => loadHistory(service(json({}, status)).get)
+    expect(await read(401)).toBe("refused")
+    expect(await read(403)).toBe("refused")
+    expect(await read(404)).toBeNull()
+    expect(await read(504)).toBe("unread")
+  })
+
   test("each is read as what it says", async () => {
     const states = ["state_empty", "state_guest", "state_saved", "state_unreadable"]
     const kinds: Record<string, string> = {
@@ -120,6 +151,7 @@ describe("the replies of the service", () => {
       changed: "changed",
       bad_request: "refused",
       not_allowed: "refused",
+      profile_not_ready: "refused",
       refused_item: "refused",
       nothing_to_undo: "refused",
       keeper_refused: "refused",
@@ -161,6 +193,11 @@ describe("writing", () => {
     expect(await saveAnswer(request, { get: service(json({ saved: false, reason: "request_id was used for something else" }, 409)).get })).toEqual({
       kind: "conflict", reason: "request_id was used for something else",
     })
+  })
+
+  test("a saved reply says how far the answer got where the service says it", async () => {
+    const reply = { ...saved, sent: { seq: 9, state: "saved" } }
+    expect(await saveAnswer(request, { get: service(json(reply)).get })).toMatchObject({ way: { state: "saved", to: null, at: null } })
   })
 
   test("an unknown outcome repeats the identical request up to 3 times", async () => {

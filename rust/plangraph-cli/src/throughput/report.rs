@@ -3,7 +3,7 @@ use super::database::{check_landing_schema, database_error, query, table_exists,
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 
-fn accept_source(connection: &Connection) -> rusqlite::Result<&'static str> {
+pub(super) fn accept_source(connection: &Connection) -> rusqlite::Result<&'static str> {
     Ok(if table_exists(connection, "throughput_accept_part")? {
         "throughput_accept_part"
     } else if table_exists(connection, "throughput_accept")? {

@@ -1,9 +1,10 @@
 //! Writer-place accounting for readiness, placement and target admission.
 use pg_worker_core::host_profile::HostProfile;
+pub(crate) use pg_worker_core::hosts::{host_row, trusted_checkout};
 use serde_json::{json, Value};
 use std::{
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 /// Whether a record can still hold a writer place: it is running or waiting and has not ended.
@@ -12,16 +13,51 @@ pub(crate) fn may_hold_place(row: &Value) -> bool {
     matches!(row["status"].as_str(), Some("running" | "waiting")) && row["ended"].is_null()
 }
 
+/// Whether a record is a native writer's. Native writer launch required the implement role before
+/// records carried it, so a native-codex record that names no role is one.
+pub(crate) fn writer_record(row: &Value) -> bool {
+    row["run_kind"] == "native-codex"
+        && matches!(
+            row["role"].as_str(),
+            None | Some("implement" | "writer" | "fix")
+        )
+}
+
 /// Select locally owned native runs that currently occupy a writer place.
 pub(crate) fn live_writer(row: &Value) -> bool {
     may_hold_place(row)
-        && row["run_kind"] == "native-codex"
-        // Native writer launch required the implement role before records carried it.
-        && (row["role"].is_null()
-            || matches!(row["role"].as_str(), Some("implement" | "writer" | "fix")))
+        && writer_record(row)
         && row["writer_place_released"] != true
         && row["origin_receipt"] != true
         && row["overflow_remote"] != true
+}
+
+/// Whether a record of this computer counts against a caller's writer cap. Every writer counts,
+/// however it was started; a queued start holds no place yet, a stopped or ended run none any more.
+fn counts_against_cap(row: &Value) -> bool {
+    let text = |key: &str| row[key].as_str().unwrap_or_default();
+    pg_worker_core::run::record::holds_writer_place(text("role"), text("status"))
+        && !matches!(text("status"), "queued" | "unknown" | "stopped")
+        && row["ended"].is_null()
+        && row["writer_place_released"] != true
+        && row["origin_receipt"] != true
+        && row["overflow_remote"] != true
+}
+
+/// The records a writer cap counts, or the refusal that names the one which cannot be read.
+fn countable_runs(state: &Path) -> Result<Vec<Value>, String> {
+    crate::records::checked_runs(state).map_err(|run| {
+        let runs = state.join("runs");
+        let unread = if run.starts_with("runs directory") {
+            runs
+        } else {
+            runs.join(run).join("record.json")
+        };
+        format!(
+            "writer cap: cannot count writers, {} cannot be read",
+            unread.display()
+        )
+    })
 }
 
 fn project_keys(row: &Value) -> Value {
@@ -78,32 +114,6 @@ pub(crate) fn writer_places(profile: &Value, cores: &Value, total_mb: &Value) ->
         return Some(0);
     }
     hardware_writer_places(cores, total_mb)
-}
-
-/// The registry row that `name` means, by id or alias in any case.
-pub(crate) fn host_row<'a>(registry: &'a Value, name: &str) -> Option<&'a Value> {
-    let name = name.to_lowercase();
-    let same = |id: &Value| id.as_str().is_some_and(|id| id.to_lowercase() == name);
-    registry["hosts"]
-        .as_array()?
-        .iter()
-        .find(|row| same(&row["id"]) || row["aliases"].as_array().into_iter().flatten().any(same))
-}
-
-/// `~` and `~/x` under `home`; any other path as it is.
-fn expand_home(path: &str, home: &Path) -> PathBuf {
-    match path.strip_prefix('~') {
-        Some("") => home.to_owned(),
-        Some(rest) if rest.starts_with('/') => home.join(&rest[1..]),
-        _ => PathBuf::from(path),
-    }
-}
-
-/// The product checkout that the registry's `self` names, whose host profiles are trusted.
-pub(crate) fn trusted_checkout(registry: &Value, home: &Path) -> Option<PathBuf> {
-    let own = host_row(registry, registry["self"].as_str()?)?;
-    let root = own["repos"]["plangraph"]["root"].as_str()?;
-    (!root.is_empty()).then(|| expand_home(root, home))
 }
 
 /// The registry row of `name` with the writer places of its profile in the trusted checkout,
@@ -202,8 +212,14 @@ pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
             let profile = &request["profile"];
             let project = scope(profile, &project_keys(&request["card"]));
             let places = limit(profile, project, &request["places"]);
+            // A cap the spawn request carries bounds this computer's places.
+            let cap = request["card"]["writer_cap"].as_u64();
+            let capped = cap.map_or_else(
+                || places.clone(),
+                |cap| json!(places.as_u64().map_or(cap, |places| places.min(cap))),
+            );
             match action {
-                "limit" => places,
+                "limit" => capped,
                 "record" => {
                     let card = &request["card"];
                     let mut record =
@@ -220,9 +236,21 @@ pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
                     // so it is exact at that moment: a resume publishes `running` without the
                     // admission lock. The inventory's `read_open_runs` sorts the records out
                     // first, which is fast enough for a display and may miss such a run.
-                    let rows = request["state"]
-                        .as_str()
-                        .map(|state| occupancy(&json!(crate::records::list_runs(Path::new(state)))))
+                    // A cap counts every record: one that cannot be read may be a writer's.
+                    let records = match request["state"].as_str().map(Path::new) {
+                        Some(state) if cap.is_some() => Some(countable_runs(state)?),
+                        state => state.map(crate::records::list_runs),
+                    };
+                    // The native admission holds its lock here, so no writer registers between
+                    // this count and the saved record.
+                    if let (Some(cap), Some(records)) = (cap, &records) {
+                        let all = records.iter().filter(|row| counts_against_cap(row)).count();
+                        if all as u64 >= cap {
+                            return Ok(json!([all, capped]));
+                        }
+                    }
+                    let rows = records
+                        .map(|records| occupancy(&json!(records)))
                         .or_else(|| request.get("runs").map(occupancy));
                     let observed = rows.as_ref().unwrap_or(&request["occupancy"]);
                     let count = observed
@@ -335,6 +363,20 @@ mod tests {
     }
 
     #[test]
+    fn a_native_record_without_a_role_is_a_writer_and_a_review_record_is_not() {
+        for (mut row, writer) in [
+            (json!({"run_kind":"native-codex"}), true),
+            (json!({"run_kind":"native-codex","role":"fix"}), true),
+            (json!({"run_kind":"native-codex","role":"review"}), false),
+            (json!({"run_kind":"claude"}), false),
+        ] {
+            assert_eq!(writer_record(&row), writer, "{row}");
+            row["status"] = json!("running");
+            assert_eq!(live_writer(&row), writer, "{row}");
+        }
+    }
+
+    #[test]
     fn fleet_excludes_project_writers_and_non_writer_roles() {
         let policy = json!({"project_writer_places":{"standalone":10}});
         let rows = json!([
@@ -355,5 +397,88 @@ mod tests {
                 assert_eq!(decision(&request, "capacity").unwrap(), expectation);
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hand_writer_registered_after_the_feeders_count_fills_the_cap_at_admission() {
+        let state = tempfile::tempdir().unwrap();
+        let ask = |action: &str, cap: Option<u64>| {
+            let mut card = json!({"repo":"/fixture/ordinary"});
+            if let Some(cap) = cap {
+                card["writer_cap"] = json!(cap);
+            }
+            let request = json!({"profile":{}, "card":card, "places":4, "state":state.path()});
+            decision(&request, action).unwrap()
+        };
+        // The feeder counted no writer and asks for one of one.
+        assert_eq!(ask("capacity", Some(1)), json!([0, 4]));
+        let start = |role: &str| {
+            let record = json!({"run_kind":"external-harness", "role":role, "host":"fixture"});
+            pg_spawnd::external_run::Registered::start(state.path().to_owned(), record).unwrap()
+        };
+        let _review = start("review");
+        let _hand = start("implement");
+
+        // The native admission refuses on `active >= places`.
+        assert_eq!(ask("capacity", Some(1)), json!([1, 1]));
+        // Placement asks this first; the same bound makes it queue the start and not retry it.
+        assert_eq!(ask("limit", Some(1)), json!(1));
+        assert_eq!(ask("capacity", Some(2)), json!([0, 4]));
+        assert_eq!(ask("capacity", None), json!([0, 4]));
+    }
+
+    #[test]
+    fn a_queued_or_parked_start_holds_no_place_under_a_cap() {
+        let row = |fields: Value| {
+            let mut row = json!({"role":"implement", "status":"running"});
+            row.as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            counts_against_cap(&row)
+        };
+        assert!(row(json!({})));
+        assert!(row(json!({"role":"orchestrate"})));
+        assert!(row(json!({"status":"waiting"})));
+        for free in [
+            json!({"status":"queued"}),
+            json!({"status":"completed"}),
+            json!({"writer_place_released":true}),
+            json!({"status":"stopped", "ended":1.0}),
+            json!({"status":"stopped"}),
+            json!({"status":"limited", "ended":1.0}),
+            json!({"overflow_remote":true}),
+            json!({"origin_receipt":true}),
+            json!({"role":"research"}),
+        ] {
+            assert!(!row(free.clone()), "{free}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cap_counts_nothing_past_a_record_it_cannot_read() {
+        let state = tempfile::tempdir().unwrap();
+        let run = state
+            .path()
+            .join("runs/run-00000000000000000000000000000007");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("record.json"), "{").unwrap();
+        let request = |card: Value| {
+            json!({"profile":{}, "card":card, "places":4,
+            "state":state.path()})
+        };
+
+        let refusal = decision(&request(json!({"writer_cap":1})), "capacity").unwrap_err();
+
+        assert!(
+            refusal.contains(run.join("record.json").to_str().unwrap()),
+            "{refusal}"
+        );
+        // Without a cap the count stays the best effort it was.
+        assert_eq!(
+            decision(&request(json!({})), "capacity").unwrap(),
+            json!([0, 4])
+        );
     }
 }
