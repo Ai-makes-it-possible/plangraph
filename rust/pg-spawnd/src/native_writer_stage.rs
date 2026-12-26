@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 /// Milestones verified by the native writer supervisor for one candidate head.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Reached {
+pub(crate) enum Reached {
     Admitted,
     Writing,
     Committed,
@@ -14,7 +14,7 @@ pub(super) enum Reached {
 }
 
 /// Preserve the furthest verified milestone on this head, starting afresh on a new head.
-pub(super) fn reached(record: &mut Value, stage: Reached, head: &str) {
+pub(crate) fn reached(record: &mut Value, stage: Reached, head: &str) {
     let previous = &record["pipeline_progress"];
     if previous["head"] == head
         && serde_json::from_value::<Reached>(previous["stage"].clone())

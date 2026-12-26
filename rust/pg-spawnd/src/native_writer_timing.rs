@@ -107,10 +107,9 @@ fn execute_one_turn(
     }
     if let Ok(head) = driver.head() {
         super::stage::record(record, "writing", &head, started);
-        let committed = prior_head.as_deref() != Some(&head)
-            && record["base_sha"]
-                .as_str()
-                .is_some_and(|base| driver.has_commits_beyond(base, &head).unwrap_or(false));
+        let committed = record["base_sha"].as_str().is_some_and(|base| {
+            base != head && driver.has_commits_beyond(base, &head).unwrap_or(false)
+        });
         let stage = if committed {
             super::stage::Reached::Committed
         } else {

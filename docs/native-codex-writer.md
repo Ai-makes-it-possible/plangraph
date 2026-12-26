@@ -85,9 +85,15 @@ D-7758. [Feeder model and effort](writer-feeder.md#writer-model-and-effort)
 The run record's `pipeline_progress` names the furthest verified stage and its
 candidate `head`, from `admitted` and `writing` through `committed`,
 `gates_passed`, `reviewed` and `pushed`. `gates_passed` refers to the pre-review
-gates. Review deferral can leave the process `completed` at `gates_passed`, and
-an accepted run without a push target can end at `reviewed`. Terminal collection
-also records the last observed head locally.
+gates or, for `batch-steps`, the green fast-check stamp. The batch runner saves
+its check, review and publication milestones when their steps succeed. A resumed
+turn retains the milestones verified on its starting head. A changed head after
+a relaunch starts at `admitted` or `committed`.
+
+Review deferral can leave the process `completed` at `gates_passed`, and an
+accepted run without a push target can end at `reviewed`. A quota stop can
+preserve a head at the target in `pushed` while `pipeline_progress` retains its
+verified stage. Terminal collection records the last observed head locally.
 
 The worker leases a private Cargo target
 for the run. Before every writer turn it ensures that directory exists on the

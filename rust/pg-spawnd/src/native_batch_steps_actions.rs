@@ -5,7 +5,7 @@ mod replay;
 use super::{
     batch_services::Services,
     commands,
-    native_writer::{self, DiskSample, Driver},
+    native_writer::{self, stage, DiskSample, Driver},
     Host,
 };
 use pg_spawnd::{
@@ -318,6 +318,7 @@ impl StepActions for Actions {
         Ok(Write { head, session })
     }
 
+    /// Record the check milestone after verifying the exact head's green stamp.
     fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String> {
         self.renew()?;
         self.clean_head(Some(head))?;
@@ -343,10 +344,12 @@ impl StepActions for Actions {
         self.record["review_base"] = json!(basis);
         self.record["final_head"] = json!(head);
         self.record["fast_checks"] = json!({"head":head,"status":"passed","review_base":basis});
+        stage::reached(&mut self.record, stage::Reached::GatesPassed, head);
         self.host.save(&self.record)?;
         Ok(FastChecks { stamp })
     }
 
+    /// Save the exact-head verdict and its milestone together.
     fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String> {
         self.renew()?;
         self.clean_head(Some(head))?;
@@ -384,6 +387,7 @@ impl StepActions for Actions {
             )?;
         }
         self.save_review(run, verdict);
+        stage::reached(&mut self.record, stage::Reached::Reviewed, head);
         self.host.save(&self.record)?;
         Ok(Review {
             verdict,
@@ -421,6 +425,7 @@ impl StepActions for Actions {
         Ok(Fix { head: fixed })
     }
 
+    /// Publish the accepted head and save the milestone only after the push step succeeds.
     fn push(&mut self, head: &str, stamp: &str, review: &str) -> Result<Push, String> {
         self.renew()?;
         self.stamp(head, Some(stamp))?;
@@ -438,7 +443,10 @@ impl StepActions for Actions {
         }
         self.host.save(&self.record)?;
         self.host.check_publication(head)?;
-        self.shell.push(head, stamp)
+        let pushed = self.shell.push(head, stamp)?;
+        stage::reached(&mut self.record, stage::Reached::Pushed, head);
+        self.host.save(&self.record)?;
+        Ok(pushed)
     }
 
     fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String> {
@@ -570,8 +578,9 @@ pub(in crate::native_writer_host) mod tests {
         }
     }
 
+    /// Assign the item used by the test writer's commit trailer.
     fn request() -> Value {
-        json!({"prompt":"fixture prompt\n","card":{}})
+        json!({"prompt":format!("fixture prompt\nPlan item: {}\n", ITEMS[0]),"card":{}})
     }
 
     pub(in crate::native_writer_host) fn host(
@@ -646,7 +655,14 @@ pub(in crate::native_writer_host) mod tests {
             "fixture.txt",
         ]);
         assert!(command.output().unwrap().status.success());
-        git(&dir, &["commit", "-qm", "writer turn"]);
+        git(
+            &dir,
+            &[
+                "commit",
+                "-qm",
+                &format!("writer turn\n\nPlan-Item: {}", ITEMS[0]),
+            ],
+        );
         println!("SESSION: {}", SESSION);
     }
 

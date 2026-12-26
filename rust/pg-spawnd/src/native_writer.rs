@@ -21,7 +21,7 @@ mod review_record;
 pub(crate) mod rounds;
 pub(crate) use review_record::{record_head_acceptance, record_review};
 #[path = "native_writer_stage.rs"]
-mod stage;
+pub(crate) mod stage;
 #[path = "native_writer_timing.rs"]
 mod timing;
 use timing::resume_review_fix;
@@ -521,7 +521,11 @@ fn lifecycle(
     // Worktree creation can consume disk after placement admitted this host.
     admit_disk(driver)?;
     record["base_admitted"] = json!(true);
-    if let Some(base) = record["base_sha"].as_str().map(str::to_owned) {
+    if let Some(base) = record["base_sha"]
+        .as_str()
+        .filter(|_| saved_session.is_none())
+        .map(str::to_owned)
+    {
         stage::reached(record, stage::Reached::Admitted, &base);
     }
     driver.save(record).map_err(|e| (6, e))?;
@@ -569,12 +573,22 @@ fn lifecycle(
                     ));
                 }
                 admit_disk(driver).map_err(|(_, e)| (9, e))?;
-                record["base_sha"] = json!(driver
+                let base = driver
                     .refresh_base()
-                    .map_err(|e| (if e == STOPPED { 10 } else { 9 }, e))?);
+                    .map_err(|e| (if e == STOPPED { 10 } else { 9 }, e))?;
+                record["base_sha"] = json!(base);
                 for key in ["session_id", "final_head", "resumes"] {
                     record.as_object_mut().unwrap().remove(key);
                 }
+                // Refresh merges the new base into the checkout and can leave its HEAD unchanged.
+                let head = driver.head().map_err(|e| (9, e))?;
+                let reached = if head == base {
+                    stage::Reached::Admitted
+                } else {
+                    stage::Reached::Committed
+                };
+                stage::reached(record, reached, &head);
+                record["final_head"] = json!(head);
                 // The relaunched turn works on the refreshed base: its index is rebuilt first.
                 nav::admit(driver, record, 9)?;
             }
@@ -646,9 +660,7 @@ fn quota_stop(
     }
     match driver.push(&head) {
         Ok(target) => {
-            if target.is_some() {
-                stage::reached(record, stage::Reached::Pushed, &head);
-            }
+            // Quota publication preserves work outside the reviewed pipeline.
             record["pushed"] = json!(target);
             Err(failure)
         }

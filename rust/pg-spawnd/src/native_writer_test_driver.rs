@@ -22,6 +22,7 @@ struct Fake {
     /// Head a review run reports instead of the requested one.
     review_head: Option<&'static str>,
     head_after_review: Option<&'static str>,
+    head_after_refresh: Option<&'static str>,
     dirty_after_review: bool,
     blocked_root: Option<std::path::PathBuf>,
     /// Fast-check runs that fail before the first green one.
@@ -62,6 +63,7 @@ struct Fake {
     /// The last saved record, and its `nav_index` as saved when each turn started.
     last_saved: serde_json::Value,
     turn_indexes: Vec<serde_json::Value>,
+    turn_progress: Vec<serde_json::Value>,
     slice_refusal: Option<&'static str>,
 }
 impl Driver for Fake {
@@ -106,6 +108,8 @@ impl Driver for Fake {
     }
     fn execute(&mut self, session: Option<&str>, prompt: &str) -> Result<String, String> {
         self.turn_indexes.push(self.last_saved["nav_index"].clone());
+        self.turn_progress
+            .push(self.last_saved["pipeline_progress"].clone());
         self.calls.push(session.map(str::to_owned));
         self.prompts.push(prompt.into());
         if !self.statuses.is_empty() {
@@ -138,6 +142,9 @@ impl Driver for Fake {
     }
     fn head(&mut self) -> Result<String, String> {
         self.heads += 1;
+        if let Some(head) = self.head_after_refresh.filter(|_| self.refreshes > 0) {
+            return Ok(head.into());
+        }
         if let Some(head) = self.head_after_review.filter(|_| !self.reviews.is_empty()) {
             return Ok(head.into());
         }

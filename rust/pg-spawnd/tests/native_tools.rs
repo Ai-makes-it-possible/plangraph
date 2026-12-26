@@ -6,6 +6,14 @@ mod test_python;
 
 use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
+/// Give probe fixtures a local lane assignment independent of the caller's environment.
+fn launch_environment(command: &mut Command) -> &mut Command {
+    command
+        .env("PLANGRAPH_SPAWN_ITEM", "demo:NATIVE-TOOLS-FIXTURE")
+        .env_remove("PG_URL")
+}
+
+/// A launch with an item reaches tool admission before a record can be created.
 #[test]
 fn native_spawn_refuses_each_missing_tool_before_record_creation() {
     let dir = std::env::temp_dir().join(format!("native-tools-{}", std::process::id()));
@@ -28,7 +36,7 @@ fn native_spawn_refuses_each_missing_tool_before_record_creation() {
                 );
             }
         }
-        let out = Command::new(python.trim())
+        let out = launch_environment(&mut Command::new(python.trim()))
             .current_dir(&root)
             .env("PYTHONPATH", root.join("src"))
             .env("PATH", &bin)
@@ -105,6 +113,7 @@ fn native_tools_record_absolute_paths_and_refuse_nonexecutables() {
     );
 }
 
+/// A launch with an item records a sandbox probe refusal before worktree creation.
 #[test]
 fn native_spawn_refuses_a_failed_sandbox_probe_before_worktree_creation() {
     let tmp = tempfile::tempdir().unwrap();
@@ -119,7 +128,7 @@ fn native_spawn_refuses_a_failed_sandbox_probe_before_worktree_creation() {
         };
         pg_worker_core::executable_test_support::write_executable(&path, body);
     }
-    let out = test_python::command()
+    let out = launch_environment(&mut test_python::command())
         .current_dir(tmp.path())
         .env("HOME", tmp.path())
         .env("PATH", &bin)
