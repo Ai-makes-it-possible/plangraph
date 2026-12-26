@@ -49,11 +49,16 @@ Follow the batch skills above for branch ownership and the GitHub merge queue.
   pull requests, using the ledger of keys and paths per tranche. Keep PR #1449 open as
   the reference until the last tranche lands.
 - Start piecewise writers on GPT 6.2 Sol (`gpt-6.2-sol`), at medium effort for clear work and high for hard work.
-  While GPT is rate limited, start new writers on Claude Sonnet 5.6 until 45 percent of the Claude week is
+  Use the batch writer's effort policy for coordinated batches. In both modes, while GPT is rate
+  limited, start new writers on Claude Sonnet 5.6 until 45 percent of the Claude week is
   used. After the GPT reset, start new writers on GPT again (D-7786).
 - Every model may read every repository for reviews and writing unless the owner excludes one (D-7790).
   Put no secret, credential or real account data in a prompt.
 - Use the [review policy](skills/batch-writer/SKILL.md#review-policy) for pull requests, including integration.
+  The attended session's landing chain accepts one independent reader unless more are required,
+  while the counted split join requires two independent families per scope.
+  The attended chain counts GPT and Claude votes on each other's commits on a mixed head,
+  while the counted split path excludes every writer family of the range.
 - D-7757 extends D-7658. Land a planned addition to a guarded list without asking the owner when its plan item predates
   the work, it serves the intent above, CI is green, and an independent other-family review has no HIGH on the exact head.
   For each guarded path, the review says what is added and confirms that only the planned addition gets through. A check

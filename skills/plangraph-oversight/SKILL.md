@@ -34,8 +34,9 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
    Report merge queue attempts, CI runs per merged item, and how many attempts failed
    on a pull request defect. Track red pull requests removed from the queue and fixed on
    their own branches.
-2. **Fix rounds.** Every fix round counts. Report rounds per open batch by cause and compare with the [repair limit](../batch-writer/SKILL.md#when-all-items-are-committed).
-   When auditing a run replanned on a stronger model, the ceiling is 8 in the deployed admission backstop. Use the writer policy for current repair decisions.
+2. **Fix rounds.** Every fix round counts. Report rounds per open batch by cause and compare
+   with the [coordinator's repair limit](../batch-writer/SKILL.md#when-all-items-are-committed).
+   For driver audits, the [native admission backstop](../../docs/native-writer-progress-admission.md) caps native writer repairs at eight rounds.
 3. **Merged but not live.** Units, timers and binaries on main that are not installed and
    active on their hosts; env files a unit needs that are missing; items whose done
    criteria name a live run without live evidence. Give the age since merge.
@@ -143,6 +144,7 @@ as the check: a silent alarm is itself a line-7 finding.
 
 ## Own writer lanes and landing
 
+- A part that changes how all tests run lands alone.
 - Send a ready head (review ACCEPT, fast gates green) to attended-impl with its
   pull request, head SHA, item keys and evidence. The overseer sends no GO-REQ and
   leaves queue admission to the landing owner. Independent ready pull requests can

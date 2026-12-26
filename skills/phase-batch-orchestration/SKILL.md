@@ -29,6 +29,7 @@ One batch has one order file, one writer, one `codex/batch-<topic>` branch from 
 green `origin/main` and one pull request to `main`. The chain owner owns it through live proof. Claim the roster
 once and preserve the acknowledged epochs. Each brief starts with `skills/batch-writer/SKILL.md` verbatim.
 Render role text once, item keys, write set, criteria, checks, trailers and status path.
+Never set `GIT_DIR` to a real repository.
 One commit per task follows the batch writer's commit and trailer instructions. Name one review owner.
 
 Every item and brief carries these fields before it is ready. Fill missing fields while
@@ -51,7 +52,7 @@ for spec depth, evidence and the remaining fields.
 | Pick | `plangraph feed` | Item keys, wish, reason and card |
 | Place and claim | `pg-spawnd` admission | Computer, repository, branch, claim epochs and run ID |
 | Write and check | `pg-spawnd batch-steps` | Exact head, gate results and saved step |
-| Review | `pg-spawnd` | One bound vote for the head, read by the queue and Keeper |
+| Review | Coordinator and `pg-spawnd` | Head-bound votes under the applicable review path |
 | Land | `batch-steps` and `plangraph land-queue` via GitHub's queue | PR, head, merge commit and time |
 | Install and watch | `plangraph-host-sync` | Receipt, check result and watch time for each goal and computer |
 | Close or reopen | Keeper close gate | Merged, installed, proof missing or done |
@@ -71,7 +72,7 @@ Apply the [writer's review policy](../batch-writer/SKILL.md#review-policy). Incl
 question in every reading brief so it reaches isolated seats. Require witnessed review for
 credential, authentication, access and secrets work. One fix brief with every finding goes to
 the writer. One re-review of the delta follows each independent repair, as the writer policy
-specifies. Writer rounds end by the one stop rule in the batch writer. Bind review and CI
+specifies. The coordinator owns the repair limit in the batch writer. Bind review and CI
 evidence to the exact head.
 The [deployed admission checks](../../docs/native-writer-progress-admission.md) can stop a run
 sooner. A refusal is a blocker with its saved reason.
@@ -81,8 +82,8 @@ sooner. A refusal is a blocker with its saved reason.
 Follow AGENTS.md for guarded paths and queue capacity. Run required CI through the production
 pull request and the merge queue. A red pull request leaves the queue for repair on its branch.
 Hold ordinary admissions until the latest main test run is completed green at the tip. A GO row naming the exact head
-and `EXCEPTION:main-red-fix` can admit a repair with its own green CI and review. Keep the
-existing [checkpoint size check](../../docs/checkpoints/checkpoint-size.md) where it is deployed.
+and `EXCEPTION:main-red-fix` can admit a repair with its own green CI and review. Apply the
+[checkpoint size check](../../docs/checkpoints/checkpoint-size.md) when packaging trial checkpoints.
 
 Close only after the real chain runs and each goal has recorded live proof on each computer
 where it runs. Pass the installation and watch receipts to Keeper's close gate, including on

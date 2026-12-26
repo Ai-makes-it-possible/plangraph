@@ -55,6 +55,7 @@ Binding on every level. Each line names its source; read the source, never a cop
 11. A named model runs only over its own path, never a substitute model or route [D-1504].
     qwen3.8-flash = qodercli ACP only; all Gemini Flash versions are retired by operator order 2026-11-14: never spawn them.
     Follow AGENTS.md for implementation and the [review policy](../batch-writer/SKILL.md#review-policy) for independent coverage.
+    An unwitnessed review earns no vote. Credential, auth, access and secrets lanes require witnessed review in both modes.
     Hydrogen reviews use agy CLI at high effort with read-only worktree access [D-5924].
     Follow AGENTS.md at the quota ceiling. The muse-spark-1.3 transport is OpenCode ACP.
 12. Nothing lands while `plangraph main-state` is not green, and no environment trial runs on main: runner variables (`CI_SELF_HOSTED*`, `*_RUNNER_LABELS`) change only after a green `workflow_dispatch` full run on a non-main branch, recorded in the D-row [D-6514; docs/ci-parallel.md "Red main and runner switches"].

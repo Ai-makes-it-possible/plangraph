@@ -59,7 +59,7 @@ owner switches it on.
   Read the versioned plan, specs and decisions from the keeper goal. Owner acceptance freezes the
   revision. Keep active claims on that revision and reject stale spec claims. Restart and schema
   changes need owner approval.
-- Apply the chain dispatch policy above and fill spare capacity with independent ready work.
+- Use the [chain dispatch policy](../../phase-batch-orchestration/SKILL.md#run-the-chain) and fill spare capacity with independent ready work.
 - Priority chooses what starts. Take each finished head to its pull request and review regardless
   of item priority. Finished work parked because it lacks a priority-10 or 9 key is a defect.
 - Order overlapping work behind its named dependency. Start from green main after it lands.
@@ -71,6 +71,7 @@ owner switches it on.
 ## Writer sessions
 
 - Verify the launcher's source revision and follow the [batch writer](../../batch-writer/SKILL.md) for briefs, gates and repair rounds.
+  Apply the D-7786 model fallback in AGENTS.md in both work modes.
   Verify any driver-recorded `accepted_check_fix` against the reviewed and resulting heads.
   With HIGH at zero after the final repair, D-7733 permits the coordinator to accept one MED that
   only stops or delays and leaves login, secrets and the close decision untouched. Record the recovery condition.
@@ -93,7 +94,8 @@ owner switches it on.
 - A writer's FAST_CHECKS run on the most capable connected host, never on the controller: until spawner placement
   routes writers there, the Run values spell them as `plangraph host-run --host <host id> <worktree> "<command>"`
   (it runs the committed head there in seconds); an in-process writer on the controller does no full test run.
-- Record deferred review as unreviewed even with exit 0. Check the bound verdict and open
+- An unwitnessed review earns no vote. Credential, auth, access and secrets lanes require
+  witnessed review in both modes. Record deferred review as unreviewed even with exit 0. Check the bound verdict and open
   findings before drawing conclusions from a writer's report. Reconcile deferred and unwitnessed scopes,
   credit compatible existing coverage first and assign witnessed backfill for each missing required vote.
   Read command failures in
@@ -135,7 +137,7 @@ The attended session owns admission to the GitHub merge queue. Coordinators retu
 and blockers. Review and check independent pull requests in parallel. Once a pull request has
 the required review and checks, queue it. GitHub merges it automatically when the required
 queue checks are green. The plan item is the approval (D-7658): a head naming a prior plan item lands
-with another family's vote on exactly this head, no HIGH, no unresolved blocking verdict and green CI. Each
+with the independent coverage specified in AGENTS.md on exactly this head, no HIGH, no unresolved blocking verdict and green CI. Each
 HIGH and MED is repaired or refuted with evidence, then the next vote on the new exact head decides; D-7733 may accept one MED after the last repair round,
 its recovery condition recorded. A verdict refused for a reason other than findings (test gaming) blocks.
 Follow AGENTS.md for planned additions to guarded lists. For guarded paths and removed tests

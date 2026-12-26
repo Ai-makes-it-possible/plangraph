@@ -1,6 +1,6 @@
 # Batch
 
-Follow [phase-batch orchestration](../../phase-batch-orchestration/SKILL.md) and the [batch writer](../../batch-writer/SKILL.md).
+Follow [phase-batch orchestration](../../phase-batch-orchestration/SKILL.md), the [batch writer](../../batch-writer/SKILL.md) and the D-7786 model fallback in AGENTS.md.
 
 R-batch-01: Form and assign the batch under phase-batch orchestration.
   (why: the chain step determines the roster; source: skills/phase-batch-orchestration/SKILL.md)
@@ -10,7 +10,7 @@ R-batch-03: Use the batch-writer gates.
   (why: check the candidate before accepting it; source: skills/batch-writer/SKILL.md)
 R-batch-04: Follow the batch-writer repair limit. The deployed driver has a separate ceiling of 8.
   (why: admission can refuse earlier; source: docs/native-writer-progress-admission.md)
-R-batch-05: Use `plangraph review` for the independent vote under the batch-writer policy.
+R-batch-05: Use `plangraph review` for counted independent review under the batch-writer policy.
   (why: exact-head evidence travels with the candidate; source: skills/batch-writer/SKILL.md)
 R-batch-06: Use the review skill's exact-head verdict format.
   (why: bind review evidence to the head it covers; source: skills/review/SKILL.md)
