@@ -1,6 +1,7 @@
 //! Host rollout command dispatch and per-cycle output.
 use super::super::{object_id, Env};
 use super::{markers, oversight, redact, Config, Cycle};
+use crate::setup::wsl_interop::{self, Status};
 use std::{
     ffi::OsString,
     fs::File,
@@ -19,7 +20,11 @@ pub(super) fn policy_path(home: &Path, xdg_config: Option<&Path>) -> PathBuf {
 /// Dispatch release cycles and operator overrides.
 pub(in crate::host_sync) fn run(args: &[OsString]) -> i32 {
     match args {
-        [verb, rest @ ..] if verb == "run" => run_cycle(rest),
+        [verb, rest @ ..] if verb == "run" => {
+            run_cycle(rest, &Env::from_process(), wsl_interop::current, |line| {
+                eprintln!("{line}");
+            })
+        }
         [verb, rest @ ..] if verb == "--clear-bad" => clear_bad(rest),
         _ => 2,
     }
@@ -77,8 +82,12 @@ fn clear_bad(args: &[OsString]) -> i32 {
 }
 
 /// Run one timer cycle with the local rollout policy or an explicit config.
-fn run_cycle(args: &[OsString]) -> i32 {
-    let env = Env::from_process();
+fn run_cycle(
+    args: &[OsString],
+    env: &Env,
+    interop: impl FnOnce() -> Status,
+    warn: impl FnOnce(String),
+) -> i32 {
     let Some(home) = &env.home else {
         eprintln!("FAIL host-sync configuration: HOME is not set");
         return 2;
@@ -130,8 +139,8 @@ fn run_cycle(args: &[OsString]) -> i32 {
             return 1;
         }
     };
-    if let Some(line) = crate::setup::wsl_interop::current().diagnostic(&config.host) {
-        eprintln!("WARN host-sync {line}");
+    if let Some(line) = crate::host_sync::wsl_interop_warning(interop(), || &config.host) {
+        warn(line);
     }
     let mut cycle = Cycle {
         unit_health: Default::default(),
@@ -227,5 +236,52 @@ impl Cycle<'_> {
         {
             eprintln!("FAIL host-sync inbox: {error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rollout warns once using its policy host before running the remaining checks.
+    #[test]
+    fn rollout_warns_for_missing_wsl_interop() {
+        let home = tempfile::tempdir().unwrap();
+        let policy = home.path().join("host-sync.json");
+        std::fs::write(
+            &policy,
+            serde_json::json!({
+                "repo": home.path(),
+                "shared_state": home.path(),
+                "github_repo": "example/repo",
+                "host": "rollout-fixture",
+                "whoami": ["whoami"],
+                "spawn": ["--dry-run"]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let env = Env {
+            home: Some(home.path().to_path_buf()),
+            host_name: Some("process-fixture".into()),
+            xdg_config_home: None,
+            pg_data_dir: None,
+            path: None,
+        };
+        let mut warnings = Vec::new();
+        let code = run_cycle(
+            &["--dry-run".into(), policy.into_os_string()],
+            &env,
+            || Status::Missing,
+            |line| warnings.push(line),
+        );
+        // The fixture lacks a canary, so the cycle still fails its policy check.
+        assert_eq!(code, 1);
+        assert_eq!(
+            warnings,
+            [
+                r#"WARN host-sync rollout-fixture WSLInterop missing. Run sudo "$(command -v plangraph)" setup apply --component wsl-interop"#
+            ]
+        );
     }
 }

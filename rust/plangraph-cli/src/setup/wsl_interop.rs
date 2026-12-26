@@ -7,6 +7,7 @@ use std::path::Path;
 pub(crate) const COMPONENT: &str = "wsl-interop";
 const ENTRY: &str = "WSLInterop";
 const RULE: &str = ":WSLInterop:M::MZ::/init:PF\n";
+const RULE_FILE: &str = "WSLInterop.conf";
 const REPAIR: &str = r#"sudo "$(command -v plangraph)" setup apply --component wsl-interop"#;
 const BINFMT: &str = "/proc/sys/fs/binfmt_misc";
 
@@ -155,13 +156,22 @@ fn report(
     if live == Status::Unreadable {
         return row(2, live.label());
     }
-    if mode == Mode::Check {
-        return row(i32::from(live != Status::Good), live.label());
-    }
-    let rule = config.join("WSLInterop.conf");
-    let persistent = fs::read(&rule).is_ok_and(|bytes| bytes == RULE.as_bytes());
-    if live == Status::Good && persistent {
+    let rule = config.join(RULE_FILE);
+    let persistent = match read_rule(&rule) {
+        Ok(Some(bytes)) if bytes == RULE.as_bytes() => Status::Good,
+        Ok(Some(_)) => Status::Wrong,
+        Ok(None) => Status::Missing,
+        Err(_) => return row(2, "persistent rule unreadable"),
+    };
+    if live == Status::Good && persistent == Status::Good {
         return row(0, live.label());
+    }
+    if mode == Mode::Check {
+        return if live == Status::Good {
+            row(1, &format!("persistent rule {}", persistent.label()))
+        } else {
+            row(1, live.label())
+        };
     }
     if mode == Mode::DryRun {
         return row(
@@ -170,7 +180,7 @@ fn report(
         );
     }
     if !selected {
-        return row(0, &format!("operator step. Run {REPAIR}"));
+        return row(1, &format!("operator step. Run {REPAIR}"));
     }
     if !root {
         return row(1, &format!("requires root. Run {REPAIR}"));
@@ -178,6 +188,16 @@ fn report(
     match install(binfmt, &rule) {
         Ok(()) => row(0, Status::Good.label()),
         Err(error) => row(2, &format!("apply failed: {error}")),
+    }
+}
+
+/// Read only regular rule files and distinguish absence from an unreadable rule.
+fn read_rule(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    crate::atomic::regular(path)?;
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -193,16 +213,21 @@ fn install(binfmt: &Path, rule: &Path) -> io::Result<()> {
         return Err(io::Error::other("binfmt.d must be a directory"));
     }
     let _lock = crate::atomic::lock(rule)?;
-    crate::atomic::regular(rule)?;
     let live = inspect(binfmt);
     if live == Status::Unreadable {
         return Err(io::Error::other("WSLInterop state is unreadable"));
     }
-    if !fs::read(rule).is_ok_and(|bytes| bytes == RULE.as_bytes()) {
-        crate::atomic::stage_replacement(rule, |file| {
-            file.write_all(RULE.as_bytes())?;
-            file.set_permissions(fs::Permissions::from_mode(0o644))
-        })?;
+    match read_rule(rule)? {
+        Some(bytes) if bytes == RULE.as_bytes() => {}
+        previous => {
+            if let Some(bytes) = previous {
+                crate::atomic::backup(rule, &bytes)?;
+            }
+            crate::atomic::stage_replacement(rule, |file| {
+                file.write_all(RULE.as_bytes())?;
+                file.set_permissions(fs::Permissions::from_mode(0o644))
+            })?;
+        }
     }
     if live != Status::Good {
         if !enabled(binfmt)? {

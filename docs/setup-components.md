@@ -24,7 +24,7 @@ sync include it; it prints no row where there is nothing to name.
 
 | Component | Applies to | Check and apply |
 | --- | --- | --- |
-| `wsl-interop` | Linux inside WSL | Checks the live `WSLInterop` handler. Apply repairs its kernel registration and installs its persistent binfmt.d rule. |
+| `wsl-interop` | Linux inside WSL | Checks the live `WSLInterop` handler and its persistent binfmt.d rule. Explicit root apply repairs both. |
 | `linux-packages` | Registered Linux hosts, including Linux under WSL | Checks the installed package state and the required executables on `PATH`. Apply requests the missing packages in one bounded, noninteractive apt transaction with the caller's privileges and checks the result. A busy package manager or failed transaction is retryable. |
 | `land-app` | `coding-vm` | Checks for `land_app.issuer` and a nonempty, owner-only regular file selected by `land_app.key_file` or its existing default. Setup inspects the key file's metadata. The operator provides both inputs. |
 | `keeper-dump-folder` | Hosts with the `keeper` deployment role or the `PG_KEEPER_BACKUP_DIR` setting on their registry entry | Checks that the configured folder is an owner-only directory on the intended drive. Apply creates a missing final directory with mode 0700. |
@@ -67,15 +67,22 @@ reports `out-of-scope`.
 ## WSL executable interop
 
 `plangraph setup check --component wsl-interop` reports `missing`, `wrong`,
-`good` or `unreadable` for the live kernel handler and `not needed` off WSL.
-The explicit component needs no user registry. A full apply reports this root
-step for the operator. Run `sudo "$(command -v plangraph)" setup apply
+`good` or `unreadable` for the live kernel handler and its persistent rule.
+It reports `not needed` off WSL. The setup binary supplies this local kernel
+check so host-sync can still read the deployment manifest during upgrades.
+The explicit component needs no user registry. If the handler or rule needs
+repair, a full apply reports the root step and returns exit code 1 unless
+another error takes precedence. Run `sudo "$(command -v plangraph)" setup apply
 --component wsl-interop` as one command from the account that can find
 `plangraph`.
 
 Apply writes `/etc/binfmt.d/WSLInterop.conf` for systemd-binfmt to load on
-restart. It also repairs and reads back the live registration, with MZ at
-offset zero, interpreter `/init` and flags `PF`. A dry run only reads.
+restart. Before replacing a different rule it saves an owner-only backup
+beside the file as `WSLInterop.conf.plangraph-backup-<timestamp>`.
+Apply also repairs and reads back the live registration, with MZ at offset
+zero, interpreter `/init` and flags `PF`. A dry run only reads.
+
+## Exit codes
 
 Exit code 0 means the selected checks passed or the proposed dry run completed.
 Exit code 1 reports missing requirements, drift or operator inputs that are

@@ -1,6 +1,5 @@
 //! Inspect and repair the requirements declared in the installed deployment manifest.
 use super::Mode;
-use crate::deploy_manifest::setup::SetupKind;
 use crate::deploy_manifest::{roles::resolve_host_roles, setup::SetupComponent, Manifest};
 use pg_worker_core::{
     host_projection::config_dir,
@@ -57,9 +56,7 @@ pub(super) fn run(
     }
     let mut report = Report::default();
     for component in selected {
-        if matches!(component.kind, SetupKind::WslInterop {}) {
-            super::wsl_interop::append(mode, &mut report);
-        } else if !applies(component) {
+        if !applies(component) {
             report.1.push(format!("{} out-of-scope", component.name));
         } else {
             #[cfg(target_os = "linux")]

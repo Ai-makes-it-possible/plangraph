@@ -666,11 +666,6 @@ not_deployed = "docs/SESSION-LIFECYCLE.md: its timer and Stop hook are not enabl
 
 # Fleet setup checks local requirements using the same release inventory.
 [[setup_component]]
-name = "wsl-interop"
-selector = { platform = "linux", roles = ["all"] }
-kind = { type = "wsl-interop" }
-
-[[setup_component]]
 name = "linux-packages"
 selector = { platform = "linux", roles = ["all"] }
 [setup_component.kind]

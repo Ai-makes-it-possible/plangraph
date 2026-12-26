@@ -182,6 +182,12 @@ Doctor restores the inherited PATH after its checks, including on exceptions.
 
 ## Fleet tools PATH verification (`host-sync`)
 
+On WSL, the Rust fleet tool check and scheduled rollout print `WARN host-sync`
+with the host name and the state of the live `WSLInterop` handler when it needs
+attention. Both continue their normal work. Follow the
+[root setup instructions](setup-components.md#wsl-executable-interop) to repair
+the handler on the named host.
+
 ### Scheduled Rust rollout
 
 The controller runs `plangraph host-sync run --dry-run [CONFIG]` before

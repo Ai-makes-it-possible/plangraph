@@ -1,4 +1,5 @@
 //! Verify and repair the PATH entries of handoff-check and the fleet tools.
+use crate::setup::wsl_interop::{self, Status};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -165,18 +166,13 @@ pub fn cli_main() -> i32 {
 
 /// Report WSL interop and reconcile the local fleet tools and launch policy.
 pub fn sync(options: &Options, env: &Env) -> (i32, Vec<String>) {
+    sync_with_interop(options, env, wsl_interop::current())
+}
+
+/// Reconcile local tools using the supplied observation of the kernel handler.
+fn sync_with_interop(options: &Options, env: &Env, interop: Status) -> (i32, Vec<String>) {
     let mut lines = Vec::with_capacity(FLEET_TOOLS.len());
-    let interop = crate::setup::wsl_interop::current();
-    if !matches!(
-        interop,
-        crate::setup::wsl_interop::Status::NotNeeded | crate::setup::wsl_interop::Status::Good
-    ) {
-        lines.extend(
-            interop
-                .diagnostic(&local_host(env))
-                .map(|line| format!("WARN host-sync {line}")),
-        );
-    }
+    lines.extend(wsl_interop_warning(interop, || local_host(env)));
     lines.push(muse_check(env.path.as_deref(), env.home.as_deref()));
     let mut missing = Vec::new();
     let mut policy_failed = false;
@@ -260,6 +256,16 @@ pub fn sync(options: &Options, env: &Env) -> (i32, Vec<String>) {
     }
 
     (i32::from(failed || policy_failed || checker_failed), lines)
+}
+
+/// Format the warning for either host-sync entry point, resolving identity only for a fault.
+fn wsl_interop_warning<H: AsRef<str>>(status: Status, host: impl FnOnce() -> H) -> Option<String> {
+    if matches!(status, Status::Good | Status::NotNeeded) {
+        return None;
+    }
+    status
+        .diagnostic(host().as_ref())
+        .map(|line| format!("WARN host-sync {line}"))
 }
 
 /// Use the configured host identity, falling back to the kernel's host label.

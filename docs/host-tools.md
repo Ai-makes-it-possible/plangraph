@@ -19,12 +19,6 @@ ledger, because `--cleanup-free-bytes` counts up to half of the filesystem only.
 and writes the configured floor for hosts with Windows memory placement.
 See [the WSL rollout notes](operations/worker-disks.md#wsl-cache-guard).
 
-### WSL interop warnings
-
-On WSL, host-sync and the `host.wsl-interop` oversight check name the computer,
-the state of `WSLInterop` and the [root setup command](setup-components.md#wsl-executable-interop)
-in one warning. Host-sync continues its normal checks.
-
 Record `host-sync --check-protoc` on each worker and repeat it after installing
 well-known includes that match system protoc. Temporal builds use the SDK's
 vendored descriptor compiler. Verify the Dell worker build with its shared target.
@@ -956,6 +950,12 @@ See the [host release runbook](../deploy/systemd/README.md#host-release-binaries
 
 On Unix, the released `plangraph` binary includes `plangraph owner serve`, built with `hyper`,
 `hyper-util` and `http-body-util`; see [owner web](owner-web.md).
+
+### WSL interop warnings
+
+On WSL, host-sync and the `host.wsl-interop` oversight check name the computer,
+the state of `WSLInterop` and the [root setup command](setup-components.md#wsl-executable-interop)
+in one warning. Host-sync continues its normal checks.
 
 ## Writer PostgreSQL test readiness
 
