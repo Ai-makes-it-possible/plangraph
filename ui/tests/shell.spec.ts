@@ -22,6 +22,7 @@ test("UI-FLOW-TESTS: frame with page names, search, path, build stamp and data a
   await page.goBack()
   await expect(page.getByTestId("path")).toHaveText("Projects")
 
+  await expect(page.getByTestId("project-row").first()).toBeVisible()
   await noSidewaysOverflow(page)
   await touchTargets(page)
 })
@@ -62,10 +63,51 @@ test("WEB-SERVE-FOLDER: an old address, a step further and Back ends at the new 
 })
 
 test("data older than 15 minutes is marked", async ({ app, page }) => {
-  app.files["plan.json"] = plan(undefined, { generated: new Date(Date.now() - 16 * 60_000).toISOString() })
+  app.files["plan.json"] = plan(undefined, { keeper_read_at: new Date(Date.now() - 16 * 60_000).toISOString() })
   await app.open()
   await expect(page.getByTestId("data-age")).toHaveAttribute("data-stale", "true")
   await expect(page.getByTestId("data-age")).toContainText("16 min old")
+})
+
+test("an unchanged plan stays fresh until the Keeper read is older than 15 minutes", async ({ app, page }) => {
+  const generated = new Date(Date.now() - 2 * 3600_000).toISOString()
+  app.files["plan.json"] = plan(undefined, { generated })
+  await app.open()
+  await expect(page.getByTestId("data-age")).toHaveAttribute("data-stale", "false")
+  await expect(page.getByTestId("build-stamp")).toHaveAttribute("title", `Plan last changed ${generated}`)
+  app.files["plan.json"] = plan(undefined, { generated, keeper_read_at: new Date(Date.now() - 16 * 60_000).toISOString() })
+  await page.reload()
+  await expect(page.getByTestId("data-age")).toHaveAttribute("data-stale", "true")
+  await expect(page.getByTestId("data-age")).toContainText("16 min old")
+})
+
+test("the header and page navigation keep the space used before Telemetry and the read stamp", async ({ app, page }, info) => {
+  const width = { desktop: 1400, laptop: 1024, phone: 390 }[info.project.name]!
+  await page.setViewportSize({ width, height: page.viewportSize()!.height })
+  await app.open()
+  await expect(page.getByTestId("build-stamp")).toBeVisible()
+  const header = page.locator("header")
+  const navigation = page.getByRole("navigation", { name: "Pages", exact: true })
+  expect((await header.boundingBox())?.height).toBe(57)
+  expect((await navigation.boundingBox())?.height).toBe(width === 390 ? 57 : 40)
+  expect(await header.getByRole("navigation", { name: "Pages", exact: true }).count()).toBe(width === 390 ? 0 : 1)
+  await expect(navigation.getByRole("link", { name: "Decisions", exact: true })).toHaveAttribute("title", "Decisions")
+  await noSidewaysOverflow(page)
+  if (width === 1024) {
+    // The graph gesture tests shrink the laptop viewport by 60 px during a layout.
+    await page.setViewportSize({ width: width - 60, height: page.viewportSize()!.height })
+    await expect(header.getByRole("navigation", { name: "Pages", exact: true })).toBeVisible()
+    expect((await header.boundingBox())?.height).toBe(57)
+    expect((await navigation.boundingBox())?.height).toBe(40)
+  }
+})
+
+test("with only a snapshot time the Keeper stamp says last check unknown", async ({ app, page }) => {
+  const generated = new Date(Date.now() - 2 * 3600_000).toISOString()
+  app.files["plan.json"] = plan(undefined, { generated, keeper_read_at: null })
+  await app.open()
+  await expect(page.getByTestId("data-age")).toHaveText("Last check unknown")
+  await expect(page.getByTestId("data-age")).toHaveAttribute("data-stale", "false")
 })
 
 test("UI-FLOW-TESTS: a missing or broken plan gives a plain sentence", async ({ app, page }) => {

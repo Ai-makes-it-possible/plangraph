@@ -194,6 +194,30 @@ fn a_profile_sets_url_token_file_pythonpath_and_timeout() {
         .contains(&("PG_URL".into(), "http://other.invalid:2".into())));
 }
 
+/// The profile reaches both native text adapters even without the compatibility script.
+#[cfg(unix)]
+#[test]
+fn profile_routes_scope_and_batch_heartbeat_to_native_text_adapters() {
+    let (dir, cfg) = world(true);
+    let home = dir.path();
+    fs::remove_file(home.join("checkout/src/plangraph/keeper/cli.py")).unwrap();
+    for args in [
+        vec!["whoami"],
+        vec!["heartbeat-batch", "--claim", "demo:ITEM", "4"],
+    ] {
+        let invocation = plan(home, &cfg, "plan-order", &strings(&args), home).unwrap();
+        assert_eq!(
+            invocation.program,
+            std::env::current_exe().unwrap().to_string_lossy()
+        );
+        assert_eq!(
+            &invocation.args[..5],
+            ["keeper-policy", "client", "--python", "python3", "--"]
+        );
+        assert_eq!(invocation.args[5..], args);
+    }
+}
+
 /// Role-scoped previews resolve caller-relative files and run the native client with profile credentials.
 #[test]
 fn role_scoped_preview_routes_abbreviations_and_global_options() {

@@ -173,8 +173,7 @@ compare_counts() {
     [ -n "$t" ] || continue
     line="$s"$'\t'"$t"
     if [ "$s" = public ]; then name="$t"; else name="$s.$t"; fi
-    printf '%s\n' "$restored_tables" | grep -Fxq -- "$line" ||
-      fail "table $name missing from restored database"
+    grep -Fxq -- "$line" <<<"$restored_tables" || fail "table $name missing from restored database"
     sc="$(table_count "$SRC_DSN" "$s" "$t")" || fail "counting $name in the source failed"
     dc="$(table_count "$RESTORED_DSN" "$s" "$t")" || fail "counting $name in the restore failed"
     [ "$sc" = "$dc" ] || fail "count mismatch for table $name: source=$sc restored=$dc"
@@ -186,8 +185,7 @@ compare_counts() {
     [ -n "$t" ] || continue
     line="$s"$'\t'"$t"
     if [ "$s" = public ]; then name="$t"; else name="$s.$t"; fi
-    printf '%s\n' "$src_tables" | grep -Fxq -- "$line" ||
-      fail "unexpected table $name present in restore but not in source"
+    grep -Fxq -- "$line" <<<"$src_tables" || fail "unexpected table $name present in restore but not in source"
   done <<<"$restored_tables"
 
   if [ "$TOTAL_ROWS" = 0 ]; then

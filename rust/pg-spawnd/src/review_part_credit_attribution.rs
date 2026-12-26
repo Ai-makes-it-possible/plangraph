@@ -194,7 +194,11 @@ pub(super) fn attribution(
         blocking |= is_blocking;
         let (mut candidates, exact) =
             candidates(admission, index, &finding.path, Some(finding.line));
-        let in_scope = part.paths.contains(&finding.path);
+        // An unchanged reader is no path of the part; its pinned edge puts it in scope.
+        let in_scope = part.paths.contains(&finding.path)
+            || reader_edges(admission, index, &finding.path)
+                .next()
+                .is_some();
         if !in_scope || candidates.is_empty() {
             candidates.extend(affected(admission, index, part));
         }

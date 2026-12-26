@@ -57,11 +57,63 @@ gh api --method POST "repos/$REPO/actions/runners/remove-token" --jq .token > "$
 sudo plangraph runner unregister --token-file "$runner_token" --config ci-runners.toml
 ```
 
+## Disposable container runner
+
+Run `plangraph runner container serve --config FILE` on Linux as the account with
+Docker access and an authenticated `gh` login with repository administration write
+access. Use one service instance for the repository and keep it private and
+closed to forks while the service runs. The
+[example config](container-runner.example.toml) lists every required key. Set a
+dedicated workflow label, distinct local image tags, a positive Docker memory limit,
+a process limit, CPU quota and the DNS names the jobs need. A leading dot allows
+the named domain and its subdomains. Prefer individual names, including those for
+artifact storage, and use suffixes only where the names vary.
+
+- Before each registration, GitHub must report private visibility, disabled
+  forking and zero existing forks. A missing, unreadable or ineligible answer
+  exits nonzero. The GitHub JIT endpoint creates one registration with the one
+  configured label.
+- The service builds both digest-pinned images from the Dockerfiles in `setup/`.
+  The runner joins an internal IPv4 bridge in isolated gateway mode. Squid
+  alone also joins an outer bridge. It accepts only CONNECT to port 443 for
+  the configured names and checks their resolved addresses for private,
+  loopback, link-local and carrier-grade NAT ranges.
+- Docker runs each job as the unprivileged `runner` user with all capabilities
+  dropped, no privilege escalation, memory and swap capped together, a
+  process limit, a CPU quota and low CPU shares. The job has a fresh filesystem
+  with no host directory, volume or Docker socket attached. Docker injects
+  the proxy address and the JIT value. The Docker client receives the JIT value
+  through its environment and its arguments contain only the variable name.
+  Service and Docker logs omit the value.
+- When the container exits, Docker removes it. The service reconciles the JIT
+  registration before requesting the next one. Failures back off from one
+  second to one minute. SIGTERM stops and removes the container, deletes its
+  registration if it still exists, and removes the proxy and both bridges.
+  Cleanup failures are reported with the runner identifier.
+
+A job step can read its GitHub job token and the one-job registration material
+inside its own container. The registration cannot receive a second job.
+The proxy controls destinations. Data the job sends to an allowed endpoint can
+leave the container.
+
+The account needs a Docker Engine that supports isolated bridge gateway mode and
+enforces the requested cgroup limits. The service requires no sudo or host firewall
+step. The optional user unit template
+`deploy/systemd/plangraph-container-runner@.service` adds low CPU scheduling
+priority and reads `~/.config/plangraph/container-runner-INSTANCE.toml`. Existing
+profiles leave the template uninstalled.
+
 ## Merge-queue canary and pool
 
 On protected `main`, dispatch `ci-queue-support.yml` with `operation=canary` and one slot from the JSON object in `CI_QUEUE_CANARY_LABELS`. The hosted resolver runs `plangraph runner canary-label SLOT` and supplies one scalar label to a job that checks the Linux listener, its user ID and what the Rust archive needs (see below); a runner that lacks any of it fails the canary and gets no pool label. The canary job's name states the version of its checks, and the refresh accepts only the present one: a run ID recorded under an older version fails the refresh, so dispatch a new canary for each slot and replace every ID. Record its green workflow run ID in the JSON array `CI_QUEUE_CANARY_RUNS`. Begin with one enrollment and add the second only after a green merge-group run whose `postgres-fixtures-build` job ran on the first. The pool record states the version of the canary checks its runners have passed. A record without that version, or with another one, places no job: after the checks change, merge runs stay on GitHub's runners until a runner has passed the new canary, its run ID is recorded and the pool is refreshed. Slots without a new canary stay out of the pool.
 
-The `ci-queue-runner-admin` Actions environment must allow deployments from the `main` branch only. It contains the repository-scoped `CI_QUEUE_RUNNER_ADMIN_TOKEN` with Actions read, Administration write and Variables write permissions. The hosted refresh job runs `plangraph runner refresh-pool` every ten minutes and on `operation=refresh`. It joins the pinned successful canary attempt and job to the current runner's ID and label (GitHub lists a registration without default labels with the system `unknown`; that is accepted, because the canary job itself checks for Linux), then assigns `CI_QUEUE_POOL_LABEL` (a configurable scalar beginning `plangraph-queue-`). It revokes that label from ineligible registrations and writes the resulting IDs, canary job IDs, online flags and 15-minute validity window to `CI_QUEUE_LINUX_POOL`. A missing or offline qualified enrollment fails the supplemental refresh after publishing the updated pool state. Subscribe to failures for this workflow as the offline-runner alarm.
+Run `plangraph runner refresh-pool` every ten minutes from a single trusted landing host using the binary built from protected `main`. Set `GITHUB_REPOSITORY`, `GITHUB_REPOSITORY_ID`, `CI_QUEUE_CANARY_LABELS`, `CI_QUEUE_CANARY_RUNS` and `CI_SELF_HOSTED` from the repository settings. Authenticate `gh` with a repository-scoped credential with Actions read, Administration write and Variables write permissions.
+
+To switch publishers, copy `CI_QUEUE_POOL_LABEL` to the landing host's refresh environment and clear that repository variable to disable new hosted refresh jobs. Wait for any queued or running hosted refresh job to finish before the first landing-host refresh so the prior publisher cannot overwrite its record. Check that the first local run published `CI_QUEUE_LINUX_POOL` before starting the periodic refresh. The canary dispatch uses `CI_QUEUE_CANARY_LABELS` and can still run.
+
+The landing host reads the site host registry (`PG_LANDING_HOSTS` can override the path). Add each approved per-runner label to the `aliases` of the registry entry for its computer. When several runner registrations share a machine, put all their labels on that same entry. The refresh uses the fleet capacity probe, including its existing SSH routes for remote hosts, and the CPU load cutoff from the host's placement profile. It excludes runners at or above the cutoff and runners with no usable reading. The refresh log lists each exclusion by runner label and ID and records the reason as `host_overloaded` or `load_unavailable`. A missing reading also fails the command, so a wrong alias or an inventory-only entry shows; the entry must be a work host. When load excludes every qualified runner, the record is empty and those runners keep the shared label for jobs that were handed out before. A publisher on a computer without a host registry, such as the hosted refresh job, does not judge load and logs `load_judged: false`.
+
+The refresh joins each pinned successful canary attempt and job to the current runner ID and label. It accepts the system `unknown` for registrations without default labels because the canary itself checks for Linux. It reconciles `CI_QUEUE_POOL_LABEL` (a scalar beginning `plangraph-queue-`), revokes it from excluded registrations and publishes the read-back IDs, canary job IDs, online flags and 15-minute validity window to `CI_QUEUE_LINUX_POOL`. A missing or offline qualified enrollment still fails the refresh after publication. Monitor the landing host's refresh command for failures. If load excludes every online runner, the refreshed record sends new merge runs to GitHub's runners.
 
 Enable `CI_SELF_HOSTED=1` after the first refresh. Clear the stale `CI_LINUX_RUNNER_LABELS` setting before enabling the pilot so legacy Linux jobs stay hosted. The comparison-base program resolves placement from the record and the exact same-repository candidate. Unverified queue membership, expired or invalid records, and an unavailable pool select `ubuntu-24.04`. GitHub's attempt jobs endpoint records which runner executed the job, when it was created and when it started and finished. Join those timestamps with the placement reason in the hosted selector log. If a runner vanishes after scheduling, its job fails; revoke its eligibility and retry through the merge queue with a new selection.
 
@@ -81,7 +133,7 @@ The archives built by `rust` and `postgres-fixtures-build` run in jobs on other 
 
 - bubblewrap with unprivileged user namespaces (the archive step fails without it; it is not in the default `apt_packages`);
 - the glibc version of `ubuntu-24.04` (2.39), because binaries built on the runner run in hosted jobs;
-- Python 3.12 and 3.14 in the tool cache, because the seeded `Python` folder is read-only. The pool jobs set up 3.12; 3.14 is what the test shards set up, and the canary still asks for it.
+- Python 3.12 in the tool cache, because the seeded `Python` folder is read-only. It is the only version the pool jobs set up; a test fails when a pool job sets up a version the canary does not ask for. The test shards also use 3.14, but in the merge queue they run only at GitHub. A canary that ended green while it still asked for 3.14 stays valid.
 
 ### What a pool run leaves on the computer
 

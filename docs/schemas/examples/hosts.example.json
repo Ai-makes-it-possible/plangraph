@@ -69,6 +69,7 @@
       },
       "session_mb": 4096,
       "roles": ["implement", "session"],
+      "serves": { "harnesses": ["claude", "codex"], "gateway": false },
       "repos": {
         "plangraph": {
           "root": "C:\\fleet\\workstation\\repos\\plangraph",

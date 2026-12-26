@@ -120,6 +120,7 @@ impl Sweep<'_> {
             .then(|| replaced(pid, self.home, &self.manifest))
             .transpose()?
             .flatten();
+        let replaced = stale.as_ref().map(|(_, why)| why.clone());
         let (name, why) = match stale {
             Some((name, why)) => (Some(name), why),
             None if transient => (None, "is the hand-started transient unit".to_owned()),
@@ -145,7 +146,7 @@ impl Sweep<'_> {
         if asked {
             let end = Limit::new().end();
             verdict::ready(self.home, main_pid(unit)?, end, self.restarts)
-                .map_err(|unready| unready.why)?;
+                .map_err(|unready| unready.left(unit, replaced.as_deref(), self.restarts))?;
         }
         Ok(())
     }

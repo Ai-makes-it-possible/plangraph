@@ -2,8 +2,9 @@ use super::*;
 use crate::oversight::clock::FakeClock;
 use crate::oversight::config::{self, Check};
 use crate::oversight::inbox::Store;
+use crate::oversight::outbox::deliver;
 use crate::oversight::probe_fake::FakeProbe;
-use crate::oversight::runner::{deliver, run_checks, RunReport, Runtime};
+use crate::oversight::runner::{run_checks, RunReport, Runtime};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -44,14 +45,18 @@ fn checked(store: &Store, probe: FakeProbe, now: i64) -> Result<RunReport, Strin
 fn given(store: &Store, probe: FakeProbe, now: i64, answer: Result<(), String>) -> Vec<String> {
     let report = checked(store, probe, now).unwrap();
     let mut lines = Vec::new();
-    let unrecorded = deliver(store, &report.urgent, |_, message| {
+    let mut send = |_: &str, message: &str| {
         let summary = message.splitn(4, ' ').nth(3).unwrap();
         if summary.contains("pg-merge-close") {
             lines.push(summary.to_owned());
         }
         answer.clone()
-    });
-    assert!(unrecorded.is_empty());
+    };
+    // One line in each delivery: these cases follow each cause, not how lines share a message.
+    for line in &report.urgent {
+        let one = std::slice::from_ref(line);
+        assert!(deliver(store, one, now, &mut send, &mut |_| ()).is_empty());
+    }
     lines
 }
 
@@ -239,7 +244,7 @@ fn an_older_receipt_does_not_replace_a_newer_one() {
         let older = checked(&store, unread(), 1000).unwrap();
         let newer = checked(&store, probe(), newer_at).unwrap();
         for report in [newer, older] {
-            assert!(deliver(&store, &report.urgent, |_, _| Ok(())).is_empty());
+            assert!(deliver(&store, &report.urgent, 1300, |_, _| Ok(()), &mut |_| ()).is_empty());
         }
         assert_eq!(sent(&store, probe(), 1600), NONE, "{newer_at}");
     }
@@ -300,7 +305,7 @@ fn an_older_partial_receipt_leaves_the_full_line_due() {
     let older = checked(&store, unread(), 1000).unwrap();
     // This run is killed before its send.
     checked(&store, probe(), 1300).unwrap();
-    assert!(deliver(&store, &older.urgent, |_, _| Ok(())).is_empty());
+    assert!(deliver(&store, &older.urgent, 1300, |_, _| Ok(()), &mut |_| ()).is_empty());
     let late = format!("recovered: {READ}");
     assert_eq!(sent(&store, recovered(), 1600), [late]);
 }

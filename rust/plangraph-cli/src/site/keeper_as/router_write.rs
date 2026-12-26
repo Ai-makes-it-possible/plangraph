@@ -73,7 +73,13 @@ pub(in crate::site) fn lift(
 }
 
 /// Post one router write under the profile's time limit and print the reply.
-fn send(home: &Path, cfg: &SiteConfig, role: &str, verb: &str, body: Value) -> Result<i32, String> {
+pub(super) fn send(
+    home: &Path,
+    cfg: &SiteConfig,
+    role: &str,
+    verb: &str,
+    body: Value,
+) -> Result<i32, String> {
     let (env, timeout) = profile_env(home, cfg, role)?;
     let max_time_secs =
         u32::try_from(timeout.as_secs()).map_err(|_| "keeper timeout out of range")?;

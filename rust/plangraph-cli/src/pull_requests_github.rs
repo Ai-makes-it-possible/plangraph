@@ -347,22 +347,38 @@ pub(crate) fn merge_queue(gh: &mut dyn Github, slug: &str) -> Result<BTreeMap<u6
         .collect()
 }
 
+/// The head commit one queue entry names; `None` while GitHub has not built it.
+fn entry_commit(node: &Value) -> Result<Option<String>, String> {
+    let invalid = || "invalid merge queue entry".to_owned();
+    match node.get("headCommit") {
+        Some(Value::Null) => Ok(None),
+        Some(commit) => Ok(Some(commit["oid"].as_str().ok_or_else(invalid)?.to_owned())),
+        None => Err(invalid()),
+    }
+}
+
+/// The numbers in the merge queue of main, each with its head commit.
+pub(crate) fn merge_queue_heads(
+    gh: &mut dyn Github,
+    slug: &str,
+) -> Result<BTreeMap<u64, Option<String>>, String> {
+    connection(gh, QUEUE, slug, &["mergeQueue", "entries"])?
+        .iter()
+        .map(|node| {
+            let number = node["pullRequest"]["number"].as_u64();
+            let number = number.ok_or("invalid merge queue entry")?;
+            Ok((number, entry_commit(node)?))
+        })
+        .collect()
+}
+
 /// The head commits of the entries in the merge queue of main.
 pub(crate) fn merge_queue_commits(
     gh: &mut dyn Github,
     slug: &str,
 ) -> Result<BTreeSet<String>, String> {
-    let mut commits = BTreeSet::new();
-    for node in connection(gh, QUEUE, slug, &["mergeQueue", "entries"])? {
-        // An entry that GitHub has not built yet names no commit.
-        match node.get("headCommit") {
-            Some(Value::Null) => {}
-            Some(commit) => {
-                let oid = commit["oid"].as_str().ok_or("invalid merge queue entry")?;
-                commits.insert(oid.to_owned());
-            }
-            None => return Err("invalid merge queue entry".into()),
-        }
-    }
-    Ok(commits)
+    connection(gh, QUEUE, slug, &["mergeQueue", "entries"])?
+        .iter()
+        .filter_map(|node| entry_commit(node).transpose())
+        .collect()
 }

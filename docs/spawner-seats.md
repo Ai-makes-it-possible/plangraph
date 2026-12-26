@@ -211,3 +211,19 @@ A guard-rejected pass records FAIL without contributing a family vote. A seat
 that could not read the diff or run tools leaves its scope eligible for a spare.
 An outstanding seat defers joined approval. The manifest and reviewed head
 stay bound to every attempt.
+
+## Consecutive silent reviews
+
+Automatic Rust review routing omits a leg after three consecutive silent reviews.
+A review is silent when its reason is `no_verdict` or starts with `no_verdict:`,
+or it completed with the result `empty_reply` or `missing_verdict`. Only a
+completed review that is not silent and whose review status is not `no_verdict`
+resets the streak. Every other ending neither counts nor resets. Each durable
+local run ID counts once. The three silent reviews must end within 24 hours of
+one another, and suppression lasts 24 hours from the latest of them.
+An omitted leg has a `no_verdict_leg` entry in `skipped`, with its expiry.
+Its seat and coverage go to the next remaining leg of another family than the
+covered writers and the other seat, from the smart alternates where the plan
+names them. Families are compared by keeper family (`gpt` and `openai` are one).
+Without such a leg, or when the keeper family table cannot be read, the seat is
+dropped and the review is refused as missing that family.

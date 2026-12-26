@@ -458,7 +458,7 @@ fn the_command_builds_nothing_while_main_is_red_or_pending_and_otherwise_writes_
     };
     let tip = job.base.clone();
     for (state, word) in [
-        (State::Red { blocking: vec![] }, "main_red"),
+        super::train_tests::named_red(),
         (State::Pending, "main_pending"),
     ] {
         let err = build_train(&job, &state, &tip).unwrap_err();

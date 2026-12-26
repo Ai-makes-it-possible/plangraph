@@ -1,6 +1,51 @@
+use pg_worker_core::run::record::{new_run_id, run_dir, valid_run_id};
+use serde_json::Value;
+use std::path::Path;
+
+/// The start of the name of a review ticket in a native writer's run folder.
+const TICKET: &str = "review-ticket-";
+
+/// The native driver's proof that it started a review of `head`: a file in its own run folder.
+/// Returns the file name, which the review card carries.
+pub(crate) fn issue_ticket(folder: &Path, head: &str) -> std::io::Result<String> {
+    let name = format!("{TICKET}{}", new_run_id());
+    std::fs::write(folder.join(&name), head)?;
+    Ok(name)
+}
+
+/// Whether the card names a ticket for `head` in the run folder of a live native writer of this
+/// state. A card is caller input, so its `native_writer_run` text alone proves nothing.
+pub(crate) fn driver_started(state: &Path, card: &Value, head: &str) -> bool {
+    let (Some(run), Some(ticket)) = (
+        card["native_writer_run"].as_str(),
+        card["native_review_ticket"].as_str(),
+    ) else {
+        return false;
+    };
+    let Ok(folder) = run_dir(state, run) else {
+        return false;
+    };
+    ticket.strip_prefix(TICKET).is_some_and(valid_run_id)
+        && crate::records::read_record_file(&folder.join("record.json")).is_ok_and(|record| {
+            record["run_kind"] == "native-codex"
+                && matches!(record["status"].as_str(), Some("running" | "waiting"))
+                && record["ended"].is_null()
+        })
+        && std::fs::read_to_string(folder.join(ticket)).is_ok_and(|named| named == head)
+}
+
 /// Return the last standalone test report, ignoring Markdown examples.
 pub(crate) fn tests_line(text: &str) -> Option<&str> {
     test_report(text).map(|(_, body)| body)
+}
+
+/// The report that says no test ran, or `None` when the answer reports a test run.
+pub(crate) fn gap(text: &str) -> Option<&str> {
+    reported(text).is_none().then(|| {
+        tests_line(text)
+            .filter(|line| !line.is_empty())
+            .unwrap_or("none: reviewer supplied no test result")
+    })
 }
 
 pub(crate) fn required(leg: &serde_json::Value) -> bool {

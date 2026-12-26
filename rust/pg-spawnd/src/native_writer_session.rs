@@ -83,24 +83,28 @@ pub(super) fn execute_with_disk_guard(
     disk_guard: impl Fn() -> Result<(), String>,
     probe: impl FnOnce(&Host, &Path, &Command) -> Result<(), String>,
 ) -> Result<String, String> {
-    let _guard = crate::writer_control::mutation_guard(&host.record_path)?;
-    // The caller PATH recorded at admission selects Codex for every launch and resume.
-    let codex = crate::native_writer_tool::resolve(host.tool_path.as_ref(), &host.cwd)?;
     let directory = host
         .record_path
         .parent()
         .ok_or("record directory missing")?;
-    match fs::remove_file(language_refusal_path(host, directory)) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(format!("clear writer language refusal: {error}")),
-    }
+    // The run's log exists for every turn asked for, also one refused while taking its leases.
     let log_path = directory.join("native.log");
     let log = fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&log_path)
         .map_err(|e| e.to_string())?;
+    let _guard = host.lock_worktree(super::lease_wait::Needs {
+        target: true,
+        ..Default::default()
+    })?;
+    // The caller PATH recorded at admission selects Codex for every launch and resume.
+    let codex = crate::native_writer_tool::resolve(host.tool_path.as_ref(), &host.cwd)?;
+    match fs::remove_file(language_refusal_path(host, directory)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("clear writer language refusal: {error}")),
+    }
     let log_start = log.metadata().map_err(|e| e.to_string())?.len();
     let mut command = host.writer_command(&codex, session, directory)?;
     let pin = host.cargo_build()?;

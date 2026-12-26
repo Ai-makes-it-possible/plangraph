@@ -1,6 +1,6 @@
 //! The effects of one launch, behind a trait so a tick can be driven without them.
 use super::{ClaimError, NoStart, Policy, Run, Task};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 /// HTTP claim result carries its epoch through compensation; no priority writes.
@@ -82,5 +82,26 @@ pub trait Launch {
         _batch: &[String],
     ) -> Result<Option<String>, String> {
         Ok(None)
+    }
+}
+
+/// The card a launch sends: it names the claims the feeder holds, so that the writer's lane
+/// guard adopts them instead of refusing its own keys.
+pub(super) fn launch_card(card: &Value, claims: &BTreeMap<String, u64>) -> Value {
+    let mut sent = card.clone();
+    sent["claim_epochs"] = json!(claims);
+    sent
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_launch_card_names_the_claims_the_feeder_holds() {
+        let claims = BTreeMap::from([("plangraph:A".to_owned(), 19)]);
+        let card = launch_card(&json!({"item_keys":["plangraph:A"]}), &claims);
+        assert_eq!(card["claim_epochs"], json!({"plangraph:A":19}));
+        assert_eq!(card["item_keys"], json!(["plangraph:A"]));
     }
 }

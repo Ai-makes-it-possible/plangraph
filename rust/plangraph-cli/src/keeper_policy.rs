@@ -1,5 +1,9 @@
 //! Policy for verified evidence assembled by Keeper.
 
+#[cfg(unix)]
+mod claim_activity;
+#[cfg(unix)]
+mod claim_watchdog;
 pub(crate) mod decision_parts;
 pub mod deploy_hold;
 mod deploy_pending;
@@ -15,6 +19,7 @@ mod refresh_observations;
 pub(crate) mod refresh_preview;
 #[cfg(unix)]
 mod spec_gate;
+mod watch_report;
 #[cfg(unix)]
 #[doc(hidden)]
 pub use refresh_preview::deployment::selected_snapshot;
@@ -145,6 +150,13 @@ fn question_report() -> i32 {
 
 /// Read internal Keeper facts on stdin and return the JSON policy result.
 pub fn run(args: &[String]) -> i32 {
+    #[cfg(unix)]
+    if args
+        .first()
+        .is_some_and(|action| action == "claim-watchdog")
+    {
+        return claim_watchdog::run(&args[1..]);
+    }
     #[cfg(unix)]
     if args.first().is_some_and(|action| action == "client") {
         return refresh_preview::client(&args[1..]).unwrap_or_else(|error| {

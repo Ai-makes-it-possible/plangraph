@@ -87,7 +87,7 @@ pub(crate) fn publish(dir: &Path, tick: &Value, shadow: bool) -> Result<(), Stri
 }
 
 /// Append one whole line to a regular file, after closing a line that an earlier tick left torn.
-fn append(path: &Path, line: &str) -> io::Result<()> {
+pub(crate) fn append(path: &Path, line: &str) -> io::Result<()> {
     crate::atomic::regular(path)?;
     let mut file = fs::OpenOptions::new()
         .create(true)

@@ -52,6 +52,36 @@ a commit derives a fresh view. The signed file is published on the normal
 startup and writer schedule. A repeated file attempt repairs incomplete pairs
 from the prepared artifact.
 
+## HTTP compression
+
+The Keeper sends gzip when `Accept-Encoding` permits it. An explicit `gzip;q=0`
+refuses gzip even when a wildcard allows other encodings. Successful snapshot
+responses include `Vary: Accept-Encoding`. Decompression yields the exact bytes
+the same view would return without gzip. Error responses and signed files stay
+plain.
+
+The first gzip reader compresses the full snapshot once per kept generation,
+outside the writer lock. Filtered JSON and text use the bounded per-generation
+view cache. A view that is evicted can be rebuilt on a later request.
+
+Feeder snapshot GETs use curl's `--compressed` and fall back to a plain request
+within the original budget if curl cannot initialize with it. The Keeper
+clients in CI Watch also accept gzip. A feeder and Keeper from different
+releases can still exchange plain snapshots. The feeder request limit is 20 seconds.
+
+The cache keeps one generation: the newest successful one by event number, also
+when commits overtook it during its build. A request keeps the first head it saw
+over all its retries and takes any finished generation that reaches it: the same
+whole head, a higher event number, or the same event from a reader that started
+after that first read. The file writer follows the same rule.
+
+`max_age=N` (1 to 600 seconds, otherwise HTTP 400) serves the kept generation at
+once, without a wait or a build, when its reader started at most N seconds ago.
+It is for readers that only choose or count work, since the Keeper refuses a
+stale choice at the claim. The feeder sends `max_age=60` for its ready-review
+count and its inventory read. The inventory read stays strict while a granted
+start has no settled outcome, because its reconcile can release a claim.
+
 After the deployment migration, a changed deployment row also starts a new
 generation at the same head, so the next HTTP request serves it. The signed
 file follows on the next scheduled write.

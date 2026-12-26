@@ -1,103 +1,31 @@
 //! A checkout with a real remote, stored GitHub answers and stored review records.
 use super::super::{tick, Ctx, World};
-use crate::{
-    ci_watch::github::Github,
-    land::main_state::{Answer, State},
-};
+#[path = "forge.rs"]
+pub(in crate::land_queue) mod forge;
+use crate::land::main_state::{Answer, State};
+use forge::Forge;
 use pg_worker_core::git_test_support;
 use serde_json::{json, Value};
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
 };
 
-pub(super) const ITEM: &str = "plangraph:DEMO-ITEM";
-const SLUG: &str = "fleet/plangraph";
+pub(in crate::land_queue) const ITEM: &str = "plangraph:DEMO-ITEM";
+pub(in crate::land_queue) const SLUG: &str = "fleet/plangraph";
 const GATES: &str = "GATE_PATHS: tuple[str, ...] = (\n    \"deploy/*\",\n)\n";
 const TESTS: &str =
     "#[cfg(test)]\nmod tests {\n    #[test]\n    fn keeps() {}\n    #[test]\n    fn also() {}\n}\n";
 
-/// The stored GitHub answers of one repository.
-#[derive(Default, Clone)]
-pub(super) struct Forge {
-    pub pulls: Vec<Value>,
-    pub queue: Vec<u64>,
-    /// The conclusion of the required check per head; a missing head has none.
-    pub checks: BTreeMap<String, String>,
-    /// The read that fails.
-    pub broken: Option<&'static str>,
-}
-
-impl Forge {
-    fn fails(&self, read: &str) -> Result<(), String> {
-        match self.broken {
-            Some(broken) if broken == read => Err("GitHub is away".into()),
-            _ => Ok(()),
-        }
-    }
-}
-
-impl Github for Forge {
-    fn pages(&mut self, endpoint: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
-        let head = endpoint.split('/').nth(1).unwrap_or_default();
-        Ok(self
-            .checks
-            .get(head)
-            .map(|conclusion| {
-                json!({"head_sha": head, "name": "ci-gate", "app": {"id": 1},
-                    "status": "completed", "conclusion": conclusion})
-            })
-            .into_iter()
-            .collect())
-    }
-    fn page(&mut self, _: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
-        Err("not used".into())
-    }
-    fn log(&mut self, _: u64) -> Result<String, String> {
-        Err("not used".into())
-    }
-    fn rerun(&mut self, _: u64) -> Result<(), String> {
-        panic!("the tick never reruns a run")
-    }
-    fn value(&mut self, _: &str) -> Result<Value, String> {
-        self.fails("required-checks")?;
-        Ok(json!({"checks": [{"context": "ci-gate", "app_id": 1}]}))
-    }
-    fn graphql(&mut self, query: &str, _: &[(&str, &str)]) -> Result<Value, String> {
-        let queue = query.contains("mergeQueue(");
-        self.fails(if queue {
-            "merge-queue"
-        } else {
-            "pull-requests"
-        })?;
-        let (name, nodes) = if queue {
-            let entries = self
-                .queue
-                .iter()
-                .enumerate()
-                .map(|(place, number)| {
-                    json!({"position": place + 1, "pullRequest": {"number": number},
-                        "headCommit": null})
-                })
-                .collect::<Vec<_>>();
-            ("entries", entries)
-        } else {
-            ("pullRequests", self.pulls.clone())
-        };
-        let page = json!({"pageInfo": {"hasNextPage": false}, "nodes": nodes});
-        Ok(if queue {
-            json!({"data": {"repository": {"mergeQueue": {name: page}}}})
-        } else {
-            json!({"data": {"repository": {name: page}}})
-        })
-    }
-}
-
 /// How queue admission answers.
 #[derive(Clone, Copy, Default, PartialEq)]
-pub(super) enum Admission {
+pub(in crate::land_queue) enum Admission {
     /// The head is queued.
     #[default]
     Queues,
@@ -111,7 +39,7 @@ pub(super) enum Admission {
     ReceiptFails,
 }
 
-pub(super) struct Fixture {
+pub(in crate::land_queue) struct Fixture {
     root: tempfile::TempDir,
     pub forge: Forge,
     /// The tip of main GitHub names.
@@ -123,11 +51,17 @@ pub(super) struct Fixture {
     pub admission: Admission,
     /// The arguments of every admission call.
     pub calls: Vec<Vec<String>>,
+    /// The time of the next tick.
+    pub now: i64,
+    /// When the Keeper says the item was created; `None` when it says nothing.
+    pub item_created: Option<i64>,
+    /// How often a tick started the interpreter.
+    pub python_calls: Arc<AtomicUsize>,
     next_record: u32,
 }
 
 impl Fixture {
-    pub(super) fn new() -> Self {
+    pub(in crate::land_queue) fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let origin = root.path().join("fleet/plangraph.git");
         fs::create_dir_all(&origin).unwrap();
@@ -166,25 +100,28 @@ impl Fixture {
             python_broken: false,
             admission: Admission::Queues,
             calls: Vec::new(),
+            now: 1_000,
+            item_created: Some(0),
+            python_calls: Arc::default(),
             next_record: 0,
         }
     }
 
-    pub(super) fn home(&self) -> PathBuf {
+    pub(in crate::land_queue) fn home(&self) -> PathBuf {
         self.root.path().join("home")
     }
 
-    pub(super) fn checkout(&self) -> PathBuf {
+    pub(in crate::land_queue) fn checkout(&self) -> PathBuf {
         self.root.path().join("checkout")
     }
 
     /// A file of the tick's state folder.
-    pub(super) fn state(&self, name: &str) -> PathBuf {
+    pub(in crate::land_queue) fn state(&self, name: &str) -> PathBuf {
         super::super::state::dir(&self.home()).join(name)
     }
 
     /// Open pull request `number` with one commit that writes `files`, green on its head.
-    pub(super) fn pull(&mut self, number: u64, files: &[(&str, &str)]) -> String {
+    pub(in crate::land_queue) fn pull(&mut self, number: u64, files: &[(&str, &str)]) -> String {
         self.pull_with(
             number,
             files,
@@ -192,7 +129,7 @@ impl Fixture {
         )
     }
 
-    pub(super) fn pull_with(
+    pub(in crate::land_queue) fn pull_with(
         &mut self,
         number: u64,
         files: &[(&str, &str)],
@@ -208,9 +145,15 @@ impl Fixture {
         fs::write(&file, message).unwrap();
         git(&work, &["commit", "-qF", file.to_str().unwrap()]);
         let head = git(&work, &["rev-parse", "HEAD"]);
+        self.open(&work, number, &head);
+        head
+    }
+
+    /// Publish the checked-out head as pull request `number`, green.
+    fn open(&mut self, work: &Path, number: u64, head: &str) {
         let reference = format!("HEAD:refs/pull/{number}/head");
-        git(&work, &["push", "-qf", "origin", &reference]);
-        git(&work, &["checkout", "-q", "main"]);
+        git(work, &["push", "-qf", "origin", &reference]);
+        git(work, &["checkout", "-q", "main"]);
         self.forge.pulls.push(json!({
             "number": number, "title": "change", "url": "", "body": "", "isDraft": false,
             "mergeable": "MERGEABLE", "reviewDecision": null, "createdAt": "", "updatedAt": "",
@@ -219,12 +162,57 @@ impl Fixture {
             "headRefOid": head, "headRepository": {"nameWithOwner": SLUG},
             "history": {"totalCount": 1, "nodes": []},
             "head": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": null}}]}}));
-        self.forge.checks.insert(head.clone(), "success".into());
+        self.forge.checks.insert(head.to_owned(), "success".into());
+    }
+
+    /// The head of one part of a joined pull request: one commit on main that writes `files`.
+    pub(in crate::land_queue) fn part(&mut self, branch: &str, files: &[(&str, &str)]) -> String {
+        let work = self.root.path().join("work");
+        git(&work, &["checkout", "-qB", branch, "main"]);
+        for (path, text) in files {
+            write(&work, path, text);
+        }
+        git(&work, &["add", "-A"]);
+        let message = format!("{branch}\n\nPlan-Item: {ITEM}\nWriter: claude-sonnet-5-6");
+        git(&work, &["commit", "-qm", &message]);
+        let head = git(&work, &["rev-parse", "HEAD"]);
+        git(&work, &["checkout", "-q", "main"]);
+        head
+    }
+
+    /// Open pull request `number` that merges `parts` one after the other onto main. `extra`
+    /// writes files of its own into the last merge (`amend`) or in a commit on top.
+    pub(in crate::land_queue) fn joined(
+        &mut self,
+        number: u64,
+        parts: &[&str],
+        extra: Option<(&str, bool)>,
+    ) -> String {
+        let work = self.root.path().join("work");
+        git(&work, &["checkout", "-qB", "join", "main"]);
+        for part in parts {
+            git(
+                &work,
+                &["merge", "-q", "--no-ff", "-m", "Join a part", part],
+            );
+        }
+        if let Some((path, amend)) = extra {
+            write(&work, path, "own\n");
+            git(&work, &["add", "-A"]);
+            let how: &[&str] = if amend {
+                &["commit", "-q", "--amend", "--no-edit"]
+            } else {
+                &["commit", "-qm", "own work"]
+            };
+            git(&work, how);
+        }
+        let head = git(&work, &["rev-parse", "HEAD"]);
+        self.open(&work, number, &head);
         head
     }
 
     /// Move main on the remote without the checkout knowing.
-    pub(super) fn advance_main(&mut self) {
+    pub(in crate::land_queue) fn advance_main(&mut self) {
         let work = self.root.path().join("work");
         write(&work, "later.txt", "later\n");
         git(&work, &["add", "-A"]);
@@ -234,7 +222,7 @@ impl Fixture {
     }
 
     /// Move main to a tip without the commit gate, so its path table cannot be read.
-    pub(super) fn remove_gate_table(&mut self) {
+    pub(in crate::land_queue) fn remove_gate_table(&mut self) {
         let work = self.root.path().join("work");
         git(&work, &["rm", "-q", "tools/ci_commit_gate.py"]);
         git(&work, &["commit", "-qm", "no table"]);
@@ -243,11 +231,11 @@ impl Fixture {
     }
 
     /// Store one finished review run of `head`.
-    pub(super) fn review(&mut self, head: &str, family: &str, answer: &str) {
+    pub(in crate::land_queue) fn review(&mut self, head: &str, family: &str, answer: &str) {
         self.record(seat(head, family, answer));
     }
 
-    pub(super) fn record(&mut self, record: Value) {
+    pub(in crate::land_queue) fn record(&mut self, record: Value) {
         self.next_record += 1;
         let dir = self.home().join(format!(
             ".local/state/plangraph/runs/run-{}",
@@ -258,12 +246,16 @@ impl Fixture {
     }
 
     /// Run one tick; the record is `None` when another tick holds the lock.
-    pub(super) fn run(&mut self, act: bool) -> Option<Value> {
+    pub(in crate::land_queue) fn run(&mut self, act: bool) -> Option<Value> {
         let (home, checkout, tip) = (self.home(), self.checkout(), self.tip.clone());
         let broken = self.python_broken;
-        let python = move || match broken {
-            true => std::process::Command::new("false"),
-            false => crate::test_python::command(),
+        let count = self.python_calls.clone();
+        let python = move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            match broken {
+                true => std::process::Command::new("false"),
+                false => crate::test_python::command(),
+            }
         };
         let receipts = self.state("queued.json");
         let ctx = Ctx {
@@ -271,13 +263,14 @@ impl Fixture {
             repo: &checkout,
             slug: SLUG,
             act,
-            now: 1_000,
+            now: self.now,
             python: &python,
             unread: Vec::new(),
         };
         let mut forge = self.forge.clone();
         let (unknown, away, mut admission) = (self.unknown_main, self.keeper_away, self.admission);
         let calls = RefCell::new(Vec::new());
+        let created = self.item_created;
         let mut main = || Answer {
             tip: if unknown { String::new() } else { tip.clone() },
             state: if unknown {
@@ -295,7 +288,7 @@ impl Fixture {
             if away {
                 Err("keeper is away".to_owned())
             } else {
-                Ok(BTreeSet::from([ITEM.to_owned()]))
+                Ok(BTreeMap::from([(ITEM.to_owned(), created)]))
             }
         };
         let mut admit = |args: &[String], hook: &mut dyn FnMut() -> Result<(), String>| {
@@ -338,6 +331,7 @@ impl Fixture {
                 main: &mut main,
                 items: &mut items,
                 admit: &mut admit,
+                wait: &|_| {},
             },
         )
         .unwrap();
@@ -346,7 +340,7 @@ impl Fixture {
     }
 
     /// The numbers admission was asked for, in order.
-    pub(super) fn asked(&self) -> Vec<u64> {
+    pub(in crate::land_queue) fn asked(&self) -> Vec<u64> {
         self.calls
             .iter()
             .map(|args| value(args, "--pr").parse().unwrap())
@@ -355,7 +349,7 @@ impl Fixture {
 }
 
 /// The record of one finished review seat whose family the gateway witnessed.
-pub(super) fn seat(head: &str, family: &str, answer: &str) -> Value {
+pub(in crate::land_queue) fn seat(head: &str, family: &str, answer: &str) -> Value {
     json!({"role": "review", "status": "completed", "exit_code": 0, "head_sha": head,
         "chosen_leg": {"family": family}, "served_family": family, "stdout_tail": answer})
 }
@@ -366,7 +360,7 @@ fn value<'a>(args: &'a [String], flag: &str) -> &'a str {
 }
 
 /// The refusals of pull request `number` in a tick's record.
-pub(super) fn refusals(record: &Value, number: u64) -> Vec<String> {
+pub(in crate::land_queue) fn refusals(record: &Value, number: u64) -> Vec<String> {
     let row = record["pulls"]
         .as_array()
         .unwrap()

@@ -3,7 +3,12 @@ use crate::errors::{RefusalKind, ToolError};
 use pg_spawnd::{lane_guard, record_file};
 use pg_worker_core::run::{record::run_dir, review_signal::is_origin_copy};
 use serde_json::Value;
-use std::path::Path;
+use std::{
+    io::{Seek, Write},
+    path::Path,
+    process::Command,
+    time::Duration,
+};
 
 /// Check run scope before placement and again while the target registers the run.
 pub(crate) fn check(state: &Path, card: &Value, keys: &[String]) -> Result<(), ToolError> {
@@ -30,8 +35,7 @@ pub(crate) fn check_scope(
     };
     for row in crate::records::checked_runs(state).map_err(unreadable)? {
         let id = row["run_id"].as_str().expect("checked run identity");
-        if row["run_kind"] != "native-codex"
-            || !matches!(row["role"].as_str(), None | Some("implement" | "writer" | "fix"))
+        if !crate::native_writer_policy::writer_record(&row)
             // The origin hands off its released queue row before the target registers.
             || (row["status"] == "queued" && row["origin_receipt"] == true && row["overflow_remote"] != true)
             || pg_worker_core::run_finished(&row).map_err(|_| unreadable(id.to_owned()))?
@@ -80,4 +84,64 @@ pub(crate) fn check_card(state: &Path, card: &Value) -> Result<(), ToolError> {
         .map_err(crate::placement::parameter)?;
     let keys = lane_guard::launch_keys("", &extra).map_err(crate::placement::parameter)?;
     check(state, card, &keys)
+}
+
+/// Ask the shared batch gate to verify the reconciled roster before the target saves its run.
+pub(crate) fn owner_incident_receipt(card: &Value) -> Result<Value, String> {
+    const UNAVAILABLE: &str = "batch_size: owner_incident admission unavailable";
+    if card["lane_admitted"] != true {
+        return Err("batch_size: owner_incident requires an admitted roster".into());
+    }
+    let repo = card["repo"].as_str().ok_or(UNAVAILABLE)?;
+    let mut input = tempfile::tempfile().map_err(|_| UNAVAILABLE)?;
+    writeln!(input, "{card}").map_err(|_| UNAVAILABLE)?;
+    input.rewind().map_err(|_| UNAVAILABLE)?;
+    let mut command = Command::new("plangraph");
+    command
+        .args(["batch", "admit", "--record-owner-incident", "--repo", repo])
+        .stdin(input);
+    let output = pg_worker_core::host_command::capture_with_environment(
+        &mut command,
+        Duration::from_secs(25),
+    )
+    .map_err(|_| UNAVAILABLE)?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let reason = stderr.lines().find(|line| line.starts_with("batch_size:"));
+        return Err(pg_worker_core::redact::redact(
+            reason.unwrap_or(UNAVAILABLE),
+        ));
+    }
+    let receipt: Value = serde_json::from_slice(&output.stdout).map_err(|_| UNAVAILABLE)?;
+    if receipt["batch_exception"] != card["batch_exception"]
+        || receipt["batch_exception_count"] != 1
+    {
+        return Err(UNAVAILABLE.into());
+    }
+    Ok(receipt)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_running_writer_without_a_role_holds_its_item_and_a_review_does_not() {
+        for (role, held) in [
+            (json!(null), true),
+            (json!("implement"), true),
+            (json!("review"), false),
+        ] {
+            let state = tempfile::tempdir().unwrap();
+            let run = state.path().join("runs/run-a");
+            std::fs::create_dir_all(&run).unwrap();
+            let record = json!({"run_id":"run-a","run_kind":"native-codex","role":role,
+                "status":"running","item_key":"demo:A"});
+            std::fs::write(run.join("record.json"), record.to_string()).unwrap();
+            let answer = check_scope(state.path(), &json!({}), &["demo:A".into()]);
+            let code = answer.err().map(|refusal| refusal.code);
+            assert_eq!(code, held.then_some("duplicate_batch"), "{record}");
+        }
+    }
 }

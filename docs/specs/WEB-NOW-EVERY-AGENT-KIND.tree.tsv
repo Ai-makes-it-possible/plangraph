@@ -1,0 +1,27 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/tests/agents_view_rows_cli.rs	write	yes	E1	new
+rust/pg-spawnd/src/agent_view_measure.rs	write	yes	E1	changed
+rust/pg-spawnd/tests/agents_view_resources_cli.rs	write	yes	E1	test setup
+capabilities.d/WEB-NOW-EVERY-AGENT-KIND.toml	write	yes	E1	new
+changelog.d/WEB-NOW-EVERY-AGENT-KIND.md	write	yes	E1	new
+rust/pg-spawnd/src/agent_view.rs	write	yes	E1	changed
+rust/pg-spawnd/src/agent_view_inventory.rs	write	yes	E1	new, moved from agent_view.rs
+rust/pg-spawnd/src/agent_view_processes.rs	write	yes	E1	new
+rust/pg-spawnd/src/agent_view_processes_tests.rs	write	yes	E1	new
+rust/pg-spawnd/src/agent_view_programs.rs	write	yes	E1	new
+src/plangraph/web/agents_schema.json	write	yes	E1	changed
+ui/src/data/agents.ts	write	yes	E1	changed
+ui/src/model/now.ts	write	yes	E1	changed
+ui/src/pages/NowPage.tsx	write	yes	E1	changed
+docs-map.d/13b3a0b63d6c4004a5e7bdb4f7ff66c3a13d67673a2fc7b610ad5f3af1d92251.map	write	yes	E1	new
+docs-map.d/7086e55d10119f171ace29d58f8fe805706b0bad4199318f5ae0b1e4fb754b57.map	write	yes	E1	new
+docs-map.d/9b95098efc73ca495a20740ae1ac2bbe4db70fcb735fe403b1cd3296ba33e564.map	write	yes	E1	new
+docs-map.d/e41c4b48051123e0853b0c409d6e7f1a2a9cd36f6e5221b5edb3da2c5f16becb.map	write	yes	E1	new
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed
+rust/pg-spawnd/src/agent_view_projection_tests.rs	write	yes	E1	changed
+rust/pg-spawnd/tests/agents_view_cli.rs	write	yes	E1	test setup
+rust/pg-spawnd/tests/agents_view_remote_cli.rs	write	yes	E1	test setup
+rust/pg-spawnd/tests/agents_view_support/mod.rs	write	yes	E1	test setup
+ui/tests/now.spec.ts	write	yes	E1	changed
+rust/pg-spawnd/src/agent_view_liveness.rs	read	yes	E1	base reference
+rust/pg-spawnd/src/agent_view_projection.rs	read	yes	E1	base reference

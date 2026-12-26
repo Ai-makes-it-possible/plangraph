@@ -2,6 +2,10 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+#[cfg(unix)]
+#[path = "host_sync/native_checker.rs"]
+mod native_checker;
+
 fn make_exec(path: &Path) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     #[cfg(unix)]

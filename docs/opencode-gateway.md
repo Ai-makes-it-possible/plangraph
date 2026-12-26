@@ -7,6 +7,11 @@ The spawner reads its provider block from plangraph's shipped
 gateway config into a `{"providers": {...}}` file, omitting unrelated providers;
 credentials must remain environment-variable references, never secret values.
 
+A model's key is the id a route leg asks for; its `modelID` is the id the
+provider serves. When a provider retires an id, change only `modelID`: the keys
+`muse-ember-1.1-free` and `subq-savant-1.4-free` of `opencode-go` reach
+`muse-ember-1.1` and `subq-savant-1.5`.
+
 Routing and launch preparation use the resulting overlay to read the requested
 provider and model's context limit and effective output reserve. Effort variants
 inherit the base model's limits when the renderer supplies the variant. The

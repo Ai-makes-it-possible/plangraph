@@ -23,6 +23,9 @@ Records retain `tool_path` and `resolved_tools`. Relative PATH entries are made
 absolute against the caller's directory so they retain their meaning in the
 worktree. The writer, its resumed sessions and final gates all use that recorded
 PATH, including tools launched by gate scripts.
+The native worker snapshots repository Git configuration around each writer
+turn. A change ends the run with `GATEFAIL git config` and records the previous
+and current `core.hooksPath` values before head admission.
 
 ## Host preflight
 
@@ -84,7 +87,15 @@ The worker leases a private Cargo target
 for the run. Before every writer turn it ensures that directory exists on the
 host, then uses it as both the Cargo target and build directory in the sandbox.
 Owned fast checks reuse the target. Pool cleanup and disk hygiene protect the
-target of an unfinished run even between leases. The worker releases the writer
+target of an unfinished run even between leases. A lease that another
+process holds (a reclaim of the run's target, the shared primary before the gate
+policy build) is waited for, at most 30 minutes, which covers one real build. The
+record shows it as `cargo_lease_wait` with `status` `waiting`, `holder` (`cache
+lease held (holder pid N)`), `since` and later `ended`. Every wait ends before
+`writer-control.lock` is taken, so `writer-stop` is accepted while a writer waits and
+ends the wait at once. After the bound the run ends `BLOCKED` with exit 12 and
+`cargo_lease_timeout`, which names the live holder; it is not retried as a
+preparation error. The launch itself takes no lease. The worker releases the writer
 lease before host push preflight and acquires a target lease for the Git push.
 At terminal exit the worker can remove the target under its lease. A live Cargo
 lock defers removal to the idle-target sweep. Removal also requires process evidence that no
@@ -166,7 +177,16 @@ skipped Keeper seat delivery. The last `VERDICT:` line must be
 canonical. ACCEPT requires repository access and evidence in a `FILES READ:`
 line. The review record sets `tested` from the reviewer's standalone `TESTS:`
 report. A successful run exposes `review_test_status` as `reported` or `untested`
-in its terminal record. An absent report or `TESTS: none:` is untested.
+in its terminal record. An absent report or `TESTS: none:` is untested. A seat
+that cannot run commands still votes: the driver runs the affected checks on the
+accepted head before the push, the ACCEPT counts and `review.test_gap` keeps the
+seat's reason. This holds only for a review the driver started itself: it writes a
+`review-ticket-` file with the head into its run folder and names it on the card,
+so a `native_writer_run` field alone waives nothing, and a seat whose record settles
+on another computer needs its own `TESTS:` report. The `FILES READ:` line must name a
+changed file of the seat's part (of the change, for an integration scope that lists
+none). A statement that the seat had no repository, shell or tool access discards the
+verdict, also in its `TESTS:` line.
 When the host sandbox starts, the Sonnet seat runs scoped Bash commands in a
 read-only checkout with writable build and test scratch space. If the sandbox
 is unavailable, the seat receives the diff and uses Read, Grep and Glob. The
@@ -180,10 +200,11 @@ before the follow-up instructions and review text. Later rounds review
 the delta from the previous head when it is an ancestor. If that delta would
 omit a previously accepted head recorded after final gates, the worker uses the
 full destination-based range unless the destination already contains that head. After a rebase they
-review the full diff and carry forward the previous findings. The HIGH+MED count of each round goes to
-`round_counts`; `native_writer::round_stop` applies the round progress rule of
-`round_progress.rs` to the round just finished and caps the run at that file's
-`MAX_ROUNDS` (exit 3 with `round_stop` `round_cap`, `no_progress` or
+review the full diff and carry forward the previous findings. The HIGH+MED count of each review
+goes to `round_counts`. Identified writers also record failed checks and review changes in
+the shared batch ledger before starting a fix. The progress rule in
+`round_progress.rs` uses that ledger and caps it at
+`MAX_ROUNDS` (exit 3 with `round_stop` `round_cap`, `high_file_churn`, `no_progress` or
 `slow_progress`; `no_session` when Codex
 reported no session ID to resume). ACCEPT starts the affected tests and lints.
 The exact-head receipt at `<git-dir>/fast-checks/<head>` keeps check timings and
@@ -303,6 +324,8 @@ worktree for recovery. Other quota stops publish the committed head through the 
 
 Run `pg-spawnd resume RUN_ID --prompt-file PATH` on the writer's host for an
 external fix round. Use `--state PATH` when the run has a custom state root.
+A resume that starts a writer turn [claims its keys](native-writer-progress-admission.md#claim-before-start)
+again and refuses a key another writer claimed.
 The run must have ended, and its worktree must still match any saved final head.
 A review fix also requires the current head to match the reviewed head and the
 tracked files to be clean. The run records the review round, input head and
@@ -426,6 +449,8 @@ Make the first native-codex run after a move a small canary; check its run recor
 Each terminal native writer attempt writes an immutable row in
 `runs/<run-id>/ledger.jsonl`. The first row describes the initial run.
 Explicit fix rounds append rows tagged with their `resume_number`.
+The batch fix receipt also requires a class-search row per review blocker.
+The format and churn rules are in [Native writer progress admission](native-writer-progress-admission.md).
 Repeated saves of the same row are idempotent; differing rows are refused. Atomic
 private writes and the existing nonblocking lock prevent partial or duplicate rows.
 A failure is printed and retained as `ledger_error` in `record.json`.
@@ -518,6 +543,8 @@ receives the Rust port brief and that repeated refusals end the run after two re
 The lifecycle integration fixture supplies its cards from Rust and gives a reason
 for testing bases on the fixture's pushed and host-local refs. Its sequential writer cases use
 one place from a private host registry, so admission follows the fixture's capacity on smaller CI runners.
+Its waits for a fixture file or process last up to 60 s. A wait also fails at once, with the run record,
+when the run it watches is no longer `running`.
 Batch completion requires a disposition for each admitted item key. Headings in
 item descriptions do not add assignments to an admitted batch. The supervisor
 checks the same status path it publishes in the writer record. When items

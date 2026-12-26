@@ -8,7 +8,7 @@ pub mod config;
 pub mod host_profile;
 pub mod host_run;
 pub mod keeper_as;
-mod predecessor;
+pub(crate) mod predecessor;
 pub mod resume;
 pub mod resume_git;
 
@@ -205,7 +205,8 @@ fn keeper_cli(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, Str
         .ok_or("usage: plangraph keeper --as ROLE ARGS...")?;
     let started = std::time::Instant::now();
     let native = keeper_as::evidence(home, cfg, role, rest)
-        .or_else(|| keeper_as::lift(home, cfg, role, rest));
+        .or_else(|| keeper_as::lift(home, cfg, role, rest))
+        .or_else(|| keeper_as::dependency(home, cfg, role, rest));
     let exit = match native {
         Some(result) => result?,
         None => {

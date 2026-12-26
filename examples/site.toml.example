@@ -8,3 +8,9 @@ repo = "plangraph"
 base = "origin/main"
 target_dir = "$HOME/.cache/plangraph/cargo-target"
 work_dir = "$HOME/.cache/plangraph"
+
+[projects.example]
+repository = "example-org/example"
+
+[sessions_waiting]
+state_files = ["~/work/*/STATE.md"]

@@ -1,5 +1,5 @@
 //! A bounded or refused review attempt may move to another eligible seat.
-use crate::{launch::LaunchAdapter, placement::Args, runs};
+use crate::{launch::LaunchAdapter, placement::Args, review_part_executor::stop, runs};
 use pg_worker_core::review_text::{answer_verdict, record_answer};
 use pg_worker_core::run::{
     record::{new_job_id, RunRecord, Status},
@@ -47,6 +47,14 @@ pub(crate) fn hook_with_group(
             && is_review
             && !crate::cli_review::binding_completed(record)
             && weak_acceptance(record);
+        // A model the provider deleted answers every later request the same way.
+        let gone = is_review
+            && status == Status::Failed
+            && !crate::cli_review::binding_completed(record)
+            && {
+                let state = state_of(record).to_owned();
+                stop::refuse_gone(&state, stop::writer(&args), record, &leg)
+            };
         let status = if weak {
             record.set("verdict", json!("no_verdict"));
             record.set("review_status", json!("no_verdict"));
@@ -79,10 +87,12 @@ pub(crate) fn hook_with_group(
                 || ordinary_no_verdict_exit(record, status));
         if missing_review {
             record.set("review_status", json!("no_verdict"));
-            record.set(
-                "reason",
-                json!("no_verdict: review did not return a verdict"),
-            );
+            if !gone {
+                record.set(
+                    "reason",
+                    json!("no_verdict: review did not return a verdict"),
+                );
+            }
             record.set("exit_code", json!(6));
             record.set("chosen_leg", Value::Null);
         }
@@ -105,7 +115,8 @@ pub(crate) fn hook_with_group(
             && !record.path().with_file_name("cancelled").exists()
             && record.get("survivors").is_none()
             && status != Status::DryRun;
-        if can_start && transport {
+        // A gone model answers a second request the same way, whatever else the attempt printed.
+        if can_start && transport && !gone {
             if let Some(spec) = retry_transport(record, &args, &leg, attempt, &group, &mut followup)
             {
                 return Some(spec);
@@ -114,6 +125,7 @@ pub(crate) fn hook_with_group(
         let may_retry = can_start
             && args.get("no_fallthrough") != Some(&json!(true))
             && (quota.is_some()
+                || gone
                 || weak
                 || missing_review
                 || exhausted
@@ -289,8 +301,10 @@ fn next(
         .filter(|row| row["bounded_review_stop"] == true)
         .filter_map(|row| row["leg"]["family"].as_str())
         .collect();
+    let refused = stop::refused_for(state_of(record), &args);
     for leg in pg_worker_core::review_run::fallback_legs(legs) {
         if leg["id"] == previous["id"]
+            || leg["id"].as_str().is_some_and(|id| refused.contains(id))
             || leg["family"]
                 .as_str()
                 .is_some_and(|family| spent.contains(family))

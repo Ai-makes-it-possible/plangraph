@@ -1,0 +1,1 @@
+Launched workers compact at their handoff cap; `pg-spawnd` composes restart prompts without stacking them; `handoff-check` is a released Rust program; a rollout verifies the installed `plangraph` and `pg-spawnd`; the live page names a renamed repository and keeps an undelivered alarm in the oversight inbox.

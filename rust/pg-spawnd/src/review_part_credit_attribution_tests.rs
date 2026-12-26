@@ -53,7 +53,8 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         parts: [
             (Some("file-summary"), vec!["a.rs"]),
             (None, vec!["b.rs"]),
-            (Some("integration"), vec!["a.rs", "reader.rs"]),
+            // The group holds files of the change only; its readers are named by the edges.
+            (Some("integration"), vec!["a.rs"]),
         ]
         .into_iter()
         .map(|(name, paths)| ReviewPart {

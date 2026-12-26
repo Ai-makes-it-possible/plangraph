@@ -334,6 +334,16 @@ to = ["overseer"]
 limit = 2
 
 [[check]]
+id = "keeper.fleet-projection"
+signal = "failure marker in the published Keeper snapshot"
+algorithm = "threshold"
+period = 55
+hosts = ["keeper"]
+dedup = "keeper.fleet-projection:<host>:<subject>"
+to = ["overseer"]
+clear_after = 1
+
+[[check]]
 id = "oversight.unit"
 signal = "keeper oversight timer disabled or late, or its service failed"
 algorithm = "threshold"
@@ -551,3 +561,14 @@ dedup = "merge.open-overdue:<host>:<subject>"
 to = ["overseer", "orchestrator"]
 clear_after = 1
 limit = 7200
+
+[[check]]
+id = "sessions.waiting"
+signal = "open work without a working session, or an unanswered question"
+algorithm = "threshold"
+period = 600
+hosts = ["keeper"]
+dedup = "sessions.waiting:<host>:<subject>"
+to = ["overseer"]
+urgent = 2
+clear_after = 1

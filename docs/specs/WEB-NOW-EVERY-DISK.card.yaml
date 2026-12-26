@@ -1,0 +1,43 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WEB-NOW-EVERY-DISK": {
+      "outcome": "Page Now shows every disk of each computer with used and free space.",
+      "read_set": [],
+      "write_set": [
+        "rust/pg-spawnd/tests/agents_view_rows_cli.rs",
+        "rust/pg-spawnd/tests/agents_view_cli.rs",
+        "capabilities.d/WEB-NOW-EVERY-DISK.toml",
+        "changelog.d/WEB-NOW-EVERY-DISK.md",
+        "rust/pg-spawnd/src/agent_view_disks.rs",
+        "rust/pg-spawnd/src/agent_view_disks_tests.rs",
+        "rust/pg-spawnd/src/agent_view_measure.rs",
+        "rust/pg-spawnd/src/agent_view_projection.rs",
+        "rust/pg-spawnd/src/agent_view_remote.rs",
+        "src/plangraph/web/agents_schema.json",
+        "ui/src/data/agents.ts",
+        "ui/src/model/now.ts",
+        "ui/src/pages/NowPage.tsx",
+        "docs-map.d/e6d68bff6c1bfa2db156e4da65998f21ee1e7e2c764b93312ea0215634b2d48a.map",
+        "docs-map.d/eafd63d2cd25635670f19be65f500766bb5b5e52e43f0542b1a1bac45d72a5e6.map",
+        "rust/pg-spawnd/src/agent_view.rs",
+        "rust/pg-spawnd/src/agent_view_resources.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "ui/tests/now.spec.ts"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "rust/plangraph-cli/src/owner_web/",
+        "ui/src/shell/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd && npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 60000
+    }
+  }
+}

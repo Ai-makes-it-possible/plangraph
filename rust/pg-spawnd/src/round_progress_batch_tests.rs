@@ -149,3 +149,49 @@ fn a_review_snapshot_is_validated_against_the_member_that_earned_it() {
     );
     assert_eq!(admit(state, &b).ok().unwrap().fields["writer_round"], 2);
 }
+
+#[test]
+fn a_fix_admitted_native_run_is_judged_by_its_saved_turns_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let args = card("p:A", json!({"round_cause":"red_ci","failing_checks":2}));
+    let admitted = admit(state, &args).ok().unwrap();
+    assert_eq!(admitted.fields["writer_round"], 1);
+    let mut fields = admitted.fields.clone();
+    fields["run_kind"] = json!("native-codex");
+    fields["native_fix_rounds"] = json!([
+        {"writer_round":2,"round_cause":"review_finding","round_blockers":3,"round_failing_checks":0},
+        {"writer_round":3,"round_cause":"review_finding","round_blockers":1,"round_failing_checks":0}
+    ]);
+    save_run(state, "run-nativefix", "p:A", &fields, Status::Completed);
+    drop(admitted);
+    let rounds = round_history(state, "p:BATCH").ok().unwrap();
+    assert_eq!(
+        rounds
+            .iter()
+            .map(|r| r["writer_round"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert_eq!(rounds[0]["round_blockers"], 3);
+    assert_eq!(rounds[1]["round_blockers"], 1);
+    let next = admit(state, &card("p:A", json!({}))).ok().unwrap();
+    assert_eq!(next.fields["writer_round"], 3);
+}
+
+#[test]
+fn a_fix_admitted_native_run_without_saved_turns_still_needs_its_verdict() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let args = card("p:A", json!({"round_cause":"review_finding"}));
+    let admitted = admit(state, &args).ok().unwrap();
+    let mut fields = admitted.fields.clone();
+    fields["run_kind"] = json!("native-codex");
+    save_run(state, "run-nativebare", "p:A", &fields, Status::Completed);
+    drop(admitted);
+    let refused = admit(state, &card("p:A", json!({}))).err().unwrap();
+    assert!(refused
+        .into_error_data()
+        .message
+        .starts_with("round_verdict_missing"));
+}

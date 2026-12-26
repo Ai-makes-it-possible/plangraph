@@ -1,6 +1,7 @@
 //! The admission of one writer launch: a check of its keys against the live runs of the one
 //! state path the entry point resolved. Nothing is reserved.
 
+use crate::lane_branches::WithBranches;
 use crate::lane_guard::{admit, check_keys, Observed, Refusal};
 use std::path::Path;
 
@@ -26,11 +27,13 @@ pub fn admit_launch(request: &LaunchRequest) -> Result<Vec<String>, Refusal> {
     )
 }
 
-/// Check a native or fleet writer's keys against host runs and Keeper. Only Keeper's
-/// refusal can be overridden. Return the reason to be saved if the override was used.
+/// Check a native or fleet writer's keys against host runs, the unmerged remote branches of
+/// `repo` (but for the one `push_ref` names) and Keeper. Only Keeper's refusal can be
+/// overridden. Return the reason to be saved if the override was used.
 pub fn check_writer_lanes(
     state: &Path,
     repo: Option<&Path>,
+    push_ref: Option<&str>,
     keys: &[String],
     reason: Option<&str>,
     keeper: impl FnOnce(&[String], Option<&Path>, Option<&str>) -> Result<bool, Refusal>,
@@ -42,10 +45,15 @@ pub fn check_writer_lanes(
             message: "lane override requires a nonblank single-line reason".into(),
         });
     }
+    let runs = Observed {
+        state: state.to_owned(),
+    };
     check_keys(
         keys,
-        &Observed {
-            state: state.to_owned(),
+        &WithBranches {
+            runs: &runs,
+            repo,
+            push_ref,
         },
     )?;
     let overridden = keeper(keys, repo, reason)?;

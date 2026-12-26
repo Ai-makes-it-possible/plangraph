@@ -36,7 +36,9 @@ impl CommandRunner for AdmittedTools {
         cmd.current_dir(dir)
             .args(args)
             .env("PATH", &self.0)
-            .env_remove("GH_REPO");
+            .env_remove("GH_REPO")
+            // A batch push holds the control lock: its hook never waits there for a lease.
+            .env(pg_worker_core::cargo_lease_wait::BOUND_ENV, "0");
         let (code, stdout, stderr) = crate::adapter::run_command(cmd, Duration::from_secs(120))
             .map_err(|error| error.into_error_data().message.into_owned())?;
         if code != 0 {
@@ -370,6 +372,17 @@ impl StepActions for Actions {
             _ => return Err("native reviewer did not provide an exact, actionable verdict".into()),
         };
         self.record["batch_review_receipts"][&id] = run.clone();
+        if matches!(verdict, Verdict::RequestChanges) {
+            let text = run["text"].as_str().ok_or("missing review findings")?;
+            native_writer::rounds::observe(
+                &mut self.host,
+                &mut self.record,
+                head,
+                "review_finding",
+                native_writer::high_med(text),
+                text,
+            )?;
+        }
         self.save_review(run, verdict);
         self.host.save(&self.record)?;
         Ok(Review {
@@ -386,15 +399,21 @@ impl StepActions for Actions {
         if self.record["session_id"] != session {
             return Err("fix requested another writer session".into());
         }
-        if let Some(reason) = native_writer::round_stop(&self.counts) {
+        let stop = if native_writer::rounds::tracked(&self.record) {
+            self.record["round_stop"].as_str()
+        } else {
+            native_writer::round_stop(&self.counts)
+        };
+        if let Some(reason) = stop {
             return Err(format!("round_stop: {reason}"));
         }
         let receipt = self.load_review(head, review, Verdict::RequestChanges)?;
         let text = receipt["text"].as_str().ok_or("missing review findings")?;
-        let prompt = format!("Open findings for {head}; fix them in this writer session:\n{text}");
+        let prompt = native_writer::fix_prompt(head, text);
+        self.host.bind_writer_artifact_paths(&mut self.record);
         native_writer::begin_fix_round(&mut self.record, session, head);
         let (_, fixed) = self.turn(Some(session), &prompt)?;
-        native_writer::complete_fix_round(&mut self.record, &fixed);
+        native_writer::complete_fix_round(&mut self.record, &fixed)?;
         self.host.save(&self.record)?;
         if fixed == head {
             return Err("fix left the batch head unchanged".into());
@@ -407,14 +426,17 @@ impl StepActions for Actions {
         self.stamp(head, Some(stamp))?;
         let accepted = self.load_review(head, review, Verdict::Accept)?;
         self.host.gates()?;
-        let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
+        self.host.end_cargo_target(false);
+        let _guard = self.host.lock_worktree(super::lease_wait::Needs {
+            policy: pg_worker_core::writer_publish::is_managed_repository(&self.host.repo),
+            ..Default::default()
+        })?;
         self.clean_head(Some(head))?;
         self.record["review"] = accepted;
         if !native_writer::record_head_acceptance(&mut self.record, head) {
             return Err("accepted head has no native review seat evidence".into());
         }
         self.host.save(&self.record)?;
-        self.host.end_cargo_target(false);
         self.host.check_publication(head)?;
         self.shell.push(head, stamp)
     }
@@ -610,6 +632,7 @@ pub(in crate::native_writer_host) mod tests {
             .unwrap_or(0)
             + 1;
         fs::write(&counter, turn.to_string()).unwrap();
+        super::marker_tests::write_fix_status(&dir);
         fs::write(dir.join("fixture.txt"), format!("turn {turn}\n")).unwrap();
         let mut command = pg_worker_core::git_test_support::command(&dir);
         command.args([
@@ -947,6 +970,8 @@ pub(in crate::native_writer_host) mod tests {
         .unwrap();
         saved.validate().unwrap();
 
+        // A restart is a new process: the old writer holds no lease any more.
+        drop(actions);
         let restarted: Value =
             serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
         let mut resumed = Actions::new(

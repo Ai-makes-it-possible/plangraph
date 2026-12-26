@@ -50,7 +50,7 @@ fn hand_lanes_count_as_host_writers_and_every_key_of_their_card_is_held() {
         {"key":"plangraph:OTHER-1","priority":8},
     ]});
     let mut data = json!({"runs":[]});
-    merge_hand_lanes(&mut data, fixture.path(), &Env::new()).unwrap();
+    merge_hand_lanes(&mut data, fixture.path(), &Env::new(), Default::default()).unwrap();
     let runs = decode_runs(&data, &ready, &json!({"items":[]}), &[]).unwrap();
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].run_id, id);
@@ -89,7 +89,7 @@ fn a_session_both_listed_by_the_spawner_and_recorded_is_counted_once() {
         "run_id":id,"host":"dell","status":"running","role":"implement",
         "item_key":"lane/one plangraph:ALPHA-1, plangraph:BETA-1",
     }]});
-    merge_hand_lanes(&mut data, fixture.path(), &Env::new()).unwrap();
+    merge_hand_lanes(&mut data, fixture.path(), &Env::new(), Default::default()).unwrap();
     let empty = json!({"items":[]});
     let runs = decode_runs(&data, &empty, &empty, &[]).unwrap();
     assert_eq!(runs.len(), 1);

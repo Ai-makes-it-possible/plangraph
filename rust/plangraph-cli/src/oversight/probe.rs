@@ -96,17 +96,39 @@ pub(super) trait Probe: Send + Sync {
 
     /// Read a complete signal file within the probe limit.
     fn read_file(&self, path: &Path) -> Result<Option<Vec<u8>>, String> {
-        let chunk = self.file_chunk(path, None, 0);
-        chunk.map_err(|e| e.to_string()).and_then(|chunk| {
-            chunk
-                .map(|chunk| {
-                    if chunk.bytes.len() as u64 != chunk.meta.len {
-                        return Err("signal file exceeds the read limit".into());
-                    }
-                    Ok(chunk.bytes)
-                })
-                .transpose()
-        })
+        self.read_file_bounded(path, FILE_CAP)
+    }
+
+    /// Read a whole publication up to its own limit, rejecting a change of file during the read.
+    fn read_file_bounded(&self, path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
+        let Some(first) = self.file_chunk(path, None, 0).map_err(|e| e.to_string())? else {
+            return Ok(None);
+        };
+        let meta = first.meta;
+        if meta.len > limit {
+            return Err("signal file exceeds the read limit".into());
+        }
+        let mut bytes = first.bytes;
+        while (bytes.len() as u64) < meta.len {
+            let offset = bytes.len() as u64;
+            let next = self
+                .file_chunk(path, Some(meta.id), offset)
+                .map_err(|e| e.to_string())?
+                .ok_or("signal file disappeared during read")?;
+            if next.start != offset
+                || next.meta.id != meta.id
+                || next.meta.len != meta.len
+                || next.meta.modified != meta.modified
+                || next.bytes.is_empty()
+            {
+                return Err("signal file changed during read".into());
+            }
+            bytes.extend(next.bytes);
+        }
+        if bytes.len() as u64 != meta.len {
+            return Err("signal file changed during read".into());
+        }
+        Ok(Some(bytes))
     }
 }
 

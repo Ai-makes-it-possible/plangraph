@@ -25,6 +25,14 @@ pub(crate) fn supervisor_guard(record: &Path) -> Result<lockfile::LockGuard, Str
         .ok_or_else(|| "writer supervisor is still active".into())
 }
 
+/// Whether a stop was requested for this writer, read without taking the control lock.
+pub(crate) fn stop_requested(record: &Path) -> Result<(), String> {
+    if marker(record)?.exists() {
+        return Err(STOPPED.into());
+    }
+    Ok(())
+}
+
 pub(crate) fn mutation_guard(record: &Path) -> Result<lockfile::LockGuard, String> {
     let guard = lock(record)?.ok_or("writer control is checking the worktree")?;
     if marker(record)?.exists() {

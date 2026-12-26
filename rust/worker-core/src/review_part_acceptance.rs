@@ -206,6 +206,10 @@ pub fn validate_review_join_with_families(
         group["reused"].as_array().into_iter().flatten(),
         &group["reuse_manifest"],
     )?;
+    // A stopped review keeps its findings and gives no approval.
+    if group["stopped"].is_string() && join.verdict != SeatVerdict::RequestChanges {
+        return Ok((SeatVerdict::Fail, BTreeSet::new()));
+    }
     Ok((join.verdict, join.passing_families))
 }
 

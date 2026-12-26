@@ -9,6 +9,7 @@ use std::fs;
 
 mod evidence;
 mod fixture;
+mod moved;
 
 /// Merged items close with no decision row; a missing deployment is one recorded duty.
 #[test]

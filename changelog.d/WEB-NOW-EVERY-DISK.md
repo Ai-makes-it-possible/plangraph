@@ -1,0 +1,1 @@
+- **WEB-NOW-EVERY-DISK:** Page Now shows every disk of each computer with used and free space, their number, and which of them admission watches.

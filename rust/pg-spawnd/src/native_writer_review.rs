@@ -181,7 +181,10 @@ impl Host {
         self.checks_run(None).map(|(log, _)| log)
     }
     pub(super) fn gates_with_scrub(&mut self, scrub: Option<&Path>) -> Result<(), String> {
-        let _guard = crate::writer_control::mutation_guard(&self.record_path)?;
+        let _guard = self.lock_worktree(super::lease_wait::Needs {
+            policy: self.gates_need_policy_lease(),
+            ..Default::default()
+        })?;
         self.git(&["diff", "--exit-code", "HEAD", "--"])?;
         self.checks_run(scrub).map(|_| ())
     }
@@ -190,6 +193,11 @@ impl Host {
         &self,
         words: Option<&Path>,
     ) -> Result<(String, Vec<pg_worker_core::fast_check_stamp::Check>), String> {
+        if let Ok(record) = super::commands::read_record(&self.record_path) {
+            if let Some(failure) = record["gitconfig_gate_failure"].as_str() {
+                return Err(failure.into());
+            }
+        }
         let pin = self.base_pin();
         let head = self.git(&["rev-parse", "HEAD"])?;
         let keys = self.gate_item_keys()?;
@@ -212,9 +220,11 @@ impl Host {
                         return Ok(None);
                     }
                     super::cargo::configure_build(command, &build, &build.primary)?;
-                    let lease =
-                        pg_worker_core::cargo_cache::build_writer_lease(&build, &build.primary)
-                            .map_err(|e| format!("check_new_code_lang.py: {e}"))?;
+                    let lease = self
+                        .wait_for_cargo_lease(&build.primary, || {
+                            pg_worker_core::cargo_cache::build_writer_lease(&build, &build.primary)
+                        })
+                        .map_err(|e| format!("check_new_code_lang.py: {e}"))?;
                     return Ok(Some(Box::new(lease)));
                 }
                 let _ = command;
@@ -384,7 +394,7 @@ impl Host {
             Some((prev, text)) => prompt.push_str(&format!("The previous review judged head {prev}. Review the whole change {base}..{head} from the recorded destination and check that every earlier HIGH and MED finding is fixed or refuted with evidence.\n----- previous review -----\n{text}\n----- end of previous review -----\n")),
             None => prompt.push_str(&format!("The diff is base {base}..head {head}.\n")),
         }
-        prompt.push_str(&format!("{REVIEW_OUTPUT_SECTION}Name each finding as file:line and end it with ` - ENTRY POINT path:line` naming the caller or command that triggers the defect. Include one TEST-GAMING: line and a FILES READ: line using the seat's required formats. End with the line HEAD: {head} and then the line VERDICT: ACCEPT or VERDICT: REQUEST_CHANGES.\n"));
+        prompt.push_str(&format!("{REVIEW_OUTPUT_SECTION}Name each finding as file:line and end it with ` - ENTRY POINT path:line` naming the caller or command that triggers the defect. Include one TEST-GAMING: line and a FILES READ: line using the seat's required formats. If a command is refused, write `TESTS: none: <what was refused>` and vote on the head you read: the driver runs the affected checks on it and records the gap. A vote without access to the repository or to tools does not count. End with the line HEAD: {head} and then the line VERDICT: ACCEPT or VERDICT: REQUEST_CHANGES.\n"));
         Ok(prompt)
     }
     /// One review run through the spawner, role review with every writer family of the range excluded,
@@ -468,6 +478,13 @@ impl Host {
         if let Some(item) = item {
             card["item_key"] = json!(item);
         }
+        let folder = self
+            .record_path
+            .parent()
+            .ok_or("record directory missing")?;
+        card["native_review_ticket"] =
+            json!(crate::review_test_evidence::issue_ticket(folder, head)
+                .map_err(|error| format!("review ticket: {error}"))?);
         if self.lab.enabled {
             self.lab_review_card(&mut card, diff_base, head)?;
         }
@@ -733,13 +750,12 @@ pub(super) fn scoped_review_answer_verdict(
     } else {
         review_record_answer(record, &text, head, paths)
     };
-    if verdict["verdict"] == "ACCEPT"
-        && crate::review_test_evidence::required(chosen)
-        && verdict["tested"] != true
-    {
-        verdict["verdict"] = json!("no_verdict");
-        verdict["status"] = json!("no_verdict");
-        verdict["reason"] = json!("review_tests_unavailable");
+    // The driver runs the affected checks on the accepted head itself, so a seat that could not
+    // run them still votes on what it read; the record keeps the gap.
+    if verdict["verdict"] == "ACCEPT" {
+        if let Some(gap) = crate::review_test_evidence::gap(&text) {
+            verdict["test_gap"] = json!(gap);
+        }
     }
     verdict["files_read"] = json!(pg_worker_core::review_split::files_read_text(&text));
     verdict["run_id"] = record["run_id"].clone();

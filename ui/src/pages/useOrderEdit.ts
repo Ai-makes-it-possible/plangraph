@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { strings } from "@/data/check"
-import { noteOrder, type InEffect, type Order, type OrderRequest } from "@/data/owner"
+import { noteOrder, type Order } from "@/data/owner"
+import type { InEffect, OrderRequest } from "@/data/send"
 import type { Owner } from "@/data/useOwner"
 
 export type OrderStatus =

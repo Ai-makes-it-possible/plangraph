@@ -122,6 +122,33 @@ fn native_submit_requires_and_keeps_an_explicit_keeper_lane_override() {
     assert_eq!(record["lane_override"], "approved parallel repair");
 }
 
+/// A restart on the lane branch of its own card is not held by that branch.
+#[test]
+fn the_push_ref_branch_does_not_refuse_its_own_launch() {
+    let state = tempfile::tempdir().unwrap();
+    let repo = pg_worker_core::git_test_support::main_checkout();
+    let git = |args: &[&str]| {
+        let mut command = pg_worker_core::git_test_support::command(repo.path());
+        let output = command.args(args).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let commit = git(&["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "side"]);
+    git(&["update-ref", "refs/remotes/origin/lane/one", &commit]);
+    let admit = |card: Value| {
+        let args = json!({"prompt":"### demo:ONE | fixture", "card":card});
+        admit_with(state.path(), args.as_object().unwrap(), None, |_, _, _| {
+            Ok(false)
+        })
+    };
+    let own = json!({"repo":repo.path(),"push_ref":"refs/heads/lane/one"});
+    assert!(admit(own).is_ok());
+    let error = admit(json!({"repo":repo.path()}))
+        .unwrap_err()
+        .into_error_data();
+    assert_eq!(error.data.unwrap()["reason"], "lane_collision");
+}
+
 /// A keyless fixture request uses the checkout interpreter without a spec tree pin.
 #[test]
 fn keyless_postgres_request_probes_the_checkout_root() {

@@ -1,0 +1,71 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WEB-LOGIN-AND-USER-PROFILES": {
+      "outcome": "The page shows who is signed in, lets the user change and keeps a profile per login; a reader gets only the projects given to them.",
+      "read_set": [
+        "ui/src/data/groups.ts",
+        "ui/src/data/plan.ts"
+      ],
+      "write_set": [
+        "capabilities.d/WEB-LOGIN-AND-USER-PROFILES.toml",
+        "changelog.d/WEB-LOGIN-AND-USER-PROFILES.md",
+        "deploy/README.md",
+        "deploy/keeper-proxy/README.md",
+        "deploy/keeper-proxy/nginx.conf",
+        "deploy/systemd/owner-web.toml.example",
+        "deploy/systemd/render.env.example",
+        "docs/host-tools.md",
+        "docs/owner-web.md",
+        "rust/Cargo.lock",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/plangraph-cli/src/live_page.rs",
+        "rust/plangraph-cli/src/live_page/web.rs",
+        "rust/plangraph-cli/src/live_page/web_data_tests.rs",
+        "rust/plangraph-cli/src/live_page/web_readers.rs",
+        "rust/plangraph-cli/src/live_page/web_readers_tests.rs",
+        "rust/plangraph-cli/src/owner_web/mod.rs",
+        "rust/plangraph-cli/src/owner_web/profile.rs",
+        "rust/plangraph-cli/src/owner_web/requests.rs",
+        "rust/plangraph-cli/src/owner_web/rights.rs",
+        "rust/plangraph-cli/src/owner_web/serve.rs",
+        "rust/plangraph-cli/src/owner_web/store.rs",
+        "rust/plangraph-cli/tests/owner_web.rs",
+        "rust/plangraph-cli/tests/owner_web/doors.rs",
+        "rust/plangraph-cli/tests/owner_web/kept_parts.rs",
+        "rust/plangraph-cli/tests/owner_web/probe.rs",
+        "rust/plangraph-cli/tests/owner_web/profiles.rs",
+        "rust/plangraph-cli/tests/owner_web/stub.rs",
+        "rust/plangraph-cli/tests/owner_web/support.rs",
+        "ui/src/App.tsx",
+        "ui/src/data/owner.ts",
+        "ui/src/data/profile.test.ts",
+        "ui/src/data/useData.ts",
+        "ui/src/data/useNewerQuestions.ts",
+        "ui/src/data/useOwner.ts",
+        "ui/src/data/viewer.test.ts",
+        "ui/src/data/viewer.ts",
+        "ui/src/shell/Shell.tsx",
+        "ui/src/shell/UserMenu.tsx",
+        "ui/src/shell/theme.test.ts",
+        "ui/src/shell/theme.ts",
+        "ui/tests/profile.spec.ts",
+        "ui/tests/support/owner.ts"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/",
+        "rust/pg-spawnd/",
+        "ui/src/pages/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- live_page::web && npm --prefix ui run check",
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 120000
+    }
+  }
+}

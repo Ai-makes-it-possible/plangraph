@@ -25,7 +25,11 @@ export default defineConfig({
       "react-compiler-runtime": "react/compiler-runtime",
     },
   },
-  // The layout worker is one large file.
-  build: { chunkSizeWarningLimit: 1700 },
+  build: {
+    // The layout worker is one large file.
+    chunkSizeWarningLimit: 1700,
+    // Only scripts load by page: the styles stay one file, in one order.
+    cssCodeSplit: false,
+  },
   test: { include: ["src/**/*.test.ts"] },
 })

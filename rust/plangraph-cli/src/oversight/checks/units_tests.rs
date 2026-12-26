@@ -70,6 +70,127 @@ fn exit_0_with_repeating_warning_fires() {
     assert!(!published.contains("invalid JSON"), "{published}");
 }
 
+/// Read `messages` as the last hour of the Keeper's journal, every line at info priority.
+fn keeper_findings(messages: &[String]) -> Vec<crate::oversight::finding::Signal> {
+    let unit = monitored("plangraph-keeper.service", None);
+    let mut probe = FakeProbe::default();
+    let rows = std::iter::once(("systemd", "Failed to set up the unit"))
+        .chain(
+            messages
+                .iter()
+                .map(|message| ("plangraph", message.as_str())),
+        )
+        .map(|(from, message)| {
+            serde_json::json!({"MESSAGE": message, "SYSLOG_IDENTIFIER": from}).to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    probe.commands.insert(
+        "journalctl --user -u plangraph-keeper.service --since -60min --output=json --output-fields=MESSAGE,SYSLOG_IDENTIFIER --no-pager"
+            .into(),
+        (0, rows),
+    );
+    let snapshot = properties("Result=success\nExecMainStatus=0\nActiveState=active\n").unwrap();
+    noisy(&probe, &unit, &snapshot, 10).unwrap()
+}
+
+#[test]
+fn one_keeper_error_line_and_one_traceback_give_two_findings() {
+    let lines = [
+        "Fleet snapshot projection failed",
+        "----------------------------------------",
+        "Exception occurred during processing of request from ('127.0.0.1', 9)",
+        "Traceback (most recent call last):",
+        "  File \"server.py\", line 3, in handle",
+        "    raise KeyError(name)",
+        "KeyError: 'name'",
+        "----------------------------------------",
+    ]
+    .map(String::from);
+    let signals = keeper_findings(&lines);
+    let texts: Vec<_> = signals
+        .iter()
+        .map(|signal| signal.evidence["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "Fleet snapshot projection failed",
+            "Traceback: KeyError: 'name'"
+        ]
+    );
+    assert!(signals.iter().all(|signal| signal.evidence["count"] == 1));
+}
+
+#[test]
+fn ten_thousand_timing_lines_of_the_keeper_give_no_finding() {
+    let kinds = [
+        "keeper: request_timing kind=read wait_ms=1 verb=ready",
+        "keeper: lock_wait phase=snapshot holder=none",
+        "keeper: lock_hold holder=write hold_ms=4",
+        "keeper: snapshot_build mode=automatic outcome=ok elapsed_ms=9",
+        "keeper: reaper_timing kind=other wait_ms=2",
+        "keeper: client_hangup count=3",
+        "keeper: merge_index_refresh repos=3 failed=0 seconds=1.0 generation=4 outcome=ready",
+        "keeper: snapshot build recovered after 2 failed attempts",
+        "keeper: merge_close_named {\"outcome\":\"scanned\",\"dispositions\":[\"refused\"]}",
+        "{\"elapsed_ms\":4,\"event\":\"merge_refresh_release_snapshot\",\"hosts\":2,\"unavailable\":0}",
+    ];
+    let lines: Vec<_> = (0..10_000)
+        .map(|n| kinds[n % kinds.len()].to_owned())
+        .collect();
+    assert!(keeper_findings(&lines).is_empty());
+}
+
+#[test]
+fn a_failure_the_keeper_names_is_counted_once_per_line() {
+    let lines: Vec<_> = (0..3)
+        .map(|n| format!("keeper: request failed: ConnectionLost attempt {n}"))
+        .collect();
+    let signals = keeper_findings(&lines);
+    assert_eq!(signals.len(), 1);
+    assert_eq!(signals[0].evidence["count"], 3);
+}
+
+#[test]
+fn every_way_the_keeper_words_a_failure_gives_a_finding() {
+    let lines = [
+        "keeper: fatal: postgres connection lost",
+        "keeper: REFUSED by the anchor log: chain broken",
+        "keeper: anchor not written: socket closed",
+        "keeper: host_sync_release_receipts_unavailable: no registry",
+        "keeper: merge_index_refresh repos=3 failed=1 seconds=1.0 generation=4 outcome=ready",
+        "keeper: snapshot build failed (OSError), 1 consecutive; stale, retrying",
+    ]
+    .map(String::from);
+    assert_eq!(keeper_findings(&lines).len(), lines.len());
+}
+
+#[test]
+fn a_chained_traceback_gives_one_finding() {
+    let lines = [
+        "Traceback (most recent call last):",
+        "  File \"store.py\", line 3, in read",
+        "KeyError: 'row'",
+        "",
+        "During handling of the above exception, another exception occurred:",
+        "",
+        "Traceback (most recent call last):",
+        "  File \"api.py\", line 9, in answer",
+        "RuntimeError: cannot answer",
+        "",
+        "The above exception was the direct cause of the following exception:",
+        "",
+        "Traceback (most recent call last):",
+        "  File \"api.py\", line 12, in handle",
+        "ValueError: no reply",
+    ]
+    .map(String::from);
+    let signals = keeper_findings(&lines);
+    assert_eq!(signals.len(), 1, "{signals:?}");
+    assert_eq!(signals[0].evidence["text"], "Traceback: KeyError: 'row'");
+}
+
 #[test]
 fn baseline_unit_is_silent_until_new_one() {
     let accepted = std::collections::BTreeSet::from(["user/fixture.service".into()]);
@@ -187,5 +308,63 @@ fn a_timer_that_is_off_names_its_marker_or_hold() {
         if let Some(expected) = expected {
             assert!(signal.summary.ends_with(expected), "{}", signal.summary);
         }
+    }
+}
+
+/// Prefer the snapshot's current observation, retaining the journal fallback when it is unreadable.
+#[test]
+fn a_projection_journal_record_backs_up_an_unreadable_snapshot() {
+    use crate::oversight::{checks::Context, config};
+    use serde_json::{json, Value};
+    let home = std::path::Path::new("/fixture");
+    let path = home.join(".local/share/plangraph/plan.snapshot.json");
+    let unit = monitored("plangraph-keeper.service", None);
+    let mut probe = FakeProbe::default();
+    probe.commands.insert(
+        "systemctl --user show plangraph-keeper.service --property=Result,ExecMainStatus,ActiveState,LastTriggerUSec,UnitFileState,LoadState".into(),
+        (0, "Result=success\nExecMainStatus=0\nActiveState=active\n".into()),
+    );
+    let rows = [
+        "WARNING:plangraph.keeper.snapshot_io:Fleet snapshot projection failed: RuntimeError: projection unavailable",
+        "keeper: snapshot build failed (OSError), 1 consecutive; stale, retrying",
+    ].map(|message| json!({"MESSAGE":message,"SYSLOG_IDENTIFIER":"keeper",
+        "__REALTIME_TIMESTAMP":"1767225600500000"}).to_string());
+    probe.commands.insert(
+        "journalctl --user -u plangraph-keeper.service --since -60min --output=json --output-fields=MESSAGE,SYSLOG_IDENTIFIER --no-pager".into(),
+        (0, rows.join("\n")),
+    );
+    for (body, count) in [
+        ("{", 2),
+        (
+            r#"{"generated":"2026-01-01T00:00:00Z","items":[],"fleet_error":"projection_failed"}"#,
+            1,
+        ),
+        (r#"{"generated":"2026-01-01T00:00:00Z","items":[]}"#, 2),
+        (r#"{"generated":"2026-01-01T00:00:01Z","items":[]}"#, 1),
+    ] {
+        probe.file(&path, 1, 100, body);
+        let ctx = Context {
+            check: &Check::test("timer.noisy", 60),
+            config: &config::Config::parse(config::BUILTIN).unwrap(),
+            probe: &probe,
+            env: &Default::default(),
+            home,
+            host: "fixture",
+            roles: &["keeper".into()].into_iter().collect(),
+            prior: Value::Null,
+            now: 100,
+            heartbeat_age: None,
+        };
+        let observation = evaluate_units(&ctx, std::slice::from_ref(&unit), Vec::new()).unwrap();
+        assert_eq!(
+            observation.signals.len(),
+            count,
+            "{body}: {:?}",
+            observation.signals
+        );
+        assert!(observation
+            .signals
+            .iter()
+            .any(|row| row.summary.contains("snapshot build failed")));
     }
 }

@@ -3,7 +3,6 @@ ram_per_run_bytes = 4000000000
 ram_floor_bytes = 3000000000
 windows_ram_floor_bytes = 6000000000
 disk_floor_bytes = 10000000000
-quota_floor_percent = 10.0
 cpu_pressure_max_percent = 50.0
 facts_max_age_seconds = 300
 quota_max_age_seconds = 10800
@@ -22,6 +21,12 @@ open_pr_bound = 20
 # token_budget_per_hour = <tokens>
 # The one computer that may start writers; every other one stays dry. Exactly one name.
 live_host = "tower-1"
+
+# The owner sets this order. Each entry requires fresh quota above its own floor.
+[[writer_models]]
+model = "gpt-6.2-sol"
+quota_provider = "codex"
+remaining_floor_percent = 10.0
 
 # The names are the ids of the host registry. Former names are read as these ids.
 [max_writers]

@@ -12,6 +12,13 @@ const project = (over: Partial<Extract<Route, { page: "project" }>> = {}): Route
 })
 
 describe("hash addresses", () => {
+  test("decision identity and filters round-trip without confusing a project with a path", () => {
+    const route = { page: "decisions", id: "D-17", filters: { project: "a & b", by: "human", from: "2030-01-03", through: "2030-02-01", search: "x/y?#" } } as const
+    expect(parseHash(hrefOf(route))).toEqual(route)
+    expect(parseHash("#/decisions")).toEqual({ page: "decisions", id: null })
+    expect(parseHash("#pg=decisions")).toEqual({ page: "decisions", id: null })
+    expect(parseHash("#/decisions?by=anything")).toEqual({ page: "decisions", id: null })
+  })
   test("pages", () => {
     expect(parseHash("")).toEqual({ page: "projects" })
     expect(parseHash("#/")).toEqual({ page: "projects" })

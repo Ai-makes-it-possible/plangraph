@@ -1,0 +1,8 @@
+repository = "OWNER/REPOSITORY"
+label = "disposable-ci"
+runner_image = "local/disposable-runner:ci"
+proxy_image = "local/disposable-proxy:ci"
+memory = "2g"
+processes = 256
+cpus = 2.0
+allowed_hosts = ["actions.example.com", "packages.example.com"]

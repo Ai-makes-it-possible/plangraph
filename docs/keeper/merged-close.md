@@ -34,6 +34,27 @@ shows no restart. A timed-out proposal request of `reconcile-merged` is the
 exception: it applies nothing and counts as a skipped tick. The full rebuild and
 the preview do not wait.
 
+## A default branch that moves during a pass
+
+A push to one project while a closing pass or a report runs holds only that
+project. The index built before the push stays the evidence for its landings.
+Every other project is judged and closed in the same pass.
+
+- The closing pass lists the moved project in `scan_errors` as
+  `merge_index_tip_changed`. Its items wait, with that reason and the project's
+  name, and close in the next pass.
+- The hourly report counts the moved project at its indexed commit and names it
+  in `moved_projects`. It names a project it could not read in
+  `unread_projects` and leaves that project's items out of the counts. A count
+  of zero with an unread project neither raises nor clears the alarm.
+- A report stays refused when it has a further page or the scan has no
+  readable project.
+
+The Keeper daemon judges the report before its route checks it. A report that
+reached every item carries the judged errors in `scan_reasons`, with
+`scan_errors` empty. A Keeper served without the daemon judges nothing and
+refuses a report with any scan error.
+
 ## Commit ids after a history rewrite
 
 Load the commit map of the rewrite first, see

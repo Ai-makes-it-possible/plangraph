@@ -1,0 +1,2 @@
+- **WEB-NOW-TREE-AND-WAIT-REASON:** page Now draws who started which agent, across computers, and names what each waiting agent waits for.
+- The Now integration checks launch a silent writer in the test environment and verify partial host answers with independent timestamps for agent rows and writer places.

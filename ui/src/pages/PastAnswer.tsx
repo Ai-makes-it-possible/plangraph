@@ -1,5 +1,5 @@
 import { chosenWords } from "@/data/owner"
-import { stamp, UNREADABLE } from "@/lib/format"
+import { stamp, timedWayLine, UNREADABLE } from "@/lib/format"
 import { saysOnly, type Past } from "@/model/history"
 
 interface Props {
@@ -30,6 +30,11 @@ export function PastAnswer({ past, short = false, planOnly = false }: Props) {
   return (
     <span className="flex flex-col gap-1 text-sm [overflow-wrap:anywhere]">
       {mine !== null && !planOnly && <span>Your answer: {mine}</span>}
+      {saved?.way && !planOnly && (
+        <span data-testid="delivery" className="text-xs text-muted-foreground">
+          {timedWayLine(saved)}
+        </span>
+      )}
       {unreadable && !planOnly && <span>{UNREADABLE}</span>}
       {held && (
         <span className={short ? "line-clamp-3" : "whitespace-pre-wrap"}>

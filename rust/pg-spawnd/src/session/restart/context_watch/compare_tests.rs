@@ -85,6 +85,7 @@ fn the_port_decides_what_the_python_pass_decided_for_the_same_roster() {
                 Action::Nothing => "none",
                 Action::Skip => "skip",
                 Action::Alert => "alert",
+                Action::Recycle => "recycle",
             };
             let why = d.why.replace(root, "ROOT");
             format!("{case}|{action}|{}|{}|{why}", d.reason, d.level)

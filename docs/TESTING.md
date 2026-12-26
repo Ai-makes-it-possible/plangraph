@@ -410,6 +410,9 @@ for injected ports); without it the seat is refused as stale.
 where none does, a test that needs one prints why and ends, and in a job that sets
 `RUST_ARCHIVE_ROOT` it fails instead.
 
+An integration finding about an unchanged reader is scoped by its pinned reader edge, so
+`review_part_credit_attribution_tests` builds integration parts that list only changed files.
+
 ## W22 measured evidence (local sandbox)
 
 The live-page gate, export, alert, and setup fixtures run under `cargo test -p plangraph-cli --lib live_page` and `cargo test -p plangraph-cli --lib setup_render` from `rust/`.
@@ -598,6 +601,12 @@ connections.
 
 The writer fixture regressions cover both bootstrap and service launch arguments,
 the private socket query, and readiness outcomes from the preflight command.
+
+## The list of settings
+
+`cargo test -p plangraph-cli --lib settings_page` holds `configuration/settings-page.toml` against the
+repository: it fails when a key of a listed file is missing from the list, and when a configuration,
+policy or limits file is neither listed nor excluded. See [the page Settings](settings-page.md).
 
 ## The detached HEAD audit tests
 

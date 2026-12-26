@@ -219,6 +219,7 @@ fn schema_fields_required_and_patterns_match_rust() {
     example["hosts"][0]["placement_fallback"] = json!(true);
     example["hosts"][0]["remote_placement"] = json!(true);
     example["hosts"][0]["wsl_distro"] = json!("Ubuntu");
+    example["hosts"][0]["serves"] = json!({"harnesses": ["claude"], "gateway": false});
     let doc =
         serde_json::to_value(HostRegistry::from_json_str(&example.to_string()).unwrap()).unwrap();
     let host = &doc["hosts"][0];
@@ -229,6 +230,7 @@ fn schema_fields_required_and_patterns_match_rust() {
         ("caps", &host["caps"]),
         ("warmup", &host["warmup"]),
         ("repoEntry", repo),
+        ("serves", &host["serves"]),
     ];
     for (name, sample) in samples {
         let node = if name == "$root" {
@@ -270,6 +272,7 @@ fn schema_fields_required_and_patterns_match_rust() {
                         "wsl_distro",
                         "placement_fallback",
                         "remote_placement",
+                        "serves",
                     ]
                     .contains(key)
             })

@@ -1,0 +1,2 @@
+["plangraph setup check --component oom-order"]
+documentation = "deploy/oom-policy.md#the-earlyoom-root-step"

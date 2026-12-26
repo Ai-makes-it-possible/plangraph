@@ -15,7 +15,9 @@ emits one `request_timing` record with `verb=messages` and the authenticated pri
 ## Owner answers and project order
 
 The owner's saves from the web page are keeper messages of the principal `owner-web`. Read them with
-`plangraph owner answers` and `plangraph owner order`; see [owner web](owner-web.md).
+`plangraph owner answers` and `plangraph owner order`; see [owner web](owner-web.md). A session that waits
+with `plangraph pass wait` is told of a saved answer by one line that names the command to read it with
+([pass command](pass-command.md)).
 
 To free items by one answer of the owner, write the list of the question, wait for the owner to
 choose its option on the page, then lift with the number of that answer:
@@ -42,7 +44,7 @@ Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line
 contains no registered host, every registered host must be covered. A registered
 host with an unreadable or missing receipt still belongs to the roster and
 blocks closure if the item requires it. [The deploy gate](keeper-deploy-gate.md)
-says which units each host owes and what proves them.
+says which units each host owes and what proves them. The Keeper unit asks to be [the last one killed for memory](../deploy/oom-policy.md#who-is-killed-first).
 
 Receipts come from `plangraph host-sync run`. A `--dry-run` preview and the
 handoff child that a rollout starts write no line to the site command log; the
@@ -87,6 +89,14 @@ ISO datetime (entries at or after it, UTC). The text is a pure function of the e
 ## Live page incident
 
 The installed `plangraph live-page follow` command records an incident on `plangraph:PH-UI-STABLE` when the render head stays behind main or a fetch or Git failure prevents a fresh comparison for more than 24 hours. `PLANGRAPH_ALARM_ITEM` can override the incident item. See the [live-page deployment](../deploy/README.md#live-page).
+
+The Done lines of a session's status card reach the fleet worklog through
+[`handoff-check`](fleet-sync.md#handoff-check), which never writes to the Keeper.
+
+The [Settings page](settings-page.md) lists Keeper-related settings and shows which are in force
+where a running value is available. The publisher reads the repository and local configuration
+files named in `configuration/settings-page.toml` and uses reports from running services, hiding
+secret values before publication.
 
 ## Plan metadata audit (PG-AUDIT-META, D-1012/D-1013)
 
@@ -330,9 +340,9 @@ publication, idle inputs and render age.
 Each configured HTTP snapshot request emits `snapshot_serve_timing`. Each
 file attempt emits `snapshot_file_timing`. Both include `outcome`, `view`,
 `cache`, `serve_ms`, `hold_ms`, `build_ms`, `encode_ms` and `bytes`.
-The new records contain fixed labels and numeric fields. Skipped work
-contributes zero. The existing writer and request timings still attribute
-capture, encoding, signing and file replacement when those steps run.
+On HTTP, `bytes` counts the response body in its wire encoding, named by
+`encoding=gzip` or `encoding=identity`. Skipped work contributes zero.
+Writer and request timings attribute capture, encoding, signing and replacement.
 An isolated snapshot reader that loses its database session returns 503
 and records the usual request failure line. On a file write it fails only
 that attempt and Keeper stays up. A failed background write is
@@ -343,6 +353,11 @@ For the controller rollout retain at least 65 minutes and
 232 authenticated calls. Include misses, filtered calls, failures, timeouts
 and workstation fallbacks. Require all-request p95 below 2,000 ms and no
 snapshot-build lock hold of 10 seconds or longer.
+
+A client that resets or breaks its connection writes one journal line,
+`keeper: client_hangup count=N`, with the count since the Keeper started. The line
+holds no address and no request text. Every other failure of a connection keeps
+its Traceback.
 
 ## Decisions reads of a write request
 
@@ -451,6 +466,8 @@ batches cold commit associations by repository and target branch. The
 generation shares the exact landing and CI results, including misses.
 Subsequent generations can reuse verified landing records. Forge batch time
 is included in `landing_warm` and `merged_pr_for`. [GitHub commit associations](https://docs.github.com/en/graphql/reference/commits)
+The same query also returns when each pull request was opened and marked ready for review. The
+throughput collector reads these for time to merge; keeper records do not store them.
 
 Each generation reads fleet receipts after warming the repositories. Every
 candidate uses the resulting coverage from the published index. Keeper
@@ -593,6 +610,8 @@ directory and counts nothing. A `merge-close --keeper-scope --dry-run` leaves th
 count as it is; against a busy Keeper it exits 1. A first scoped pass without a cursor state file
 bootstraps from Keeper evidence, in a dry run too.
 
+The shipped Keeper service sets `MALLOC_ARENA_MAX=2` to limit memory growth from
+allocator fragmentation across its threads.
 Native Keeper `request_timing` reports signed `rss_delta_kib` when both process RSS
 samples are available. Other daemon work affects this process-wide metric. The
 [scheduled close fixture](evidence/keeper-scheduled-close-memory.md) isolates the pass.
@@ -651,6 +670,12 @@ These items stay open, each with its reason:
   counts. A dependant whose key sorts before its dependency closes in the next
   pass.
 - An item whose evidence cannot be read is listed with what was unreadable.
+- A repository whose open pull request list cannot be read (a listed head that no
+  fetched ref holds, a failed head fetch or list) keeps open only the items whose
+  landing or parts it holds. The reason names the pull request, the listed head
+  and the commit of `refs/pull/N/head`. A head that any fetched ref holds counts
+  as read. A repository whose history cannot be read keeps refusing every item
+  that names it.
 - An item that names a `Merge-Repo` revision which is not verified on the
   default branch is listed as `merge_repo_revision_unverified`.
 - A reviewed item without a review of the landed head is listed, unless
@@ -680,7 +705,8 @@ timers, and compares the `closed` rows of the first apply with `would-close.txt`
 An item merged between the two runs appears only in the apply.
 
 The oversight check `merge.open-overdue` raises one line per key that is still
-open, claimed or in review 2 hours after its whole `Plan-Item` reached main. A
+open, claimed or in review 2 hours after its whole `Plan-Item` reached main; the
+lines of one run reach a role as [one message](operations/oversight-inbox.md). A
 commit that only adds a spec, a changelog fragment or a map line starts no clock.
 It reads the `watch.json` of `pg-reconcile-merged` and the Keeper snapshot. It
 reports the source as unreadable when the file is missing, more than 3 hours old
@@ -899,7 +925,7 @@ The exit status is 1 when a source or a whole renewal call failed.
 `plangraph-claim-heartbeat@.timer` (one instance per profile) runs it every 45 minutes with
 `~/.config/plangraph/claim-heartbeat/PROFILE.env`, which sets `PG_URL`, `PG_TOKEN_FILE` and
 `PLANGRAPH_CLAIM_HEARTBEAT_CONFIG`. Writer sessions are read from the host the unit
-runs on. No instance is enabled by host sync.
+runs on. The separate [renewed-claim watchdog](keeper/crit-path-stall.md#renewed-claims) follows bounded scan pages and reports idle epochs in shadow mode by default. No heartbeat instance is enabled by host sync.
 
 ## A stopped Keeper
 

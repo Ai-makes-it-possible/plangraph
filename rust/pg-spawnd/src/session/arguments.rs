@@ -100,8 +100,11 @@ record's --ctx-guard): the lean profile carries the policy default, any other ca
 global default of ~/.claude/settings.json never overrides them (`ctx-cap-check record` flags a live session that differs).
 A role whose hard cap (ops/fleet-launch-policy.json caps, or --ctx-guard) leaves less than COMPACT_MARGIN below that
 window launches with a settings file <state>/launch-settings/caps-<handoff>-<hard>.json: the lean profile plus env that sets
-both compact variables to hard + COMPACT_MARGIN, so guard and compaction agree (planning roles, 700k/800k; the writer
-role 900k/950k, operator 2026-11-20: a Claude writer keeps one context up to 1 million tokens instead of restarting at 250k).
+both compact variables to hard + COMPACT_MARGIN, so guard and compaction agree (planning roles, 700k/800k).
+A role the host policy lists in worker_roles compacts at its handoff cap instead and goes on in the same session: both
+compact variables equal that cap (<state>/launch-settings/worker-<handoff>-<hard>.json), FLEET_COMPACT_WINDOW and the
+400000 floor do not apply, and the launch writes <ctx-guard-session dir>/<id>.json with "off": true, so the guard gives
+no handover order (D-7597).
 Measured 2026-11-12 with the daemon running and user settings env at 400000: a --bg session started with such a
 --settings file reads 850000 for both variables (init-0002), and a live session picks the same env up from
 <cwd>/.claude/settings.local.json (plan-improve-0421). Precedence for the compact window, highest first: the

@@ -1,6 +1,10 @@
 #![cfg(unix)]
 #[path = "throughput_attribution/fixture.rs"]
 mod fixture;
+#[path = "throughput_attribution/merge_time.rs"]
+mod merge_time;
+#[path = "throughput_attribution/sources.rs"]
+mod sources;
 
 use fixture::Queue;
 use serde_json::json;

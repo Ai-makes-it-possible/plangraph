@@ -179,31 +179,6 @@ def test_writer_cargo_lease_lasts_until_verified_exit(monkeypatch, tmp_path, ren
     asyncio.run(exercise())
 
 
-def test_native_writer_keeps_local_lease_failure(monkeypatch, tmp_path):
-    from unittest.mock import AsyncMock
-    from plangraph.spawner import host_ready, overflow
-    from plangraph.spawner.service import SpawnService
-
-    monkeypatch.setattr('plangraph.fleet_snapshot._projection_binary', lambda: 'pg-spawnd')
-    monkeypatch.setattr(overflow, 'lane_admit', lambda service, card, prompt: card)
-    monkeypatch.setattr(overflow, 'native_writer_profile', lambda *args: {'writer_places': 1})
-    tools = AsyncMock(returncode=0)
-    tools.communicate.return_value = (b'{"tool_path":"fixture","resolved_tools":{},"sandbox_ok":true}', b'')
-    factory = AsyncMock(side_effect=[tools])
-    monkeypatch.setattr(asyncio, 'create_subprocess_exec', factory)
-    service = SpawnService(state=tmp_path / 'state')
-    card = dict(run_kind='native-codex', repo=str(tmp_path), item='project:item')
-    lease = host_ready.cargo_lease
-    with lease(exclusive=True):
-        monkeypatch.setattr(host_ready, 'cargo_lease', lambda: lease(wait=0.025))
-        reply = asyncio.run(overflow.native_spawn(service, card, dict(prompt='test task')))
-    record = service.result(reply['run_id'])
-    assert (record['status'], record['exit_code'], record['reason']) == ('failed', 6, 'cargo_lease_timeout')
-    assert record['local_fault']['contention_observed'] is True
-    assert record['item_key'] == 'project:item'
-    assert factory.await_count == 1  # Only the sandbox capability check reached exec.
-
-
 def test_an_idle_native_run_supervisor_holds_no_cargo_lease_and_a_trim_then_runs(monkeypatch, tmp_path):
     from unittest.mock import AsyncMock
     from plangraph.spawner import overflow

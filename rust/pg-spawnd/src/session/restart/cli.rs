@@ -1,9 +1,11 @@
-//! `pg-spawnd session-lifecycle successor <ready marker>|pre-shutdown|boot-resume|retire`.
+//! `pg-spawnd session-lifecycle successor <ready marker>|pre-shutdown|boot-resume|retire|restart-prompt`.
 
+#[cfg(target_os = "linux")]
+use super::revive;
 use super::{
     context_watch,
     lifecycle::{read_json, row_is_live, worker_is_live, Ctx, Host, CONFIRM_S},
-    retire,
+    prompt, retire,
     shutdown::{boot_resume, pre_shutdown, Resume},
     stalled,
     successor::{self, Outcome},
@@ -19,7 +21,7 @@ use std::{
 };
 
 const USAGE: &str =
-    "usage: session-lifecycle successor <ready-marker.json> | pre-shutdown | boot-resume | retire | watch-stalled | context-watchdog [--apply]";
+    "usage: session-lifecycle successor <ready-marker.json> | pre-shutdown | boot-resume | retire | watch-stalled | context-watchdog [--apply] | restart-prompt --role ROLE --handoff PATH [--original PATH | --minimal] --output PATH | revive [--apply]";
 
 /// Field 22 of /proc/<pid>/stat, the process start time the daemon roster records.
 pub(super) fn process_start(pid: i64) -> Option<String> {
@@ -199,7 +201,7 @@ fn parse_alert_cmd(text: &str) -> Option<Vec<String>> {
 }
 
 /// Read required roles from an explicit file or a configured fleet ops directory.
-fn required_roles(ops: &Path) -> Result<Vec<String>, String> {
+pub(super) fn required_roles(ops: &Path) -> Result<Vec<String>, String> {
     let path = match var("ROUTING_REQUIRED_ROLES") {
         Some(path) => PathBuf::from(path),
         None if ops.is_dir() => ops.join("required-roles.json"),
@@ -266,6 +268,9 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
             }
         }
         Some("context-watchdog") => context_watch::machine::main(&host, &ctx, &args[1..], ops),
+        Some("restart-prompt") => prompt::command(&args[1..]),
+        #[cfg(target_os = "linux")]
+        Some("revive") => revive::machine::main(&host, &ctx, &args[1..], ops),
         Some("successor") if args.len() == 2 => {
             match successor::run(&host, &ctx, Path::new(&args[1])) {
                 Outcome::Started(id) => {

@@ -1,0 +1,1 @@
+- Keeper negotiates and caches gzip for HTTP snapshots. The feeder and CI Watch accept compressed snapshots, and Keeper logs the wire size and encoding of each snapshot reply.

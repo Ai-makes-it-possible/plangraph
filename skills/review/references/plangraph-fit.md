@@ -15,3 +15,5 @@
 - When the head changes a gate path (`GATE_PATHS` of `tools/ci_commit_gate.py`) or loses or
   renames a Rust test, and you found that no check became weaker, give one line
   `NO-CHECK-WEAKENED: <every such path and test name, space separated>`. The land queue needs it.
+  When a gate path is the planned addition of a named item and lets through only that addition,
+  you may give `PLANNED-ADDITION: plangraph:<ITEM> <every such path>` instead for those paths.

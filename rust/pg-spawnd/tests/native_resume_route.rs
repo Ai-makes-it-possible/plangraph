@@ -3,6 +3,8 @@
 
 #[path = "common/binary.rs"]
 mod binary;
+#[path = "native_resume_route/claim.rs"]
+mod claim;
 #[path = "native_writer_fixture/codex.rs"]
 mod codex_fixture;
 #[path = "../../test_support/python.rs"]
@@ -98,6 +100,7 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
             "record": record, "prompt": "brief marker",
             "card": {
                 "item_key": "demo:FIXTURE",
+                "lane_admitted": true, "item_keys": ["demo:FIXTURE"],
                 "base_reason": "Exercise resume from the fixture's main branch",
                 "review_leg": "claude-sonnet-5-5-high",
                 "review_override_reason": "D-6550 fixture review",

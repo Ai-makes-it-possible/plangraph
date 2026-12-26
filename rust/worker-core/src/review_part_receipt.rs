@@ -45,6 +45,7 @@ pub fn compact_receipt(group: &Value) -> Value {
         "spare_refusals",
         "part_credit_history",
         "part_credit_gap",
+        "stopped",
     ] {
         if let Some(value) = group.get(field) {
             receipt[field] = value.clone();
