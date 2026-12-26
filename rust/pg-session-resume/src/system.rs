@@ -1,12 +1,25 @@
 //! The real host: processes, /proc, git, the runtimes' own state files.
 
 use crate::host::{line_has, Host, JobState, Process};
+use crate::launch::{Claim, ClaimProcess, Identity};
 use crate::record::{Agent, Record};
 use std::io::Write;
 #[cfg(target_os = "linux")]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+#[cfg(target_os = "linux")]
+mod launch;
+#[cfg(target_os = "linux")]
+pub(crate) use launch::read_identity;
+#[cfg(target_os = "linux")]
+pub use launch::start_wrapper;
+mod runtime;
+pub use runtime::{
+    claude_config_dir, codex_rollouts, job_state_path, parse_job_state, transcript_path,
+};
+use runtime::{mtime_ns, runtime_claude_config};
 
 /// How long a signalled process may take to exit before the stop counts as failed.
 pub const EXIT_WAIT_MS: i32 = 10_000;
@@ -45,30 +58,39 @@ fn git(cwd: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-/// Resolve Claude Code's state directory from the configured override or the default.
-pub fn claude_config_dir(home: &Path, configured: Option<&Path>) -> PathBuf {
-    configured
-        .filter(|path| !path.as_os_str().is_empty())
-        .map_or_else(|| home.join(".claude"), Path::to_path_buf)
-}
-
-/// Resolve a Claude transcript under the runtime configuration directory.
-pub fn transcript_path(config: &Path, cwd: &str, session_id: &str) -> PathBuf {
-    let dir: String = cwd
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
-    config
-        .join("projects")
-        .join(dir)
-        .join(format!("{session_id}.jsonl"))
-}
-
 impl Host for System {
     fn now(&self) -> u64 {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs())
+    }
+
+    /// Launch a Linux process group owned by the claim wrapper.
+    #[cfg(target_os = "linux")]
+    fn spawn_claim(&mut self, state: &Path, pr_dir: &Path, claim: &Claim) -> Result<(), String> {
+        std::env::current_exe()
+            .and_then(|exe| start_wrapper(&exe, state, pr_dir, claim))
+            .map(drop)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Keep a claim unresolved where process identity is unavailable.
+    #[cfg(not(target_os = "linux"))]
+    fn spawn_claim(&mut self, _state: &Path, _pr_dir: &Path, _claim: &Claim) -> Result<(), String> {
+        Err("launch-requires-linux".into())
+    }
+
+    /// Check the sidecar's Linux process evidence without searching argv.
+    fn claim_process(&self, identity: Identity, claim: &Claim) -> ClaimProcess {
+        #[cfg(target_os = "linux")]
+        {
+            self.inspect_claim(identity, claim)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (identity, claim);
+            ClaimProcess::Unknown
+        }
     }
 
     fn run(&mut self, cwd: Option<&Path>, argv: &[String]) -> Result<String, String> {
@@ -192,11 +214,18 @@ impl Host for System {
         None
     }
 
+    /// Verify that both idle markers belong to this invocation, in turn order.
     fn turn_ended(&self, rec: &Record) -> Option<bool> {
         // Nanoseconds, and strictly after: a marker from the same instant as the activity (or
         // the same second) cannot prove that the turn the activity belongs to has ended.
         let marker = mtime_ns(Path::new(rec.str("turn_end_path")?))?;
-        Some(marker > self.activity_ns(rec)?)
+        let activity = self.activity_ns(rec)?;
+        Some(
+            marker > activity
+                && rec.resume_boundary_ns().is_none_or(|boundary| {
+                    marker > u128::from(boundary) && activity > u128::from(boundary)
+                }),
+        )
     }
 
     fn mem_available_mb(&self) -> Option<u64> {
@@ -209,8 +238,52 @@ impl Host for System {
         git(cwd, &["rev-parse", "HEAD"])
     }
 
+    /// Include untracked files when deciding whether the same checkout can resume.
+    fn worktree_clean(&self, cwd: &Path) -> Option<bool> {
+        git(cwd, &["status", "--porcelain", "--untracked-files=normal"]).map(|s| s.is_empty())
+    }
+
+    /// Resolve Claude's usual transcript and the unique local Codex rollout for this handle.
+    fn transcript_file(&self, rec: &Record) -> Option<PathBuf> {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        let handle = rec.handle()?;
+        match rec.agent() {
+            Agent::Claude => Some(transcript_path(
+                &runtime_claude_config(&home),
+                rec.str("cwd")?,
+                handle,
+            )),
+            Agent::Codex => {
+                let mut rollouts = codex_rollouts(&home, handle);
+                if rollouts.len() == 1 {
+                    rollouts.pop()
+                } else {
+                    None
+                }
+            }
+            Agent::OpenCode => None,
+        }
+    }
+
+    /// Read the current Claude job mapping without starting a daemon.
+    fn resumed_job_id(&self, rec: &Record) -> Option<String> {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        let config = runtime_claude_config(&home);
+        let path = std::env::var_os("CLAUDE_DAEMON_ROSTER")
+            .map_or_else(|| config.join("daemon/roster.json"), PathBuf::from);
+        self.roster_job(&path, rec.handle()?)
+    }
+
+    /// Require resumed activity to be newer than the invocation's launch boundary.
     fn activity_ts(&self, rec: &Record) -> Option<u64> {
-        u64::try_from(self.activity_ns(rec)? / 1_000_000_000).ok()
+        let activity = self.activity_ns(rec)?;
+        if rec
+            .resume_boundary_ns()
+            .is_some_and(|boundary| activity <= u128::from(boundary))
+        {
+            return None;
+        }
+        u64::try_from(activity / 1_000_000_000).ok()
     }
 
     fn job_state(&self, rec: &Record) -> Option<JobState> {
@@ -242,28 +315,6 @@ impl Host for System {
             return false;
         }
         true
-    }
-}
-
-impl System {
-    /// Last sign of life in nanoseconds since the epoch.
-    fn activity_ns(&self, rec: &Record) -> Option<u128> {
-        let newest = |paths: Vec<PathBuf>| paths.iter().filter_map(|p| mtime_ns(p)).max();
-        if let Some(own) = rec.str("activity_path") {
-            return newest(vec![PathBuf::from(own)]); // the launcher names the file the runtime writes
-        }
-        let home = PathBuf::from(std::env::var_os("HOME")?);
-        match rec.agent() {
-            Agent::Claude => {
-                let config = runtime_claude_config(&home);
-                let transcript = transcript_path(&config, rec.str("cwd")?, rec.str("session_id")?);
-                newest(vec![transcript, job_state_path(&config, rec)?])
-            }
-            Agent::Codex => newest(codex_rollouts(&home, rec.handle()?)),
-            // OpenCode keeps one shared database: without a per-session `activity_path` the
-            // session has no activity signal and is never reaped as idle.
-            Agent::OpenCode => None,
-        }
     }
 }
 
@@ -305,69 +356,6 @@ pub fn classify(stat: &str, pid: u32) -> Process {
         (Some(_), Some(start)) => Process::Live(start),
         _ => Process::Unknown,
     }
-}
-
-fn mtime_ns(path: &Path) -> Option<u128> {
-    let m = std::fs::metadata(path).ok()?.modified().ok()?;
-    Some(m.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos())
-}
-
-/// Resolve Claude's state directory for the running supervisor.
-fn runtime_claude_config(home: &Path) -> PathBuf {
-    let configured = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
-    claude_config_dir(home, configured.as_deref())
-}
-
-/// Resolve a Claude launch's canonical job state file under its configuration directory.
-pub fn job_state_path(config: &Path, rec: &Record) -> Option<PathBuf> {
-    Some(config.join("jobs").join(rec.job_id()?).join("state.json"))
-}
-
-/// `rollout-*-<thread>.jsonl` under ~/.codex/sessions/<year>/<month>/<day>/.
-/// Resolve the local Codex rollout files for a session handle.
-pub fn codex_rollouts(home: &Path, thread: &str) -> Vec<PathBuf> {
-    let list = |dir: &Path| -> Vec<PathBuf> {
-        std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .collect()
-    };
-    let days = list(&home.join(".codex/sessions"))
-        .iter()
-        .flat_map(|y| list(y))
-        .flat_map(|m| list(&m))
-        .collect::<Vec<_>>();
-    days.iter()
-        .flat_map(|d| list(d))
-        .filter(|f| {
-            f.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                n.starts_with("rollout-") && n.ends_with(&format!("{thread}.jsonl"))
-            })
-        })
-        .collect()
-}
-
-/// The job state. `tasks` counts the running tasks and the queued work together and is None
-/// when the file does not carry valid counts: a malformed count is never read as zero.
-pub fn parse_job_state(text: &str) -> Option<JobState> {
-    let v: serde_json::Value = serde_json::from_str(text).ok()?;
-    let state = v.get("state")?.as_str()?.to_owned();
-    let count = |flight: &serde_json::Value, key: &str| match flight.get(key) {
-        None => Some(0), // queued work is not reported by every runtime version
-        Some(n) => n.as_u64(),
-    };
-    let tasks = match v.get("inFlight") {
-        Some(f) if f.is_object() => f
-            .get("tasks")
-            .and_then(serde_json::Value::as_u64)
-            .zip(count(f, "queued"))
-            .zip(count(f, "drainableMonitors"))
-            .map(|((t, q), m)| t.saturating_add(q).saturating_add(m)),
-        _ => None,
-    };
-    Some(JobState { state, tasks })
 }
 
 /// Field 3 of /proc/<pid>/stat (the state letter), counted from the last `)`.

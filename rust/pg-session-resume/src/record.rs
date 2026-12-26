@@ -61,6 +61,7 @@ impl Record {
                 .to_str()
                 .map(str::to_owned)
         })
+        .filter(|lane| crate::contract::valid_lane(lane))
     }
 
     /// Whether this launch was stopped. A stop belongs to the launch that produced it: a respawn
@@ -102,9 +103,12 @@ impl Record {
 
     /// The 8-char Claude job id: `job_id`, else the head of the session id.
     pub fn job_id(&self) -> Option<String> {
-        let job = self
-            .str("job_id")
-            .or_else(|| self.handle().map(|h| &h[..h.len().min(8)]))?;
+        let job = self.str("job_id").or_else(|| {
+            if self.resume_boundary_ns().is_some() {
+                return None;
+            }
+            self.handle().map(|h| &h[..h.len().min(8)])
+        })?;
         job.bytes()
             .all(|b| b.is_ascii_alphanumeric())
             .then(|| job.to_owned())
@@ -128,14 +132,48 @@ impl Record {
             .unwrap_or(0)
     }
 
+    /// The last canonical stop/resume transition, with legacy records starting at zero.
+    pub fn sequence(&self) -> u64 {
+        self.u64("lifecycle_seq").unwrap_or(0)
+    }
+
+    /// The lower time bound for runtime evidence after an acknowledged resume.
+    pub fn resume_boundary_ns(&self) -> Option<u64> {
+        let receipt = self
+            .value
+            .get("resume_receipts")?
+            .get(self.resume_round().to_string())?;
+        (receipt["launch_ts"].as_u64() == self.u64("ts")
+            && receipt["launch_run"].as_str() == self.str("run_id")
+            && receipt["handle"].as_str() == self.handle()
+            && receipt["session_name"] == self.label())
+        .then(|| receipt["launched_ns"].as_u64())
+        .flatten()
+    }
+
+    /// Update an existing stop or resume snapshot.
+    pub fn set_resume(&mut self, key: &str, value: Value) {
+        if let Some(resume) = self.value.get_mut("resume").and_then(Value::as_object_mut) {
+            resume.insert(key.to_owned(), value);
+        }
+    }
+
+    /// Remove a state field when the launch no longer holds that state.
+    pub fn remove(&mut self, key: &str) {
+        if let Some(record) = self.value.as_object_mut() {
+            record.remove(key);
+        }
+    }
+
     pub fn set(&mut self, key: &str, v: Value) {
         if let Some(map) = self.value.as_object_mut() {
             map.insert(key.to_owned(), v);
         }
     }
 
+    /// Persist the canonical launch before publishing its derived records.
     pub fn save(&self) -> std::io::Result<()> {
-        write_private(
+        write_durable(
             &self.path,
             serde_json::to_string_pretty(&self.value)?.as_bytes(),
         )
@@ -165,21 +203,56 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
+/// Make an atomic private replacement durable before exposing the next phase.
+pub(crate) fn write_durable(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_private(path, bytes)?;
+    let dir = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("missing parent directory"))?;
+    std::fs::File::open(dir)?.sync_all()
+}
+
 /// Every readable record of the directory in name order; a broken file is skipped.
 pub fn load_all(dir: &Path) -> Vec<Record> {
-    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        .collect();
-    paths.sort();
-    paths
-        .into_iter()
-        .filter_map(|path| {
-            let value: Value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
-            value.is_object().then_some(Record { path, value })
-        })
+    record_paths(dir)
+        .filter_map(Result::ok)
+        .filter_map(|path| read(path).ok())
         .collect()
+}
+
+/// Before admitting a new writer, retain uncertainty about every unreadable record.
+pub fn load_all_checked(dir: &Path) -> std::io::Result<Vec<Record>> {
+    record_paths(dir).map(|path| path.and_then(read)).collect()
+}
+
+/// Resolve the same ordered set of launch records for both readers.
+fn record_paths(dir: &Path) -> impl Iterator<Item = std::io::Result<PathBuf>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Vec::new().into_iter()
+        }
+        Err(error) => return vec![Err(error)].into_iter(),
+    };
+    let mut paths: Vec<_> = entries
+        .map(|entry| entry.map(|e| e.path()))
+        .filter(|path| {
+            path.as_ref()
+                .map_or(true, |path| path.extension().is_some_and(|x| x == "json"))
+        })
+        .collect();
+    paths.sort_by(|left, right| left.as_ref().ok().cmp(&right.as_ref().ok()));
+    paths.into_iter()
+}
+
+/// Decode a single JSON object as a durable launch record.
+fn read(path: PathBuf) -> std::io::Result<Record> {
+    let value: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+    if !value.is_object() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "expected a launch object",
+        ));
+    }
+    Ok(Record { path, value })
 }

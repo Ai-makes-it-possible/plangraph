@@ -1,7 +1,14 @@
 //! The documented lane file (docs/SESSION-LIFECYCLE.md): the lane status file. Pure
 //! parsing, no policy.
 
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+mod findings;
+pub use findings::*;
+pub(crate) use findings::{findings_lock_path, findings_path, read_prompt, require_lane};
 
 /// What the status file of one lane says about the writer.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -14,6 +21,24 @@ pub struct StatusFacts {
 
 pub fn status_path(dir: &Path, lane: &str) -> PathBuf {
     dir.join(format!("{lane}.status"))
+}
+
+/// Read a status observation and, when required, prove it was written after resume.
+pub(crate) fn read_status(path: &Path, after_ns: Option<u64>) -> io::Result<String> {
+    let mut file = File::open(path)?;
+    if let Some(after_ns) = after_ns {
+        let written = file
+            .metadata()?
+            .modified()?
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?;
+        if written.as_nanos() <= u128::from(after_ns) {
+            return Err(io::Error::other("status predates resume"));
+        }
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    Ok(text)
 }
 
 pub fn parse_status(lane: &str, text: &str) -> StatusFacts {

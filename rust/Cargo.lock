@@ -2551,6 +2551,8 @@ name = "pg-session-resume"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "pg-worker-core",
+ "serde",
  "serde_json",
  "tempfile",
 ]

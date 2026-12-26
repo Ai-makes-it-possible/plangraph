@@ -2,15 +2,17 @@
 //! line; a refusal is logged once per cause.
 
 use crate::agent::claude_stop;
-use crate::contract::{glob_match, parse_status, status_path};
+use crate::contract::{glob_match, parse_status, read_status, status_path};
 use crate::host::{Host, Process};
 use crate::persist::{
     drop_pending, pending_path, phase, read_pending, repair_lane_copies, snapshot,
-    write_lane_resume, write_pending, Phase, ATTEMPT, LOGGED, STOPPED,
+    write_lane_resume, write_pending, write_stop_log, Phase, ATTEMPT, LOGGED, STOPPED,
 };
 use crate::record::{load_all, Agent, Record};
 use serde_json::{json, Value};
 use std::path::PathBuf;
+mod reap;
+pub use reap::reap_idle;
 
 /// Never stopped (case-insensitive globs on name and session_name): live L1s, routing, planners,
 /// judges and oversight seats. A superset of the Python reaper's list (`session_reap/policy.py`).
@@ -41,11 +43,6 @@ fn allowed(cfg: &Config, rec: &Record) -> bool {
         let n = n.to_lowercase();
         cfg.allow.iter().any(|g| glob_match(&g.to_lowercase(), &n))
     })
-}
-
-fn age(host: &dyn Host, rec: &Record) -> u64 {
-    host.now()
-        .saturating_sub(rec.u64("ts").unwrap_or_else(|| host.now()))
 }
 
 fn one_line(s: &str) -> String {
@@ -193,6 +190,10 @@ fn drive(
             o.remove("ram_freed_mb");
         }
         rec.set("state", json!("stopped"));
+        rec.set(
+            "lifecycle_seq",
+            json!(resume["sequence"].as_u64().unwrap_or(0)),
+        );
         rec.set("stopped_ts", resume["stopped_ts"].clone());
         rec.set("stop_refused", Value::Null);
         rec.set("resume", resume);
@@ -207,25 +208,8 @@ fn drive(
         }
     }
     if ph != Phase::Logged {
-        let handle = snap["handle"].as_str().unwrap_or_default().to_owned();
-        let at = snap["stopped_ts"].as_u64().unwrap_or(0).to_string();
-        let launch = snap["launch_ts"].as_u64().unwrap_or(0).to_string();
-        let id = [
-            ("handle", handle.as_str()),
-            ("stopped_ts", at.as_str()),
-            ("launch_ts", launch.as_str()),
-        ];
-        if !host.log_has("stop", &id) {
-            let line = format!(
-                "event=stop name={} age_s={} reason={} ram_freed_mb={} handle={handle} stopped_ts={at} launch_ts={launch}",
-                rec.label(),
-                age(host, rec),
-                snap["reason"].as_str().unwrap_or_default(),
-                snap["ram_freed_mb"].as_str().unwrap_or("unknown"),
-            );
-            if !host.log(&line) {
-                return; // the sidecar stays: the next tick appends it
-            }
+        if !write_stop_log(host, rec, snap) {
+            return; // the sidecar stays: the next tick appends it
         }
         if write_pending(rec, snap, LOGGED).is_err() {
             *failures += 1; // the line is out and is known by its identity: never repeated
@@ -258,8 +242,23 @@ struct Quiet {
     unknown_is_quiet: bool,
 }
 
+/// A resumed non-Claude child that is already gone needs no idle marker.
 fn quiet_enough(host: &dyn Host, rec: &Record, q: Quiet) -> bool {
+    if !q.unknown_is_quiet
+        && rec.resume_boundary_ns().is_some()
+        && rec.agent() != Agent::Claude
+        && matches!(stop_target(host, rec), Target::AlreadyStopped)
+    {
+        return true;
+    }
     host.activity_ts(rec).map_or(q.unknown_is_quiet, |t| {
+        if !q.unknown_is_quiet
+            && rec
+                .resume_boundary_ns()
+                .is_some_and(|ns| t < ns / 1_000_000_000)
+        {
+            return false;
+        }
         host.now().saturating_sub(t) >= q.secs
     })
 }
@@ -357,7 +356,8 @@ pub fn stop_done(host: &mut dyn Host, cfg: &Config, quiet_s: u64, only: Option<&
             continue;
         }
         let Some(lane) = rec.lane() else { continue };
-        let Ok(text) = std::fs::read_to_string(status_path(&cfg.pr_dir, &lane)) else {
+        let path = status_path(&cfg.pr_dir, &lane);
+        let Ok(text) = read_status(&path, rec.resume_boundary_ns()) else {
             continue;
         };
         let facts = parse_status(&lane, &text);
@@ -368,30 +368,6 @@ pub fn stop_done(host: &mut dyn Host, cfg: &Config, quiet_s: u64, only: Option<&
             continue;
         }
         let args = ("done", Some(head.as_str()), quiet);
-        stop_session(host, cfg, &mut rec, args, &mut failures);
-    }
-    failures
-}
-
-/// Live sessions idle for `idle_s` outside the allowlist; the count as for `stop_done`.
-pub fn reap_idle(host: &mut dyn Host, cfg: &Config) -> u32 {
-    let mut failures = finish_pending(host, cfg) + repair_lane_copies(host, cfg);
-    let quiet = Quiet {
-        secs: cfg.idle_s,
-        unknown_is_quiet: false,
-    };
-    for mut rec in load_all(&cfg.launch_dir) {
-        if rec.stopped() || allowed(cfg, &rec) || !quiet_enough(host, &rec, quiet) {
-            continue;
-        }
-        let head = rec.lane().and_then(|l| {
-            parse_status(
-                &l,
-                &std::fs::read_to_string(status_path(&cfg.pr_dir, &l)).ok()?,
-            )
-            .head
-        });
-        let args = ("idle", head.as_deref(), quiet);
         stop_session(host, cfg, &mut rec, args, &mut failures);
     }
     failures

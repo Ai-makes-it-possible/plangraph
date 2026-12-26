@@ -1,4 +1,4 @@
-//! pg-session-resume <stop-done|reap|tick|stop-hook> [options]
+//! pg-session-resume <stop-done|reap|tick|stop-hook|deliver|launch> [options]
 //!
 //!   --state DIR      routing state dir (default $ROUTING_STATE_DIR, else ~/.local/state/routing)
 //!   --pr-dir DIR     lane status files (default $PG_PR_DIR, else ~/.local/state/pr)
@@ -6,9 +6,13 @@
 //!   --quiet-s N      stop-done: the session must show no activity this long (default 60)
 //!   --session ID     stop-done: only this session id (the Stop hook path)
 //!   --delay-s N      stop-done: wait first, so the turn that wrote DONE can end
+//!   --resume-min-available-mib N   tick: minimum local available RAM (default 2048)
 
+use pg_session_resume::deliver::deliver;
 use pg_session_resume::engine::{reap_idle, stop_done, Config, DEFAULT_ALLOW};
+use pg_session_resume::launch::launch;
 use pg_session_resume::lock::Lock;
+use pg_session_resume::resume::{resume_findings, DEFAULT_MIN_AVAILABLE_MIB};
 use pg_session_resume::system::{System, EXIT_WAIT_MS};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -83,11 +87,12 @@ fn stop_hook(state: &std::path::Path, args: &[String]) -> Result<(), String> {
     child.spawn().map(drop).map_err(|e| e.to_string())
 }
 
+/// Dispatch the producer and wrapper outside the global tick lock.
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (cmd, rest) = args
         .split_first()
-        .ok_or("usage: pg-session-resume <stop-done|reap|tick|stop-hook>")?;
+        .ok_or("usage: pg-session-resume <stop-done|reap|tick|stop-hook|deliver|launch>")?;
     let flags = parse_flags(rest)?;
     let state = flags.get("state").map(PathBuf::from).unwrap_or_else(|| {
         std::env::var_os("ROUTING_STATE_DIR")
@@ -99,6 +104,17 @@ fn run() -> Result<(), String> {
             .map(PathBuf::from)
             .unwrap_or_else(|| home().join(".local/state/pr"))
     });
+    if cmd == "deliver" {
+        let lane = flags.get("lane").ok_or("invalid-lane")?;
+        let head = flags.get("head").ok_or("invalid-head")?;
+        let input = flags.get("findings").ok_or("invalid-prompt-input")?;
+        println!("{}", deliver(&pr_dir, lane, head, input.as_ref())?);
+        return Ok(());
+    }
+    if cmd == "launch" {
+        return launch(&state, &pr_dir, flags.get("claim").ok_or("invalid-claim")?)
+            .map_err(str::to_owned);
+    }
     if cmd == "stop-hook" {
         let passthrough = ["--pr-dir".to_owned(), pr_dir.display().to_string()];
         return stop_hook(&state, &passthrough);
@@ -129,11 +145,28 @@ fn run() -> Result<(), String> {
     let unsaved = match cmd.as_str() {
         "stop-done" => stop_done(&mut host, &cfg, quiet, only),
         "reap" => reap_idle(&mut host, &cfg),
-        "tick" => stop_done(&mut host, &cfg, quiet, None) + reap_idle(&mut host, &cfg),
+        "tick" => {
+            let min_mib = number(
+                &flags,
+                "resume-min-available-mib",
+                DEFAULT_MIN_AVAILABLE_MIB,
+            )?;
+            if min_mib == 0 {
+                return Err("--resume-min-available-mib must be positive".into());
+            }
+            let stops = stop_done(&mut host, &cfg, quiet, None) + reap_idle(&mut host, &cfg);
+            if stops == 0 && !host.log_failed {
+                resume_findings(&mut host, &cfg, &state, min_mib)
+            } else {
+                stops
+            }
+        }
         other => return Err(format!("unknown command {other}")),
     };
     if unsaved > 0 {
-        return Err(format!("{unsaved} stop record(s) could not be written"));
+        return Err(format!(
+            "{unsaved} lifecycle record(s) could not be written"
+        ));
     }
     if host.log_failed {
         return Err("a log line could not be written".into());
