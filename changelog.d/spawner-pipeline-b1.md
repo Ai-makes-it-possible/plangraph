@@ -1,1 +1,2 @@
 - Native writer commit hooks and trailer checks use the lane's admitted item roster, including card-only assignments. Writer admission refuses an empty roster, defaults to main and accepts medium effort. Native records distinguish the verified pipeline stage from the process result, retain the last observed head locally, and report check, review and publication progress for batch-step runs and resumed writers.
+- The native writer and resume integration fixtures include the assigned item in commits from admitted plain briefs.
