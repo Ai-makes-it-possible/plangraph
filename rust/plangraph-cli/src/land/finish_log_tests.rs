@@ -71,6 +71,30 @@ fn log_finish_uses_the_active_correction() {
     assert!(!host.called(&["push"]));
 }
 
+/// Protected main can withdraw a pending GO by ID before its row is merged.
+#[test]
+fn log_finish_refuses_withdrawn_pending_go_without_a_row_on_main() {
+    let fx = fixture();
+    let mut first = Fake::new();
+    first.data_checks = Outcome::Timeout {
+        detail: "fixture leaves the row pending".into(),
+    };
+    assert!(finish(&args(&fx, true), &mut first).is_err());
+    assert!(first.called(&["POST", "head=land/d7171-go-1347"]));
+    land_on_main(&fx, row::DECISIONS_LOG, |log| {
+        format!("{log}| D-7172 | plangraph | Withdraws D-7171. |\n")
+    });
+    let refs = sh_git(&fx.origin, &["show-ref"]);
+    let mut retry = Fake::new();
+    retry.open_pr = Some((BRANCH, 894));
+    let result = finish(&args(&fx, true), &mut retry);
+    assert_eq!(result.unwrap_err(), "D-7171 is withdrawn or superseded");
+    for effect in ["push", "POST", "PUT", "PATCH", "evidence", "merge-close"] {
+        assert!(!retry.called(&[effect]), "{effect}");
+    }
+    assert_eq!(sh_git(&fx.origin, &["show-ref"]), refs);
+}
+
 /// A withdrawal applies to the GO on either branch and permits renumbering an unrelated collision.
 #[test]
 fn log_finish_resolves_withdrawal_list_for_a_pushed_row() {

@@ -412,6 +412,8 @@ even when the note, author, timestamp or D-id changes. Finish can use a correcte
 row or publish changed evidence. A pending `land/d<n>-go-<pr>` branch must carry
 an active GO. If another row takes its D-id on protected main, finish assigns a
 fresh D-id and closes the stale PR even if the other row was withdrawn.
+If protected main withdraws the pending GO by its still-unclaimed D-id, finish
+refuses before merging the data PR or running merge-close.
 Keys the keeper shows `done` or `cancelled` are skipped.
 
 For a rewritten project, set `PG_SCHEMA` and `PG_DSN` in the environment of

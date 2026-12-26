@@ -58,6 +58,9 @@ pub(super) fn log_stage(
             Stage::Pushed { branch, .. } if taken(log, changelog, decision) => {
                 Some((decision, branch))
             }
+            Stage::Pushed { .. } if retired.contains(&decision) => {
+                return Err(format!("D-{decision} is withdrawn or superseded"));
+            }
             stage => return Ok((decision, cell, stage)),
         }
     } else {
