@@ -8,8 +8,13 @@ from Keeper and display its points. Declare the points' checks in
 landing record locally available, host-sync runs due checks after publishing an
 activation and on healthy ordinary ticks. `plangraph close-proof run PROJECT:ITEM`
 runs the same due checks for one item on the verified local release.
+An ordinary tick checks the active release while a newer main revision waits
+for its checks, canary or a schema decision.
 CI runs `plangraph close-proof validate-acceptance ROOT` against the checkout to
 check that declared tests exist and declared programs belong to the release inventory.
+Keeper reads passing Rust test cases from the merge queue’s JUnit shards and
+from later queue runs whose commits are on main. For tests inside a module, use
+the fully qualified case name that nextest reports.
 Research goals list their output paths in backticks. Keeper reads every named
 result from the same pinned main tree before accepting the goal.
 
@@ -19,6 +24,10 @@ controller’s protected run copy with the revision and activation times reporte
 by that computer through release receipts. Remote answers become available when
 the serving daemon delivers the owning computer’s journal to that copy. The
 merge-close report lists the watch deadline and the checks still due.
+For items with several landings, each landing needs green CI and its required
+review coverage. The latest landing starts the installation and watch proof.
+The report says “waiting for the landing record” when that record is missing.
+The close-proof shadow may end only after the landing-record writer is on main.
 The Keeper service, spawner, feeder and landing units require a 24-hour watch,
 including changes that touch only their unit files.
 

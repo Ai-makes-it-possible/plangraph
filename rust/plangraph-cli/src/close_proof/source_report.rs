@@ -1,8 +1,11 @@
 //! Read nextest's passing test rows from the exact green workflow run.
-use super::{source::Source, NamedTest};
+use super::{
+    source::{queue_run, Source},
+    NamedTest,
+};
 use crate::ci_watch::github::{self, Gh, Github};
 use quick_xml::{events::Event, Reader};
-use std::{fs, path::Path, time::Instant};
+use std::{fs, time::Instant};
 
 pub(super) struct Reports(Option<tempfile::TempDir>);
 
@@ -18,7 +21,10 @@ impl Reports {
                     gh.value(&format!("actions/runs/{run}"))
                 })
                 .ok()?;
-            if run_json["run_attempt"] != 1 || run_json["id"].as_u64() != Some(run) {
+            if run_json["run_attempt"] != 1
+                || run_json["id"].as_u64() != Some(run)
+                || !queue_run(&run_json)
+            {
                 return None;
             }
             let dir = tempfile::tempdir().ok()?;
@@ -44,9 +50,10 @@ impl Reports {
         Self(dir)
     }
 
+    /// Match the case in its Cargo binary's suite.
     pub fn passed(&self, source: &Source<'_>, merge: &str, test: &NamedTest) -> bool {
         let Some(dir) = &self.0 else { return false };
-        let Some(suite) = integration_suite(source, merge, test) else {
+        let Some((suite, case)) = rust_case(source, merge, test) else {
             return false;
         };
         (1..=3).any(|shard| {
@@ -59,24 +66,95 @@ impl Reports {
             {
                 return false;
             }
-            fs::read(xml).is_ok_and(|bytes| passed(&bytes, &suite, &test.name))
+            fs::read(xml).is_ok_and(|bytes| passed(&bytes, &suite, &case))
         })
     }
 }
 
-/// Identify a standalone integration target from its checked-in Cargo package and test file.
-fn integration_suite(source: &Source<'_>, merge: &str, test: &NamedTest) -> Option<String> {
-    let (root, file) = test.file.rsplit_once("/tests/")?;
-    if file.contains('/') {
+/// Resolve the Cargo binary's nextest ID and the case within it.
+fn rust_case(source: &Source<'_>, merge: &str, test: &NamedTest) -> Option<(String, String)> {
+    if !test.file.ends_with(".rs") {
         return None;
     }
-    let target = Path::new(file).file_stem()?.to_str()?;
+    let (root, file, integration) = if let Some((root, file)) = cargo_source(&test.file, "tests") {
+        (root, file, true)
+    } else {
+        let (root, file) = cargo_source(&test.file, "src")?;
+        (root, file, false)
+    };
     let manifest = source
-        .git(&["show", &format!("{merge}:{root}/Cargo.toml")])
+        .git(&["show", &format!("{merge}:{root}Cargo.toml")])
         .ok()?;
     let manifest: toml::Value = toml::from_str(&manifest).ok()?;
     let package = manifest.get("package")?.get("name")?.as_str()?;
-    Some(format!("{package}::{target}"))
+    if integration {
+        let (target, module) = target_path(file);
+        return Some((
+            format!("{package}::{target}"),
+            case_name(module, &test.name),
+        ));
+    }
+    let src = format!("src/{file}");
+    if let Some(bin) = manifest
+        .get("bin")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|bin| bin.get("path").and_then(toml::Value::as_str) == Some(&src))
+    {
+        return Some((
+            format!("{package}::bin/{}", bin.get("name")?.as_str()?),
+            test.name.clone(),
+        ));
+    }
+    if file == "main.rs" {
+        return Some((format!("{package}::bin/{package}"), test.name.clone()));
+    }
+    if let Some(file) = file.strip_prefix("bin/") {
+        let (target, module) = target_path(file);
+        return Some((
+            format!("{package}::bin/{target}"),
+            case_name(module, &test.name),
+        ));
+    }
+    let module = file.trim_end_matches(".rs").trim_end_matches("/mod");
+    Some((
+        package.into(),
+        case_name(if module == "lib" { "" } else { module }, &test.name),
+    ))
+}
+
+/// Find the crate path, including crates rooted at the repository root.
+fn cargo_source<'a>(file: &'a str, directory: &str) -> Option<(&'a str, &'a str)> {
+    let prefix = format!("{directory}/");
+    if let Some(file) = file.strip_prefix(&prefix) {
+        return Some(("", file));
+    }
+    let index = file.rfind(&format!("/{prefix}"))? + 1;
+    Some((&file[..index], &file[index + prefix.len()..]))
+}
+
+/// Split the name of a conventional Cargo target from a source path inside it.
+fn target_path(file: &str) -> (&str, &str) {
+    let path = file.trim_end_matches(".rs");
+    let (target, module) = path.split_once('/').unwrap_or((path, ""));
+    (
+        target,
+        if module == "main" {
+            ""
+        } else {
+            module.trim_end_matches("/mod")
+        },
+    )
+}
+
+/// A bare case in a conventional module path has that module's qualifier in nextest.
+fn case_name(module: &str, declared: &str) -> String {
+    if module.is_empty() || declared.contains("::") {
+        declared.to_owned()
+    } else {
+        format!("{}::{declared}", module.replace('/', "::"))
+    }
 }
 
 /// A failure, skipped case or retry failure is never interpreted as a passing row.

@@ -44,14 +44,19 @@ fn close_proof_regression_merge_run_endpoints() {
         |program, args| {
             assert_eq!(program, "gh");
             let value = json!({
-                "id": 17, "event": "push", "head_branch": "main", "head_sha": "merge",
+                "id": 17, "event": "merge_group", "head_branch": "gh-readonly-queue/main/fixture", "head_sha": "merge",
                 "head_repository": {"full_name": REPO}, "status": "completed",
                 "conclusion": "success", "path": ".github/workflows/tests.yml", "run_attempt": 1
             });
             match args {
                 ["api", "repos/fixture/repo/actions/runs/17"] => Ok(value.to_string()),
-                ["api", "repos/fixture/repo/actions/workflows/tests.yml/runs?head_sha=merge&branch=main&per_page=30"] => {
-                    Ok(json!({"workflow_runs": [value]}).to_string())
+                ["api", "repos/fixture/repo/actions/workflows/tests.yml/runs?head_sha=merge&per_page=30"] =>
+                {
+                    let mut push = value.clone();
+                    push["id"] = json!(19);
+                    push["event"] = json!("push");
+                    push["head_branch"] = json!("main");
+                    Ok(json!({"workflow_runs": [push, value]}).to_string())
                 }
                 ["run", "download", "17", "--repo", REPO, "--pattern", "rust-junit-shard-*", "--dir", _] => {
                     Ok(String::new())
@@ -136,14 +141,21 @@ fn close_proof_regression_a_later_main_run_can_prove_a_test() {
     let (repo, _) = tree();
     let source = Source {
         repo: repo.path(),
-        deadline: Instant::now() + Duration::from_secs(10),
+        deadline: Instant::now() + Duration::from_secs(60),
     };
-    fs::create_dir_all(repo.path().join("rust/example/tests")).unwrap();
-    fs::write(
-        repo.path().join("rust/example/tests/sample.rs"),
-        "#[test]\nfn named() {}\n",
-    )
-    .unwrap();
+    for (file, body) in [
+        ("src/lib.rs", "mod checks;\n"),
+        ("src/checks.rs", "#[test]\nfn unit() {}\n"),
+        (
+            "tests/sample.rs",
+            "#[path = \"sample/checks.rs\"]\nmod checks;\n",
+        ),
+        ("tests/sample/checks.rs", "#[test]\nfn integration() {}\n"),
+    ] {
+        let path = repo.path().join("rust/example").join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
     fs::write(
         repo.path().join("rust/example/Cargo.toml"),
         "[package]\nname = \"example\"\n",
@@ -164,28 +176,32 @@ fn close_proof_regression_a_later_main_run_can_prove_a_test() {
 key = "fixture:CASE"
 [[checks]]
 point = "Works"
-test = { file = "rust/example/tests/sample.rs", name = "named" }
+test = { file = "rust/example/tests/sample/checks.rs", name = "checks::integration" }
+[[checks]]
+point = "Unit works"
+test = { file = "rust/example/src/checks.rs", name = "unit" }
 "#,
     )
     .unwrap();
     let item = Item {
         key: "fixture:CASE",
         kind: "lane",
-        done: "By test: Works.",
+        done: "By test: Works; Unit works.",
         evidence_kinds: &[],
     };
     let revision = main.clone();
     github::with_fixture_command(
-        move |_, args| match args {
+        move |_, args| {
+            match args {
             ["api", "repos/fixture/repo/actions/runs/17"] => {
-                Ok(json!({"id":17,"run_attempt":1}).to_string())
+                Ok(json!({"id":17,"run_attempt":1,"event":"merge_group","head_branch":"gh-readonly-queue/main/fixture"}).to_string())
             }
             ["api", "repos/fixture/repo/actions/runs/18"] => {
-                Ok(json!({"id":18,"run_attempt":1}).to_string())
+                Ok(json!({"id":18,"run_attempt":1,"event":"merge_group","head_branch":"gh-readonly-queue/main/fixture"}).to_string())
             }
-            ["api", "repos/fixture/repo/actions/workflows/tests.yml/runs?branch=main&event=push&status=success&per_page=30"] => {
+            ["api", "repos/fixture/repo/actions/workflows/tests.yml/runs?event=merge_group&status=success&per_page=30"] => {
                 Ok(json!({"workflow_runs": [{
-                    "id":18,"head_sha":revision,"head_branch":"main","event":"push",
+                    "id":18,"head_sha":revision,"head_branch":"gh-readonly-queue/main/fixture","event":"merge_group",
                     "head_repository":{"full_name":REPO},"status":"completed",
                     "conclusion":"success","path":".github/workflows/tests.yml"
                 }]})
@@ -195,22 +211,22 @@ test = { file = "rust/example/tests/sample.rs", name = "named" }
             {
                 let path = Path::new(dir).join("rust-junit-shard-1");
                 fs::create_dir(&path).unwrap();
-                let case = if *run == "17" {
-                    r#"<testcase name="named"><skipped/></testcase>"#
-                } else {
-                    r#"<testcase name="named"/>"#
-                };
-                fs::write(path.join("junit.xml"), format!(r#"<testsuites><testsuite name="example::sample">{case}</testsuite></testsuites>"#)).unwrap();
+                let result = if *run == "17" { "<skipped/>" } else { "" };
+                fs::write(path.join("junit.xml"), format!(r#"<testsuites>
+                    <testsuite name="example::sample"><testcase name="checks::integration">{result}</testcase></testsuite>
+                    <testsuite name="example"><testcase name="checks::unit">{result}</testcase></testsuite>
+                    </testsuites>"#)).unwrap();
                 Ok(String::new())
             }
             _ => panic!("unexpected request {args:?}"),
+        }
         },
         || {
             let (proofs, missing) =
                 source.tests(REPO, (merge.trim(), &main), Some(17), &plan, &item);
             assert!(missing.is_empty(), "{missing:?}");
-            assert_eq!(proofs.len(), 1);
-            assert_eq!(proofs[0].run, 18);
+            assert_eq!(proofs.len(), 2);
+            assert!(proofs.iter().all(|proof| proof.run == 18));
         },
     );
 }

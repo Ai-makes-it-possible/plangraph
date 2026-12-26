@@ -161,7 +161,7 @@ test = { file = "rust/example/tests/sample.rs", name = "first" }
         done: "By test: First.",
         evidence_kinds: &[],
     };
-    let Check::Test(test) = plan.validate(&item, |_| true, |_| None).unwrap()[0] else {
+    let Check::Test(test) = plan.for_item(&item).unwrap()[0] else {
         panic!("expected test");
     };
     let proofs = Proofs {

@@ -47,8 +47,13 @@ fn same_file(one: &fs::Metadata, other: &fs::Metadata) -> bool {
 
 /// Whether process `pid` executes the very file at `file`. An unread process or file does not.
 pub(super) fn executes(pid: u32, file: &Path) -> bool {
-    let running = fs::metadata(format!("/proc/{pid}/exe"));
-    matches!((running, fs::metadata(file)), (Ok(one), Ok(other)) if same_file(&one, &other))
+    matches!(execution_matches(pid, file), Ok(true))
+}
+
+/// Compare the actual running executable and the installed file by identity.
+pub(in crate::host_sync::release) fn execution_matches(pid: u32, file: &Path) -> io::Result<bool> {
+    let running = fs::metadata(format!("/proc/{pid}/exe"))?;
+    Ok(same_file(&running, &fs::metadata(file)?))
 }
 
 pub(super) fn file_name(path: &Path) -> String {

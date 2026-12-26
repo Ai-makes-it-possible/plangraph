@@ -2,7 +2,6 @@
 use super::*;
 use crate::{close_proof::LiveEvidence, host_sync::release};
 use chrono::Utc;
-use pg_worker_core::run::chain_record::Answer;
 
 impl Catalog {
     pub(super) fn live(
@@ -19,10 +18,16 @@ impl Catalog {
             let Some(Some(receipt)) = self.receipts.get(host) else {
                 continue;
             };
-            let Some(revision) = receipt["revision"]
-                .as_str()
-                .filter(|sha| object_id(sha) && source.contains(merge, sha))
-            else {
+            let Some(revision) = receipt["revision"].as_str().filter(|sha| {
+                object_id(sha)
+                    && if p.merge_commits.is_empty() {
+                        source.contains(merge, sha)
+                    } else {
+                        p.merge_commits
+                            .iter()
+                            .all(|merge| source.contains(merge, sha))
+                    }
+            }) else {
                 continue;
             };
             let activation = if local == Some(host) {
@@ -73,10 +78,6 @@ impl Catalog {
                         && entry.activated_at_ms == activated_at_ms
                         && Some(entry.acceptance_digest.as_str()) == digest
                 }) {
-                    p.failed |= entry
-                        .answers
-                        .values()
-                        .any(|answer| answer.latest.answer == Answer::Failed);
                     if let Some(start) = entry
                         .watch_start_ms
                         .filter(|_| entry.watch_end_ms.is_none())
@@ -138,7 +139,9 @@ fn remote_activation(repository: &str, computer: &str, receipt: &Value) -> Optio
 #[test]
 /// Install coverage comes from the authenticated fleet receipt even for a remote computer.
 fn close_proof_regression_remote_install_receipt() {
-    use pg_worker_core::run::chain_record::{Common, InstallEntry, ItemRevision, Landing as Merge};
+    use pg_worker_core::run::chain_record::{
+        Answer, Common, InstallEntry, ItemRevision, Landing as Merge,
+    };
     use serde_json::json;
 
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));

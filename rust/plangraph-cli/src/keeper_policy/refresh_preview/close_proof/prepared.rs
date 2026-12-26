@@ -1,4 +1,8 @@
 mod live;
+mod merges;
+#[cfg(test)]
+#[path = "prepared_tests.rs"]
+mod tests;
 
 use crate::{
     ci_watch::github,
@@ -10,10 +14,13 @@ use crate::{
     deploy_manifest::stamp::object_id,
     host_sync::release::{fleet, AcceptanceReceipt},
 };
-use chrono::DateTime;
+use chrono::{DateTime, Utc};
 use pg_worker_core::{
     hosts::HostRegistry,
-    run::chain_record::{ChainRecord, Install, LandingQueue, Vote},
+    run::{
+        chain_record::{ChainRecord, Install, LandingQueue, Vote},
+        record::{valid_run_id, RunRecord},
+    },
 };
 use serde_json::Value;
 use std::{
@@ -27,14 +34,14 @@ use std::{
 type Landing = ChainRecord<LandingQueue>;
 
 pub(in super::super) struct LegacyLanding {
-    pub merge: String,
+    pub merges: Vec<String>,
     pub reviewed: bool,
 }
 
 pub(in super::super) struct Catalog {
     state: PathBuf,
     landings: BTreeMap<String, Vec<Landing>>,
-    unreadable: bool,
+    unreadable: BTreeSet<String>,
     receipts: BTreeMap<String, Option<Value>>,
     local: Option<String>,
 }
@@ -46,24 +53,21 @@ pub(in super::super) struct Prepared {
     pub details: Vec<String>,
     pub landing: Option<Landing>,
     pub state: PathBuf,
-    pub(crate) failed: bool,
+    preparation_error: Option<String>,
+    merge_commits: BTreeSet<String>,
     install: Option<ChainRecord<Install>>,
-    vote: Option<ChainRecord<Vote>>,
+    checked_landings: Vec<(Landing, Option<ChainRecord<Vote>>)>,
     receipt: Option<AcceptanceReceipt>,
     main: Option<MainPin>,
 }
 
 impl Catalog {
-    pub fn has_landing(&self, key: &str) -> bool {
-        self.landings.contains_key(key)
-    }
-
     /// Index the controller's protected run copies, and fetch current receipts outside the lock.
     pub fn read(state: PathBuf, registry: Option<&Path>, need_receipts: bool) -> Self {
         let mut catalog = Self {
             state,
             landings: BTreeMap::new(),
-            unreadable: false,
+            unreadable: BTreeSet::new(),
             receipts: BTreeMap::new(),
             local: None,
         };
@@ -75,35 +79,40 @@ impl Catalog {
             });
             catalog.receipts = fleet::read(registry, Duration::from_secs(12)).unwrap_or_default();
         }
-        match fs::read_dir(catalog.state.join("runs")) {
-            Ok(dirs) => {
-                for dir in dirs {
-                    let Ok(dir) = dir else {
-                        catalog.unreadable = true;
-                        continue;
-                    };
-                    let name = dir.file_name();
-                    let Some(writer) = name.to_str() else {
-                        continue;
-                    };
-                    match Landing::read(&catalog.state, writer) {
-                        Ok(record) if record.common.state == "merged" => {
-                            for item in &record.common.items {
-                                catalog
-                                    .landings
-                                    .entry(item.key.clone())
-                                    .or_default()
-                                    .push(record.clone());
-                            }
+        if let Ok(dirs) = fs::read_dir(catalog.state.join("runs")) {
+            for dir in dirs.filter_map(Result::ok) {
+                let name = dir.file_name();
+                let Some(writer) = name.to_str().filter(|id| valid_run_id(id)) else {
+                    continue;
+                };
+                match Landing::read(&catalog.state, writer) {
+                    Ok(record) if record.common.state == "merged" => {
+                        for item in &record.common.items {
+                            catalog
+                                .landings
+                                .entry(item.key.clone())
+                                .or_default()
+                                .push(record.clone());
                         }
-                        Ok(_) => {}
-                        Err(error) if error.kind() == ErrorKind::NotFound => {}
-                        Err(_) => catalog.unreadable = true,
+                    }
+                    Ok(_) => {}
+                    Err(error) if error.kind() == ErrorKind::NotFound => {}
+                    Err(_) => {
+                        // Scope the failure by the owning run's independent metadata.
+                        if let Ok(run) = RunRecord::read(&catalog.state, writer) {
+                            catalog.unreadable.extend(
+                                run.get("item_keys")
+                                    .and_then(Value::as_array)
+                                    .into_iter()
+                                    .flatten()
+                                    .chain(run.get("item_key"))
+                                    .filter_map(Value::as_str)
+                                    .map(str::to_owned),
+                            );
+                        }
                     }
                 }
             }
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(_) => catalog.unreadable = true,
         }
         catalog
     }
@@ -121,7 +130,7 @@ impl Catalog {
             state: self.state.clone(),
             landing: None,
             install: None,
-            vote: None,
+            checked_landings: Vec::new(),
             receipt: None,
             main: None,
             plan: Ok(None),
@@ -130,10 +139,12 @@ impl Catalog {
                 ..Proofs::default()
             },
             details: Vec::new(),
-            failed: false,
+            preparation_error: None,
+            merge_commits: BTreeSet::new(),
         };
         if let Err(reason) = self.fill(&mut prepared, repo, fallback, named_hosts) {
-            prepared.plan = Err(reason);
+            prepared.details.push(reason.clone());
+            prepared.preparation_error = Some(reason);
         }
         prepared
     }
@@ -158,10 +169,7 @@ impl Catalog {
         };
         let Some(repo) = repo else {
             // An owner decision is verified by the decision write itself. It has no source tree.
-            if p.proofs.verified_decision
-                && matches!(item.kind, "decision" | "question")
-                && declared == ["decision"]
-            {
+            if p.proofs.verified_decision && item.accepts_decision() {
                 return Ok(());
             }
             return Err("item repository is unavailable".into());
@@ -174,7 +182,10 @@ impl Catalog {
         let main = pin.revision().to_owned();
         p.main = Some(pin);
         let main = main.as_str();
-        p.plan = Ok(source.plan(main, key)?);
+        p.plan = source.plan(main, key);
+        if let Err(reason) = &p.plan {
+            return Err(reason.clone());
+        }
         if let Ok(Some(plan)) = &p.plan {
             plan.for_item(&item)?;
             source.validate_plan(main, plan)?;
@@ -199,96 +210,7 @@ impl Catalog {
                 }
             }
         }
-        let Some(candidates) = self.landings.get(key) else {
-            if self.unreadable {
-                return Err("landing records are unreadable".into());
-            }
-            if let Some(fallback) =
-                fallback.filter(|row| object_id(&row.merge) && source.contains(&row.merge, main))
-            {
-                let repository =
-                    github::repository(&source.git(&["remote", "get-url", "origin"])?)?;
-                set_merge(
-                    p,
-                    &item,
-                    &source,
-                    &repository,
-                    (&fallback.merge, main),
-                    None,
-                );
-                p.proofs.reviewed = fallback.reviewed;
-                self.live(p, key, (&repository, &fallback.merge, 0, 0), &source)?;
-            }
-            if !p.proofs.merged {
-                p.details.push("merge commit unavailable".into());
-            }
-            return Ok(());
-        };
-        let repository = github::repository(&source.git(&["remote", "get-url", "origin"])?)?;
-        let mut matching = candidates.iter().filter(|record| {
-            record.common.repository.eq_ignore_ascii_case(&repository)
-                && record
-                    .step
-                    .0
-                    .merge_commit
-                    .as_deref()
-                    .is_some_and(|merge| source.contains(merge, main))
-        });
-        let Some(landing) = matching.next() else {
-            return Err("landing is absent from current main".into());
-        };
-        if matching.next().is_some() {
-            return Err("several merged landings name this item".into());
-        }
-        let step = &landing.step.0;
-        let merge = step
-            .merge_commit
-            .as_deref()
-            .ok_or("landing has no merge commit")?;
-        p.landing = Some(landing.clone());
-        p.proofs.review_required = row["review_tier"] != "none";
-        let writer = &landing.common.writer_run_id;
-        set_merge(
-            p,
-            &item,
-            &source,
-            &repository,
-            (merge, main),
-            step.merge_run_id,
-        );
-        p.vote = optional(
-            ChainRecord::read(&p.state, writer),
-            "vote record is unreadable",
-        )?;
-        p.proofs.reviewed = p.vote.as_ref().is_some_and(|vote| {
-            same_batch(&landing.common, &vote.common)
-                && super::vote::covers(&source, &vote.step, &step.reviewed_head)
-        });
-        p.install = optional(
-            ChainRecord::read(&p.state, writer),
-            "install journal is unreadable",
-        )?;
-        let changed = source.git(&[
-            "diff",
-            "--name-only",
-            "--no-renames",
-            &format!("{merge}^"),
-            merge,
-            "--",
-        ])?;
-        let merged_at = step
-            .merge_time
-            .as_deref()
-            .and_then(|stamp| DateTime::parse_from_rfc3339(stamp).ok())
-            .and_then(|stamp| u64::try_from(stamp.timestamp_millis()).ok())
-            .ok_or("merge time is unreadable")?;
-        self.live(
-            p,
-            key,
-            (&repository, merge, merged_at, watch_seconds(&changed)),
-            &source,
-        )?;
-        Ok(())
+        self.prepare_merges(p, &item, &source, main, fallback)
     }
 }
 
@@ -307,13 +229,60 @@ impl Prepared {
             plan: Ok(Some(plan)),
             proofs,
             details: Vec::new(),
+            checked_landings: vec![(landing.clone(), None)],
             landing: Some(landing),
             state,
-            failed: false,
             install: Some(install),
-            vote: None,
+            preparation_error: None,
+            merge_commits: BTreeSet::new(),
             receipt: None,
             main: None,
+        }
+    }
+
+    /// Report failures only from an authenticated install entry for the current watch.
+    pub fn failed(&self) -> bool {
+        use pg_worker_core::run::chain_record::Answer;
+        self.proofs.live.iter().any(|proof| {
+            proof
+                .install
+                .answers
+                .values()
+                .any(|answer| answer.latest.answer == Answer::Failed)
+        })
+    }
+
+    /// Keep preparation failures distinct from a declaration that enforces during the shadow.
+    pub fn disposition(
+        &self,
+        item: &Item<'_>,
+        current: bool,
+        shadow_until: Option<DateTime<Utc>>,
+        now: DateTime<Utc>,
+    ) -> crate::close_proof::Disposition {
+        use crate::close_proof::{Disposition, Refusal};
+        let plan = self.plan.as_ref().ok().and_then(Option::as_ref);
+        let refusal = if !current {
+            Some(Refusal(vec![
+                "item, release receipt or chain evidence changed during close".into(),
+            ]))
+        } else {
+            self.preparation_error.as_ref().map(|error| {
+                self.proofs
+                    .decide(item, plan)
+                    .err()
+                    .unwrap_or_else(|| Refusal(vec![error.clone()]))
+            })
+        };
+        match refusal {
+            None => self.proofs.close_proof(item, plan, shadow_until, now),
+            Some(reason)
+                if matches!(self.plan, Ok(None))
+                    && shadow_until.is_some_and(|until| now < until) =>
+            {
+                Disposition::WouldRefuse(reason)
+            }
+            Some(reason) => Disposition::Refuse(reason),
         }
     }
 
@@ -325,13 +294,18 @@ impl Prepared {
                 .all(|(key, value)| row.get(key) == Some(value))
         }) && self.main.as_ref().is_none_or(MainPin::current)
             && self.receipt.as_ref().is_none_or(AcceptanceReceipt::current)
-            && self.landing.as_ref().is_none_or(|landing| {
+            && self.checked_landings.iter().all(|(landing, vote)| {
                 let writer = &landing.common.writer_run_id;
                 Landing::read(&self.state, writer).is_ok_and(|current| current == *landing)
-                    && optional::<Install>(ChainRecord::read(&self.state, writer), "unreadable")
-                        .is_ok_and(|current| current == self.install)
                     && optional::<Vote>(ChainRecord::read(&self.state, writer), "unreadable")
-                        .is_ok_and(|current| current == self.vote)
+                        .is_ok_and(|current| current == *vote)
+            })
+            && self.landing.as_ref().is_none_or(|landing| {
+                optional::<Install>(
+                    ChainRecord::read(&self.state, &landing.common.writer_run_id),
+                    "unreadable",
+                )
+                .is_ok_and(|current| current == self.install)
             })
     }
 }
@@ -352,31 +326,4 @@ fn same_batch(
     b: &pg_worker_core::run::chain_record::Common,
 ) -> bool {
     a.batch_id == b.batch_id && a.repository == b.repository && a.items == b.items
-}
-
-/// Bind the landing to CI and the reports that prove named tests.
-fn set_merge(
-    p: &mut Prepared,
-    item: &Item<'_>,
-    source: &Source<'_>,
-    repository: &str,
-    revisions: (&str, &str),
-    run: Option<u64>,
-) {
-    p.proofs.merged = true;
-    p.proofs.ci_run = source.merge_run(repository, revisions.0, run);
-    if let Ok(Some(plan)) = &p.plan {
-        let (tests, missing) = source.tests(repository, revisions, p.proofs.ci_run, plan, item);
-        p.proofs.later_test_runs.extend(
-            tests
-                .iter()
-                .map(|test| test.run)
-                .filter(|id| Some(*id) != p.proofs.ci_run),
-        );
-        p.proofs.tests = tests;
-        p.details.extend(missing);
-    }
-    if p.proofs.ci_run.is_none() {
-        p.details.push("green merge run unavailable".into());
-    }
 }

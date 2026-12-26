@@ -29,9 +29,7 @@ const AFTER: &str = "Thu 2026-01-01 00:01:00 UTC";
 
 /// Date `file` as written at `micros` after the epoch.
 fn date(file: &Path, micros: u64) {
-    fs::File::options()
-        .write(true)
-        .open(file)
+    fs::File::open(file)
         .unwrap()
         .set_modified(UNIX_EPOCH + Duration::from_micros(micros))
         .unwrap();
@@ -156,8 +154,8 @@ fn run(start: &str, result: &str, active: &str) -> String {
     format!("Type=oneshot\nActiveState={active}\nResult={result}\nExecMainStartTimestamp={start}\nExecMainExitTimestamp={start}\n")
 }
 
-fn service(start: &str, program: &Path) -> String {
-    format!("Type=simple\nActiveState=active\nResult=success\nExecStart={{ path={} ; argv[]=job --serve ; }}\nExecMainStartTimestamp={start}\n", program.display())
+fn service(start: &str, program: &Path, pid: u32) -> String {
+    format!("Type=simple\nActiveState=active\nResult=success\nExecStart={{ path={} ; argv[]=job --serve ; }}\nExecMainStartTimestamp={start}\nMainPID={pid}\n", program.display())
 }
 
 #[test]
@@ -185,27 +183,35 @@ fn a_timer_driven_service_is_proven_after_a_good_run_of_the_installed_definition
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn a_running_service_proves_nothing_until_it_started_after_definition_and_program() {
     let mut host = Host::new();
     let program = host.root.path().join("daemon");
-    fs::write(&program, "program").unwrap();
+    pg_worker_core::executable_test_support::write_ready_executable(
+        &program,
+        fs::read("/usr/bin/sleep").unwrap(),
+    );
+    let mut child = Command::new(&program).arg("30").spawn().unwrap();
+    let pid = child.id();
     date(&program, INSTALLED);
-    host.show("daemon.service", &service(AFTER, &program));
+    host.show("daemon.service", &service(AFTER, &program, pid));
     assert_eq!(host.run_of("daemon.service"), Run::Proven);
-    host.show("daemon.service", &service(BEFORE, &program));
+    host.show("daemon.service", &service(BEFORE, &program, pid));
     assert_eq!(host.run_of("daemon.service"), Run::OldProcess);
-    host.show("daemon.service", &service(AFTER, &program));
+    host.show("daemon.service", &service(AFTER, &program, pid));
     date(&program, INSTALLED + 120_000_000);
     assert_eq!(host.run_of("daemon.service"), Run::OldProcess);
     // To the microsecond: a start at the moment of the write or later is the new process.
     host.show(
         "daemon.service",
-        &service("Thu 2026-01-01 00:01:00.000002 UTC", &program),
+        &service("Thu 2026-01-01 00:01:00.000002 UTC", &program, pid),
     );
     for (written, run) in [(60_000_002, Run::Proven), (60_000_003, Run::OldProcess)] {
         date(&program, INSTALLED + written);
         assert_eq!(host.run_of("daemon.service"), run);
     }
+    child.kill().unwrap();
+    child.wait().unwrap();
     fs::remove_file(&program).unwrap();
     assert_eq!(host.run_of("daemon.service"), Run::Unknown);
     host.show("daemon-alert.service", &run("", "success", "inactive"));
@@ -235,6 +241,23 @@ fn failed_is_asked_first_and_an_unreadable_definition_is_unknown() {
     ));
     assert_eq!(host.health("gone.service").run, Run::Missing);
     assert_eq!(host.health("job.service").run, Run::Unknown);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+/// A freshly started process from another executable cannot prove the installed service.
+fn a_service_running_another_executable_does_not_count_as_installed() {
+    let mut host = Host::new();
+    let program = host.root.path().join("daemon");
+    fs::write(&program, "new program").unwrap();
+    date(&program, INSTALLED);
+    let state = service(AFTER, &program, std::process::id());
+    host.show("daemon.service", &state);
+    assert_eq!(host.run_of("daemon.service"), Run::OldProcess);
+    assert_eq!(
+        host.health("daemon.service").state,
+        "installed, not running it"
+    );
 }
 
 #[cfg(unix)]

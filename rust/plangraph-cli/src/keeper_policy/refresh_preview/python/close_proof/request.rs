@@ -121,6 +121,7 @@ fn catalog(py: &Python, receipts: bool) -> Rc<Catalog> {
     catalog
 }
 
+/// Read merge evidence for every close path before entering the write transaction.
 fn prepare(
     py: &Python,
     view: &Object<'_>,
@@ -155,7 +156,7 @@ fn prepare(
         hosts.extend(duties.duties.iter().map(|duty| duty.host.clone()));
     }
     let catalog = catalog(py, true);
-    let fallback = if repo.is_some() && !verify_decision && !catalog.has_landing(&key) {
+    let fallback = if repo.is_some() {
         legacy_landing(py, view, merge_item)?
     } else {
         None
@@ -206,7 +207,7 @@ pub(in super::super) fn prepare_candidate(
     prepare(py, view, &row, &item, false, duties)?;
     if args.tuple_at(4)?.truth()? {
         REQUEST.with_borrow_mut(|request| {
-            if let Some(prepared) = request.prepared.get(&key_text).filter(|p| p.failed) {
+            if let Some(prepared) = request.prepared.get(&key_text).filter(|p| p.failed()) {
                 let reason = Refusal(vec![
                     "acceptance check failed during the install watch".into()
                 ]);
@@ -219,7 +220,7 @@ pub(in super::super) fn prepare_candidate(
     Ok(())
 }
 
-/// Use the previous merge-close reader while a landing has no chain record.
+/// Find the Store's merged heads, including any that have no chain record yet.
 fn legacy_landing(
     py: &Python,
     view: &Object<'_>,
@@ -240,10 +241,12 @@ fn legacy_landing(
         return Ok(None);
     };
     let rows: Vec<Value> = proofs.decode_json()?;
-    let [proof] = rows.as_slice() else {
-        return Ok(None);
-    };
-    let Some(merge) = proof["merge_sha"].as_str() else {
+    let Some(merges) = rows
+        .iter()
+        .map(|proof| proof["merge_sha"].as_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>()
+        .filter(|merges| !merges.is_empty())
+    else {
         return Ok(None);
     };
     let now = view.method("now", &[])?;
@@ -258,10 +261,7 @@ fn legacy_landing(
             false
         }
     };
-    Ok(Some(LegacyLanding {
-        merge: merge.into(),
-        reviewed,
-    }))
+    Ok(Some(LegacyLanding { merges, reviewed }))
 }
 
 pub(in super::super) fn ordinary_auto<'py>(
@@ -294,4 +294,75 @@ pub(in super::super) fn preview_reason(
     }
     let item = args.tuple_at(2)?;
     evaluate(py, store, &item, false)
+}
+
+#[test]
+/// The Store can return one merged proof per accepted head of an item.
+fn close_proof_regression_reads_two_legacy_merges() {
+    use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
+    use serde_json::json;
+
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "close_proof_regression_reads_two_legacy_merges",
+    ) else {
+        return;
+    };
+    let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
+    let view = mock.call(&[], &[]).unwrap();
+    for (name, response) in [
+        ("_pin_close", json!({})),
+        (
+            "_merged_auto_proofs",
+            json!([
+                {"merge_sha": "a".repeat(40), "head": "c".repeat(40)},
+                {"merge_sha": "b".repeat(40), "head": "d".repeat(40)},
+            ]),
+        ),
+        ("now", json!(1)),
+    ] {
+        let method = mock
+            .call(&[], &[("return_value", &py.json(&response).unwrap())])
+            .unwrap();
+        view.set(name, &method).unwrap();
+    }
+    let seats = py.json(&json!([{"verdict": "pass"}])).unwrap();
+    let none = py.module("builtins").unwrap().attr("None").unwrap();
+    let review = py.arguments(&[&seats, &none]).unwrap();
+    view.set(
+        "_auto_seats",
+        &mock.call(&[], &[("return_value", &review)]).unwrap(),
+    )
+    .unwrap();
+    let landing = legacy_landing(&py, &view, &py.dict().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(landing.merges, ["a".repeat(40), "b".repeat(40)]);
+    assert!(landing.reviewed);
+
+    let repo = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    REQUEST.with_borrow_mut(|request| {
+        request.catalog = Some(Rc::new(Catalog::read(state.path().into(), None, false)));
+    });
+    let item = py
+        .json(&json!({"key": "fixture:CASE", "kind": "operator_task"}))
+        .unwrap();
+    let adapter = view
+        .method("_adapter", &[&py.text("git").unwrap()])
+        .unwrap();
+    let path = py.text(repo.path().to_str().unwrap()).unwrap();
+    adapter
+        .set(
+            "repo_path",
+            &mock.call(&[], &[("return_value", &path)]).unwrap(),
+        )
+        .unwrap();
+    prepare(&py, &view, &item, &item, true, None).unwrap();
+    let calls = view
+        .attr("_merged_auto_proofs")
+        .unwrap()
+        .attr("call_count")
+        .unwrap();
+    assert_eq!(calls.decode_json::<u64>().unwrap(), 2);
 }

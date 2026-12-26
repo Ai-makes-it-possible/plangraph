@@ -27,6 +27,8 @@ mod markers;
 mod preflight;
 #[path = "rollout_preview.rs"]
 mod preview;
+#[path = "rollout_acceptance.rs"]
+mod release_acceptance;
 #[path = "rollout_revert.rs"]
 mod revert;
 #[path = "rollout_unit_evidence.rs"]
@@ -36,8 +38,9 @@ pub(super) mod unit_owner;
 #[path = "rollout_unit_retry.rs"]
 mod unit_retry;
 pub(in crate::host_sync) use cli::run;
-pub(crate) use cli::{acceptance_receipt, run_acceptance, AcceptanceReceipt};
+pub(crate) use cli::run_acceptance;
 pub(super) use markers::observed_activation;
+pub(crate) use release_acceptance::{acceptance_receipt, AcceptanceReceipt};
 
 #[path = "rollout_config.rs"]
 mod config;
@@ -79,17 +82,6 @@ impl Cycle<'_> {
         if self.dry_run {
             self.preview_finish();
             return Ok(None);
-        }
-        if let Err(error) = super::acceptance::tick(
-            self.home,
-            &self.config.repo,
-            &self.config.shared_dir(),
-            &self.config.github_repo,
-            &self.config.host,
-            receipt,
-            None,
-        ) {
-            eprintln!("WAIT host-sync acceptance: {}", redact::redact(&error));
         }
         mirrors::sync(self)?;
         let reader_current = receipt["process_reader_current"] == true;

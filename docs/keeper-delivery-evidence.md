@@ -9,8 +9,9 @@ path shows `already merged SHA`. Show and ready data include the displayed
 commit's subject and changed paths. Verified delivery contributes to the ready
 merged count. Open PRs and stale premises can still block a claim.
 
-The close proof gate checks the merged landing, the green merge run, the
-reviewed range and the declared per-point checks. A proof can keep an already
+The close proof gate checks each merged landing, its green merge run, its
+reviewed range and the declared per-point checks. The newest landing determines
+the installation and watch to prove. A missing proof can keep an already
 merged item open. Its outstanding points appear in the existing pending reason
 and in the writer run's `chain/outcome.json`.
 

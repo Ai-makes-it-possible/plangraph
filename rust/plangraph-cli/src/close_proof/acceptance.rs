@@ -107,42 +107,8 @@ impl Acceptance {
         Ok(plan)
     }
 
-    /// Cross-check the plan against current trusted item, source and release inputs.
-    pub fn validate(
-        &self,
-        item: &Item<'_>,
-        test_on_main: impl Fn(&NamedTest) -> bool,
-        receipt_programs: impl Fn(&str) -> Option<BTreeSet<String>>,
-    ) -> Result<Vec<Check<'_>>, String> {
-        let checks = self.for_item(item)?;
-        for check in &checks {
-            match check {
-                Check::Test(test) if !test_on_main(test) => {
-                    return Err(format!(
-                        "test {} in {} is missing on main",
-                        test.name, test.file
-                    ));
-                }
-                Check::Live(live) => {
-                    for computer in &live.computers {
-                        let allowed = receipt_programs(computer)
-                            .is_some_and(|programs| programs.contains(&live.command[0]));
-                        if !allowed {
-                            return Err(format!(
-                                "program {} is outside the release receipt for {computer}",
-                                live.command[0]
-                            ));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(checks)
-    }
-
     /// Return the validated mapping for this item without reading any external source.
-    pub(crate) fn for_item(&self, item: &Item<'_>) -> Result<Vec<Check<'_>>, String> {
+    pub fn for_item(&self, item: &Item<'_>) -> Result<Vec<Check<'_>>, String> {
         if item.key != self.key {
             return Err("unknown acceptance item".into());
         }

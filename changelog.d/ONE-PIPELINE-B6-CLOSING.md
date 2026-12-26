@@ -2,3 +2,5 @@
 - Check prepared acceptance proofs before Keeper closes an item and report missing checks, installations and watch deadlines in merge-close.
 - Set the Keeper's close proof shadow to expire at the end of December 30, 2026 UTC.
 - Require recorded test passes, verify acceptance sources and remote activations, and serialize live probes with their journal writes.
+- Check CI and review coverage across all landings, read Rust acceptance cases from queue reports, and keep watching the active release while a candidate is held.
+- Verify running service executables against the installed release before counting their receipts.

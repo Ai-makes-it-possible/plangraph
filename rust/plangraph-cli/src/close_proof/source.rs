@@ -175,12 +175,12 @@ impl Source<'_> {
                 let value = gh.value(&format!("actions/runs/{run}")).ok()?;
                 return green_run(&value, repository, merge, true).filter(|id| *id == run);
             }
-            let path = format!(
-                "actions/workflows/tests.yml/runs?head_sha={merge}&branch=main&per_page=30"
-            );
-            gh.page(&path, Some("workflow_runs"))
-                .ok()?
-                .iter()
+            let path = format!("actions/workflows/tests.yml/runs?head_sha={merge}&per_page=30");
+            let rows = gh.page(&path, Some("workflow_runs")).ok()?;
+            // Push runs can attest CI, but only the queue runs the full Rust shards.
+            rows.iter()
+                .filter(|row| queue_run(row))
+                .chain(rows.iter().filter(|row| !queue_run(row)))
                 .find_map(|value| green_run(value, repository, merge, false))
         })
     }
@@ -196,14 +196,21 @@ impl Source<'_> {
         let mut gh = Gh {
             repo: repository.into(),
         };
-        let rows = github::bounded(self.deadline.saturating_duration_since(Instant::now()), || {
-            gh.page(
-                "actions/workflows/tests.yml/runs?branch=main&event=push&status=success&per_page=30",
-                Some("workflow_runs"),
-            )
-        }).unwrap_or_default();
+        let rows = github::bounded(
+            self.deadline.saturating_duration_since(Instant::now()),
+            || {
+                gh.page(
+                    "actions/workflows/tests.yml/runs?event=merge_group&status=success&per_page=30",
+                    Some("workflow_runs"),
+                )
+            },
+        )
+        .unwrap_or_default();
         rows.iter()
             .filter_map(|row| {
+                if !queue_run(row) {
+                    return None;
+                }
                 let revision = row["head_sha"]
                     .as_str()
                     .filter(|sha| crate::deploy_manifest::stamp::object_id(sha))?;
@@ -284,11 +291,20 @@ impl Source<'_> {
     }
 }
 
+/// A run of the main merge queue can carry full Rust reports.
+pub(super) fn queue_run(run: &Value) -> bool {
+    run["event"] == "merge_group"
+        && run["head_branch"]
+            .as_str()
+            .is_some_and(|branch| branch.starts_with("gh-readonly-queue/main/"))
+}
+
+/// Trust a queue SHA different from the merge only when its run ID came from the landing.
 fn green_run(run: &Value, repository: &str, merge: &str, pinned: bool) -> Option<u64> {
     let branch = run["head_branch"].as_str()?;
     let event = run["event"].as_str()?;
     let on_main = event == "push" && branch == "main" && run["head_sha"] == merge;
-    let queue = pinned && event == "merge_group" && branch.starts_with("gh-readonly-queue/main/");
+    let queue = queue_run(run) && (pinned || run["head_sha"] == merge);
     (run["status"] == "completed"
         && run["conclusion"] == "success"
         && run["path"] == ".github/workflows/tests.yml"

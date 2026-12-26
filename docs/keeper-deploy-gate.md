@@ -81,7 +81,7 @@ unit failed and still proves binaries. A unit's reading holds three separate fac
 | --- | --- |
 | service with a timer of its family, or `Type=oneshot` | last run started after the definition was written and succeeded; a family timer is active |
 | service started only by another unit's `OnFailure=` | nothing further |
-| any other service | active, and its main process started after the definition and the `ExecStart` program were written, to the microsecond; else `old process` |
+| any other service | active, with a main PID executing the installed `ExecStart` file and a start time at or after the definition and program were written, to the microsecond |
 | a family timer that is not read | nothing is proven and the unit is not known to be off |
 | any other unit | active |
 
@@ -89,6 +89,8 @@ Health is reported also when Keeper cannot compare the receipt's revision with
 its copy of the repository; such a receipt proves no landing. Templates and
 units rendered by their own installer report no health. A host whose installed
 binary reports no health proves binaries only. Both cases need a `deploy` row.
+When the running executable differs from the installed file, the receipt says
+“installed, not running it” and supplies no deployment proof for that service.
 
 
 ## Decision holds

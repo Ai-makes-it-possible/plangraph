@@ -23,6 +23,14 @@ pub struct Item<'a> {
     pub evidence_kinds: &'a [String],
 }
 
+impl Item<'_> {
+    /// An ordinary question accepts its authenticated answer as decision evidence.
+    pub(crate) fn accepts_decision(&self) -> bool {
+        (self.kind == "question" && self.evidence_kinds == ["any"])
+            || (matches!(self.kind, "question" | "decision") && self.evidence_kinds == ["decision"])
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Refusal(pub Vec<String>);
 
@@ -66,6 +74,7 @@ pub struct LiveEvidence {
 pub struct Proofs {
     pub merged: bool,
     pub ci_run: Option<u64>,
+    pub merge_ci_required: bool,
     pub reviewed: bool,
     pub review_required: bool,
     pub verified_decision: bool,
@@ -97,11 +106,7 @@ impl Proofs {
 
     /// Require a verified proof for each current point, or the verified declared owner decision.
     pub fn decide(&self, item: &Item<'_>, plan: Option<&Acceptance>) -> Result<(), Refusal> {
-        if self.verified_decision
-            && matches!(item.kind, "decision" | "question")
-            && item.evidence_kinds == ["decision"]
-            && plan.is_none()
-        {
+        if self.verified_decision && item.accepts_decision() && plan.is_none() {
             return Ok(());
         }
         let current = points(item.done);
@@ -112,6 +117,9 @@ impl Proofs {
             .collect();
         if self.review_required && !self.reviewed {
             missing.push("reviewed outside every writer family".into());
+        }
+        if self.merge_ci_required && self.ci_run.is_none() {
+            missing.push("CI green for every merge".into());
         }
         let plan = plan.filter(|plan| plan.for_item(item).is_ok());
         if current.is_empty() {

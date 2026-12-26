@@ -1,5 +1,6 @@
 //! Report committed Keeper outcomes and scheduled shadow observations.
 use super::*;
+use crate::ci_watch::keeper::{http, Http, SliceKeeper};
 use serde_json::json;
 
 pub(in crate::keeper_policy::refresh_preview) fn shadow_lines() -> Vec<Value> {
@@ -31,6 +32,17 @@ pub(in super::super) fn attach_shadow(
 
 /// Publish only committed closes; a transaction that rolled back never gets a done record.
 pub(in super::super) fn finish(py: &Python, handler: &Object<'_>) -> Result<()> {
+    finish_with(py, handler, |publication| {
+        py.native(|| report_incident(publication, incident_client))
+    })
+}
+
+/// Re-read the committed row and report a watch failure before publishing its outcome.
+pub(in super::super) fn finish_with(
+    py: &Python,
+    handler: &Object<'_>,
+    report: impl Fn(&Publication) -> Result<()>,
+) -> Result<()> {
     let request = REQUEST.take();
     if request.publications.is_empty() {
         return Ok(());
@@ -50,7 +62,7 @@ pub(in super::super) fn finish(py: &Python, handler: &Object<'_>) -> Result<()> 
     })?;
     for publication in publications {
         if publication.failed {
-            if let Err(error) = py.native(|| report_incident(&publication)) {
+            if let Err(error) = report(&publication) {
                 eprintln!(
                     "keeper: close proof incident: {}",
                     pg_worker_core::redact::redact(&error)
@@ -103,18 +115,41 @@ pub(in super::super) fn incident_condition(
     )
 }
 
-fn report_incident(publication: &Publication) -> Result<()> {
-    use crate::ci_watch::keeper::{http, SliceKeeper};
-    let lock = publication.incident_lock()?;
-    let _lock = pg_worker_core::lockfile::lock_private(&lock, std::time::Duration::ZERO)
-        .map_err(|error| error.to_string())?;
+/// Resolve the account that is authorized to record close-proof incidents.
+fn incident_client() -> Result<Http> {
     let mut env: BTreeMap<_, _> = std::env::vars_os()
         .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
         .collect();
     if let Some(token) = env.get("PG_CLOSE_PROOF_INCIDENT_TOKEN_FILE").cloned() {
         env.insert("PG_TOKEN_FILE".into(), token);
     }
-    let mut keeper = http(&env)?;
+    http(&env)
+}
+
+pub(in super::super) trait IncidentKeeper {
+    fn show(&mut self, key: &str) -> Result<Option<Value>>;
+    fn incident_if_open(&self, key: &str, note: &str) -> Result<()>;
+}
+
+impl IncidentKeeper for Http {
+    fn show(&mut self, key: &str) -> Result<Option<Value>> {
+        SliceKeeper::show(self, key)
+    }
+
+    fn incident_if_open(&self, key: &str, note: &str) -> Result<()> {
+        Http::incident_if_open(self, key, note)
+    }
+}
+
+/// Serialize the batch's watch report and check for a previously published incident.
+pub(in super::super) fn report_incident<K: IncidentKeeper>(
+    publication: &Publication,
+    connect: impl FnOnce() -> Result<K>,
+) -> Result<()> {
+    let lock = publication.incident_lock()?;
+    let _lock = pg_worker_core::lockfile::lock_private(&lock, std::time::Duration::ZERO)
+        .map_err(|error| error.to_string())?;
+    let mut keeper = connect()?;
     let note = publication.incident();
     let sent = publication.batch_keys().try_fold(false, |sent, key| {
         if sent {
@@ -132,7 +167,8 @@ fn report_incident(publication: &Publication) -> Result<()> {
     Ok(())
 }
 
-pub(in super::super) fn incident_present(incidents: &Value, text: &str) -> bool {
+/// Recognize the exact batch-level note across all of its items.
+fn incident_present(incidents: &Value, text: &str) -> bool {
     incidents
         .as_array()
         .is_some_and(|rows| rows.iter().any(|row| row["text"] == text))

@@ -16,7 +16,7 @@ use std::{
 #[path = "live_limit.rs"]
 mod limit;
 #[path = "live_process.rs"]
-mod process;
+pub(in crate::host_sync::release) mod process;
 #[path = "live_sightings.rs"]
 mod sightings;
 #[path = "live_spawnd.rs"]

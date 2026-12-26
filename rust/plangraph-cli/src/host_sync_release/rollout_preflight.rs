@@ -30,6 +30,10 @@ impl Cycle<'_> {
         self.trace("OK checkout", format!("{} is on main", repo.display()));
         let pending = state.join("rollout-restore.json");
         self.recover(&pending, &shared)?;
+        if !self.dry_run {
+            let active = git(repo, &["rev-parse", "HEAD"]).map_err(|error| error.to_string())?;
+            self.check_installed_acceptance(&active, &shared);
+        }
 
         self.step = "shared-state";
         let shared = config.shared()?;
@@ -355,6 +359,7 @@ impl Cycle<'_> {
             return Err(error);
         }
         snapshot.finish()?;
+        self.check_acceptance(&release);
         self.finish_cycle(&release)
     }
 

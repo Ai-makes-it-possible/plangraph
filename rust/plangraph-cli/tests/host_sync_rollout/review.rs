@@ -1,5 +1,9 @@
 use super::*;
 
+#[cfg(target_os = "linux")]
+#[path = "acceptance.rs"]
+mod acceptance;
+
 /// Read current findings through the attended inbox CLI.
 pub(super) fn open_findings(fixture: &Fixture) -> Vec<Value> {
     let output = fixture.command(&[

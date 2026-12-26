@@ -502,6 +502,8 @@ The tracked `plangraph-host-sync.timer` runs `plangraph host-sync run`. Replace
 the hand-placed service and timer together so all scheduled cycles take the CI
 and canary gates. Pending checks, a missing canary receipt, and an occupied
 rollout lock defer the cycle. A successful activation clears prior findings.
+An ordinary tick runs due acceptance checks on the active release before gating
+a newer candidate.
 Before the first controller cycle, run `plangraph host-sync run --dry-run [CONFIG]`.
 It reads the exact remote `refs/heads/main` tip and checks prerequisites without
 updating the checkout, taking a rollout lock, executing candidate probes, or

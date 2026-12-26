@@ -98,7 +98,7 @@ impl Publication {
             state: p.state.clone(),
             landing,
             entry,
-            failed: p.failed,
+            failed: p.failed(),
         })
     }
 

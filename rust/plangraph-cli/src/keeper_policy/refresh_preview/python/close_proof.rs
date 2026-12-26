@@ -10,10 +10,10 @@ use super::{
 };
 use crate::close_proof::{Disposition, Item, Refusal};
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
-#[cfg(test)]
-pub(super) use output::incident_present;
 pub(in super::super) use output::shadow_lines;
 pub(super) use output::{attach_shadow, finish, incident_condition};
+#[cfg(all(test, target_os = "linux"))]
+pub(super) use output::{finish_with, report_incident, IncidentKeeper};
 pub(in super::super) use request::detached;
 pub(super) use request::{begin, ordinary_auto, prepare_candidate, preview_reason};
 use serde_json::Value;
@@ -108,13 +108,14 @@ fn shadow_date_includes_the_whole_utc_day() {
     }
 }
 
+/// During the shadow, only an item with a reviewed declaration enforces the new rule.
 fn enforced(key: &str) -> bool {
     let shadow = shadow_until().is_some_and(|end| Utc::now() < end);
     !shadow
         || REQUEST.with_borrow(|r| {
-            !r.prepared
+            r.prepared
                 .get(key)
-                .is_some_and(|p| matches!(p.plan, Ok(None)))
+                .is_some_and(|p| !matches!(p.plan, Ok(None)))
         })
 }
 
@@ -133,6 +134,7 @@ unsafe extern "C" fn gate(original: Raw, args: Raw) -> Raw {
     })
 }
 
+/// Combine the current row and the prepared evidence, preserving shadow observations.
 pub(super) fn evaluate(
     py: &Python,
     store: &Object<'_>,
@@ -151,35 +153,23 @@ pub(super) fn evaluate(
     };
     REQUEST.with_borrow_mut(|request| {
         let Some(prepared) = request.prepared.get_mut(key) else {
-            return Ok(Some("proof_missing: no prepared close evidence".into()));
+            let reason = "proof_missing: no prepared close evidence".to_owned();
+            if shadow_until().is_some_and(|until| Utc::now() < until) {
+                request.shadow.insert(key.into(), reason);
+                return Ok(None);
+            }
+            return Ok(Some(reason));
         };
-        if !prepared.current(&row) {
-            return Ok(Some(
-                "proof_missing: item, release receipt or chain evidence changed during close"
-                    .into(),
-            ));
-        }
+        let current = prepared.current(&row);
         let candidate_decision = prepared.proofs.verified_decision;
         prepared.proofs.verified_decision &= DECISION_WRITE.get();
-        mark_incidents(py, store, key, prepared)?;
-        let refused = match &prepared.plan {
-            Err(_) => Disposition::Refuse(
-                prepared
-                    .proofs
-                    .decide(&item, None)
-                    .err()
-                    .unwrap_or_else(|| Refusal(vec!["acceptance declaration".into()])),
-            ),
-            Ok(plan) => {
-                prepared
-                    .proofs
-                    .close_proof(&item, plan.as_ref(), shadow_until(), Utc::now())
-            }
-        };
+        if current {
+            mark_incidents(py, store, key, prepared)?;
+        }
+        let refused = prepared.disposition(&item, current, shadow_until(), Utc::now());
         prepared.proofs.verified_decision = candidate_decision;
         let explain = |reason: &Refusal| {
-            let mut details: Vec<_> = prepared.details.iter().map(String::as_str).collect();
-            details.extend(prepared.plan.as_ref().err().map(String::as_str));
+            let details: Vec<_> = prepared.details.iter().map(String::as_str).collect();
             let mut message = reason.to_string();
             if !details.is_empty() {
                 message.push_str(" | ");
@@ -188,8 +178,8 @@ pub(super) fn evaluate(
             message
         };
         let publication = match &refused {
-            Disposition::Admit if writing => Publication::from_prepared(prepared, None),
-            Disposition::Refuse(reason) if writing => {
+            Disposition::Admit if writing && current => Publication::from_prepared(prepared, None),
+            Disposition::Refuse(reason) if writing && current => {
                 Publication::from_prepared(prepared, Some(reason))
             }
             _ => None,

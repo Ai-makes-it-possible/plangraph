@@ -598,12 +598,14 @@ The Keeper service's `Environment="PG_CLOSE_PROOF=shadow YYYY-MM-DD"` line
 enables close proof shadow through the end of that UTC day. The gate is in force
 starting at midnight UTC the next day, or immediately if the date is missing or invalid.
 An item with an acceptance file uses the gate immediately. The watched state
-file carries the shadow's `would refuse` rows under `close_proof_shadow`.
+file carries the shadow's `would refuse` rows under `close_proof_shadow`,
+including errors preparing proofs for items without an acceptance file.
 For watch incidents the Keeper service takes `PG_URL` and
 `PG_CLOSE_PROOF_INCIDENT_TOKEN_FILE` from its optional `close-proof-incident.env`.
 The credential needs permission to append incidents to the affected items.
 A verified owner decision uses the same close proof gate through `apply_ops` and
-the individual decision endpoint.
+the individual decision endpoint. An authenticated router answer supplies the
+decision proof for an ordinary question with the default evidence declaration.
 
 `pg-merge-close` and `pg-reconcile-merged` skip a scheduled pass when the Keeper
 says that a refresh or another close pass is running: `scan: "running"`, the

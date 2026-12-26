@@ -13,7 +13,7 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-const PROPERTIES: &str = "Id,LoadState,ActiveState,UnitFileState,Type,Result,NeedDaemonReload,FragmentPath,ExecStart,ExecMainStartTimestamp,ExecMainExitTimestamp";
+const PROPERTIES: &str = "Id,LoadState,ActiveState,UnitFileState,Type,Result,NeedDaemonReload,FragmentPath,ExecStart,MainPID,ExecMainStartTimestamp,ExecMainExitTimestamp";
 /// A hung manager must not stall the rollout or the fleet read that asks it.
 const MANAGER_DEADLINE: Duration = Duration::from_secs(3);
 
@@ -144,7 +144,8 @@ fn released_state(failed: bool, current: Option<bool>, run: Run) -> &'static str
         (_, Run::Proven, _) => "ok",
         (_, Run::Inactive, _) => "inactive",
         (_, Run::TimerInactive, _) => "timer_inactive",
-        (_, Run::Pending | Run::OldProcess, _) => "not_run",
+        (_, Run::Pending, _) => "not_run",
+        (_, Run::OldProcess, _) => "installed, not running it",
     }
 }
 
@@ -222,15 +223,33 @@ impl Release<'_> {
         if !unit.ends_with(".service") {
             return Run::Proven;
         }
-        // A service that runs on may still be the process from before the installation.
         match fragment
             .zip(program(props))
-            .and_then(|(fragment, program)| started_after(props, &[fragment, program]))
-        {
+            .and_then(|(fragment, program)| {
+                let started = started_after(props, &[fragment, program])?;
+                if !started {
+                    return Some(false);
+                }
+                running_executable(props, program)
+            }) {
             Some(true) => Run::Proven,
             Some(false) => Run::OldProcess,
             None => Run::Unknown,
         }
+    }
+}
+
+/// A start timestamp alone cannot identify the file that a service executes.
+fn running_executable(props: &Properties<'_>, program: &Path) -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        let pid = props.get("MainPID")?.parse().ok()?;
+        super::live_services::process::execution_matches(pid, program).ok()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (props, program);
+        None
     }
 }
 

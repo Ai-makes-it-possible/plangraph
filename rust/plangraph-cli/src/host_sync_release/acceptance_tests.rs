@@ -9,18 +9,35 @@ const KEY: &str = "demo:LAMPS";
 const PLAN: &str = r#"key = "demo:LAMPS"
 [[checks]]
 point = "Release reports ready"
-live = { command = ["probe", "ready\n"], expected = "ready\n", timeout_secs = 2, computers = ["node-a"] }
+live = { command = ["probe", "INPUT"], expected = "ready\n", timeout_secs = 2, computers = ["node-a"] }
 "#;
 
 /// Use the production tick's Git lookup, executable binding, atomic write and proof evaluation.
 #[test]
 fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
+    fixture_watch(
+        false,
+        "a_merged_fixture_passes_after_two_ticks_on_one_activation",
+    );
+}
+
+/// Drive the real watch through a changed probe result and publish its incident.
+#[test]
+fn a_failure_in_the_watch_raises_one_incident() {
+    fixture_watch(true, "a_failure_in_the_watch_raises_one_incident");
+}
+
+/// Run the same watched install to a passing or failing second probe.
+fn fixture_watch(failed: bool, test: &str) {
     let root = tempfile::tempdir().unwrap();
     let repo = root.path().join("repo");
     let state = root.path().join("state");
     let writer = "run-writer";
     fs::create_dir_all(state.join("runs").join(writer)).unwrap();
     fs::create_dir_all(repo.join("acceptance.d")).unwrap();
+    let answer = root.path().join("answer");
+    fs::write(&answer, "ready\n").unwrap();
+    let declarations = PLAN.replace("INPUT", answer.to_str().unwrap());
     let git = |args: &[&str]| {
         let output = Command::new("git")
             .current_dir(&repo)
@@ -46,7 +63,7 @@ fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
     git(&["init", "-q"]);
     fs::write(repo.join("base"), "fixture\n").unwrap();
     commit("base");
-    fs::write(repo.join("acceptance.d/LAMPS.toml"), PLAN).unwrap();
+    fs::write(repo.join("acceptance.d/LAMPS.toml"), &declarations).unwrap();
     let merge = commit("squashed change");
     let time = "2026-12-26T16:00:00Z";
     let merged_ms = chrono::DateTime::parse_from_rfc3339(time)
@@ -81,7 +98,7 @@ fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
     fs::create_dir(&bin).unwrap();
     executable_test_support::write_ready_executable(
         bin.join("probe"),
-        fs::read("/usr/bin/printf").unwrap(),
+        fs::read("/usr/bin/cat").unwrap(),
     );
     let binaries = json!({"probe": sha256_file(&bin.join("probe")).unwrap()});
     let time = Cell::new(merged_ms + 100);
@@ -124,6 +141,9 @@ fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
         Answer::Passed
     );
     assert_eq!(initial.step.entries[0].watch_end_ms, None);
+    if failed {
+        fs::write(&answer, "failed\n").unwrap();
+    }
     time.set(time.get() + 7_200_000);
     let held = pg_worker_core::lockfile::lock_private(
         &state.join("runs").join(writer).join("chain/.write.lock"),
@@ -141,7 +161,20 @@ fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
     assert_eq!(release.run_due(&state, None).unwrap(), 1);
     let watched = ChainRecord::<Install>::read(&state, writer).unwrap();
     assert_eq!(watched.common.attempt, 2);
-    assert_eq!(watched.step.entries[0].watch_end_ms, Some(time.get()));
+    assert_eq!(
+        watched.step.entries[0].watch_end_ms,
+        (!failed).then(|| time.get())
+    );
+    assert_eq!(
+        watched.step.entries[0].answers["Release reports ready"]
+            .latest
+            .answer,
+        if failed {
+            Answer::Failed
+        } else {
+            Answer::Passed
+        }
+    );
     assert_eq!(release.run_due(&state, None).unwrap(), 0);
     let item = Item {
         key: KEY,
@@ -149,8 +182,8 @@ fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
         done: "Live: Release reports ready.",
         evidence_kinds: &[],
     };
-    let plan = Acceptance::parse("LAMPS", PLAN.as_bytes()).unwrap();
-    let facts = Proofs {
+    let plan = Acceptance::parse("LAMPS", declarations.as_bytes()).unwrap();
+    let facts = || Proofs {
         merged: true,
         ci_run: Some(1),
         reviewed: true,
@@ -167,22 +200,19 @@ fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
         }],
         ..Proofs::default()
     };
-    assert_eq!(facts.decide(&item, Some(&plan)), Ok(()));
+    assert_eq!(facts().decide(&item, Some(&plan)).is_err(), failed);
     crate::keeper_policy::refresh_preview::fixture_watch_write(
-        (
-            module_path!(),
-            "a_merged_fixture_passes_after_two_ticks_on_one_activation",
-        ),
-        plan,
+        (module_path!(), test),
+        declarations.as_bytes(),
         facts,
         &state,
         landing.clone(),
-        watched,
+        watched.clone(),
     );
     fs::write(
         repo.join("acceptance.d/LAMPS.toml"),
         format!(
-            r#"{PLAN}
+            r#"{declarations}
 [[checks]]
 point = "The test passes"
 test = {{ file = "tests/sample.rs", name = "absent" }}

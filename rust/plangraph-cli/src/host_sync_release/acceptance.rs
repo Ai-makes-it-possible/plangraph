@@ -145,7 +145,7 @@ impl Release<'_> {
             }
         }
         if selected.is_some() && !recognized {
-            return Err("no merged chain record covers this item on the current release".into());
+            return Err("waiting for the landing record on the current release".into());
         }
         Ok(checks)
     }

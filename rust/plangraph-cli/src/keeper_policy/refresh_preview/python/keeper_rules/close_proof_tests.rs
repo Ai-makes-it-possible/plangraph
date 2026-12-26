@@ -3,6 +3,12 @@ use crate::keeper_policy::refresh_preview::daemon::test_support::{
     interpreter_for, start_daemon_without_serving,
 };
 
+#[cfg(target_os = "linux")]
+#[path = "close_proof_incident_test.rs"]
+mod incident_test;
+#[path = "close_proof_shadow_test.rs"]
+mod shadow_test;
+
 #[test]
 fn direct_review_write_refuses_missing_close_proof() {
     let Some(py) = interpreter_for(
@@ -53,8 +59,8 @@ use pg_worker_core::run::chain_record::{ChainRecord, Install, LandingQueue, Outc
 #[cfg(target_os = "linux")]
 pub(crate) fn fixture_watch_write(
     test: (&str, &str),
-    plan: crate::close_proof::Acceptance,
-    facts: crate::close_proof::Proofs,
+    plan: &[u8],
+    facts: impl Fn() -> crate::close_proof::Proofs,
     state: &std::path::Path,
     landing: ChainRecord<LandingQueue>,
     install: ChainRecord<Install>,
@@ -70,15 +76,21 @@ pub(crate) fn fixture_watch_write(
     let row = store.method("_item", &[&key]).unwrap();
     let writer = landing.common.writer_run_id.clone();
     let merge = landing.step.0.merge_commit.clone().unwrap();
-    let prepared = Prepared::fixture(
-        row.decode_json().unwrap(),
-        plan,
-        facts,
-        state.into(),
-        landing,
-        install,
-    );
-    python::close_proof::fixture_prepared("demo:LAMPS", prepared);
+    let prepared = || {
+        Prepared::fixture(
+            row.decode_json().unwrap(),
+            crate::close_proof::Acceptance::parse("LAMPS", plan).unwrap(),
+            facts(),
+            state.into(),
+            landing.clone(),
+            install.clone(),
+        )
+    };
+    if prepared().failed() {
+        incident_test::assert_one_incident(&fixture, prepared);
+        return;
+    }
+    python::close_proof::fixture_prepared("demo:LAMPS", prepared());
     let write = store.method("_write", &[]).unwrap();
     py.with(&write, |_| {
         let result = store.method(
@@ -252,33 +264,6 @@ fn each_of_the_four_paths_asks_the_gate() {
 }
 
 #[test]
-fn a_failure_in_the_watch_raises_one_incident() {
-    let Some(py) = interpreter_for(module_path!(), "a_failure_in_the_watch_raises_one_incident")
-    else {
-        return;
-    };
-    let fixture = Fixture::unbound(&py);
-    let incident = "Acceptance check failed during the install watch for batch run-fixture.";
-    for _ in 0..2 {
-        let item = fixture.show("demo:LAMPS");
-        if !python::close_proof::incident_present(&item["incidents"], incident) {
-            fixture
-                .call(
-                    "incident",
-                    "router",
-                    &[serde_json::json!("demo:LAMPS"), serde_json::json!(incident)],
-                )
-                .unwrap();
-        }
-    }
-    assert_eq!(
-        fixture.text_of("SELECT CAST(count(*) AS TEXT) FROM events WHERE type='incident_appended'"),
-        "1"
-    );
-    assert_eq!(fixture.show("demo:LAMPS")["state"], "open");
-}
-
-#[test]
 /// A prepared owner decision is authorized when apply_ops calls the inner Store method.
 #[cfg(target_os = "linux")]
 fn close_proof_regression_batch_decision_write() {
@@ -293,7 +278,7 @@ fn close_proof_regression_batch_decision_write() {
     };
     start_daemon_without_serving(&py);
     let fixture = Fixture::unbound(&py);
-    fixture.sql("UPDATE items SET state='in_review', kind='question', review_tier='none', evidence_kinds='[\"decision\"]', note='no deploy needed: fixture' WHERE key='demo:LAMPS'");
+    fixture.sql("UPDATE items SET state='in_review', kind='question', review_tier='none', evidence_kinds='[\"any\"]', note='no deploy needed: fixture' WHERE key='demo:LAMPS'");
     let store = &fixture.store;
     let key = py.text("demo:LAMPS").unwrap();
     let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();

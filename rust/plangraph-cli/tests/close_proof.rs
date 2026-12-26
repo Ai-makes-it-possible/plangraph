@@ -53,7 +53,7 @@ test = { file = "rust/example/tests/sample.rs", name = "second" }
     )
     .unwrap();
     let tests = plan
-        .validate(&item, |_| true, |_| None)
+        .for_item(&item)
         .unwrap()
         .into_iter()
         .zip(["First", "Second"])
@@ -84,12 +84,6 @@ test = { file = "rust/example/tests/sample.rs", name = "second" }
 
 #[test]
 fn a_missing_test_is_refused() {
-    let item = Item {
-        key: "fixture:MISSING",
-        kind: "lane",
-        done: "By test: Named.",
-        evidence_kinds: &[],
-    };
     let plan = Acceptance::parse(
         "MISSING",
         br#"
@@ -101,19 +95,13 @@ test = { file = "rust/example/tests/sample.rs", name = "missing" }
     )
     .unwrap();
     assert!(plan
-        .validate(&item, |_| false, |_| None)
+        .validate_sources(|_| false, |_| true)
         .unwrap_err()
         .contains("missing"));
 }
 
 #[test]
 fn a_program_outside_the_receipt_is_refused() {
-    let item = Item {
-        key: "fixture:OUTSIDE",
-        kind: "lane",
-        done: "Live: Healthy.",
-        evidence_kinds: &[],
-    };
     let plan = Acceptance::parse(
         "OUTSIDE",
         br#"
@@ -125,9 +113,9 @@ live = { command = ["foreign", "health"], expected = "ok\n", timeout_secs = 2, c
     )
     .unwrap();
     assert!(plan
-        .validate(&item, |_| false, |_| Some(BTreeSet::from(["other".into()])))
+        .validate_sources(|_| true, |program| program == "other")
         .unwrap_err()
-        .contains("outside the release receipt"));
+        .contains("outside the install inventory"));
 }
 
 #[test]
@@ -148,18 +136,24 @@ fn a_decision_row_alone_closes_no_code_item() {
 
 #[test]
 fn an_owner_question_still_closes_on_its_decision() {
-    let item = Item {
-        key: "fixture:QUESTION",
-        kind: "decision",
-        done: "The owner records a choice.",
-        evidence_kinds: &["decision".into()],
-    };
-    assert!(Proofs {
-        verified_decision: true,
-        ..Proofs::default()
+    for (kind, evidence) in [
+        ("decision", "decision"),
+        ("question", "decision"),
+        ("question", "any"),
+    ] {
+        let item = Item {
+            key: "fixture:QUESTION",
+            kind,
+            done: "The owner records a choice.",
+            evidence_kinds: &[evidence.into()],
+        };
+        assert!(Proofs {
+            verified_decision: true,
+            ..Proofs::default()
+        }
+        .decide(&item, None)
+        .is_ok());
     }
-    .decide(&item, None)
-    .is_ok());
 }
 
 #[test]
@@ -226,16 +220,12 @@ test = { file = "rust/example/tests/docs.rs", name = "documented_behavior" }
         done: "By test: Documented behavior is exercised.",
         evidence_kinds: &[],
     };
-    let Check::Test(test) = plan
-        .validate(
-            &item,
-            |test| {
-                plangraph_cli::close_proof::named_test(test, "#[test]\nfn documented_behavior() {}")
-            },
-            |_| None,
-        )
-        .unwrap()[0]
-    else {
+    plan.validate_sources(
+        |test| plangraph_cli::close_proof::named_test(test, "#[test]\nfn documented_behavior() {}"),
+        |_| false,
+    )
+    .unwrap();
+    let Check::Test(test) = plan.for_item(&item).unwrap()[0] else {
         panic!("expected the declared test");
     };
     let mut proofs = Proofs {
