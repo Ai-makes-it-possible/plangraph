@@ -9,7 +9,7 @@ use crate::{
     close_proof::{
         points,
         source::{MainPin, Source},
-        watch_seconds, Acceptance, Check, Item, Proofs,
+        Acceptance, Check, Item, Proofs,
     },
     deploy_manifest::stamp::object_id,
     host_sync::release::{fleet, AcceptanceReceipt},
@@ -54,6 +54,7 @@ pub(in super::super) struct Prepared {
     pub landing: Option<Landing>,
     pub state: PathBuf,
     preparation_error: Option<String>,
+    landing_lookup_failed: bool,
     merge_commits: BTreeSet<String>,
     install: Option<ChainRecord<Install>>,
     checked_landings: Vec<(Landing, Option<ChainRecord<Vote>>)>,
@@ -117,11 +118,12 @@ impl Catalog {
         catalog
     }
 
+    /// Prepare one item's evidence, retaining lookup failures alongside its row.
     pub fn prepare(
         &self,
         row: Value,
         repo: Option<&Path>,
-        fallback: Option<&LegacyLanding>,
+        fallback: Result<Option<LegacyLanding>, String>,
         named_hosts: BTreeSet<String>,
         verify_decision: bool,
     ) -> Prepared {
@@ -133,16 +135,20 @@ impl Catalog {
             checked_landings: Vec::new(),
             receipt: None,
             main: None,
-            plan: Ok(None),
+            plan: Err("acceptance declaration was not read".into()),
             proofs: Proofs {
                 verified_decision: verify_decision,
                 ..Proofs::default()
             },
             details: Vec::new(),
             preparation_error: None,
+            landing_lookup_failed: fallback.is_err(),
             merge_commits: BTreeSet::new(),
         };
         if let Err(reason) = self.fill(&mut prepared, repo, fallback, named_hosts) {
+            if prepared.main.is_none() {
+                prepared.plan = Err(reason.clone());
+            }
             prepared.details.push(reason.clone());
             prepared.preparation_error = Some(reason);
         }
@@ -154,7 +160,7 @@ impl Catalog {
         &self,
         p: &mut Prepared,
         repo: Option<&Path>,
-        fallback: Option<&LegacyLanding>,
+        fallback: Result<Option<LegacyLanding>, String>,
         named_hosts: BTreeSet<String>,
     ) -> Result<(), String> {
         let row = p.row.clone();
@@ -167,13 +173,7 @@ impl Catalog {
             done: row["done_criteria"].as_str().unwrap_or_default(),
             evidence_kinds: &declared,
         };
-        let Some(repo) = repo else {
-            // An owner decision is verified by the decision write itself. It has no source tree.
-            if p.proofs.verified_decision && item.accepts_decision() {
-                return Ok(());
-            }
-            return Err("item repository is unavailable".into());
-        };
+        let repo = repo.ok_or("item repository is unavailable")?;
         let source = Source {
             repo,
             deadline: Instant::now() + Duration::from_secs(12),
@@ -210,7 +210,7 @@ impl Catalog {
                 }
             }
         }
-        self.prepare_merges(p, &item, &source, main, fallback)
+        self.prepare_merges(p, &item, &source, main, fallback?.as_ref())
     }
 }
 
@@ -234,6 +234,7 @@ impl Prepared {
             state,
             install: Some(install),
             preparation_error: None,
+            landing_lookup_failed: false,
             merge_commits: BTreeSet::new(),
             receipt: None,
             main: None,
@@ -252,7 +253,7 @@ impl Prepared {
         })
     }
 
-    /// Keep preparation failures distinct from a declaration that enforces during the shadow.
+    /// Enforce when declaration lookup was inconclusive or the prepared evidence changed.
     pub fn disposition(
         &self,
         item: &Item<'_>,
@@ -261,29 +262,35 @@ impl Prepared {
         now: DateTime<Utc>,
     ) -> crate::close_proof::Disposition {
         use crate::close_proof::{Disposition, Refusal};
-        let plan = self.plan.as_ref().ok().and_then(Option::as_ref);
-        let refusal = if !current {
-            Some(Refusal(vec![
+        if !current {
+            return Disposition::Refuse(Refusal(vec![
                 "item, release receipt or chain evidence changed during close".into(),
-            ]))
-        } else {
-            self.preparation_error.as_ref().map(|error| {
-                self.proofs
-                    .decide(item, plan)
-                    .err()
-                    .unwrap_or_else(|| Refusal(vec![error.clone()]))
-            })
-        };
-        match refusal {
-            None => self.proofs.close_proof(item, plan, shadow_until, now),
-            Some(reason)
-                if matches!(self.plan, Ok(None))
-                    && shadow_until.is_some_and(|until| now < until) =>
-            {
-                Disposition::WouldRefuse(reason)
-            }
-            Some(reason) => Disposition::Refuse(reason),
+            ]));
         }
+        let plan = match &self.plan {
+            Ok(plan) => plan.as_ref(),
+            Err(reason) => return Disposition::Refuse(Refusal(vec![reason.clone()])),
+        };
+        let Some(error) = &self.preparation_error else {
+            return self.proofs.close_proof(item, plan, shadow_until, now);
+        };
+        let reason = self
+            .proofs
+            .decide(item, plan)
+            .err()
+            .unwrap_or_else(|| Refusal(vec![error.clone()]));
+        if self.allows_shadow() && shadow_until.is_some_and(|until| now < until) {
+            Disposition::WouldRefuse(reason)
+        } else {
+            Disposition::Refuse(reason)
+        }
+    }
+
+    /// Allow shadow only for a current tree without a declaration and a conclusive landing lookup.
+    pub fn allows_shadow(&self) -> bool {
+        !self.landing_lookup_failed
+            && matches!(self.plan, Ok(None))
+            && self.main.as_ref().is_some_and(MainPin::current)
     }
 
     /// Compare exact records and the local activation again without running a command.

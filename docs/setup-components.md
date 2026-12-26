@@ -14,7 +14,8 @@ come from `PG_HOST_ROLES`, the local `host-roles` file, or the self entry's
 deployment-role setting, in that order.
 
 Host-sync installs [role-scoped user units](../deploy/systemd/README.md) from
-the deployment manifest during release rollout.
+the deployment manifest during release rollout. The writer test PostgreSQL unit
+declares that its launcher hands the main process to the PostgreSQL server.
 
 Before registering the host, use `plangraph setup apply --component bootstrap-files`
 to install the default files. The same selector works with `setup check`.

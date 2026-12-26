@@ -1,7 +1,7 @@
 //! Read on its own host what each release unit says about itself.
 use crate::deploy_manifest::stamp::{committed_blob_within, GIT_LIMIT};
 use crate::deploy_manifest::systemd::{enabled, Properties};
-use crate::deploy_manifest::{Manifest, Scope, UnitEntry, MANIFEST_PATH};
+use crate::deploy_manifest::{MainProcess, Manifest, Scope, UnitEntry, MANIFEST_PATH};
 use crate::land::deploy_run::exit_micros;
 use pg_worker_core::host_command;
 use serde::{Deserialize, Serialize};
@@ -188,6 +188,7 @@ impl Release<'_> {
         }
     }
 
+    /// Compare the running service with the proof its release inventory declares.
     fn run(
         &self,
         entry: &UnitEntry,
@@ -230,7 +231,10 @@ impl Release<'_> {
                 if !started {
                     return Some(false);
                 }
-                running_executable(props, program)
+                match entry.main_process {
+                    Some(MainProcess::Replacement) => main_pid(props).map(|_| true),
+                    None => running_executable(props, program),
+                }
             }) {
             Some(true) => Run::Proven,
             Some(false) => Run::OldProcess,
@@ -239,12 +243,16 @@ impl Release<'_> {
     }
 }
 
+/// Read the systemd manager's current main PID, which is zero when no process is known.
+fn main_pid(props: &Properties<'_>) -> Option<u32> {
+    props.get("MainPID")?.parse().ok().filter(|pid| *pid != 0)
+}
+
 /// A start timestamp alone cannot identify the file that a service executes.
 fn running_executable(props: &Properties<'_>, program: &Path) -> Option<bool> {
     #[cfg(target_os = "linux")]
     {
-        let pid = props.get("MainPID")?.parse().ok()?;
-        super::live_services::process::execution_matches(pid, program).ok()
+        super::live_services::process::execution_matches(main_pid(props)?, program).ok()
     }
     #[cfg(not(target_os = "linux"))]
     {

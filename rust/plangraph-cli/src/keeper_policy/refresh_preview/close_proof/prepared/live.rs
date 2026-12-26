@@ -4,11 +4,12 @@ use crate::{close_proof::LiveEvidence, host_sync::release};
 use chrono::Utc;
 
 impl Catalog {
+    /// Check receipt coverage, and bind watch evidence when the newest landing is known.
     pub(super) fn live(
         &self,
         p: &mut Prepared,
         key: &str,
-        landing: (&str, &str, u64, u64),
+        landing: (&str, &str, u64, Option<u64>),
         source: &Source<'_>,
     ) -> Result<(), String> {
         let (repository, merge, merged_at, watch) = landing;
@@ -44,9 +45,9 @@ impl Catalog {
             let plan = p.plan.as_ref().ok().and_then(Option::as_ref);
             let digest = plan.map(Acceptance::digest);
             let live = plan.map_or_else(Vec::new, |plan| plan.live_on(key, host));
-            if live.is_empty() {
+            let Some(watch) = watch.filter(|_| !live.is_empty()) else {
                 continue;
-            }
+            };
             if live.iter().any(|(_, check)| {
                 let program = &check.command[0];
                 let binaries = &receipt["binaries"];
@@ -160,7 +161,7 @@ fn close_proof_regression_remote_install_receipt() {
     let mut prepared = catalog.prepare(
         json!({"key": "fixture:CASE", "kind": "question", "evidence_kinds": ["decision"]}),
         None,
-        None,
+        Ok(None),
         BTreeSet::new(),
         true,
     );
@@ -169,7 +170,7 @@ fn close_proof_regression_remote_install_receipt() {
         .live(
             &mut prepared,
             "fixture:CASE",
-            ("fixture/repo", revision, 0, 7200),
+            ("fixture/repo", revision, 0, Some(7200)),
             &source,
         )
         .unwrap();
@@ -247,7 +248,7 @@ live = { command = ["plangraph", "health"], expected = "ok", timeout_secs = 1, c
             since: time.into(),
         }),
     });
-    let landing = ("fixture/repo", revision, 0, 7200);
+    let landing = ("fixture/repo", revision, 0, Some(7200));
     let receipt = catalog
         .receipts
         .get_mut("node-b")

@@ -298,7 +298,8 @@ fn close_proof_regression_batch_decision_write() {
         .decode_json()
         .unwrap();
     let catalog = Catalog::read(fixture.root.path().into(), None, false);
-    let prepared = catalog.prepare(row, None, None, Default::default(), true);
+    let repo = pg_worker_core::git_test_support::main_checkout();
+    let prepared = catalog.prepare(row, Some(repo.path()), Ok(None), Default::default(), true);
     python::close_proof::fixture_prepared("demo:LAMPS", prepared);
     let result = store
         .attr("_run_op")

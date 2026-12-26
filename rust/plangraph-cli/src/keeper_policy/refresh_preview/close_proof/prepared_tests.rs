@@ -7,9 +7,19 @@ use serde_json::json;
 
 const KEY: &str = "fixture:ITEM";
 const REPO: &str = "fixture/repo";
+const WATCH_PLAN: &str = r#"key = "fixture:ITEM"
+[[checks]]
+point = "Release reports ready"
+live = { command = ["probe"], expected = "ready", timeout_secs = 2, computers = ["node-a"] }
+"#;
 
 /// Pin two landed commits in an independent fixture repository.
 fn tree() -> (tempfile::TempDir, String, String) {
+    tree_with(|_| ())
+}
+
+/// Put optional fixture sources on main before either landing.
+fn tree_with(files: impl FnOnce(&Path)) -> (tempfile::TempDir, String, String) {
     let repo = tempfile::tempdir().unwrap();
     let source = Source {
         repo: repo.path(),
@@ -21,7 +31,7 @@ fn tree() -> (tempfile::TempDir, String, String) {
         .unwrap();
     let commit = |body: &str| {
         fs::write(repo.path().join("change"), body).unwrap();
-        source.git(&["add", "change"]).unwrap();
+        source.git(&["add", "."]).unwrap();
         source
             .git(&[
                 "-c",
@@ -39,7 +49,14 @@ fn tree() -> (tempfile::TempDir, String, String) {
             .trim()
             .to_owned()
     };
+    files(repo.path());
     commit("base");
+    fs::create_dir_all(repo.path().join("deploy/systemd")).unwrap();
+    fs::write(
+        repo.path().join("deploy/systemd/pg-feeder.service"),
+        "fixture",
+    )
+    .unwrap();
     let older = commit("older");
     let newest = commit("newest");
     source
@@ -105,7 +122,7 @@ fn close_proof_regression_two_landings_select_newest() {
             let prepared = catalog.prepare(
                 json!({"key": KEY, "done_criteria": "Merged. CI green.", "review_tier": "none"}),
                 Some(repo.path()),
-                None,
+                Ok(None),
                 BTreeSet::new(),
                 false,
             );
@@ -117,7 +134,7 @@ fn close_proof_regression_two_landings_select_newest() {
             let prepared = catalog.prepare(
                 json!({"key": KEY, "done_criteria": "Merged.", "review_tier": "none"}),
                 Some(repo.path()),
-                None,
+                Ok(None),
                 BTreeSet::new(),
                 false,
             );
@@ -131,6 +148,20 @@ fn close_proof_regression_two_landings_select_newest() {
             assert_eq!(prepared.proofs.ci_run, None);
             let refusal = prepared.proofs.decide(&item, None).unwrap_err().to_string();
             assert!(refusal.contains("CI green for every merge"), "{refusal}");
+            let failure = "cannot look up older landings: merged_pr_missing";
+            let refused = catalog.prepare(
+                json!({"key": KEY, "done_criteria": "Merged."}),
+                Some(repo.path()),
+                Err(failure.into()),
+                BTreeSet::new(),
+                false,
+            );
+            let now = Utc::now();
+            assert!(matches!(
+                refused.disposition(&item, true, Some(now + chrono::Duration::hours(1)), now),
+                crate::close_proof::Disposition::Refuse(_)
+            ));
+            assert!(refused.details.iter().any(|detail| detail == failure));
         },
     );
 }
@@ -158,7 +189,7 @@ fn close_proof_regression_landing_errors_are_scoped() {
         catalog.prepare(
             json!({"key": key, "done_criteria": "Merged."}),
             Some(repo.path()),
-            None,
+            Ok(None),
             BTreeSet::new(),
             false,
         )
@@ -171,4 +202,204 @@ fn close_proof_regression_landing_errors_are_scoped() {
         .any(|line| line.contains("waiting for the landing record")));
     let affected = prepare(KEY);
     assert!(format!("{:?}", affected.details).contains("landing record is unreadable"));
+}
+
+#[test]
+/// A legacy merge newer than the recorded landing leaves a stable preparation snapshot.
+fn close_proof_regression_waiting_for_landing_pins_existing_install() {
+    let (repo, older, newest) = tree();
+    let state = tempfile::tempdir().unwrap();
+    let recorded = record(state.path(), "run-a", &older, "2026-12-26T12:00:00Z", 1);
+    let mut common = recorded.common;
+    common.state = "installed".into();
+    ChainRecord {
+        common,
+        step: Install {
+            entries: vec![pg_worker_core::run::chain_record::InstallEntry {
+                key: KEY.into(),
+                computer: "node-a".into(),
+                merge_commit: older,
+                contains_merge: true,
+                activation: "activation-1".into(),
+                revision: newest.clone(),
+                activated_at_ms: 1,
+                acceptance_digest: "a".repeat(64),
+                answers: Default::default(),
+                watch_start_ms: None,
+                watch_end_ms: None,
+            }],
+        },
+    }
+    .write(state.path())
+    .unwrap();
+    let row = json!({"key": KEY, "done_criteria": "Merged.", "review_tier": "none"});
+    let catalog = Catalog::read(state.path().into(), None, false);
+    let legacy = LegacyLanding {
+        merges: vec![newest],
+        reviewed: true,
+    };
+    let prepared = github::with_fixture_command(
+        |_, _| Err("CI unavailable".into()),
+        || {
+            catalog.prepare(
+                row.clone(),
+                Some(repo.path()),
+                Ok(Some(legacy)),
+                BTreeSet::new(),
+                false,
+            )
+        },
+    );
+    assert!(prepared
+        .details
+        .iter()
+        .any(|detail| detail == "waiting for the landing record"));
+    assert!(prepared.current(&row));
+}
+
+#[test]
+/// An installed newest merge inherits the watch length of an older feeder merge.
+fn close_proof_regression_keeper_watch_uses_all_landings() {
+    use pg_worker_core::run::chain_record::InstallEntry;
+    let (repo, older, newest) = tree_with(|repo| {
+        fs::create_dir_all(repo.join("acceptance.d")).unwrap();
+        fs::write(repo.join("acceptance.d/ITEM.toml"), WATCH_PLAN).unwrap();
+        fs::create_dir_all(repo.join("deploy")).unwrap();
+        fs::write(
+            repo.join("deploy/manifest.toml"),
+            "[[binary]]\npackage = 'fixture'\nbin = 'probe'\nhosts = ['all']\nfirst_run = 'probe'\n",
+        ).unwrap();
+    });
+    let state = tempfile::tempdir().unwrap();
+    record(state.path(), "run-a", &older, "2026-12-26T12:00:00Z", 1);
+    let latest = record(state.path(), "run-b", &newest, "2026-12-26T13:00:00Z", 2);
+    let digest = Acceptance::parse("ITEM", WATCH_PLAN.as_bytes())
+        .unwrap()
+        .digest()
+        .to_owned();
+    ChainRecord {
+        common: pg_worker_core::run::chain_record::Common {
+            state: "installed".into(),
+            ..latest.common
+        },
+        step: Install {
+            entries: vec![InstallEntry {
+                key: KEY.into(),
+                computer: "node-a".into(),
+                merge_commit: newest.clone(),
+                contains_merge: true,
+                activation: "activation-1-1".into(),
+                revision: newest.clone(),
+                activated_at_ms: 1,
+                acceptance_digest: digest,
+                answers: Default::default(),
+                watch_start_ms: None,
+                watch_end_ms: None,
+            }],
+        },
+    }
+    .write(state.path())
+    .unwrap();
+    let mut catalog = Catalog::read(state.path().into(), None, false);
+    catalog.receipts.insert(
+        "node-a".into(),
+        Some(json!({
+            "revision": newest, "installed_at_ms": 1, "binaries": {"probe": "present"},
+            "activation": {"published_at_ms": 1, "computer": "node-a", "repository": REPO},
+        })),
+    );
+    let prepared = github::with_fixture_command(
+        |_, _| Err("CI unavailable".into()),
+        || {
+            catalog.prepare(
+                json!({"key": KEY, "done_criteria": "Live: Release reports ready."}),
+                Some(repo.path()),
+                Ok(None),
+                BTreeSet::new(),
+                false,
+            )
+        },
+    );
+    assert_eq!(prepared.proofs.live.len(), 1, "{:?}", prepared.details);
+    assert_eq!(prepared.proofs.live[0].watch_secs, 86400);
+}
+
+#[test]
+/// Multiple landings share later-run enumeration and reports, and prove each point once.
+fn close_proof_regression_multi_landing_reports_are_reused() {
+    let (repo, older, newest) = tree_with(|repo| {
+        fs::create_dir_all(repo.join("acceptance.d")).unwrap();
+        fs::create_dir_all(repo.join("tests")).unwrap();
+        fs::write(repo.join("Cargo.toml"), "[package]\nname = 'fixture'\n").unwrap();
+        fs::write(
+            repo.join("tests/sample.rs"),
+            "#[test]\nfn covered() {}\n#[test]\nfn missing() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("acceptance.d/ITEM.toml"),
+            r#"key = "fixture:ITEM"
+[[checks]]
+point = "Covered"
+test = { file = "tests/sample.rs", name = "covered" }
+[[checks]]
+point = "Missing"
+test = { file = "tests/sample.rs", name = "missing" }
+"#,
+        )
+        .unwrap();
+    });
+    let state = tempfile::tempdir().unwrap();
+    record(state.path(), "run-a", &older, "2026-12-26T12:00:00Z", 1);
+    record(state.path(), "run-b", &newest, "2026-12-26T13:00:00Z", 2);
+    let calls = std::rc::Rc::new(std::cell::RefCell::new(BTreeMap::new()));
+    let observed = calls.clone();
+    let run = move |id, revision: &str| {
+        json!({
+            "id": id, "event": "merge_group", "head_branch": "gh-readonly-queue/main/fixture",
+            "head_repository": {"full_name": REPO}, "status": "completed", "conclusion": "success",
+            "path": ".github/workflows/tests.yml", "head_sha": revision, "run_attempt": 1,
+        })
+    };
+    let prepared = github::with_fixture_command(
+        move |_, args| match args {
+            ["api", path] if path.contains("/actions/runs/") => {
+                let id = path.rsplit('/').next().unwrap().parse::<u64>().unwrap();
+                Ok(run(id, if id == 1 { &older } else { &newest }).to_string())
+            }
+            ["api", path] if path.contains("event=merge_group") => {
+                *observed.borrow_mut().entry("later".to_owned()).or_insert(0) += 1;
+                Ok(json!({"workflow_runs": [run(3, &newest)]}).to_string())
+            }
+            ["run", "download", id, "--repo", REPO, "--pattern", "rust-junit-shard-*", "--dir", dir] =>
+            {
+                *observed.borrow_mut().entry(id.to_string()).or_insert(0) += 1;
+                let shard = Path::new(dir).join("rust-junit-shard-1");
+                fs::create_dir(&shard).unwrap();
+                let cases = if *id == "3" {
+                    "<testcase name=\"covered\"/>"
+                } else {
+                    ""
+                };
+                fs::write(shard.join("junit.xml"), format!("<testsuites><testsuite name=\"fixture::sample\">{cases}</testsuite></testsuites>")).unwrap();
+                Ok(String::new())
+            }
+            _ => panic!("unexpected request {args:?}"),
+        },
+        || {
+            Catalog::read(state.path().into(), None, false).prepare(
+                json!({"key": KEY, "done_criteria": "By test: Covered; Missing."}),
+                Some(repo.path()),
+                Ok(None),
+                BTreeSet::new(),
+                false,
+            )
+        },
+    );
+    assert_eq!(prepared.proofs.tests.len(), 1, "{:?}", prepared.details);
+    assert_eq!(prepared.proofs.tests[0].run, 3);
+    assert_eq!(
+        *calls.borrow(),
+        BTreeMap::from(["1", "2", "3", "later"].map(|call| (call.to_owned(), 1)))
+    );
 }

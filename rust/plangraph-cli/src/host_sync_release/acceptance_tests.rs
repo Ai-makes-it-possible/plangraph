@@ -4,6 +4,7 @@ use pg_worker_core::executable_test_support;
 use pg_worker_core::run::chain_record::{Answer, Common, ItemRevision, Landing};
 use serde_json::json;
 use std::cell::Cell;
+use std::process::Command;
 
 const KEY: &str = "demo:LAMPS";
 const PLAN: &str = r#"key = "demo:LAMPS"
@@ -18,17 +19,28 @@ fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
     fixture_watch(
         false,
         "a_merged_fixture_passes_after_two_ticks_on_one_activation",
+        false,
     );
 }
 
 /// Drive the real watch through a changed probe result and publish its incident.
 #[test]
 fn a_failure_in_the_watch_raises_one_incident() {
-    fixture_watch(true, "a_failure_in_the_watch_raises_one_incident");
+    fixture_watch(true, "a_failure_in_the_watch_raises_one_incident", false);
+}
+
+/// A late-arriving older record can extend an already completed short watch.
+#[test]
+fn close_proof_regression_host_watch_uses_all_landings() {
+    fixture_watch(
+        false,
+        "close_proof_regression_host_watch_uses_all_landings",
+        true,
+    );
 }
 
 /// Run the same watched install to a passing or failing second probe.
-fn fixture_watch(failed: bool, test: &str) {
+fn fixture_watch(failed: bool, test: &str, longer: bool) {
     let root = tempfile::tempdir().unwrap();
     let repo = root.path().join("repo");
     let state = root.path().join("state");
@@ -63,6 +75,13 @@ fn fixture_watch(failed: bool, test: &str) {
     git(&["init", "-q"]);
     fs::write(repo.join("base"), "fixture\n").unwrap();
     commit("base");
+    let older = if longer {
+        fs::create_dir_all(repo.join("deploy/systemd")).unwrap();
+        fs::write(repo.join("deploy/systemd/pg-feeder.service"), "fixture\n").unwrap();
+        Some(commit("older change to the feeder"))
+    } else {
+        None
+    };
     fs::write(repo.join("acceptance.d/LAMPS.toml"), &declarations).unwrap();
     let merge = commit("squashed change");
     let time = "2026-12-26T16:00:00Z";
@@ -165,6 +184,32 @@ fn fixture_watch(failed: bool, test: &str) {
         watched.step.entries[0].watch_end_ms,
         (!failed).then(|| time.get())
     );
+    if let Some(older) = older {
+        let mut earlier = landing.clone();
+        earlier.common.writer_run_id = "run-earlier".into();
+        earlier.common.batch_id = "run-earlier".into();
+        earlier.common.items[0].revision = older.clone();
+        let earlier_time = "2026-12-26T15:00:00Z";
+        earlier.common.time = earlier_time.into();
+        earlier.step.0.merge_time = Some(earlier_time.into());
+        earlier.step.0.merge_commit = Some(older);
+        earlier.step.0.number = 2;
+        fs::create_dir_all(state.join("runs/run-earlier")).unwrap();
+        earlier.write(&state).unwrap();
+        assert_eq!(release.run_due(&state, Some(&item)).unwrap(), 0);
+        let extended = ChainRecord::<Install>::read(&state, writer).unwrap();
+        assert_eq!(extended.step.entries[0].watch_end_ms, None);
+        assert_eq!(
+            extended.step.entries[0].watch_start_ms,
+            initial.step.entries[0].watch_start_ms
+        );
+        time.set(time.get() + 79_200_000);
+        assert_eq!(release.run_due(&state, Some(&item)).unwrap(), 1);
+        let final_watch = ChainRecord::<Install>::read(&state, writer).unwrap();
+        assert_eq!(final_watch.step.entries[0].watch_end_ms, Some(time.get()));
+        assert_eq!(release.run_due(&state, Some(&item)).unwrap(), 0);
+        return;
+    }
     assert_eq!(
         watched.step.entries[0].answers["Release reports ready"]
             .latest
@@ -226,7 +271,13 @@ test = {{ file = "tests/sample.rs", name = "absent" }}
         ..release
     };
     let error = release
-        .run_one(&state, &landing, &merge, 7200, None)
+        .run_one(
+            &state,
+            WatchLanding::read(&landing).unwrap(),
+            KEY,
+            7200,
+            None,
+        )
         .unwrap_err();
     assert!(
         error.contains("test absent in tests/sample.rs is missing"),

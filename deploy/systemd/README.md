@@ -22,6 +22,9 @@ so an invalid component refuses the whole manifest. See
   (`*.in`, or `@ROOT@` placeholders) names its `[unit.installer]`: the tracked script (`via`), the command it runs (`step`), the unit names it writes
   (`renders`) and the installed timer or service it enables (`enable`); the family's `files` are sources, `enable`
   and `renders` are the installed names.
+- A service whose launcher replaces itself declares `main_process = "replacement"`.
+  Release receipts check the main PID's start time against the installed definition and launcher.
+  Keeper's optional `close-proof-incident.env` is listed on its unit family.
 - A binary lists its package, bin, host roles and, in `install_paths`, every path a consumer runs it from, each with
   its roles; no list means only `~/.local/bin/<bin>`, and a binary run from two places lists both.
 - Roles come from `PG_HOST_ROLES`, then `~/.config/plangraph/host-roles`, then the local registry entry's `env.PG_HOST_ROLES`.

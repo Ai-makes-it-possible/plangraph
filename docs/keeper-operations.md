@@ -597,9 +597,11 @@ takes the lock briefly to record the alert observation.
 The Keeper service's `Environment="PG_CLOSE_PROOF=shadow YYYY-MM-DD"` line
 enables close proof shadow through the end of that UTC day. The gate is in force
 starting at midnight UTC the next day, or immediately if the date is missing or invalid.
-An item with an acceptance file uses the gate immediately. The watched state
-file carries the shadow's `would refuse` rows under `close_proof_shadow`,
-including errors preparing proofs for items without an acceptance file.
+An item can use the previous rule during shadow only when Keeper confirms that
+its current main tree has no acceptance file. An unavailable declaration lookup
+refuses that item, and Keeper continues preparing the other items in the request.
+An inconclusive search for older landings also refuses the affected item.
+The watched state file carries shadow `would refuse` rows under `close_proof_shadow`.
 For watch incidents the Keeper service takes `PG_URL` and
 `PG_CLOSE_PROOF_INCIDENT_TOKEN_FILE` from its optional `close-proof-incident.env`.
 The credential needs permission to append incidents to the affected items.

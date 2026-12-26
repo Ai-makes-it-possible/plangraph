@@ -16,6 +16,7 @@
 # env_files are file names under ~/.config/plangraph (or /etc/plangraph for system units), never values;
 # %i stands for the instance of a template unit.
 # first_run is what an operator checks after the first start.
+# main_process = "replacement" declares that the service runs a different executable from ExecStart.
 # To leave a unit or binary out, give it an entry with not_deployed = "<reason>"; the coverage test
 # (rust/plangraph-cli/tests/deploy_manifest.rs) fails for anything this file does not name.
 # See deploy/systemd/README.md.
@@ -56,6 +57,7 @@ first_run = "the host-sync timer reports an installed SHA or a finding in the at
 name = "plangraph-writer-test-postgres"
 files = ["plangraph-writer-test-postgres.service"]
 enable = "plangraph-writer-test-postgres.service"
+main_process = "replacement"
 hosts = ["worker"]
 env_files = ["writer-test-postgres.env"]
 env_family = "writer-test-postgres"
@@ -213,6 +215,7 @@ first_run = "journalctl --user -u plangraph-projector shows a poll with attempts
 name = "plangraph-keeper"
 files = ["plangraph-keeper.service"]
 hosts = ["keeper"]
+env_files = ["close-proof-incident.env"]
 first_run = "Keeper answers health with the landing host registry in its service environment, and scheduled merge-close records a close when the required release receipts cover the merge"
 
 [[unit]]

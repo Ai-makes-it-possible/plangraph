@@ -12,7 +12,7 @@ pub use source::named_test;
 use crate::feeder::{Env, SlowKeeper, Transport};
 use chrono::{DateTime, Utc};
 use pg_worker_core::redact::redact;
-use pg_worker_core::run::chain_record::InstallEntry;
+use pg_worker_core::run::chain_record::{ChainRecord, InstallEntry, LandingQueue};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -192,10 +192,54 @@ impl Proofs {
     }
 }
 
+/// A recorded landing with the commit and clock used to choose the watch anchor.
+#[derive(Clone, Copy)]
+pub(crate) struct WatchLanding<'a> {
+    pub record: &'a ChainRecord<LandingQueue>,
+    pub merge: &'a str,
+    pub merged_at_ms: u64,
+}
+
+impl<'a> WatchLanding<'a> {
+    /// Validate the commit and clock before selecting an installation to watch.
+    pub fn read(record: &'a ChainRecord<LandingQueue>) -> Result<Self, String> {
+        let landing = &record.step.0;
+        let merge = landing
+            .merge_commit
+            .as_deref()
+            .filter(|merge| crate::deploy_manifest::stamp::object_id(merge))
+            .ok_or("landing merge is unreadable")?;
+        let merged_at_ms = landing
+            .merge_time
+            .as_deref()
+            .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
+            .and_then(|stamp| u64::try_from(stamp.timestamp_millis()).ok())
+            .ok_or("merge time is unreadable")?;
+        Ok(Self {
+            record,
+            merge,
+            merged_at_ms,
+        })
+    }
+
+    /// Resolve equally dated landings by ancestry and duplicate records by PR number.
+    pub fn later_than(self, prior: Self, source: &source::Source<'_>) -> Result<bool, String> {
+        Ok(match self.merged_at_ms.cmp(&prior.merged_at_ms) {
+            std::cmp::Ordering::Greater => true,
+            std::cmp::Ordering::Less => false,
+            std::cmp::Ordering::Equal if self.merge == prior.merge => {
+                self.record.step.0.number > prior.record.step.0.number
+            }
+            std::cmp::Ordering::Equal => source.ancestry(prior.merge, self.merge)?,
+        })
+    }
+}
+
 /// Use a full day for the services that write and close the work.
 pub(crate) fn watch_seconds(paths: &str) -> u64 {
     if paths.lines().any(|path| {
         path.starts_with("rust/pg-spawnd/")
+            || path.starts_with("src/plangraph/spawner/")
             || path.starts_with("src/plangraph/keeper/")
             || path.strip_prefix("deploy/systemd/").is_some_and(|unit| {
                 matches!(
@@ -243,6 +287,7 @@ fn landing_program_uses_a_full_day_watch() {
         watch_seconds("rust/plangraph-cli/src/pull_requests.rs\n"),
         7200
     );
+    assert_eq!(watch_seconds("src/plangraph/spawner/service.py\n"), 86400);
 }
 
 impl LiveEvidence {

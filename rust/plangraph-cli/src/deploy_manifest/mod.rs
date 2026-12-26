@@ -93,9 +93,17 @@ pub struct UnitEntry {
     pub hold_file: Option<String>,
     /// What proves the unit works after the first start; the status also reads the last run result.
     pub first_run: Option<String>,
+    /// Select the run evidence for a service whose main executable differs from ExecStart.
+    pub main_process: Option<MainProcess>,
     pub not_deployed: Option<String>,
     /// Role that answers for a failure of this entry.
     pub owner: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MainProcess {
+    Replacement,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]

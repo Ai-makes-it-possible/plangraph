@@ -19,6 +19,7 @@ pub(in super::super) fn begin(
             | "close_on_decision"
             | "answer"
             | "verdict"
+            | crate::keeper_outbox::part_credit::VERB
             | "apply_ops"
     ) {
         return Ok(());
@@ -83,22 +84,44 @@ pub(in super::super) fn begin(
         }
         let mut resolved_keys = BTreeMap::new();
         for key in keys {
-            let resolved = view.method("resolve_key", &[&py.text(&key)?])?;
-            if let Some(resolved) = resolved.decode_json::<Option<String>>()? {
-                let decision = matches!(verb.as_str(), "close_on_decision" | "answer")
-                    || decisions.contains(&key);
-                let flag = resolved_keys.entry(resolved).or_insert(false);
-                *flag |= decision;
+            let resolved = py
+                .text(&key)
+                .and_then(|key| view.method("resolve_key", &[&key]))
+                .and_then(|resolved| resolved.decode_json::<Option<String>>());
+            match resolved {
+                Ok(Some(resolved)) => {
+                    let decision = matches!(verb.as_str(), "close_on_decision" | "answer")
+                        || decisions.contains(&key);
+                    let flag = resolved_keys.entry(resolved).or_insert(false);
+                    *flag |= decision;
+                }
+                Ok(None) => {}
+                Err(error) => preparation_failed(py, key, &error),
             }
         }
         for (key, decision) in resolved_keys {
-            let item = view.method("_item", &[&py.text(&key)?])?;
-            if item.truth()? {
-                prepare(py, &view, &item, &item, decision, None)?;
+            let result = (|| {
+                let item = view.method("_item", &[&py.text(&key)?])?;
+                if item.truth()? {
+                    prepare(py, &view, &item, &item, decision, None)?;
+                }
+                Ok::<_, String>(())
+            })();
+            if let Err(error) = result {
+                preparation_failed(py, key, &error);
             }
         }
         Ok(())
     })
+}
+
+/// Keep a failed key enforceable while the detached reader prepares the remaining keys.
+fn preparation_failed(py: &Python, key: String, error: &str) {
+    py.clear_exception();
+    let reason = pg_worker_core::redact::redact(error);
+    REQUEST.with_borrow_mut(|request| {
+        request.preparation_errors.insert(key, reason);
+    });
 }
 
 fn catalog(py: &Python, receipts: bool) -> Rc<Catalog> {
@@ -157,19 +180,12 @@ fn prepare(
     }
     let catalog = catalog(py, true);
     let fallback = if repo.is_some() {
-        legacy_landing(py, view, merge_item)?
+        legacy_landing(py, view, merge_item)
     } else {
-        None
+        Ok(None)
     };
-    let prepared = py.native(|| {
-        catalog.prepare(
-            row,
-            repo.as_deref(),
-            fallback.as_ref(),
-            hosts,
-            verify_decision,
-        )
-    });
+    let prepared =
+        py.native(|| catalog.prepare(row, repo.as_deref(), fallback, hosts, verify_decision));
     REQUEST.with_borrow_mut(|request| {
         request.prepared.insert(key, prepared);
     });
@@ -200,11 +216,17 @@ pub(in super::super) fn prepare_candidate(
     if REQUEST.with_borrow(|request| request.prepared.contains_key(&key_text)) {
         return Ok(());
     }
-    let row = view.method("_item", &[&key])?;
-    if !row.truth()? {
+    let result = (|| {
+        let row = view.method("_item", &[&key])?;
+        if row.truth()? {
+            prepare(py, view, &row, &item, false, duties)?;
+        }
+        Ok::<_, String>(())
+    })();
+    if let Err(error) = result {
+        preparation_failed(py, key_text, &error);
         return Ok(());
     }
-    prepare(py, view, &row, &item, false, duties)?;
     if args.tuple_at(4)?.truth()? {
         REQUEST.with_borrow_mut(|request| {
             if let Some(prepared) = request.prepared.get(&key_text).filter(|p| p.failed()) {
@@ -230,25 +252,30 @@ fn legacy_landing(
         .attr("_pin_close")?
         .call_preserving_error(&[item], || Ok(()))?
     else {
-        py.clear_exception();
-        return Ok(None);
+        let reason = py.exception_summary()?;
+        return Err(format!("cannot pin the older landing lookup: {reason}"));
     };
     let Some(proofs) = view
         .attr("_merged_auto_proofs")?
         .call_preserving_error(&[&pin], || Ok(()))?
     else {
-        py.clear_exception();
-        return Ok(None);
+        let reason = py.exception_summary()?;
+        if reason == "evidence_unverified: merged_on_default_missing" {
+            return Ok(None);
+        }
+        return Err(format!("cannot look up older landings: {reason}"));
     };
     let rows: Vec<Value> = proofs.decode_json()?;
     let Some(merges) = rows
         .iter()
         .map(|proof| proof["merge_sha"].as_str().map(str::to_owned))
         .collect::<Option<Vec<_>>>()
-        .filter(|merges| !merges.is_empty())
     else {
-        return Ok(None);
+        return Err("older landing lookup returned an unreadable merge".into());
     };
+    if merges.is_empty() {
+        return Ok(None);
+    }
     let now = view.method("now", &[])?;
     let required = py.module("builtins")?.attr("True")?;
     let reviewed = match view
@@ -365,4 +392,113 @@ fn close_proof_regression_reads_two_legacy_merges() {
         .attr("call_count")
         .unwrap();
     assert_eq!(calls.decode_json::<u64>().unwrap(), 2);
+}
+
+#[test]
+/// A failed Store lookup differs from a known empty merged-work list.
+fn close_proof_regression_legacy_lookup_failure_is_reported() {
+    use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "close_proof_regression_legacy_lookup_failure_is_reported",
+    ) else {
+        return;
+    };
+    let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
+    let view = mock.call(&[], &[]).unwrap();
+    let failure = py
+        .module("plangraph.keeper.errors")
+        .unwrap()
+        .attr("Refused")
+        .unwrap()
+        .call(
+            &[
+                &py.text("evidence_unverified").unwrap(),
+                &py.text("merged_pr_missing").unwrap(),
+            ],
+            &[],
+        )
+        .unwrap();
+    view.set(
+        "_merged_auto_proofs",
+        &mock.call(&[], &[("side_effect", &failure)]).unwrap(),
+    )
+    .unwrap();
+    let reason = legacy_landing(&py, &view, &py.dict().unwrap())
+        .err()
+        .expect("failed lookup");
+    assert!(reason.contains("merged_pr_missing"), "{reason}");
+}
+
+#[test]
+/// A failed key cannot stop later preparation, and split reconciles prepare their key.
+fn close_proof_regression_request_prepares_later_and_split_keys() {
+    use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
+    use serde_json::json;
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "close_proof_regression_request_prepares_later_and_split_keys",
+    ) else {
+        return;
+    };
+    let mock = py
+        .module("unittest.mock")
+        .unwrap()
+        .attr("MagicMock")
+        .unwrap();
+    let handler = mock.call(&[], &[]).unwrap();
+    let server = handler.attr("server").unwrap();
+    let reader = server.method("read_store", &[]).unwrap();
+    let view = reader.method("__enter__", &[]).unwrap();
+    let late = py
+        .json(&json!({"key": "fixture:LATER", "kind": "lane"}))
+        .unwrap();
+    let failure = py
+        .module("builtins")
+        .unwrap()
+        .attr("RuntimeError")
+        .unwrap()
+        .call(&[], &[])
+        .unwrap();
+    let values = py.arguments(&[&failure, &late]).unwrap();
+    view.attr("_item")
+        .unwrap()
+        .set("side_effect", &values)
+        .unwrap();
+    let keys = py.json(&json!(["fixture:FIRST", "fixture:LATER"])).unwrap();
+    view.attr("resolve_key")
+        .unwrap()
+        .set("side_effect", &keys)
+        .unwrap();
+    view.attr("_adapter")
+        .unwrap()
+        .set("return_value", &py.json(&json!(false)).unwrap())
+        .unwrap();
+    let request = py.json(&json!({"ops": [
+        {"op": "close_on_decision", "key": "fixture:FIRST"}, {"op": "close_on_decision", "key": "fixture:LATER"}
+    ]})).unwrap();
+    let verb = |verb| py.text(verb).unwrap();
+    let batch = begin(&py, &handler, &verb("apply_ops"), &request);
+    batch.unwrap();
+    REQUEST.with_borrow(|r| {
+        assert!(r.preparation_errors.contains_key("fixture:FIRST"));
+        assert!(r.prepared.contains_key("fixture:LATER"));
+    });
+    super::reset();
+    view.attr("_item")
+        .unwrap()
+        .set("side_effect", &py.arguments(&[&late]).unwrap())
+        .unwrap();
+    view.attr("resolve_key")
+        .unwrap()
+        .set("side_effect", &py.json(&json!(["fixture:LATER"])).unwrap())
+        .unwrap();
+    begin(
+        &py,
+        &handler,
+        &verb("part_review_reconcile"),
+        &py.json(&json!({"key":"fixture:LATER"})).unwrap(),
+    )
+    .unwrap();
+    assert!(REQUEST.with_borrow(|r| r.prepared.contains_key("fixture:LATER")));
 }

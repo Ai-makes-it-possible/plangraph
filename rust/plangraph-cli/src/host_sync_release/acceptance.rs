@@ -1,17 +1,16 @@
 //! Evaluate due acceptance checks against the activated release of this computer.
 use super::{binary_dir, executable, object_id, restart_plan, sha256_file, state_path};
-use crate::close_proof::{Item, LiveCommand};
+use crate::close_proof::{source::Source, Item, LiveCommand, WatchLanding};
 use pg_worker_core::{
-    host_command::{isolate_git, output_before},
     live_probe::{run_bound, Spec},
     run::chain_record::{ChainRecord, ChainWriter, Install, InstallEntry, LandingQueue},
 };
 use serde_json::Value;
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
-    process::Command,
     time::{Duration, Instant},
 };
 
@@ -92,7 +91,7 @@ pub(crate) fn activation_id(published: u64, installed: u64) -> String {
 }
 
 impl Release<'_> {
-    /// Process only valid merged chain records in this installation's repository.
+    /// Run a single watch per item from its latest landing on this installation.
     fn run_due(&self, state: &Path, selected: Option<&Item<'_>>) -> Result<usize, String> {
         let dirs = match fs::read_dir(state.join("runs")) {
             Ok(dirs) => dirs,
@@ -101,11 +100,10 @@ impl Release<'_> {
             }
             Err(_) => return Err("writer run records are unavailable".into()),
         };
-        let mut recognized = false;
-        let mut checks = 0;
+        let mut records = Vec::new();
         for dir in dirs {
             if Instant::now() >= self.deadline {
-                break;
+                return Err("landing lookup reached the host-sync acceptance deadline".into());
             }
             let Ok(dir) = dir else { continue };
             let writer = dir.file_name();
@@ -115,7 +113,10 @@ impl Release<'_> {
             let Ok(landing) = ChainRecord::<LandingQueue>::read(state, writer) else {
                 continue;
             };
-            if landing.common.repository != self.repository
+            if !landing
+                .common
+                .repository
+                .eq_ignore_ascii_case(self.repository)
                 || landing.common.state != "merged"
                 || selected.is_some_and(|selected| {
                     !landing
@@ -127,51 +128,90 @@ impl Release<'_> {
             {
                 continue;
             }
-            let Some(merge) = landing.step.0.merge_commit.as_deref() else {
-                continue;
-            };
-            let Ok(changed) = self.landed_paths(merge) else {
-                continue;
-            };
-            let watch_secs = crate::close_proof::watch_seconds(&changed);
-            recognized = true;
-            match self.run_one(state, &landing, merge, watch_secs, selected) {
+            records.push(landing);
+        }
+        let source = Source {
+            repo: self.repo,
+            deadline: self.deadline,
+        };
+        let mut items = BTreeMap::<&str, Vec<WatchLanding<'_>>>::new();
+        let mut unavailable = BTreeMap::new();
+        for record in &records {
+            let installed = WatchLanding::read(record).and_then(|landing| {
+                source
+                    .ancestry(landing.merge, self.revision)
+                    .map(|contains| contains.then_some(landing))
+            });
+            for item in record
+                .common
+                .items
+                .iter()
+                .filter(|item| selected.is_none_or(|selected| selected.key == item.key))
+            {
+                match &installed {
+                    Ok(Some(landing)) => items.entry(&item.key).or_default().push(*landing),
+                    Ok(None) => {}
+                    Err(error) => {
+                        unavailable.insert(item.key.as_str(), error.clone());
+                    }
+                }
+            }
+        }
+        for (key, error) in unavailable {
+            if selected.is_some() {
+                return Err(error);
+            }
+            items.remove(key);
+            eprintln!(
+                "WAIT host-sync acceptance: {key}: {}",
+                pg_worker_core::redact::redact(&error)
+            );
+        }
+        if selected.is_some() && items.is_empty() {
+            return Err("waiting for the landing record on the current release".into());
+        }
+        let mut checks = 0;
+        for (key, landings) in items {
+            if Instant::now() >= self.deadline {
+                break;
+            }
+            let result = (|| {
+                let mut newest = landings[0];
+                for landing in landings.iter().copied().skip(1) {
+                    if landing.later_than(newest, &source)? {
+                        newest = landing;
+                    }
+                }
+                let merges: BTreeSet<_> = landings.iter().map(|landing| landing.merge).collect();
+                let watch_secs = source.watch_seconds(merges)?;
+                self.run_one(state, newest, key, watch_secs, selected)
+            })();
+            match result {
                 Ok(ran) => checks += ran,
                 Err(error) if selected.is_some() => return Err(error),
                 Err(error) => eprintln!(
-                    "WAIT host-sync acceptance: {writer}: {}",
+                    "WAIT host-sync acceptance: {key}: {}",
                     pg_worker_core::redact::redact(&error)
                 ),
             }
         }
-        if selected.is_some() && !recognized {
-            return Err("waiting for the landing record on the current release".into());
-        }
         Ok(checks)
-    }
-
-    /// Read ancestry and the merged change without interpreting command output as arguments.
-    fn landed_paths(&self, merge: &str) -> Result<String, String> {
-        self.git(&["merge-base", "--is-ancestor", merge, self.revision])?;
-        self.git(&[
-            "diff",
-            "--name-only",
-            "--no-renames",
-            &format!("{merge}^"),
-            merge,
-            "--",
-        ])
     }
 
     /// Advance each watched item without substituting answers from a previous activation.
     fn run_one(
         &self,
         state: &Path,
-        landing: &ChainRecord<LandingQueue>,
-        merge: &str,
+        landing: WatchLanding<'_>,
+        key: &str,
         watch_secs: u64,
         selected: Option<&Item<'_>>,
     ) -> Result<usize, String> {
+        let WatchLanding {
+            record: landing,
+            merge,
+            ..
+        } = landing;
         let writer = ChainWriter::lock(state, &landing.common.writer_run_id)
             .map_err(|error| error.to_string())?;
         let mut record = match writer.read::<Install>() {
@@ -193,73 +233,60 @@ impl Release<'_> {
         {
             return Err("install record belongs to another landing".into());
         }
-        let mut checks = 0;
-        for item in &landing.common.items {
-            if Instant::now() >= self.deadline {
-                break;
+        let source = Source {
+            repo: self.repo,
+            deadline: self.deadline,
+        };
+        let Some(plan) = source.plan(self.revision, key)? else {
+            if selected.is_some() {
+                return Err("item has no acceptance declaration on the installed revision".into());
             }
-            if selected.is_some_and(|selected| item.key != selected.key) {
-                continue;
-            }
-            let source = crate::close_proof::source::Source {
-                repo: self.repo,
-                deadline: self.deadline,
-            };
-            let Some(plan) = source.plan(self.revision, &item.key)? else {
-                if selected.is_some() {
-                    return Err(
-                        "item has no acceptance declaration on the installed revision".into(),
-                    );
-                }
-                continue;
-            };
-            if let Some(selected) = selected {
-                plan.for_item(selected)?;
-            }
-            let live = plan.live_on(&item.key, self.computer);
-            plan.validate_sources(
-                |test| source.has_test(self.revision, test),
-                |program| {
-                    !live.iter().any(|(_, check)| check.command[0] == program)
-                        || self.binaries.contains_key(&executable(program))
-                },
-            )?;
-            if live.is_empty() {
-                continue;
-            }
-            let index = record.step.entries.iter().position(|entry| {
-                entry.key == item.key
-                    && entry.computer == self.computer
-                    && entry.activation == self.activation
-                    && entry.revision == self.revision
-            });
-            let mut entry = index
-                .map(|index| record.step.entries[index].clone())
-                .filter(|entry| {
-                    entry.acceptance_digest == plan.digest() && entry.merge_commit == merge
-                })
-                .unwrap_or_else(|| self.entry(&item.key, merge, plan.digest()));
-            let before = entry.clone();
-            checks += self.run_item(&mut entry, &live, watch_secs)?;
-            if entry == before {
-                continue;
-            }
-            if let Some(index) = index {
-                record.step.entries[index] = entry;
-            } else {
-                record.step.entries.push(entry);
-            }
-            record.common.attempt = record
-                .common
-                .attempt
-                .checked_add(1)
-                .ok_or("install attempt overflow")?;
-            record.common.time =
-                chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-            record.common.state = "installed".into();
-            record.common.reason = None;
-            writer.write(&record).map_err(|error| error.to_string())?;
+            return Ok(0);
+        };
+        if let Some(selected) = selected {
+            plan.for_item(selected)?;
         }
+        let live = plan.live_on(key, self.computer);
+        plan.validate_sources(
+            |test| source.has_test(self.revision, test),
+            |program| {
+                !live.iter().any(|(_, check)| check.command[0] == program)
+                    || self.binaries.contains_key(&executable(program))
+            },
+        )?;
+        if live.is_empty() {
+            return Ok(0);
+        }
+        let index = record.step.entries.iter().position(|entry| {
+            entry.key == key
+                && entry.computer == self.computer
+                && entry.activation == self.activation
+                && entry.revision == self.revision
+        });
+        let mut entry = index
+            .map(|index| record.step.entries[index].clone())
+            .filter(|entry| entry.acceptance_digest == plan.digest() && entry.merge_commit == merge)
+            .unwrap_or_else(|| self.entry(key, merge, plan.digest()));
+        let before = entry.clone();
+        let checks = self.run_item(&mut entry, &live, watch_secs)?;
+        if entry == before {
+            return Ok(checks);
+        }
+        if let Some(index) = index {
+            record.step.entries[index] = entry;
+        } else {
+            record.step.entries.push(entry);
+        }
+        record.common.attempt = record
+            .common
+            .attempt
+            .checked_add(1)
+            .ok_or("install attempt overflow")?;
+        record.common.time =
+            chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        record.common.state = "installed".into();
+        record.common.reason = None;
+        writer.write(&record).map_err(|error| error.to_string())?;
         Ok(checks)
     }
 
@@ -287,6 +314,13 @@ impl Release<'_> {
         live: &[(&str, &LiveCommand)],
         watch_secs: u64,
     ) -> Result<usize, String> {
+        if entry
+            .watch_start_ms
+            .zip(entry.watch_end_ms)
+            .is_some_and(|(start, end)| end < start.saturating_add(watch_secs * 1000))
+        {
+            entry.watch_end_ms = None;
+        }
         let goals: Vec<_> = live.iter().map(|(point, _)| *point).collect();
         let due = entry.due(&goals, (self.clock)(), watch_secs);
         let mut count = 0;
@@ -334,17 +368,6 @@ impl Release<'_> {
             expected: check.expected.clone(),
             timeout_secs: check.timeout_secs.min(seconds),
         })
-    }
-
-    /// Read only from the installed checkout with the remaining host tick budget.
-    fn git(&self, args: &[&str]) -> Result<String, String> {
-        let mut command = Command::new("git");
-        isolate_git(&mut command);
-        command.current_dir(self.repo).args(args);
-        let bytes = output_before(&mut command, TICK_BUDGET, Some(self.deadline))
-            .map_err(|_| "installed revision does not provide the required git object")?;
-        String::from_utf8(bytes)
-            .map_err(|_| "installed revision has unreadable acceptance data".into())
     }
 }
 

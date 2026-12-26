@@ -25,8 +25,11 @@ by that computer through release receipts. Remote answers become available when
 the serving daemon delivers the owning computer’s journal to that copy. The
 merge-close report lists the watch deadline and the checks still due.
 For items with several landings, each landing needs green CI and its required
-review coverage. The latest landing starts the installation and watch proof.
-The report says “waiting for the landing record” when that record is missing.
+review coverage. The newest installation anchors the watch, whose length is the
+longest required by any of the item's landings. A newly discovered landing can
+extend a watch that ended early.
+The report says “waiting for the landing record” if the newest landing or an
+older landing that extends the watch lacks its record.
 The close-proof shadow may end only after the landing-record writer is on main.
 The Keeper service, spawner, feeder and landing units require a 24-hour watch,
 including changes that touch only their unit files.

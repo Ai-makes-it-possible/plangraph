@@ -1,9 +1,10 @@
 //! Read the pinned tree and the landing's CI run before entering a Keeper write.
 use super::{source_report::Reports, Acceptance, Check, Item, NamedTest, TestProof};
 use crate::ci_watch::github::{self, Gh, Github};
-use pg_worker_core::host_command::{isolate_git, output_before};
+use pg_worker_core::host_command::{capture_before, isolate_git, output_before};
 use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     process::Command,
@@ -78,8 +79,42 @@ impl Source<'_> {
     }
 
     pub fn contains(&self, merge: &str, revision: &str) -> bool {
-        self.git(&["merge-base", "--is-ancestor", merge, revision])
-            .is_ok()
+        self.ancestry(merge, revision) == Ok(true)
+    }
+
+    /// Distinguish an uninstalled merge from an ancestry lookup failure.
+    pub fn ancestry(&self, merge: &str, revision: &str) -> Result<bool, String> {
+        let mut command = Command::new("git");
+        command
+            .current_dir(self.repo)
+            .args(["merge-base", "--is-ancestor", merge, revision]);
+        let answer = capture_before(&mut command, Duration::from_secs(5), Some(self.deadline))
+            .map_err(|_| "cannot check landing ancestry")?;
+        match answer.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err("cannot check landing ancestry".into()),
+        }
+    }
+
+    /// Use the longest watch required by any merge belonging to this item.
+    pub fn watch_seconds<'a>(
+        &self,
+        merges: impl IntoIterator<Item = &'a str>,
+    ) -> Result<u64, String> {
+        let mut watch = super::watch_seconds("");
+        for merge in merges {
+            let paths = self.git(&[
+                "diff",
+                "--name-only",
+                "--no-renames",
+                &format!("{merge}^"),
+                merge,
+                "--",
+            ])?;
+            watch = watch.max(super::watch_seconds(&paths));
+        }
+        Ok(watch)
     }
 
     /// Read every artifact named by a repository path in the pinned main tree.
@@ -185,13 +220,12 @@ impl Source<'_> {
         })
     }
 
-    /// Find green runs on the ancestry path from this landing to the pinned main.
+    /// Find green runs on main after at least one landing of the item.
     fn later_runs(
         &self,
         repository: &str,
-        merge: &str,
+        merges: &[(&str, Option<u64>)],
         main: &str,
-        run: Option<u64>,
     ) -> Vec<(u64, String)> {
         let mut gh = Gh {
             repo: repository.into(),
@@ -214,27 +248,28 @@ impl Source<'_> {
                 let revision = row["head_sha"]
                     .as_str()
                     .filter(|sha| crate::deploy_manifest::stamp::object_id(sha))?;
-                let id =
-                    green_run(row, repository, revision, false).filter(|id| Some(*id) != run)?;
-                (self.contains(merge, revision) && self.contains(revision, main))
-                    .then(|| (id, revision.to_owned()))
+                let id = green_run(row, repository, revision, false)?;
+                (self.contains(revision, main)
+                    && merges
+                        .iter()
+                        .any(|(merge, run)| Some(id) != *run && self.contains(merge, revision)))
+                .then(|| (id, revision.to_owned()))
             })
             .collect()
     }
 
-    /// Require a passing row for the current test source in a verified workflow run.
+    /// Prove each test once and share report downloads across all of the item's merges.
     pub fn tests(
         &self,
         repository: &str,
-        revisions: (&str, &str),
-        run: Option<u64>,
+        main: &str,
+        merges: &[(&str, Option<u64>)],
         plan: &Acceptance,
         item: &Item<'_>,
     ) -> (Vec<TestProof>, Vec<String>) {
         let mut proofs = Vec::new();
         let mut missing = Vec::new();
-        let (merge, main) = revisions;
-        let mut merge_report = None;
+        let mut reports = BTreeMap::<u64, Reports>::new();
         let mut later = None;
         for point in super::points(item.done) {
             let Some(Check::Test(test)) = plan.check(point.words) else {
@@ -251,31 +286,26 @@ impl Source<'_> {
                 ));
                 continue;
             };
-            let passed = |revision: &str, id, report: &mut Option<Reports>| {
+            let mut passed = |revision: &str, id| {
                 self.test_src(revision, test)
                     .is_ok_and(|source| source == current)
-                    && report
-                        .get_or_insert_with(|| Reports::download(repository, id, self.deadline))
+                    && reports
+                        .entry(id)
+                        .or_insert_with(|| Reports::download(repository, id, self.deadline))
                         .passed(self, revision, test)
             };
-            let proved = run
-                .filter(|id| passed(merge, *id, &mut merge_report))
+            let proved = merges
+                .iter()
+                .find_map(|(merge, run)| run.filter(|id| passed(merge, *id)))
                 .or_else(|| {
                     later
-                        .get_or_insert_with(|| {
-                            self.later_runs(repository, merge, main, run)
-                                .into_iter()
-                                .map(|(id, rev)| (id, rev, None))
-                                .collect::<Vec<_>>()
-                        })
-                        .iter_mut()
-                        .find_map(|(id, revision, report)| {
-                            passed(revision, *id, report).then_some(*id)
-                        })
+                        .get_or_insert_with(|| self.later_runs(repository, merges, main))
+                        .iter()
+                        .find_map(|(id, revision)| passed(revision, *id).then_some(*id))
                 });
             let Some(report_run) = proved else {
                 missing.push(format!(
-                    "check {} in {} has no passing report from the merge or later main",
+                    "check {} in {} has no passing report from a merge or later main",
                     test.name, test.file
                 ));
                 continue;

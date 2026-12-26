@@ -107,8 +107,13 @@ test = { file = "tests/sample.rs", name = "named" }
     github::with_fixture_command(
         |_, _| Err("report unavailable".into()),
         || {
-            let (proofs, missing) =
-                source.tests(REPO, (merge.trim(), merge.trim()), Some(17), &plan, &item);
+            let (proofs, missing) = source.tests(
+                REPO,
+                merge.trim(),
+                &[(merge.trim(), Some(17))],
+                &plan,
+                &item,
+            );
             assert!(
                 proofs.is_empty(),
                 "the file change was treated as a passing test"
@@ -223,7 +228,7 @@ test = { file = "rust/example/src/checks.rs", name = "unit" }
         },
         || {
             let (proofs, missing) =
-                source.tests(REPO, (merge.trim(), &main), Some(17), &plan, &item);
+                source.tests(REPO, &main, &[(merge.trim(), Some(17))], &plan, &item);
             assert!(missing.is_empty(), "{missing:?}");
             assert_eq!(proofs.len(), 2);
             assert!(proofs.iter().all(|proof| proof.run == 18));

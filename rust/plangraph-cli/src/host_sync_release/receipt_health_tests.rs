@@ -16,6 +16,12 @@ enable = "daemon.service"
 hosts = ["all"]
 first_run = "check"
 [[unit]]
+name = "launcher"
+files = ["launcher.service"]
+main_process = "replacement"
+hosts = ["all"]
+first_run = "check"
+[[unit]]
 name = "gone"
 files = ["gone.service"]
 hosts = ["all"]
@@ -84,6 +90,7 @@ impl Host {
             "job.service",
             "job.timer",
             "daemon-alert.service",
+            "launcher.service",
             "gone.service",
         ] {
             fs::write(repo.join("deploy/systemd").join(name), name).unwrap();
@@ -258,6 +265,26 @@ fn a_service_running_another_executable_does_not_count_as_installed() {
         host.health("daemon.service").state,
         "installed, not running it"
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+/// A declared replacement process must have started after its launcher was installed.
+fn close_proof_regression_replacement_main_process() {
+    let mut host = Host::new();
+    let program = host.root.path().join("launcher");
+    fs::write(&program, "launcher fixture").unwrap();
+    date(&program, INSTALLED);
+    let pid = std::process::id();
+    host.show("launcher.service", &service(AFTER, &program, pid));
+    assert_eq!(host.run_of("launcher.service"), Run::Proven);
+    host.show("launcher.service", &service(BEFORE, &program, pid));
+    assert_eq!(host.run_of("launcher.service"), Run::OldProcess);
+    host.show("launcher.service", &service(AFTER, &program, 0));
+    assert_eq!(host.run_of("launcher.service"), Run::Unknown);
+    host.show("launcher.service", &service(AFTER, &program, pid));
+    date(&program, INSTALLED + 120_000_000);
+    assert_eq!(host.run_of("launcher.service"), Run::OldProcess);
 }
 
 #[cfg(unix)]

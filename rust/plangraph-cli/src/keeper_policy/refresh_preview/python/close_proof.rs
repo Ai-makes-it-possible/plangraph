@@ -32,6 +32,7 @@ static DECISION: super::MethodDef = kw_method(c"native_close_decision_proof", de
 struct Request {
     catalog: Option<Rc<Catalog>>,
     prepared: BTreeMap<String, Prepared>,
+    preparation_errors: BTreeMap<String, String>,
     shadow: BTreeMap<String, String>,
     publications: BTreeMap<String, Publication>,
 }
@@ -108,15 +109,10 @@ fn shadow_date_includes_the_whole_utc_day() {
     }
 }
 
-/// During the shadow, only an item with a reviewed declaration enforces the new rule.
+/// Check whether this item is eligible to use the previous rule during the shadow.
 fn enforced(key: &str) -> bool {
     let shadow = shadow_until().is_some_and(|end| Utc::now() < end);
-    !shadow
-        || REQUEST.with_borrow(|r| {
-            r.prepared
-                .get(key)
-                .is_some_and(|p| !matches!(p.plan, Ok(None)))
-        })
+    !shadow || REQUEST.with_borrow(|r| r.prepared.get(key).is_none_or(|p| !p.allows_shadow()))
 }
 
 /// Run beside the legacy deployment gate. The caller already re-read the row under its lock.
@@ -153,12 +149,12 @@ pub(super) fn evaluate(
     };
     REQUEST.with_borrow_mut(|request| {
         let Some(prepared) = request.prepared.get_mut(key) else {
-            let reason = "proof_missing: no prepared close evidence".to_owned();
-            if shadow_until().is_some_and(|until| Utc::now() < until) {
-                request.shadow.insert(key.into(), reason);
-                return Ok(None);
-            }
-            return Ok(Some(reason));
+            let reason = request
+                .preparation_errors
+                .get(key)
+                .map(String::as_str)
+                .unwrap_or("no prepared close evidence");
+            return Ok(Some(Refusal(vec![reason.to_owned()]).to_string()));
         };
         let current = prepared.current(&row);
         let candidate_decision = prepared.proofs.verified_decision;

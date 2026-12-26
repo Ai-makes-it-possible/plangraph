@@ -4,3 +4,5 @@
 - Require recorded test passes, verify acceptance sources and remote activations, and serialize live probes with their journal writes.
 - Check CI and review coverage across all landings, read Rust acceptance cases from queue reports, and keep watching the active release while a candidate is held.
 - Verify running service executables against the installed release before counting their receipts.
+- Use the longest watch across an item's landings, refuse unknown acceptance lookups during shadow, reuse CI reports, and attest declared service launchers by process start time.
+- List Keeper's optional close-proof incident environment file in the release inventory.

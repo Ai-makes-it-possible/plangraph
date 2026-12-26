@@ -29,9 +29,10 @@ item, point, exact acceptance file digest and UTC observation time. A current
 receipt and a pass from the active revision both matter.
 
 Host-sync runs checks after activation and on ordinary ticks when checks are
-due. The watch starts once all its initial checks pass. Checks pass again after
-two hours, or 24 hours for the spawner, feeder, Keeper and landing program. The
-watch must be free of incidents for the item. A failed check leaves the item
+due. The watch starts once all initial checks pass for the newest installation.
+Checks pass again after two hours, or 24 hours if any landing of the item touched
+the spawner, feeder, Keeper or landing program. The watch must be free of
+incidents for the item. A failed check leaves the item
 open and raises one incident per batch and failed step. Unclear results can be
 retried. The recorded watch end is the time of the final end-of-watch pass.
 
