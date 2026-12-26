@@ -153,6 +153,56 @@ fn coordinator_guard_checks_limits_independently() {
     assert!(post(0, 220000).unwrap().starts_with("HARD-CAP"));
 }
 
+/// Every compact event re-arms orders that are still due on the next tool call.
+#[test]
+fn coordinator_guard_repeats_pending_orders_after_compaction() {
+    for (age, count, fill, order) in [
+        (0, 5, 10000, "HANDOFF-NOW 5 compactions"),
+        (86400, 0, 10000, "HANDOFF-NOW session age"),
+        (0, 0, 220000, "HARD-CAP ctx=220k"),
+    ] {
+        let fixture = Fixture::new();
+        fixture.launch(json!(epoch() - age));
+        let post = || fixture.call("PostToolUse", "", json!({"fill":fill,"count":count}));
+        assert!(post().unwrap().starts_with(order));
+        assert!(post().is_none());
+        for _ in 0..2 {
+            let lock = pg_worker_core::lockfile::lock_private(
+                &fixture.path().join("fixture.compaction.lock"),
+                std::time::Duration::from_secs(1),
+            )
+            .unwrap();
+            assert!(fixture
+                .call("SessionStart", "compact", Value::Null)
+                .is_some());
+            drop(lock);
+            assert!(post().unwrap().starts_with(order), "expected {order}");
+            assert!(post().is_none());
+        }
+    }
+}
+
+/// A clean read and a later compaction preserve diagnostics already delivered.
+#[test]
+fn coordinator_guard_remembers_intermittent_diagnostics() {
+    let fixture = Fixture::new();
+    fixture.launch(json!(epoch()));
+    let post = |usage| fixture.call("PostToolUse", "", usage);
+    let partial =
+        json!({"fill":1,"count_lower_bound":0,"count_error":"incomplete transcript record"});
+    let clean = json!({"fill":1,"count":0});
+    assert!(post(partial.clone())
+        .unwrap()
+        .contains("incomplete transcript record"));
+    assert!(post(clean.clone()).is_none());
+    assert!(post(partial.clone()).is_none());
+    assert!(post(clean).is_none());
+    assert!(fixture
+        .call("SessionStart", "compact", Value::Null)
+        .is_some());
+    assert!(post(partial).is_none());
+}
+
 /// Unknown evidence remains visible, even if the other limit is enough to act.
 #[test]
 fn coordinator_guard_names_unknown_inputs() {
@@ -207,35 +257,70 @@ fn coordinator_guard_round_trips_reader_cursor() {
 fn coordinator_guard_honors_operator_attendance() {
     let fixture = Fixture::new();
     fixture.launch(json!(epoch() - 86400));
-    let row = |source, age| {
-        json!({
-            "type":"user", "promptSource":source, "turnOrigin":"human", "origin":{"kind":"human"},
-            "message":{"role":"user", "content":"Operator order"},
-            "timestamp":chrono::DateTime::from_timestamp((epoch() - age) as i64, 0).unwrap().to_rfc3339(),
-        })
-    };
     let transcript = fixture.path().join("transcript.jsonl");
     let post = || fixture.call("PostToolUse", "", json!({"fill":220000,"count":5}));
-    let launch = row("sdk", 0);
+    let launch = operator_row("sdk", 0);
     let usage = json!({"type":"assistant", "message":{"usage":{"input_tokens":220000}}});
     fs::write(&transcript, format!("{launch}\n{usage}\n")).unwrap();
     assert!(post().unwrap().starts_with("HARD-CAP"));
     let marker = fixture
         .path()
         .join("autoos/ctx-guard/fixture.attended.json");
-    let mut notification = row("typed", 0);
+    let mut notification = operator_row("typed", 0);
     notification["message"]["content"] = json!("<system-reminder> automated notice");
     fs::write(&transcript, format!("{launch}\n{notification}\n{usage}\n")).unwrap();
     assert!(post().is_none());
     assert!(!marker.exists());
-    let typed = row("typed", 0);
+    let typed = operator_row("typed", 0);
     fs::write(&transcript, format!("{launch}\n{typed}\n{usage}\n")).unwrap();
     assert!(post().is_none());
     assert!(marker.is_file());
-    let old = row("typed", 1801);
+    let old = operator_row("typed", 1801);
     fs::write(&transcript, format!("{launch}\n{old}\n{usage}\n")).unwrap();
     assert!(post().unwrap().starts_with("HARD-CAP"));
     assert!(!marker.exists());
+}
+
+/// Produce a user row with explicit human provenance and a timestamp.
+fn operator_row(source: &str, age: u64) -> Value {
+    json!({
+        "type":"user", "promptSource":source, "turnOrigin":"human", "origin":{"kind":"human"},
+        "message":{"role":"user", "content":"Operator order"},
+        "timestamp":chrono::DateTime::from_timestamp((epoch() - age) as i64, 0).unwrap().to_rfc3339(),
+    })
+}
+
+/// The bounded tail keeps its first full row and skips a row cut by the window.
+#[test]
+fn coordinator_guard_reads_attendance_at_the_tail_boundary() {
+    const WINDOW: usize = 1024 * 1024;
+    let fixture = Fixture::new();
+    fixture.launch(json!(epoch() - 86400));
+    let transcript = fixture.path().join("transcript.jsonl");
+    let lease = fixture
+        .path()
+        .join("autoos/ctx-guard/fixture.attended.json");
+    let launch = operator_row("typed", 0);
+    let turn = format!("{}\n", operator_row("typed", 0));
+    let pad = |width| format!("{{\"pad\":\"{}\"}}\n", "x".repeat(width));
+    let suffix = format!("{turn}{}", pad(WINDOW - turn.len() - pad(0).len()));
+    assert_eq!(suffix.len(), WINDOW);
+    let post = || fixture.call("PostToolUse", "", json!({"fill":1,"count":0}));
+    fs::write(&transcript, format!("{launch}\n{suffix}")).unwrap();
+    assert!(post().is_none());
+    assert!(
+        lease.is_file(),
+        "operator row starts exactly at the tail boundary"
+    );
+    fs::write(&transcript, format!("{launch}\n{suffix}{{}}\n")).unwrap();
+    assert!(post().unwrap().starts_with("HANDOFF-NOW session age"));
+    assert!(!lease.exists(), "a cut operator row cannot renew the lease");
+    fs::write(&transcript, format!("{launch}\n{}{turn}", pad(WINDOW))).unwrap();
+    assert!(post().is_none());
+    assert!(
+        lease.is_file(),
+        "a complete turn after a cut row renews the lease"
+    );
 }
 
 /// Compact events reload the current orders and bound both files independently.

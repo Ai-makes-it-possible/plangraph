@@ -43,9 +43,13 @@ PostToolUse uses `pg-spawnd context-usage TRANSCRIPT --compactions CURSOR_JSON` 
 context fill and incrementally count complete `compact_boundary` system rows. The reader
 skips malformed and oversized rows, retains the count of readable boundaries and reports
 the gaps. An unfinished scan exposes a lower bound that can establish a reached limit.
-The hook announces each newly reached limit and new evidence diagnostics. A recent direct
-operator turn holds PostToolUse notices for the launch's attendance window. The hard-cap
-warning and ready command apply outside that window. PreToolUse still checks the ready lock.
+The hook announces each newly reached limit and repeats pending orders on PostToolUse
+after every compaction. Clean scans and compactions preserve the recent diagnostic
+history, so an intermittent incomplete row does not keep interrupting the session.
+A recent direct operator turn holds PostToolUse notices for the launch's attendance window.
+Attendance proof reads a bounded transcript head and tail, and the tail skips an initial
+partial row. The hard-cap warning and ready command apply outside the attendance window.
+PreToolUse still checks the ready lock.
 
 ## Session hook installation
 

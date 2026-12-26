@@ -19,6 +19,7 @@ use pg_worker_core::{
 
 const INPUT_LIMIT: u64 = 1024 * 1024;
 const RECORD_LIMIT: u64 = 256 * 1024;
+const DIAGNOSTIC_HISTORY: usize = 32;
 
 /// Read the event and emit at most one piece of Claude hook context.
 pub fn run(directory: &Path, input: impl Read, mut output: impl Write) -> io::Result<i32> {
@@ -48,10 +49,19 @@ pub fn run(directory: &Path, input: impl Read, mut output: impl Write) -> io::Re
         .as_str()
         .map(|path| read_json(Path::new(path)))
         .filter(|record| record["session_id"] == sid);
+    let generation_path = directory.join(format!("{sid}.compaction-generation.json"));
     let context = if kind == "SessionStart" {
+        mark_compaction(&generation_path);
         Some(recovery::context(record.as_ref()))
     } else {
-        post_tool(directory, sid, &event, &guard, record.as_ref())
+        post_tool(
+            directory,
+            &generation_path,
+            sid,
+            &event,
+            &guard,
+            record.as_ref(),
+        )
     };
     if let Some(context) = context {
         writeln!(
@@ -63,6 +73,27 @@ pub fn run(directory: &Path, input: impl Read, mut output: impl Write) -> io::Re
         )?;
     }
     Ok(0)
+}
+
+/// Publish a generation independently of any tool event already evaluating a notice.
+fn mark_compaction(path: &Path) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let generation = json!(format!("{now}-{}", std::process::id()));
+    if let Err(error) = atomic_write_private(path, generation.to_string().as_bytes()) {
+        eprintln!("session-compaction: cannot mark compaction: {error}");
+    }
+}
+
+/// Publish changed notice state while the session lock is held.
+fn save_notices(path: &Path, previous: &Value, notices: &Value) {
+    if notices != previous {
+        if let Err(error) = atomic_write_private(path, notices.to_string().as_bytes()) {
+            eprintln!("session-compaction: cannot save notice state: {error}");
+        }
+    }
 }
 
 /// Read a small JSON document from a regular file.
@@ -108,6 +139,7 @@ fn usage(directory: &Path, sid: &str, event: &Value) -> io::Result<Value> {
 /// Evaluate the hard cap first, then the two independent handover limits.
 fn post_tool(
     directory: &Path,
+    generation_path: &Path,
     sid: &str,
     event: &Value,
     guard: &Value,
@@ -123,8 +155,10 @@ fn post_tool(
             None
         }
     };
+    let generation = read_json(generation_path);
     let evidence = usage(directory, sid, event);
     let notice_path = directory.join(format!("{sid}.compaction-notice.json"));
+    let previous = read_json(&notice_path);
     let guard_state = state_home().map(|path| path.join("autoos/ctx-guard"));
     let warning = guard_state
         .as_ref()
@@ -132,14 +166,21 @@ fn post_tool(
     if let Some(state) = &guard_state {
         let lease = state.join(format!("{sid}.attended.json"));
         if attendance::refresh(&lease, event, guard) {
-            let _ = fs::remove_file(notice_path);
+            if previous.is_object() {
+                save_notices(
+                    &notice_path,
+                    &previous,
+                    &json!({"diagnostics":previous["diagnostics"]}),
+                );
+            }
             if let Some(warning) = warning {
                 let _ = fs::remove_file(warning);
             }
             return None;
         }
     }
-    let previous = read_json(&notice_path);
+    let reannounce = generation != previous["generation"];
+    let reannounce_hard = generation != previous["hard_generation"];
     let mut diagnostics = Vec::new();
     let mut reasons = Vec::new();
     let usage = evidence.as_ref().ok();
@@ -151,7 +192,8 @@ fn post_tool(
     let mut hard_warning = false;
     if let Some((ctx, _)) = hard_reached {
         let previous = warning.as_deref().map_or(Value::Null, read_json);
-        let reemit = previous["level"] != "hard"
+        let reemit = reannounce_hard
+            || previous["level"] != "hard"
             || previous["ctx"]
                 .as_u64()
                 .is_none_or(|old| ctx < old || ctx - old >= 10_000);
@@ -172,16 +214,20 @@ fn post_tool(
     let exact = usage.and_then(|usage| usage["count"].as_u64());
     let lower = usage.and_then(|usage| usage["count_lower_bound"].as_u64());
     let count = exact.or(lower);
+    let count_limit = positive(&limits["max_compactions"]);
     let mut over_count = previous["over_count"] == true;
-    if let Some((count, limit)) = count.zip(positive(&limits["max_compactions"])) {
-        if count >= limit {
+    match count.zip(count_limit) {
+        Some((count, limit)) if count >= limit => {
             reasons.push(format!("{count} compactions (limit {limit})"));
             over_count = true;
-        } else if exact.is_some() {
-            over_count = false;
         }
+        Some(_) if exact.is_some() => over_count = false,
+        _ if reannounce && over_count => {
+            reasons.push("compaction count limit already reached".into())
+        }
+        _ => {}
     }
-    if exact.zip(positive(&limits["max_compactions"])).is_none() {
+    if exact.zip(count_limit).is_none() {
         let cause = match &evidence {
             Ok(usage) => usage["count_error"]
                 .as_str()
@@ -204,24 +250,29 @@ fn post_tool(
             reasons.push(format!("session age {age}s (limit {limit}s)"));
         }
     } else {
+        if reannounce && over_age {
+            reasons.push("session age limit already reached".into());
+        }
         diagnostics
             .push("Session start time or age limit unavailable in the launch record.".into());
     }
     if fill.is_none() || hard.is_none() {
         diagnostics.push("Context fill or hard cap unavailable.".into());
     }
-    let notices = json!({"over_count":over_count, "over_age":over_age, "diagnostics":diagnostics});
-    if notices != previous {
-        if let Err(error) = atomic_write_private(&notice_path, notices.to_string().as_bytes()) {
-            eprintln!("session-compaction: cannot save notice state: {error}");
-        }
-    }
-    if let Some(seen) = previous["diagnostics"].as_array() {
-        diagnostics.retain(|line| !seen.iter().any(|item| item == line.as_str()));
-    }
+    let seen = remember_diagnostics(&previous["diagnostics"], &mut diagnostics);
+    let hard_generation = if fill.zip(hard).is_some() {
+        &generation
+    } else {
+        &previous["hard_generation"]
+    };
+    let notices = json!({
+        "over_count":over_count, "over_age":over_age, "diagnostics":seen,
+        "generation":generation, "hard_generation":hard_generation,
+    });
+    save_notices(&notice_path, &previous, &notices);
     if hard_warning
-        || over_count && previous["over_count"] != true
-        || over_age && previous["over_age"] != true
+        || over_count && (reannounce || previous["over_count"] != true)
+        || over_age && (reannounce || previous["over_age"] != true)
     {
         let marker = if let Some((ctx, hard)) = hard_reached {
             reasons.insert(0, format!("ctx={}k >= {}k", ctx / 1000, hard / 1000));
@@ -232,6 +283,20 @@ fn post_tool(
         diagnostics.insert(0, handoff(marker, &reasons.join(", "), record));
     }
     (!diagnostics.is_empty()).then(|| diagnostics.join("\n"))
+}
+
+/// Keep recently issued diagnostics across clean reads without unbounded state growth.
+fn remember_diagnostics(previous: &Value, diagnostics: &mut Vec<String>) -> Vec<Value> {
+    let mut seen = previous.as_array().cloned().unwrap_or_default();
+    diagnostics.retain(|line| {
+        if seen.iter().any(|item| item == line.as_str()) {
+            return false;
+        }
+        seen.push(json!(line));
+        true
+    });
+    seen.drain(..seen.len().saturating_sub(DIAGNOSTIC_HISTORY));
+    seen
 }
 
 /// Read a positive serialized launch limit or timestamp.
