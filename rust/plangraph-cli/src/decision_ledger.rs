@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path};
-mod transfer;
+pub(crate) mod transfer;
 
 const DOCUMENT_LIMIT: u64 = 64 * 1024 * 1024;
 const USAGE: &str = "usage: plangraph decision import --data-repo DIR --commit SHA [--next N] [--apply] | decision export [--out FILE] [--partial]";
@@ -94,11 +94,12 @@ fn config(
     home: &Path,
     env: &BTreeMap<String, String>,
 ) -> Result<crate::site::config::SiteConfig, String> {
-    use crate::site::config::{SiteConfig, ENV_VAR};
-    match env.get(ENV_VAR) {
-        Some(path) => SiteConfig::load_from(Path::new(path)),
-        None => SiteConfig::load(home),
-    }
+    use crate::site::config::{SiteConfig, DEFAULT_PATH, ENV_VAR};
+    let path = env
+        .get(ENV_VAR)
+        .filter(|path| !path.is_empty())
+        .map_or_else(|| home.join(DEFAULT_PATH), std::path::PathBuf::from);
+    SiteConfig::load_from(&path)
 }
 
 /// Use the caller's authenticated Keeper credentials or the configured router profile.
@@ -117,7 +118,7 @@ pub(crate) fn read(client: &Client, query: &str, profile: &str) -> Result<Value,
 }
 
 /// Read a ledger view, allowing filtered output only for a caller proving its own append.
-fn read_response(
+pub(crate) fn read_response(
     client: &Client,
     query: &str,
     profile: &str,
@@ -129,9 +130,10 @@ fn read_response(
     if result["source"] != "keeper" {
         return Err(format!("Keeper decision source, profile {profile}: Keeper is not serving the ledger as its decision source"));
     }
-    if result["withheld"]
-        .as_u64()
-        .is_none_or(|count| count > 0 && !partial)
+    if (!partial && result["partial"] == true)
+        || result["withheld"]
+            .as_u64()
+            .is_none_or(|count| count > 0 && !partial)
     {
         return Err(format!("Keeper decision source, profile {profile}: decision document is partial or missing visibility information"));
     }
@@ -150,8 +152,7 @@ pub(crate) fn read_document(home: &Path, env: &BTreeMap<String, String>) -> Resu
 
 /// Resolve home using the same effective environment as the CLI.
 pub(crate) fn home(env: &BTreeMap<String, String>) -> std::path::PathBuf {
-    env.get("HOME")
-        .or_else(|| env.get("USERPROFILE"))
+    crate::env::home_from(|name| env.get(name))
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from("."))
 }
@@ -203,7 +204,9 @@ pub(crate) fn write<T>(
         rows.iter()
             .filter(|row| {
                 row["seq"].as_u64() == Some(result.seq)
-                    && row["line"].as_str() == Some(expected.as_str())
+                    && row["line"].as_str().is_some_and(|line| {
+                        line == expected || (kind == "go" && same_finished_go(line, &expected))
+                    })
             })
             .count()
             == 1
@@ -215,6 +218,23 @@ pub(crate) fn write<T>(
         ));
     }
     Ok(recorded(result))
+}
+
+/// Confirm a concurrent finish returned the same row apart from its creation time.
+fn same_finished_go(actual: &str, expected: &str) -> bool {
+    use crate::land::go_statement::publication_cell;
+    actual.split('|').count() == expected.split('|').count()
+        && actual
+            .split('|')
+            .zip(expected.split('|'))
+            .enumerate()
+            .all(|(column, (a, b))| {
+                if column == 3 {
+                    publication_cell(a.trim()) == publication_cell(b.trim())
+                } else {
+                    a == b
+                }
+            })
 }
 
 #[cfg(test)]

@@ -243,7 +243,7 @@ fn merge(home: &Path, repo: &Path, land: &Land, evidence: &Evidence) -> Result<(
     Ok(())
 }
 
-/// Use an explicit migration artifact or find the verified approval in the Keeper document.
+/// Find the approved batch binding in the selected decision source.
 fn migration_row(
     home: &Path,
     land: &Land,
@@ -251,17 +251,28 @@ fn migration_row(
     batch_pr: u64,
     batch_head: &str,
 ) -> Result<String, String> {
-    if let Some(path) = &land.go_row {
+    use crate::decision_ledger::{self, Source};
+    let env = crate::env::configured_process()?;
+    if decision_ledger::source(home, &env)? == Source::Log {
+        let path = land.go_row.as_ref().ok_or("missing migration GO row")?;
         return std::fs::read_to_string(path).map_err(|e| format!("migration GO row: {e}"));
     }
-    use crate::decision_ledger::{self, Source};
-    let env = std::env::vars().collect();
-    if decision_ledger::source(home, &env)? == Source::Log {
-        return Err("missing migration GO row".into());
-    }
     let text = decision_ledger::read_document(home, &env)?;
+    ledger_migration_row(&text, evidence, batch_pr, batch_head)
+}
+
+/// Find one migration approval for the batch being landed and its exact head.
+pub(super) fn ledger_migration_row(
+    text: &str,
+    evidence: &Evidence,
+    batch_pr: u64,
+    batch_head: &str,
+) -> Result<String, String> {
     let mut matching = text.lines().filter(|line| {
-        if decision_ledger::row_cells(line).is_none() {
+        let project = evidence.repo.rsplit('/').next().unwrap_or(&evidence.repo);
+        if !crate::decision_ledger::row_cells(line)
+            .is_some_and(|(_, scope)| scope == project || scope == evidence.repo)
+        {
             return false;
         }
         let Some(statement) = line
@@ -279,7 +290,7 @@ fn migration_row(
     });
     let row = matching
         .next()
-        .ok_or("Keeper document does not hold the approved migration GO")?;
+        .ok_or("Keeper document does not hold a migration GO bound to the batch PR and head; record that approval in the Keeper")?;
     if matching.next().is_some() {
         return Err("Keeper document holds multiple approved migration GO rows".into());
     }

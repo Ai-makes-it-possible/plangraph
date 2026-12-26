@@ -157,7 +157,7 @@ CREATE TRIGGER immutable_decision_rows BEFORE UPDATE OR DELETE OR TRUNCATE ON de
 "#;
 
 /// Grant the runtime role only the access needed by each migration's callers.
-pub(crate) fn grants(version: u32, quoted_role: &str) -> Result<String, String> {
+pub fn grants(version: u32, quoted_role: &str) -> Result<String, String> {
     let sql = match version {
         30 => format!(
             "GRANT SELECT ON keeper_current_deployment TO {quoted_role};

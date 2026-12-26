@@ -23,7 +23,7 @@ pub(super) fn run(
     python: &dyn Fn() -> Command,
 ) -> Result<String, String> {
     use crate::decision_ledger::{self, Source};
-    let env = std::env::vars().collect();
+    let env = crate::env::configured_process()?;
     let source = decision_ledger::source(home, &env)?;
     let data = flags.get("data-repo").ok_or("missing --data-repo")?;
     if source == Source::Log {
@@ -65,7 +65,7 @@ pub(super) fn run(
     if apply {
         finish_args.push("--apply".into());
     }
-    let f = finish_cli::parse(&finish_args, &|key| std::env::var(key).ok())?;
+    let f = finish_cli::parse(&finish_args, &|key| env.get(key).cloned())?;
     let accept = AcceptGate::configured(
         PathBuf::from(flags.get("accept-dir").ok_or("missing --accept-dir")?),
         flags.get("single-seat").map(String::as_str),
@@ -111,8 +111,12 @@ pub(super) fn run(
     }
 
     if source == Source::Keeper {
-        let decision =
-            stale_rows::publish_keeper(home, &env, project, &f.by, &cell, &evidence, || {
+        let decision = stale_rows::publish_keeper(
+            project,
+            &cell,
+            &evidence,
+            || decision_ledger::read_document(home, &env),
+            || {
                 let fresh = collect()?;
                 if fresh.observed != evidence.observed
                     || fresh.ci != evidence.ci
@@ -121,7 +125,9 @@ pub(super) fn run(
                     return Err("GO evidence changed while publishing".into());
                 }
                 gate(&mut host, &fresh)
-            })?;
+            },
+            || Ok(finish::data::record_go(home, &env, project, &f.by, &cell)?.id),
+        )?;
         return Ok(format!(
             "GO-PUBLISHED D-{decision} #{} {}",
             evidence.pr, evidence.head

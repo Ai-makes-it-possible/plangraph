@@ -12,7 +12,7 @@ pub mod beta_push;
 pub mod build;
 #[cfg(test)]
 mod build_tests;
-mod chain;
+pub(crate) mod chain;
 mod ci_full;
 pub mod cli;
 pub mod combine;
@@ -80,7 +80,7 @@ mod go_land;
 #[cfg(test)]
 mod go_land_tests;
 mod go_publish;
-mod go_statement;
+pub(crate) mod go_statement;
 mod new_ci_jobs;
 mod prior_ci;
 #[cfg(unix)]

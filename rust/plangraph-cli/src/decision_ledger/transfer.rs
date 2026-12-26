@@ -63,12 +63,20 @@ pub(super) fn parts(log: &str, blob: &str) -> Result<Vec<Part>, String> {
 }
 
 /// The highest decision reservation on origin, checked even for a preview.
-fn remote_floor(repo: &Path) -> Result<u64, String> {
-    let refs = crate::land::git::out(
-        repo,
-        &["ls-remote", "--refs", "origin", "refs/decision-ids/*"],
+pub(crate) fn remote_floor(repo: &Path) -> Result<u64, String> {
+    let mut git = crate::land::git::command(repo, None);
+    git.args(["ls-remote", "--refs", "origin", "refs/decision-ids/*"]);
+    let refusal = "cannot read remote decision reservations";
+    let output = pg_worker_core::host_command::capture_before(
+        &mut git,
+        std::time::Duration::from_secs(20),
+        None,
     )
-    .map_err(|e| format!("cannot read remote decision reservations: {e}"))?;
+    .map_err(|_| refusal)?;
+    if !output.status.success() || output.stdout.len() as u64 > DOCUMENT_LIMIT {
+        return Err(refusal.into());
+    }
+    let refs = std::str::from_utf8(&output.stdout).map_err(|_| refusal)?;
     let max = refs
         .lines()
         .filter_map(|line| {
@@ -216,15 +224,25 @@ pub(super) fn export(env: &BTreeMap<String, String>, args: &[String]) -> Result<
     let withheld = response["withheld"]
         .as_u64()
         .ok_or("Keeper decision export lacks a visibility count")?;
-    if withheld > 0 && !options.contains_key("--partial") {
-        return Err(format!("Keeper profile withheld {withheld} decision rows; use --partial to export those visible"));
+    if (withheld > 0 || response["partial"] == true) && !options.contains_key("--partial") {
+        return Err(format!("Keeper profile received a partial document ({withheld} decision rows withheld); use --partial to export the visible rows"));
     }
     let document = response["document"]
         .as_str()
         .ok_or("Keeper response does not contain a decision document")?;
+    if response["import_id"].is_null() {
+        return Err("Keeper has no decision import to export".into());
+    }
     match options.get("--out") {
-        Some(path) => crate::atomic::write(Path::new(path), document.as_bytes()),
-        None => std::io::stdout().lock().write_all(document.as_bytes()),
+        Some(path) => {
+            crate::atomic::write_keeping_permissions(Path::new(path), document.as_bytes())
+        }
+        None => {
+            let mut stdout = std::io::stdout().lock();
+            stdout
+                .write_all(document.as_bytes())
+                .and_then(|()| stdout.flush())
+        }
     }
     .map_err(|e| format!("cannot write decision export: {e}"))
 }

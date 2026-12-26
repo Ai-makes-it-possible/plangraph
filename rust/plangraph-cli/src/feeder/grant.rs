@@ -46,15 +46,11 @@ fn read_row(_: &Env, _: &str, _: &str) -> Value {
 
 /// Print what the row of `id` decides; the parent command reads this one line.
 pub(super) fn print_row(env: &Env, id: &str) -> i32 {
-    let row = match set(env, LOG) {
-        None => configured_row(env, id),
-        Some(log) => read_row(env, log, id),
-    };
-    println!("{row}");
+    println!("{}", configured_row(env, id));
     0
 }
 
-/// Read the authority from the configured ledger when a log file was not supplied.
+/// Read the selected authority, using the file setting only for the log source.
 fn configured_row(env: &Env, id: &str) -> Value {
     use crate::decision_ledger::{self, Source};
     let home = decision_ledger::home(env);
@@ -63,7 +59,10 @@ fn configured_row(env: &Env, id: &str) -> Value {
         Source::Keeper => decision_ledger::read_document(&home, env).map(Some),
     });
     match result {
-        Ok(None) => json!({"held":"decision_log_unconfigured"}),
+        Ok(None) => match set(env, LOG) {
+            Some(log) => read_row(env, log, id),
+            None => json!({"held":"decision_log_unconfigured"}),
+        },
         #[cfg(unix)]
         Ok(Some(text)) => {
             let python = set(env, "PLANGRAPH_PYTHON")
@@ -74,7 +73,7 @@ fn configured_row(env: &Env, id: &str) -> Value {
         #[cfg(not(unix))]
         Ok(Some(_)) => json!({"held":"decision_unreadable"}),
         Err(reason) => {
-            eprintln!("feeder grant: {reason}");
+            eprintln!("feeder grant: {}", pg_worker_core::redact::redact(&reason));
             json!({"held":"decision_unreadable"})
         }
     }
@@ -155,12 +154,6 @@ pub(super) fn check(
     computer: &str,
     names: &Policy,
 ) -> Result<(), String> {
-    if set(env, LOG).is_none()
-        && crate::decision_ledger::source(home, env).map_err(|_| "decision_unreadable")?
-            == crate::decision_ledger::Source::Log
-    {
-        return Err("decision_log_unconfigured".into());
-    }
     let cell = cell(env, id, module_path(env, repo))?;
     let (host, commit) = token(&cell)?;
     if canonical_host(host, names) != computer {

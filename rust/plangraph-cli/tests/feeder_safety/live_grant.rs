@@ -44,6 +44,58 @@ fn a_withdrawn_decision_stays_dry() {
     }
 }
 
+/// Live admission sees the Keeper withdrawal even when the old log still grants starts.
+#[test]
+fn keeper_grant_overrides_the_log_and_can_be_withdrawn() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+    };
+    let feeder = permitted();
+    feeder.write(
+        ".config/plangraph/site.toml",
+        "[keeper]\ndecision_source = \"keeper\"\n",
+    );
+    let grant = row(
+        "D-7711",
+        &format!("Feeder-Live: fixture-writer {}", grant::head(&feeder)),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    feeder.write(
+        "keeper-url",
+        format!("http://{}", listener.local_addr().unwrap()),
+    );
+    let responses = [
+        grant.clone() + &row("D-7712", "This supersedes D-7711."),
+        grant,
+    ];
+    let server = std::thread::spawn(move || {
+        for document in responses {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(line.starts_with("GET /v1/decision_document "));
+            while !line.trim().is_empty() {
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+            }
+            let body = serde_json::json!({"source":"keeper", "withheld":0, "document":document});
+            let body = body.to_string();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    assert_stays_dry(&feeder, "decision_withdrawn");
+    let (_, admitted) = scheduled(&feeder);
+    assert_eq!(admitted["decision"], "spawned", "{admitted}");
+    server.join().unwrap();
+}
+
 /// Only one exact token in the decision cell of the row grants, and only for this computer.
 #[test]
 fn a_row_without_a_grant_for_this_computer_stays_dry() {

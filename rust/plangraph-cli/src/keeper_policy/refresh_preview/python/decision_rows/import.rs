@@ -2,7 +2,10 @@
 use super::store::{self, document, execute, head, select, since};
 use super::{refused, Object, Python, Result};
 use crate::decision_ledger::{digest, log_text, Import, Part};
-use crate::land::{finish_row, git};
+use crate::land::{
+    chain::{full_sha, lowercase_hex},
+    finish_row, git,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -27,7 +30,7 @@ pub(super) fn stage<'py>(
     let Ok(request) = serde_json::from_value::<Part>(input) else {
         return refused(py, "validation", VALID);
     };
-    if !hex(&request.blob_sha256, 64)
+    if !lowercase_hex(&request.blob_sha256, 64)
         || request.part == 0
         || request.part > request.parts
         || request.parts > i32::MAX as u32
@@ -73,30 +76,27 @@ pub(super) fn stage<'py>(
     py.json(&json!({"part":request.part})).map(Some)
 }
 
-/// Check a lowercase hex digest or Git commit name before passing it to Git.
-fn hex(value: &str, width: usize) -> bool {
-    value.len() == width
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-/// Give an all-project L1 the ability to archive protected history without minting router authority.
-fn protected_blob(py: &Python, config: &Object<'_>, commit: &str, want: &str) -> Result<bool> {
+/// Validate the pinned protected blob and get the highest remote reservation.
+fn protected_floor(
+    py: &Python,
+    config: &Object<'_>,
+    commit: &str,
+    want: &str,
+) -> Result<Option<u64>> {
     let file = config.attr("decisions_file")?;
     if !file.truth()? {
-        return Ok(false);
+        return Ok(None);
     }
     let path = config.method("_resolve", &[&file])?;
     let path = py.decode(&py.module("builtins")?.method("str", &[&path])?)?;
     let file = Path::new(&path);
     if !file.ends_with(finish_row::DECISIONS_LOG) {
-        return Ok(false);
+        return Ok(None);
     };
     let repo = file.ancestors().nth(3).ok_or("invalid decisions_file")?;
-    Ok(py.native(|| {
+    py.native(|| {
         let main = "refs/remotes/origin/main";
-        git::out(repo, &["merge-base", commit, main]).is_ok_and(|sha| sha == commit)
+        let verified = git::out(repo, &["merge-base", commit, main]).is_ok_and(|sha| sha == commit)
             && git::bytes(
                 repo,
                 &[
@@ -105,8 +105,11 @@ fn protected_blob(py: &Python, config: &Object<'_>, commit: &str, want: &str) ->
                     &format!("{commit}:{}", finish_row::DECISIONS_LOG),
                 ],
             )
-            .is_ok_and(|bytes| digest(&bytes) == want)
-    }))
+            .is_ok_and(|bytes| digest(&bytes) == want);
+        verified
+            .then(|| crate::decision_ledger::transfer::remote_floor(repo))
+            .transpose()
+    })
 }
 
 /// Publish exactly the bytes the sender supplied, or roll back the entire import.
@@ -121,11 +124,11 @@ pub(super) fn close<'py>(
     let Ok(request) = serde_json::from_value::<Import>(input) else {
         return refused(py, "validation", VALID);
     };
-    if !hex(&request.blob_sha256, 64)
-        || !hex(&request.commit_sha, 40)
+    if !lowercase_hex(&request.blob_sha256, 64)
+        || !full_sha(&request.commit_sha)
         || request.parts == 0
         || request.parts > i32::MAX as u32
-        || request.next_id < 1
+        || !(1..i64::MAX).contains(&request.next_id)
     {
         return refused(py, "validation", VALID);
     }
@@ -139,15 +142,29 @@ pub(super) fn close<'py>(
         &[&blob],
     )?;
     if let Some(existing) = existing {
+        if request.next_id > existing.next_id {
+            return refused(
+                py,
+                "conflict",
+                "decision import replay requests a higher ID floor than the original receipt",
+            );
+        }
         return py.json(&existing).map(Some);
     }
-    if !router && !protected_blob(py, config, &request.commit_sha, &request.blob_sha256)? {
-        return refused(
-            py,
-            "forbidden",
-            "import is not the protected decision log of the named commit",
-        );
-    }
+    let protected = if router {
+        None
+    } else {
+        let Some(reserved) =
+            protected_floor(py, config, &request.commit_sha, &request.blob_sha256)?
+        else {
+            return refused(
+                py,
+                "forbidden",
+                "import is not the protected decision log of the named commit",
+            );
+        };
+        Some(reserved)
+    };
     let parts: Option<String> = select(
         py,
         conn,
@@ -197,7 +214,21 @@ pub(super) fn close<'py>(
         "SELECT COALESCE(MAX(next_id),1)::text FROM decision_imports",
         &[],
     )?;
-    let next = request.next_id.max(floor).max(prior);
+    let Ok(reserved) = i64::try_from(protected.unwrap_or(1)) else {
+        return refused(
+            py,
+            "validation",
+            "protected decision reservation exceeds the numeric range",
+        );
+    };
+    if !router && request.next_id > reserved.max(floor).max(prior) {
+        return refused(
+            py,
+            "forbidden",
+            "only router may reserve IDs above the protected log and remote reservations",
+        );
+    }
+    let next = request.next_id.max(reserved).max(floor).max(prior);
     let line_count = log.lines().count() as i64;
     let id: i64 = select(py, conn, "INSERT INTO decision_imports
         (commit_sha,blob_sha256,line_count,next_id,imported_by) VALUES (?,?,?,?,?) RETURNING to_json(id)::text",

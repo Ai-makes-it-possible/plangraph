@@ -56,14 +56,19 @@ pub(super) fn approvals(
     Ok(result.into_values().collect())
 }
 
-/// Read the decisions log from the data repository's forge main, rechecking the ref before use.
-fn decision_ledger(home: &Path, data: &Path, observed: &Observed) -> Result<Vec<Approval>, String> {
+/// Read the Keeper or the pinned data repository main according to site configuration.
+fn decision_ledger(
+    home: &Path,
+    env: &BTreeMap<String, String>,
+    data: &Path,
+    observed: &Observed,
+    read_document: impl FnOnce(&str) -> Result<(String, Aliases), String>,
+) -> Result<Vec<Approval>, String> {
     use crate::decision_ledger::{self, Source};
-    let env = std::env::vars().collect();
-    if decision_ledger::source(home, &env)? == Source::Keeper {
-        let text = decision_ledger::read_document(home, &env)?;
+    if decision_ledger::source(home, env)? == Source::Keeper {
         let project = observed.repo.rsplit('/').next().unwrap_or(&observed.repo);
-        return approvals(&text, observed, &Aliases::configured(project)?);
+        let (text, aliases) = read_document(project)?;
+        return approvals(&text, observed, &aliases);
     }
     let repo = origin(data)?;
     let mut data_gh = Gh { repo };
@@ -153,6 +158,7 @@ pub(super) fn collect_live(
     review_run: Option<String>,
     python: &dyn Fn() -> Command,
 ) -> Result<Evidence, String> {
+    let env = crate::env::configured_process()?;
     let need = |key| flags.get(key).ok_or_else(|| format!("missing --{key}"));
     let id = |key| {
         need(key)?
@@ -215,7 +221,12 @@ pub(super) fn collect_live(
         Ok(Local {
             tree,
             workflow_sha256: format!("{:x}", Sha256::digest(workflow)),
-            approvals: decision_ledger(home, data, observed)?,
+            approvals: decision_ledger(home, &env, data, observed, |project| {
+                Ok((
+                    crate::decision_ledger::read_document(home, &env)?,
+                    Aliases::configured(project)?,
+                ))
+            })?,
             delta,
             changed_paths,
             main,
@@ -229,6 +240,37 @@ pub(super) fn collect_live(
 mod tests {
     use super::*;
     use crate::land::{build_tests::g, finish_row::DECISIONS_LOG};
+
+    /// A Keeper approval is collected even when there is no usable data checkout.
+    #[test]
+    fn keeper_go_collection_uses_the_configured_document() {
+        let root = tempfile::tempdir().unwrap();
+        let site = root.path().join("site.toml");
+        std::fs::write(&site, "[keeper]\ndecision_source = \"keeper\"\n").unwrap();
+        let env = BTreeMap::from([("PLANGRAPH_SITE_CONFIG".into(), site.display().to_string())]);
+        let evidence = crate::land::go_verify_tests::green();
+        let observed = &evidence.observed;
+        let project = observed.repo.rsplit('/').next().unwrap();
+        let approved = decision_ledger(
+            root.path(),
+            &env,
+            &root.path().join("absent"),
+            observed,
+            |scope| {
+                assert_eq!(scope, project);
+                Ok((
+                    format!(
+                        "| D-42 | {project} | GO #{} GO-HEAD {} |",
+                        observed.pr, observed.pr_head
+                    ),
+                    Aliases::default(),
+                ))
+            },
+        )
+        .unwrap();
+        assert_eq!(approved.len(), 1);
+        assert_eq!(approved[0].d_id, "D-42");
+    }
 
     /// Collection can read an approved decision committed after the local data checkout was cloned.
     #[test]

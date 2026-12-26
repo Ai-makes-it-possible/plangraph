@@ -306,7 +306,7 @@ pub fn finish(f: &Finish, host: &mut dyn Host) -> Result<Vec<String>, String> {
             (decision, cell, stage)
         }
     };
-    let blocked = close::check_go(f, host, &landed, decision, &cell)?;
+    let blocked = close::check_go(f, host, &landed, Some(decision), &cell)?;
     let mut lines = vec![format!(
         "{} D-{decision} GO #{} keys={} ({})",
         if f.apply { "APPLY" } else { "DRY-RUN" },

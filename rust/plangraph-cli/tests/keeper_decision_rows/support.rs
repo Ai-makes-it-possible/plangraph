@@ -5,6 +5,15 @@ pub(super) const HEADER: &str = "| id | project | decision | by | why |\n|---|--
 
 /// Use the existing daemon fixture with the real migration tables and optional initial document.
 pub(super) fn ledger(root: &Path, source: &str, initial: Option<(&str, &str)>) -> Option<Keeper> {
+    try_ledger(root, source, initial).map(|result| result.expect("start decision ledger"))
+}
+
+/// Return a native daemon startup refusal to the caller when the ledger cannot serve.
+pub(super) fn try_ledger(
+    root: &Path,
+    source: &str,
+    initial: Option<(&str, &str)>,
+) -> Option<std::io::Result<Keeper>> {
     let repo = root.join("data");
     let extra = json!({"decision_source":source,
         "decisions_file":repo.join(DECISIONS_LOG), "repos":{
@@ -14,7 +23,7 @@ pub(super) fn ledger(root: &Path, source: &str, initial: Option<(&str, &str)>) -
     .as_object()
     .unwrap()
     .clone();
-    Keeper::start_prepared(
+    Keeper::try_start_prepared(
         &repo,
         "refs/heads/main",
         &Setup {

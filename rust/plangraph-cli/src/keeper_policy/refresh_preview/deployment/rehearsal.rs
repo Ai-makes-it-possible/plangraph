@@ -47,7 +47,7 @@ pub(crate) fn rehearse(
     drop(database);
     py.bind_claim_landings()?;
     py.bind_delivery_gate()?;
-    let session = Session::new(&py, config_path, &raw)?;
+    let session = Session::new(&py, config_path, &raw, true)?;
     let principal = py.module("plangraph.keeper.auth")?.method(
         "Principal",
         &[

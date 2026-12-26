@@ -12,14 +12,7 @@ const RETIRED: [&str; 4] = ["withdrawn", "superseded", "replaced", "corrected"];
 
 /// The decision cell of `id` as `{"cell":...}`, or `{"held":...}` naming why it decides nothing.
 pub(crate) fn read(python: Option<PathBuf>, log: &Path, id: &str) -> Value {
-    match row(python, log, id) {
-        Ok(Ok(cell)) => json!({ "cell": cell }),
-        Ok(Err(held)) => json!({ "held": held }),
-        Err(error) => {
-            eprintln!("decision log: {}", pg_worker_core::redact::redact(&error));
-            json!({"held":"decision_unreadable"})
-        }
-    }
+    report(row(python, log, id), "decision log")
 }
 
 /// Read the one active row of `id`; the inner error names a row that decides nothing.
@@ -47,10 +40,18 @@ pub(crate) fn read_text(python: Option<PathBuf>, text: &str, id: &str) -> Value 
         let text = py.text(text)?;
         check_row(&py, &text, id)
     })();
+    report(result, "Keeper decision document")
+}
+
+/// Report transport or parser faults separately from decisions that hold a start.
+fn report(result: Result<std::result::Result<String, &'static str>>, source: &str) -> Value {
     match result {
         Ok(Ok(cell)) => json!({"cell":cell}),
         Ok(Err(held)) => json!({"held":held}),
-        Err(_) => json!({"held":"decision_unreadable"}),
+        Err(error) => {
+            eprintln!("{source}: {}", pg_worker_core::redact::redact(&error));
+            json!({"held":"decision_unreadable"})
+        }
     }
 }
 

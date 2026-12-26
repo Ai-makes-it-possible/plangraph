@@ -35,8 +35,11 @@ positions should cover the shadow observation window. The source checkout
 synchronizer refreshes `origin/main`. The collector follows the committed launch
 record when a session is recycled or the watchdog adopts a replacement. It looks
 for the new session ID across Claude project directories. Decision rows are included when they address the role or
-reference one of its explicitly scoped item keys. The Keeper decision source
-resumes from a ledger sequence, using the import boundary for a Git bookmark.
+reference one of its explicitly scoped item keys. A scoped Keeper profile receives
+only its visible rows and advances across hidden sequences. When switching to the
+Keeper, the collector reads Git through the import commit before processing ledger
+appends. When returning to Git, it replays changes from the saved import commit to
+include the rollback export. Recent decision notifications can appear again.
 Run transitions are included
 when the run's role matches the collector or its item belongs to a project
 authorized by the current keeper identity. A router identity covers every run.

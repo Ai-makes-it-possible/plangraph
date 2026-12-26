@@ -149,6 +149,49 @@ unsafe extern "C" fn verify_decisions(original: Raw, args: Raw, kwargs: Raw) -> 
     })
 }
 
+/// The native startup path must validate the source before the server can bind a listener.
+#[cfg(all(test, unix))]
+#[test]
+fn native_server_creation_checks_the_decision_source() {
+    use super::super::daemon::test_support::{interpreter_for, start_daemon_without_serving};
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "native_server_creation_checks_the_decision_source",
+    ) else {
+        return;
+    };
+    start_daemon_without_serving(&py);
+    let config = py
+        .module("types")
+        .unwrap()
+        .method("SimpleNamespace", &[])
+        .unwrap();
+    config
+        .set(
+            "_data",
+            &py.json(&json!({"decision_source":"invalid"})).unwrap(),
+        )
+        .unwrap();
+    let none = py.module("builtins").unwrap().attr("None").unwrap();
+    let api = py.module("plangraph.keeper.api").unwrap();
+    let ready = api
+        .attr("make_server")
+        .unwrap()
+        .call_preserving_error(&[&none, &config], || Ok(()))
+        .unwrap();
+    assert!(ready.is_none(), "server creation skipped source validation");
+    let (_, error, _) = py.take_exception().unwrap();
+    let message = py
+        .module("builtins")
+        .unwrap()
+        .method("str", &[&error])
+        .unwrap();
+    assert!(py
+        .decode(&message)
+        .unwrap()
+        .contains("decision_source must be log or keeper"));
+}
+
 /// Install native processing after the authenticated Keeper server is ready.
 unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
     invoke(settings, args, |py, settings, args| {

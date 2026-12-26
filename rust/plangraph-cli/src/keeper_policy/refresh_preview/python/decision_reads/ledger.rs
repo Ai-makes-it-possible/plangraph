@@ -1,15 +1,14 @@
-//! Keeper-backed decision reads, including the closing proof and the local rule file.
+//! Keeper-backed decision reads, including the closing proof.
 use super::super::{
     batch::{invoke, method},
     decision_rows::{connection, source, store},
     delivery::refused,
     MethodDef, Object, Python, Raw, Result,
 };
-use super::{scoped, wrap, HANDLER};
+use super::{scoped, HANDLER};
 use std::sync::Mutex;
 
 const CONFIG: &str = "_native_decision_ledger_config";
-static RULE: MethodDef = method(c"native_decision_local_rule", rule);
 static FETCH: MethodDef = method(c"native_decision_fetch_row", fetch);
 
 /// Bind an adapter's source once to the runtime configuration.
@@ -21,7 +20,6 @@ pub(super) fn install(py: &Python, config: &Object<'_>) -> Result<()> {
         .module("plangraph.keeper.evidence_decisions")?
         .attr("DecisionsAdapter")?;
     adapter.set(CONFIG, config)?;
-    wrap(py, &adapter, "seat_waiver_cutoff", &RULE)?;
     let close = py.module("plangraph.keeper.store_decision_close")?;
     close.set("_fetch_row", &py.scoped_callable(&FETCH, config)?)
 }
@@ -49,31 +47,49 @@ pub(super) fn document<'py>(
     py: &'py Python,
     config: &Object<'py>,
 ) -> Result<(String, Object<'py>)> {
+    with_connection(py, config, |conn| {
+        let head = store::head(py, &conn)?;
+        Ok((stamp(&head), cached_document(py, config, &conn, &head)?))
+    })
+}
+
+/// Both close readers share a document at the exact head read on their connection.
+fn cached_document<'py>(
+    py: &'py Python,
+    config: &Object<'py>,
+    conn: &Object<'py>,
+    head: &store::Head,
+) -> Result<Object<'py>> {
     let path = config.attr("path")?;
     let namespace = py.decode(&py.module("builtins")?.method("str", &[&path])?)?;
-    let load = |conn: Object<'py>| {
-        let head = store::head(py, &conn)?;
-        let at = stamp(&head);
-        let cached = CACHE
-            .lock()
-            .map_err(|_| "decision cache poisoned")?
-            .as_ref()
-            .filter(|cached| cached.namespace == namespace && cached.head == at)
-            .map(|cached| cached.document.clone());
-        let text = match cached {
-            Some(text) => text,
-            None => {
-                let text = store::document(py, &conn, &head)?;
-                *CACHE.lock().map_err(|_| "decision cache poisoned")? = Some(Cache {
-                    namespace,
-                    head: at.clone(),
-                    document: text.clone(),
-                });
-                text
-            }
-        };
-        Ok((at, py.text(&text)?))
+    let at = stamp(head);
+    let cached = CACHE
+        .lock()
+        .map_err(|_| "decision cache poisoned")?
+        .as_ref()
+        .filter(|cached| cached.namespace == namespace && cached.head == at)
+        .map(|cached| cached.document.clone());
+    let text = match cached {
+        Some(text) => text,
+        None => {
+            let text = store::document(py, conn, head)?;
+            *CACHE.lock().map_err(|_| "decision cache poisoned")? = Some(Cache {
+                namespace,
+                head: at,
+                document: text.clone(),
+            });
+            text
+        }
     };
+    py.text(&text)
+}
+
+/// Select a connection with the same lock and snapshot guarantees for both callers.
+fn with_connection<'py, T>(
+    py: &'py Python,
+    config: &Object<'py>,
+    load: impl FnOnce(Object<'py>) -> Result<T>,
+) -> Result<T> {
     if let Some(conn) = request_connection(py)? {
         load(conn)
     } else {
@@ -100,30 +116,16 @@ fn request_connection(py: &Python) -> Result<Option<Object<'_>>> {
     Ok(Some(handler.attr("server")?.attr("store")?.attr("conn")?))
 }
 
-/// Read rule 3.37 from the configured local file through the original rule parser.
-unsafe extern "C" fn rule(original: Raw, args: Raw) -> Raw {
-    invoke(original, args, |py, original, args| {
-        let adapter = args.tuple_at(0)?;
-        let local = py
-            .module("plangraph.keeper.evidence_decisions")?
-            .attr("DecisionsAdapter")?
-            .call(&[&adapter.attr("_path")?], &[])?;
-        local.set(CONFIG, &py.module("builtins")?.attr("None")?)?;
-        original.call_preserving_error(&[&local], || Ok(()))
-    })
-}
-
 /// Read direct-close evidence by id and name the append sequence or the import as its proof.
 unsafe extern "C" fn fetch(config: Raw, args: Raw) -> Raw {
     invoke(config, args, |py, config, args| {
         let decision = py.decode(&args.tuple_at(1)?)?;
-        let result = py.with(&connection(py, &config)?, |conn| {
+        let result = with_connection(py, &config, |conn| {
             let position = store::head(py, &conn)?;
-            let doc = store::document(py, &conn, &position)?;
+            let doc = cached_document(py, &config, &conn, &position)?;
             let module = py.module("plangraph.keeper.evidence_decisions")?;
-            let rows: std::collections::BTreeMap<String, Vec<String>> = module
-                .method("parse_rows", &[&py.text(&doc)?])?
-                .decode_json()?;
+            let rows: std::collections::BTreeMap<String, Vec<String>> =
+                module.method("parse_rows", &[&doc])?.decode_json()?;
             let Some(id) = decision
                 .strip_prefix("D-")
                 .and_then(|n| n.parse::<i64>().ok())

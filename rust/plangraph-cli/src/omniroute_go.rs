@@ -151,9 +151,9 @@ fn verify(args: &[String]) -> Result<String, String> {
     if offline {
         return Ok(format!("GO-OFFLINE: {reference} unverified"));
     }
-    if matches!(kind, Kind::Decision) && configured_path("AUTOOS_DECISIONS_LOG").is_none() {
+    if matches!(kind, Kind::Decision) {
         use crate::decision_ledger::{self, Source};
-        let environment = env::vars().collect();
+        let environment = crate::env::configured_process()?;
         let home = decision_ledger::home(&environment);
         if decision_ledger::source(&home, &environment)? == Source::Keeper {
             let text = decision_ledger::read_document(&home, &environment)?;

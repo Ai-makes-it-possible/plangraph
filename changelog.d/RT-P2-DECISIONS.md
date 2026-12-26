@@ -1,1 +1,1 @@
-- Add an opt-in Keeper decision ledger with verified, byte-preserving imports and on-demand exports. The default decision source is the Git log.
+- Add an opt-in Keeper decision ledger with verified, byte-preserving imports and on-demand exports. The default decision source is the Git log. Keeper mode gives grants and operator orders one authority and preserves decision notifications through the cutover and rollback.

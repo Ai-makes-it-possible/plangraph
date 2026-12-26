@@ -1,7 +1,7 @@
 //! Where an earlier `land-train finish` of the same train stopped: a GO row already on the data
 //! repository's main, a pushed row branch whose PR did not merge, or keys already closed. A rerun
 //! continues from there and never writes a second row or decision id for the train.
-use super::{close, data, git, keeper, row, Finish, Host, Landed, BASE};
+use super::{close, git, keeper, row, Finish, Host, Landed, BASE};
 use crate::land::finish_row::{Go, DECISIONS_LOG};
 use crate::land::go_statement;
 use regex::Regex;
@@ -131,24 +131,24 @@ pub(super) fn key_done(f: &Finish, host: &mut dyn Host, key: &str) -> Result<boo
 pub(in super::super) fn finish_keeper(
     f: &Finish,
     host: &mut dyn Host,
-    home: &Path,
-    env: &std::collections::BTreeMap<String, String>,
+    document: impl FnOnce() -> Result<String, String>,
+    record: impl FnOnce(&str, &str, &str) -> Result<crate::decision_ledger::Recorded, String>,
 ) -> Result<Vec<String>, String> {
     let landed = super::read_landed(f, host, false)?;
-    let text = crate::decision_ledger::read_document(home, env)?;
+    let text = document()?;
     let found = find_row(&text, f.pr, &landed)?;
     let cell = found
         .as_ref()
         .map(|(_, cell)| cell.clone())
         .unwrap_or_else(|| row::go_cell(&landed.go(f, &host.time())));
-    let id = found
-        .as_ref()
-        .map(|(id, _)| *id)
-        .unwrap_or_else(|| row::next_decision(&[&text]));
+    let id = found.as_ref().map(|(id, _)| *id);
     let blocked = close::check_go(f, host, &landed, id, &cell)?;
     if !f.apply {
         return Ok(vec![
-            format!("DRY-RUN GO #{} via Keeper", f.pr),
+            id.map_or_else(
+                || format!("DRY-RUN GO #{} via Keeper", f.pr),
+                |id| format!("DRY-RUN D-{id} GO #{} already in the Keeper", f.pr),
+            ),
             format!("cell: {cell}"),
             blocked.map_or_else(
                 || "go-row check: accept".into(),
@@ -156,10 +156,10 @@ pub(in super::super) fn finish_keeper(
             ),
         ]);
     }
-    let lines = if found.is_some() {
+    let lines = if let Some(id) = id {
         vec![format!("D-{id} GO #{} already in the Keeper", f.pr)]
     } else {
-        let saved = data::record_go(home, env, &landed.project, &f.by, &cell)?;
+        let saved = record(&landed.project, &f.by, &cell)?;
         vec![format!("D-{} in the Keeper seq {}", saved.id, saved.seq)]
     };
     close::record_and_close(f, host, &landed.project, &landed.keys, lines)

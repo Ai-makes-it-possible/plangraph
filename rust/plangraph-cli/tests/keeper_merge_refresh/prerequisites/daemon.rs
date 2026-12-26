@@ -52,6 +52,17 @@ impl Keeper {
         setup: &Setup,
         prepare: impl FnOnce(&mut Db),
     ) -> Option<Self> {
+        Self::try_start_prepared(repo, reference, setup, prepare)
+            .map(|result| result.unwrap_or_else(|err| panic!("native Keeper start failed: {err}")))
+    }
+
+    /// Retain a startup refusal so tests can assert that the daemon never became ready.
+    pub(super) fn try_start_prepared(
+        repo: &Path,
+        reference: &str,
+        setup: &Setup,
+        prepare: impl FnOnce(&mut Db),
+    ) -> Option<std::io::Result<Self>> {
         let postgres = keeper_postgres::command()?;
         let dsn = postgres
             .get_envs()
@@ -99,7 +110,20 @@ impl Keeper {
         admin
             .batch_execute(&format!("SET search_path TO {schema}"))
             .unwrap();
-        prepare(&mut admin);
+        struct Preparing<'a>(&'a mut Db, &'a str);
+        impl Drop for Preparing<'_> {
+            /// Remove the fixture schema when its preparation panics.
+            fn drop(&mut self) {
+                if std::thread::panicking() {
+                    let _ = self
+                        .0
+                        .batch_execute(&format!("DROP SCHEMA {} CASCADE", self.1));
+                }
+            }
+        }
+        let preparing = Preparing(&mut admin, &schema);
+        prepare(&mut *preparing.0);
+        drop(preparing);
         // The native daemon writes this file once its hooks are installed.
         let ready = (!setup.plain).then(|| dir.path().join("ready.json"));
         let mut daemon = if setup.plain {
@@ -137,12 +161,15 @@ impl Keeper {
             .build()
             .into();
         let configure = |port| keeper_config(&config, repo, &schema, reference, port, &setup.extra);
-        let (daemon, base) = start_daemon(&daemon, configure, &client, &token, ready.as_deref())
-            .unwrap_or_else(|err| {
-                let _ = admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"));
-                panic!("native Keeper start failed: {err}");
-            });
-        Some(Self {
+        let (daemon, base) =
+            match start_daemon(&daemon, configure, &client, &token, ready.as_deref()) {
+                Ok(started) => started,
+                Err(err) => {
+                    let _ = admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"));
+                    return Some(Err(err));
+                }
+            };
+        Some(Ok(Self {
             _daemon: daemon,
             admin,
             schema,
@@ -153,7 +180,7 @@ impl Keeper {
             restricted,
             holder,
             client,
-        })
+        }))
     }
 
     /// The router's requests as an owned closure, for a second thread.

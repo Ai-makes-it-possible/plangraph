@@ -15,6 +15,18 @@ pub(crate) fn statement(cell: &str) -> Option<&str> {
     ruling(cell).1
 }
 
+/// Ignore only the clock prefix on finished-train GO rows.
+pub(crate) fn publication_cell(cell: &str) -> &str {
+    let (prefix, statement) = ruling(cell);
+    if statement.is_some_and(|text| text.starts_with("GO #") && text.contains(" merged as ")) {
+        return prefix
+            .and_then(|prefix| cell.strip_prefix(prefix))
+            .unwrap_or(cell)
+            .trim_start();
+    }
+    cell
+}
+
 /// Return the accepted timestamp prefix and selected GO ruling.
 pub(super) fn ruling(cell: &str) -> (Option<&str>, Option<&str>) {
     static DATE: LazyLock<Regex> = LazyLock::new(|| {
@@ -95,7 +107,7 @@ pub fn binding(statement: &str, repo: &str) -> Option<(u64, String)> {
 }
 
 /// Extract a leading PR number and its optional repository qualifier.
-pub(super) fn pull_request(statement: &str) -> Option<(Option<&str>, u64)> {
+pub(crate) fn pull_request(statement: &str) -> Option<(Option<&str>, u64)> {
     static PR: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^GO\s+(?:([^\s#`]\S*)\s+PR\s+(?:#|`#)?|(?:`#|#))([0-9]+)`?(?:$|[\s,;:.])")
             .unwrap()

@@ -5,7 +5,7 @@ pub(in crate::keeper_policy::refresh_preview) mod store;
 #[cfg(all(test, unix))]
 mod tests;
 
-use self::store::{document, head, installed, select, since};
+use self::store::{document, head, installed, select, since, transaction};
 use super::{
     batch::{invoke, keywords, method},
     claim::spec_gate::{bind_write_route, keeper},
@@ -132,50 +132,18 @@ fn gate(py: &Python, store: &Object<'_>, principal: &Object<'_>, read: bool) -> 
     Ok(keeper(store, "_require_role", &roles)?.is_some())
 }
 
-/// Run an append under the Keeper writer lock. On any refusal the context rolls back.
-fn transaction<'py>(
-    py: &'py Python,
-    store: &Object<'py>,
-    work: impl FnOnce(&Object<'py>) -> Result<Option<Object<'py>>>,
-) -> Result<Option<Object<'py>>> {
-    let manager = store.method("_write", &[])?;
-    let exit = manager.attr("__exit__")?;
-    let builtins = py.module("builtins")?;
-    let none = builtins.attr("None")?;
-    let abort = builtins.attr("RuntimeError")?;
-    let commit = py.arguments(&[&none, &none, &none])?;
-    let rollback = py.arguments(&[&abort, &abort.call(&[], &[])?, &none])?;
-    if keeper(&manager, "__enter__", &[])?.is_none() {
-        return Ok(None);
-    }
-    let result = match store.attr("conn") {
-        Ok(conn) => work(&conn),
-        Err(reason) => Err(reason),
-    };
-    match result {
-        Ok(Some(reply)) => Ok(exit
-            .forward_preserving_error(&commit, || Ok(()))?
-            .map(|_| reply)),
-        Ok(None) => py.unwind_error(&exit, &rollback).map(|_| None),
-        Err(error) => {
-            py.rollback(&exit, &rollback);
-            Err(error)
-        }
-    }
-}
-
 /// A part can be staged before the source changes. Only the closing request publishes it.
 unsafe extern "C" fn receive(config: Raw, args: Raw) -> Raw {
     invoke(config, args, |py, config, args| {
         let (store, principal) = (args.tuple_at(0)?, args.tuple_at(1)?);
-        if !gate(py, &store, &principal, false)? {
-            return Ok(None);
-        }
         let input: Value = args.tuple_at(2)?.decode_json()?;
         let router = py.decode(&principal.attr("role")?)? == "router";
         let projects: Vec<String> = principal.attr("projects")?.decode_json()?;
         let actor = py.decode(&principal.attr("name")?)?;
-        transaction(py, &store, |conn| {
+        transaction(py, &store, &principal, "decision_import", |conn| {
+            if !gate(py, &store, &principal, false)? {
+                return Ok(None);
+            }
             if !installed(py, conn)? {
                 return refused(py, "unavailable", "decision ledger migration required");
             }
@@ -199,24 +167,21 @@ unsafe extern "C" fn receive(config: Raw, args: Raw) -> Raw {
 unsafe extern "C" fn append(config: Raw, args: Raw) -> Raw {
     invoke(config, args, |py, config, args| {
         let (store, principal) = (args.tuple_at(0)?, args.tuple_at(1)?);
-        if !gate(py, &store, &principal, false)? {
-            return Ok(None);
-        }
         let input: Value = args.tuple_at(2)?.decode_json()?;
         let router = py.decode(&principal.attr("role")?)? == "router";
         let projects: Vec<String> = principal.attr("projects")?.decode_json()?;
         let actor = py.decode(&principal.attr("name")?)?;
-        let row: authority::Row = match serde_json::from_value(input) {
-            Ok(row) => row,
-            Err(_) => {
+        transaction(py, &store, &principal, "decision_rows", |conn| {
+            if !gate(py, &store, &principal, false)? {
+                return Ok(None);
+            }
+            let Ok(row) = serde_json::from_value::<authority::Row>(input) else {
                 return refused(
                     py,
                     "validation",
                     "expected project, by, text, why and kind; recorded_by is reserved",
-                )
-            }
-        };
-        transaction(py, &store, |conn| {
+                );
+            };
             if !installed(py, conn)? {
                 return refused(py, "unavailable", "decision ledger migration required");
             }
@@ -265,92 +230,100 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
             return Ok(None);
         }
         let conn = store.attr("conn")?;
-        if !installed(py, &conn)? {
-            return refused(py, "unavailable", "decision ledger migration required");
-        }
-        let position = head(py, &conn)?;
-        let role = py.decode(&principal.attr("role")?)?;
-        let projects: Vec<String> = principal.attr("projects")?.decode_json()?;
-        let full = role != "l1" || all_projects(py, &config, &conn, &projects)?;
-        let mut result = json!({"source":source(py,&config)?, "import_id":position.import_id, "seq":position.seq, "withheld":0});
-        let head_only = handler.method("_one", &[&query, &py.text("head")?])?;
-        let since_seq = handler.method("_one", &[&query, &py.text("since")?])?;
-        if head_only.truth()? {
-            let imported_through: i64 = select(
-                py,
-                &conn,
-                "SELECT COALESCE(MAX(seq),0)::text
-                FROM decision_rows WHERE seq<=? AND (id IS NULL OR id <
-                (SELECT next_id FROM decision_imports WHERE id=?))",
-                &[
-                    &py.int(position.seq)?,
-                    &py.int(position.import_id.unwrap_or(0))?,
-                ],
-            )?;
-            result["switch_seq"] = json!(imported_through);
-        }
-        let mut withheld = 0;
-        let mut allowed = |line: &str, is_prose: bool| {
-            if full {
-                return true;
+        let result = (|| {
+            if !installed(py, &conn)? {
+                return refused(py, "unavailable", "decision ledger migration required");
             }
-            if is_prose && scoped_row(line, &projects) {
-                return true;
-            }
-            withheld += usize::from(line.starts_with("| D-"));
-            false
-        };
-        if since_seq.truth()? {
-            let Ok(first) = py.decode(&since_seq)?.parse::<i64>() else {
-                return refused(
+            let position = head(py, &conn)?;
+            let role = py.decode(&principal.attr("role")?)?;
+            let projects: Vec<String> = principal.attr("projects")?.decode_json()?;
+            let full = role != "l1" || all_projects(py, &config, &conn, &projects)?;
+            let mut result = json!({"source":source(py,&config)?, "import_id":position.import_id,
+            "seq":position.seq, "withheld":0, "partial":!full});
+            let head_only = handler.method("_one", &[&query, &py.text("head")?])?;
+            let since_seq = handler.method("_one", &[&query, &py.text("since")?])?;
+            if head_only.truth()? {
+                let (commit, imported_through): (Option<String>, i64) = select(
                     py,
-                    "validation",
-                    "since must be a nonnegative decision sequence",
-                );
-            };
-            if first < 0 {
-                return refused(
-                    py,
-                    "validation",
-                    "since must be a nonnegative decision sequence",
-                );
+                    &conn,
+                    "SELECT json_build_array(
+                    (SELECT commit_sha FROM decision_imports WHERE id=?),
+                    COALESCE((SELECT MAX(seq) FROM decision_rows WHERE seq<=? AND
+                      (id IS NULL OR id < (SELECT next_id FROM decision_imports WHERE id=?))),0)
+                )::text",
+                    &[
+                        &py.int(position.import_id.unwrap_or(0))?,
+                        &py.int(position.seq)?,
+                        &py.int(position.import_id.unwrap_or(0))?,
+                    ],
+                )?;
+                result["import_commit"] = json!(commit);
+                result["switch_seq"] = json!(imported_through);
             }
-            let mut rows = since(py, &conn, first, position.seq)?;
-            rows.retain(|row| allowed(&row.line, true));
-            result["rows"] = json!(rows);
-        } else if !full || !head_only.truth()? {
-            let whole = document(py, &conn, &position)?;
-            let scoped = if full {
-                whole
-            } else {
-                let mut counts = std::collections::BTreeMap::<String, usize>::new();
-                for line in prose(py, &whole)?
-                    .into_iter()
-                    .filter(|line| line.starts_with("| D-"))
-                {
-                    *counts.entry(line).or_default() += 1;
+            let mut withheld = 0;
+            let mut allowed = |line: &str, is_prose: bool| {
+                if full {
+                    return true;
                 }
-                whole
-                    .split_inclusive('\n')
-                    .filter(|line| {
-                        let bare = line.strip_suffix('\n').unwrap_or(line);
-                        let is_prose = counts.get_mut(bare).is_some_and(|count| {
-                            let found = *count > 0;
-                            *count = count.saturating_sub(1);
-                            found
-                        });
-                        allowed(bare, is_prose)
-                    })
-                    .collect()
+                if is_prose && scoped_row(line, &projects) {
+                    return true;
+                }
+                withheld += usize::from(line.starts_with("| D-"));
+                false
             };
-            if !head_only.truth()? {
-                result["document"] = json!(scoped);
+            if since_seq.truth()? {
+                let Ok(first) = py.decode(&since_seq)?.parse::<i64>() else {
+                    return refused(
+                        py,
+                        "validation",
+                        "since must be a nonnegative decision sequence",
+                    );
+                };
+                if first < 0 {
+                    return refused(
+                        py,
+                        "validation",
+                        "since must be a nonnegative decision sequence",
+                    );
+                }
+                let mut rows = since(py, &conn, first, position.seq)?;
+                rows.retain(|row| allowed(&row.line, true));
+                result["rows"] = json!(rows);
+            } else if !full || !head_only.truth()? {
+                let whole = document(py, &conn, &position)?;
+                let scoped = if full {
+                    whole
+                } else {
+                    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+                    for line in prose(py, &whole)?
+                        .into_iter()
+                        .filter(|line| line.starts_with("| D-"))
+                    {
+                        *counts.entry(line).or_default() += 1;
+                    }
+                    whole
+                        .split_inclusive('\n')
+                        .filter(|line| {
+                            let bare = line.strip_suffix('\n').unwrap_or(line);
+                            let is_prose = counts.get_mut(bare).is_some_and(|count| {
+                                let found = *count > 0;
+                                *count = count.saturating_sub(1);
+                                found
+                            });
+                            allowed(bare, is_prose)
+                        })
+                        .collect()
+                };
+                if !head_only.truth()? {
+                    result["document"] = json!(scoped);
+                }
             }
-        }
-        result["withheld"] = json!(withheld);
-        Ok(Some(py.arguments(&[
-            &py.json(&result)?,
-            &py.module("builtins")?.attr("False")?,
-        ])?))
+            result["withheld"] = json!(withheld);
+            Ok(Some(py.arguments(&[
+                &py.json(&result)?,
+                &py.module("builtins")?.attr("False")?,
+            ])?))
+        })();
+        store::recover_loss(py, &conn, result)
     })
 }

@@ -1,5 +1,6 @@
 //! Decision ledger storage and document assembly on the caller's transaction.
 use super::super::{Object, Python, Result};
+use super::keeper;
 use crate::decision_ledger::row_cells;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,6 +49,101 @@ pub(super) fn execute<'py>(
     params: &[&Object<'py>],
 ) -> Result<Object<'py>> {
     conn.method("execute", &[&py.text(sql)?, &py.arguments(params)?])
+}
+
+/// Restore the Keeper's session-loss response after a SQL projection failed in Rust.
+pub(in crate::keeper_policy::refresh_preview::python) fn recover_loss<'py>(
+    py: &'py Python,
+    conn: &Object<'py>,
+    result: Result<Option<Object<'py>>>,
+) -> Result<Option<Object<'py>>> {
+    if result.is_err() && conn.attr_or_none("_lost")?.truth()? {
+        let kind = py
+            .module("plangraph.keeper.errors")?
+            .attr("ConnectionLost")?;
+        let error = kind.call(&[&py.text("statement")?], &[])?;
+        unsafe { (py.0.set_exception)(kind.value, error.value) };
+        return Ok(None);
+    }
+    result
+}
+
+/// Revalidate authentication under the writer lock, and audit a refusal after rollback.
+pub(super) fn transaction<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    principal: &Object<'py>,
+    action: &str,
+    work: impl FnOnce(&Object<'py>) -> Result<Option<Object<'py>>>,
+) -> Result<Option<Object<'py>>> {
+    let conn = store.attr("conn")?;
+    let manager = store.method("_write", &[])?;
+    let exit = manager.attr("__exit__")?;
+    let builtins = py.module("builtins")?;
+    let none = builtins.attr("None")?;
+    let abort = builtins.attr("RuntimeError")?;
+    let commit = py.arguments(&[&none, &none, &none])?;
+    let rollback = py.arguments(&[&abort, &abort.call(&[], &[])?, &none])?;
+    if keeper(&manager, "__enter__", &[])?.is_none() {
+        return Ok(None);
+    }
+    let result = keeper(store, "_check_principal", &[principal]).and_then(|identity| {
+        if identity.is_some() {
+            work(&conn)
+        } else {
+            Ok(None)
+        }
+    });
+    match recover_loss(py, &conn, result) {
+        Ok(Some(reply)) => Ok(exit
+            .forward_preserving_error(&commit, || Ok(()))?
+            .map(|_| reply)),
+        Ok(None) => {
+            py.unwind_error(&exit, &rollback)?;
+            audit_refusal(py, store, principal, action)
+        }
+        Err(error) => {
+            py.rollback(&exit, &rollback);
+            Err(error)
+        }
+    }
+}
+
+/// Keep the original refusal in flight while the existing audit sink records its code.
+fn audit_refusal<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    principal: &Object<'py>,
+    action: &str,
+) -> Result<Option<Object<'py>>> {
+    let (kind, error, _) = py.take_exception()?;
+    let refused = py.module("plangraph.keeper.errors")?.attr("Refused")?;
+    let builtins = py.module("builtins")?;
+    if builtins
+        .method("isinstance", &[&error, &refused])?
+        .truth()?
+    {
+        let result = (|| {
+            store.method(
+                "_audit",
+                &[
+                    principal,
+                    &py.text(action)?,
+                    &builtins.attr("None")?,
+                    &builtins.attr("False")?,
+                    &error.attr("code")?,
+                    &error.attr("msg")?,
+                ],
+            )
+        })();
+        if result.is_err() {
+            let conn = store.attr("conn")?;
+            recover_loss(py, &conn, result.map(Some))?;
+            return Ok(None);
+        }
+    }
+    unsafe { (py.0.set_exception)(kind.value, error.value) };
+    Ok(None)
 }
 
 /// Determine whether a database has the ledger migration.
@@ -166,9 +262,6 @@ pub(super) fn carry_plan<'a>(
     log: &'a str,
     native: &[Entry],
 ) -> std::result::Result<(Vec<&'a str>, Vec<NewRow<'a>>), String> {
-    if native.is_empty() {
-        return Ok((log.split_inclusive('\n').collect(), Vec::new()));
-    }
     let missing = missing(before, log);
     if !missing.is_empty() {
         return Err(format!(
@@ -182,12 +275,16 @@ pub(super) fn carry_plan<'a>(
             return Err(format!("decision import conflicts with D-{id}"));
         }
     }
+    if native.is_empty() {
+        return Ok((log.split_inclusive('\n').collect(), Vec::new()));
+    }
     let native: BTreeSet<_> = native
         .iter()
         .filter_map(|entry| row_cells(&entry.line).map(|(id, _)| canonical(id)))
         .collect();
     let mut base = Vec::new();
     let mut carried = Vec::new();
+    let mut carried_ids = BTreeSet::new();
     for line in log.split_inclusive('\n') {
         let Some((id, project)) = row_cells(line) else {
             base.push(line);
@@ -201,10 +298,13 @@ pub(super) fn carry_plan<'a>(
             base.push(line);
         } else {
             let id = if id.bytes().all(|byte| byte.is_ascii_digit()) {
-                Some(
-                    id.parse::<i64>()
-                        .map_err(|_| format!("archived row D-{id} exceeds the numeric range"))?,
-                )
+                let number = id
+                    .parse::<i64>()
+                    .map_err(|_| format!("archived row D-{id} exceeds the numeric range"))?;
+                if number == 0 || !carried_ids.insert(number) {
+                    return Err(format!("invalid or repeated carried row D-{id}"));
+                }
+                Some(number)
             } else {
                 None
             };

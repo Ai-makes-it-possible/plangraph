@@ -101,12 +101,14 @@ type Result<T> = std::result::Result<T, String>;
 
 type SourceReads = BTreeMap<&'static str, mpsc::Receiver<Result<Observation>>>;
 
+/// Collect a bounded observation from each configured source.
 fn scan(
     config: &Arc<Config>,
     keeper: &Arc<crate::keeper_events::Client>,
     state: &mut Checkpoint,
     directory: &std::path::Path,
     pending: &mut SourceReads,
+    decisions: &Result<crate::decision_ledger::Source>,
 ) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(20);
     for &source in SOURCES {
@@ -120,9 +122,10 @@ fn scan(
             let (sender, receiver) = mpsc::channel();
             let config = Arc::clone(config);
             let keeper = Arc::clone(keeper);
+            let decisions = decisions.clone();
             entry.insert(receiver);
             std::thread::spawn(move || {
-                let _ = sender.send(sources::read(source, &config, &keeper, cursor));
+                let _ = sender.send(sources::read(source, &config, &keeper, cursor, decisions));
             });
         }
     }
@@ -264,6 +267,7 @@ pub fn run(home: &std::path::Path, env: &Env, args: &[String]) -> Result<()> {
     }
 }
 
+/// Follow the role and gather observations with its effective environment.
 fn collect(home: &std::path::Path, env: &Env, role: &str, once: bool) -> Result<()> {
     let config_path = config_path(home, env, role);
     let config = load_config(&config_path, role)?;
@@ -300,7 +304,16 @@ fn collect(home: &std::path::Path, env: &Env, role: &str, once: bool) -> Result<
         ) {
             eprintln!("state: {role} quota refresh: {error}");
         }
-        scan(&config, &keeper, &mut state, &directory, &mut pending)?;
+        let decision_home = crate::decision_ledger::home(env);
+        let decisions = crate::decision_ledger::source(&decision_home, env);
+        scan(
+            &config,
+            &keeper,
+            &mut state,
+            &directory,
+            &mut pending,
+            &decisions,
+        )?;
         if once {
             return Ok(());
         }
@@ -309,17 +322,7 @@ fn collect(home: &std::path::Path, env: &Env, role: &str, once: bool) -> Result<
 }
 
 #[cfg(test)]
-fn fixture(root: &std::path::Path) -> Config {
-    serde_json::from_value(json!({
-        "role":"routing", "principal":"routing-reader", "directory":root,
-        "inbox":root.join("inbox"), "transcript":root.join("session.jsonl"),
-        "session_id":"session", "data_repo":root, "decision_base":"a".repeat(40),
-        "github_repo":"example/demo", "github_since":"2026-01-01T00:00:00Z",
-        "quota":root.join("quota.json"), "item_keys":["demo:A"],
-        "lease_margin_seconds":600
-    }))
-    .unwrap()
-}
+use sources::fixture;
 
 #[cfg(test)]
 mod tests {

@@ -3,7 +3,7 @@ use super::store::{self, document, head, select};
 use super::{refused, visible, Object, Python, Result};
 use crate::{
     decision_ledger::digest,
-    land::{decision_go_statement, finish_row},
+    land::{decision_go_statement, finish_row, go_statement},
 };
 use regex::Regex;
 use serde::Deserialize;
@@ -70,9 +70,7 @@ fn scoped_effects(
     static CLOSE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\bCLOSE ([A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+)").unwrap());
     let runs = py.module("plangraph.keeper.store_runs")?;
-    if runs
-        .method("_operator_authority", &[&py.json(&json!({"by":&row.by}))?])?
-        .truth()?
+    if operator_by(py, &runs, &row.by)?
         || OPERATOR.is_match(&row.text)
         || OPERATOR.is_match(&row.why)
     {
@@ -89,6 +87,15 @@ fn scoped_effects(
     if pattern.method("search", &[&cell])?.truth()? && keys.is_empty() {
         return Ok(false);
     }
+    let supersedes = adapter.method(
+        "_listed_tokens",
+        &[&cell, &adapter.attr("_SUPERSEDES_ITEMS_RE")?],
+    )?;
+    let supersedes: Vec<String> = py
+        .module("builtins")?
+        .method("list", &[&supersedes])?
+        .decode_json()?;
+    keys.extend(supersedes);
     for text in [&row.text, &row.by, &row.why] {
         keys.extend(
             CLOSE
@@ -97,10 +104,16 @@ fn scoped_effects(
         );
     }
     if row.kind == "go" {
-        let scope = runs.method(
-            "go_key_scope",
-            &[&py.text(decision_go_statement(row.text.trim()).unwrap_or_default())?],
-        )?;
+        let Some(statement) = decision_go_statement(row.text.trim()) else {
+            return Ok(false);
+        };
+        let Some((repository, _)) = go_statement::pull_request(statement) else {
+            return Ok(false);
+        };
+        if repository.is_some_and(|repo| !projects.iter().any(|project| project == repo)) {
+            return Ok(false);
+        }
+        let scope = runs.method("go_key_scope", &[&py.text(statement)?])?;
         if !scope.truth()? {
             return Ok(false);
         }
@@ -129,19 +142,45 @@ fn scoped_effects(
         let rows: std::collections::BTreeMap<String, Vec<String>> = adapter
             .method("parse_rows", &[&py.text(log)?])?
             .decode_json()?;
-        for retired in retirements {
-            let Some(lines) = rows.get(&format!("D-{}", store::canonical(&retired))) else {
-                return Ok(false);
-            };
-            if lines.len() != 1
-                || !crate::decision_ledger::row_cells(&lines[0])
+        let reader =
+            adapter.method("DecisionsAdapter", &[&py.module("builtins")?.attr("None")?])?;
+        return py.with(&reader.method("snapshot", &[])?, |_| {
+            reader
+                .attr("_local")?
+                .attr("snapshot")?
+                .method("__setitem__", &[&py.text("text")?, &py.text(log)?])?;
+            for retired in retirements {
+                let id = format!("D-{}", store::canonical(&retired));
+                let Some([line]) = rows.get(&id).map(Vec::as_slice) else {
+                    return Ok(false);
+                };
+                if !crate::decision_ledger::row_cells(line)
                     .is_some_and(|(_, project)| visible(project, projects))
-            {
-                return Ok(false);
+                {
+                    return Ok(false);
+                }
+                let fields: std::collections::BTreeMap<String, String> =
+                    reader.method("fields", &[&py.text(&id)?])?.decode_json()?;
+                let Some(by) = fields.get("by") else {
+                    return Ok(false);
+                };
+                if operator_by(py, &runs, by)?
+                    || OPERATOR.is_match(fields.get("decision").map_or("", String::as_str))
+                    || OPERATOR.is_match(fields.get("why").map_or("", String::as_str))
+                {
+                    return Ok(false);
+                }
             }
-        }
+            Ok(true)
+        });
     }
     Ok(true)
+}
+
+/// Use the existing decision authority test for both new and retired authors.
+fn operator_by(py: &Python, runs: &Object<'_>, by: &str) -> Result<bool> {
+    runs.method("_operator_authority", &[&py.json(&json!({"by":by}))?])?
+        .truth()
 }
 
 /// Validate and append in the same transaction that selected the next ID.
@@ -173,7 +212,12 @@ pub(super) fn append<'py>(
         row.kind.as_str(),
     ]
     .map(str::trim);
-    let hash = digest([project, by, text, why, kind].join("\n").as_bytes());
+    let identity = if kind == "go" {
+        go_statement::publication_cell(text)
+    } else {
+        text
+    };
+    let hash = digest([project, by, identity, why, kind].join("\n").as_bytes());
     let position = head(py, conn)?;
     let log = document(py, conn, &position)?;
     if !router && !scoped_effects(py, conn, &row, projects, &log)? {
@@ -193,6 +237,13 @@ pub(super) fn append<'py>(
     let (id, seq) = if let Some(row) = existing {
         row
     } else {
+        if kind == "go" && finished_go_exists(&log, project, text) {
+            return refused(
+                py,
+                "conflict",
+                "a different finished GO is already recorded for this train head",
+            );
+        }
         if position.import_id.is_none() || !prose_table(py, &log)? {
             return refused(
                 py,
@@ -232,6 +283,29 @@ pub(super) fn append<'py>(
         (id, seq)
     };
     py.json(&json!({"id":id,"seq":seq})).map(Some)
+}
+
+/// Refuse a second finished GO after a competing request supplied different evidence.
+fn finished_go_exists(log: &str, project: &str, text: &str) -> bool {
+    let binding = |cell: &str| {
+        let statement = go_statement::statement(cell)?;
+        if !statement.starts_with("GO #") || !statement.contains(" merged as ") {
+            return None;
+        }
+        go_statement::binding(statement, project)
+    };
+    let Some(wanted) = binding(text) else {
+        return false;
+    };
+    log.lines().any(|line| {
+        crate::decision_ledger::row_cells(line).is_some_and(|(_, scope)| scope == project)
+            && line
+                .split('|')
+                .nth(3)
+                .and_then(|cell| binding(cell.trim()))
+                .as_ref()
+                == Some(&wanted)
+    })
 }
 
 /// The first separator must place an appended row where the frozen readers can see it.

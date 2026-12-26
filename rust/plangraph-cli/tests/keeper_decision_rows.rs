@@ -13,6 +13,8 @@ mod keeper_postgres;
 mod test_python;
 
 use daemon::{Keeper, Setup};
+#[path = "keeper_decision_rows/repair.rs"]
+mod repair;
 #[path = "keeper_decision_rows/support.rs"]
 mod support;
 use fixture::git;
@@ -136,6 +138,13 @@ fn a_broken_import_leaves_nothing() {
     let (root, commit) = log_repo(HEADER.as_bytes());
     let blocked = Command::new(env!("CARGO_BIN_EXE_plangraph"))
         .current_dir(root.path())
+        .env("PLANGRAPH_ENV_FILE", root.path().join("fixture.env"))
+        .env(
+            "PLANGRAPH_SITE_CONFIG",
+            root.path().join("fixture-site.toml"),
+        )
+        .env_remove("PG_URL")
+        .env_remove("PG_TOKEN_FILE")
         .env(
             "PATH",
             fixture_gh(root.path(), "123\tland/computed-d123-go-4\n"),
@@ -310,17 +319,23 @@ fn a_stored_row_cannot_be_changed() {
     .unwrap();
     txn.batch_execute(plangraph_cli::keeper_deployment_schema::DECISION_ROWS)
         .unwrap();
-    txn.batch_execute("GRANT SELECT,INSERT ON decision_imports,decision_import_lines,decision_import_parts,decision_rows TO ledger_runtime;
-        SET LOCAL ROLE ledger_runtime;
+    txn.batch_execute(
+        &plangraph_cli::keeper_deployment_schema::grants(
+            plangraph_cli::keeper_deployment_schema::LATEST,
+            "ledger_runtime",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    txn.batch_execute("SET LOCAL ROLE ledger_runtime;
         INSERT INTO decision_rows(id,project,line,kind,recorded_by) VALUES (1,'demo','line','decision','fixture-router');
         RESET ROLE;").unwrap();
-    for table in [
-        "decision_imports",
-        "decision_import_lines",
-        "decision_import_parts",
-        "decision_rows",
+    for (table, column) in [
+        ("decision_imports", "line_count"),
+        ("decision_import_lines", "line_no"),
+        ("decision_import_parts", "part"),
+        ("decision_rows", "line"),
     ] {
-        let column = update_column(table);
         for statement in [
             format!("UPDATE {table} SET {column} = {column}"),
             format!("DELETE FROM {table}"),
@@ -356,16 +371,6 @@ fn a_stored_row_cannot_be_changed() {
     );
 }
 
-/// Use ordinary columns so the append-only trigger can refuse the owner update.
-fn update_column(table: &str) -> &str {
-    match table {
-        "decision_imports" => "line_count",
-        "decision_import_lines" => "line_no",
-        "decision_import_parts" => "part",
-        _ => "line",
-    }
-}
-
 /// X8. The scoped GET withholds mixed and unknown projects, along with non-row lines.
 #[test]
 fn a_scoped_reader_sees_only_its_projects() {
@@ -377,6 +382,7 @@ fn a_scoped_reader_sees_only_its_projects() {
     let mut reply = keeper.call("decision_document", None, None, true);
     assert_eq!(reply.status(), 200);
     let value: Value = reply.body_mut().read_json().unwrap();
+    assert_eq!(value["partial"], true);
     assert_eq!(value["withheld"], 4);
     assert_eq!(
         value["document"],

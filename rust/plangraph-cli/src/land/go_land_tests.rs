@@ -2,6 +2,38 @@ use super::go_land::{step, Mode};
 use super::go_verify::Computed;
 use super::go_verify_tests::{green, pins};
 
+/// The Keeper's migration approval must belong to this batch rather than a train or foreign scope.
+#[test]
+fn keeper_migration_go_matches_only_the_batch_head_and_project() {
+    let evidence = green();
+    let batch_head = "b".repeat(40);
+    let approval = |id, project, pr, head: &str| {
+        format!(
+        "| D-{id} | {project} | GO #{pr} GO-HEAD {head}; MIGRATION {}; GO-KEYS [name:ITEM] | router | |\n",
+        evidence.keeper_schema.head
+    )
+    };
+    let train = approval(1, "name", evidence.pr, &evidence.head);
+    let foreign = approval(2, "other", 45, &batch_head);
+    let wrong_head = approval(3, "name", 45, &evidence.head);
+    let wrong = train + &foreign + &wrong_head;
+    let select =
+        |text: &str| super::go_land::ledger_migration_row(text, &evidence, 45, &batch_head);
+    assert!(select(&wrong)
+        .unwrap_err()
+        .contains("bound to the batch PR and head"));
+    let batch = approval(4, "name", 45, &batch_head);
+    assert_eq!(
+        select(&format!("{wrong}{batch}")).unwrap(),
+        batch.trim_end()
+    );
+    assert!(
+        select(&format!("{batch}{}", approval(5, "name", 45, &batch_head)))
+            .unwrap_err()
+            .contains("multiple")
+    );
+}
+
 /// A legacy GO and a computed GO for another test attempt cannot authorize a landing.
 #[test]
 fn scheduled_landing_requires_the_computed_go_for_the_exact_tested_candidate() {

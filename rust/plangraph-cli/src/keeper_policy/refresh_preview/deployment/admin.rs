@@ -122,15 +122,22 @@ pub(crate) fn migrate(
     let check_go = |from_ledger| {
         let rows = decisions.method("_rows_strict", &[])?;
         let canonical = decisions.method("_canonical", &[&decision])?;
+        let id: Option<String> = canonical.decode_json()?;
+        let id = id.ok_or("migration GO must identify one protected decision")?;
         if refresh::daemon::named::retired_decision(&py, &rows, &canonical)? {
             return Err("migration GO has been superseded or withdrawn".into());
         }
         let cell = if from_ledger {
             let rows: BTreeMap<String, Vec<String>> = rows.decode_json()?;
-            let id = py.decode(&canonical)?;
             let Some([line]) = rows.get(&id).map(Vec::as_slice) else {
                 return Err("migration GO must identify one protected decision".into());
             };
+            let project = slug.rsplit('/').next().unwrap_or(slug);
+            if !crate::decision_ledger::row_cells(line)
+                .is_some_and(|(_, scope)| scope == slug || scope == project)
+            {
+                return Err("migration GO must belong to the repository project".into());
+            }
             py.decode(
                 &py.module("plangraph.keeper.evidence_decisions")?
                     .method("_decision_cell", &[&py.text(line)?])?,
@@ -178,6 +185,9 @@ pub(crate) fn migrate(
             }
             if from_ledger {
                 let conn = pg.method("PgConnection", &[admin, &py.text(schema)?])?;
+                if !store::installed(&py, &conn)? {
+                    return Err("decision ledger migration is missing; set decision_source=log and use a protected migration GO to install it".into());
+                }
                 let document = store::document(&py, &conn, &store::head(&py, &conn)?)?;
                 py.with(&decisions.method("snapshot", &[])?, |_| {
                     decisions

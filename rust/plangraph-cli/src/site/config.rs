@@ -299,8 +299,7 @@ pub fn resolve_hosts_path(env_get: &dyn Fn(&str) -> Option<String>) -> Option<Pa
     if let Some(p) = env_get("PG_LANDING_HOSTS").filter(|v| !v.trim().is_empty()) {
         return Some(PathBuf::from(p));
     }
-    let home = env_get("HOME")
-        .or_else(|| env_get("USERPROFILE"))
+    let home = crate::env::home_from(env_get)
         .filter(|v| !v.trim().is_empty())
         .map(PathBuf::from)?;
     let cfg_path = env_get(ENV_VAR)

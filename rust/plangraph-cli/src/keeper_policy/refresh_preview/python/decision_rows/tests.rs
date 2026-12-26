@@ -10,6 +10,9 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+#[path = "tests/fixtures.rs"]
+mod fixtures;
+use fixtures::*;
 
 const HEADER: &str = "| id | project | decision | by | why |\n|---|---|---|---|---|\n";
 
@@ -46,55 +49,6 @@ fn send<'py>(
         .decode_json()
 }
 
-/// Set up a local remote and return the exact commit holding the supplied log bytes.
-fn commit(repo: &Path, body: &str) -> String {
-    fs::create_dir_all(repo.join(DECISIONS_LOG).parent().unwrap()).unwrap();
-    fs::write(repo.join(DECISIONS_LOG), body).unwrap();
-    for args in [
-        &["add", DECISIONS_LOG][..],
-        &["commit", "-qm", "fixture row"],
-        &["push", "-q", "origin", "main"],
-    ] {
-        assert!(pg_worker_core::git_test_support::command(repo)
-            .args(args)
-            .status()
-            .unwrap()
-            .success());
-    }
-    crate::land::git::out(repo, &["rev-parse", "HEAD"]).unwrap()
-}
-
-/// Stage in line order and close via the production import handler.
-fn publish(
-    py: &Python,
-    store: &Object<'_>,
-    principal: &Object<'_>,
-    head: &str,
-    log: &str,
-) -> Result<Value> {
-    let hash = digest(log.as_bytes());
-    let parts = log.split_inclusive('\n').count();
-    for (index, line) in log.split_inclusive('\n').enumerate() {
-        send(
-            py,
-            store,
-            principal,
-            "decision_import",
-            json!({
-                "blob_sha256":hash,"part":index+1,"parts":parts,"content":line
-            }),
-        )?;
-    }
-    send(
-        py,
-        store,
-        principal,
-        "decision_import",
-        json!({"blob_sha256":hash,"parts":parts,
-        "commit_sha":head,"next_id":9001}),
-    )
-}
-
 /// X3, X5, X9, X11 and X13 exercise a complete switch cycle without a public socket.
 #[test]
 fn switch_cycle_and_readback_use_the_real_ledger_routes() {
@@ -105,29 +59,26 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
         return;
     };
     let temp = tempfile::tempdir().unwrap();
-    let repo = temp.path().join("repo");
-    let remote = temp.path().join("remote.git");
-    fs::create_dir(&repo).unwrap();
-    fs::create_dir(&remote).unwrap();
-    for (directory, args) in [
-        (&repo, vec!["init", "-qb", "main"]),
-        (&remote, vec!["init", "-q", "--bare"]),
-        (&repo, vec!["remote", "add", "origin", "../remote.git"]),
-    ] {
-        assert!(pg_worker_core::git_test_support::command(directory)
-            .args(args)
-            .status()
-            .unwrap()
-            .success());
-    }
-    let original =
-        format!("{HEADER}| D-1701b | demo | historical |\nstray line without final newline");
+    let (repo, remote) = repositories(temp.path());
+    let older = HEADER.to_owned();
+    let older_sha = commit(&repo, &older);
+    let original = format!(
+        "{HEADER}| D-1701b | demo | historical |\n| 3.37 | 2026-11-19 |\nstray line without final newline"
+    );
     let sha = commit(&repo, &original);
+    crate::land::git::out(
+        &repo,
+        &["push", "-q", "origin", "HEAD:refs/decision-ids/D-9000"],
+    )
+    .unwrap();
+    let mut random = [0; 8];
+    getrandom::fill(&mut random).unwrap();
+    let name = format!("ledger_native_{:016x}", u64::from_ne_bytes(random));
     let file = temp.path().join("keeper.json");
     fs::write(
         &file,
         json!({
-            "pg_schema":"ledger_native_test",
+            "pg_schema":name,
             "decisions_file":repo.join(DECISIONS_LOG),
             "repos":{"decisions":{"path":repo},"demo":{"path":repo}}
         })
@@ -156,9 +107,13 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
             &[("create", &yes), ("schema", &schema)],
         )
         .unwrap();
-    let mut admin = postgres::Client::connect(dsn.to_str().unwrap(), postgres::NoTls).unwrap();
+    let mut schema = Schema {
+        admin: postgres::Client::connect(dsn.to_str().unwrap(), postgres::NoTls).unwrap(),
+        name,
+    };
+    let admin = &mut schema.admin;
     admin
-        .batch_execute("SET search_path TO ledger_native_test")
+        .batch_execute(&format!("SET search_path TO {}", schema.name))
         .unwrap();
     for &(_, _, sql) in crate::keeper_deployment_schema::INSTALLS {
         admin.batch_execute(sql).unwrap();
@@ -189,6 +144,15 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
             ],
         )
         .unwrap();
+    admin
+        .batch_execute(
+            "
+        INSERT INTO principals(name,role,projects,token_sha256,active) VALUES
+        ('fixture-router','router','[]','fixture-router',1),
+        ('fixture-l1','l1','[\"demo\"]','fixture-l1',1)
+    ",
+        )
+        .unwrap();
     install(&py, &config).unwrap();
     let set = |source: &str| {
         config
@@ -204,12 +168,28 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
             .unwrap();
     };
     let document = || store::document(&py, &conn, &store::head(&py, &conn).unwrap()).unwrap();
-    let archived = publish(&py, &store, &router, &sha, &original).unwrap();
+    let forged = original.replace("historical", "unprotected");
+    assert!(publish(&py, &store, &principal, &sha, &forged)
+        .unwrap_err()
+        .contains("not the protected decision log"));
+    let archived = publish(&py, &store, &principal, &sha, &original).unwrap();
     assert_eq!(document(), original);
     assert_eq!(
         publish(&py, &store, &router, &sha, &original).unwrap(),
         archived
     );
+    assert!(send(
+        &py,
+        &store,
+        &router,
+        "decision_import",
+        json!({
+            "commit_sha":sha,"blob_sha256":digest(original.as_bytes()),
+            "parts":original.lines().count(),"next_id":9002
+        })
+    )
+    .unwrap_err()
+    .contains("higher ID floor"));
 
     let forward = original.replacen(
         HEADER,
@@ -222,11 +202,52 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
         .unwrap_err()
         .contains("D-1900"));
     publish(&py, &store, &router, &sha, &forward).unwrap();
+    assert!(publish(&py, &store, &router, &older_sha, &older)
+        .unwrap_err()
+        .contains("D-1900"));
     verify_decisions(&py, &config).unwrap();
 
     let refs = crate::land::git::out(&remote, &["show-ref"]).unwrap();
     let request =
         json!({"project":"demo","by":"holder","text":"ordinary","why":"","kind":"decision"});
+    admin
+        .execute(
+            "UPDATE principals SET active=0 WHERE name='fixture-l1'",
+            &[],
+        )
+        .unwrap();
+    assert!(
+        send(&py, &store, &principal, "decision_rows", request.clone())
+            .unwrap_err()
+            .contains("revoked or inactive")
+    );
+    assert!(send(
+        &py,
+        &store,
+        &principal,
+        "decision_import",
+        json!({
+            "blob_sha256":digest(forward.as_bytes()),"part":1,"parts":1,"content":forward
+        })
+    )
+    .unwrap_err()
+    .contains("revoked or inactive"));
+    assert_eq!(
+        admin
+            .query_one(
+                "SELECT count(*) FROM audit_log WHERE actor='fixture-l1' AND code='forbidden'",
+                &[]
+            )
+            .unwrap()
+            .get::<_, i64>(0),
+        2
+    );
+    admin
+        .execute(
+            "UPDATE principals SET active=1 WHERE name='fixture-l1'",
+            &[],
+        )
+        .unwrap();
     let saved = send(&py, &store, &principal, "decision_rows", request.clone()).unwrap();
     assert_eq!(saved["id"], 9001);
     assert_eq!(
@@ -252,6 +273,28 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
 
     super::super::decision_reads::install(&py, &config).unwrap();
     fs::rename(&remote, temp.path().join("offline")).unwrap();
+    verify_decisions(&py, &config).unwrap();
+    fs::write(repo.join(DECISIONS_LOG), "| 3.37 | 2030-01-01 |\n").unwrap();
+    let adapter = py
+        .module("plangraph.keeper.config")
+        .unwrap()
+        .method("verifier_context", &[&config])
+        .unwrap()
+        .attr("decisions")
+        .unwrap();
+    let cutoff = adapter.method("seat_waiver_cutoff", &[]).unwrap();
+    assert_eq!(py.decode(&cutoff).unwrap(), "2026-11-19");
+    let adapter_rows: std::collections::BTreeMap<String, Vec<String>> = adapter
+        .method("_rows_strict", &[])
+        .unwrap()
+        .decode_json()
+        .unwrap();
+    assert!(adapter_rows.contains_key("D-9001"));
+    let checked = super::super::decision_reads::head::read_at_a_commit(&py, &adapter)
+        .unwrap()
+        .ok()
+        .unwrap();
+    assert!(checked.is_current().unwrap());
     let module = py.module("plangraph.keeper.store_decision_close").unwrap();
     let result: (String, String) = module
         .method(
@@ -270,6 +313,14 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
         .unwrap_err()
         .contains("D-9001"));
     let exported = document();
+    for broken in [
+        exported.replace("| D-1900 | demo | after import |\n", ""),
+        exported.replace("after import", "rewritten"),
+    ] {
+        assert!(publish(&py, &store, &router, &sha, &broken)
+            .unwrap_err()
+            .contains("D-1900"));
+    }
     commit(&repo, &exported);
     verify_decisions(&py, &config).unwrap();
     let returned = exported.replacen(
@@ -283,6 +334,7 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
         .unwrap_err()
         .contains("D-9004"));
     publish(&py, &store, &router, &sha, &returned).unwrap();
+    assert!(!checked.is_current().unwrap());
     verify_decisions(&py, &config).unwrap();
     assert_eq!(document(), returned);
     let carried: Vec<Option<i64>> = admin

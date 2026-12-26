@@ -56,20 +56,56 @@ pub(super) fn close(
 
 /// Resume from a confirmed Keeper row or publish after the current train still passes its gates.
 pub(super) fn publish_keeper(
-    home: &Path,
-    env: &BTreeMap<String, String>,
     project: &str,
-    by: &str,
     cell: &str,
     evidence: &Evidence,
+    read_document: impl FnOnce() -> Result<String, String>,
     revalidate: impl FnOnce() -> Result<(), String>,
+    record: impl FnOnce() -> Result<u64, String>,
 ) -> Result<u64, String> {
-    let text = crate::decision_ledger::read_document(home, env)?;
+    let text = read_document()?;
     if let Some(decision) = readback(&text, project, cell, evidence)? {
         return Ok(decision);
     }
     revalidate()?;
-    Ok(finish::data::record_go(home, env, project, by, cell)?.id)
+    record()
+}
+
+/// A new computed GO is revalidated before publication, and a rerun reuses its D-id.
+#[cfg(test)]
+#[test]
+fn keeper_computed_go_publishes_after_revalidation_and_reuses_the_receipt() {
+    let mut evidence = crate::land::go_verify_tests::green();
+    evidence.manifest = "a".repeat(64);
+    let project = evidence.repo.rsplit('/').next().unwrap();
+    let statement = cell(&evidence, &[format!("{project}:READY")]);
+    let revalidated = std::cell::Cell::new(false);
+    let id = publish_keeper(
+        project,
+        &statement,
+        &evidence,
+        || Ok(String::new()),
+        || {
+            revalidated.set(true);
+            Ok(())
+        },
+        || {
+            assert!(revalidated.get());
+            Ok(42)
+        },
+    )
+    .unwrap();
+    assert_eq!(id, 42);
+    let reused = publish_keeper(
+        project,
+        &statement,
+        &evidence,
+        || Ok(rows::table_row(id, project, &statement)),
+        || panic!("Keeper publication revalidated a confirmed row"),
+        || panic!("Keeper publication allocated a second D-id"),
+    )
+    .unwrap();
+    assert_eq!(reused, id);
 }
 
 /// Find the base of a single row commit followed only by merges from protected decisions history.

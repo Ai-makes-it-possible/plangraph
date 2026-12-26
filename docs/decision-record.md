@@ -45,10 +45,13 @@ includes reservations on the data repository's origin. Use `--next` for separate
 reserved ranges. With `--apply`, the command checks that the forge shows no open
 decision or GO row pull requests, then stages the log in line-sized batches. The Keeper
 publishes the import only when the rebuilt document matches the received bytes.
-An identical import returns the original receipt.
+An identical import returns the original receipt. A replay requesting a higher ID floor
+is refused. An all-project L1 can archive protected Git history and its reserved range.
+Use the router profile for a reservation above that range.
 
-Export writes the Keeper document to stdout or atomically to the requested file.
-An L1 may receive a filtered document. Use `--partial` for a visibility-limited export.
+Export writes an imported Keeper document to stdout or atomically to the requested file,
+preserving an existing file's permissions. An L1 may receive a filtered document.
+Use `--partial` for a visibility-limited export.
 Authority checks require a complete document. The ledger verbs use the effective
 `PG_URL` and `PG_TOKEN_FILE`, or the router profile in `site.toml`.
 
@@ -63,7 +66,13 @@ Authority checks require a complete document. The ledger verbs use the effective
 4. Set `"decision_source": "keeper"` in the Keeper configuration and
    `decision_source = "keeper"` under `[keeper]` in every client's `site.toml`.
    The Keeper checks each row on origin's main against the ledger before serving.
-   The configured `decisions_file` still supplies rule 3.37.
+   The Keeper document supplies decision evidence and rule 3.37.
+   Feeder grants, owner incidents, oversight and OmniRoute use the Keeper even when
+   `PLANGRAPH_BASE_DECISIONS_FILE`, `PG_OVERSIGHT_DECISIONS_LOG` or `AUTOOS_DECISIONS_LOG`
+   is set. The Python spawn-base waiver gate still reads the protected Git log.
+   After cutover it can use an existing waiver for the exact base and origin commits
+   it names. A new Keeper waiver cannot authorize a spawn through that gate.
+   Keeper withdrawals of an existing spawn-base waiver are also invisible there.
 5. Record a decision and publish a GO. Save the IDs and check that the log has no
    decision commits for 24 hours while the Keeper records at least one row.
 
@@ -71,9 +80,17 @@ With the Keeper source, `decision record` prints `D-N in the Keeper seq <n>`.
 It accepts `--data-repo` for compatibility. The landing commands read and write the
 ledger, and keep the existing GO validation. Grant checks and the shadow decision
 feed also use the configured source. Match the source across clients and the Keeper
-before resuming writers.
+before resuming writers. A migration GO must bind the actual batch PR and head.
+The router records that approval through the Keeper's `POST /v1/decision_rows`
+with `kind = "go"`. The train GO alone cannot authorize a batch migration.
+
+If startup cannot fetch the protected log, it reports the fallback and checks the
+last fetched `origin/main`. Keep the log-edit refusal active for the entire switch.
 
 To return to Git, pause decision writers, remove the data repository's log-edit
 refusal, and commit the full Keeper export as the decision log. Compare the
 protected log with the export before setting the Keeper and client sources to
-`log`. Complete the export and commit before restarting an older binary as well.
+`log`. To restart an older binary, complete the export and commit first, then remove
+`decision_source` from the client `site.toml` and the Keeper configuration.
+When restoring a backup predating migration 31, select `log` and use the protected
+migration GO to install the ledger schema before selecting `keeper` again.
