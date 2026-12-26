@@ -1,6 +1,4 @@
 use super::*;
-#[path = "fleet_collect.rs"]
-mod fleet_collect;
 
 /// A complete placement reading for the command's two writer candidates.
 fn host(id: &str, now: i64, load: f64, memory: u64) -> Value {

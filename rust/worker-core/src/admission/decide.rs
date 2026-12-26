@@ -1,4 +1,7 @@
-use super::{reading::nonnegative, reading_age, Demand, HostReading, RunClass};
+use super::{
+    reading::{age, nonnegative, MAX_AGE_S},
+    Demand, HostReading, RunClass,
+};
 use crate::{fleet_series::valid_host, slots::effective_free_mb_from_promises};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -114,7 +117,6 @@ struct Fit {
     detail: String,
 }
 
-/// Check placement policy and the measured headroom for this host.
 fn resources(
     host: &HostReading,
     request: &Request,
@@ -124,11 +126,7 @@ fn resources(
     let class = request.class;
     let demand = request.demand_on(host);
     if !host.placement_open {
-        return Err(host
-            .writer_occupancy_refusal
-            .as_deref()
-            .unwrap_or("placement closed")
-            .into());
+        return Err("placement closed".into());
     }
     if host.controller && class.heavy() {
         return Err("heavy command refused on controller".into());
@@ -136,10 +134,7 @@ fn resources(
     if !host.reachable {
         return Err("unknown: host unreachable".into());
     }
-    reading_age(request.now, host.ts)?;
-    if let Some(reason) = &host.readiness_refusal {
-        return Err(reason.clone());
-    }
+    age(request.now, host.ts, "reading")?;
     host.capabilities
         .as_ref()
         .ok_or("unknown: readiness")?
@@ -162,7 +157,7 @@ fn resources(
                 && request
                     .now
                     .checked_sub(r.created_at)
-                    .is_some_and(|age| age < super::reading::MAX_AGE_S)
+                    .is_some_and(|age| age < MAX_AGE_S)
         })
         .collect();
     let reserved = host.controller && !class.session();

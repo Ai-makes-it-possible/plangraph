@@ -41,8 +41,16 @@ impl ProbeCache {
         }
         let probe = probe()?;
         current(&probe)?;
-        let swap_in_pages_per_s =
-            previous.and_then(|(_, prior)| swap_in_rate(&prior.probe, &probe));
+        let swap_in_pages_per_s = previous.and_then(|(_, prior)| {
+            let elapsed = probe.ts_ms.checked_sub(prior.probe.ts_ms)?;
+            if elapsed == 0 || elapsed > MAX_AGE_S * 1000 {
+                return None;
+            }
+            let pages = probe
+                .swap_in_pages?
+                .checked_sub(prior.probe.swap_in_pages?)?;
+            Some(pages as f64 * 1000.0 / elapsed as f64)
+        });
         let result = Measurement {
             probe,
             swap_in_pages_per_s,
@@ -50,14 +58,4 @@ impl ProbeCache {
         self.latest.insert(host.into(), (now_ms, result.clone()));
         Some(result)
     }
-}
-
-/// Derive swap-in pressure from distinct, adjacent counter observations of one host.
-pub(crate) fn swap_in_rate(prior: &HostProbe, probe: &HostProbe) -> Option<f64> {
-    let elapsed = probe.ts_ms.checked_sub(prior.ts_ms)?;
-    if elapsed == 0 || elapsed > MAX_AGE_S * 1000 {
-        return None;
-    }
-    let pages = probe.swap_in_pages?.checked_sub(prior.swap_in_pages?)?;
-    Some(pages as f64 * 1000.0 / elapsed as f64)
 }

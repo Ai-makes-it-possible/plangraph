@@ -1,8 +1,7 @@
 //! Hourly RAM evidence from the fleet readiness cache, stored beside run records.
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use pg_spawnd::record_file::{read_json, ReadError};
 use pg_worker_core::{
-    admission::{check_host_ready, HostReadyError},
     hosts::{HostEntry, HostRegistry, Role},
     lockfile,
     run::record_io::{atomic_write_private, ensure_private_dir},
@@ -17,6 +16,8 @@ use std::{
 const DIR: &str = "placement-admission";
 const VERSION: u32 = 1;
 const HOUR_SECONDS: i64 = 3600;
+// Match host_ready.fresh; the cache's checked_at, rather than its mtime, dates the evidence.
+const MAX_AGE: TimeDelta = TimeDelta::seconds(600);
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -123,7 +124,6 @@ fn sample(
     Ok(snapshot)
 }
 
-/// Sample the current hour's readiness and memory for one registered host.
 fn measure(
     readiness: &Path,
     host: &HostEntry,
@@ -131,26 +131,36 @@ fn measure(
     current_hour: i64,
 ) -> (Option<u64>, Status) {
     let row = match read_json(&readiness.join(format!("{}.json", host.id))) {
-        Ok(row) => row,
+        Ok(row) if row["host"] == host.id => row,
         Err(ReadError::Missing) => return (None, Status::Missing),
-        Err(ReadError::Invalid) => return (None, Status::Invalid),
+        _ => return (None, Status::Invalid),
     };
-    let status = match check_host_ready(&row, &host.id, now, Some(current_hour)) {
-        Ok(_) if host.roles.contains(&Role::Implement) && host.caps.max_writers > 0 => {
-            Status::Ready
-        }
-        Ok(_) => Status::NotWriter,
-        Err(HostReadyError::Failed(_)) => Status::FailedReadiness,
-        Err(HostReadyError::Future) => return (None, Status::Future),
-        Err(HostReadyError::BeforeWindow) => return (None, Status::PreviousHour),
-        Err(HostReadyError::Stale(_)) => return (None, Status::Stale),
-        Err(HostReadyError::InvalidVerdict) if !row["mem_available_mb"].is_u64() => {
-            return (None, Status::MissingMemory);
-        }
-        Err(_) => return (None, Status::Invalid),
+    let Some(checked_at) = row["checked_at"]
+        .as_str()
+        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+    else {
+        return (None, Status::Invalid);
     };
+    let age = now.signed_duration_since(checked_at);
+    if age < TimeDelta::zero() {
+        return (None, Status::Future);
+    }
+    if hour(checked_at.timestamp()) != Some(current_hour) {
+        return (None, Status::PreviousHour);
+    }
+    if age > MAX_AGE {
+        return (None, Status::Stale);
+    }
     let Some(free_mb) = row["mem_available_mb"].as_u64() else {
         return (None, Status::MissingMemory);
+    };
+    let status = match row["ok"].as_bool() {
+        Some(true) if host.roles.contains(&Role::Implement) && host.caps.max_writers > 0 => {
+            Status::Ready
+        }
+        Some(true) => Status::NotWriter,
+        Some(false) => Status::FailedReadiness,
+        None => return (None, Status::Invalid),
     };
     (Some(free_mb), status)
 }

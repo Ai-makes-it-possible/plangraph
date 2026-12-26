@@ -24,7 +24,7 @@ Use the original PR head only as a source of provenance. Map FLEET-SERIES-SAMPLE
 
 ## Reuse
 
-Use the installed tools and [Fleet series history](../fleet-series.md) and [Package host readiness](../host-tools.md#package-host-readiness), `docs/placement-rules.md::Host readiness consumer contract`, and the existing tests below. Preserve actual completed slice dependencies. Keep folded capabilities in the evidence packet.
+Use the installed tools and `docs/host-tools.md::Fleet series history (Rust core)` and `::Package host readiness`, `docs/placement-rules.md::Host readiness consumer contract`, and the existing tests below. Preserve actual completed slice dependencies. Keep folded capabilities in the evidence packet.
 
 ## Tests
 
