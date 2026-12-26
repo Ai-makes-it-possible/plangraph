@@ -2,7 +2,7 @@
 use pg_hook::pre_push::{self, MANAGED_POLICY, MANAGED_REMOTE};
 use pg_worker_core::writer_publish;
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs,
     io::{Read, Seek, Write},
     path::{Path, PathBuf},
@@ -14,6 +14,9 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const CUSTOM_COMMIT: &str = "custom-commit-msg";
 const CUSTOM_PUSH: &str = "custom-pre-push";
 const INPUT_LIMIT: u64 = 1024 * 1024;
+const DOCS_BIN: &str = "PG_CHANGELOG_DOCS_BIN";
+// Leave time for the wrapper to return before the protected legacy hook's 60-second timeout.
+const DOCS_LIMIT: Duration = Duration::from_secs(55);
 
 /// Check the installed hook name without resolving the executable link.
 pub(super) fn invoked_as(name: &str) -> bool {
@@ -218,6 +221,14 @@ pub(super) fn custom_commit() -> Result<()> {
 /// Warm protected policy before letting the legacy pre-push invoke its bounded Rust child.
 pub(super) fn push() -> Result<i32> {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    if let [mode, flags @ ..] = arguments.as_slice() {
+        if mode == "--check-changelog-docs" {
+            return changelog_docs(flags);
+        }
+        if mode == "--check-prepared-changelog-docs" {
+            return prepared_changelog_docs(flags);
+        }
+    }
     let [remote, _] = arguments.as_slice() else {
         return Err("invalid pre-push invocation".into());
     };
@@ -287,11 +298,61 @@ pub(super) fn push() -> Result<i32> {
         .args(&arguments)
         .env_remove(MANAGED_REMOTE)
         .env_remove(MANAGED_POLICY)
+        .env_remove("PG_POLICY_BIN")
+        // Protected legacy hooks select the Rust step through the compatibility wrapper.
+        .env(DOCS_BIN, std::env::current_exe()?)
         .env(MANAGED_REMOTE, remote);
     if let Some(preparation) = &prepared {
         legacy.env(MANAGED_POLICY, preparation.record());
     }
     replay(&mut legacy, &input)
+}
+
+/// Apply the advisory deadline without changing the status of strict wrapper callers.
+fn changelog_docs(flags: &[OsString]) -> Result<i32> {
+    let warn_only = matches!(flags, [base, _, head, _, warn]
+        if base == "--base" && head == "--head" && warn == "--warn-only");
+    if warn_only && std::env::var_os(MANAGED_POLICY).is_some() {
+        return Ok(pre_push::warn_changelog_docs(
+            Command::new(std::env::current_exe()?)
+                .arg("--check-prepared-changelog-docs")
+                .args(flags),
+            DOCS_LIMIT,
+        ));
+    }
+    // An unprepared checkout, or a later preflight checker, uses its usual policy.
+    let repo = std::env::current_dir()?;
+    let python = writer_publish::python_interpreter(&repo, None)?;
+    let mut command = Command::new(python);
+    command
+        .arg(repo.join("tools/check_changelog_docs.py"))
+        .args(flags)
+        .env_remove(DOCS_BIN);
+    if warn_only {
+        return Ok(pre_push::warn_changelog_docs(&mut command, DOCS_LIMIT));
+    }
+    let status = command.status()?;
+    Ok(status.code().unwrap_or(1))
+}
+
+/// Verify the private record and run policy within the same advisory deadline.
+fn prepared_changelog_docs(flags: &[OsString]) -> Result<i32> {
+    let repo = std::env::current_dir()?;
+    let base = writer_publish::resolve_protected_base(&repo)?;
+    let record = std::env::var_os(MANAGED_POLICY).ok_or("missing protected policy record")?;
+    let policy = writer_publish::prepared_policy_executable(&repo, &base, Path::new(&record))?;
+    let mut command = Command::new(policy);
+    command
+        .arg("--check-changelog-docs")
+        .args(flags)
+        .env("GIT_NO_REPLACE_OBJECTS", "1");
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(command.exec().into())
+    }
+    #[cfg(not(unix))]
+    Ok(command.status()?.code().unwrap_or(1))
 }
 
 /// Match the legacy hook's Cargo bin lookup for non-login shells.

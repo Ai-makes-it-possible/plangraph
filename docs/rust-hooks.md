@@ -80,8 +80,9 @@ The file-size boundary fixtures in `rust/pg-policy/tests/pushed_tree.rs` run the
 pre-push hook with a committed source cap of 1,000 lines in the temporary
 repository. The hook accepts a 1,000-line source file and refuses a 1,001-line
 source file at that cap, even when the pushing checkout exempts the larger file.
-The pre-push fixtures supply the Cargo-built `pg-policy` binary, the full hook tests a stand-in through
-`PG_CHANGELOG_DOCS_BIN`: the changelog check has 60 seconds, too few for the nested Cargo build it would start.
+The managed hook runs the warn-only changelog check in Rust and uses the prepared policy after verifying its record and digest.
+The installed hook sets the legacy wrapper's binary selection. The Rust child warns on timeout within the legacy hook's 60-second limit.
+Standalone hook fixtures supply a prebuilt policy through the compatibility wrapper.
 
 The `git_install` pre-push fixture holds a managed target's exclusive lease and sets
 `PLANGRAPH_CARGO_LEASE_WAIT_SECS=1`, so the hook's refusal of a held lease is seen after one

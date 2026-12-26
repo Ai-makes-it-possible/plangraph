@@ -2,7 +2,7 @@
 use serde_json::Value;
 use std::{
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
@@ -14,6 +14,15 @@ pub use protected::{
     prepare_publication, private_remote, publication_git, python_interpreter,
     resolve_protected_base,
 };
+
+/// Resolve the verified prepared executable for an advisory check of the outgoing range.
+pub fn prepared_policy_executable(
+    repository: &Path,
+    base: &str,
+    preparation: &Path,
+) -> Result<PathBuf, String> {
+    protected::verify_preparation(repository, base, preparation).map(|record| record.executable)
+}
 
 pub const WRITER_MODEL: &str = "PG_WRITER_MODEL";
 pub const WRITER_RUN_ID: &str = "PG_WRITER_RUN_ID";

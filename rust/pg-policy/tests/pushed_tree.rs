@@ -75,7 +75,12 @@ fn hook(root: &Path, heads: &[&str], preflight: bool) -> Output {
         bin.path(),
         "plangraph",
         r#"#!/bin/sh
-[ "$#" -eq 5 ] && [ "$1" = pre-push-open-pr ] || exit 2
+[ "$1" = pre-push-open-pr ] || exit 2
+if [ "$2" = --changelog-docs ]; then
+    PG_PUSH_DOCS_PYTHON="$3" PG_PUSH_DOCS_WRAPPER="$4" PG_PUSH_BASE="$5" PG_PUSH_HEAD="$6" \
+        exec "$PG_PUSH_FIXTURE" --ignored --exact invoke_linked_open_pr_check --nocapture
+fi
+[ "$#" -eq 5 ] || exit 2
 PG_PUSH_REF="$2" PG_PUSH_OLD="$3" PG_PUSH_BASE="$4" PG_PUSH_HEAD="$5" \
     exec "$PG_PUSH_FIXTURE" --ignored --exact invoke_linked_open_pr_check --nocapture
 "#,
@@ -128,9 +133,21 @@ fn invoke_linked_open_pr_check() {
     if std::env::var_os("PG_PUSH_FIXTURE").is_none() {
         return;
     }
-    let args = ["PG_PUSH_REF", "PG_PUSH_OLD", "PG_PUSH_BASE", "PG_PUSH_HEAD"]
-        .map(|key| std::env::var(key).unwrap());
-    std::process::exit(pg_hook::pre_push::run(&args));
+    let get = |key| std::env::var(key).unwrap();
+    let base = get("PG_PUSH_BASE");
+    let head = get("PG_PUSH_HEAD");
+    let code = if let Ok(python) = std::env::var("PG_PUSH_DOCS_PYTHON") {
+        pg_hook::pre_push::run(&[
+            "--changelog-docs".into(),
+            python,
+            get("PG_PUSH_DOCS_WRAPPER"),
+            base,
+            head,
+        ])
+    } else {
+        pg_hook::pre_push::run(&[get("PG_PUSH_REF"), get("PG_PUSH_OLD"), base, head])
+    };
+    std::process::exit(code);
 }
 
 #[test]

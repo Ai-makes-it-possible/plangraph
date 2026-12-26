@@ -1,0 +1,1 @@
+- Reuse the prepared policy for managed pre-push changelog checks and warn when the advisory check times out.

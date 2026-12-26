@@ -77,11 +77,11 @@ pub fn is_managed_repository(repository: &Path) -> bool {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Record {
+pub(super) struct Record {
     repository: PathBuf,
     checkout: PathBuf,
     base: String,
-    executable: PathBuf,
+    pub(super) executable: PathBuf,
     digest: String,
 }
 
@@ -298,11 +298,11 @@ pub fn check_prepared(
 }
 
 /// Check the record against this repository, the pinned base and the staged executable.
-fn verify_preparation(repository: &Path, base: &str, path: &Path) -> Result<Record, String> {
+pub(super) fn verify_preparation(repo: &Path, base: &str, path: &Path) -> Result<Record, String> {
     let refusal = "missing or stale protected policy; retry with the managed pre-push hook";
     let bytes = fs::read(path).map_err(|_| refusal)?;
     let record: Record = serde_json::from_slice(&bytes).map_err(|_| refusal)?;
-    if record.repository != git_identity(repository)?
+    if record.repository != git_identity(repo)?
         || record.base != base
         || record.checkout.join(".git/writer-policy.json") != path
         || git_text(&record.checkout, &["rev-parse", "HEAD"])

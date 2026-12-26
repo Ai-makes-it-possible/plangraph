@@ -8,7 +8,7 @@ use pg_worker_core::writer_publish;
 use serde::Deserialize;
 use std::{
     collections::BTreeSet,
-    io,
+    io::{self, Write},
     path::Path,
     process::{Command, Output, Stdio},
     time::{Duration, Instant},
@@ -117,6 +117,18 @@ pub fn run_with_prior_ci(
             return 0;
         }
         [mode, rest @ ..] if mode == "--snapshot" => return snapshot::run(rest),
+        [mode, python, wrapper, base, head] if mode == "--changelog-docs" => {
+            return warn_changelog_docs(
+                Command::new(python).arg(wrapper).args([
+                    "--base",
+                    base,
+                    "--head",
+                    head,
+                    "--warn-only",
+                ]),
+                Duration::from_secs(60),
+            );
+        }
         // Older hook checkouts pass the interpreter and gate path to the same entry point.
         [remote, oid, _, _, base, head] => return run_push(remote, oid, base, head, &prior_ci),
         args => args,
@@ -126,6 +138,30 @@ pub fn run_with_prior_ci(
         return 2;
     };
     run_push(remote_ref, remote_oid, base, head, &prior_ci)
+}
+
+/// Show advisory diagnostics on stderr and report deadline expiry as a warning.
+pub fn warn_changelog_docs(command: &mut Command, timeout: Duration) -> i32 {
+    let deadline = Instant::now() + timeout;
+    match pg_worker_core::host_command::capture_with_environment_until(
+        command.stdin(Stdio::null()),
+        deadline,
+    ) {
+        Ok(output) => {
+            let mut stderr = io::stderr().lock();
+            let _ = stderr.write_all(&output.stdout);
+            let _ = stderr.write_all(&output.stderr);
+            if !output.status.success() {
+                let _ = writeln!(
+                    stderr,
+                    "warning: check-changelog-docs exited with {}",
+                    output.status
+                );
+            }
+        }
+        Err(error) => eprintln!("warning: check-changelog-docs: {error}"),
+    }
+    0
 }
 
 /// Check one destination after whitespace and trailers have passed.

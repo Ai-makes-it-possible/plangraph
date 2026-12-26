@@ -266,16 +266,7 @@ def changelog_docs_warn(base, head):
     """tools/check_changelog_docs.py --warn-only on base..head (the pushed sha): never refuses (D-653)."""
     if not CHANGELOG_DOCS.is_file():
         return
-    r = subprocess.run(
-        [PYTHON, str(CHANGELOG_DOCS), "--base", base, "--head", head, "--warn-only"],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    if r.stdout:
-        sys.stderr.write(r.stdout)
-    if r.stderr:
-        sys.stderr.write(r.stderr)
+    subprocess.run(["plangraph", "pre-push-open-pr", "--changelog-docs", PYTHON, f"{CHANGELOG_DOCS}", base, head])
 
 
 def python_interpreter(root):
