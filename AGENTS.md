@@ -62,7 +62,8 @@ run in parallel and merge automatically when the queue's required checks are gre
   Muse Ember reviews first, then Gemini when it has quota. When both are unavailable, Claude Sonnet 5.6
   at high effort reviews what GPT wrote and GPT 6.2 Sol what Claude wrote. Never wait for a model without quota.
   Nobody reads a commit of the own family. Where GPT and Claude both wrote, each reads the commits of the
-  other and together they cover the whole diff; a merge with own changes goes to a third family (D-7827).
+  other. A merge resolved by hand counts as a commit of the one who resolved it. The votes of a mixed head
+  together cover the whole diff and every guarded path (D-7827, D-7828).
   Require a delta vote for a strict fix tail.
 - D-7757 extends D-7658. Land a planned addition to a guarded list without asking the owner when its plan item predates
   the work, it serves the intent above, CI is green, and an independent other-family review has no HIGH on the exact head.
