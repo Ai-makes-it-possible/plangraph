@@ -1,3 +1,4 @@
 - Enforce the feeder's live writer cap at dispatch, stop native review retries on a test-evidence setup gap, recognize unknown-model refusals, and add bounded single-leg recovery probes, native first-turn liveness evidence and review route probe ages.
 - Use the routing ledger for recovery and first-success evidence, preserve in-flight bookings, and carry test gaps through split reviews.
 - Count launcher PIDs hidden by procfs, publish native drive reservations under the admission lock, and retry split reviews with unfilled scopes.
+- Preserve native writer and batch cancellations during drive reservation and startup refusal.

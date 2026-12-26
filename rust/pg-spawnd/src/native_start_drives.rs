@@ -28,6 +28,7 @@ pub(super) fn reserve_drives(
 }
 
 /// Hold the admission lock across both the inventory read and its durable reservation.
+/// Propagate an interrupted reservation without recording disk pressure.
 fn reserve_drives_with(
     state: &Path,
     path: &Path,
@@ -43,7 +44,11 @@ fn reserve_drives_with(
     record["cargo_build"] = json!(placement);
     super::commands::mark_process(record);
     pg_worker_core::run::lifecycle::publish(state, path, record).map_err(|error| {
-        format!("disk_low: could not publish writer drive reservation: {error}")
+        if error.kind() == io::ErrorKind::Interrupted {
+            error.to_string()
+        } else {
+            format!("disk_low: could not publish writer drive reservation: {error}")
+        }
     })?;
     // A concurrent cancellation can win over a running snapshot in the lifecycle writer.
     if !pg_spawnd::record_file::read_json(path).is_ok_and(|saved| {
@@ -51,7 +56,7 @@ fn reserve_drives_with(
             && saved["cwd"] == record["cwd"]
             && saved["cargo_build"] == record["cargo_build"]
     }) {
-        return Err("disk_low: writer drive reservation is no longer active".into());
+        return Err("writer drive reservation is no longer active".into());
     }
     Ok(())
 }

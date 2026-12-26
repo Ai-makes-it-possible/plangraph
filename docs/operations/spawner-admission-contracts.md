@@ -23,3 +23,8 @@ Freshness admission and refused-worktree cleanup use the shared checkout Git env
 Native lane admission and package placement share versioned batch decoding and
 card membership validation. Malformed assigned keys refuse the launch before
 the fixture requirement is evaluated.
+
+Native writers and batches publish startup cancellations, drive reservations,
+and startup refusals under the same lifecycle journal lock. This also applies
+when the cancellation arrives through the legacy projection command. A settled
+startup cancellation keeps its terminal receipt and stops further startup writes.
