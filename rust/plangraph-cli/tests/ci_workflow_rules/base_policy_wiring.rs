@@ -61,6 +61,7 @@ fn merge_group(base: &str, head: &str, temp: &Path) -> Context {
     let reuse = "github.event_name == 'pull_request' && github.event.pull_request.base.ref == github.event.repository.default_branch && github.event.pull_request.head.repo.id == github.event.repository.id";
     for (name, value) in [
         (reuse, "false"),
+        ("github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.full", "false"),
         (
             "github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha",
             head,

@@ -54,8 +54,13 @@ impl<G: Github, F: FnMut(&mut Task) -> Result<bool>, C: FnMut(&str) -> Result<bo
         };
         self.gh.run_verb(run, verb)
     }
-    fn fix_task_key(&self, _run: u64, episode: u32, diagnosis: &Diagnosis) -> Result<String> {
+    /// Reuse the scan incident for a full baseline when recovery needs a fix.
+    fn fix_task_key(&self, run: u64, episode: u32, diagnosis: &Diagnosis) -> Result<String> {
         let tasks = super::load_tasks(&self.dir.join("tasks.jsonl"))?;
+        let baseline = super::main_coverage::key(&self.repo, run);
+        if tasks.contains_key(&baseline) {
+            return Ok(baseline);
+        }
         let (job, test) = fix_key::diagnosed_failure(diagnosis);
         let (key, existing) = fix_key::observed_key(&self.repo, "main", job, test, &tasks);
         if episode == 0 || existing {
@@ -64,12 +69,19 @@ impl<G: Github, F: FnMut(&mut Task) -> Result<bool>, C: FnMut(&str) -> Result<bo
             Ok(format!("{key}-e{episode}"))
         }
     }
+    /// Preserve a run-scoped baseline incident and otherwise deliver the ordinary fix task.
     fn fix_task(&mut self, run: u64, episode: u32, diagnosis: &Diagnosis) -> Result<String> {
         let (job, test) = fix_key::diagnosed_failure(diagnosis);
         let key = self.fix_task_key(run, episode, diagnosis)?;
         let task_path = self.dir.join("tasks.jsonl");
         let mut tasks = super::load_tasks(&task_path)?;
         let old = tasks.get(&key).cloned();
+        if old
+            .as_ref()
+            .is_some_and(|task| task.job == super::main_coverage::JOB)
+        {
+            return Ok(key);
+        }
         let mut task = Task {
             key: key.clone(),
             head: "main".into(),
@@ -98,7 +110,15 @@ impl<G: Github, F: FnMut(&mut Task) -> Result<bool>, C: FnMut(&str) -> Result<bo
         }
         Ok(key)
     }
+    /// Retire the ordinary main fix after recovery.
     fn close_fix_task(&mut self, key: &str) -> Result<bool> {
+        // A green push verdict need not have run the full suite. Leave this incident for the fixer.
+        if super::load_tasks(&self.dir.join("tasks.jsonl"))?
+            .get(key)
+            .is_some_and(|task| task.job == super::main_coverage::JOB)
+        {
+            return Ok(true);
+        }
         let keeper_key = super::load_tasks(&self.dir.join("tasks.jsonl"))?
             .get(key)
             .and_then(|t| t.keeper_key.clone())

@@ -7,6 +7,8 @@ use std::process::Command;
 #[path = "../../../test_support/ci_workflow_selection.rs"]
 pub(super) mod selector_replay;
 use selector_replay::SUITES;
+#[path = "main_full_dispatch.rs"]
+mod main_full_dispatch;
 #[path = "queue_selection.rs"]
 mod queue_selection;
 const TIER_OUTPUTS: [(&str, &str); 5] = [
@@ -60,6 +62,18 @@ fn gate_command(
         needs[job] = json!({"result": "success"});
     }
     needs["rust-test"] = json!({"result": archive});
+    if event == "schedule" && outputs["full"] == "true" {
+        for job in [
+            "helper",
+            "rust-lint",
+            "rust-cross",
+            "rust-worker-guard",
+            "rust-windows",
+            "rust-windows-core",
+        ] {
+            needs[job] = json!({"result": "success"});
+        }
+    }
     if outputs["pytest-postgres"] == "true" {
         needs["postgres-fixtures"] = json!({"result": "success"});
     }

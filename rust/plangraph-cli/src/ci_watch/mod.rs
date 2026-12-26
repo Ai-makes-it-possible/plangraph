@@ -13,6 +13,7 @@ pub(crate) mod keeper;
 #[cfg(test)]
 mod ledger_tests;
 pub(crate) mod logs;
+pub(crate) mod main_coverage;
 pub mod main_freeze;
 pub mod main_freeze_gh;
 #[cfg(test)]
@@ -45,7 +46,6 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
-
 type Result<T> = std::result::Result<T, String>;
 /// One failing run that matched an existing fix task.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]

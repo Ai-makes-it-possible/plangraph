@@ -1,6 +1,6 @@
 name: tests
 run-name: >-
-  ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) && format('PR metadata check {0}', github.run_id) || (github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) && format('Draft lane check {0}', github.run_id) || github.event.action == 'labeled' && format('Label check {0}', github.run_id) || github.event.action == 'opened' && format('PR open check {0}', github.run_id) || format('Tests: {0}', github.event.pull_request.title || github.ref_name) }}
+  ${{ ((github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full)) && github.ref == 'refs/heads/main') && 'Main full coverage' || github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) && format('PR metadata check {0}', github.run_id) || (github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base) && format('Draft lane check {0}', github.run_id) || github.event.action == 'labeled' && format('Label check {0}', github.run_id) || github.event.action == 'opened' && format('PR open check {0}', github.run_id) || format('Tests: {0}', github.event.pull_request.title || github.ref_name) }}
 
 on:
   pull_request:
@@ -12,6 +12,11 @@ on:
   schedule:
     - cron: '0 */6 * * *'
   workflow_dispatch:
+    inputs:
+      full:
+        description: Run all suites on main, including Windows
+        type: boolean
+        default: false
 
 # The merge queue selects by its committed range, with full coverage for shared or unknown inputs.
 # PRs, main pushes and manual dispatches use the event-based selector, which can select full CI for train or ci-full PRs and eligible
@@ -245,6 +250,7 @@ jobs:
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          MAIN_FULL: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.full }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_ACTION: ${{ github.event.action }}
           # The current Rust cache keys; the restore and save steps of the Rust jobs alias these lines.
@@ -256,7 +262,7 @@ jobs:
           CACHE_KEY_RUST_CROSS: &cache-key-rust-cross rust-cross-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
         run: |
           trap 'echo "Select test suites ran ${SECONDS}s" >&2' EXIT
-          # A historical Python gate still needs the legacy Windows legs.
+          # A pre-Rust base still requires its Windows evidence. Preserve its gate input.
           if [ -z "${CI_BASE_POLICY:-}" ] && [ "${{ github.event_name }}" != workflow_dispatch ] &&
             [ -n "$BASE_SHA" ] && [[ ! "$BASE_SHA" =~ ^0+$ ]]; then
             echo "windows-required=true" >> "$GITHUB_OUTPUT"
@@ -305,13 +311,14 @@ jobs:
             fi
           elif [ "${{ github.event_name }}" = schedule ]; then
             if gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/statuses?per_page=100" > "$RUNNER_TEMP/statuses.json" &&
-              gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?head_sha=$HEAD_SHA&status=success&per_page=100" > "$RUNNER_TEMP/runs.json"; then
+              gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?head_sha=$HEAD_SHA&per_page=100" > "$RUNNER_TEMP/runs.json"; then
               extra=(--statuses "$RUNNER_TEMP/statuses.json" --runs "$RUNNER_TEMP/runs.json" --repo-id "$GITHUB_REPOSITORY_ID")
             fi
           fi
           args=(--event "${{ github.event_name }}"
             --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS"
             --base "$BASE_SHA" --head "$HEAD_SHA" "${extra[@]}")
+          if [ "${MAIN_FULL:-}" = true ]; then args+=(--main-full); fi
           # A base that predates range selection judges only a full merge group; the gate tests the same.
           if [[ "${{ github.event_name }}" == merge_group ]] &&
             ! git --no-replace-objects grep -q '^// Queue coverage policy version 1\.$' "$BASE_SHA" -- rust/plangraph-cli/src/ci_select/selection.rs &&
@@ -1958,7 +1965,7 @@ jobs:
   rust-windows:
     name: 'Rust spawner and worker core tests on Windows'
     needs: select
-    if: needs.select.outputs.windows-required == 'true' && needs.select.outputs.rust == 'true'
+    if: needs.select.outputs.windows-required == 'true' && needs.select.outputs.rust == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full))
     runs-on: ${{ vars.CI_SELF_HOSTED_WIN == '1' && vars.CI_WIN_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_WIN_RUNNER_LABELS) || 'windows-latest' }}
     timeout-minutes: 45
     defaults:
@@ -2030,7 +2037,7 @@ jobs:
   rust-windows-core:
     name: 'Rust pg-worker-core tests on Windows'
     needs: select
-    if: needs.select.outputs.windows-required == 'true' && needs.select.outputs.rust == 'true' && needs.select.outputs.affected != 'true'
+    if: needs.select.outputs.windows-required == 'true' && needs.select.outputs.rust == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full)) && needs.select.outputs.affected != 'true'
     runs-on: ${{ vars.CI_SELF_HOSTED_WIN == '1' && vars.CI_WIN_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_WIN_RUNNER_LABELS) || 'windows-latest' }}
     timeout-minutes: 45
     defaults:
@@ -2411,6 +2418,7 @@ jobs:
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          MAIN_FULL: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.full }}
           SELECT_FULL: ${{ needs.select.outputs.full }}
           SELECT_AFFECTED: ${{ needs.select.outputs.affected }}
           SELECT_TESTED: ${{ needs.select.outputs.tested }}
@@ -2425,6 +2433,7 @@ jobs:
           set -euo pipefail
           args=(--needs "$NEEDS_JSON" --event "$EVENT"
             --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS")
+          if [ "${MAIN_FULL:-}" = true ]; then args+=(--main-full); fi
           if [ -n "${SELECT_DOCS_ONLY_HEAD:-}" ]; then
             if [ -n "${CI_BASE_DOCS_POLICY:-}" ]; then
               "$CI_BASE_DOCS_POLICY" --docs-only-gate "$EVENT" "$BASE_SHA" "$HEAD_SHA" "$NEEDS_JSON"
@@ -2609,11 +2618,23 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/statuses/$PR_HEAD" -f state="$RESULT" -f context=train-ci \
             -f description="$GITHUB_SHA pr $PR_NUMBER run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
       - name: Record main coverage
-        if: ${{ success() && (github.event_name == 'merge_group' || github.event_name == 'schedule') && needs.select.outputs.docs-only-head == '' && needs.select.outputs.schedule-idle != 'true' }}
+        if: ${{ always() && !cancelled() && (github.event_name == 'merge_group' || ((github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full)) && github.ref == 'refs/heads/main')) && needs.select.outputs.docs-only-head == '' && needs.select.outputs.schedule-idle != 'true' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          COVERAGE: ${{ needs.select.outputs.full == 'true' && 'full' || 'selected' }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+          RESULT: ${{ job.status == 'success' && 'success' || 'failure' }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=success -f context=ci-main-coverage \
-            -f description="$COVERAGE run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
+          set -euo pipefail
+          # Queue runs already have the base binary. An older base emits no receipt.
+          if [ -n "${CI_BASE_POLICY:-}" ]; then
+            policy=("$CI_BASE_POLICY")
+          elif [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            exit 0
+          else
+            policy=(cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph --)
+          fi
+          text=$(env -u GH_TOKEN "${policy[@]}" ci main-coverage --needs "$NEEDS_JSON" \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT")
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$RESULT" -f context=ci-main-coverage \
+            -f description="$text"

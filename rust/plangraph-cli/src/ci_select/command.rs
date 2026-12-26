@@ -56,7 +56,7 @@ pub(super) fn write_selection(
 pub(super) fn select_args(argv: &[String]) -> Result<Args<'_>, String> {
     Args::parse(
         argv,
-        &["affected", "full", "files", "json"],
+        &["affected", "full", "files", "json", "main-full"],
         &[
             "base",
             "head",
@@ -222,6 +222,9 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
         eprintln!("Scheduled full suite skipped: main is unchanged since its last green full run ({head})");
         report.push_str("schedule-idle=true\n");
     }
+    if args.main_baseline() && !schedule_idle {
+        report.push_str("windows-required=true\n");
+    }
     if args.has("event") {
         report.push_str(&format!("tree-guard-mode={guard_mode}\n"));
     }
@@ -248,27 +251,6 @@ pub(super) fn selection_mode(args: &Args<'_>, candidate: bool) -> (bool, bool) {
         && !force_full
         && (args.has("affected") || (args.has("event") && !candidate));
     (candidate || force_full, affected)
-}
-
-/// Print evidence for a matching tree when suites ran in this workflow.
-fn ci_full(argv: &[String]) -> Result<(), String> {
-    let args = Args::parse(
-        argv,
-        &[],
-        &["run-id", "attempt", "tested-tree", "head-tree"],
-    )?;
-    if env::var("CI_REUSED_FULL").as_deref() == Ok("true") {
-        return Err("this run reused a dispatch; no evidence posted".into());
-    }
-    let text = evidence::describe(
-        args.required("run-id")?,
-        args.required("attempt")?,
-        args.required("tested-tree")?,
-        args.required("head-tree")?,
-    )
-    .ok_or("the tested tree is not the head tree; no evidence posted")?;
-    println!("{text}");
-    Ok(())
 }
 
 /// Return a selection with no heavy jobs only after verifying the dispatch.
@@ -343,7 +325,7 @@ fn landing_fixture_executable(args: &[String]) -> Result<(), String> {
 /// Dispatch CI workflow commands and preserve their pass or fail exit status.
 pub(super) fn run(argv: &[String]) -> i32 {
     let Some((command, args)) = argv.split_first() else {
-        eprintln!("usage: plangraph ci select|select-by-base|ui-check|gate|repository-guards|writer-gates|ci-full|reuse-full|run-affected-rust|entry-set|part-cost");
+        eprintln!("usage: plangraph ci select|select-by-base|ui-check|gate|repository-guards|writer-gates|ci-full|main-coverage|reuse-full|run-affected-rust|entry-set|part-cost");
         return 1;
     };
     let root = Path::new(".");
@@ -359,7 +341,8 @@ pub(super) fn run(argv: &[String]) -> i32 {
         }
         "repository-guards" => super::repository_guards::run(root, args),
         "writer-gates" => crate::writer_gates::run(root, args),
-        "ci-full" => ci_full(args),
+        "ci-full" => evidence::ci_full(args),
+        "main-coverage" => super::coverage::record(args),
         "reuse-full" => reuse_full(root, args),
         "part-cost" => facts::record_cost(args),
         "data" => facts::data(args),

@@ -120,7 +120,7 @@ workflow reads an output the base program does not know, such as a new suite, an
 When `select` compiles the base, it builds into `ci-shared-target` in the runner's temporary folder,
 copies the binary out, records its digest and uploads it. A head build for the selection uses the same folder and so
 reuses the compiled dependencies. Cargo judges workspace crates by mtime, and the head checkout is
-older than the base outputs, so the step touches every tracked file first.
+older than the base outputs, so the step touches every tracked file first. A merge group binds the main dispatch input to false.
 
 ## A push that skips the suites
 

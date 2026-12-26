@@ -128,7 +128,7 @@ its branch and its queue entry are gone, plus GitHub's answer time.
 ## Main-freeze handler and batch failures
 
 `plangraph ci-watch --keeper --main-freeze` (the supplied `pg-ci-watch` service runs exactly this; without `--keeper` fix tasks stay local and are not defined or cancelled in the keeper) acts on the runs `plangraph main-state` names as blocking (docs/ci-parallel.md).
-When main reads green, it closes outstanding main fixes from both the scan and main-freeze.
+When main reads green, it closes ordinary main fixes. A red full main run opens one run-scoped incident with its failing tests, which main-freeze reuses.
 The recovery table, one action per ref at a time, with a budget persisted per run in `main-freeze.json`:
 
 | Blocking run | Action |

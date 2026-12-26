@@ -15,8 +15,6 @@ static TRAIN_CI: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\A([0-9a-f]{40}) pr ([1-9][0-9]*) run ([1-9][0-9]*) attempt ([1-9][0-9]*)\z")
         .unwrap()
 });
-static MAIN_FULL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\Afull run ([1-9][0-9]*) attempt ([1-9][0-9]*)\z").unwrap());
 
 /// Select the newest recorded GitHub status in a context by its numeric ID.
 fn newest<'a>(statuses: &'a [Value], context: &str) -> Option<&'a Value> {
@@ -84,36 +82,70 @@ pub(super) fn main_has_full(statuses: &[Value], runs: &Value, head: &str, reposi
     if repository == 0 || !super::is_full_sha(head) {
         return false;
     }
-    let known = statuses.iter().filter_map(|status| {
-        if status["context"] != "ci-main-coverage"
-            || status["state"] != "success"
-            || status["creator"]["id"].as_u64() != Some(crate::land::main_gh::ci_publisher())
-        {
-            return None;
-        }
-        let receipt = MAIN_FULL.captures(status["description"].as_str()?)?;
-        Some((
-            receipt[1].parse::<u64>().ok()?,
-            receipt[2].parse::<u64>().ok()?,
-        ))
-    });
     let Some(rows) = runs["workflow_runs"].as_array() else {
         return false;
     };
-    let proven: std::collections::BTreeSet<_> = known.collect();
+    let today = chrono::Utc::now().date_naive();
+    let mut red = rows.iter().filter(|run| {
+        run["head_sha"] == head && main_baseline(run, repository) && crate::ci_watch::failed(run)
+    });
+    let Some(latest_red) = red.try_fold(None, |latest, run| {
+        Some(std::cmp::max(latest, Some(started(run)?)))
+    }) else {
+        return false;
+    };
     rows.iter().any(|run| {
-        matches!(run["event"].as_str(), Some("merge_group" | "schedule"))
-            && (run["event"] != "schedule" || run["head_branch"] == "main")
-            && run["head_sha"] == head
-            && workflow_path(run) == WORKFLOW
-            && run["repository"]["id"].as_u64() == Some(repository)
-            && run["head_repository"]["id"].as_u64() == Some(repository)
-            && run["status"] == "completed"
-            && run["conclusion"] == "success"
-            && run["id"]
-                .as_u64()
-                .zip(run["run_attempt"].as_u64())
-                .is_some_and(|attempt| proven.contains(&attempt))
+        started(run).is_some_and(|time| {
+            time.date_naive() == today && latest_red.is_none_or(|red| time > red)
+        }) && run_has_full(statuses, run, head, repository)
+    })
+}
+
+/// Parse the start of the exact attempt in UTC for chronological comparison.
+pub(crate) fn started(run: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::parse_from_rfc3339(run["run_started_at"].as_str()?)
+        .ok()
+        .map(|time| time.with_timezone(&chrono::Utc))
+}
+
+/// Identify the dedicated full workflow, even if selection or receipt publication failed.
+pub(crate) fn main_baseline(run: &Value, repository: u64) -> bool {
+    run["head_branch"] == "main"
+        && matches!(
+            run["event"].as_str(),
+            Some("schedule" | "workflow_dispatch")
+        )
+        && run["display_title"] == "Main full coverage"
+        && same_workflow(run, repository)
+}
+
+/// Bind a run to the tests workflow and both repository IDs.
+fn same_workflow(run: &Value, repository: u64) -> bool {
+    repository > 0
+        && workflow_path(run) == WORKFLOW
+        && run["repository"]["id"].as_u64() == Some(repository)
+        && run["head_repository"]["id"].as_u64() == Some(repository)
+}
+
+/// Confirm the receipt of one successful and current attempt on the supplied commit.
+pub(crate) fn run_has_full(statuses: &[Value], run: &Value, head: &str, repository: u64) -> bool {
+    if !super::is_full_sha(head)
+        || run["head_sha"] != head
+        || !main_baseline(run, repository)
+        || run["status"] != "completed"
+        || run["conclusion"] != "success"
+    {
+        return false;
+    }
+    let attempt = run["id"].as_u64().zip(run["run_attempt"].as_u64());
+    statuses.iter().any(|status| {
+        status["context"] == "ci-main-coverage"
+            && status["state"] == "success"
+            && status["creator"]["id"].as_u64() == Some(crate::land::main_gh::ci_publisher())
+            && status["description"]
+                .as_str()
+                .and_then(super::coverage::full_attempt)
+                .is_some_and(|proven| Some(proven) == attempt)
     })
 }
 
@@ -188,4 +220,24 @@ pub(super) fn duplicate<'a>(
 pub(super) fn describe(run: &str, attempt: &str, tested: &str, head: &str) -> Option<String> {
     (!tested.is_empty() && tested == head)
         .then(|| format!("run {run} attempt {attempt} tree {tested}"))
+}
+/// Print evidence for a matching tree when suites ran in this workflow.
+pub(super) fn ci_full(argv: &[String]) -> Result<(), String> {
+    let args = super::args::Args::parse(
+        argv,
+        &[],
+        &["run-id", "attempt", "tested-tree", "head-tree"],
+    )?;
+    if std::env::var("CI_REUSED_FULL").as_deref() == Ok("true") {
+        return Err("this run reused a dispatch; no evidence posted".into());
+    }
+    let text = describe(
+        args.required("run-id")?,
+        args.required("attempt")?,
+        args.required("tested-tree")?,
+        args.required("head-tree")?,
+    )
+    .ok_or("the tested tree is not the head tree; no evidence posted")?;
+    println!("{text}");
+    Ok(())
 }

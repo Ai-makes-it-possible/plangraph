@@ -1,0 +1,8 @@
+["Verified main suite coverage receipts"]
+documentation = "docs/ci-gate.md#queue-and-scheduled-coverage"
+
+["Opt-in full main dispatch"]
+documentation = "docs/ci-gate.md#queue-and-scheduled-coverage"
+
+["Release hold on a failed main baseline"]
+documentation = "docs/ci-gate.md#queue-and-scheduled-coverage"

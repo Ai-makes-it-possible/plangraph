@@ -21,6 +21,8 @@ pub(super) use health_checks::UnitBaseline;
 use health_checks::{binary_health, health_within, retry, spawn_health, wait_for, KEEPER_START};
 #[path = "rollout_cli.rs"]
 mod cli;
+#[path = "rollout_ci.rs"]
+mod full_ci;
 #[path = "rollout_markers.rs"]
 mod markers;
 #[path = "rollout_preflight.rs"]

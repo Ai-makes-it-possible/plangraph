@@ -5,6 +5,8 @@ use std::process::{Command, Output};
 use pg_worker_core::git_test_support::command as git_command;
 use serde_json::Value;
 
+#[path = "ci_select_entry/coverage.rs"]
+mod coverage;
 #[path = "ci_select_entry/execute.rs"]
 mod execute;
 #[path = "ci_select_entry/inventory.rs"]

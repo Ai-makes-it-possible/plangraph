@@ -74,6 +74,13 @@ impl<'a> Args<'a> {
         })
     }
 
+    /// Whether the run must cover every suite on main, including native Windows.
+    pub(super) fn main_baseline(&self) -> bool {
+        self.get("head-ref") == "main"
+            && (self.get("event") == "schedule"
+                || (self.get("event") == "workflow_dispatch" && self.has("main-full")))
+    }
+
     /// Evaluate the full-coverage rule only for explicitly supplied events.
     pub(super) fn candidate(&self) -> Result<bool, String> {
         let event = self.get("event");
@@ -82,11 +89,7 @@ impl<'a> Args<'a> {
                 .map_err(|_| "--labels must be a JSON list")?,
             _ => Vec::new(),
         };
-        Ok(gate::full_required(
-            event,
-            self.get("base-ref"),
-            self.get("head-ref"),
-            &labels,
-        ))
+        Ok(self.main_baseline()
+            || gate::full_required(event, self.get("base-ref"), self.get("head-ref"), &labels))
     }
 }

@@ -357,7 +357,11 @@ fn ci_select_rust_inputs_feed_the_linux_and_windows_workflow_jobs() {
     let jobs = &documents[0]["jobs"];
     for (name, condition) in [
         ("rust", "needs.select.outputs.rust == 'true'"),
-        ("rust-windows", "needs.select.outputs.windows-required == 'true' && needs.select.outputs.rust == 'true'"),
+        ("rust-windows", concat!(
+            "needs.select.outputs.windows-required == 'true' && needs.select.outputs.rust == 'true'",
+            " && github.ref == 'refs/heads/main'",
+            " && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full))"
+        )),
     ] {
         assert_eq!(jobs[name]["needs"].as_str(), Some("select"));
         assert_eq!(jobs[name]["if"].as_str(), Some(condition));

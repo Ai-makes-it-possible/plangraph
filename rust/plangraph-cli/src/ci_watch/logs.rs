@@ -15,17 +15,12 @@ pub(super) fn diagnose_attempt(gh: &mut impl Github, run: u64, attempt: u32) -> 
         )
         .unwrap_or_default();
     let mut found = Diagnosis::default();
-    for job in jobs.iter().filter(|job| job["conclusion"] == "failure") {
+    for job in jobs.iter().filter(|job| super::failed(job)) {
         if let Some(log) = job["id"].as_u64().and_then(|id| gh.log(id).ok()) {
             found.incomplete |= log.contains("[log truncated");
-            let previous = found.tests.len();
-            found.tests.extend(
-                failures(&log)
-                    .into_keys()
-                    .filter(|test| test != JOB_FAILURE)
-                    .map(|test| scrub(&test)),
-            );
-            if found.tests.len() != previous {
+            let tests = named_failures(&log);
+            if !tests.is_empty() {
+                found.tests.extend(tests);
                 continue;
             }
         }

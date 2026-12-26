@@ -173,17 +173,17 @@ a fleet launcher test runs it.
 The two container files of the disposable runner (`setup/runner.Dockerfile`,
 `setup/proxy.Dockerfile`) are compiled into the CLI and are registered too.
 
-Every six hours the schedule runs every suite on the default branch. If a
-successful attempt already recorded full coverage of that exact main commit,
-the workflow reports this in `select` and skips the suite jobs. `ci-gate` still
-runs, reports the idle run and records no coverage. Code merge
-groups and scheduled baselines record `full` or `selected` in
-`ci-main-coverage`, bound to the workflow run and attempt. Proof requires both
-the trusted status and a successful matching attempt. Pushes can still skip
-suites using a successful queue attempt when the cache keys exist. A push that
-reuses coverage publishes no full receipt or full-run timing artifacts.
-The scheduled changelog job skips its range check because the landing checks
-already covered the changed range.
+Every six hours the schedule checks the exact main commit. It idles only with a verified green full attempt
+started on the current UTC day. A new merge or a newer red baseline needs fresh coverage. The tests workflow
+on main accepts a boolean `full` input for the same coverage. Only these full main runs start both Windows jobs.
+Idle runs publish no coverage. The scheduled changelog job relies on the landing checks of the changed range.
+The gate lists each suite by job name and reports failures, skips, cancellations and missing results in the run summary.
+Its `ci-main-coverage` status encodes the suite list and identifies the run and attempt. Only a trusted, complete
+receipt for a successful attempt establishes full coverage. A legacy or unreadable receipt leaves the schedule active.
+Pushes can still reuse successful queue attempts when their caches exist.
+CI Watch files one incident per red full main run, with failure names from its pinned attempt. Host sync uses the existing
+release hold until a later verified green baseline covers the failed commit and is included in the candidate. The active
+release stays in place. The overseer can except the candidate and observed failure with `host-sync --clear-bad` and a reason.
 
 ### Writer gates
 

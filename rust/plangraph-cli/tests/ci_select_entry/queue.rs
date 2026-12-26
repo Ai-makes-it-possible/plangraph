@@ -289,19 +289,28 @@ fn ci_select_schedule_requires_full_attempt_evidence_for_this_head() {
     let root = temp.path();
     let head = "a".repeat(40);
     let moved = "b".repeat(40);
-    for (event, coverage, attempt, sha, idle) in [
-        ("merge_group", "full", 2, head.as_str(), true),
-        ("schedule", "full", 2, head.as_str(), true),
-        ("merge_group", "selected", 2, head.as_str(), false),
-        ("merge_group", "full", 1, head.as_str(), false),
-        ("push", "full", 2, head.as_str(), false),
-        ("schedule", "full", 2, moved.as_str(), false),
+    let today = chrono::Utc::now();
+    let yesterday = today - chrono::Duration::days(1);
+    let all = " suites v1:py,pg,rust,worker,spike,web,ui,help,pfix,lint,cross,test,guard,win,wcore";
+    let partial = " suites v1:py,pg,rust,worker,spike,web,ui,help,pfix,lint,cross,test,guard";
+    let tip = head.as_str();
+    for (event, coverage, attempt, sha, suites, started, idle) in [
+        ("merge_group", "full", 2, tip, "", today, false),
+        ("schedule", "full", 2, tip, "", today, false),
+        ("schedule", "full", 2, tip, all, today, true),
+        ("workflow_dispatch", "full", 2, tip, all, today, true),
+        ("schedule", "full", 2, tip, all, yesterday, false),
+        ("schedule", "full", 2, tip, " suites v1:abc", today, false),
+        ("merge_group", "selected", 2, tip, partial, today, false),
+        ("schedule", "full", 1, tip, all, today, false),
+        ("push", "full", 2, tip, all, today, false),
+        ("schedule", "full", 2, moved.as_str(), all, today, false),
     ] {
         let receipt = json!([{"id": 1, "context": "ci-main-coverage", "state": "success",
-            "creator": {"id": 41898282}, "description": format!("{coverage} run 42 attempt {attempt}")}]);
+            "creator": {"id": 41898282}, "description": format!("{coverage} run 42 attempt {attempt}{suites}")}]);
         let runs = json!({"workflow_runs": [{"id": 42, "run_attempt": 2, "event": event,
-            "head_sha": sha, "head_branch": "main", "repository": {"id": 7}, "head_repository": {"id": 7},
-            "status": "completed", "conclusion": "success", "path": ".github/workflows/tests.yml"}]});
+            "head_sha": sha, "display_title": "Main full coverage", "head_branch": "main", "repository": {"id": 7}, "head_repository": {"id": 7},
+            "status": "completed", "conclusion": "success", "run_started_at": started.to_rfc3339(), "path": ".github/workflows/tests.yml"}]});
         write(root, "statuses.json", &receipt.to_string());
         write(root, "runs.json", &runs.to_string());
         let output = select(

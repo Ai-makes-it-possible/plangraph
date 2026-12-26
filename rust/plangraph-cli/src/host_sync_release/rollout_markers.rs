@@ -91,17 +91,25 @@ pub(super) fn clear(config: &Config, repo: &Path, sha: &str, reason: &str) -> Re
             markers.push(suffix);
         }
     }
+    let full_ci_hold = read_marker(&shared.join(format!("{sha}.held")))?
+        .filter(|marker| super::full_ci::is_hold(marker));
+    if full_ci_hold.is_some() {
+        markers.push("held");
+    }
     if markers.is_empty() {
         return Err("the head has no bad or pending health marker".into());
     }
     let now = chrono::Utc::now();
-    let audit = serde_json::json!({
+    let mut audit = serde_json::json!({
         "head": sha,
         "host": config.host,
         "requested_at": now.to_rfc3339(),
         "reason": redact(reason),
         "markers": markers,
     });
+    if let Some(hold) = full_ci_hold {
+        audit["full_ci_hold"] = serde_json::json!(hold);
+    }
     let audit_path = shared.join(format!(
         "{sha}.clear-{}.json",
         now.format("%Y%m%dT%H%M%S%.9fZ")
@@ -114,7 +122,7 @@ pub(super) fn clear(config: &Config, repo: &Path, sha: &str, reason: &str) -> Re
 }
 
 /// Read a marker without accepting links or treating a store error as absence.
-fn read_marker(path: &Path) -> Result<Option<String>, String> {
+pub(super) fn read_marker(path: &Path) -> Result<Option<String>, String> {
     atomic::regular(path).map_err(|e| e.to_string())?;
     match fs::read_to_string(path) {
         Ok(marker) => Ok(Some(marker)),
@@ -124,7 +132,7 @@ fn read_marker(path: &Path) -> Result<Option<String>, String> {
 }
 
 /// Remove a marker, accepting prior removal when recovering an interrupted activation.
-fn remove_marker(path: &Path) -> Result<(), String> {
+pub(super) fn remove_marker(path: &Path) -> Result<(), String> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),

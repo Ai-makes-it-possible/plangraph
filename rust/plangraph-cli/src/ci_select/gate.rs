@@ -103,7 +103,7 @@ pub(super) fn problems(needs: &Value, require_full: bool, event: &str) -> Vec<St
 pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
     let args = Args::parse(
         argv,
-        &[],
+        &["main-full"],
         &[
             "needs", "event", "base-ref", "head-ref", "labels", "base", "head",
         ],
@@ -141,7 +141,7 @@ pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
         if event == "merge_group" {
             check_queue_selection(root, base, head, outputs)?;
         }
-        if event == "schedule"
+        if (event == "schedule" || args.main_baseline())
             && (outputs["full"] != "true"
                 || outputs["affected"] == "true"
                 || outputs["rust-packages"]
@@ -149,12 +149,18 @@ pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
                     .is_some_and(|value| !value.trim().is_empty())
                 || claims_reuse(outputs))
         {
-            return Err("select: a scheduled baseline requires fresh full coverage".into());
+            return Err("select: a main baseline requires fresh full coverage".into());
         }
     }
-    let problems = problems(&needs, candidate, event);
-    if !problems.is_empty() {
-        return Err(problems.join("\n"));
+    let incomplete = problems(&needs, candidate, event);
+    if !incomplete.is_empty() {
+        return Err(incomplete.join("\n"));
+    }
+    if args.main_baseline() {
+        let incomplete: Vec<_> = super::coverage::problems(&needs).collect();
+        if !incomplete.is_empty() {
+            return Err(incomplete.join("\n"));
+        }
     }
     if reused(&needs["select"]["outputs"]) {
         if env::var_os("GITHUB_ENV").is_none_or(|path| path.is_empty()) {
@@ -171,7 +177,7 @@ fn idle_schedule(needs: &Value) -> Result<(), String> {
     let outputs = &needs["select"]["outputs"];
     if SUITES
         .into_iter()
-        .chain(["full"])
+        .chain(["full", "windows-required"])
         .any(|key| outputs[key] == "true")
     {
         return Err("select: an idle scheduled run cannot select a suite".into());

@@ -88,17 +88,33 @@ impl Cycle<'_> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.to_string()),
         }
-        if prefix
-            .with_extension("held")
-            .try_exists()
-            .map_err(|e| e.to_string())?
+        if markers::read_marker(&prefix.with_extension("held"))?
+            .is_some_and(|marker| !super::full_ci::is_hold(&marker))
         {
             return Err("fleet has held this Keeper schema change".into());
         }
         self.trace(
             "OK bad-release",
-            format!("{} has no bad or held marker", prefix.display()),
+            format!("{} has no bad or schema hold marker", prefix.display()),
         );
+        if self.dry_run
+            && git(
+                repo,
+                &["cat-file", "-e", &format!("{}^{{commit}}", self.sha)],
+            )
+            .is_err()
+        {
+            return Err(format!("{} is unavailable locally; the live fetch is required before ancestry and schema can be checked", self.sha));
+        }
+        self.step = "full-ci";
+        super::full_ci::check(
+            &mut gh,
+            repo,
+            &config.github_repo,
+            &shared,
+            &self.sha,
+            self.dry_run,
+        )?;
         self.step = "checks";
         if !release_gate(&mut gh, &self.sha)? {
             return defer("required checks are pending");
@@ -145,15 +161,6 @@ impl Cycle<'_> {
             return Err("host checkout has tracked local changes".into());
         }
         self.trace("OK checkout", format!("tracked files clean at {base}"));
-        if self.dry_run
-            && git(
-                repo,
-                &["cat-file", "-e", &format!("{}^{{commit}}", self.sha)],
-            )
-            .is_err()
-        {
-            return Err(format!("{} is unavailable locally; the live fetch is required before ancestry and schema can be checked", self.sha));
-        }
         git(repo, &["merge-base", "--is-ancestor", &base, &self.sha])
             .map_err(|_| "origin/main is not a fast-forward of the host checkout")?;
         self.trace(
