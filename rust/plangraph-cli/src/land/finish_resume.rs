@@ -101,12 +101,14 @@ pub(super) fn pushed_row(
     };
     host.run(git(data_repo, &["fetch", "-q", "origin", &branch]))?;
     let log = host.run(git(data_repo, &["show", &format!("{sha}:{DECISIONS_LOG}")]))?;
-    let (decision, cell) = find_row(log.lines(), pr, landed)?.ok_or_else(|| {
-        format!(
-            "{branch} carries no GO row for #{pr} at {}: remove it or finish by hand",
-            landed.head
-        )
-    })?;
+    let retired = decision_ledger::retired_ids(&log);
+    let (decision, cell) = find_row(decision_ledger::active_lines(&log, &retired), pr, landed)?
+        .ok_or_else(|| {
+            format!(
+                "{branch} carries no GO row for #{pr} at {}: remove it or finish by hand",
+                landed.head
+            )
+        })?;
     Ok(Some((decision, cell, Stage::Pushed { branch, head: sha })))
 }
 
@@ -137,7 +139,7 @@ pub(in super::super) fn finish_keeper(
 ) -> Result<Vec<String>, String> {
     let landed = super::read_landed(f, host, false)?;
     let text = document()?;
-    let retired = host.retired_decisions(&f.repo, &text)?;
+    let retired = decision_ledger::retired_ids(&text);
     let found = find_row(
         decision_ledger::active_lines(&text, &retired),
         f.pr,

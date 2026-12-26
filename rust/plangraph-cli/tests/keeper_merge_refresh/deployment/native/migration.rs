@@ -111,7 +111,7 @@ fn deployment_migration_apply_uses_a_separate_backup_login() {
     let latest = plangraph_cli::keeper_deployment_schema::LATEST;
     let cell = format!("GO fixture/project PR #9 GO-HEAD {head}; MIGRATION {latest}");
     fs::write(authority.join("DECISIONS.md"), format!(
-        "| id | by | decision |\n|---|---|---|\n| D-42 | fixture | {cell} |\n         | D-43 | fixture | {cell} |\n| D-44 | fixture | withdraws D-43 |\n| D-45 | fixture | GO fixture/project PR #9 GO-HEAD {head}; MIGRATION 30 |\n"
+        "| id | by | decision |\n|---|---|---|\n| D-42 | fixture | {cell} |\n         | D-43 | fixture | {cell} |\n| D-44 | fixture | withdraws D-41 and D-43 |\n| D-45 | fixture | GO fixture/project PR #9 GO-HEAD {head}; MIGRATION 30 |\n"
     )).unwrap();
     crate::git(&authority, &["add", "."]);
     crate::git(&authority, &["commit", "-qm", "protected GO"]);

@@ -259,6 +259,7 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
         "Waives-seats: demo:ITEM",
         "Closes: other:ITEM",
         "withdraws D-1999",
+        "withdraws D-9001 and D-1999",
     ] {
         let mut invalid = request.clone();
         invalid["text"] = json!(field);

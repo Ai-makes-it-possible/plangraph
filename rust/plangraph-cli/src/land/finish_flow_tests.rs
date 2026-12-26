@@ -68,16 +68,6 @@ impl Fake {
 }
 
 impl Host for Fake {
-    /// Use the real retirement parser even though the fixture Git checkout has no sources.
-    fn retired_decisions(
-        &self,
-        _: &Path,
-        text: &str,
-    ) -> Result<std::collections::BTreeSet<u64>, String> {
-        let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        crate::decision_ledger::retired_ids(&checkout, text)
-    }
-
     /// Simulate the map stored for this project without connecting to Keeper.
     #[cfg(unix)]
     fn commit_aliases(&self, project: &str) -> Result<Aliases, String> {

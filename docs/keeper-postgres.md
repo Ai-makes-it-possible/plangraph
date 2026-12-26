@@ -140,6 +140,7 @@ migration 24 stores terminal spawn attempt outcomes. Migration 25 adds the claim
 
 For a batch that advances the keeper schema, copy the GO request's standalone
 `MIGRATION <version>` field into the GO decision for the exact batch head.
+Native migration checks that this decision is still active, including withdrawals that list several decision IDs.
 The landing commands (`tools/merge_batch.py land`, `pg go-row check`, `land-train go-verify`, `land-train finish`) and `ci-gate` (`land-train require-migration`) enforce or emit that field on the exact head.
 The Rust schema-gate fixtures use the same frozen `Migration` dataclass and tuple as
 the runtime registry. The CLI test checks that both readers report the same version.

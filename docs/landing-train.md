@@ -214,6 +214,8 @@ the open item keys, the accepted delta, and the exact full CI attempt from
 live sources. It prints the proposed row by default. With `--apply yes`, it
 publishes a row-only PR to the protected decisions branch, checks for evidence
 changes before merging the row, and confirms the exact row on decisions main.
+On retry it reuses an active row. The Keeper source refuses a retired publication
+receipt even when the append returns the original decision ID.
 
 The row carries the repository, PR, effective base, head, tree, manifest
 digest, CI run and attempt. The verifier refuses a computed row when any of
@@ -236,7 +238,8 @@ before atomically publishing the evidence file. Reusing
 the output path for the same attempt replaces the observation in place. Use a different output
 path for each attempt retained for comparison.
 
-`land-train go-verify --evidence FILE` consumes the result. Operator-class changes still need
+`land-train go-verify --evidence FILE` checks the collected snapshot. Scheduled landing
+collects fresh evidence so a subsequent withdrawal takes effect. Operator-class changes still need
 head-bound grants. The collector leaves that field empty until a protected grant source is available.
 The offline fixtures for PRs #1303 and #1304 cache the Actions job rows, tested-tree statuses and
 workflow digests. Each snapshot stores the run, attempt and head once for its job rows. The fixtures
@@ -393,7 +396,7 @@ A paged GitHub observation requires a JSON page, including an empty array when t
 3. With `--apply` and the default source, it commits the row and changelog on `land/d<n>-go-<pr>`
    in a temporary data worktree and merges the pull request after `--data-workflow` turns green.
    With the Keeper source, it confirms the active row or appends it and reads it back.
-   A later withdrawal or supersession removes the earlier GO from finish selection.
+   A later withdrawal or supersession removes the earlier GO from finish selection in either source.
    The [decision source configuration](decision-record.md) also controls `decision record`
    and the computed GO publisher.
 4. It writes one deploy evidence row per key and `--deploy` (l1 role). It then runs
@@ -403,7 +406,7 @@ A paged GitHub observation requires a JSON page, including an empty array when t
    pass waits until every delivered key has its deployment evidence.
 
 Run it again after any failure to resume. An active Keeper GO keeps its decision ID on retry.
-When an earlier Keeper GO has been withdrawn, finish can use its correction. A GO row
+When an earlier GO has been withdrawn, finish can use its correction. An active GO row
 for the same PR, head and merge already on the data main is reused (its cell is checked again); a pushed
 `land/d<n>-go-<pr>` branch is merged through its open PR (or a new one) with its own D-id, unless
 another row took that D-id on the data main meanwhile: then the row is written again with a fresh

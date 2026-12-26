@@ -1,5 +1,6 @@
 //! Supersede open computed GO attempts once a fresh snapshot is pinned.
 use super::*;
+use crate::decision_ledger::{active_lines, retired_ids};
 use std::collections::BTreeSet;
 
 /// Close old row PRs only when their committed decision names this train and repository.
@@ -54,7 +55,7 @@ pub(super) fn close(
     Ok(())
 }
 
-/// Resume from a confirmed Keeper row or publish after the current train still passes its gates.
+/// Reuse an active Keeper row or revalidate before publishing and checking the receipt.
 pub(super) fn publish_keeper(
     project: &str,
     cell: &str,
@@ -68,7 +69,11 @@ pub(super) fn publish_keeper(
         return Ok(decision);
     }
     revalidate()?;
-    record()
+    let decision = record()?;
+    if retired_ids(&text).contains(&decision) {
+        return Err(format!("D-{decision} is withdrawn or superseded"));
+    }
+    Ok(decision)
 }
 
 /// A new computed GO is revalidated before publication, and a rerun reuses its D-id.
@@ -106,6 +111,38 @@ fn keeper_computed_go_publishes_after_revalidation_and_reuses_the_receipt() {
     )
     .unwrap();
     assert_eq!(reused, id);
+}
+
+/// Keeper's idempotent append can return an old receipt, which must stay retired.
+#[cfg(test)]
+#[test]
+fn keeper_computed_go_rerun_refuses_the_withdrawn_receipt() {
+    let mut evidence = crate::land::go_verify_tests::green();
+    evidence.manifest = "a".repeat(64);
+    let project = evidence.repo.rsplit('/').next().unwrap();
+    let statement = cell(&evidence, &[format!("{project}:READY")]);
+    let text = format!(
+        "{}\n| D-44 | {project} | Withdraws D-41 and D-42. |",
+        rows::table_row(42, project, &statement)
+    );
+    let revalidated = std::cell::Cell::new(false);
+    let result = publish_keeper(
+        project,
+        &statement,
+        &evidence,
+        || Ok(text),
+        || {
+            revalidated.set(true);
+            Ok(())
+        },
+        || {
+            assert!(revalidated.get());
+            Ok(42)
+        },
+    );
+    assert!(result
+        .unwrap_err()
+        .contains("D-42 is withdrawn or superseded"));
 }
 
 /// Find the base of a single row commit followed only by merges from protected decisions history.
@@ -164,7 +201,7 @@ fn a_stale_branch_must_have_introduced_this_trains_go() {
     assert!(!owns_row("", &row, 42, &foreign));
 }
 
-/// Require a single matching row and its canonical PR and head binding on the protected branch.
+/// Require one active matching row with the canonical PR and head binding.
 pub(super) fn readback(
     text: &str,
     project: &str,
@@ -172,7 +209,8 @@ pub(super) fn readback(
     e: &Evidence,
 ) -> Result<Option<u64>, String> {
     let mut found = None;
-    for line in text.lines() {
+    let retired = retired_ids(text);
+    for line in active_lines(text, &retired) {
         let columns = line.split('|').map(str::trim).collect::<Vec<_>>();
         let ["", id, scope, decision, ..] = columns.as_slice() else {
             continue;

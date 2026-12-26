@@ -124,7 +124,12 @@ pub(crate) fn migrate(
         let canonical = decisions.method("_canonical", &[&decision])?;
         let id: Option<String> = canonical.decode_json()?;
         let id = id.ok_or("migration GO must identify one protected decision")?;
-        if refresh::daemon::named::retired_decision(&py, &rows, &canonical)? {
+        let document = py.decode(&decisions.method("_document", &[])?)?;
+        let number = id
+            .strip_prefix("D-")
+            .and_then(|digits| digits.parse().ok())
+            .ok_or("migration GO must identify one protected decision")?;
+        if crate::decision_ledger::retired_ids(&document).contains(&number) {
             return Err("migration GO has been superseded or withdrawn".into());
         }
         let cell = if from_ledger {

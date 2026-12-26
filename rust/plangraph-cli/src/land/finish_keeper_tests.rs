@@ -11,7 +11,7 @@ fn keeper_finish_reuses_the_correction_to_a_withdrawn_go() {
     // Put the withdrawn row first so it would win the existing binding preference.
     let document = format!(
         "{LOG}| D-8000 | plangraph | {stale} |\n\
-         | D-8001 | plangraph | Withdraws D-08000. |\n\
+         | D-8001 | plangraph | Withdraws D-7999 and D-08000. |\n\
          | D-8002 | plangraph | {corrected} |\n\
          ```markdown\n| D-8003 | plangraph | Withdraws D-8002. |\n```\n"
     );

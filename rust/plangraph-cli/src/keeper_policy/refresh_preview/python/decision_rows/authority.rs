@@ -134,11 +134,8 @@ fn scoped_effects(
             return Ok(false);
         }
     }
-    let retirements: Vec<String> = adapter
-        .attr("_SUPERSEDES_RE")?
-        .method("findall", &[&cell])?
-        .decode_json()?;
-    if !retirements.is_empty() {
+    let mut retirements = crate::decision_ledger::retirement_targets(&row.text).peekable();
+    if retirements.peek().is_some() {
         let rows: std::collections::BTreeMap<String, Vec<String>> = adapter
             .method("parse_rows", &[&py.text(log)?])?
             .decode_json()?;
@@ -150,7 +147,7 @@ fn scoped_effects(
                 .attr("snapshot")?
                 .method("__setitem__", &[&py.text("text")?, &py.text(log)?])?;
             for retired in retirements {
-                let id = format!("D-{}", store::canonical(&retired));
+                let id = format!("D-{}", store::canonical(retired));
                 let Some([line]) = rows.get(&id).map(Vec::as_slice) else {
                     return Ok(false);
                 };
@@ -237,7 +234,7 @@ pub(super) fn append<'py>(
     let (id, seq) = if let Some(row) = existing {
         row
     } else {
-        if kind == "go" && finished_go_exists(py, &log, project, text)? {
+        if kind == "go" && finished_go_exists(&log, project, text) {
             return refused(
                 py,
                 "conflict",
@@ -286,7 +283,7 @@ pub(super) fn append<'py>(
 }
 
 /// Check for an active finished GO with the same train binding.
-fn finished_go_exists(py: &Python, log: &str, project: &str, text: &str) -> Result<bool> {
+fn finished_go_exists(log: &str, project: &str, text: &str) -> bool {
     let binding = |cell: &str| {
         let statement = go_statement::statement(cell)?;
         if !statement.starts_with("GO #") || !statement.contains(" merged as ") {
@@ -295,26 +292,19 @@ fn finished_go_exists(py: &Python, log: &str, project: &str, text: &str) -> Resu
         go_statement::binding(statement, project)
     };
     let Some(wanted) = binding(text) else {
-        return Ok(false);
+        return false;
     };
-    let mut matching = log
-        .lines()
-        .filter_map(|line| {
-            let (id, scope) = crate::decision_ledger::row_cells(line)?;
-            if scope != project || binding(line.split('|').nth(3)?.trim())? != wanted {
-                return None;
-            }
-            Some(id)
-        })
-        .peekable();
-    if matching.peek().is_none() {
-        return Ok(false);
-    }
-    let adapter = py.module("plangraph.keeper.evidence_decisions")?;
-    let rows = adapter.method("parse_rows", &[&py.text(log)?])?;
-    let retired: std::collections::BTreeMap<String, String> =
-        adapter.method("superseded_map", &[&rows])?.decode_json()?;
-    Ok(matching.any(|id| !retired.contains_key(&format!("D-{}", store::canonical(id)))))
+    let retired = crate::decision_ledger::retired_ids(log);
+    let mut active = crate::decision_ledger::active_lines(log, &retired);
+    active.any(|line| {
+        crate::decision_ledger::row_cells(line).is_some_and(|(_, scope)| scope == project)
+            && line
+                .split('|')
+                .nth(3)
+                .map(str::trim)
+                .and_then(binding)
+                .is_some_and(|found| found == wanted)
+    })
 }
 
 /// The first separator must place an appended row where the frozen readers can see it.

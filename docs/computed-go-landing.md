@@ -12,6 +12,8 @@ leading dashes, with string values. Supply `manifest`, `open`, `freeze`,
 them. The tick replays the train, checks its delta review, and collects live
 evidence from the forge and the [configured decision source](decision-record.md). The computed GO must
 bind the exact repository, PR, base, head, tree, manifest, CI run and attempt.
+Collection excludes retired computed and migration approvals. A withdrawal can
+name several decisions, for example `Withdraws D-8000 and D-8002`.
 
 Start with tick `mode` set to `shadow`. The `would_land` record includes the
 PR, base, head, tree and observation time. Compare those fields with three

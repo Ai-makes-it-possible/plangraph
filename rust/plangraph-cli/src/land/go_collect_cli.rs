@@ -5,11 +5,12 @@ use super::go_verify::{
 };
 use super::{chain, git, go_statement, main_gh};
 use crate::ci_watch::github::{self, Gh, Github};
+use crate::decision_ledger::{active_lines, retired_ids};
 use crate::keeper_commit_map::Aliases;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path, process::Command};
 
-/// Read project-scoped GO decisions with their literal heads, including historical matches.
+/// Read active project-scoped GO decisions with their literal heads, including historical matches.
 pub(super) fn approvals(
     text: &str,
     observed: &Observed,
@@ -17,7 +18,8 @@ pub(super) fn approvals(
 ) -> Result<Vec<Approval>, String> {
     let project = observed.repo.rsplit('/').next().unwrap_or(&observed.repo);
     let mut result = BTreeMap::new();
-    for row in text.lines() {
+    let retired = retired_ids(text);
+    for row in active_lines(text, &retired) {
         let columns = row.split('|').map(str::trim).collect::<Vec<_>>();
         let ["", id, scope, decision, ..] = columns.as_slice() else {
             continue;
@@ -240,6 +242,41 @@ pub(super) fn collect_live(
 mod tests {
     use super::*;
     use crate::land::{build_tests::g, finish_row::DECISIONS_LOG};
+
+    /// Collection omits both retired approvals before the landing and publication gates run.
+    #[test]
+    fn keeper_go_collection_refuses_withdrawn_computed_and_migration_approvals() {
+        use crate::land::go_verify::{verify_candidate, verify_computed};
+        use crate::land::go_verify_tests::{green, pins};
+
+        let mut e = green();
+        e.manifest = "a".repeat(64);
+        e.replay.manifest = e.manifest.clone();
+        e.delta.as_mut().unwrap().manifest = e.manifest.clone();
+        let computed = format!(
+            "| D-8002 | name | GO #{} GO-HEAD {} GO-REPOSITORY {} GO-BASE {} GO-TREE {} GO-MANIFEST {} CI-RUN {} CI-ATTEMPT {} GO-KEYS [name:ITEM] |\n",
+            e.pr, e.head, e.repo, e.base, e.tree, e.manifest, e.ci.run_id, e.ci.attempt
+        );
+        let migration = format!(
+            "| D-8000 | name | GO #{} GO-HEAD {}; MIGRATION {}; GO-KEYS [name:ITEM] |\n",
+            e.pr,
+            e.head,
+            e.keeper_schema.head + 1
+        );
+        let active = computed + &migration;
+        let withdrawn = format!("{active}| D-8003 | name | Withdraws D-8000 and D-8002. |\n");
+        e.approvals = approvals(&active, &e.observed, &Aliases::default()).unwrap();
+        assert!(verify_computed(&e, &pins()).is_empty());
+        e.keeper_schema.head += 1;
+        assert!(verify_candidate(&e, &pins()).is_empty());
+
+        e.approvals = approvals(&withdrawn, &e.observed, &Aliases::default()).unwrap();
+        let refusals = verify_computed(&e, &pins());
+        assert!(refusals.iter().any(|r| r.code == "approval_missing"));
+        assert!(verify_candidate(&e, &pins())
+            .iter()
+            .any(|r| r.code == "migration_missing"));
+    }
 
     /// A Keeper approval is collected even when there is no usable data checkout.
     #[test]
