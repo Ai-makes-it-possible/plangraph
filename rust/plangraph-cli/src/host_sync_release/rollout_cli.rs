@@ -151,6 +151,9 @@ fn run_cycle(args: &[OsString]) -> i32 {
                     cycle.step,
                     super::redact::redact(&error)
                 );
+            } else if cycle.step == super::super::ready_set::STEP {
+                // This step keeps one finding for as long as it lasts.
+                eprintln!("FAIL host-sync {}: {}", cycle.step, redact::redact(&error));
             } else {
                 cycle.finding(cycle.step, &error);
             }

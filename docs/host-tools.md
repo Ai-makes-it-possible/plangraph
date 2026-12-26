@@ -948,7 +948,7 @@ Release recovery and failure observations wait up to ten seconds for inbox
 contention. A timeout leaves the previous findings intact and reports the inbox
 error alongside the original release outcome.
 
-See the [host release runbook](../deploy/systemd/README.md#host-release-binaries).
+See the [host release runbook](../deploy/systemd/README.md#host-release-binaries); a host with `build = "receive"` installs [ready-built programs](../deploy/systemd/README.md#ready-built-programs).
 
 On Unix, the released `plangraph` binary includes `plangraph owner serve`, built with `hyper`,
 `hyper-util` and `http-body-util`; see [owner web](owner-web.md).

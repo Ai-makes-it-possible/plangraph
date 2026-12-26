@@ -46,6 +46,33 @@ pub(crate) fn installed_live(
     )
 }
 
+/// Keep one finding per host and step of the ready-built programs while that step fails.
+pub(crate) fn release_set(
+    home: &Path,
+    host: &str,
+    step: &str,
+    sha: &str,
+    error: Option<&str>,
+) -> Result<(), String> {
+    let signals = error
+        .map(|error| {
+            let mut signal = Signal::new(step, Severity::Warn, error);
+            signal.evidence =
+                serde_json::json!({"host": host, "sha": sha, "step": step, "error": error});
+            signal
+        })
+        .into_iter()
+        .collect();
+    release_observation(
+        home,
+        host,
+        &format!("host-sync.{step}"),
+        signals,
+        true,
+        true,
+    )
+}
+
 /// Close release failure findings and close any prior reader finding on verified readback.
 pub(crate) fn release_recovered(
     home: &Path,

@@ -29,6 +29,7 @@ pub(super) fn validate_fields(value: &serde_json::Value) -> Result<(), HostsErro
                 "roles",
                 "repos",
                 "serves",
+                "build",
             ],
             "caps" => &[
                 "max_runs",

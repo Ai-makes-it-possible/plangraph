@@ -90,6 +90,7 @@
       "aliases": [],
       "transport": "ssh",
       "os": "linux",
+      "build": "receive",
       "state_dir": "/srv/fleet/compact/state",
       "caps": {
         "max_runs": 3,

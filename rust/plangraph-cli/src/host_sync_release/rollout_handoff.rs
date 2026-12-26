@@ -16,25 +16,6 @@ use protocol::{invoke, Activation, Operation, Request};
 pub(in crate::host_sync) const ARG: &str = "--candidate-release-v1";
 const CLI_MANIFEST: &str = "rust/plangraph-cli/Cargo.toml";
 
-/// Retain the rollout lock and recover an interrupted manual transaction before direct install.
-pub(super) fn install_current(
-    repo: &Path,
-    home: &Path,
-    xdg_config: Option<&Path>,
-    keeper: bool,
-    host: &str,
-) -> io::Result<()> {
-    let state = super::state_path(home);
-    fs::create_dir_all(&state)?;
-    let _guard = crate::atomic::try_lock(&state.join("host-rollout"))?;
-    let pending = state.join("rollout-restore.json");
-    super::refresh_main::recover_manual(repo, home, xdg_config, &pending)?;
-    let head = git(repo, &["rev-parse", "HEAD"])?;
-    manual_activate(repo, home, &head, &head, keeper, host, &pending, || Ok(()))?
-        .ok_or_else(|| io::Error::other("candidate CLI disappeared from release"))?;
-    Ok(())
-}
-
 /// Stage a manually admitted release before taking a restore snapshot or parsing its manifest.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn manual_activate(
@@ -45,9 +26,10 @@ pub(super) fn manual_activate(
     keeper: bool,
     host: &str,
     pending: &Path,
+    source: Option<&BuildRelease<'_>>,
     verify_current: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<Option<String>> {
-    let Some(candidate) = Candidate::stage(repo, home, head, keeper, &[], None)? else {
+    let Some(candidate) = Candidate::stage(repo, home, head, keeper, &[], source)? else {
         return Ok(None);
     };
     let mut snapshot = Snapshot::start_release(pending, repo, home, keeper, base, head, None)
@@ -296,13 +278,14 @@ impl Candidate {
 }
 
 /// Compile the selected programs of the pinned candidate into the private staging directory.
-fn stage_build(
+pub(super) fn stage_build(
     repo: &Path,
     home: &Path,
     destination: &Path,
     release: &ReleaseStamp,
     select: impl FnOnce(&Path, &Path) -> io::Result<Vec<plan::Binary>>,
 ) -> io::Result<ReleaseReceipt> {
+    super::ready_set::refuse_compile(home)?;
     build::with_source_at(repo, &release.head, |source| {
         let cargo = cargo_path(home, env::var_os("PATH").as_deref());
         let binaries = select(source, &cargo)?;

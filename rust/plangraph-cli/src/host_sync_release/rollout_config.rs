@@ -98,6 +98,17 @@ impl Config {
     }
 }
 
+/// The host this policy names and the canary it follows.
+pub(crate) fn identity(
+    home: &Path,
+    xdg_config: Option<&Path>,
+) -> std::io::Result<(String, String)> {
+    let file = std::fs::File::open(super::cli::policy_path(home, xdg_config))?;
+    let config: Config = serde_json::from_reader(file)?;
+    config.require_canary().map_err(std::io::Error::other)?;
+    Ok((config.host, config.canary))
+}
+
 /// Verify registered mirrors only when checking the primary checkout of the local policy.
 pub(crate) fn check_mirrors(
     repo: &Path,

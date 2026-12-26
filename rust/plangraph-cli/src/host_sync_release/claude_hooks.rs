@@ -144,6 +144,7 @@ pub(super) fn install(
         return publish(&hooks, source.bin, Some(&source.receipt), before_publish);
     }
     let binaries = distinct(hooks.values().cloned())?;
+    super::ready_set::refuse_compile(home)?;
     let cargo = cargo_path(home, env::var_os("PATH").as_deref());
     build::with_source_at(&repo, head, |source| {
         build::with_artifacts(

@@ -117,6 +117,7 @@ setting = [
   { key = "hosts.*.orchestration_only", subject = "Computers", name = "{1} writes only as a last resort", hosts = "{1}" },
   { key = "hosts.*.placement_fallback", subject = "Computers", name = "{1} is a fallback for placement", hosts = "{1}" },
   { key = "hosts.*.remote_placement", subject = "Computers", name = "Other computers may place work on {1}", hosts = "{1}" },
+  { key = "hosts.*.build", subject = "Builds", name = "{1} installs releases another computer built", hosts = "{1}" },
   { key = "hosts.*.aliases", subject = "Computers", name = "Other names of {1}", hosts = "{1}", hidden = true },
   { key = "hosts.*.ssh_target", subject = "Computers", name = "Address of {1}", hosts = "{1}", hidden = true },
   { key = "hosts.*.wsl_distro", subject = "Computers", name = "Linux inside Windows on {1}", hosts = "{1}", hidden = true },
