@@ -160,7 +160,7 @@ python -m plangraph.spawner.cli ps
 python -m plangraph.spawner.cli result run-ID
 ```
 Cards may also be inline JSON; `spawn --prompt-file FILE` replaces the prompt argument for prompts over the argv limit; it reads UTF-8, strips a BOM, and a bad file exits 2 with a `prompt_file_*` or `prompt_input_*` refusal. `card.context` (`path:start-end` slices, at most 64) is inlined as a CONTEXT PACK for inline-only legs (cap `PLANGRAPH_CONTEXT_PACK_MAX_CHARS`, default 60000; built once per spawn, each slice file read once and passed through `redact`; a secret-looking name, a `.git` part or an untracked file is skipped with a `context_path_refused` warning; with entries, no git work tree, a symlink loop or too many entries refuse the spawn (without entries a failed listing only adds `big_file_scan_skipped`); a range past the end of the file adds `context_range_past_eof`) and a brief naming a 400+ line file without a slice adds a `big_file_unsliced` warning (D-3622, D-3649). `route --leg-scores` adds the catalog intelligence of each routed leg; `--state PATH` precedes the verb; otherwise
-`PLANGRAPH_SPAWN_STATE` or the XDG plangraph state directory is used.
+`PLANGRAPH_SPAWN_STATE` or the XDG plangraph state directory is used for run records. The [routing ledger](spawner-leg-state.md) uses the XDG or home state directory independently.
 `spawn --cwd PATH` or card `cwd` selects an absolute existing Git checkout;
 relative, missing, non-checkout and conflicting flag/card paths are refused.
 Without either, the caller's cwd is unchanged. The selected path is recorded in
@@ -374,7 +374,7 @@ waits for any still-running attempt within the review deadline.
 A split review receipt counts when independent reviewers accept every manifest
 scope in both required slots. When SubQ is unavailable on the route, its
 designated DeepSeek leg can fill that slot. Landed approvals carry the joined
-receipt and preserve the reviewers' actual run and family identities.
+receipt and preserve the reviewers' actual run and family identities. The native writer keeps retrying a split review with an unfilled slot, even if another seat has a test-evidence gap.
 The spawner checks the group's writer exclusions before saving the joined receipt.
 Each native seat record retains the exclusions used for its launch, including
 the reviewed run and the pinned head's Writer trailers.

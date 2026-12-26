@@ -2573,6 +2573,7 @@ dependencies = [
  "quick-xml",
  "regex",
  "rmcp",
+ "rusqlite",
  "saphyr",
  "serde",
  "serde_json",
