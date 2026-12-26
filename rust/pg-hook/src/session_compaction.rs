@@ -108,10 +108,8 @@ fn recover_pending_orders(directory: &Path, sid: &str, context: &mut String) {
         .filter_map(|(key, reason)| (previous[key] == true).then_some(reason))
         .collect();
     if !reasons.is_empty() {
-        context.insert_str(0, &format!(
-            "Pending handover after compaction: {}. Follow the fleet-handoff skill and use the ready command from the earlier notice.\n\n",
-            reasons.join(", ")
-        ));
+        let order = handoff("Pending handover after compaction:", &reasons.join(", "));
+        context.insert_str(0, &format!("{order}\n\n"));
     }
 }
 
@@ -313,7 +311,7 @@ fn post_tool(
         } else {
             "HANDOFF-NOW"
         };
-        diagnostics.insert(0, handoff(marker, &reasons.join(", "), record));
+        diagnostics.insert(0, handoff(marker, &reasons.join(", ")));
     }
     (!diagnostics.is_empty()).then(|| diagnostics.join("\n"))
 }
@@ -351,7 +349,7 @@ fn guard_state_dir() -> Option<PathBuf> {
 }
 
 /// Emit the ready command and card instructions used by the fleet handover protocol.
-fn handoff(marker: &str, reason: &str, record: &Value) -> String {
+fn handoff(marker: &str, reason: &str) -> String {
     let home = env::var_os("HOME").unwrap_or_default();
     let installed = PathBuf::from(home).join(".local/share/plangraph/hooks/context_guard.py");
     let adjacent = env::current_exe()
@@ -361,14 +359,8 @@ fn handoff(marker: &str, reason: &str, record: &Value) -> String {
     let guard = adjacent.unwrap_or(installed);
     let guard = guard.to_string_lossy();
     let guard = shlex::try_quote(&guard).unwrap_or_else(|_| "context_guard.py".into());
-    let destination = record["handoff_path"]
-        .as_str()
-        .filter(|path| !path.is_empty());
-    let target = destination
-        .and_then(|path| shlex::try_quote(path).ok())
-        .unwrap_or_else(|| "<handoff-path>".into());
     format!(
         "{marker} {reason}: follow the fleet-handoff skill for your handoff, card and closeout. \
-        After `handoff-check <card> --log` passes, run `python3 {guard} ready {target}`."
+        After `handoff-check <card> --log` passes, run `python3 {guard} ready <handoff-path>`."
     )
 }

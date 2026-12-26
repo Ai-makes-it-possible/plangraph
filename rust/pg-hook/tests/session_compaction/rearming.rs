@@ -6,20 +6,6 @@ use std::{
     process::{Command, Stdio},
 };
 
-/// An explicitly named output stays distinct from the predecessor's snapshot.
-#[test]
-fn ready_names_only_the_recorded_destination() {
-    let fixture = Fixture::new();
-    fixture.launch(json!(epoch()));
-    let mut record: Value = serde_json::from_slice(&fs::read(&fixture.record).unwrap()).unwrap();
-    record["handoff_path"] = json!("next handoff.md");
-    fs::write(&fixture.record, record.to_string()).unwrap();
-    let order = fixture
-        .call("PostToolUse", "", json!({"fill":1,"count":5}))
-        .unwrap();
-    assert!(order.contains(" ready 'next handoff.md'"), "{order}");
-}
-
 /// Re-announce each latched limit once even if its own evidence is missing.
 #[test]
 fn compact_repeats_latched_limits_without_fresh_evidence() {
@@ -72,18 +58,22 @@ fn hard_cap_rearms_after_attendance_without_an_immediate_fill() {
     assert!(at_cap().is_none());
 }
 
-/// When the generation cannot be saved, recovery itself repeats the pending orders.
+/// When the generation cannot be saved, recovery repeats the pending orders and command.
 #[test]
 fn compact_reports_pending_orders_when_the_generation_write_fails() {
     let fixture = Fixture::new();
     fixture.launch(json!(epoch() - 86400));
-    assert!(fixture
+    let initial = fixture
         .call("PostToolUse", "", json!({"fill":1,"count":5}))
-        .unwrap()
-        .starts_with("HANDOFF-NOW"));
+        .unwrap();
+    assert!(initial.starts_with("HANDOFF-NOW"));
+    let (_, ready) = initial.split_once("passes, run ").unwrap();
+    let ready = ready.lines().next().unwrap();
+    assert!(ready.ends_with(" ready <handoff-path>`."), "{ready}");
     fs::create_dir(fixture.path().join("fixture.compaction-generation.json")).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_pg-hook"))
         .args(["session-compaction", fixture.path().to_str().unwrap()])
+        .env("HOME", fixture.path())
         .env("XDG_STATE_HOME", fixture.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -114,4 +104,5 @@ fn compact_reports_pending_orders_when_the_generation_write_fails() {
         "{context}"
     );
     assert!(context.contains("Now state"), "{context}");
+    assert!(context.contains(ready), "{context}");
 }

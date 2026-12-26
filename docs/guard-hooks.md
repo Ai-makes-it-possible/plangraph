@@ -50,10 +50,9 @@ A recent direct operator turn holds PostToolUse notices for the launch's attenda
 Attendance proof reads a bounded transcript head and tail, and the tail skips an initial
 partial row. The hook preserves the watchdog's last hard-cap warning during attendance
 and re-arms the notices when the lease ends.
-The ready command uses the launch record's `handoff_path` when present. For
-`<handoff-path>`, substitute the path to the handoff you just wrote.
+In the ready command, replace `<handoff-path>` with the quoted path to the handoff you just wrote.
 If the hook cannot record a compaction, its recovery response repeats any latched
-count or age order outside the attendance window.
+count or age order with the full ready command outside the attendance window.
 PreToolUse still checks the ready lock.
 
 ## Session hook installation
