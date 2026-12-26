@@ -610,6 +610,29 @@ fn writer_commits_refuse_staged_whitespace_and_unassigned_items() {
     assert!(accepted.status.success(), "{accepted:?}");
 }
 
+/// Partial work must carry an assigned item, just like a completed item.
+#[test]
+fn writer_partial_trailer_requires_an_assigned_item() {
+    let dir = repo();
+    let root = dir.path();
+    assert!(git(root, &["commit", "--allow-empty", "-qm", "base\n\nWriter: codex"])
+        .status.success());
+    let attempt = |trailer: &str| {
+        pg_worker_core::git_test_support::command(root)
+            .args(["commit", "--allow-empty", "-m", &format!("fixture\n\nWriter: codex\n{trailer}")])
+            .env("PG_WRITER_PLAN_ITEMS", "[\"plangraph:ASSIGNED\"]")
+            .output().unwrap()
+    };
+    for (trailer, reason) in [("", "missing Plan-Item trailer"),
+        ("Plan-Item-Part: plangraph:OTHER", "Plan-Item outside writer brief")] {
+        let out = attempt(trailer);
+        assert!(!out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains(reason), "{out:?}");
+    }
+    let out = attempt("Plan-Item-Part: plangraph:ASSIGNED");
+    assert!(out.status.success(), "{out:?}");
+}
+
 /// The writer's commit goes through the same range validators and staged formatter.
 #[test]
 fn writer_gate_refuses_removed_tests_missing_docs_private_words_and_unformatted_rust() {
