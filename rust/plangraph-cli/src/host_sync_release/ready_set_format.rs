@@ -35,15 +35,31 @@ pub(in super::super) fn c_library() -> String {
 
 /// Programs run on the C library they were built with and on newer ones.
 fn runs_on(built: &str, local: &str) -> bool {
+    // Every component counts, and one that is no number makes the version unreadable.
     let version = |text: &str| {
-        let mut parts = text.split('.').map(|part| part.parse::<u32>().ok());
-        Some((parts.next()??, parts.next()??))
+        let parts: Option<Vec<u32>> = text.split('.').map(|part| part.parse().ok()).collect();
+        parts.filter(|parts| parts.len() >= 2)
     };
     built == local
         || matches!((version(built), version(local)), (Some(built), Some(local)) if built <= local)
 }
 
-/// Refuse a set of another revision, another machine or a newer C library.
+/// A name that stays one file of the binary directory and one word of the command to the canary;
+/// `release` is the receipt of a staged release.
+fn is_program_name(name: &str) -> bool {
+    let stem = name
+        .strip_suffix(std::env::consts::EXE_SUFFIX)
+        .unwrap_or(name);
+    !stem.is_empty()
+        && !stem.starts_with('-')
+        && stem != "release"
+        && stem
+            .chars()
+            .all(|char| char.is_ascii_alphanumeric() || char == '-' || char == '_')
+}
+
+/// Refuse a set of another revision, another machine or a newer C library, or one that names
+/// a file that is no program.
 pub(super) fn check_identity(index: &Index, head: &str) -> Result<(), String> {
     let (target, local) = (env!("PLANGRAPH_TARGET"), c_library());
     if index.schema != 1 {
@@ -60,6 +76,9 @@ pub(super) fn check_identity(index: &Index, head: &str) -> Result<(), String> {
             "the set is for target {}, this host is {target}",
             index.target
         ));
+    }
+    if let Some(name) = index.programs.keys().find(|name| !is_program_name(name)) {
+        return Err(format!("the set names {name:?}, which is no program name"));
     }
     if !runs_on(&index.c_library, &local) {
         return Err(format!(
@@ -84,5 +103,9 @@ mod tests {
         assert!(!runs_on("3.0", "2.39"));
         assert!(!runs_on("unknown", "2.39"));
         assert!(!runs_on("", "2.39"));
+        assert!(!runs_on("2.39.1", "2.39"));
+        assert!(!runs_on("2.39.x", "2.39"));
+        assert!(!runs_on("2", "2.39"));
+        assert!(runs_on("2.3.6", "2.39"));
     }
 }

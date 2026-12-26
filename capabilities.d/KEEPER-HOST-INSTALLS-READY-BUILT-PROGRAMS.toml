@@ -3,3 +3,6 @@ documentation = "deploy/systemd/README.md#ready-built-programs"
 
 ["host-sync.release-set"]
 documentation = "deploy/systemd/README.md#ready-built-programs"
+
+["host-sync.keep-release-set"]
+documentation = "deploy/systemd/README.md#ready-built-programs"

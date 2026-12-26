@@ -1,7 +1,9 @@
 //! The rollout steps around ready-built programs: the canary keeps them, a receiving host takes them.
 use super::super::ready_set::{self, Set, Wanted};
 use super::super::ready_set_keep;
-use super::Cycle;
+use super::{inbox_missed, Cycle};
+use crate::oversight;
+use pg_worker_core::redact;
 
 impl Cycle<'_> {
     /// What this host asks of its canary for the revision of this cycle.
@@ -35,8 +37,10 @@ impl Cycle<'_> {
     }
 
     /// On the canary, keep the installed programs for hosts that do not compile. A failure is
-    /// a finding and leaves this host's healthy release in place.
+    /// a finding of its own, open until a set is kept, and leaves this host's release in place.
     pub(super) fn keep_ready_set(&self) {
+        const STEP: &str = "keep-release-set";
+        const MARKER: &str = "keep-release-set-failed";
         let config = self.config;
         if self.dry_run || config.host != config.canary {
             return;
@@ -47,8 +51,23 @@ impl Cycle<'_> {
             &self.sha,
             config.with_keeper_backup,
         );
-        if let Err(error) = kept {
-            self.finding("keep-release-set", &error.to_string());
+        let Err(error) = kept else {
+            ready_set::close(self.home, &config.host, STEP, MARKER, &self.sha);
+            return;
+        };
+        let error = redact::redact(&error.to_string());
+        eprintln!(
+            "FAIL host-sync {} {} {STEP}: {error}",
+            config.host, self.sha
+        );
+        // The mark goes down first, so that no finding stands without one to close it.
+        if let Err(missed) = ready_set::mark(self.home, MARKER) {
+            eprintln!("WARN release set marker: {missed}");
+        }
+        if let Err(missed) =
+            oversight::release_set(self.home, &config.host, STEP, &self.sha, Some(&error))
+        {
+            inbox_missed(STEP, &missed);
         }
     }
 }

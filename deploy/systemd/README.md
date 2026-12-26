@@ -722,16 +722,19 @@ an earlier one refuses the whole registry.
 
 The canary keeps a set once its release is installed and healthy, before it
 publishes its receipt: `release-sets/<commit>/` in its Plangraph state
-directory, with the programs, the Keeper backup included, and `set.json`, which
-names the commit, the target triple, the GNU C library version and the sha256 of
-each program. It does so only when its registry lists a receiving host, keeps the
-newest three sets and compiles then whatever its own release leaves out. A
-failure is a `keep-release-set` finding on the canary, whose release stays.
+directory, with every program its release installed, the Keeper backup included,
+and `set.json`, which names the commit, the target triple, the GNU C library
+version and the sha256 of each program. It does so only when its registry lists a
+receiving host, keeps the newest three sets and compiles then whatever its own
+release leaves out. A failure files one `host-sync.keep-release-set` finding on
+the canary, whose release stays; a later cycle that keeps the set clears it.
 
 The receiving host reads the set over the fleet's SSH route to the canary with
 `plangraph host-sync --release-set <commit> [program]`. It compares the commit,
 the target and the C library (an older library on the canary is accepted), then
-every sha256, before it changes any file. Activation, its checks and rollback
+every sha256, before it changes any file. It takes every program of the set, also
+a hook only a newer release's CLI can list; a host without a Keeper leaves the
+Keeper's own programs out. Activation, its checks and rollback
 are those of any release. The release's own CLI runs from the set before the
 change, so a shared library the programs need and the host lacks stops the
 release there. A receiving host takes the same set for `--install-release` and

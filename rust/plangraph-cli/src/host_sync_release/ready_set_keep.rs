@@ -52,19 +52,15 @@ pub(super) fn keep(repo: &Path, home: &Path, sha: &str, keeper: bool) -> io::Res
         .prefix(".staging-")
         .tempdir_in(sets(home))?;
     let mut digests = BTreeMap::new();
-    let mut absent = Vec::new();
-    // A receiving Keeper host needs the programs this canary's own release may leave out.
-    for program in programs(repo, sha, home, true)? {
-        let name = executable(&program.1);
-        match installed.binaries.get(&name) {
-            Some(record) => {
-                let copy = staging.path().join(&name);
-                let digest = publish(&binary_dir(home).join(&name), &copy, Some(&record.sha256))?;
-                digests.insert(name, digest);
-            }
-            None => absent.push(program),
-        }
+    // All that is installed goes in: a newer release's CLI installs hooks this one cannot list.
+    for (name, record) in &installed.binaries {
+        let copy = staging.path().join(name);
+        let digest = publish(&binary_dir(home).join(name), &copy, Some(&record.sha256))?;
+        digests.insert(name.clone(), digest);
     }
+    // A receiving Keeper host needs the programs this canary's own release may leave out.
+    let mut absent = programs(repo, sha, home, true)?;
+    absent.retain(|(_, name)| !installed.binaries.contains_key(&executable(name)));
     if !absent.is_empty() {
         let built =
             rollout_handoff::stage_build(repo, home, staging.path(), &release, |_, _| Ok(absent))?;

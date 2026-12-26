@@ -68,6 +68,44 @@ fn a_candidate_handoff_installs_the_received_programs() {
     assert!(fleet.findings().is_empty(), "{:?}", fleet.findings());
 }
 
+/// A set the canary cannot keep stays one finding, through the close of its cycle, until kept.
+#[test]
+fn a_set_the_canary_cannot_keep_is_a_finding_until_it_is_kept() {
+    let mut fleet = Fleet::new();
+    fleet.block_sets();
+    for _ in 0..2 {
+        fleet.canary_cycle();
+        let findings = fleet.canary_findings();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0]["evidence"]["step"], "keep-release-set");
+    }
+    fs::remove_file(fleet.sets()).unwrap();
+    fleet.canary_cycle();
+    let findings = fleet.canary_findings();
+    assert!(findings.is_empty(), "{findings:?}");
+    assert!(fleet.set().join("set.json").is_file());
+}
+
+/// A program the canary installed that its CLI does not list, as a newer release's hook is,
+/// is kept and reaches the receiving host.
+#[test]
+fn every_program_the_canary_installed_reaches_the_receiving_host() {
+    let mut fleet = Fleet::new();
+    fleet.block_sets();
+    fleet.canary_cycle();
+    fleet.install_on_canary("newer-hook");
+    fs::remove_file(fleet.sets()).unwrap();
+    fleet.build();
+    assert!(fleet.index()["programs"]["newer-hook"].is_string());
+    let output = fleet.fixture.run();
+    assert!(output.status.success(), "{output:?}");
+    assert!(!fleet.compiled());
+    for name in PROGRAMS.iter().chain(&["newer-hook"]) {
+        assert!(fleet.installed(name).is_file(), "{name}");
+    }
+    assert!(!fleet.installed("pg-keeper-backup").exists());
+}
+
 /// Each way a set can differ is refused before any file changes, with one finding while it lasts.
 #[test]
 fn a_wrong_set_is_refused_before_any_file_changes() {
@@ -88,8 +126,13 @@ fn a_wrong_set_is_refused_before_any_file_changes() {
         .remove("pg-spawnd");
     let mut changed = program.clone();
     *changed.last_mut().unwrap() ^= 1;
+    let mut escaping: Value = serde_json::from_slice(&good).unwrap();
+    escaping["programs"]["../escape"] = escaping["programs"]["pg-spawnd"].clone();
     let base = fleet.fixture.base.clone();
-    let defects: [(&str, &dyn Fn()); 5] = [
+    let defects: [(&str, &dyn Fn()); 6] = [
+        ("no program name", &|| {
+            fs::write(fleet.set().join("set.json"), escaping.to_string()).unwrap()
+        }),
         ("commit", &|| edit("head", base.clone().into())),
         ("target", &|| {
             edit("target", "riscv64gc-unknown-none-elf".into())

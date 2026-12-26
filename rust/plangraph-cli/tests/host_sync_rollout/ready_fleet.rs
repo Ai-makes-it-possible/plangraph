@@ -1,5 +1,6 @@
 //! Two hosts of one fleet, their fake SSH and compilers, for the ready-built program tests.
 use super::super::*;
+use sha2::{Digest, Sha256};
 
 /// The release workspace of the fixture, with one program that only a Keeper host installs.
 const WORKSPACE: &str = "[workspace]\nmembers = [\"fixture\"]\n";
@@ -167,22 +168,68 @@ HOME="$HOME/../canary" exec "{}" "$@"
         .unwrap();
     }
 
-    /// Roll the tip out on the canary, then put the shared checkout back for the receiving host.
-    pub(super) fn build(&mut self) {
+    /// Act as the canary, in its home and under its policy, then turn back to the receiving host.
+    fn as_canary<T>(&mut self, act: impl FnOnce(&Self) -> T) -> T {
         let receiver = std::mem::replace(&mut self.fixture.home, self.canary.clone());
         self.fixture.configure("first", "first");
-        let built = self.fixture.run();
+        let result = act(self);
         self.fixture.home = receiver;
-        assert!(built.status.success(), "{built:?}");
-        Fixture::git_at(&self.fixture.repo, &["reset", "--keep", &self.fixture.base]);
         self.fixture.configure("second", "first");
+        result
+    }
+
+    /// One cycle of the canary, which leaves the shared checkout on the tip.
+    pub(super) fn canary_cycle(&mut self) {
+        let built = self.as_canary(|fleet| fleet.fixture.run());
+        assert!(built.status.success(), "{built:?}");
+    }
+
+    /// The inbox findings of the canary that are not cleared.
+    pub(super) fn canary_findings(&mut self) -> Vec<Value> {
+        self.as_canary(Self::findings)
+    }
+
+    /// Put the shared checkout back for the receiving host.
+    pub(super) fn rewind(&self) {
+        Fixture::git_at(&self.fixture.repo, &["reset", "--keep", &self.fixture.base]);
+    }
+
+    /// Roll the tip out on the canary, then put the shared checkout back for the receiving host.
+    pub(super) fn build(&mut self) {
+        self.canary_cycle();
+        self.rewind();
+    }
+
+    /// Where the canary keeps its sets.
+    pub(super) fn sets(&self) -> PathBuf {
+        self.canary.join(".local/state/plangraph/release-sets")
     }
 
     /// The set the canary keeps for the tip.
     pub(super) fn set(&self) -> PathBuf {
-        self.canary
-            .join(".local/state/plangraph/release-sets")
-            .join(&self.fixture.tip)
+        self.sets().join(&self.fixture.tip)
+    }
+
+    /// Put a file where the canary keeps its sets, so that it cannot keep one.
+    pub(super) fn block_sets(&self) {
+        let sets = self.sets();
+        fs::create_dir_all(sets.parent().unwrap()).unwrap();
+        fs::write(sets, "").unwrap();
+    }
+
+    /// Record one more installed program in the canary's receipt, as a newer release's CLI does
+    /// for a hook the canary's own CLI cannot read.
+    pub(super) fn install_on_canary(&self, name: &str) {
+        let bin = self.canary.join(".local/bin");
+        write_executable(bin.join(name), RUNNING);
+        let path = self
+            .canary
+            .join(".local/state/plangraph/release-built-tree.json");
+        let mut receipt: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut record = receipt["binaries"]["plangraph"].clone();
+        record["sha256"] = format!("{:x}", Sha256::digest(RUNNING.as_bytes())).into();
+        receipt["binaries"][name] = record;
+        fs::write(path, receipt.to_string()).unwrap();
     }
 
     /// The index of the kept set.

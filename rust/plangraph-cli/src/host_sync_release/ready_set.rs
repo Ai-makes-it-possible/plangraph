@@ -13,7 +13,7 @@ use pg_worker_core::{
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
@@ -165,7 +165,7 @@ impl Wanted<'_> {
 
     /// Say that the host waits. Past the time of a rollout the wait is a refusal with a finding.
     pub(super) fn wait(&self, reason: &str) -> io::Result<()> {
-        let since = mark(self.home)?;
+        let since = mark(self.home, MARKER)?;
         let (sha, canary) = (self.sha, self.canary);
         if since.elapsed().unwrap_or_default() < ROLLOUT_TIME {
             println!(
@@ -183,11 +183,11 @@ impl Wanted<'_> {
     /// Keep one finding for as long as this host cannot take a set.
     fn refuse(&self, reason: &str) -> io::Error {
         let reason = redact::redact(reason);
-        if let Err(error) = mark(self.home) {
+        if let Err(error) = mark(self.home, MARKER) {
             eprintln!("WARN release set marker: {error}");
         }
         if let Err(error) =
-            oversight::release_set(self.home, self.host, self.sha, Some(reason.as_str()))
+            oversight::release_set(self.home, self.host, STEP, self.sha, Some(reason.as_str()))
         {
             eprintln!("FAIL host-sync inbox: {error}");
         }
@@ -236,6 +236,40 @@ impl Wanted<'_> {
         })
     }
 
+    /// The programs to take from a set: all of it, so that a hook only a newer release's CLI
+    /// can list arrives too, without the Keeper's own on a host that has no Keeper. A set that
+    /// lacks a program this release lists is refused.
+    fn selection(&self, index: &Index) -> Result<Vec<String>, Failure> {
+        let wrong = |error: io::Error| Failure::Wrong(error.to_string());
+        let listed: BTreeSet<_> = programs(self.repo, self.sha, self.home, self.keeper)
+            .map_err(wrong)?
+            .into_iter()
+            .map(|(_, name)| executable(&name))
+            .collect();
+        if let Some(name) = listed
+            .iter()
+            .find(|name| !index.programs.contains_key(*name))
+        {
+            return Err(Failure::Wrong(format!("the set lacks {name}")));
+        }
+        let mut keepers = BTreeSet::new();
+        if !self.keeper {
+            let always = plan::marked_at(self.repo, self.sha, false).map_err(wrong)?;
+            let all = plan::marked_at(self.repo, self.sha, true).map_err(wrong)?;
+            keepers.extend(
+                all.into_iter()
+                    .filter(|program| !always.contains(program))
+                    .map(|(_, name)| executable(&name)),
+            );
+        }
+        Ok(index
+            .programs
+            .keys()
+            .filter(|name| listed.contains(*name) || !keepers.contains(*name))
+            .cloned()
+            .collect())
+    }
+
     /// Check identity before any program is read, then every program's digest.
     fn fetch(&self) -> Result<Set, Failure> {
         let wrong = |error: io::Error| Failure::Wrong(error.to_string());
@@ -255,19 +289,8 @@ impl Wanted<'_> {
             .map_err(|error| Failure::Wrong(format!("the set index is not readable: {error}")))?;
         let release = ReleaseStamp::from_revision(self.repo, self.sha).map_err(wrong)?;
         check_identity(&index, &release.head).map_err(Failure::Wrong)?;
-        let wanted: Vec<_> = programs(self.repo, self.sha, self.home, self.keeper)
-            .map_err(wrong)?
-            .into_iter()
-            .map(|(_, name)| executable(&name))
-            .collect();
-        if let Some(name) = wanted
-            .iter()
-            .find(|name| !index.programs.contains_key(*name))
-        {
-            return Err(Failure::Wrong(format!("the set lacks {name}")));
-        }
         let mut binaries = BTreeMap::new();
-        for name in wanted {
+        for name in self.selection(&index)? {
             let part = directory.path().join(format!("{name}.part"));
             self.transfer(Some(&name), &part)?;
             let path = directory.path().join(&name);
@@ -297,11 +320,11 @@ impl Wanted<'_> {
     }
 }
 
-/// Start the wait if none runs, and return when it started.
-fn mark(home: &Path) -> io::Result<SystemTime> {
+/// Put `marker` down if it does not stand yet, and return since when it does.
+pub(super) fn mark(home: &Path, marker: &str) -> io::Result<SystemTime> {
     let state = state_path(home);
     fs::create_dir_all(&state)?;
-    let marker = state.join(MARKER);
+    let marker = state.join(marker);
     match File::create_new(&marker) {
         Ok(_) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -310,15 +333,21 @@ fn mark(home: &Path) -> io::Result<SystemTime> {
     fs::metadata(marker)?.modified()
 }
 
-/// End the wait and close its finding. A failed inbox write leaves the marker for the next cycle.
+/// End the wait for a set and close its finding.
 pub(super) fn settle(home: &Path, host: &str, sha: &str) {
-    let marker = state_path(home).join(MARKER);
+    close(home, host, STEP, MARKER, sha);
+}
+
+/// Close the finding of `step` if `marker` stands for one; the inbox is not touched otherwise.
+/// A failed inbox write leaves the marker for the next cycle.
+pub(super) fn close(home: &Path, host: &str, step: &str, marker: &str, sha: &str) {
+    let marker = state_path(home).join(marker);
     if !marker.exists() {
         return;
     }
-    let settled = oversight::release_set(home, host, sha, None)
+    let closed = oversight::release_set(home, host, step, sha, None)
         .and_then(|()| fs::remove_file(marker).map_err(|error| error.to_string()));
-    if let Err(error) = settled {
+    if let Err(error) = closed {
         eprintln!("FAIL host-sync inbox: {error}");
     }
 }
