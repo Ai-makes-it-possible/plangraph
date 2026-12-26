@@ -153,27 +153,6 @@ fn playwright_cache(configured: Option<PathBuf>, home: Option<PathBuf>) -> Optio
         })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Missing or empty HOME leaves no default browser cache to try.
-    #[test]
-    fn playwright_cache_requires_an_override_or_nonempty_home() {
-        for home in [None, Some(PathBuf::new())] {
-            assert_eq!(playwright_cache(None, home.clone()), None);
-            assert_eq!(
-                playwright_cache(Some(PathBuf::from("configured-cache")), home),
-                Some(PathBuf::from("configured-cache"))
-            );
-        }
-        assert_eq!(
-            playwright_cache(Some(PathBuf::new()), Some(PathBuf::from("fixture-home"))),
-            Some(PathBuf::from("fixture-home/.cache/ms-playwright"))
-        );
-    }
-}
-
 /// Browser launch options shared by the standalone CLI and the renderer test.
 #[derive(Default)]
 pub struct Options {
@@ -289,4 +268,25 @@ pub fn check_with_options(
         io::ErrorKind::Unsupported,
         "the Chromium page probe requires Unix",
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Missing or empty HOME leaves no default browser cache to try.
+    #[test]
+    fn playwright_cache_requires_an_override_or_nonempty_home() {
+        for home in [None, Some(PathBuf::new())] {
+            assert_eq!(playwright_cache(None, home.clone()), None);
+            assert_eq!(
+                playwright_cache(Some(PathBuf::from("configured-cache")), home),
+                Some(PathBuf::from("configured-cache"))
+            );
+        }
+        assert_eq!(
+            playwright_cache(Some(PathBuf::new()), Some(PathBuf::from("fixture-home"))),
+            Some(PathBuf::from("fixture-home/.cache/ms-playwright"))
+        );
+    }
 }
