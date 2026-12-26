@@ -123,7 +123,8 @@ fn prepare_supervisor(
     let rss = Arc::new(rss::Watch::from_env(state)?);
     let recovery = crate::reconcile_serve::configured(state, rss.clone())?;
     cfg.slot_bind = daemon_slot_binding(state, recovery.owns_reconciliation())?;
-    let supervisor = Arc::new(Supervisor::new(cfg).map_err(|e| e.to_string())?);
+    let launcher = Arc::new(crate::host_tools::KeeperCheckedLauncher(state.to_owned()));
+    let supervisor = Arc::new(Supervisor::with_launcher(cfg, launcher).map_err(|e| e.to_string())?);
     crate::round_replan_ports::start(state.into(), rss.clone());
     Ok((recovery, supervisor, rss))
 }

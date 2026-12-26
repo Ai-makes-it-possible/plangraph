@@ -68,6 +68,7 @@ impl Outcome {
 pub enum Verdict {
     Pass,
     HostBusy,
+    Pending,
     TestFailure,
 }
 
@@ -145,13 +146,16 @@ fn eligible(host: &Candidate, sample: &Sample) -> bool {
     rejection(host, sample).is_none()
 }
 
-/// Only a confirmed check completion can pass or authorize a busy-host retry.
+/// Preserve the verdict of a confirmed run and distinguish transport failure.
 pub fn classify(outcome: &Outcome) -> Verdict {
     if !outcome.completed {
         return Verdict::TestFailure;
     }
     if outcome.code == 0 {
         return Verdict::Pass;
+    }
+    if outcome.code == pg_worker_core::fast_check_stamp::PENDING_EXIT {
+        return Verdict::Pending;
     }
     if matches!(
         outcome.code,
@@ -312,6 +316,7 @@ pub fn dispatch(fleet: &mut dyn Fleet, hosts: &[Candidate]) -> Result<Done, Stri
 pub struct Counts {
     pub passed: u64,
     pub host_busy: u64,
+    pub pending: u64,
     pub test_failure: u64,
     pub ignored: u64,
 }
@@ -325,6 +330,7 @@ pub fn summarize(log: &str) -> Counts {
         match verdict {
             Some(Verdict::Pass) => counts.passed += 1,
             Some(Verdict::HostBusy) => counts.host_busy += 1,
+            Some(Verdict::Pending) => counts.pending += 1,
             Some(Verdict::TestFailure) => counts.test_failure += 1,
             None => counts.ignored += 1,
         }

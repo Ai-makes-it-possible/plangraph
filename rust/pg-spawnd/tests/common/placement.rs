@@ -20,6 +20,7 @@ pub fn isolate(command: &mut std::process::Command, root: &std::path::Path) {
         .env_clear()
         .env("PATH", format!("{}:/usr/bin:/bin", tools.display()))
         .env("HOME", home)
+        .env("PG_HOST_ROLES", "worker")
         .env("XDG_CONFIG_HOME", root.join("config"))
         .env("XDG_STATE_HOME", root.join("isolated-state"));
 }

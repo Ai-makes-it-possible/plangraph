@@ -318,9 +318,17 @@ pub fn create_record(rt: &Runtime, spec: &mut RunSpec) -> Result<RunRecord, Star
     record.save()?;
     Ok(record)
 }
+/// Record a launch refusal or the error that prevented an admitted process from starting.
 pub fn launch_error(record: &mut RunRecord, error: LaunchError) {
     let mut detail = None;
     let name = match error {
+        LaunchError::Refused(reason) => {
+            let _ = record.push_event(json!({"event":"launch_refused", "detail":reason}));
+            record.set("reason", json!(reason));
+            record.set("error", json!(reason));
+            return;
+        }
+
         LaunchError::Io(e) => format!("{:?}", e.kind()),
         LaunchError::ScopeUnavailable(msg) => {
             detail = Some(msg);

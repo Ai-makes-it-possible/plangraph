@@ -39,7 +39,7 @@ mod host_load;
 mod install_current;
 mod item_review;
 mod keeper;
-mod keeper_latency;
+pub(crate) mod keeper_latency;
 #[cfg(test)]
 mod keeper_tests;
 mod land_queue;

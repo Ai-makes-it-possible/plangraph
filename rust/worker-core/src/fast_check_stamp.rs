@@ -16,6 +16,10 @@ pub use lane::{fetch_lane_receipt, is_lane_target, push_with_receipt};
 pub const BUSY_EXIT: i32 = 75;
 /// A timed-out check on a loaded host can be retried elsewhere.
 pub const HOST_BUSY_EXIT: i32 = 76;
+/// An applicable fast check could not run on this host.
+pub const PENDING_EXIT: i32 = 77;
+/// Receipt exit-code field for a check that never started.
+pub const PENDING_CHECK: i32 = -2;
 /// Machine-readable reason associated with a loaded-host timeout.
 pub const HOST_BUSY: &str = "host_busy";
 /// The line the owned-worktree wrapper prints once, past its leases and locks, it has started the
@@ -73,12 +77,15 @@ pub fn read_budget(text: &str) -> Result<Option<BudgetOverrun>, String> {
     Ok(budget)
 }
 
-/// The receipt text: red when any check failed or none ran.
+/// Render the receipt. A failure wins over missing evidence, and missing evidence prevents green.
 pub fn render(head: &str, checks: &[Check]) -> String {
-    let verdict = if !checks.is_empty() && checks.iter().all(|c| c.rc == 0) {
-        "green"
-    } else {
+    let verdict = if checks.is_empty() || checks.iter().any(|c| c.rc != 0 && c.rc != PENDING_CHECK)
+    {
         "red"
+    } else if checks.iter().any(|c| c.rc == PENDING_CHECK) {
+        "pending"
+    } else {
+        "green"
     };
     let mut text = format!("head {head}\nresult {verdict}\n");
     for check in checks {
@@ -258,7 +265,7 @@ fn well_formed(text: &str, name: &str) -> bool {
             }
             heads += 1;
         } else if let Some(found) = line.strip_prefix("result ") {
-            if !matches!(found.trim(), "green" | "red") {
+            if !matches!(found.trim(), "green" | "red" | "pending") {
                 return false;
             }
             verdicts += 1;

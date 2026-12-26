@@ -372,3 +372,18 @@ fn writer_checks_choose_once_with_a_local_fallback() {
     assert!(decision.reason.contains("no Cargo slots"));
     assert!(place_writer(&fleet, &hosts, "writer", &["idle".into()]).is_err());
 }
+
+/// A finished host without an applicable prerequisite leaves proof pending.
+#[test]
+fn unavailable_proof_survives_dispatch_classification() {
+    let exit = pg_worker_core::fast_check_stamp::PENDING_EXIT;
+    let outcome = Outcome::from_exit(
+        Some(exit),
+        true,
+        "rendered-examples needs PostgreSQL".into(),
+    );
+    assert_eq!(classify(&outcome), Verdict::Pending);
+    let counts = summarize(r#"{"verdict":"pending"}"#);
+    assert_eq!(counts.pending, 1);
+    assert_eq!(counts.test_failure, 0);
+}

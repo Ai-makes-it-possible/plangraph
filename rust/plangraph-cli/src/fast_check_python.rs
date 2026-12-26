@@ -30,15 +30,25 @@ fn main_worktree(root: &Path) -> Option<PathBuf> {
 
 /// Choose an interpreter that can run pytest's version command in isolation and identify attempted locations on failure.
 pub(super) fn resolve(root: &Path) -> super::Result<PathBuf> {
+    resolve_for(root, false)
+}
+
+/// Choose an interpreter that can import the modules used by the examples generator.
+pub(super) fn resolve_examples(root: &Path) -> super::Result<PathBuf> {
+    resolve_for(root, true)
+}
+
+/// Probe each candidate for exactly the requirements of the task.
+fn resolve_for(root: &Path, examples: bool) -> super::Result<PathBuf> {
     let path = env::var_os("PATH").unwrap_or_default();
     let name = if cfg!(windows) {
         "python3.exe"
     } else {
         "python3"
     };
-    let first_on_path = env::split_paths(&path)
+    let on_path = env::split_paths(&path)
         .map(|dir| root.join(dir).join(name))
-        .find(|path| path.is_file());
+        .filter(|path| path.is_file());
     let mut paths = vec![virtualenv(root)];
     if let Some(main) = main_worktree(root) {
         paths.push(virtualenv(&main));
@@ -55,28 +65,36 @@ pub(super) fn resolve(root: &Path) -> super::Result<PathBuf> {
                 }
             }),
     );
-    paths.extend(first_on_path);
-    paths.dedup();
+    paths.extend(on_path);
+    let mut seen = std::collections::HashSet::new();
+    paths.retain(|path| seen.insert(path.clone()));
     let empty_config = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    let imports = format!(
+        "{}; import yaml",
+        pg_worker_core::test_postgres::PSYCOPG_PROBE
+    );
     for python in &paths {
         if !python.is_file() {
             continue;
         }
         let mut command = Command::new(python);
-        command
-            .current_dir(root)
-            .args([
-                "-I",
-                "-m",
-                "pytest",
-                "--version",
-                "-c",
-                empty_config,
-                "--noconftest",
-            ])
-            .env_remove("PYTEST_ADDOPTS")
-            .env_remove("PYTEST_PLUGINS")
-            .env("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1");
+        command.current_dir(root).arg("-I");
+        if examples {
+            command.args(["-c", &imports]);
+        } else {
+            command
+                .args([
+                    "-m",
+                    "pytest",
+                    "--version",
+                    "-c",
+                    empty_config,
+                    "--noconftest",
+                ])
+                .env_remove("PYTEST_ADDOPTS")
+                .env_remove("PYTEST_PLUGINS")
+                .env("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1");
+        }
         if pg_worker_core::host_command::capture(&mut command, Duration::from_secs(10))
             .is_ok_and(|output| output.status.success())
         {
@@ -88,7 +106,12 @@ pub(super) fn resolve(root: &Path) -> super::Result<PathBuf> {
         .map(|path| path.display().to_string())
         .collect::<Vec<_>>()
         .join(", ");
-    Err(format!("pytest is unavailable in {tried}. Install pytest in the checkout virtualenv or set PLANGRAPH_PYTHON to an interpreter with pytest."))
+    let required = if examples {
+        "psycopg and yaml"
+    } else {
+        "pytest"
+    };
+    Err(format!("{required} is unavailable in {tried}. Install the modules in the checkout virtualenv or set PLANGRAPH_PYTHON."))
 }
 
 /// Look up a bare explicit program in the existing PATH without reordering its entries.

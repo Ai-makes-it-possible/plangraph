@@ -135,6 +135,11 @@ fn the_verdict_message_says_the_busy_retry_was_exhausted() {
         "{message}"
     );
     assert!(!message.contains("every eligible host"), "{message}");
+    assert!(verdict_error(
+        Verdict::Pending,
+        pg_worker_core::fast_check_stamp::PENDING_EXIT
+    )
+    .starts_with("PENDING: "));
     assert!(verdict_error(Verdict::TestFailure, 3).contains("exit 3"));
 }
 

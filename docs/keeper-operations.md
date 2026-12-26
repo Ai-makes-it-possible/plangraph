@@ -937,8 +937,9 @@ its arguments. Read it with
 `journalctl --user -u plangraph-keeper.service`. `host-sync` waits up to 45 seconds
 for the Keeper to answer before `keeper-whoami` fails a rollout.
 
-The unit has `CPUWeight=800`, above every run class, so a build on the same host cannot
-starve the Keeper. `pg-spawnd serve` on that host starts no run of its own above its
+The unit has `CPUWeight=800` in the user manager's root slice, where it competes directly
+with `agent.slice` at weight 50 with a fleet share or 100 by default. Run and test scopes
+compete inside `agent.slice`. `pg-spawnd serve` starts a local process only below the Keeper's
 [load bound](operations/spawner-remote-placement.md#keeper-load-bound), and
 [`keeper.latency`](operations/oversight-inbox.md) records the request latency beside that load.
 

@@ -616,3 +616,6 @@ so headings in the brief body cannot add work to the batch.
 The lane publication helper validates a green stamp for the exact head and
 prepares the destination ref and designated receipt ref for an atomic push.
 The caller supplies the remote endpoint and owns the publication attempt.
+
+A fast-check receipt with pending prerequisites cannot supply the writer's landing proof.
+The check output names the missing prerequisite and the receipt names the affected step.

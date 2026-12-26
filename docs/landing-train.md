@@ -873,3 +873,6 @@ on the protected GO for the reviewed head.
 
 When installing the writer PostgreSQL test fixture, the host deployment step
 passes the landed checkout to the installer for its Python client probe.
+
+The joined-tree fast-check invocation expands the Windows preflight to its full inventory.
+An applicable check that cannot run leaves joined proof pending.

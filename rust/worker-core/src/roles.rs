@@ -1,5 +1,5 @@
 //! The host roles of this machine: where they are read from and how a typo is refused.
-use crate::hosts::{same_name, HostEntry, HostRegistry};
+use crate::hosts::{host_row, HostEntry, HostRegistry};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -78,40 +78,29 @@ pub fn registry_host_roles(host: &HostEntry) -> Result<BTreeSet<String>, String>
     host_roles(host.env.get("PG_HOST_ROLES").map(String::as_str), None)
 }
 
-/// The roles in this host's own registry entry, read without validating the other entries. A
-/// missing file names no role; a registry that does not name its own entry is an error.
+/// Read this host's deployment roles independently of other registry entries.
 pub fn own_entry_roles(path: &Path) -> Result<BTreeSet<String>, String> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
-        Err(error) => return Err(format!("hosts.json: {error}")),
-    };
+    let text = std::fs::read_to_string(path).map_err(|error| format!("hosts.json: {error}"))?;
     let registry: serde_json::Value =
         serde_json::from_str(&text).map_err(|error| format!("hosts.json: {error}"))?;
     let own = registry["self"]
         .as_str()
         .ok_or("hosts.json: no self entry is named")?;
-    let is_own = |name: &serde_json::Value| name.as_str().is_some_and(|name| same_name(name, own));
-    let entry = registry["hosts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|host| {
-            is_own(&host["id"])
-                || host["aliases"]
-                    .as_array()
-                    .is_some_and(|names| names.iter().any(is_own))
-        })
+    let entry = host_row(&registry, own)
         .ok_or_else(|| format!("hosts.json: self {own:?} names no host"))?;
-    match &entry["env"]["PG_HOST_ROLES"] {
-        serde_json::Value::Null => Ok(BTreeSet::new()),
-        roles => host_roles(
-            Some(
-                roles
-                    .as_str()
-                    .ok_or("hosts.json: PG_HOST_ROLES is not text")?,
-            ),
-            None,
-        ),
-    }
+    let Some(env) = entry.get("env") else {
+        return Ok(BTreeSet::new());
+    };
+    let env = env
+        .as_object()
+        .ok_or("hosts.json: local env is not an object")?;
+    let value = env
+        .get("PG_HOST_ROLES")
+        .map(|roles| {
+            roles
+                .as_str()
+                .ok_or("hosts.json: PG_HOST_ROLES is not text")
+        })
+        .transpose()?;
+    host_roles(value, None)
 }

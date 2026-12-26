@@ -466,3 +466,6 @@ marked `plangraph-lane-delete=app`, when the record holds that ref and SHA and
 `refs/plangraph/restore/<sha>` pins the commit. The hook calls `plangraph` from `PATH`; the delete
 door puts the directory of its own binary first and hands a relative `PLANGRAPH_SITE_CONFIG` on as an
 absolute path.
+
+An owned fast check with an unavailable applicable prerequisite publishes a pending receipt.
+The pre-push hook requires a green receipt for the exact head.

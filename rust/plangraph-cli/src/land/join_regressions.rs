@@ -1,6 +1,5 @@
 //! Read the trusted regression inventory and run it inside a joined candidate tree.
 use crate::ci_watch::train_reds;
-use crate::per_part_checks::{self, CrossCheck};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -19,13 +18,6 @@ struct Config {
 struct RustTest {
     package: String,
     test: String,
-}
-
-/// Build the Windows check of the shared per-part list.
-fn windows_command(windows: &CrossCheck) -> Command {
-    let mut cargo = Command::new("cargo");
-    cargo.args(windows.args(windows.packages.iter()));
-    cargo
 }
 
 /// Run the fixed inventory and recurring train failures within the joined check budget.
@@ -55,13 +47,6 @@ pub(super) fn run(
         checkout,
         python,
         &config.tests.iter().collect::<Vec<_>>(),
-        remaining(),
-    )?;
-    let windows = per_part_checks::windows()?;
-    run_cargo(
-        checkout,
-        windows_command(&windows),
-        &format!("Windows cross-check ({})", windows.target),
         remaining(),
     )?;
     for test in config.rust {
@@ -211,27 +196,8 @@ mod tests {
     }
 
     #[test]
-    fn preflight_inventory_covers_windows_and_ci_setup() {
+    fn preflight_inventory_covers_ci_setup() {
         let config: Config = toml::from_str(DOWNSTREAM_TESTS).unwrap();
-        let command = windows_command(&per_part_checks::windows().unwrap());
-        assert_eq!(
-            command
-                .get_args()
-                .map(|arg| arg.to_str().unwrap())
-                .collect::<Vec<_>>(),
-            [
-                "check",
-                "--target",
-                "x86_64-pc-windows-gnu",
-                "--all-targets",
-                "-p",
-                "pg-worker-core",
-                "-p",
-                "pg-spawnd",
-                "-p",
-                "pg-jail",
-            ]
-        );
         assert!(config.tests.contains("tests/test_ci_rust_toolchain.py"));
         assert!(config
             .tests

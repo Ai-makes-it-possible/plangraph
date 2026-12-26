@@ -10,6 +10,8 @@ mod common;
 mod placement;
 #[path = "../../test_support/review_registry.rs"]
 mod review_registry;
+#[path = "../../test_support/python.rs"]
+mod test_python;
 
 use common::{ChildGuard, McpClient, TempDir};
 use serde_json::{json, Value};
@@ -76,30 +78,40 @@ fn reviewer_process_witnesses_pinned_detached_remote_free_checkout() {
         "No findings in changed.txt:1.\nFILES READ: changed.txt\nHEAD: {head}\nVERDICT: PASS\nTEST_GAMING: no\n"
     );
     let frame = json!({"event":"result", "result":{"status":"SUCCESS", "response":response}});
-    let program = state.path().join("reviewer");
+    let program = state.path().join("isolated-tools/agy");
     let report = state.path().join("witness.txt");
-    witness(&program, &report, &frame.to_string());
     let leg = json!({"id":"agy-gemini-4-hydrogen-high", "model":"gemini-4-hydrogen-high", "harness":"agy", "family":"gemini"});
     let route = state.path().join("route");
     script(&route, &json!({"first_leg":leg, "legs":[leg]}));
-    let launch = state.path().join("launch");
-    let turn = json!({"event":"user", "message":{"role":"user", "content":"review"}});
-    script(
-        &launch,
-        &json!({"argv":[program, "--input-format", "stream-json"], "cwd":repo, "env":{},
-            "stdin":format!("{turn}\n"), "prompt":"review"}),
-    );
     review_registry::write(&state.path().join("config"), "local", state.path(), &repo);
     let socket = state.path().join("socket");
-    let mut daemon = Command::new(binary::spawnd());
+    let spawnd = binary::spawnd();
+    let mut daemon = Command::new(spawnd);
+    let policy = test_python::cargo_binary("plangraph").expect("the checkout’s routing policy CLI");
     placement::isolate(&mut daemon, state.path());
+    std::os::unix::fs::symlink(spawnd, state.path().join("isolated-tools/pg-spawnd")).unwrap();
+    witness(&program, &report, &frame.to_string());
     let child = daemon
         .args(["serve", "--no-scope", "--host-id", "local", "--socket"])
         .arg(&socket)
         .arg("--state")
         .arg(state.path())
         .env("PG_SPAWND_ADAPTER", &route)
-        .env("PG_SPAWND_LAUNCH_CMD", &launch)
+        .env(
+            "PYTHONPATH",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src"),
+        )
+        .env("PG_SPAWND_PYTHON", test_python::command().get_program())
+        .env("PLANGRAPH_BIN", policy)
+        .env(
+            "PLANGRAPH_CARGO_TARGET_DIR",
+            state.path().join("cargo-target"),
+        )
+        .env(
+            "PLANGRAPH_BUILD_MOUNTS",
+            state.path().join("missing-build-mounts"),
+        )
+        .env("PLANGRAPH_OMNIROUTE_LEG_STATE", "0")
         .env("PLANGRAPH_RELIABILITY_LEG_REF", "on")
         .env("PLANGRAPH_RELIABILITY_INLINE_REVIEW_DIFF", "on")
         .spawn()
@@ -129,7 +141,9 @@ fn reviewer_process_witnesses_pinned_detached_remote_free_checkout() {
     let mut lines = seen.lines();
     let cwd = Path::new(lines.next().unwrap());
     let checkout = record["review_checkout"].as_str().unwrap();
-    assert_eq!(cwd.file_name(), Path::new(checkout).file_name(), "{seen}");
+    let checkout = Path::new(checkout);
+    let parent = checkout.parent().unwrap().canonicalize().unwrap();
+    assert_eq!(cwd, parent.join(checkout.file_name().unwrap()), "{seen}");
     assert_ne!(cwd, repo.canonicalize().unwrap(), "{seen}");
     assert_eq!(lines.next(), Some(head.as_str()), "{seen}");
     assert_eq!(lines.next(), Some("detached"), "{seen}");

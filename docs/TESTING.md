@@ -616,3 +616,5 @@ policy or limits file is neither listed nor excluded. See [the page Settings](se
 `cargo test -p pg-hook --test prod_audit_detached` covers the detached audit that the Git hooks
 start. A test that reads a process from `/proc` counts both "not found" and "no such process" as an
 ended process: a process can end between the listing and the read.
+
+An owned fast-check receipt records applicable checks with unavailable prerequisites as pending. The joined tree uses the full Windows inventory in one fast-check pass. See [the per-part gate](ci-gate.md#train-checks-in-a-writers-fast-checks).

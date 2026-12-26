@@ -156,8 +156,49 @@ pub(crate) fn keeper_load(proc_root: &Path, state: Option<&Path>) -> Result<Stri
         state: &state,
         proc_root,
     };
-    let configured = std::env::var("PG_HOST_ROLES").ok();
+    let configured = match std::env::var("PG_HOST_ROLES") {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            return Err("keeper_load_unknown: PG_HOST_ROLES is not text".into())
+        }
+    };
     Ok(keeper_load::refusal(&places, configured.as_deref()).unwrap_or_default())
+}
+
+/// Read the daemon's role and load at each admission boundary.
+pub(crate) fn keeper_start_refusal(state: &Path) -> Option<String> {
+    let proc = std::env::var_os("PG_SPAWND_KEEPER_PROC_ROOT").map_or_else(
+        || std::path::PathBuf::from("/proc"),
+        std::path::PathBuf::from,
+    );
+    let reason = keeper_load(&proc, Some(state)).unwrap_or_else(|reason| reason);
+    (!reason.is_empty()).then_some(reason)
+}
+
+/// Recheck the host immediately before starting a child, after any queue or retry wait.
+pub(crate) struct KeeperCheckedLauncher(pub(crate) std::path::PathBuf);
+
+impl pg_worker_core::run::group::Launcher for KeeperCheckedLauncher {
+    /// Preserve the confined launcher's fleet-share admission check.
+    fn refusal(&self, confinement: &pg_worker_core::run::group::Confinement) -> Option<String> {
+        pg_worker_core::run::group::SystemLauncher.refusal(confinement)
+    }
+
+    /// Sample Keeper load before every physical launch, including replacement attempts.
+    fn launch(
+        &self,
+        unit: &str,
+        spec: &pg_worker_core::run::group::LaunchSpec<'_>,
+        confinement: &pg_worker_core::run::group::Confinement,
+        limits: &pg_worker_core::run::group::RunLimits,
+    ) -> Result<pg_worker_core::run::group::Grouped, pg_worker_core::run::group::LaunchError> {
+        use pg_worker_core::run::group::{LaunchError, SystemLauncher};
+        if let Some(reason) = keeper_start_refusal(&self.0) {
+            return Err(LaunchError::Refused(reason));
+        }
+        SystemLauncher.launch(unit, spec, confinement, limits)
+    }
 }
 
 fn post_run_cargo() -> io::Result<Report> {

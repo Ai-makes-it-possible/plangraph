@@ -725,7 +725,7 @@ the file-size ratchet uses the current baseline.
 ## Train checks in a writer's fast checks
 
 `rust/plangraph-cli/src/per_part_checks.toml` lists the checks a train runs on each part
-that a writer's fast checks run too. The train's joined check runs those fast checks.
+that a writer's fast checks run too. The train's joined check runs those fast checks with the full Windows inventory.
 
 | Step | When |
 |---|---|
@@ -733,11 +733,16 @@ that a writer's fast checks run too. The train's joined check runs those fast ch
 | `rust/check-without-test-features` | a workspace crate changed: `cargo check` without test targets |
 | `windows-cross` | a listed crate or a crate it depends on changed |
 
-`rendered-examples` runs with the checkout's Python, on `PLANGRAPH_TEST_PG_DSN` or else a
-private PostgreSQL cluster, in a schema of its own; it never uses the caller's `PG_DSN`.
-A host without the database, that Python or the Windows target (`rustup`, also off `PATH`)
-omits the step and prints `not run on this host: <step> (...)`. The receipt does not record it.
-The bare-Python guard runs as `rust-test-env` or among the affected tests.
+`rendered-examples` chooses a Python that can import psycopg and yaml. On Unix it uses
+`PLANGRAPH_TEST_PG_DSN` or a private PostgreSQL cluster, in a schema of its own. The runner
+clears the caller's `PG_DSN`. For an authorized DSN, `psql` checks the connection and cleans
+up with that DSN's connection options, a 5-second statement timeout and a 15-second client deadline.
+
+When an applicable check cannot run, fast checks name the missing prerequisite. The owned
+receipt records the step and reports `result pending` if the other checks pass. The joined
+check also reports `PENDING` and exits unsuccessfully. An installed Windows target is found
+through `rustup`, including off `PATH`. The bare-Python guard runs as `rust-test-env` or
+among the affected tests.
 
 ## Changed-test replay for the legacy Python batch builder
 

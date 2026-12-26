@@ -101,3 +101,7 @@ Claude renders forwarded batch input on the launch host. It resolves the typed
 `run.base` in the launch checkout and saves the resulting commit with the typed
 keys and optional top-level `lane_override`. Respawn restores these fields from
 the original spawner record.
+
+The inline review boundary test exposes its witness reviewer on an isolated PATH and goes
+through normal harness discovery. It compares the running reviewer's checkout with the
+full recorded path after resolving the parent directory.

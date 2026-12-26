@@ -284,7 +284,11 @@ of this host, or the receipt's Rust source differs from the checkout's
 `origin/main`.
 
 `keeper.latency` keeps the request latency p95 of the last hour beside the keeper host's
-load, and alarms when a `claim`, `claim_batch` or `define` took over the client's 15 s.
+load. The timer starts when the HTTP handler begins, before acquiring the shared
+authentication lock. An authentication wait can also trigger an alert on its own.
+The `create_items` and `edit_definition` routes use the client's 15-second deadline.
+`claim` and `claim_batch` use the health endpoint's advertised preflight budget plus
+15 seconds, for a default of 45 seconds.
 
 `keeper.health` reads the Keeper each minute and alarms on the second read in a
 row that gets no answer.

@@ -60,8 +60,13 @@ pub(super) fn check_output(output: Output) -> Result<(), String> {
     if output.status.success() {
         return Ok(());
     }
+    let state = if output.status.code() == Some(pg_worker_core::fast_check_stamp::PENDING_EXIT) {
+        "PENDING: "
+    } else {
+        ""
+    };
     Err(crate::ci_watch::logs::scrub(&format!(
-        "{}\n{}",
+        "{state}{}\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     )))
@@ -86,6 +91,12 @@ pub(super) fn train_candidate(
         &recurring,
     )
     .map_err(|failure| {
+        if failure.starts_with("PENDING:") {
+            return format!(
+                "PENDING: joined pre-CI proof for {}\n{failure}",
+                manifest.train_sha
+            );
+        }
         let parts = manifest
             .parts
             .iter()
@@ -170,22 +181,27 @@ pub(super) fn tree_cli(
         ],
     )?;
     let candidate = git::Checkout::new(repo, head)?;
+    let budget = JOINED_DEADLINE.saturating_sub(start.elapsed());
+    if budget.is_zero() {
+        return Err("joined check deadline exhausted".into());
+    }
+    let mut cmd = Command::new(std::env::current_exe().map_err(|error| error.to_string())?);
+    cmd.current_dir(candidate.path()).args([
+        "fast-checks",
+        "--owned-worktree",
+        "--joined-windows",
+        "--base",
+        base,
+    ]);
+    let output = pg_worker_core::host_command::capture(&mut cmd, budget)
+        .map_err(|error| error.to_string())?;
+    check_output(output)?;
     super::join_regressions::run(
         candidate.path(),
         recurring,
         python,
         JOINED_DEADLINE.saturating_sub(start.elapsed()),
     )?;
-    let budget = JOINED_DEADLINE.saturating_sub(start.elapsed());
-    if budget.is_zero() {
-        return Err("joined check deadline exhausted".into());
-    }
-    let mut cmd = Command::new(std::env::current_exe().map_err(|error| error.to_string())?);
-    cmd.current_dir(candidate.path())
-        .args(["fast-checks", "--owned-worktree", "--base", base]);
-    let output = pg_worker_core::host_command::capture(&mut cmd, budget)
-        .map_err(|error| error.to_string())?;
-    check_output(output)?;
     Ok(vec![format!("joined check passed for {head}")])
 }
 

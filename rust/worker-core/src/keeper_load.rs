@@ -53,6 +53,9 @@ fn verdict(places: &Places<'_>, configured: Option<&str>) -> Result<Option<Strin
         .ok()
         .and_then(|probe| CpuHeadroom::new(probe.load1, probe.cpus as u64, None))
         .map(|cpu| cpu.load_per_core);
+    if load.is_some_and(|load| load < bound) {
+        return Ok(None);
+    }
     let rooms = match &registry {
         Some(registry) => with_room(places, registry, id),
         None => Vec::new(),
@@ -66,19 +69,25 @@ fn verdict(places: &Places<'_>, configured: Option<&str>) -> Result<Option<Strin
         None => Some(format!(
             "keeper_load_unknown: the load of {id} cannot be read; hosts with room: {rooms}"
         )),
-        Some(load) if load >= bound => Some(format!(
+        Some(load) => Some(format!(
             "keeper_load: {id} load per core {load:.2} is at or above {bound:.2}; \
              hosts with room: {rooms}"
         )),
-        Some(_) => None,
     })
 }
 
+/// Suggest only workers that can accept remote placement and report fresh readiness.
 fn with_room(places: &Places<'_>, registry: &HostRegistry, own: &str) -> Vec<String> {
     registry
         .hosts
         .iter()
-        .filter(|host| host.id != own && !host.inventory_only() && !host.orchestration_only)
+        .filter(|host| {
+            host.id != own
+                && !host.inventory_only()
+                && !host.orchestration_only
+                && host.remote_placement
+                && host.ssh_route().is_some()
+        })
         .filter(|host| {
             roles::registry_host_roles(host).is_ok_and(|roles| !roles.contains("keeper"))
         })

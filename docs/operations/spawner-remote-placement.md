@@ -58,11 +58,14 @@ selected host; they are never refused or retried.
 ## Keeper load bound
 
 On a host with the `keeper` role, `pg-spawnd host keeper-load` answers why the host
-takes no new seat or build. `pg-spawnd serve` then refuses a run it starts itself. The
-Python admission does not ask yet, so a launch it places is not refused. The bound is
-`cpu_load_threshold` of the keeper's host profile, compared with the one-minute load per
-core. The experiment of this bound starts at 1.0, to be set in the keeper host's profile;
-without a setting the default 0.8 applies. The refusal (`keeper_load: ...`, or
-`keeper_load_unknown: ...` when the role or load cannot be read) names the registered
-worker hosts whose readiness sweep of the last ten minutes passed; `serve` reads their worker
-state under its `--state`. The keeper unit has `CPUWeight=800`, above every run class.
+takes no new seat or build. `pg-spawnd serve` checks at admission and again immediately
+before starting each process, including split seats, queued starts and retries. It reads
+the one-minute load per core against the host profile's `cpu_load_threshold` (0.8 by
+default). An unreadable role or load produces `keeper_load_unknown`. An absent registry
+leaves the role unknown unless a local override establishes it.
+
+A refusal names eligible remote workers with an SSH route and a successful readiness sweep
+in the last ten minutes. The daemon reads their worker phases under its `--state`.
+`PG_SPAWND_KEEPER_PROC_ROOT` points the daemon at a fixture's load counters in tests.
+The Keeper service and `agent.slice` compete under the same scheduler parent. See
+[Keeper operations](../keeper-operations.md).

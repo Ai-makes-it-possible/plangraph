@@ -352,6 +352,9 @@ pub(super) fn check_status(
 ) -> Result<()> {
     match status.code() {
         Some(0) => Ok(()),
+        Some(receipt::PENDING_EXIT) => {
+            Err(format!("PENDING: applicable checks unavailable for {head}"))
+        }
         Some(receipt::HOST_BUSY_EXIT) => Err(format!(
             "{}: affected tests timed out for {head}",
             receipt::HOST_BUSY

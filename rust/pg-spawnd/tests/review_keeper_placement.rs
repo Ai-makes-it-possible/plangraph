@@ -19,8 +19,10 @@ use std::{
 };
 
 fn host(id: &str, root: &Path, roles: &str) -> Value {
+    let remote = id != "alpha" && id != "disabled";
+    let target = (id != "alpha" && id != "no-route").then_some("fixture");
     json!({
-        "id": id, "aliases": [], "transport": "local", "os": "linux", "state_dir": "/fixture/state",
+        "id": id, "remote_placement": remote, "ssh_target": target, "aliases": [], "transport": "local", "os": "linux", "state_dir": "/fixture/state",
         "env": {"PG_HOST_ROLES": roles},
         "caps": {"max_runs": 4, "max_writers": 2, "max_seats": 2, "max_sessions": 5,
                  "mem_floor_mb": 1024},
@@ -44,6 +46,15 @@ fn readiness(home: &Path, host: &str, age_s: u64) {
     .unwrap();
 }
 
+/// Supply the memory counters required for a deterministic load probe.
+fn write_meminfo(proc: &Path) {
+    fs::write(
+        proc.join("meminfo"),
+        "MemTotal: 8000000 kB\nMemAvailable: 4000000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n",
+    )
+    .unwrap();
+}
+
 struct Fixture {
     home: tempfile::TempDir,
     cpus: usize,
@@ -59,6 +70,8 @@ impl Fixture {
             host("alpha", &repo, "keeper"),
             host("beta", &repo, "worker"),
             host("gamma", &repo, "worker"),
+            host("disabled", &repo, "worker"),
+            host("no-route", &repo, "worker"),
         ];
         fs::write(
             config.join("hosts.json"),
@@ -67,6 +80,8 @@ impl Fixture {
         .unwrap();
         readiness(home.path(), "beta", 5);
         readiness(home.path(), "gamma", 3600);
+        readiness(home.path(), "disabled", 5);
+        readiness(home.path(), "no-route", 5);
         let cpus = std::thread::available_parallelism().unwrap().get();
         Self { home, cpus }
     }
@@ -84,11 +99,7 @@ impl Fixture {
     /// The verb's answer with `per_core` load, or with an unreadable load average.
     fn answer(&self, per_core: Option<f64>, roles: Option<&str>) -> String {
         let proc = tempfile::tempdir().unwrap();
-        fs::write(
-            proc.path().join("meminfo"),
-            "MemTotal: 8000000 kB\nMemAvailable: 4000000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n",
-        )
-        .unwrap();
+        write_meminfo(proc.path());
         if let Some(per_core) = per_core {
             let load = per_core * self.cpus as f64;
             fs::write(proc.path().join("loadavg"), format!("{load} 0 0 1/1 1\n")).unwrap();
@@ -163,9 +174,17 @@ fn a_host_is_judged_by_its_own_registry_entry() {
         fixture.answer(Some(0.1), None)
     };
     assert_eq!(answer(r#"{"self":"alpha","hosts":[{"id":"alpha"}]}"#), "");
+    assert_eq!(
+        answer(
+            r#"{"self":"EDGE","hosts":[{"id":"alpha","aliases":["edge"],"env":{"PG_HOST_ROLES":"worker"}}]}"#
+        ),
+        ""
+    );
     for unread in [
         r#"{"self":"ALPHA","hosts":[{"id":"alpha","env":{"PG_HOST_ROLES":"keeper"}}]}"#,
         r#"{"self":"alpha","hosts":[{"id":"beta"}]}"#,
+        r#"{"self":"alpha","hosts":[{"id":"alpha","env":[]}]}"#,
+        r#"{"self":"alpha","hosts":[{"id":"alpha","env":{"PG_HOST_ROLES":null}}]}"#,
         r#"{"hosts":[{"id":"alpha"}]}"#,
         "not json",
     ] {
@@ -201,20 +220,25 @@ fn the_daemon_reads_worker_states_under_its_state_directory() {
         .to_string(),
     )
     .unwrap();
-    // A bound that any load of a running test host reaches.
-    fs::create_dir_all(repo.join("configuration/hosts")).unwrap();
-    fs::write(
-        repo.join("configuration/hosts/alpha.toml"),
-        "host = \"alpha\"\ncpu_load_threshold = 0.000001\n",
-    )
-    .unwrap();
+    let proc = root.path().join("proc");
+    fs::create_dir(&proc).unwrap();
+    write_meminfo(&proc);
+    let cpus = std::thread::available_parallelism().unwrap().get();
+    fs::write(proc.join("loadavg"), format!("{cpus} 0 0 1/1 1\n")).unwrap();
     readiness(&root.path().join("isolated-home"), "beta", 5);
-    fs::create_dir_all(root.path().join("worker-hosts")).unwrap();
+    assert!(daemon_spawn_reply(root.path()).contains("hosts with room: beta"));
+    let store = pg_worker_core::worker_host::Store::new(root.path(), "beta").unwrap();
+    let worker_state = root.path().join("worker-hosts/beta.json");
+    fs::create_dir_all(worker_state.parent().unwrap()).unwrap();
     fs::write(
-        root.path().join("worker-hosts/beta.json"),
-        r#"{"phase":"unreachable"}"#,
+        worker_state,
+        r#"{"phase":"unreachable","missed":1,"observed_at":1}"#,
     )
     .unwrap();
+    assert_eq!(
+        store.phase().unwrap(),
+        pg_worker_core::worker_host::Phase::Unreachable
+    );
     let seen = daemon_spawn_reply(root.path());
     assert!(seen.contains("keeper_load: "), "{seen}");
     assert!(
@@ -228,6 +252,10 @@ fn daemon_spawn_reply(root: &Path) -> String {
     let socket = root.join("socket");
     let mut daemon = Command::new(binary::spawnd());
     placement::isolate(&mut daemon, root);
+    daemon.env_remove("PG_HOST_ROLES");
+    if root.join("proc").is_dir() {
+        daemon.env("PG_SPAWND_KEEPER_PROC_ROOT", root.join("proc"));
+    }
     let child = daemon
         .args(["serve", "--no-scope", "--host-id", "alpha", "--socket"])
         .arg(&socket)
@@ -259,7 +287,7 @@ fn the_daemon_starts_no_seat_on_a_keeper_that_refuses() {
 }
 
 #[test]
-fn keeper_unit_outweighs_every_run_class() {
+fn keeper_unit_outweighs_the_sibling_fleet_slice() {
     let unit = include_str!("../../../deploy/systemd/plangraph-keeper.service");
     let weight: u32 = unit
         .lines()
@@ -267,5 +295,33 @@ fn keeper_unit_outweighs_every_run_class() {
         .expect("the keeper unit sets a CPU weight")
         .parse()
         .unwrap();
-    assert!(weight > pg_worker_core::fleet_slice::class_weight(Some("high")));
+    assert!(unit.lines().any(|line| line == "Slice=-.slice"));
+    assert_eq!(pg_worker_core::fleet_slice::SLICE, "agent.slice");
+    assert_eq!(pg_worker_core::run::group::RUNS_SLICE, "agent-runs.slice");
+    assert_eq!(
+        pg_worker_core::fleet_slice::TESTS_SLICE,
+        "agent-tests.slice"
+    );
+    let dropin = pg_worker_core::fleet_share::Share::default().slice_dropin(16);
+    let profiled_weight = dropin
+        .lines()
+        .find_map(|line| line.strip_prefix("CPUWeight="))
+        .unwrap()
+        .parse::<u32>()
+        .unwrap();
+    assert!(weight > profiled_weight);
+    assert!(weight > 100, "the default slice weight");
+}
+
+/// Losing the registry cannot turn a previously known Keeper into a worker.
+#[test]
+fn missing_registry_leaves_the_local_role_unknown() {
+    let fixture = Fixture::new();
+    fs::remove_file(fixture.home.path().join(".config/plangraph/hosts.json")).unwrap();
+    let seen = fixture.answer(Some(0.1), None);
+    assert!(
+        seen.starts_with("keeper_load_unknown: hosts.json"),
+        "{seen}"
+    );
+    assert_eq!(fixture.answer(Some(0.1), Some("worker")), "");
 }

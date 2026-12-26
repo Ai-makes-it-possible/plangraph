@@ -151,6 +151,33 @@ fn a_joined_check_preserves_the_failed_path_printed_to_stdout() {
     assert!(failure.contains("fast-checks: pytest failed"), "{failure}");
 }
 
+/// The joined gate preserves an unavailable prerequisite as pending.
+#[cfg(any(unix, windows))]
+#[test]
+fn a_joined_check_keeps_unavailable_proof_pending() {
+    #[cfg(unix)]
+    use std::os::unix::process::ExitStatusExt;
+    #[cfg(windows)]
+    use std::os::windows::process::ExitStatusExt;
+
+    let code = pg_worker_core::fast_check_stamp::PENDING_EXIT;
+    #[cfg(unix)]
+    let status = std::process::ExitStatus::from_raw(code << 8);
+    #[cfg(windows)]
+    let status = std::process::ExitStatus::from_raw(code as u32);
+    let output = std::process::Output {
+        status,
+        stdout: b"rendered-examples needs PostgreSQL\n".to_vec(),
+        stderr: Vec::new(),
+    };
+    let pending = super::join_check::check_output(output).unwrap_err();
+    assert!(pending.starts_with("PENDING: "), "{pending}");
+    assert!(
+        pending.contains("rendered-examples needs PostgreSQL"),
+        "{pending}"
+    );
+}
+
 #[test]
 fn a_clean_batch_joins_and_the_train_head_is_unchanged() {
     let fx = Fx::new();

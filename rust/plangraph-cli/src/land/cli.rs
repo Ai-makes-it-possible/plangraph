@@ -356,7 +356,9 @@ pub fn run(home: &Path, args: &[String]) -> i32 {
         }
         Err(e) => {
             eprintln!("{e}");
-            if e.starts_with("usage") {
+            if e.starts_with("PENDING:") {
+                pg_worker_core::fast_check_stamp::PENDING_EXIT
+            } else if e.starts_with("usage") {
                 2
             } else {
                 3

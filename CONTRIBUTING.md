@@ -931,3 +931,6 @@ Use the Keeper's authenticated `plangraph keeper brief-stats` read command.
 Run `cargo test -p pg-worker-core --test pilot_preflight` from `rust/` to
 verify the Temporal pilot preparation command. See the installation and setup
 requirements in [Setup](docs/setup.md#temporal-pilot-preparation).
+
+Fast checks select the examples interpreter independently of pytest. The examples
+generator uses an interpreter that can import psycopg and yaml.

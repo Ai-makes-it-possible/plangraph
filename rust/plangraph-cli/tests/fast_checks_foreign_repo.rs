@@ -24,6 +24,9 @@ const WARNING: &str = "WARNING: no tools/ci_select.py or .plangraph/fast-checks 
 mod lane_history;
 #[path = "fast_checks/merge_candidate.rs"]
 mod merge_candidate;
+#[cfg(unix)]
+#[path = "fast_checks/per_part.rs"]
+mod per_part;
 
 struct Repo {
     home: tempfile::TempDir,

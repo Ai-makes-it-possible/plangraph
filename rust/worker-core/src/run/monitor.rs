@@ -135,9 +135,14 @@ fn attempt(
             &crate::fleet_slice::limits_for(&rt.cfg.limits, record),
         ) {
             Ok(g) => Some(g),
-            Err(e) => {
-                launch_error(record, e);
-                return (1, false, StopOutcome::Empty);
+            Err(error) => {
+                let code = if matches!(error, LaunchError::Refused(_)) {
+                    2
+                } else {
+                    1
+                };
+                launch_error(record, error);
+                return (code, false, StopOutcome::Empty);
             }
         };
         let g = grouped.as_mut().unwrap();

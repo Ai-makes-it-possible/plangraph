@@ -779,3 +779,6 @@ successful bootstrap probe. Its Unix socket is private to the writer.
 Release activation enables the unit and starts the foreground postmaster.
 After restart, publish fresh writer readiness and execute the scoped Keeper
 selector. See [writer fixture readiness](../../docs/host-tools.md#writer-postgresql-test-readiness).
+
+The spawner reads the local role override or the local registry entry at admission.
+An absent registry without an override leaves the role unknown.

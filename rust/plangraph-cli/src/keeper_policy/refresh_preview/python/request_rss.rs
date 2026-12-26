@@ -3,8 +3,18 @@ use super::{
     batch::{invoke, method},
     MethodDef, Object, Python, Raw, Result,
 };
-use std::time::Duration;
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
 
+use crate::oversight::checks::keeper_latency::DEFINITION_VERBS;
+
+thread_local! {
+    static HANDLER_STARTED: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+static HANDLE: MethodDef = method(c"native_request_boundary", handle);
 static ENTER: MethodDef = method(c"native_timing_enter", enter);
 static EMIT: MethodDef = method(c"native_timing_emit", emit);
 
@@ -51,6 +61,15 @@ pub(super) fn install(py: &Python) -> Result<()> {
     if ready.truth()? {
         return Ok(());
     }
+    let handler = py.module("plangraph.keeper.api")?.attr("KeeperHandler")?;
+    py.bind_method(&handler, "_handle", &HANDLE)?;
+    let added = py
+        .module("builtins")?
+        .method("frozenset", &[&py.json(&DEFINITION_VERBS)?])?;
+    timing.set(
+        "_LATENCY_VERBS",
+        &timing.attr("_LATENCY_VERBS")?.method("__or__", &[&added])?,
+    )?;
     let wrapped = py.scoped_callable(&ENTER, &timer.attr("__enter__")?)?;
     let descriptor = py.object(
         unsafe { (py.0.instance_method)(wrapped.value) },
@@ -59,6 +78,18 @@ pub(super) fn install(py: &Python) -> Result<()> {
     timer.set("__enter__", &descriptor)?;
     timing.set("_emit", &py.scoped_callable(&EMIT, &timing.attr("_emit")?)?)?;
     timer.set("_native_rss", &py.module("builtins")?.attr("True")?)
+}
+
+/// Measure from entry to the HTTP handler, before it can wait for authentication.
+unsafe extern "C" fn handle(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |_py, original, args| {
+        let previous = HANDLER_STARTED.replace(Some(Instant::now()));
+        let result = (|| {
+            original.call_preserving_error(&[&args.tuple_at(0)?, &args.tuple_at(1)?], || Ok(()))
+        })();
+        HANDLER_STARTED.set(previous);
+        result
+    })
 }
 
 /// Sample before the request takes the global lock and retain the sample in its timing context.
@@ -116,7 +147,10 @@ unsafe extern "C" fn emit(original: Raw, args: Raw) -> Raw {
             .decode_json::<Option<u64>>()
             .ok()
             .flatten();
-        if before.is_none() && spec_ms.is_none() {
+        let client_ms = HANDLER_STARTED
+            .get()
+            .map(|start| start.elapsed().as_millis());
+        if before.is_none() && spec_ms.is_none() && client_ms.is_none() {
             return forward();
         }
         let pending = parts.attr_or_none("pending")?;
@@ -133,6 +167,9 @@ unsafe extern "C" fn emit(original: Raw, args: Raw) -> Raw {
             }
             if let Some(ms) = spec_ms {
                 write!(suffix, " spec_preflight_ms={ms}").unwrap();
+            }
+            if let Some(ms) = client_ms {
+                write!(suffix, " client_ms={ms}").unwrap();
             }
             if !suffix.is_empty() {
                 append(py, &pending, count, &suffix)?;
@@ -241,6 +278,21 @@ pub(in super::super) fn exercise_emissions<'py>(py: &'py Python) -> Result<()> {
         let lines = pending.decode_json::<Vec<String>>()?;
         assert_eq!(lines.len(), 1);
         assert!(lines[0].ends_with(" spec_preflight_ms=12"), "{lines:?}");
+        pending.method("clear", &[])?;
+        unsampled.set("verb", &py.text("create_items")?)?;
+        HANDLER_STARTED.set(Some(Instant::now() - Duration::from_secs(16)));
+        let emitted = emit(&request, &unsampled);
+        HANDLER_STARTED.set(None);
+        emitted?;
+        let lines = pending.decode_json::<Vec<String>>()?;
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let client_ms = lines[0]
+            .rsplit_once(" client_ms=")
+            .unwrap()
+            .1
+            .parse::<u64>()
+            .unwrap();
+        assert!(client_ms >= 16_000, "{lines:?}");
         let messages = py.decode(&capture.method("getvalue", &[])?)?;
         assert!(messages.is_empty(), "{messages}");
         Ok(())

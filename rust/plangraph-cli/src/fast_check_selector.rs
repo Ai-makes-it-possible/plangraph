@@ -26,7 +26,8 @@ pub(super) fn plan(
     base: &str,
     paths: &[String],
     train: bool,
-) -> Result<(String, Vec<Step>)> {
+    joined_windows: bool,
+) -> Result<super::gate::Plan> {
     let rust_policy = root
         .join(pg_worker_core::check_role::CI_POLICY_SOURCE)
         .is_file();
@@ -196,6 +197,11 @@ pub(super) fn plan(
                 .lines()
                 .any(|line| line.trim() == "rust=true");
         let full = enabled("full");
+        checked = packages(root, paths, full || external_rust, full || requested_full)?
+            .into_iter()
+            .filter(|package| !package.standalone)
+            .map(|package| package.name)
+            .collect();
         let mut selected = packages(
             root,
             paths,
@@ -246,7 +252,7 @@ pub(super) fn plan(
                 .map(|p| p.name.clone())
                 .collect()
         };
-        (lint, checked) = (names(true, &main), names(false, &main));
+        lint = names(true, &main);
         steps.extend(cargo_steps(
             "rust",
             "rust/Cargo.toml",
@@ -304,20 +310,19 @@ pub(super) fn plan(
         }
         steps.push(affected);
     }
-    let python = || super::python::resolve(root).ok();
-    let owed = crate::per_part_checks::owed(root, paths, &lint, &checked, python)?;
+    let owed = crate::per_part_checks::owed(root, &lint, &checked, joined_windows)?;
     steps.extend(
         owed.steps
             .into_iter()
             .map(|(label, args)| Step { label, args }),
     );
     steps.sort_by_key(Step::is_test);
-    let mut selection = selection;
-    for line in owed.not_run {
-        selection.push_str(&line);
-        selection.push('\n');
-    }
-    Ok((selection, steps))
+    Ok(super::gate::Plan {
+        selection,
+        steps,
+        pending: owed.not_run,
+        _scratch: None,
+    })
 }
 
 pub(super) const PYTEST_POLICY_CLI: &str = "pytest-policy-cli";

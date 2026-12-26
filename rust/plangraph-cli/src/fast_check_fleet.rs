@@ -350,12 +350,14 @@ pub(super) fn run(args: &[String]) -> super::Result<()> {
     }
 }
 
+/// Keep a fleet check pending when the selected host could not produce applicable proof.
 fn verdict_error(verdict: Verdict, code: i32) -> String {
     match verdict {
         Verdict::HostBusy => {
             "host_busy: the busy-host retry was exhausted (one retry on another eligible host)"
                 .into()
         }
+        Verdict::Pending => "PENDING: applicable checks unavailable on the selected host".into(),
         _ => format!("failed with exit {code}"),
     }
 }

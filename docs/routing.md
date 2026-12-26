@@ -579,3 +579,6 @@ evaluating the same review text. This input needs no caller-local review file.
 Only a verified broker result can use the checked verdict format in a GO
 row. The evidence reader confirms the serving family against the required
 seat and resolves aliases through the Keeper family table.
+
+The process monitor preserves a launch refusal in the run record. The spawner can report
+that Keeper load changed while a seat was queued or preparing a retry.

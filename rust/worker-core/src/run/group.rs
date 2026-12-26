@@ -62,6 +62,8 @@ pub struct Grouped {
 }
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {
+    #[error("{0}")]
+    Refused(String),
     #[error("invalid unit")]
     BadUnit,
     #[error(transparent)]

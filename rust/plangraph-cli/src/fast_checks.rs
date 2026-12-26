@@ -174,6 +174,7 @@ fn exit_code(result: &Result<()>) -> i32 {
         Ok(()) => 0,
         Err(error) if error.starts_with(POOL_BUSY) => stamp::BUSY_EXIT,
         Err(error) if error.starts_with(stamp::HOST_BUSY) => stamp::HOST_BUSY_EXIT,
+        Err(error) if error.starts_with("PENDING:") => stamp::PENDING_EXIT,
         Err(_) => 1,
     }
 }
@@ -268,6 +269,7 @@ fn execute(args: &[String]) -> Result<()> {
     let mut dry = false;
     let mut owned = false;
     let mut train = false;
+    let mut joined_windows = false;
     let mut lane = false;
     let mut candidate = false;
     let mut rust_test_plan = false;
@@ -279,6 +281,7 @@ fn execute(args: &[String]) -> Result<()> {
         match args[index].as_str() {
             "--plan" => dry = true,
             "--train" => train = true,
+            "--joined-windows" => joined_windows = true,
             "--lane" => lane = true,
             "--merge-candidate" => candidate = true,
             "--retry-unchanged" => retry_unchanged = true,
@@ -351,9 +354,27 @@ fn execute(args: &[String]) -> Result<()> {
     } else {
         gate::inputs(&root, &base, files, dry)?
     };
+    let results = std::env::var_os(owned::RESULTS_ENV).map(PathBuf::from);
+    let example = if matches!(gate, gate::Gate::Selector) && !lane && !candidate || joined_windows {
+        crate::per_part_checks::examples(&root, &paths, || python::resolve_examples(&root).ok())?
+    } else {
+        None
+    };
+    let example = match example {
+        Some(Ok(example)) => Some(example),
+        Some(Err(pending)) => {
+            let row = pending.report();
+            if !dry {
+                return finish(start.elapsed(), &[row], &[], results.as_deref());
+            }
+            None
+        }
+        None => None,
+    };
     let gate::Plan {
         selection,
         mut steps,
+        pending,
         _scratch,
     } = if lane || candidate {
         gate::Plan {
@@ -363,12 +384,27 @@ fn execute(args: &[String]) -> Result<()> {
             } else {
                 lane_gate::candidate_steps()
             },
+            pending: Vec::new(),
             _scratch: None,
         }
     } else {
-        gate.plan(&root, &base, &paths, train)?
+        gate.plan(&root, &base, &paths, train, joined_windows)?
     };
+    if let Some(example) = &example {
+        let index = steps.iter().position(Step::is_test).unwrap_or(steps.len());
+        steps.insert(
+            index,
+            step(
+                crate::per_part_checks::EXAMPLES,
+                &["python3", &example.script, "--check"],
+            ),
+        );
+    }
     print!("{selection}");
+    let pending = pending
+        .into_iter()
+        .map(crate::per_part_checks::Pending::report)
+        .collect::<Vec<_>>();
     if dry {
         for step in steps {
             println!("{}: {}", step.label, step.args.join(" "));
@@ -395,9 +431,9 @@ fn execute(args: &[String]) -> Result<()> {
             }
         }
     }
-    let results = std::env::var_os(owned::RESULTS_ENV).map(PathBuf::from);
     let mut checks: Vec<_> = base_replay.into_iter().collect();
     let base_replay_failed = !checks.is_empty();
+    checks.extend(pending);
     if let Some(index) = steps.iter().position(|step| step.label == "file-size") {
         let step = steps.remove(index);
         let tick = Instant::now();
@@ -568,7 +604,13 @@ fn execute(args: &[String]) -> Result<()> {
         }
         let tick = Instant::now();
         let examples = step.label == crate::per_part_checks::EXAMPLES;
-        let program = if step.args[0] == "python3" && (test || examples) {
+        let program = if examples {
+            example
+                .as_ref()
+                .ok_or("the rendered-examples interpreter was not planned")?
+                .python
+                .as_path()
+        } else if step.args[0] == "python3" && test {
             match python.get_or_insert_with(|| {
                 python::resolve(&root)
                     .inspect(|path| println!("fast-checks Python: {}", path.display()))
@@ -594,7 +636,23 @@ fn execute(args: &[String]) -> Result<()> {
             Path::new(&step.args[0])
         };
         let mut command = Command::new(program);
-        let _database = examples.then(|| crate::per_part_checks::Database::open(&mut command));
+        let database = if examples {
+            match crate::per_part_checks::Database::open(&mut command) {
+                Ok(database) => Some(database),
+                Err(reason) => {
+                    checks.push(
+                        crate::per_part_checks::Pending {
+                            label: crate::per_part_checks::EXAMPLES,
+                            reason: reason.into(),
+                        }
+                        .report(),
+                    );
+                    continue;
+                }
+            }
+        } else {
+            None
+        };
         if test {
             replay::scrub_test_env(&mut command);
         }
@@ -671,7 +729,13 @@ fn execute(args: &[String]) -> Result<()> {
                     .join(format!("plangraph{}", std::env::consts::EXE_SUFFIX))
             });
         }
-        let mut success = status.success();
+        let cleanup = database
+            .map(crate::per_part_checks::Database::cleanup)
+            .transpose();
+        if let Err(error) = &cleanup {
+            eprintln!("{error}");
+        }
+        let mut success = status.success() && cleanup.is_ok();
         if prior.is_none()
             && retry_unchanged
             && retry::is_test_failure(&step, status.code())
@@ -715,7 +779,7 @@ fn execute(args: &[String]) -> Result<()> {
             rc: if success {
                 0
             } else {
-                status.code().unwrap_or(-1)
+                status.code().filter(|code| *code != 0).unwrap_or(-1)
             },
             seconds,
         });
@@ -793,9 +857,17 @@ fn finish(wall: Duration, checks: &[Check], failures: &[String], to: Option<&Pat
         let lines = lines + &budget.map_or_else(String::new, |b| b.line() + "\n");
         std::fs::write(path, lines).map_err(|e| e.to_string())?;
     }
-    if failures.is_empty() {
+    if !failures.is_empty() {
+        return Err(format!("failed: {}", failures.join(", ")));
+    }
+    let pending = checks
+        .iter()
+        .filter(|check| check.rc == stamp::PENDING_CHECK)
+        .map(|check| check.label.as_str())
+        .collect::<Vec<_>>();
+    if pending.is_empty() {
         Ok(())
     } else {
-        Err(format!("failed: {}", failures.join(", ")))
+        Err(format!("PENDING: {}", pending.join(", ")))
     }
 }

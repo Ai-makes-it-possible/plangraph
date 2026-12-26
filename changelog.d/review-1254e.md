@@ -1,0 +1,4 @@
+- Fast checks record unavailable applicable proof as pending and carry that outcome into the joined-tree gate. The joined tree checks the full Windows inventory once, and writer checks cross-check only affected Windows packages.
+- Rendered examples select an interpreter by their imports. Cleanup of a test schema preserves the authorized database's connection options and has a statement and client deadline.
+- The spawner rechecks Keeper load before each process starts, including delayed split seats and retries. Unknown roles refuse, and suggested workers need remote placement and SSH.
+- Keeper CPU weight applies against the sibling fleet slice. Latency alerts use the production definition routes, the advertised claim budget, and timing that includes authentication wait.

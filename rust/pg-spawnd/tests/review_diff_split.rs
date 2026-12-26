@@ -11,6 +11,10 @@ use common::{ChildGuard, McpClient, TempDir};
 use placement::payload;
 use serde_json::{json, Value};
 
+#[cfg(target_os = "linux")]
+#[path = "review_diff_split/keeper_load.rs"]
+mod keeper_load;
+
 struct ReviewFixture {
     state: TempDir,
     repo: std::path::PathBuf,
@@ -26,7 +30,7 @@ impl ReviewFixture {
 
     /// Prepare a real native witness for split verdict tests.
     fn checked(max_request_tokens: u64, command: &str) -> Self {
-        Self::with_harness(binary::spawnd(), max_request_tokens, command, true)
+        Self::with_harness(binary::spawnd(), max_request_tokens, command, true, false)
     }
 
     fn assert_checked_seat(&self, seat: &Value) {
@@ -41,11 +45,17 @@ impl ReviewFixture {
     }
 
     fn with_daemon(daemon: &str, max_request_tokens: u64, command: &str) -> Self {
-        Self::with_harness(daemon, max_request_tokens, command, false)
+        Self::with_harness(daemon, max_request_tokens, command, false, false)
     }
 
     /// Keep route-shape tests on MiMo and exercise checked results on a witnessed Claude stream.
-    fn with_harness(daemon: &str, max_request_tokens: u64, command: &str, checked: bool) -> Self {
+    fn with_harness(
+        daemon: &str,
+        max_request_tokens: u64,
+        command: &str,
+        checked: bool,
+        keeper: bool,
+    ) -> Self {
         let state = TempDir::new();
         let repo = state.path().join("repo");
         std::fs::create_dir_all(&repo).unwrap();
@@ -103,10 +113,23 @@ impl ReviewFixture {
         } else {
             (command.to_owned(), state.path())
         };
+        let proc_root = state.path().join("keeper-proc");
+        let env = if keeper {
+            std::fs::create_dir(&proc_root).unwrap();
+            std::fs::write(
+                proc_root.join("meminfo"),
+                "MemTotal: 8000000 kB\nMemAvailable: 4000000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n",
+            )
+            .unwrap();
+            std::fs::write(proc_root.join("loadavg"), "0 0 0 1/1 1\n").unwrap();
+            json!({"KEEPER_TEST_PROC":proc_root})
+        } else {
+            json!({})
+        };
         let spec = json!({
             "argv": ["/bin/sh", "-c", command],
             "cwd": launch_cwd,
-            "env": {},
+            "env": env,
             "prompt": "review",
             "stdin": "review"
         });
@@ -130,6 +153,13 @@ impl ReviewFixture {
             .env("XDG_CONFIG_HOME", config)
             .env("PG_SPAWND_ADAPTER", &route)
             .env("PG_SPAWND_LAUNCH_CMD", &launch);
+        if keeper {
+            cmd.args(["--max-runs", "1"])
+                .env("PG_HOST_ROLES", "keeper")
+                .env("PG_SPAWND_KEEPER_PROC_ROOT", &proc_root);
+        } else {
+            cmd.env("PG_HOST_ROLES", "worker");
+        }
         let child = cmd.spawn().unwrap();
         let guard = ChildGuard { child };
         let mut client = McpClient::connect(&socket);

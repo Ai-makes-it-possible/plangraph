@@ -16,11 +16,9 @@ pub(super) fn keeper_gate(
     if args.get("dry_run") == Some(&json!(true)) {
         return Ok(());
     }
-    let proc = Path::new("/proc");
-    let reason = crate::host_tools::keeper_load(proc, Some(state)).unwrap_or_else(|reason| reason);
-    if reason.is_empty() {
+    let Some(reason) = crate::host_tools::keeper_start_refusal(state) else {
         return Ok(());
-    }
+    };
     let error = ToolError::Refused {
         kind: crate::errors::RefusalKind::Spawn,
         message: reason,

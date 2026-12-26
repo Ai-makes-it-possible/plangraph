@@ -18,6 +18,7 @@ pub(super) enum Gate {
 pub(super) struct Plan {
     pub selection: String,
     pub steps: Vec<Step>,
+    pub pending: Vec<crate::per_part_checks::Pending>,
     pub _scratch: Option<TempDir>,
 }
 
@@ -174,11 +175,13 @@ impl Gate {
         base: &str,
         paths: &[String],
         train: bool,
+        joined_windows: bool,
     ) -> Result<Plan> {
-        let (selection, steps, scratch) = match self {
+        let (selection, mut steps, scratch) = match self {
             Self::Selector => {
-                let (selection, mut steps) = selector::plan(root, base, paths, train)?;
-                steps.splice(0..0, super::nextest::step_for(root, &selection, paths));
+                let mut plan = selector::plan(root, base, paths, train, joined_windows)?;
+                let steps = &mut plan.steps;
+                steps.splice(0..0, super::nextest::step_for(root, &plan.selection, paths));
                 use crate::ci_select::repository_guards::{cargo_args, early_commands};
                 for guard in early_commands(root, paths).filter(|guard| guard[0] == "test") {
                     let name = guard.last().expect("early CI guard name");
@@ -197,7 +200,7 @@ impl Gate {
                         ],
                     ));
                 }
-                (selection, steps, None)
+                return Ok(plan);
             }
             Self::Declared(oid) => {
                 let (step, scratch) = declared_step(root, base, oid)?;
@@ -205,9 +208,20 @@ impl Gate {
             }
             Self::None => (NO_GATE.into(), vec![diff_step(base)], None),
         };
+        let mut pending = Vec::new();
+        if joined_windows {
+            let owed = crate::per_part_checks::owed(root, &[], &[], true)?;
+            steps.extend(
+                owed.steps
+                    .into_iter()
+                    .map(|(label, args)| Step { label, args }),
+            );
+            pending = owed.not_run;
+        }
         Ok(Plan {
             selection,
             steps,
+            pending,
             _scratch: scratch,
         })
     }
@@ -266,7 +280,7 @@ fn spec_changes_run_the_skill_link_guard_in_local_fast_checks() {
     let plan = |paths: &[&str]| {
         let paths: Vec<String> = paths.iter().map(|path| (*path).to_owned()).collect();
         Gate::Selector
-            .plan(root.path(), "base", &paths, false)
+            .plan(root.path(), "base", &paths, false, false)
             .unwrap()
     };
     // Spec-only changes, and the fragment that database tests read and so is not spec only.
@@ -316,7 +330,7 @@ fn gate_paths_from_checkout_control_the_early_guards() {
     let path = ["docs/policy/extra/nested/a1.md".into()];
     let plans_draft_lane = || {
         Gate::Selector
-            .plan(root.path(), "base", &path, false)
+            .plan(root.path(), "base", &path, false, false)
             .unwrap()
             .steps
             .iter()
@@ -348,6 +362,7 @@ fn gate_edits_plan_the_early_repository_guards() {
             &root,
             "HEAD^",
             &[".github/workflows/tests.yml".into()],
+            false,
             false,
         )
         .unwrap();
