@@ -79,6 +79,63 @@ fn traces(py: &Python, keeper: &Keeper<'_>) -> u64 {
         )
 }
 
+/// The wrapped batch route leaves unused Python values alone when forwarding a close.
+#[test]
+fn a_batch_close_ignores_infinite_values_in_unused_fields() {
+    let Some(py) = interpreter_in(
+        module_path!(),
+        "a_batch_close_ignores_infinite_values_in_unused_fields",
+    ) else {
+        return;
+    };
+    let body = py
+        .module("json")
+        .unwrap()
+        .method(
+            "loads",
+            &[&py.text(r#"{"unused":1e999,"ops":[{"op":"close_on_decision","key":"demo:S","unused":-1e999}]}"#).unwrap()],
+        )
+        .unwrap();
+    let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
+    let reply = py.json(&json!({"applied": 1})).unwrap();
+    let apply = mock.call(&[], &[("return_value", &reply)]).unwrap();
+    let namespace = py.module("types").unwrap().attr("SimpleNamespace").unwrap();
+    let store = namespace.call(&[], &[("apply_ops", &apply)]).unwrap();
+    let principal = namespace
+        .call(&[], &[("role", &py.text("router").unwrap())])
+        .unwrap();
+    py.bind_decision_sync().unwrap();
+    let need = py.module("operator").unwrap().attr("getitem").unwrap();
+    let route = py
+        .module("plangraph.keeper.api_routes")
+        .unwrap()
+        .attr("ROUTER_VERBS")
+        .unwrap()
+        .method("__getitem__", &[&py.text("apply_ops").unwrap()])
+        .unwrap();
+    let ops = body
+        .method("__getitem__", &[&py.text("ops").unwrap()])
+        .unwrap();
+    for batch in [None, Some("md-sync")] {
+        if let Some(batch) = batch {
+            body.method(
+                "__setitem__",
+                &[&py.text("batch").unwrap(), &py.text(batch).unwrap()],
+            )
+            .unwrap();
+        }
+        let result = route
+            .call(&[&store, &principal, &body, &need], &[])
+            .unwrap();
+        assert_eq!(
+            result.decode_json::<Value>().unwrap(),
+            json!({"applied": 1})
+        );
+        let sent = apply.attr("call_args").unwrap().attr("args").unwrap();
+        assert_eq!(sent.tuple_at(1).unwrap().value, ops.value);
+    }
+}
+
 #[test]
 fn the_router_closes_a_declared_item_from_open_in_one_call() {
     let Some(py) = interpreter_in(

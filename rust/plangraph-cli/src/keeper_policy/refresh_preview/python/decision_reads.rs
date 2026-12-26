@@ -188,23 +188,34 @@ fn names_a_decision(py: &Python, verb: &str, body: &Object<'_>) -> Result<bool> 
 }
 
 /// The field of a parsed JSON object; `None` when the value is no object.
-fn field<'py>(py: &'py Python, value: &Object<'py>, name: &str) -> Result<Object<'py>> {
+pub(super) fn field<'py>(py: &'py Python, value: &Object<'py>, name: &str) -> Result<Object<'py>> {
     if !is_a(py, value, "dict")? {
         return py.module("builtins")?.attr("None");
     }
     value.method("get", &[&py.text(name)?])
 }
 
-fn is_a(py: &Python, value: &Object<'_>, kind: &str) -> Result<bool> {
+/// Check the type of a parsed Python value.
+pub(super) fn is_a(py: &Python, value: &Object<'_>, kind: &str) -> Result<bool> {
     let builtins = py.module("builtins")?;
     builtins
         .method("isinstance", &[value, &builtins.attr(kind)?])?
         .truth()
 }
 
-fn says(py: &Python, value: &Object<'_>, text: &str) -> Result<bool> {
+/// Compare a parsed value with a text label in Python.
+pub(super) fn says(py: &Python, value: &Object<'_>, text: &str) -> Result<bool> {
     let operator = py.module("operator")?;
     operator.method("eq", &[value, &py.text(text)?])?.truth()
+}
+
+/// Read an optional string without coercing any other type.
+pub(super) fn text(py: &Python, value: &Object<'_>) -> Result<Option<String>> {
+    if is_a(py, value, "str")? {
+        py.decode(value).map(Some)
+    } else {
+        Ok(None)
+    }
 }
 
 /// The adapter every verb of this server reads the decisions through.

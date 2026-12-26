@@ -48,7 +48,8 @@ and `plangraph merge-close` prints one `lane` line for each.
 A decisions row with `Closes: <key>` and no commit id lets `md-sync` close an
 item that ships nothing. The Keeper adds the missing steps to the same
 `md-sync` batch: the note, the `decision` evidence and `close_on_decision`. The
-ordinary checks of each step still decide.
+wrapper reads the fields it needs to plan those steps and passes the original
+request values through to Keeper's validation.
 
 All of these must hold:
 

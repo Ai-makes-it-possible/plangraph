@@ -2,6 +2,7 @@
 //! transaction that the item's note is still the one the close was prepared from.
 use super::super::{
     batch::{invoke, method},
+    decision_reads::{field, says, text},
     MethodDef, Object, Python, Raw, Result,
 };
 use crate::keeper_policy::decision_sync::Held;
@@ -208,12 +209,16 @@ unsafe extern "C" fn run_op(original: Raw, args: Raw) -> Raw {
             return original.forward_preserving_error(&args, || Ok(()));
         }
         let (store, op) = (args.tuple_at(0)?, args.tuple_at(2)?);
-        let op: Value = op.decode_json()?;
+        if !says(py, &field(py, &op, "op")?, "edit")? {
+            return original.forward_preserving_error(&args, || Ok(()));
+        }
+        let key = text(py, &field(py, &op, "key")?)?;
+        let fields = field(py, &op, "fields")?;
+        let note = text(py, &field(py, &fields, "note")?)?;
         let changed = BOUND.with(|all| -> Result<Option<Option<String>>> {
             match all.borrow().iter().find(|bound| {
-                op["op"] == "edit"
-                    && op["key"] == bound.key.as_str()
-                    && op["fields"]["note"] == bound.note.as_str()
+                key.as_deref() == Some(bound.key.as_str())
+                    && note.as_deref() == Some(bound.note.as_str())
             }) {
                 Some(bound) => note_changed(py, &store, bound),
                 None => Ok(Some(None)),
@@ -236,15 +241,13 @@ fn note_changed(py: &Python, store: &Object<'_>, bound: &Bound) -> Result<Option
     else {
         return Ok(None);
     };
-    let item: Value = item.decode_json()?;
-    Ok(Some(
-        (item["note"].as_str().unwrap_or_default() != bound.expected).then(|| {
-            format!(
-                "{}: the note changed while the close was prepared",
-                bound.key
-            )
-        }),
-    ))
+    let note = text(py, &field(py, &item, "note")?)?.unwrap_or_default();
+    Ok(Some((note != bound.expected).then(|| {
+        format!(
+            "{}: the note changed while the close was prepared",
+            bound.key
+        )
+    })))
 }
 
 /// Raise Keeper's own refusal, so that the batch rolls back.

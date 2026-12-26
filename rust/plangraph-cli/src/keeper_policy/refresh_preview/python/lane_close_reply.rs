@@ -1,6 +1,7 @@
 //! Name each lane and its class in the reply of a close.
 use super::super::{
     batch::{invoke, method},
+    decision_reads::{field, text},
     MethodDef, Object, Python, Raw, Result,
 };
 use serde_json::{json, Map, Value};
@@ -65,16 +66,14 @@ fn take(key: &str) -> Option<Vec<Value>> {
 /// Add the lane classes to the reply of the manual close.
 unsafe extern "C" fn close_merged(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        let key = args
-            .tuple_at(2)?
-            .method("get", &[&py.text("key")?])?
-            .decode_json::<Value>()?;
-        let key = key.as_str().unwrap_or_default();
-        take(key);
+        let key = text(py, &field(py, &args.tuple_at(2)?, "key")?)?;
+        if let Some(key) = &key {
+            take(key);
+        }
         let Some(reply) = original.forward_preserving_error(&args, || Ok(()))? else {
             return Ok(None);
         };
-        if let Some(lanes) = take(key) {
+        if let Some(lanes) = key.as_deref().and_then(take) {
             reply.method("__setitem__", &[&py.text("lanes")?, &py.json(&lanes)?])?;
         }
         Ok(Some(reply))

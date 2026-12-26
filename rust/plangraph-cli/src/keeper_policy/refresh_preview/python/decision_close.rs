@@ -2,6 +2,7 @@
 //! claim. Every other request reaches Keeper's own close.
 use super::{
     batch::{invoke, method},
+    decision_reads::{field, says, text},
     delivery::refused,
     MethodCall, MethodDef, Object, Python, Raw, Result,
 };
@@ -51,27 +52,23 @@ unsafe extern "C" fn close_on_decision(original: Raw, args: Raw, kwargs: Raw) ->
             options.method("update", &[&py.object(kwargs, "close keywords")?])?;
         }
         let option = |name: &str| options.method("get", &[&py.text(name)?]);
-        let count: usize = py
-            .module("builtins")?
-            .method("len", &[&args])?
-            .decode_json()?;
+        let count = unsafe { (py.0.tuple_size)(args.value) };
         let batch = if count > 2 {
             args.tuple_at(2)?
         } else {
             option("batch_ref")?
         };
         let decision = option("decision_ref")?;
-        let named = decision.decode_json::<Value>()?;
         let principal = args.tuple_at(0)?;
         let store = original.attr("__self__")?;
-        let eligible = named.as_str().is_some_and(is_decision_id)
-            && batch.decode_json::<Value>()?.is_null()
-            && principal.attr("role")?.decode_json::<Value>()? == "router";
+        let eligible = batch.value == py.module("builtins")?.attr("None")?.value
+            && says(py, &principal.attr("role")?, "router")?
+            && text(py, &decision)?.as_deref().is_some_and(is_decision_id);
         let open = eligible && {
             let Some(item) = run(&store.attr("_item")?, &[&args.tuple_at(1)?])? else {
                 return Ok(None);
             };
-            item.decode_json::<Value>()?["state"] == "open"
+            says(py, &field(py, &item, "state")?, "open")?
         };
         if !open {
             return original.forward_keywords(&args, kwargs);
@@ -94,26 +91,27 @@ fn is_decision_id(value: &str) -> bool {
 }
 
 /// What keeps `item` from a close without a claim, one missing piece per refusal.
-fn undeclared(item: &Value, decision: &str) -> Option<String> {
-    let key = item["key"].as_str().unwrap_or("?");
-    if item["kind"] == "question" {
-        return Some(format!(
+fn undeclared(py: &Python, item: &Object<'_>, decision: &str) -> Result<Option<String>> {
+    let key = text(py, &field(py, item, "key")?)?.unwrap_or_else(|| "?".into());
+    if says(py, &field(py, item, "kind")?, "question")? {
+        return Ok(Some(format!(
             "{key} is a question; the answer verb closes it with decision_id {decision}"
-        ));
+        )));
     }
-    if item["review_tier"] != "none" {
-        return Some(format!(
-            "{key} has review_tier {}; a close without a claim needs review_tier 'none'",
-            item["review_tier"]
-        ));
+    let tier = field(py, item, "review_tier")?;
+    if !says(py, &tier, "none")? {
+        let tier: Value = tier.decode_json()?;
+        return Ok(Some(format!(
+            "{key} has review_tier {tier}; a close without a claim needs review_tier 'none'"
+        )));
     }
-    if item["evidence_kinds"] != json!(["decision"]) {
-        return Some(format!(
-            "{key} has evidence_kinds {}; a close without a claim needs evidence_kinds [\"decision\"]",
-            item["evidence_kinds"]
-        ));
+    let kinds: Value = field(py, item, "evidence_kinds")?.decode_json()?;
+    if kinds != json!(["decision"]) {
+        return Ok(Some(format!(
+            "{key} has evidence_kinds {kinds}; a close without a claim needs evidence_kinds [\"decision\"]"
+        )));
     }
-    None
+    Ok(None)
 }
 
 /// Refuse an item whose dependencies would also refuse its claim.
@@ -149,12 +147,11 @@ unsafe extern "C" fn direct_close(data: Raw, args: Raw) -> Raw {
         let Some(item) = run(&store.attr("_get_or_refuse")?, &[&key])? else {
             return Ok(None);
         };
-        let read: Value = item.decode_json()?;
         // The routing read came first: a claim in between brings the claimed route's gates.
-        if read["state"] != "open" {
+        if !says(py, &field(py, &item, "state")?, "open")? {
             return refused(py, "conflict", "item row changed during close");
         }
-        if let Some(why) = undeclared(&read, &id) {
+        if let Some(why) = undeclared(py, &item, &id)? {
             return refused(py, "bad_state", &why);
         }
         if blocked(py, &store, &item)?.is_none() {
@@ -171,8 +168,8 @@ unsafe extern "C" fn direct_close(data: Raw, args: Raw) -> Raw {
         let scope: Value = decisions
             .method("close_commit_scope", &[&cell])?
             .decode_json()?;
-        let own = read["key"].as_str().ok_or("item has no key")?;
-        if scope.get(own) != Some(&Value::Null) {
+        let own = text(py, &field(py, &item, "key")?)?.ok_or("item has no key")?;
+        if scope.get(&own) != Some(&Value::Null) {
             return refused(
                 py,
                 "evidence_unverified",

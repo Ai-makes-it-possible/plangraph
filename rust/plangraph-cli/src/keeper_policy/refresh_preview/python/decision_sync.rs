@@ -2,17 +2,19 @@
 //! ops are the ordinary verbs, so every check of the store still decides.
 use super::{
     batch::{invoke, method},
+    decision_reads::{field, says, text},
     MethodDef, Object, Python, Raw, Result,
 };
-use crate::keeper_policy::decision_sync::{
-    held, planned_notes, reason, unnumbered, with_close, Held,
-};
+use crate::keeper_policy::decision_sync::{held, planned_notes, reason, unnumbered, Held};
 use guard::{Bound, Checks, Document};
+use request::Ops;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
 #[path = "decision_guard.rs"]
 mod guard;
+#[path = "decision_sync_request.rs"]
+mod request;
 #[cfg(test)]
 #[path = "decision_sync_tests.rs"]
 pub(super) mod tests;
@@ -39,19 +41,20 @@ impl Python {
     }
 }
 
+/// Plan additions for router md-sync batches and give other batches directly to Keeper.
 unsafe extern "C" fn apply_ops(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let principal = args.tuple_at(1)?;
         let body = args.tuple_at(2)?;
-        let role: Value = principal.attr("role")?.decode_json()?;
-        let input: Value = body.decode_json()?;
-        let (Some(ops), true) = (
-            input["ops"].as_array(),
-            role == "router" && input["batch"] == "md-sync",
-        ) else {
+        if !says(py, &principal.attr("role")?, "router")?
+            || !says(py, &field(py, &body, "batch")?, "md-sync")?
+        {
+            return original.forward_preserving_error(&args, || Ok(()));
+        }
+        let Some(ops) = Ops::read(py, &body)? else {
             return original.forward_preserving_error(&args, || Ok(()));
         };
-        let held = held(ops);
+        let held = held(&ops.view);
         if held.is_empty() {
             return original.forward_preserving_error(&args, || Ok(()));
         }
@@ -60,7 +63,7 @@ unsafe extern "C" fn apply_ops(original: Raw, args: Raw) -> Raw {
             store: args.tuple_at(0)?,
             principal,
             need: args.tuple_at(3)?,
-            input: &input,
+            input: body,
             ops,
             held: &held,
         };
@@ -89,8 +92,8 @@ struct Batch<'a, 'py> {
     store: Object<'py>,
     principal: Object<'py>,
     need: Object<'py>,
-    input: &'a Value,
-    ops: &'a [Value],
+    input: Object<'py>,
+    ops: Ops<'py>,
     held: &'a [Held],
 }
 
@@ -98,32 +101,35 @@ impl<'py> Batch<'_, 'py> {
     /// Add the closes that can be built to the batch and answer for the caller's own ops.
     fn finish(&self, py: &'py Python, document: Option<&Document>) -> Result<Option<Object<'py>>> {
         let Some((mut adds, mut bound, mut warnings)) =
-            prepare(py, &self.store, self.ops, self.held, document)?
+            prepare(py, &self.store, &self.ops.view, self.held, document)?
         else {
             return Ok(None);
         };
-        let call = |ops: &[Value], dry: bool| -> Result<Option<Object<'py>>> {
-            let mut input = self.input.clone();
-            input["ops"] = json!(ops);
-            if dry {
-                input["dry_run"] = json!(true);
-            }
-            let args = [&self.store, &self.principal, &py.json(&input)?, &self.need];
+        let call = |input: &Object<'py>| {
+            let args = [&self.store, &self.principal, input, &self.need];
             self.original.call_preserving_error(&args, || Ok(()))
         };
         loop {
             let _checks = Checks::of(std::mem::take(&mut bound));
             // Try the closes first: a refused one must leave md-sync's own batch as it was.
-            let dry = adds.is_empty() || call(&with_close(self.ops, &adds).0, true)?.is_some();
-            let (sent, added) = with_close(self.ops, &adds);
-            let reply = if dry { call(&sent, false)? } else { None };
+            let (sent, added) = self.ops.splice(py, &self.input, &adds)?;
+            let dry = if adds.is_empty() {
+                true
+            } else {
+                let preview = sent.method("copy", &[])?;
+                let yes = py.module("builtins")?.attr("True")?;
+                preview.method("__setitem__", &[&py.text("dry_run")?, &yes])?;
+                call(&preview)?.is_some()
+            };
+            let reply = if dry { call(&sent)? } else { None };
             if let Some(reply) = reply {
-                let preview = self.input["dry_run"] == true;
+                let preview = field(py, &self.input, "dry_run")?.value
+                    == py.module("builtins")?.attr("True")?.value;
                 warnings.extend(
                     adds.iter()
                         .map(|(entry, note)| closed(entry, note, preview)),
                 );
-                return report(py, &reply, &added, self.ops.len(), warnings).map(Some);
+                return report(py, &reply, &added, self.ops.view.len(), warnings).map(Some);
             }
             if adds.is_empty() {
                 return Ok(None);
@@ -158,7 +164,7 @@ fn source<'py>(
     batch: &Batch<'_, 'py>,
 ) -> Result<Option<Option<std::result::Result<Object<'py>, &'static str>>>> {
     for entry in batch.held {
-        let Some(assessed) = assess(py, &batch.store, batch.ops, entry)? else {
+        let Some(assessed) = assess(py, &batch.store, &batch.ops.view, entry)? else {
             return Ok(None);
         };
         let Assessed::NeedsRow { item, .. } = assessed else {
@@ -166,8 +172,7 @@ fn source<'py>(
         };
         let now = batch.store.method("now", &[])?;
         let context = batch.store.attr("_ctx")?;
-        let Some(context) = context.call_preserving_error(&[&py.json(&item)?, &now], || Ok(()))?
-        else {
+        let Some(context) = context.call_preserving_error(&[&item, &now], || Ok(()))? else {
             return Ok(None);
         };
         let adapter = context.attr("decisions")?;
@@ -204,11 +209,11 @@ fn closed(entry: &Held, note: &str, preview: bool) -> String {
 type Prepared<'a> = (Vec<(&'a Held, String)>, Vec<Bound>, Vec<String>);
 
 /// What the store says about one held item, before the decision row is read.
-enum Assessed {
+enum Assessed<'py> {
     Nothing,
     Stays(String),
     NeedsRow {
-        item: Value,
+        item: Object<'py>,
         code: String,
         base: String,
         expected: String,
@@ -290,12 +295,12 @@ fn prepare<'a>(
 }
 
 /// Judge the stored item alone. `None` leaves the read's Python error pending.
-fn assess(
-    py: &Python,
-    store: &Object<'_>,
+fn assess<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
     ops: &[Value],
     entry: &Held,
-) -> Result<Option<Assessed>> {
+) -> Result<Option<Assessed<'py>>> {
     let key = py.text(&entry.key)?;
     let Some(row) = store
         .attr("_item")?
@@ -303,46 +308,40 @@ fn assess(
     else {
         return Ok(None);
     };
-    let mut item: Value = row.decode_json()?;
-    if item.is_null() {
+    if row.value == py.module("builtins")?.attr("None")?.value {
         return Ok(Some(Assessed::Nothing));
     }
     // Only what was declared before this batch counts: md-sync may rewrite kinds and tier itself.
-    let declared = item["kind"] != "operator_task"
-        && item["state"] == "open"
-        && item["review_tier"] == "none"
-        && item["evidence_kinds"]
+    let kind = text(py, &field(py, &row, "kind")?)?.unwrap_or_else(|| "unset".into());
+    let state = text(py, &field(py, &row, "state")?)?.unwrap_or_else(|| "unset".into());
+    let tier = text(py, &field(py, &row, "review_tier")?)?.unwrap_or_else(|| "unset".into());
+    let kinds: Value = field(py, &row, "evidence_kinds")?.decode_json()?;
+    let declared = kind != "operator_task"
+        && state == "open"
+        && tier == "none"
+        && kinds
             .as_array()
             .is_some_and(|kinds| kinds.iter().all(|k| k == "decision" || k == "any"));
     if !declared {
         return Ok(Some(Assessed::Stays(format!(
-            "not a declared decision-only item (review_tier {}, evidence_kinds {}, state {}, \
-             kind {}); it has to be open, no operator task, tier none with decision kinds",
-            item["review_tier"].as_str().unwrap_or("unset"),
-            item["evidence_kinds"],
-            item["state"].as_str().unwrap_or("unset"),
-            item["kind"].as_str().unwrap_or("unset")
+            "not a declared decision-only item (review_tier {tier}, evidence_kinds {kinds}, \
+             state {state}, kind {kind}); it has to be open, no operator task, tier none with decision kinds"
         ))));
     }
-    let stored = item["note"].as_str().unwrap_or_default().to_owned();
+    let stored = text(py, &field(py, &row, "note")?)?.unwrap_or_default();
     let (planned, before) = planned_notes(ops, entry);
     let base = planned.map_or_else(|| stored.clone(), str::to_owned);
     let expected = before.map_or(stored, str::to_owned);
-    item["note"] = json!(base);
+    let item = row.method("copy", &[])?;
+    item.method("__setitem__", &[&py.text("note")?, &py.text(&base)?])?;
     let evidence = py.module("plangraph.keeper.evidence_types")?;
     let status: Option<String> = evidence
-        .method(
-            "live_evidence_status",
-            &[&py.json(&item)?, &py.json(&json!([]))?],
-        )?
+        .method("live_evidence_status", &[&item, &py.json(&json!([]))?])?
         .decode_json()?;
     let Some(code) = status else {
         return Ok(Some(Assessed::Nothing));
     };
-    if evidence
-        .method("has_live_clause", &[&py.json(&item)?])?
-        .truth()?
-    {
+    if evidence.method("has_live_clause", &[&item])?.truth()? {
         return Ok(Some(Assessed::Stays(format!(
             "{code}: its Live: clause needs a deploy evidence row"
         ))));
@@ -363,10 +362,10 @@ fn report<'py>(
     sent: usize,
     warnings: Vec<String>,
 ) -> Result<Object<'py>> {
-    let mut value: Value = reply.decode_json()?;
     if added.is_empty() && warnings.is_empty() {
         return Ok(reply.owned());
     }
+    let mut value: Value = reply.decode_json()?;
     if let Some(results) = value["results"].as_array_mut() {
         let mut index = 0;
         results.retain(|_| {
