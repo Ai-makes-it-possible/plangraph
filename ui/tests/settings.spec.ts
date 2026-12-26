@@ -101,7 +101,8 @@ test("a settings edit waits for the running value and can be undone", async ({ a
     expect(request.key).toBe(key)
     expect(await route.request().headerValue("plangraph-login")).toBe("alex")
     expect(request.replaces).toBe(wish?.seq ?? 0)
-    expect(request.before).toBe(3)
+    expect(request.before).toBe(wish ? 4 : 3)
+    expect(request.value).toBe(wish ? null : 4)
     wish = { seq: (wish?.seq ?? 0) + 1, at, value: request.value }
     await route.fulfill({ json: { saved: true, ...wish, login: "alex" } })
   })

@@ -91,6 +91,7 @@ test("the header and page navigation keep the space used before Telemetry and th
   expect((await header.boundingBox())?.height).toBe(57)
   expect((await navigation.boundingBox())?.height).toBe(width === 390 ? 57 : 40)
   expect(await header.getByRole("navigation", { name: "Pages", exact: true }).count()).toBe(width === 390 ? 0 : 1)
+  await expect(navigation.getByRole("link", { name: "Decisions", exact: true })).toHaveAttribute("title", "Decisions")
   await noSidewaysOverflow(page)
   if (width === 1024) {
     // The graph gesture tests shrink the laptop viewport by 60 px during a layout.

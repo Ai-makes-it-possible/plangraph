@@ -11,6 +11,8 @@ use stubs::{install_npm, make_read_only, open_folder, NPM, SPAWND};
 
 #[path = "web_build_tests.rs"]
 mod build;
+#[path = "web_deployment_release_tests.rs"]
+mod deployment_release;
 #[path = "web_jail_tests.rs"]
 mod jail;
 #[path = "web_owner_release_tests.rs"]

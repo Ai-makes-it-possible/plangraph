@@ -3,12 +3,14 @@ import { Button } from "@/components/ui/button"
 import { projectName, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
 import { STATE } from "@/graph/states"
+import { copyText } from "@/lib/clipboard"
 import { useFormats } from "@/lib/locale"
 import { hrefOf, type ProjectRoute } from "@/lib/route"
 import { isRule, waitsForOwner } from "@/model/counts"
-import { dependenciesOf, evidenceRows, waitsFor, type Dependency, type ItemIndex } from "@/model/details"
+import { agentBrief, dependenciesOf, evidenceRows, waitsFor, type Dependency, type ItemIndex } from "@/model/details"
 import { jumpTo } from "@/model/jump"
-import { phaseLabel, phaseTitle, placeOf } from "@/model/tree"
+import { DEPLOYMENT_WORDS } from "@/model/projects"
+import { OTHER_NAME, phaseLabel, phaseTitle, placeOf } from "@/model/tree"
 import { AnswerLink, OwnerMark } from "./OwnerMark"
 import { ProjectMark } from "./ProjectMark"
 
@@ -81,6 +83,7 @@ const IDLE: Record<Item["state"], string> = {
 const unfinishedFirst = (deps: Dependency[]) =>
   [...deps].sort((a, b) => Number(a.item?.state === "done") - Number(b.item?.state === "done"))
 
+/** Read the selected item's path and facts from the plan and groups. */
 export function ItemDetails({
   itemKey,
   index,
@@ -93,6 +96,7 @@ export function ItemDetails({
   answered: boolean
 } & LinkContext) {
   const { date, number } = useFormats()
+  const [copyStatus, setCopyStatus] = useState<string | null>(null)
   const item = index.byKey.get(itemKey)
   if (!item) {
     return (
@@ -107,20 +111,16 @@ export function ItemDetails({
   const needs = unfinishedFirst(dependenciesOf(item, index))
   const neededBy = unfinishedFirst((index.dependents.get(item.key) ?? []).filter((i) => !isRule(i)).map((i) => ({ key: i.key, item: i })))
   const rows = evidenceRows(item.evidence)
-  const { phase } = placeOf(item, groups)
+  const { group, phase } = placeOf(item, groups)
   const named = phaseTitle(groups, item.project, phase, index.byKey.get(`${item.project}:${phase}`)?.title)
+  const groupName = groups.groups.find((entry) => entry.id === group)?.name ?? OTHER_NAME
+  const choices = item.choices
+  const unavailable = "Not available"
   const facts: [string, ReactNode][] = [
     ["Priority", item.priority === null ? null : String(item.priority)],
-    [
-      "Phase",
-      named.title ? (
-        <span title={named.full ?? undefined}>
-          {named.title} <span className="font-mono text-xs text-muted-foreground">{phaseLabel(phase)}</span>
-        </span>
-      ) : (
-        phaseLabel(phase)
-      ),
-    ],
+    ["Owner", item.owner ?? unavailable],
+    ["Review tier", item.reviewTier ?? unavailable],
+    ["Estimate", item.estimateHours === null ? unavailable : `${item.estimateHours} h`],
     ["Role", item.role],
     ["Claimed by", item.claimedBy],
     ["Created", date(item.createdAt)],
@@ -132,9 +132,15 @@ export function ItemDetails({
     <article data-testid="details" data-key={item.key} className="flex flex-col gap-4 px-3 py-3">
       <header className="flex flex-col gap-1.5">
         <h3 className="text-base font-bold [overflow-wrap:anywhere]">{item.title || item.id}</h3>
-        <p className="flex items-center gap-1.5 text-sm [overflow-wrap:anywhere]">
+        <p data-testid="item-path" className="flex flex-wrap items-center gap-x-1.5 text-sm [overflow-wrap:anywhere]">
           <ProjectMark project={item.project} />
-          {projectName(groups, item.project)}
+          <span className="min-w-0">{projectName(groups, item.project)}</span>
+          <span aria-hidden>›</span>
+          <span className="min-w-0">{groupName}</span>
+          <span aria-hidden>›</span>
+          <span className="min-w-0" title={named.full ?? undefined}>
+            {named.title ? <>{named.title} <span className="font-mono text-xs text-muted-foreground">{phaseLabel(phase)}</span></> : phaseLabel(phase)}
+          </span>
         </p>
         <p className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{item.key}</p>
         <p className="flex flex-wrap items-center gap-2 text-sm">
@@ -142,6 +148,7 @@ export function ItemDetails({
             <span className={`size-2 rounded-full ${state.dot}`} />
             {state.label}
           </span>
+          {item.state === "done" && <span data-testid="deployment-status" className="text-muted-foreground">{DEPLOYMENT_WORDS[item.deploymentStatus]}</span>}
           {asked && <OwnerMark itemKey={item.key} />}
           {answered && <AnswerLink itemKey={item.key} />}
         </p>
@@ -152,6 +159,12 @@ export function ItemDetails({
         {wait.owner && <p className="text-sm">{asked ? "The owner: a question or a task only the owner can do." : "The owner. Nothing is asked yet."}</p>}
         {!wait.on.length && !wait.owner && <p className="text-sm">{IDLE[item.state]}</p>}
       </Section>
+
+      {item.cancelReason && (
+        <Section title="Cancellation reason">
+          <p className={TEXT}>{item.cancelReason}</p>
+        </Section>
+      )}
 
       {item.description && (
         <Section title="Description">
@@ -172,6 +185,34 @@ export function ItemDetails({
           </div>
         ))}
       </dl>
+
+      {!!choices?.options.length && (
+        <Section title="Choices">
+          <ul className="flex flex-col gap-2 text-sm">
+            {choices.options.map((option) => (
+              <li key={option.id} className="[overflow-wrap:anywhere]">
+                <p className="font-medium">{option.label}{option.id === choices.default && " · Default"}</p>
+                {option.consequence && <p className={TEXT}>{option.consequence}</p>}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+      {item.answer && (
+        <Section title="Recorded answer">
+          <p className={TEXT}>{item.answer.text}</p>
+          {item.answer.decision && <p className={TEXT}>{item.answer.decision}</p>}
+        </Section>
+      )}
+
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <Button variant="outline" className="h-10" onClick={async () => {
+          setCopyStatus(await copyText(agentBrief(item, index)) ? "Brief copied." : "The clipboard is unavailable.")
+        }}>
+          Copy for an agent
+        </Button>
+        {copyStatus && <p role="status" className="text-sm text-muted-foreground">{copyStatus}</p>}
+      </div>
 
       {needs.length > 0 && (
         <Section title={`Depends on (${number(needs.length)})`} id="depends-on">

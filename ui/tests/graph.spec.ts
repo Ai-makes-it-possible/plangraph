@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test"
-import { harbourGroups, harbourItems, item, plan } from "./support/fixtures.ts"
+import { chained, harbourGroups, harbourItems, item, plan } from "./support/fixtures.ts"
 import { Stub } from "./support/owner.ts"
-import { moving, painted, still } from "./support/painted.ts"
+import { moving, painted, still, viewOf } from "./support/painted.ts"
 import { expect, noSidewaysOverflow, test, touchTargets, type App } from "./support/test.ts"
 
 const PROJECT = "#/project/harbour"
@@ -128,6 +128,47 @@ test("UI-FLOW-TOGGLE: the address keeps what is open, over reload and Back, and 
   await expect(page).toHaveURL(/open=data$/)
   await page.goBack()
   await expect(page).toHaveURL(/harbour$/)
+})
+
+test("group buttons are in place in the first frame after opening or closing", async ({ app, page }) => {
+  app.files = chained(["g0", "g1", "g2"], 30)
+  await page.emulateMedia({ reducedMotion: "no-preference" })
+  await graph(app, page)
+  const button = 'button[data-box="g:g1"]'
+  const closedView = await viewOf(page)
+
+  for (const opening of [true, false]) {
+    const next = `${button}[aria-expanded="${opening}"]`
+    const sample = await page.getByTestId("graph").evaluateHandle((graph, selector) => {
+      const position = () => {
+        const button = graph.querySelector(selector)
+        if (!button?.checkVisibility({ visibilityProperty: true })) return
+        const { x, y, width, height } = button.getBoundingClientRect()
+        return { x, y, width, height }
+      }
+      // Sample before paint, starting before the click and without waiting for the ready marker.
+      const first = new Promise<NonNullable<ReturnType<typeof position>>>((resolve) => {
+        const frame = () => {
+          const rect = position()
+          if (rect) resolve(rect)
+          else requestAnimationFrame(frame)
+        }
+        requestAnimationFrame(frame)
+      })
+      return { first, position }
+    }, next)
+    try {
+      await page.locator(`${button}[aria-expanded="${!opening}"]`).click()
+      const first = await sample.evaluate((sample) => sample.first)
+      await still(page, () => painted(page))
+      expect(first, `${opening ? "opened" : "closed"} group button in its first frame`).toEqual(
+        await sample.evaluate((sample) => sample.position()),
+      )
+      if (opening) expect(await viewOf(page)).not.toBe(closedView)
+    } finally {
+      await sample.dispose()
+    }
+  }
 })
 
 test("UI-FLOW-L3: a phase opens its items, not done first, as a list and as a graph", async ({ app, page }) => {
@@ -261,7 +302,7 @@ test("UI-FLOW-LAYOUT: without a working layout worker the reason and a plain lis
 
 // The scripts of a visit by their names, without the entry that every visit asks for.
 const LIST = "ProjectList Progress chevron-right"
-const PAGE = "ProjectPage OwnerMark Progress arrow-left chevron-right"
+const PAGE = "ProjectPage OwnerMark Progress arrow-left chevron-right clipboard"
 const GRAPH = `${PAGE} GroupCanvas Canvas engine elk-worker.min`
 
 /** Every page by an address of its own, what shows that it stands, the scripts it may ask for, and whether a graph is asked for. */
@@ -293,12 +334,13 @@ const PAGES: { name: string; hash: string; stands: (page: Page) => Promise<unkno
   },
   { name: "a phase as a graph", hash: `${PROJECT}?phase=STORE&view=graph`, stands: (page) => expect(page.getByTestId("item-node").first()).toBeVisible(), draws: true, scripts: `${PAGE} ItemGraph Canvas engine elk-worker.min` },
   { name: "an old link to an item", hash: "#sel=harbour%3ASCREEN-1", stands: (page) => expect(page.getByTestId("details")).toBeVisible(), draws: true, scripts: GRAPH },
+  { name: "decisions", hash: "#/decisions", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Decisions" })).toBeVisible(), scripts: "DecisionsPage" },
   { name: "now", hash: "#/now", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Now" })).toBeAttached(), scripts: "NowPage OwnerMark Trend" },
   { name: "settings", hash: "#/settings", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeAttached(), scripts: "SettingsPage" },
   { name: "telemetry", hash: "#/telemetry", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Telemetry" })).toBeVisible(), scripts: "TelemetryPage Trend" },
   { name: "pull requests", hash: "#/pulls", stands: (page) => expect(page.getByText("No data about pull requests yet.")).toBeVisible(), scripts: "PullsPage" },
-  { name: "questions", hash: "#/questions", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Questions" })).toBeVisible(), scripts: "QuestionsPage ProjectFilter TaskGuide chevron-right" },
-  { name: "one question", hash: "#/questions/harbour:SCREEN-1", stands: (page) => expect(page.getByTestId("question-view")).toBeVisible(), scripts: "QuestionView PastAnswer TaskGuide arrow-left" },
+  { name: "questions", hash: "#/questions", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Questions" })).toBeVisible(), scripts: "QuestionsPage ProjectFilter TaskGuide chevron-right clipboard" },
+  { name: "one question", hash: "#/questions/harbour:SCREEN-1", stands: (page) => expect(page.getByTestId("question-view")).toBeVisible(), scripts: "QuestionView PastAnswer TaskGuide arrow-left clipboard" },
   { name: "history", hash: "#/questions/history", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Questions" })).toBeVisible(), scripts: "HistoryPage PastAnswer ProjectFilter" },
 ]
 
