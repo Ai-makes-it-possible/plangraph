@@ -13,6 +13,7 @@ use std::{
 
 const MAX_BEHIND_INSTALL_AGE: u64 = 24 * 60 * 60;
 const ACTIVATION_FAILURE: &str = "placement-release-activation-failed.json";
+const DIRECT_ACTIVATION: &str = "placement-release-activation-pending";
 
 /// Versions a caller needs from the executable that will handle the run.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -56,12 +57,7 @@ pub struct ReleaseEvidence {
 
 impl ReleaseEvidence {
     /// Compare versions and check the age of a release while main has newer commits.
-    pub(super) fn require(
-        &self,
-        wanted: ReleaseContract,
-        now: u64,
-        behind: u64,
-    ) -> Result<(), String> {
+    pub(super) fn require(&self, wanted: ReleaseContract, now: u64) -> Result<(), String> {
         for (name, actual, expected) in [
             (
                 "launch protocol",
@@ -91,18 +87,45 @@ impl ReleaseEvidence {
             Activation::Partial => return Err("half activation of the installed release".into()),
             Activation::Unknown => return Err("unknown: release activation receipt".into()),
         }
-        if behind > 0 {
+        if self.behind_main != Some(0) {
             let age = self
                 .installed_at
                 .and_then(|installed| now.checked_sub(installed))
                 .ok_or("unknown: release install time")?;
             if age > MAX_BEHIND_INSTALL_AGE {
+                let lag = if self.behind_main.is_some() {
+                    "main moved"
+                } else {
+                    "installed lag is unknown"
+                };
                 return Err(format!(
-                    "release install older than 24 hours ({age} s) while main moved"
+                    "release install older than 24 hours ({age} s) while {lag}"
                 ));
             }
         }
         Ok(())
+    }
+}
+
+/// Keep an interrupted binary-only activation visible to placement.
+pub fn begin_direct_activation(state: &Path) -> io::Result<()> {
+    crate::run::record_io::atomic_write_private(&state.join(DIRECT_ACTIVATION), b"pending\n")
+}
+
+/// Retire the pending marker after the release receipt or a failure is durable.
+pub fn finish_direct_activation(state: &Path, success: bool) -> io::Result<()> {
+    if success {
+        if let Err(error) = std::fs::remove_file(state.join(ACTIVATION_FAILURE)) {
+            if error.kind() != io::ErrorKind::NotFound {
+                return Err(error);
+            }
+        }
+    } else {
+        record_failed_activation(state)?;
+    }
+    match std::fs::remove_file(state.join(DIRECT_ACTIVATION)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
     }
 }
 
@@ -145,6 +168,11 @@ pub fn observe(state: &Path, repo: &Path) -> ReleaseEvidence {
 
 /// An activation journal remains visible until an install has been completed or rolled back.
 fn activation_state(state: &Path, installed: Option<u64>) -> Activation {
+    match state.join(DIRECT_ACTIVATION).symlink_metadata() {
+        Ok(_) => return Activation::Partial,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => return Activation::Unknown,
+    }
     match state.join("rollout-restore.json").symlink_metadata() {
         Ok(_) => Activation::Partial,
         Err(error) if error.kind() == io::ErrorKind::NotFound && installed.is_some() => {
@@ -259,6 +287,10 @@ mod tests {
         let sample = || observe(&state, root.path());
         assert_eq!(sample().behind_main, Some(16));
         assert_eq!(sample().activation, Activation::Active);
+        let pending = state.join("placement-release-activation-pending");
+        std::fs::write(&pending, "").unwrap();
+        assert_eq!(sample().activation, Activation::Partial);
+        std::fs::remove_file(pending).unwrap();
         let journal = state.join("rollout-restore.json");
         std::fs::write(&journal, "{}").unwrap();
         assert_eq!(sample().activation, Activation::Partial);

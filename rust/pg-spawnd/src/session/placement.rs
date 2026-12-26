@@ -2,8 +2,9 @@ use super::{
     paths::{shell_quote, var},
     Request,
 };
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use pg_worker_core::{
-    admission::{live, RunClass},
+    admission::{self, live, RunClass},
     host_command,
     host_probe::HostProbe,
     hosts::HostRegistry,
@@ -25,6 +26,9 @@ pub(super) struct Placement {
 
 #[derive(Clone)]
 pub(super) struct Host(Value);
+
+mod selection;
+pub(super) use selection::{ForwardedPlacement, Selected};
 
 impl Host {
     pub fn name(&self) -> &str {
@@ -129,7 +133,12 @@ impl Placement {
     }
 
     /// Select the policy host that live admission chooses before the launcher uses it.
-    pub fn choose(&self, request: &Request, forwarded: bool) -> Result<Host, String> {
+    pub fn choose(
+        &self,
+        request: &Request,
+        is_forwarded: bool,
+        forwarded: Option<ForwardedPlacement>,
+    ) -> Result<Selected, String> {
         let mut explicit = request
             .args
             .option("host")
@@ -147,23 +156,28 @@ impl Placement {
         } else {
             RunClass::SessionAttended
         };
-        if self.worker && !forwarded && var("FLEET_LAST_RESORT_REASON").is_none() {
+        let cwd = Path::new(&request.args.cwd);
+        if self.worker && !is_forwarded && var("FLEET_LAST_RESORT_REASON").is_none() {
             if let Some(name) = explicit {
                 let host = self.named(name)?;
                 if host.last_resort() {
-                    let other = self.select(&registry, class, None, None);
+                    let other = self.select(&registry, class, None, cwd, None);
                     if let Ok(other) = other {
-                        if !other.last_resort() {
+                        if !other.host.last_resort() {
                             let role = &request.args.role;
-                            let other = other.name();
+                            let other = other.host.name();
                             return Err(format!("refused: {role} is a worker role and {other} has room; {name} is the last resort. Launch with --host {other} (worktree on that host), or set FLEET_LAST_RESORT_REASON=<why it must run here>"));
                         }
                     }
                 }
             }
         }
-        let run_id = (!request.args.dry && !forwarded).then(new_run_id);
-        self.select(&registry, class, explicit, run_id.as_deref())
+        let mut selected = self.select(&registry, class, explicit, cwd, forwarded.as_ref())?;
+        selected.forwarded = is_forwarded;
+        if !request.args.dry && !is_forwarded {
+            selected.evidence.run_id = Some(new_run_id());
+        }
+        Ok(selected)
     }
 
     /// Apply the policy's explicit and disabled host rules before requesting live admission.
@@ -185,17 +199,16 @@ impl Placement {
         Ok(pool)
     }
 
-    /// Reserve and return exactly the registered target chosen by fleet admission.
+    /// Preview the selected target and retain its original evidence for final admission.
     fn select(
         &self,
         registry: &HostRegistry,
         class: RunClass,
         explicit: Option<&str>,
-        run_id: Option<&str>,
-    ) -> Result<Host, String> {
+        cwd: &Path,
+        forwarded: Option<&ForwardedPlacement>,
+    ) -> Result<Selected, String> {
         let pool = self.pool(explicit)?;
-        let compare_windows =
-            self.worker && explicit.is_none() && self.hosts.iter().any(Host::last_resort);
         let mut candidates = Vec::new();
         let mut targets = std::collections::BTreeMap::new();
         for target in pool {
@@ -222,8 +235,7 @@ impl Placement {
                 eprintln!("skip {name}: session policy and registry routes disagree");
                 continue;
             }
-            let require_windows_memory =
-                target.0["memory_source"] == "windows" && (!local || compare_windows);
+            let require_windows_memory = target.0["memory_source"] == "windows";
             if targets.insert(host.id.as_str(), target).is_some() {
                 return Err("duplicate registered session host".into());
             }
@@ -235,21 +247,55 @@ impl Placement {
             });
         }
         let state = pg_worker_core::spawn_state::resolve_state(None, |key| std::env::var_os(key))?;
-        let fleet = live::Fleet::new(&state, registry, &candidates);
-        let choice = live::place(&fleet, class, run_id, local_probe, None)
+        if let Some(evidence) = forwarded {
+            if candidates.len() != 1
+                || candidates[0].host.id != evidence.host
+                || evidence.host != registry.self_host().id
+            {
+                return Err("forwarded placement does not match the local host".into());
+            }
+        }
+        let fleet = live::Fleet::new(&state, registry, &candidates).with_checkout(cwd);
+        let fleet = if let Some(evidence) = forwarded {
+            fleet.with_readiness(&evidence.host, &evidence.readiness)
+        } else {
+            fleet
+        };
+        let readings = fleet
+            .read(|id| local_probe(id, cwd))
             .map_err(|error| format!("placement_unavailable: {error}"))?;
-        for refusal in choice.refusals {
+        let mut request = readings.request(class);
+        let choice = if let Some(id) = forwarded.and_then(|evidence| evidence.run_id.as_deref()) {
+            live::recheck(&state, &request, id).map_err(|error| error.to_string())?
+        } else {
+            admission::ledger::preview(&state, &mut request).map_err(|error| error.to_string())?
+        };
+        for refusal in &choice.refusals {
             eprintln!("skip {}: {}", refusal.host, refusal.reason);
         }
-        if let Some(host) = choice.host {
-            return targets
-                .remove(host.as_str())
-                .ok_or_else(|| "selected session host was not offered".into());
-        }
-        Err(format!(
-            "placement_unavailable: {} (no queue)",
-            choice.reason
-        ))
+        let id = choice
+            .host
+            .ok_or_else(|| format!("placement_unavailable: {} (no queue)", choice.reason))?;
+        request.hosts.retain(|host| host.host == id);
+        let readiness = request.hosts[0]
+            .capabilities
+            .clone()
+            .ok_or("unknown: readiness")?;
+        let host = targets
+            .remove(id.as_str())
+            .ok_or("selected session host was not offered")?;
+        let evidence = ForwardedPlacement {
+            host: id,
+            run_id: forwarded.and_then(|evidence| evidence.run_id.clone()),
+            readiness,
+        };
+        Ok(Selected {
+            host,
+            state,
+            request,
+            evidence,
+            forwarded: forwarded.is_some(),
+        })
     }
 
     fn named(&self, name: &str) -> Result<Host, String> {
@@ -267,14 +313,16 @@ impl Placement {
 }
 
 /// Invoke the local probe entry point, including its native writer and drive measurements.
-fn local_probe(id: &str) -> Option<HostProbe> {
+fn local_probe(id: &str, cwd: &Path) -> Option<HostProbe> {
     let program =
         pg_worker_core::env_check::find_cli("pg-spawnd", std::env::var_os("PATH").as_deref())
             .or_else(|| std::env::current_exe().ok())?;
     let bytes = host_command::output(
         Command::new(program)
             .stdin(Stdio::null())
-            .args(["probe", "--json", "--host-id", id]),
+            .args(["probe", "--json", "--work-cwd"])
+            .arg(URL_SAFE_NO_PAD.encode(cwd.to_str()?))
+            .args(["--host-id", id]),
         Duration::from_secs(5),
     )
     .ok()?;
@@ -286,17 +334,6 @@ pub(super) fn is_worker_role(policy: Option<&Value>, role: &str) -> bool {
     policy
         .and_then(|p| p["worker_roles"].as_array())
         .is_some_and(|roles| roles.iter().any(|candidate| candidate == role))
-}
-
-/// Select an attended-session host from the supplied policy without a run ID.
-pub(super) fn legacy_host(policy_path: &Path, explicit: Option<&str>) -> Result<String, String> {
-    let policy = crate::host_policy::load(Some(policy_path))?;
-    let placement = Placement::detect(policy.as_ref(), None);
-    let home = std::env::home_dir().ok_or("no home for the placement registry")?;
-    let registry = live::registry(&home)?;
-    placement
-        .select(&registry, RunClass::SessionAttended, explicit, None)
-        .map(|host| host.name().to_owned())
 }
 
 /// Whether the policy host `name` is the machine called `local`; the shared coding host is

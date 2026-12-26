@@ -241,6 +241,7 @@ fn project(
         swap_in_pages_per_s: row.swap_in_pages_per_s,
         psi_mem_avg10: sample.psi_mem_avg10,
         psi_cpu_avg10: probe.psi_cpu_avg10,
+        psi_io_avg10: probe.psi_io_avg10,
         work_free_bytes: readiness.as_ref().and_then(|ready| ready.work_free_bytes),
         cargo_free_bytes: readiness.as_ref().and_then(|ready| ready.cargo_free_bytes),
         capabilities: readiness.map(|ready| ready.capabilities),
@@ -272,6 +273,8 @@ fn empty_reading(host: &HostEntry, ts: u64) -> HostReading {
         controller: host.orchestration_only,
         placement_fallback: host.placement_fallback,
         mem_floor_mb: host.caps.mem_floor_mb,
+        min_free_gb: host.caps.min_free_gb,
+        max_load_per_core: host.caps.max_load_per_core,
         ..HostReading::default()
     }
 }

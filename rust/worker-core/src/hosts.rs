@@ -184,6 +184,9 @@ pub struct HostEntry {
     /// Explicit native writer limit, including zero to disable admission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub writer_places: Option<u64>,
+    /// A local profile could not supply reliable limits for this candidate.
+    #[serde(skip)]
+    pub placement_profile_error: Option<String>,
     /// Whether the spawner may place work on this host from another host; off unless set.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remote_placement: bool,

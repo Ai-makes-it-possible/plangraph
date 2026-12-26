@@ -53,25 +53,14 @@ pub fn read(
     let Some(class) = role_class(role) else {
         return Ok(None);
     };
-    let live = if class == RunClass::Writer {
-        read_request(&path(state, "implement-live"))?
+    let request = if class == RunClass::Writer {
+        writer_request(state, now)?
     } else {
-        None
-    };
-    let request = match live {
-        Some(ref request) if super::reading_age(now, request.now).is_ok() => live,
-        Some(live) => match read_request(&path(state, role))? {
-            Some(minute) if minute.now >= live.now || live.now > now => Some(minute),
-            _ => Some(live),
-        },
-        None => read_request(&path(state, role))?,
+        read_request(&path(state, role), class)?
     };
     let Some(mut request) = request else {
         return Ok(None);
     };
-    if request.class != class {
-        return Err("placement readings class does not match route".into());
-    }
     let registry = registry()?;
     request.now = now;
     request.policy.release_contract = super::release::ReleaseContract::default();
@@ -85,7 +74,18 @@ pub fn read(
         };
         reading.host_class = host.class;
         reading.mem_floor_mb = reading.mem_floor_mb.max(host.caps.mem_floor_mb);
-        if class == RunClass::Writer {
+        if let Some(ceiling) = host.caps.max_load_per_core {
+            reading.max_load_per_core = Some(
+                reading
+                    .max_load_per_core
+                    .map_or(ceiling, |old| old.min(ceiling)),
+            );
+        }
+        reading.min_free_gb = reading.min_free_gb.max(host.caps.min_free_gb);
+        if let Some(error) = &host.placement_profile_error {
+            reading.probe_error = Some(error.clone());
+        }
+        if class == RunClass::Writer && !reading.live {
             reading.apply_writer_capacity(host.writer_capacity());
         }
         reading.apply_worker_hold(state);
@@ -95,15 +95,63 @@ pub fn read(
     Ok(Some(request))
 }
 
+/// Fall back to the minute reader when the live snapshot cannot be used.
+fn writer_request(state: &Path, now: u64) -> Result<Option<Request>, String> {
+    let live = read_request(&path(state, "implement-live"), RunClass::Writer);
+    if live.as_ref().is_ok_and(|request| {
+        request.as_ref().is_some_and(|request| {
+            super::reading_age(now, request.now).is_ok() && super::decide(request).is_ok()
+        })
+    }) {
+        return live;
+    }
+    match (
+        live,
+        read_request(&path(state, "implement"), RunClass::Writer),
+    ) {
+        (Ok(Some(live)), Ok(Some(mut minute))) if minute.now >= live.now || live.now > now => {
+            for host in &mut minute.hosts {
+                if let Some(prior) = live.hosts.iter().find(|prior| prior.host == host.host) {
+                    let observed = host.release.as_ref().is_some_and(|release| {
+                        release.activation != super::release::Activation::Unknown
+                    });
+                    if activation_failed(prior) && (!observed || host.ts <= prior.ts) {
+                        host.release.clone_from(&prior.release);
+                    }
+                }
+            }
+            Ok(Some(minute))
+        }
+        (Ok(Some(live)), _) => Ok(Some(live)),
+        (_, Ok(Some(minute))) => Ok(Some(minute)),
+        (Err(error), _) | (_, Err(error)) => Err(error),
+        (Ok(None), Ok(None)) => Ok(None),
+    }
+}
+
 /// Decode a bounded published request, distinguishing absence from corrupt evidence.
-fn read_request(path: &Path) -> Result<Option<Request>, String> {
+fn read_request(path: &Path, class: RunClass) -> Result<Option<Request>, String> {
     match read_json(path) {
-        Ok(value) => serde_json::from_value(value)
-            .map(Some)
-            .map_err(|_| "invalid placement readings request".into()),
+        Ok(value) => {
+            let request: Request =
+                serde_json::from_value(value).map_err(|_| "invalid placement readings request")?;
+            if request.class != class {
+                return Err("placement readings class does not match route".into());
+            }
+            Ok(Some(request))
+        }
         Err(ReadError::Missing) => Ok(None),
         Err(ReadError::Invalid) => Err("invalid placement readings file".into()),
     }
+}
+
+/// Identify activation failures that a fallback may not clear without a later attestation.
+fn activation_failed(reading: &HostReading) -> bool {
+    use super::release::Activation::{Failed, Partial};
+    reading
+        .release
+        .as_ref()
+        .is_some_and(|release| matches!(release.activation, Failed | Partial))
 }
 
 /// Leave admission to this host's own gates when its reply and the rest of the sweep have expired.
@@ -114,6 +162,9 @@ pub fn expired_for_local(request: &Request, local_id: &str) -> bool {
             && reading.ts != 0
             && reading.placement_open
             && reading.probe_error.is_none()
+            && reading
+                .require_release(request.policy.release_contract, request.now)
+                .is_ok()
     });
     local_answered
         && request

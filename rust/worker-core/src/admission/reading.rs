@@ -89,24 +89,50 @@ pub(super) fn volume_name(drive: Option<&str>) -> String {
     drive.map_or_else(String::new, |path| format!(" ({path})"))
 }
 
-/// Measure the remaining fraction above the selected volume's floor.
-pub(super) fn disk_fraction(
+/// Measure the remaining bytes above the selected volume's floor.
+pub(super) fn disk_headroom(
     free: Option<u64>,
     floor: u64,
     kind: &str,
     drive: Option<&str>,
-) -> Result<f64, String> {
+) -> Result<u64, String> {
     let free = free.ok_or_else(|| format!("unknown: {kind} disk free bytes"))?;
-    let remaining = free.checked_sub(floor).ok_or_else(|| {
+    free.checked_sub(floor).ok_or_else(|| {
         format!(
             "{kind} disk{} {free} bytes < floor {floor} bytes",
             volume_name(drive)
         )
-    })?;
-    Ok(remaining as f64 / free.max(1) as f64)
+    })
 }
 
 impl HostReading {
+    /// Tell coverage checks whether this candidate supplied the facts its workload needs.
+    pub(super) fn measured(&self, request: &super::Request) -> bool {
+        self.reachable
+            && self.probe_error.is_none()
+            && self.readiness_refusal.is_none()
+            && super::reading_age(request.now, self.ts).is_ok()
+            && self
+                .mem_total_mb
+                .zip(self.mem_available_mb)
+                .is_some_and(|(total, available)| total > 0 && available <= total)
+            && crate::host_probe::CpuHeadroom::new(
+                self.load1,
+                self.cpus.unwrap_or_default() as u64,
+                self.psi_cpu_avg10,
+            )
+            .is_some()
+            && nonnegative(self.psi_mem_avg10, "memory pressure").is_ok()
+            && nonnegative(self.swap_in_pages_per_s, "swap-in rate").is_ok()
+            && self.work_free_bytes.is_some()
+            && (!request.class.needs_cargo() || self.cargo_free_bytes.is_some())
+            && self.release.is_some()
+            && self
+                .capabilities
+                .as_ref()
+                .is_some_and(|ready| ready.require(request.class, request.now, self.live).is_ok())
+    }
+
     /// Compare the installed release with the caller's contract and return its measured lag.
     pub(super) fn require_release(
         &self,
@@ -115,9 +141,13 @@ impl HostReading {
     ) -> Result<u64, String> {
         let behind = self.behind_main().unwrap_or(0);
         if let Some(release) = &self.release {
-            release.require(wanted, now, behind)?;
-        } else if behind > 0 || wanted != super::release::ReleaseContract::default() {
-            return Err("unknown: launch protocol and record schemas".into());
+            release.require(wanted, now)?;
+            return Ok(release.behind_main.unwrap_or(behind));
+        } else if self.live || behind > 0 || wanted != super::release::ReleaseContract::default() {
+            return Err(
+                "unknown: installed release attestation (launch protocol and record schemas)"
+                    .into(),
+            );
         }
         Ok(behind)
     }

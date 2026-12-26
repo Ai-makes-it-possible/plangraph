@@ -18,6 +18,7 @@ fn registry() -> HostRegistry {
                 placement_fallback: false,
                 orchestration_only: false,
                 writer_places: None,
+                placement_profile_error: None,
                 remote_placement: false,
                 ssh_target: None,
                 env: BTreeMap::new(),

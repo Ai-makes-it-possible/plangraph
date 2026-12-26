@@ -96,6 +96,9 @@ fn judge(
         let Some(host) = decision["host"].as_str() else {
             continue;
         };
+        if row["target_recheck"] == true {
+            continue;
+        }
         if !seen.insert(id) {
             continue;
         }
@@ -107,9 +110,14 @@ fn judge(
                     .map(|inputs| inputs.len() as u64)
             })
             .unwrap_or(0);
-        if row["registry_hosts"]
+        if row["eligible_hosts"]
             .as_u64()
-            .is_some_and(|registered| registered > candidates)
+            .or_else(|| {
+                decision["inputs"]
+                    .as_object()
+                    .map(|inputs| inputs.len() as u64)
+            })
+            .is_some_and(|eligible| eligible > candidates)
         {
             incomplete += 1;
         }
@@ -121,7 +129,7 @@ fn judge(
         let mut signal = Signal::new(
             "coverage",
             Severity::Warn,
-            &format!("{incomplete} placement starts in the last 24 hours considered fewer hosts than are registered"),
+            &format!("{incomplete} placement starts in the last 24 hours lacked readings for eligible candidates"),
         );
         signal.window_count = Some(incomplete);
         signals.push(signal);
@@ -173,7 +181,7 @@ mod tests {
                 "passing":{"received_at_ms":1000000,"unknown_sweeps":0,"error":null}
             }
         })).unwrap();
-        let start = json!({"now":1000,"run_id":"run-fixture","class":"reviewer","registry_hosts":2,
+        let start = json!({"now":1000,"run_id":"run-fixture","class":"reviewer","eligible_hosts":2,"measured_hosts":1,
             "decision":{"host":"passing","inputs":{"passing":"mem_available_mb=1234"}}});
         let observed = judge(1001, Some(&sweep), &[start.clone(), start], None);
         assert_eq!(observed.signals[0].severity, Severity::Urgent);
@@ -182,5 +190,17 @@ mod tests {
         let host = &observed.data["starts_by_host"]["passing"];
         assert_eq!(host["count"], 1);
         assert_eq!(host["starts"][0]["inputs"], "mem_available_mb=1234");
+    }
+
+    /// An intentionally pinned start has complete coverage with just its selected candidate.
+    #[test]
+    fn pinned_readings_are_complete_without_the_rest_of_the_registry() {
+        let sweep = Sweep {
+            swept_at: 1000,
+            hosts: BTreeMap::new(),
+        };
+        let start = json!({"now":1000,"run_id":"run-pinned","registry_hosts":9,
+            "eligible_hosts":1,"measured_hosts":1,"decision":{"host":"worker"}});
+        assert!(judge(1001, Some(&sweep), &[start], None).signals.is_empty());
     }
 }

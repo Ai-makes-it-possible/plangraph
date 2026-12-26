@@ -1,4 +1,58 @@
 use super::*;
+use crate::admission::{decide, release, tests::reading};
+use serde_json::json;
+
+/// Each live resource gate uses its own measurement and requires an installed attestation.
+#[test]
+fn live_writer_gates_load_and_release_without_counting_places() {
+    let mut host = reading("fixture", 32, 24, 8, 6.0);
+    host["live"] = json!(true);
+    host["max_load_per_core"] = json!(0.75);
+    host["writers_running"] = json!(2);
+    host["writer_places"] = json!(2);
+    let mut request: Request = serde_json::from_value(json!({
+        "now":1000, "class":"writer", "demand":{"mem_mb":1024,"cores":1.0},
+        "hosts":[host]
+    }))
+    .unwrap();
+    assert!(decide(&request).unwrap().refusals[0]
+        .reason
+        .contains("release"));
+    request.hosts[0].release = Some(release::ReleaseEvidence {
+        contract: release::ReleaseContract::default(),
+        activation: release::Activation::Active,
+        installed_at: Some(900),
+        behind_main: Some(0),
+    });
+    assert!(decide(&request).unwrap().refusals[0]
+        .reason
+        .contains("load/core"));
+    request.hosts[0].load1 = Some(1.0);
+    assert_eq!(decide(&request).unwrap().ranking, ["fixture"]);
+}
+
+/// An old installation needs its own evidence that it is still current.
+#[test]
+fn old_installed_release_uses_only_its_own_lag_for_admission() {
+    let mut host: HostReading = serde_json::from_value(reading("fixture", 32, 24, 8, 0.0)).unwrap();
+    host.live = true;
+    host.capabilities.as_mut().unwrap().checkout_behind_main = Some(0);
+    host.release = Some(release::ReleaseEvidence {
+        contract: release::ReleaseContract::default(),
+        activation: release::Activation::Active,
+        installed_at: Some(1),
+        behind_main: None,
+    });
+    assert!(host
+        .require_release(release::ReleaseContract::default(), 100_000)
+        .is_err());
+    host.release.as_mut().unwrap().behind_main = Some(0);
+    host.capabilities.as_mut().unwrap().checkout_behind_main = Some(4);
+    assert_eq!(
+        host.require_release(release::ReleaseContract::default(), 100_000),
+        Ok(0)
+    );
+}
 
 /// A fresh failure has no borrowed reading, and reply identity and time are checked.
 #[test]
@@ -84,7 +138,8 @@ fn compatible_lag_survives_the_readiness_sweep_and_bad_peer() {
     let mut row = serde_json::json!({
         "host":"worker","ok":false,"checked_at":"1970-01-02T03:46:40.010Z", "behind_main":16,
         "checkout_sha":"checkout", "main_sha":"main",
-        "failures":["behind_main: 16 behind","checkout: behind"],
+        "failures":["behind_main: 16 behind","checkout: behind","memory: below_floor",
+                    "disk: disk_low: free 2 GB","build-target: disk_low: free 3 GB"],
         "sandbox_ok":true,"tools_ok":true,"tokens_ok":true,"trust_ok":true,
         "keeper_ok":true,"run_root_ok":true,"target_dir_ok":true
     });

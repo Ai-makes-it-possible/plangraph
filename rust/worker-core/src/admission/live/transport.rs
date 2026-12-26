@@ -1,7 +1,10 @@
+use super::{ledger, unix_ms, Choice, Request, RunClass};
+use crate::run::record::valid_run_id;
 use crate::{
     host_command, host_probe::HostProbe, hosts::HostEntry, lockfile,
     run::record_io::ensure_private_dir,
 };
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde_json::Value;
 use std::{
     ffi::OsStr,
@@ -13,7 +16,7 @@ use std::{
 };
 
 /// Read a bounded target command. Its own deadline ends it even if the SSH client disappears.
-pub(super) fn remote(host: &HostEntry) -> Option<HostProbe> {
+pub(super) fn remote(host: &HostEntry, checkout: Option<&Path>) -> Option<HostProbe> {
     let route = host.ssh_route()?;
     let template = host_command::ssh(&route).ok()?;
     let mut command = Command::new(template.get_program());
@@ -39,9 +42,11 @@ pub(super) fn remote(host: &HostEntry) -> Option<HostProbe> {
         "pg-spawnd",
         "probe",
         "--json",
-        "--host-id",
-        &host.id,
     ]);
+    if let Some(checkout) = checkout {
+        command.args(["--work-cwd", &URL_SAFE_NO_PAD.encode(checkout.to_str()?)]);
+    }
+    command.args(["--host-id", &host.id]);
     let output =
         host_command::capture_with_stdout_limit(&mut command, Duration::from_secs(5), 32 * 1024)
             .ok()?;
@@ -52,8 +57,64 @@ pub(super) fn remote(host: &HostEntry) -> Option<HostProbe> {
         .flatten()
 }
 
+/// Reserve the confirmed origin choice and attempt to publish its receipt.
+pub fn commit(
+    state: &Path,
+    request: Request,
+    id: &str,
+    extra: Option<&Path>,
+) -> io::Result<Choice> {
+    let mut line = evidence(&request, id);
+    let choice = ledger::reserve(state, id, request, || Ok(unix_ms()? / 1000))?;
+    line["decision"] = serde_json::to_value(&choice)?;
+    publish_choice(state, extra, &line);
+    Ok(choice)
+}
+
+/// Publish the target's fresh evaluation using the origin ID without reserving again.
+pub fn recheck(state: &Path, request: &Request, id: &str) -> io::Result<Choice> {
+    if !valid_run_id(id) {
+        return Err(io::Error::other("invalid placement run id"));
+    }
+    let mut line = evidence(request, id);
+    let choice = crate::admission::decide(request).map_err(io::Error::other)?;
+    line["decision"] = serde_json::to_value(&choice)?;
+    line["target_recheck"] = Value::Bool(true);
+    publish_choice(state, None, &line);
+    Ok(choice)
+}
+
+/// Record a start that failed before a complete placement decision could be written.
+pub fn record_failure(state: &Path, class: RunClass, run_id: &str, reason: &str) -> io::Result<()> {
+    if !valid_run_id(run_id) {
+        return Err(io::Error::other("invalid placement run id"));
+    }
+    let line = serde_json::json!({
+        "now": unix_ms()? / 1000, "class": class, "run_id": run_id,
+        "decision": {"host": null, "reason": reason}, "alarm": "placement_unavailable"
+    });
+    append(state, None, &line)
+}
+
+/// Compare sampled coverage to the candidates this request can actually place.
+fn evidence(request: &Request, id: &str) -> Value {
+    let eligible = request.hosts.iter().filter(|host| host.placement_open);
+    serde_json::json!({
+        "now":request.now, "class":request.class, "run_id":id,
+        "eligible_hosts":eligible.clone().count(),
+        "measured_hosts":eligible.filter(|host| host.measured(request)).count()
+    })
+}
+
+/// A receipt failure is visible to the caller without invalidating its committed choice.
+fn publish_choice(state: &Path, extra: Option<&Path>, line: &Value) {
+    if let Err(error) = append(state, extra, line) {
+        eprintln!("WARN placement decision journal: {error}");
+    }
+}
+
 /// Serialize log appends so concurrent choices produce whole private JSON lines.
-pub(super) fn append(state: &Path, extra_log: Option<&Path>, line: &Value) -> io::Result<()> {
+fn append(state: &Path, extra_log: Option<&Path>, line: &Value) -> io::Result<()> {
     let folder = state.join("placement");
     ensure_private_dir(&folder)?;
     let _lock = lockfile::lock_private(&folder.join("decisions.lock"), Duration::from_secs(2))

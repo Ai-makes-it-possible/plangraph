@@ -599,7 +599,10 @@ configured push-worker `PATH` resolves; a failed step keeps the old hook in
 service, and a retry starts a fresh attempt on the same release head.
 
 Rust placement reads the local release receipt and rollout journal. A rollback
-records the failed activation before retiring its journal. A later successful
+records the failed activation before retiring its journal. A binary-only
+install records pending activation before replacing binaries. Invalid checkout
+paths and a busy install lock leave the previous activation evidence in place.
+A later successful
 release receipt clears the placement refusal.
 
 Install matching builds of the worker tools before enabling build mounts. In

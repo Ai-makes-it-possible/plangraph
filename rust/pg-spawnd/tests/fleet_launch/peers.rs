@@ -173,6 +173,8 @@ fn print_probe(root: &std::path::Path, id: &str, route: Option<&str>) {
         "work_free_bytes":work_free,"cargo_free_bytes":120_u64 << 30,
             "work_drive":"/fixture/work","cargo_drive":"/fixture/cargo",
             "writers_running":0,"writer_places":8,"windows_free_mb":windows,
+            "release":{"launch_protocol":1,"run_record_schema":1,"placement_record_schema":1,
+                "activation":"active","installed_at":now.as_secs(),"behind_main":0},
         })
     );
 }

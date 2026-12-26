@@ -4,7 +4,7 @@ use super::super::unit_files::restore_unit_link;
 #[cfg(unix)]
 use super::super::unit_files::unit_destination;
 use super::super::units::{restore_activation, UndoActivation};
-use super::{git, health_checks::command, recovery_receipt, stamp_path, state_path, Config};
+use super::{git, health_checks::command, recovery_receipt, stamp_path, Config};
 use crate::atomic;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -44,6 +44,8 @@ pub(in crate::host_sync::release) struct Snapshot {
     restore_profile: bool,
     #[serde(default)]
     completion: Completion,
+    #[serde(default)]
+    activation_started: Option<bool>,
     #[serde(skip)]
     progress_unknown: bool,
 }
@@ -112,7 +114,6 @@ impl Snapshot {
     pub(super) fn start(
         path: &Path,
         config: &Config,
-        home: &Path,
         base: &str,
         sha: &str,
         receipt: &Path,
@@ -120,7 +121,6 @@ impl Snapshot {
         Self::start_release(
             path,
             &config.repo,
-            home,
             config.with_keeper_backup,
             base,
             sha,
@@ -132,7 +132,6 @@ impl Snapshot {
     pub(in crate::host_sync::release) fn start_release(
         path: &Path,
         repo: &Path,
-        home: &Path,
         keeper: bool,
         base: &str,
         sha: &str,
@@ -151,6 +150,7 @@ impl Snapshot {
             activation: Vec::new(),
             restore_profile: false,
             completion,
+            activation_started: Some(false),
             progress_unknown: false,
         };
         let dir = snapshot.directory();
@@ -158,13 +158,25 @@ impl Snapshot {
             fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         }
         fs::create_dir(&dir).map_err(|e| e.to_string())?;
-        let state = state_path(home);
-        let stamp = stamp_path(&state, keeper);
+        let stamp = stamp_path(snapshot.state()?, keeper);
         for path in [stamp.clone(), stamp.with_extension("json")] {
             snapshot.capture(path)?;
         }
         snapshot.save()?;
         Ok(snapshot)
+    }
+
+    /// Bind activation evidence and receipt backups to the journal's state directory.
+    fn state(&self) -> Result<&Path, String> {
+        self.path
+            .parent()
+            .ok_or_else(|| "release journal has no state directory".into())
+    }
+
+    /// Persist activation intent before the first stage may change the installed release.
+    pub(in crate::host_sync::release) fn begin_activation(&mut self) -> io::Result<()> {
+        self.activation_started = Some(true);
+        self.save().map_err(io::Error::other)
     }
 
     /// Read the interrupted transaction, binding it to this private journal path.
@@ -296,6 +308,9 @@ impl Snapshot {
         repo: &Path,
         home: &Path,
     ) -> Result<(), String> {
+        if self.activation_started == Some(false) && !self.progress_unknown {
+            return self.verify_checkout(repo);
+        }
         let restored = self.restore_with(
             repo,
             home,
@@ -303,9 +318,8 @@ impl Snapshot {
         );
         // Restoring the previous receipt replaces its file and advances its mtime.
         // Publish the failed activation before the caller can retire the journal.
-        let marked =
-            pg_worker_core::admission::release::record_failed_activation(&state_path(home))
-                .map_err(|error| format!("record failed activation for placement: {error}"));
+        let marked = pg_worker_core::admission::release::record_failed_activation(self.state()?)
+            .map_err(|error| format!("record failed activation for placement: {error}"));
         restored.and(marked)
     }
 
@@ -449,7 +463,7 @@ fn profile_rollback_restores_generated_files_before_restarting_units() {
     fs::create_dir_all(previous.parent().unwrap()).unwrap();
     fs::write(previous, "old").unwrap();
     let mut snapshot =
-        Snapshot::start_release(&journal, root, root, false, &before, &after, None).unwrap();
+        Snapshot::start_release(&journal, root, false, &before, &after, None).unwrap();
     snapshot.capture_profile(&paths).unwrap();
     for path in &paths {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -488,12 +502,22 @@ fn candidate_failure_restores_progress_from_the_recovery_journal() {
     let candidate = git(repo, &["rev-parse", "HEAD"]).unwrap();
     run(&["reset", "--keep", &base]);
     let journal = repo.join("journal.json");
+    let receipt = stamp_path(repo, false).with_extension("json");
+    fs::write(&receipt, "installed release").unwrap();
+    let saved_at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(100);
+    File::open(&receipt)
+        .unwrap()
+        .set_modified(saved_at)
+        .unwrap();
     let mut parent =
-        Snapshot::start_release(&journal, repo, repo, false, &base, &candidate, None).unwrap();
+        Snapshot::start_release(&journal, repo, false, &base, &candidate, None).unwrap();
+    parent.restore_release(repo, repo).unwrap();
+    assert_eq!(fs::metadata(receipt).unwrap().modified().unwrap(), saved_at);
     let mut child = Snapshot::load(&journal).unwrap().unwrap();
     let binary = repo.join("installed");
     fs::write(&binary, "old executable").unwrap();
     child.capture_paths(std::slice::from_ref(&binary)).unwrap();
+    child.begin_activation().unwrap();
     run(&["merge", "--ff-only", &candidate]);
     fs::write(&binary, "candidate executable").unwrap();
     fs::write(&journal, "{ corrupt").unwrap();
@@ -505,4 +529,7 @@ fn candidate_failure_restores_progress_from_the_recovery_journal() {
     parent.restore_release(repo, repo).unwrap();
     assert_eq!(git(repo, &["rev-parse", "HEAD"]).unwrap(), base);
     assert_eq!(fs::read_to_string(binary).unwrap(), "old executable");
+    assert!(repo
+        .join("placement-release-activation-failed.json")
+        .is_file());
 }

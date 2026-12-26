@@ -3,3 +3,5 @@
 - Refresh placement after every readiness sweep, retain the sweep exit status, and keep the feeder's local admission active when an entire placement snapshot expires. Honor worker holds, skip inventory-only entries, and use the registered local run directory for probe measurements.
 - Select Rust tests when the example host profile or fleet-sync verification guide changes.
 - Keep compatible, healthy releases eligible while main advances. Record lag in the decision, prefer current hosts at equal headroom, and retain the minute collector as a fallback for the live sweep.
+- Carry placement readiness to forwarded sessions, check the target's resources again, and release unused session reservations on refusal.
+- Apply load and pressure independently, preserve host limits in minute snapshots, and record binary-only activation before publication.

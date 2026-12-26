@@ -1,5 +1,5 @@
 use super::{
-    reading::{disk_fraction, nonnegative, volume_name},
+    reading::{disk_headroom, nonnegative, volume_name},
     reading_age, Demand, HostReading, RunClass,
 };
 use crate::{fleet_series::valid_host, slots::effective_free_mb_from_promises};
@@ -125,8 +125,9 @@ pub struct Choice {
 }
 
 struct Fit {
-    score: f64,
-    cpu_margin: f64,
+    ram_headroom: u64,
+    load_per_core: f64,
+    work_headroom: u64,
     behind: u64,
     free_mb: u64,
     detail: String,
@@ -157,11 +158,11 @@ fn resources(
     if host.controller && class.heavy() {
         return Err("heavy command refused on controller".into());
     }
+    let behind = host.require_release(policy.release_contract, request.now)?;
     reading_age(request.now, host.ts)?;
     if let Some(reason) = &host.readiness_refusal {
         return Err(reason.clone());
     }
-    let behind = host.require_release(policy.release_contract, request.now)?;
     if host.live && host.work_free_bytes.is_none() {
         return Err("unknown: work disk free bytes".into());
     }
@@ -208,15 +209,6 @@ fn resources(
         .checked_sub(need)
         .ok_or_else(|| format!("mem {effective} MiB < need {need} MiB"))?;
 
-    if class == RunClass::Writer && host.live {
-        let writers = host.writers_running.ok_or("unknown: running writers")?;
-        let places = host.writer_places.ok_or("unknown: writer places")?;
-        if writers.saturating_add(live.iter().filter(|r| r.writer).count() as u64) >= places {
-            return Err(format!(
-                "no writer place: {writers} running, {places} places"
-            ));
-        }
-    }
     let controller_cores = if reserved {
         policy.controller_cores
     } else {
@@ -238,7 +230,7 @@ fn resources(
         ));
     }
     let host_disk_floor = host.min_free_gb.unwrap_or(0).saturating_mul(1 << 30);
-    let work = disk_fraction(
+    let work = disk_headroom(
         host.work_free_bytes,
         policy
             .work_floor_bytes
@@ -248,34 +240,28 @@ fn resources(
         host.work_drive.as_deref(),
     )?;
     // Older frozen writer requests did not require a Cargo reading. Live writer starts do.
-    let disk = if class.builds()
-        || class.needs_cargo() && (host.live || host.cargo_free_bytes.is_some())
-    {
+    if class.builds() || class.needs_cargo() && (host.live || host.cargo_free_bytes.is_some()) {
         if host.cargo_slots_free == Some(0)
             || (policy.require_cargo_slot && host.cargo_slots_free.is_none())
         {
             return Err("cargo slot unavailable".into());
         }
-        work.min(disk_fraction(
+        disk_headroom(
             host.cargo_free_bytes,
             policy.cargo_floor_bytes.max(host_disk_floor),
             "cargo",
             host.cargo_drive.as_deref(),
-        )?)
-    } else {
-        work
-    };
+        )?;
+    }
     let lag = if behind == 0 {
         String::new()
     } else {
         format!("; behind by {behind}")
     };
     Ok(Fit {
-        score: (headroom as f64 / total as f64)
-            .min(cpu.margin)
-            .min(cpu.disk_pressure_margin)
-            .min(disk),
-        cpu_margin: cpu.margin,
+        ram_headroom: headroom,
+        load_per_core: cpu.load_per_core,
+        work_headroom: work,
         behind,
         free_mb: available,
         detail: format!(
@@ -345,9 +331,10 @@ pub fn decide(request: &Request) -> Result<Choice, &'static str> {
     fits.sort_by(|(a, left), (b, right)| {
         tier(a)
             .cmp(&tier(b))
-            .then_with(|| right.score.total_cmp(&left.score))
+            .then_with(|| right.ram_headroom.cmp(&left.ram_headroom))
+            .then_with(|| left.load_per_core.total_cmp(&right.load_per_core))
+            .then_with(|| right.work_headroom.cmp(&left.work_headroom))
             .then_with(|| left.behind.cmp(&right.behind))
-            .then_with(|| right.cpu_margin.total_cmp(&left.cpu_margin))
             .then_with(|| order(a).cmp(&order(b)))
             .then_with(|| a.host.cmp(&b.host))
     });
@@ -357,7 +344,9 @@ pub fn decide(request: &Request) -> Result<Choice, &'static str> {
             .find(|(other, alt)| {
                 tier(host) == tier(other)
                     && alt.behind <= fit.behind
-                    && alt.score >= fit.score * 0.9
+                    && !host.live
+                    && !other.live
+                    && alt.ram_headroom >= fit.ram_headroom.saturating_mul(9).div_ceil(10)
                     && request.last_host.as_deref() == Some(other.host.as_str())
             })
             .unwrap_or_else(|| &fits[0])

@@ -220,22 +220,41 @@ pub(super) fn launch(mut args: Vec<String>, paths: &Paths, out: &mut dyn Write) 
     } else {
         None
     };
-    let host = match placement.choose(&request, forwarded) {
-        Ok(host) => host,
+    let evidence = request
+        .args
+        .option("forwarded-placement")
+        .map(|value| {
+            if !forwarded || value.len() > 4096 {
+                return Err("invalid forwarded placement");
+            }
+            let evidence: super::placement::ForwardedPlacement =
+                serde_json::from_str(value).map_err(|_| "invalid forwarded placement")?;
+            if evidence.run_id.is_some() == request.args.dry {
+                return Err("invalid forwarded placement run id");
+            }
+            Ok(evidence)
+        })
+        .transpose();
+    let selected = match evidence
+        .map_err(str::to_owned)
+        .and_then(|evidence| placement.choose(&request, forwarded, evidence))
+    {
+        Ok(selected) => selected,
         Err(error) => {
             eprintln!("fleet-launch: {error}");
             return Ok(2);
         }
     };
-    if !placement.local(&host) {
-        if peer_resume {
+    let host = &selected.host;
+    if !placement.local(host) {
+        if forwarded {
             eprintln!(
                 "fleet-launch: forwarded resume refused: {} is not local",
                 host.name()
             );
             return Ok(2);
         }
-        return remote::launch(&request, paths, &host, remote_prompt, out);
+        return remote::launch(&request, paths, selected, remote_prompt, out);
     }
     // Keep the selected record stable across local, live resume and publication.
     let _lock = if numbered && !request.args.dry {
@@ -253,7 +272,7 @@ pub(super) fn launch(mut args: Vec<String>, paths: &Paths, out: &mut dyn Write) 
         None
     };
     let resume = if let Some(name) = request.numbered_writer_name() {
-        let Some(identity) = request.resume_identity(&host, &placement) else {
+        let Some(identity) = request.resume_identity(host, &placement) else {
             request.refuse(
                 paths,
                 policy.as_ref(),
@@ -275,17 +294,10 @@ pub(super) fn launch(mut args: Vec<String>, paths: &Paths, out: &mut dyn Write) 
     let admission = Admission::check(
         &request,
         policy.as_ref(),
-        placement.policy_host(&host),
+        placement.policy_host(host),
         &paths.state,
     );
-    super::local(
-        &request,
-        paths,
-        &admission,
-        host.name(),
-        resume.as_ref(),
-        out,
-    )
+    super::local(&request, paths, &admission, selected, resume.as_ref(), out)
 }
 
 /// A session whose round the wait watchdog closed as BLOCKED is not restarted on its own.

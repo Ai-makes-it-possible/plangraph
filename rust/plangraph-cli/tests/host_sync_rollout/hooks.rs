@@ -256,3 +256,21 @@ fn candidate_hook_is_installed_before_manual_refresh_advances_main() {
     );
     assert!(fixture.home.join(PATH).is_file());
 }
+/// Invalid install input leaves the local activation evidence untouched.
+#[test]
+fn missing_checkout_does_not_publish_an_activation_failure() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("state");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["host-sync", "--install-release"])
+        .arg(home.path().join("missing"))
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join("config"))
+        .env("XDG_STATE_HOME", &state)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(!state
+        .join("plangraph/placement-release-activation-failed.json")
+        .exists());
+}

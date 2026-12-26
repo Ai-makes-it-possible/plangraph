@@ -100,9 +100,8 @@ fn refresh(
         return Ok((expected, tree));
     }
     super::unit_plan::preflight(repo, &expected, home, &[])?;
-    let mut snapshot =
-        Snapshot::start_release(&pending, repo, home, keeper, &base, &expected, None)
-            .map_err(io::Error::other)?;
+    let mut snapshot = Snapshot::start_release(&pending, repo, keeper, &base, &expected, None)
+        .map_err(io::Error::other)?;
     match activate(repo, home, keeper, &expected, &mut snapshot) {
         Ok(tree) => {
             snapshot.finish().map_err(io::Error::other)?;

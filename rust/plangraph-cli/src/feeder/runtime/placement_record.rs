@@ -4,7 +4,7 @@ use crate::feeder::{by_current_name, host_id, known_names, names_of, KnownNames}
 use pg_worker_core::{
     admission::{self, HostReading, Request},
     host_probe::CpuHeadroom,
-    hosts::{HostRegistry, Role},
+    hosts::Role,
 };
 use serde_json::{json, Value};
 use std::{
@@ -25,8 +25,10 @@ pub(super) fn read(
     let path = pg_worker_core::fleet_collect::state_path(home, |key| {
         env.get(key).map(|value| value.as_str().into())
     });
-    let registry = HostRegistry::load(&crate::paths::config_from_env(home, env).join("hosts.json"))
-        .map_err(|_| "fleet host registry unavailable or invalid".to_owned());
+    let registry = admission::live::registry_at(
+        &crate::paths::config_from_env(home, env).join("hosts.json"),
+        home,
+    );
     let roster = registry.as_ref().ok().map(|registry| {
         registry
             .hosts

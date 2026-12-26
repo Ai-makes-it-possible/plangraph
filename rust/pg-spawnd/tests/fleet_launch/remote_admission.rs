@@ -2,6 +2,21 @@ use super::{placement, Launcher, Sandbox, DRY, LOCAL, REMOTE};
 use serde_json::json;
 use std::fs;
 
+/// Keep the previous preview wire exact and assert the added host-bound readiness.
+pub(super) fn expected_preview_wire(sandbox: &Sandbox, prior: &str) -> String {
+    let readiness: pg_worker_core::admission::Capabilities =
+        serde_json::from_value(sandbox.json(&format!("xdg/plangraph/host-ready/{REMOTE}.json")))
+            .unwrap();
+    let readiness = serde_json::to_string(&readiness).unwrap();
+    let evidence = format!(r#"{{"host":"{REMOTE}","run_id":null,"readiness":{readiness}}}"#);
+    let argument = serde_json::to_string(&evidence).unwrap();
+    prior.replacen(
+        r#"], "spec""#,
+        &format!(r#", "--forwarded-placement", {argument}], "spec""#),
+        1,
+    )
+}
+
 pub(super) fn check_local_memory(launcher: &Launcher) {
     let s = Sandbox::new(launcher);
     s.hosts(json!([
@@ -27,6 +42,7 @@ pub(super) fn check_local_memory(launcher: &Launcher) {
     fs::remove_file(s.path("interop")).unwrap();
 
     s.hosts(json!([{"name":LOCAL, "memory_source":"windows", "memory_floor_gib":0}]));
+    fs::write(s.path("windows-kb"), "1048576\n").unwrap();
     let out = s
         .launch("review")
         .arg("--dry-run")
@@ -40,6 +56,16 @@ pub(super) fn check_local_memory(launcher: &Launcher) {
         matches!(launcher, Launcher::Rust(_))
     );
     s.no_launch();
+    if matches!(launcher, Launcher::Rust(_)) {
+        let refused = s.launch_at("review", "missing-work").output().unwrap();
+        assert_eq!(refused.status.code(), Some(2));
+        assert!(
+            s.normalize(&refused.stderr).contains("is not a directory"),
+            "{refused:?}"
+        );
+        assert!(!s.path("xdg/plangraph/admission-ledger.json").exists());
+        assert!(!s.path("child.json").exists());
+    }
 }
 
 pub(super) fn check_selection_errors(launcher: &Launcher) {

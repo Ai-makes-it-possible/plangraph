@@ -182,13 +182,18 @@ fn measure(probe: &mut HostProbe, state: &Path, registry: &HostRegistry) {
             &json!(probe.mem_total_mb),
         );
     }
-    probe.writers_running = crate::records::checked_runs(state).ok().map(|runs| {
-        runs.iter()
+    probe.writers_running = Some(
+        crate::records::read_open_runs(state)
+            .iter()
             .filter(|row| crate::native_writer_policy::live_writer(row))
-            .count() as u64
-    });
+            .count() as u64,
+    );
     if let Ok(unbuilt) = crate::records::unbuilt_writers(state, None) {
-        probe.read_placement(&unbuilt, drive_environment);
+        let checkout = host
+            .repo("plangraph")
+            .map(|repo| PathBuf::from(&repo.root))
+            .or_else(|| std::env::current_dir().ok());
+        probe.read_placement(&unbuilt, checkout.as_deref(), drive_environment);
     }
 }
 

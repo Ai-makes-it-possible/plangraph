@@ -110,7 +110,7 @@ fn parse_ready(
     host: &HostEntry,
     now: DateTime<Utc>,
 ) -> Result<Readiness, HostReadyError> {
-    let capabilities = placement_capabilities(row, &host.id, now)?;
+    let capabilities = placement_capabilities(row, &host.id, now, false)?;
     let gb_to_bytes = |value: &Value| value.as_u64()?.checked_mul(1 << 30);
     let disk_failed = row["failures"].as_array().is_some_and(|failures| {
         failures.iter().any(|failure| {

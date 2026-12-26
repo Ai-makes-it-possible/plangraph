@@ -33,14 +33,15 @@ the minute probes with the existing local or Keeper `host-ready` evidence.
 The request uses the same CPU, RAM and swap readings as fleet history.
 The readiness service's live writer sweep uses
 `placement-shadow/implement-live.json`. The feeder prefers this request
-while fresh and can fall back to the minute collector. Both use bounded
+while fresh and can fall back to the minute collector when the live request is
+stale or unreadable. Both apply the host's configured load ceiling and disk
+floor, and the minute request retains I/O pressure. Both use bounded
 regular files, and a failed reading affects its own host.
 Host load expires after 120 seconds. Readiness expires after 300 seconds
 for live placement and 600 seconds for the minute collector. Future timestamps
 are refused. The chooser preserves sweep failures in the refusal and evaluates
 checkout lag against the [installed release contract](host-tools.md#live-placement).
-Full hosts and hosts with unknown writer occupancy
-have no open writer places. The refusal reports missing occupancy evidence,
+The minute collector checks the compatibility writer cap. Its refusal reports missing occupancy evidence,
 including the invalid record when the collector can identify it. Stale or
 unreachable load readings supply no load or rank.
 When several names identify the same host, fractional seconds determine which
@@ -55,8 +56,9 @@ also lists registered writer hosts without readings. An available request
 limits proposals to the ranked winner and refuses when no candidate qualifies.
 The feeder applies its ordinary local gates when the request is missing.
 When all receipts have expired, it also uses those gates if the local host
-answered and placement is open there. Active worker holds and a missing
-local response still block placement in that case. A recent sweep with
+answered and placement is open there. Active worker holds, a missing local
+response, and known failed or partial activations still block placement in
+that case. A recent sweep with
 only unknown hosts still supplies a shared refusal.
 
 A tick reads work disks before quota: an ordered drive policy stops at the first eligible

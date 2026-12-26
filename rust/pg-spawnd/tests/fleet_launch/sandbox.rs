@@ -256,6 +256,7 @@ impl Sandbox {
                 encoded,
             ])
             .env("HOME", self.path("target"))
+            .env("XDG_STATE_HOME", self.path("target-xdg"))
             .env(
                 "ROUTING_STATE_DIR",
                 self.path("target/.local/state/routing"),

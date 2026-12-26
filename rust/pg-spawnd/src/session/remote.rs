@@ -1,7 +1,7 @@
 use super::{
     arguments::Arguments,
     paths::{basename, io_text, normalize, read_text, repr, resolve, shell_quote, Paths},
-    placement::Host,
+    placement::{Host, Selected},
     process::capture,
     request::FORWARDED_NUMBERED_RESUME,
     storage::{next_seq, record_path, register_child},
@@ -98,8 +98,15 @@ pub(super) fn read_brief(request: &Request) -> Result<String, String> {
     })
 }
 
-fn send(request: &Request, paths: &Paths, host: &Host, prompt: String) -> Result<Output, String> {
+/// Send the origin's choice and keep its reservation only for a start or uncertain delivery.
+fn send(
+    request: &Request,
+    paths: &Paths,
+    selected: Selected,
+    prompt: String,
+) -> Result<Output, String> {
     let args = &request.args;
+    let host = &selected.host;
     let seq = if args.respawn || args.dry {
         None
     } else {
@@ -107,6 +114,10 @@ fn send(request: &Request, paths: &Paths, host: &Host, prompt: String) -> Result
     };
     let mut argv = args.raw.clone();
     argv.extend(["--host".into(), host.name().into()]);
+    argv.extend([
+        "--forwarded-placement".into(),
+        serde_json::to_string(&selected.evidence).map_err(|error| error.to_string())?,
+    ]);
     if let Some(restart) = request.restart.as_ref() {
         argv.extend([
             "--card".into(),
@@ -165,11 +176,21 @@ fn send(request: &Request, paths: &Paths, host: &Host, prompt: String) -> Result
         )
     };
     let mut command = host.bash(&suffix).map_err(|e| e.to_string())?;
-    transmit(
+    let mut reservation = selected.admit()?;
+    let result = transmit(
         &mut command,
         preserve_order(&payload).as_bytes(),
         LAUNCH_TIMEOUT,
-    )
+    );
+    if !result
+        .as_ref()
+        .is_ok_and(|output| matches!(output.status.code(), Some(1..=254)))
+    {
+        if let Some(reservation) = &mut reservation {
+            reservation.started();
+        }
+    }
+    result
 }
 
 #[derive(Deserialize)]
@@ -244,7 +265,7 @@ fn transmit(
 pub(super) fn launch(
     request: &Request,
     paths: &Paths,
-    host: &Host,
+    selected: Selected,
     prompt: Option<String>,
     out: &mut dyn Write,
 ) -> io::Result<i32> {
@@ -255,7 +276,8 @@ pub(super) fn launch(
             return Ok(2);
         }
     };
-    let output = match send(request, paths, host, prompt) {
+    let host = selected.host.clone();
+    let output = match send(request, paths, selected, prompt) {
         Ok(output) => output,
         Err(error) => {
             eprintln!(
@@ -285,7 +307,7 @@ pub(super) fn launch(
             if !spec.is_object() {
                 return Err(io::Error::other("invalid remote launch spec"));
             }
-            mirror(request, paths, host, &mut spec)?;
+            mirror(request, paths, &host, &mut spec)?;
         } else {
             forwarded.push_str(line);
             forwarded.push('\n');

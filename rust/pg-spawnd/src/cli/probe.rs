@@ -1,4 +1,6 @@
 use super::{HostProbe, HostProbeError, Write};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use std::path::Path;
 
 /// Validate a host probe invocation and print one host-bound JSON sample.
 pub(super) fn parse_probe(
@@ -8,10 +10,22 @@ pub(super) fn parse_probe(
 ) -> Result<(), String> {
     let mut json = false;
     let mut host_id = None;
+    let mut checkout = None;
     let mut args = args;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" if !json => json = true,
+            "--work-cwd" if checkout.is_none() => {
+                checkout = args
+                    .next()
+                    .filter(|value| value.len() <= 8192)
+                    .and_then(|value| URL_SAFE_NO_PAD.decode(value).ok())
+                    .and_then(|value| String::from_utf8(value).ok())
+                    .filter(|value| !value.is_empty());
+                if checkout.is_none() {
+                    return Err("missing or invalid --work-cwd".into());
+                }
+            }
             "--host-id" if host_id.is_none() => {
                 let value = args.next().ok_or("missing or invalid --host-id")?;
                 if value.starts_with('-') {
@@ -33,7 +47,10 @@ pub(super) fn parse_probe(
     if !json {
         return Err("missing --json".into());
     }
-    let result = reader(&id).map_err(|e| e.to_string())?;
+    let mut result = reader(&id).map_err(|e| e.to_string())?;
+    if let Some(checkout) = &checkout {
+        result.read_checkout(Path::new(checkout));
+    }
     writeln!(
         out,
         "{}",

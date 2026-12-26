@@ -68,7 +68,9 @@ impl Fleet {
             "swap_in_pages_per_s":0.0,"psi_mem_avg10":0.0,
             "work_free_bytes":work,"work_drive":"/fixture/work",
             "cargo_free_bytes":700_u64 << 30,"cargo_drive":"/fixture/cargo",
-            "writer_places":8,"writers_running":0,"cargo_tools_ok":true
+            "writer_places":0,"writers_running":8,"cargo_tools_ok":true,
+            "release":{"launch_protocol":1,"run_record_schema":1,"placement_record_schema":1,
+                "activation":"active","installed_at":now.as_secs(),"behind_main":0}
         });
         fs::write(
             self.root.path().join(format!("{id}.json")),
@@ -121,17 +123,27 @@ fn decisions(root: &Path) -> Vec<Value> {
         .collect()
 }
 
+#[path = "place_live/evidence.rs"]
+mod evidence;
+
 /// Live ranking uses the same chooser for writers, reviews and sessions.
 #[test]
 fn place_live_prefers_less_loaded_host_with_equal_memory() {
     for class in ["reviewer", "session", "writer"] {
-        let fleet = Fleet::new(&["busy", "free"]);
-        fleet.host("busy", 6.4, 0, 0, Some(80 << 30));
-        fleet.host("free", 1.2, 0, 0, Some(80 << 30));
-        let answer = choice(&mut fleet.place(class, "busy,free", &format!("run-{class}")));
-        assert_eq!(answer["host"], "free", "{class}: {answer}");
-        assert_eq!(answer["inputs"].as_object().unwrap().len(), 2);
-        assert_eq!(decisions(fleet.root.path()).len(), 1);
+        for hosts in ["busy,free", "free,busy"] {
+            let fleet = Fleet::new(&["busy", "free"]);
+            fleet.host("busy", 2.0, 0, 0, Some(80 << 30));
+            fleet.host("free", 1.2, 0, 0, Some(80 << 30));
+            let answer = choice(&mut fleet.place(class, hosts, &format!("run-{class}")));
+            assert_eq!(answer["host"], "free", "{class}: {answer}");
+            assert_eq!(
+                answer["ranking"],
+                json!(["free", "busy"]),
+                "{class}: {answer}"
+            );
+            assert_eq!(answer["inputs"].as_object().unwrap().len(), 2);
+            assert_eq!(decisions(fleet.root.path()).len(), 1);
+        }
     }
 }
 
@@ -185,9 +197,9 @@ fn place_live_rejects_unreachable_stale_skewed_and_incomplete_hosts() {
     }
 }
 
-/// Parallel starts serialize against the same CPU and writer capacity.
+/// Parallel starts serialize against the same measured CPU capacity.
 #[test]
-fn place_live_eight_simultaneous_calls_only_reserve_three_places() {
+fn place_live_eight_simultaneous_calls_fit_three_cpu_promises() {
     let fleet = Fleet::new(&["worker"]);
     fleet.host("worker", 0.0, 0, 0, Some(80 << 30));
     let choices = std::thread::scope(|scope| {
@@ -330,70 +342,4 @@ fn place_live_and_refresh_apply_coordinator_holds() {
             );
         }
     }
-}
-
-/// The local readings and the real probe reply count the same registry-owned runs.
-#[test]
-#[cfg(target_os = "linux")]
-fn place_live_and_refresh_use_the_probe_run_directory() {
-    let fleet = Fleet::new(&[]);
-    let folder = fleet.root.path().join("registry-state/runs/run-fixture");
-    fs::create_dir_all(&folder).unwrap();
-    fs::write(
-        folder.join("record.json"),
-        json!({
-            "run_id":"run-fixture","status":"running","run_kind":"native-codex","role":"implement"
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let state = fleet.root.path().join(".local/state/plangraph");
-    let command = |args: &[&str]| {
-        let mut command = fleet.command(args);
-        command
-            .env_remove("PLANGRAPH_SPAWN_STATE")
-            .env_remove("XDG_STATE_HOME");
-        command
-    };
-    let reply = choice(&mut command(&["probe", "--json", "--host-id", "origin"]));
-    assert_eq!(reply["writers_running"], 1, "{reply}");
-    let live = choice(&mut command(&[
-        "place",
-        "--live",
-        "--class",
-        "writer",
-        "--hosts",
-        "origin",
-        "--run-id",
-        "run-count",
-    ]));
-    assert!(
-        live["inputs"]["origin"]
-            .as_str()
-            .unwrap()
-            .contains("writers_running=1"),
-        "{live}"
-    );
-    choice(&mut command(&["place", "--refresh"]));
-    let path = state.join("placement-shadow/implement-live.json");
-    let request: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    assert_eq!(
-        request["hosts"][0]["writers_running"],
-        reply["writers_running"]
-    );
-}
-
-/// A failure before probing is recorded as unavailable rather than as a start.
-#[test]
-fn place_live_logs_an_alarm_for_an_invalid_candidate() {
-    let fleet = Fleet::new(&["worker"]);
-    let error = fleet
-        .place("research", "unknown", "run-fixture")
-        .output()
-        .unwrap();
-    assert!(!error.status.success());
-    assert!(String::from_utf8_lossy(&error.stderr).contains("placement_unavailable"));
-    let rows = decisions(fleet.root.path());
-    assert_eq!(rows[0]["alarm"], "placement_unavailable");
-    assert!(rows[0]["decision"]["host"].is_null());
 }

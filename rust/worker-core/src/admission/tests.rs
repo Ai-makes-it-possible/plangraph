@@ -2,7 +2,7 @@ use super::*;
 use crate::hosts::HostClass;
 use serde_json::{json, Value};
 
-fn reading(host: &str, total_gib: u64, free_gib: u64, cpus: usize, load: f64) -> Value {
+pub(super) fn reading(host: &str, total_gib: u64, free_gib: u64, cpus: usize, load: f64) -> Value {
     json!({
         "host":host, "ts":1000, "reachable":true, "placement_open":true,
         "mem_total_mb":total_gib * 1024, "mem_available_mb":free_gib * 1024, "mem_floor_mb":2048,
@@ -212,6 +212,9 @@ fn committed_reservations_reduce_capacity_until_expiry() {
     assert!(blocked.host.is_none());
     let next = ledger::reserve(state.path(), "run-second", request(1120), || Ok(1120)).unwrap();
     assert_eq!(next.host.as_deref(), Some("build"));
+    ledger::release(state.path(), "run-second").unwrap();
+    let retry = ledger::reserve(state.path(), "run-retry", request(1121), || Ok(1121)).unwrap();
+    assert_eq!(retry.host.as_deref(), Some("build"));
 }
 
 /// Load-only hosts prefer available CPU even when memory is identical.
@@ -220,21 +223,21 @@ fn placement_prefers_lower_load_at_equal_ram() {
     for class in ["writer", "reviewer", "session_attended"] {
         let request: Request = serde_json::from_value(json!({
             "now":1000, "class":class, "demand":{"mem_mb":1024,"cores":1.0},
-            "hosts":[reading("busy", 32, 24, 10, 16.0), reading("free", 32, 24, 10, 3.0)]
+            "hosts":[reading("busy", 32, 24, 10, 6.0), reading("free", 32, 24, 10, 3.0)]
         }))
         .unwrap();
         assert_eq!(
-            decide(&request).unwrap().host.as_deref(),
-            Some("free"),
+            decide(&request).unwrap().ranking,
+            ["free", "busy"],
             "{class}"
         );
     }
 }
 
-/// I/O wait raises load average independently of runnable CPU work.
+/// High I/O pressure closes a disk even when CPU load and pressure leave room.
 #[test]
 fn pressure_separates_io_wait_from_cpu_contention() {
-    let mut host = reading("fixture", 32, 24, 12, 22.0);
+    let mut host = reading("fixture", 32, 24, 12, 2.0);
     host["psi_cpu_avg10"] = json!(0.5);
     host["psi_io_avg10"] = json!(63.0);
     host["work_drive"] = json!("/fixture/work");
@@ -281,6 +284,10 @@ fn writer_checks_work_and_cargo_volumes_separately() {
 fn reading_and_readiness_ages_are_checked_independently() {
     let mut host = reading("fixture", 32, 24, 12, 0.0);
     host["live"] = json!(true);
+    host["release"] = json!({
+        "launch_protocol":1,"run_record_schema":1,"placement_record_schema":1,
+        "activation":"active","installed_at":1000,"behind_main":0
+    });
     let mut request: Request = serde_json::from_value(json!({
         "now":1300,"class":"reviewer","demand":{"mem_mb":1024,"cores":1},
         "hosts":[host]

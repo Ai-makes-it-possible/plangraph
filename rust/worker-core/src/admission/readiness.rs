@@ -50,7 +50,7 @@ pub fn check_host_ready(
     now: DateTime<Utc>,
     window_start: Option<i64>,
 ) -> Result<DateTime<FixedOffset>, HostReadyError> {
-    checked_at(row, host, now, window_start, false)
+    checked_at(row, host, now, window_start, None)
 }
 
 /// Read placement capabilities while treating checkout lag as version evidence.
@@ -58,8 +58,9 @@ pub(crate) fn placement_capabilities(
     row: &Value,
     host: &str,
     now: DateTime<Utc>,
+    live_resources: bool,
 ) -> Result<Capabilities, HostReadyError> {
-    let at = checked_at(row, host, now, None, true)?;
+    let at = checked_at(row, host, now, None, Some(live_resources))?;
     Ok(Capabilities {
         checked_at: at
             .timestamp()
@@ -104,8 +105,9 @@ pub(super) fn live_capabilities(
     {
         row["checked_at"] = Value::String(at.to_rfc3339());
     }
-    let mut ready = placement_capabilities(&row, host, now).map_err(|error| error.to_string())?;
-    ready.cargo_tools_ok = ready.cargo_tools_ok.or(cargo_tools_ok);
+    let mut ready =
+        placement_capabilities(&row, host, now, true).map_err(|error| error.to_string())?;
+    ready.cargo_tools_ok = cargo_tools_ok.or(ready.cargo_tools_ok);
     ready.fresh(
         now.timestamp()
             .try_into()
@@ -121,7 +123,7 @@ fn checked_at(
     host: &str,
     now: DateTime<Utc>,
     window_start: Option<i64>,
-    placement: bool,
+    placement: Option<bool>,
 ) -> Result<DateTime<FixedOffset>, HostReadyError> {
     use HostReadyError::*;
     if row["host"] != host {
@@ -149,7 +151,7 @@ fn checked_at(
 }
 
 /// Preserve blocking failures and recognize the legacy checkout-only refusal.
-fn failed_checks(row: &Value, placement: bool) -> Result<(), HostReadyError> {
+fn failed_checks(row: &Value, placement: Option<bool>) -> Result<(), HostReadyError> {
     let count = row["behind_main"].as_u64();
     let behind = count
         .filter(|&count| count > 0)
@@ -158,7 +160,7 @@ fn failed_checks(row: &Value, placement: bool) -> Result<(), HostReadyError> {
         .as_str()
         .zip(row["main_sha"].as_str())
         .is_some_and(|(checkout, main)| checkout != main);
-    let mut ignored_lag = false;
+    let mut ignored_superseded = false;
     let failures: Vec<_> = row["failures"]
         .as_array()
         .into_iter()
@@ -166,19 +168,24 @@ fn failed_checks(row: &Value, placement: bool) -> Result<(), HostReadyError> {
         .filter_map(|failure| {
             let detail = failure
                 .as_str()
-                .or(placement.then_some("invalid readiness failure"))?;
-            if placement
+                .or(placement.map(|_| "invalid readiness failure"))?;
+            if placement.is_some()
                 && (behind.as_deref() == Some(detail)
-                    || detail == "checkout: behind" && count.is_some() && differing_heads)
+                    || detail == "checkout: behind" && count.is_some() && differing_heads
+                    || placement == Some(true)
+                        && (detail == "memory: below_floor"
+                            || detail.starts_with("disk:")
+                            || detail.starts_with("disk.mount:")
+                            || detail.starts_with("build-target: disk_low:")))
             {
-                ignored_lag = true;
+                ignored_superseded = true;
                 None
             } else {
                 Some(detail)
             }
         })
         .collect();
-    if ignored_lag && failures.is_empty() {
+    if ignored_superseded && failures.is_empty() {
         Ok(())
     } else {
         Err(HostReadyError::Failed(failures.join("; ")))

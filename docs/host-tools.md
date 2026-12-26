@@ -468,19 +468,27 @@ plans. The guest's `plangraph.env` supplies unset Keeper, host and shell default
 returns the chosen host, ranking, refusals, and the inputs used. It probes each
 candidate in parallel through its registry route and writes a private decision
 to `placement/decisions.jsonl` in spawner state. `--log FILE` copies the receipt.
+A journal write error prints a warning and returns the committed choice.
 The session launcher uses the same chooser and honors disabled and last-resort
-hosts. Session previews take no reservation. Live choices and refresh requests
+hosts. Session previews read outstanding reservations without taking one or
+reconciling run records. Forwarded sessions carry the origin's placement ID and
+readiness to the target. The target checks its own resources, including Windows
+free physical RAM when required, and records its decision under the same ID.
+Live choices and refresh requests
 apply the coordinator's worker liveness and maintenance holds.
 
 The probe measures free RAM, CPU and I/O pressure separately, running native
-writers, and free bytes on the selected worktree and Cargo volumes. Load per
-core is the CPU fallback when pressure is unavailable. Host I/O pressure of
+writers, and free bytes on the selected worktree and Cargo volumes. Existing
+session checkouts use the filesystem that contains their working directory.
+The CPU gate uses one-minute load per core and checks CPU pressure when
+available. Host I/O pressure of
 40 percent triggers a disk-busy refusal. A writer’s default
 load ceiling is 0.85. Host profiles can tighten it with
-`[limits].max_load_per_core`, cap writers with `max_writers`, and raise the
+`[limits].max_load_per_core` and raise the
 volume floor with `min_free_gb`. Individual drive floors still apply.
-Genconfig projects the effective registry caps. Set the writer cap once in the
-host profile. Local and SSH probes count runs in the registered local
+Genconfig validates the effective registry caps. A profile that cannot be read
+or parsed closes its candidate in live placement. The compatibility writer
+cap is configured once in the host profile. Local and SSH probes count runs in the registered local
 `state_dir` unless `PLANGRAPH_SPAWN_STATE` overrides it. Placement receipts,
 reservations and readiness still use the coordinator's state directory.
 
@@ -488,14 +496,18 @@ An SSH probe has five seconds to reply. Older probes that omit the work
 volume are refused. Receive time governs the 120-second reading lifetime,
 source clocks must be within 30 seconds, and capability evidence expires
 after 300 seconds. Starts sharing a spawner state reserve demand under the same
-lock for 120 seconds. With no admitted candidate the choice has no host.
+lock for up to 120 seconds. A confirmed launch refusal releases the
+reservation. Within a placement tier, admitted candidates are ordered by RAM
+headroom, measured load per core, and work-disk headroom. With no admitted
+candidate the choice has no host.
 
 Rust placement accepts commit lag when the installed launch protocol and run
 and placement record schemas meet the caller's requirements. It logs
 `behind by N` and prefers the current release at equal resource headroom.
 A version mismatch identifies the protocol or schema in the refusal. A failed
 or interrupted activation refuses placement, as does an install older than
-24 hours when main has advanced past it. Readiness still requires the host's
+24 hours when its installed revision is behind main or its lag is unknown.
+Readiness still requires the host's
 other capabilities, and an unreadable host leaves other candidates usable.
 
 The keeper's `host-ready.timer` starts 30 seconds after boot and 60 seconds
@@ -507,7 +519,8 @@ reports the readiness exit status. Inventory-only hosts are outside the
 placement sweep.
 `placement.readings` raises an urgent finding after ten minutes without a
 fresh sweep or three unknown readings in a row for a host. It warns about
-incomplete placement coverage and reports the last day's admissions by host.
+incomplete measurements among a start's eligible candidates and reports the
+last day's admissions by host.
 
 See the [post-merge verification](fleet-sync.md#post-merge-verification) for
 timer installation and writer and review placement checks.

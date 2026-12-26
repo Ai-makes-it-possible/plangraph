@@ -1,7 +1,8 @@
 //! The fleet admission entry point and its read-only sweep.
 mod transport;
+pub use transport::{commit, recheck, record_failure};
 
-use super::{decide, ledger, Capabilities, Choice, Demand, HostReading, Policy, Request, RunClass};
+use super::{ledger, Capabilities, Choice, Demand, HostReading, Policy, Request, RunClass};
 use crate::{
     host_probe::HostProbe,
     hosts::{HostEntry, HostRegistry, Role},
@@ -26,11 +27,20 @@ pub struct Candidate<'a> {
 /// Load the origin's typed registry with the same profile caps as genconfig.
 pub fn registry(home: &Path) -> Result<HostRegistry, String> {
     let path = crate::host_projection::config_dir(home).join("hosts.json");
+    registry_at(&path, home)
+}
+
+/// Load placement profiles for a caller with an explicit config directory.
+pub fn registry_at(path: &Path, home: &Path) -> Result<HostRegistry, String> {
     let mut registry =
-        crate::host_projection::read_file(&path).map_err(|error| error.to_string())?;
-    crate::hosts::apply_placement_profiles(&mut registry, home)?;
-    HostRegistry::from_json_str(&registry.to_string())
-        .map_err(|_| "fleet host registry unavailable or invalid".into())
+        crate::host_projection::read_file(path).map_err(|error| error.to_string())?;
+    let mut errors = crate::hosts::apply_placement_profiles(&mut registry, home)?;
+    let mut registry = HostRegistry::from_json_str(&registry.to_string())
+        .map_err(|_| "fleet host registry unavailable or invalid")?;
+    for host in &mut registry.hosts {
+        host.placement_profile_error = errors.remove(&host.id);
+    }
+    Ok(registry)
 }
 
 /// A caller's live collection. Probes are shared across every class in the same sweep.
@@ -38,6 +48,8 @@ pub struct Fleet<'a> {
     state: &'a Path,
     registry: &'a HostRegistry,
     candidates: &'a [Candidate<'a>],
+    checkout: Option<&'a Path>,
+    readiness: Option<(&'a str, &'a Capabilities)>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -77,7 +89,21 @@ impl<'a> Fleet<'a> {
             state,
             registry,
             candidates,
+            checkout: None,
+            readiness: None,
         }
+    }
+
+    /// Measure the existing checkout a pinned session will use on each candidate.
+    pub fn with_checkout(mut self, checkout: &'a Path) -> Self {
+        self.checkout = Some(checkout);
+        self
+    }
+
+    /// Use the origin's host-bound readiness when collecting target-side measurements.
+    pub fn with_readiness(mut self, host: &'a str, readiness: &'a Capabilities) -> Self {
+        self.readiness = Some((host, readiness));
+        self
     }
 
     /// Collect fresh measurements concurrently, using the caller's clock on receipt.
@@ -96,7 +122,7 @@ impl<'a> Fleet<'a> {
                         let probe = if &host.id == self_id {
                             local(&host.id)
                         } else {
-                            transport::remote(host)
+                            transport::remote(host, self.checkout)
                         };
                         Sample::received(&host.id, probe, unix_ms().ok())
                     })
@@ -149,10 +175,6 @@ impl Sample {
 impl Readings<'_> {
     /// Produce a frozen request from the observations and current readiness evidence.
     pub fn request(&self, class: RunClass) -> Request {
-        let mut policy = Policy::default();
-        policy
-            .tie_order
-            .extend(self.fleet.candidates.iter().map(|c| c.host.id.clone()));
         Request {
             now: self.now,
             class,
@@ -169,7 +191,7 @@ impl Readings<'_> {
                 .map(|(candidate, sample)| self.reading(candidate, sample, class))
                 .collect(),
             reservations: Vec::new(),
-            policy,
+            policy: Policy::default(),
             last_host: None,
             cpu_closed_hosts: BTreeSet::new(),
             completed_runs: Vec::new(),
@@ -191,10 +213,7 @@ impl Readings<'_> {
                     if probe.work_free_bytes.is_none() {
                         return Some("unknown: work disk free bytes".into());
                     }
-                    if c.host.roles.contains(&Role::Implement)
-                        && c.host.caps.max_writers > 0
-                        && probe.cargo_free_bytes.is_none()
-                    {
+                    if c.host.roles.contains(&Role::Implement) && probe.cargo_free_bytes.is_none() {
                         return Some("unknown: cargo disk free bytes".into());
                     }
                     self.capabilities(id, sample).err()
@@ -223,12 +242,14 @@ impl Readings<'_> {
 
     /// Use the same readiness evidence for the sweep and every role's request.
     fn capabilities(&self, host: &str, sample: &Sample) -> Result<Capabilities, String> {
-        super::readiness::live_capabilities(
-            self.fleet.state,
-            host,
-            sample.probe.as_ref().and_then(|probe| probe.cargo_tools_ok),
-            self.readiness_time,
-        )
+        let cargo = sample.probe.as_ref().and_then(|probe| probe.cargo_tools_ok);
+        if let Some((_, ready)) = self.fleet.readiness.filter(|(id, _)| *id == host) {
+            ready.fresh(self.now, true)?;
+            let mut ready = ready.clone();
+            ready.cargo_tools_ok = cargo.or(ready.cargo_tools_ok);
+            return Ok(ready);
+        }
+        super::readiness::live_capabilities(self.fleet.state, host, cargo, self.readiness_time)
     }
 
     /// Translate transport, capabilities and the coordinator's hold to a placement reading.
@@ -248,7 +269,10 @@ impl Readings<'_> {
             host_class: host.class,
             ts: sample.received_at_ms.unwrap_or(0) / 1000,
             reachable: sample.probe.is_some(),
-            probe_error: sample.error.clone(),
+            probe_error: host
+                .placement_profile_error
+                .clone()
+                .or_else(|| sample.error.clone()),
             placement_open,
             controller: host.orchestration_only,
             placement_fallback: candidate.last_resort || host.placement_fallback,
@@ -313,9 +337,7 @@ impl Readings<'_> {
             reading.cargo_drive.clone_from(&probe.cargo_drive);
             reading.work_floor_bytes = probe.work_floor_bytes;
             reading.writers_running = probe.writers_running;
-            reading.writer_places = probe
-                .writer_places
-                .map(|places| places.min(host.writer_capacity()));
+            reading.writer_places = probe.writer_places;
         }
         reading.apply_worker_hold(self.fleet.state);
         reading
@@ -343,37 +365,11 @@ pub fn place(
     if run_id.is_some_and(|id| !valid_run_id(id)) {
         return Err(io::Error::other("invalid placement run id"));
     }
-    let request = fleet.read(local)?.request(class);
+    let mut request = fleet.read(local)?.request(class);
     let Some(run_id) = run_id else {
-        return decide(&request).map_err(io::Error::other);
+        return ledger::preview(fleet.state, &mut request);
     };
-    let now = request.now;
-    let measured_hosts = request
-        .hosts
-        .iter()
-        .filter(|host| {
-            host.reachable && host.probe_error.is_none() && host.work_free_bytes.is_some()
-        })
-        .count();
-    let choice = ledger::reserve(fleet.state, run_id, request, || Ok(unix_ms()? / 1000))?;
-    let line = serde_json::json!({
-        "now": now, "class": class, "run_id": run_id, "registry_hosts": fleet.registry.hosts.len(),
-        "measured_hosts": measured_hosts, "decision": choice
-    });
-    transport::append(fleet.state, extra_log, &line)?;
-    Ok(choice)
-}
-
-/// Record a start that failed before a complete placement decision could be written.
-pub fn record_failure(state: &Path, class: RunClass, run_id: &str, reason: &str) -> io::Result<()> {
-    if !valid_run_id(run_id) {
-        return Err(io::Error::other("invalid placement run id"));
-    }
-    let line = serde_json::json!({
-        "now": unix_ms()? / 1000, "class": class, "run_id": run_id,
-        "decision": {"host": null, "reason": reason}, "alarm": "placement_unavailable"
-    });
-    transport::append(state, None, &line)
+    commit(fleet.state, request, run_id, extra_log)
 }
 
 /// Compute a wall-clock timestamp in the same units as the remote probe.

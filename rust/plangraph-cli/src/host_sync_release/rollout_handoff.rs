@@ -50,7 +50,7 @@ pub(super) fn manual_activate(
     let Some(candidate) = Candidate::stage(repo, home, head, keeper, &[], None)? else {
         return Ok(None);
     };
-    let mut snapshot = Snapshot::start_release(pending, repo, home, keeper, base, head, None)
+    let mut snapshot = Snapshot::start_release(pending, repo, keeper, base, head, None)
         .map_err(io::Error::other)?;
     let result = candidate
         .activate(repo, home, keeper, &[], pending, base, host, None, true)
@@ -101,6 +101,7 @@ pub(super) fn publish_release<T>(
     if !super::release_inputs_clean(repo)? {
         return Err(io::Error::other("activation requires clean release inputs"));
     }
+    snapshot.begin_activation()?;
     stage("install-hooks");
     claude_hooks::install(repo, head, host.home, source, |paths| {
         snapshot.capture_paths(paths).map_err(io::Error::other)

@@ -1,8 +1,12 @@
 use super::{parse_swap_in, HostProbe};
-use crate::{cargo_build_target, work_disks, writer_start::Unbuilt};
+use crate::{
+    disk_runtime, work_disks,
+    writer_start::{self, Unbuilt},
+};
 use std::{
     collections::BTreeMap,
     fs,
+    path::Path,
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
@@ -12,6 +16,7 @@ impl HostProbe {
     pub fn read_placement(
         &mut self,
         unbuilt: &[Unbuilt],
+        checkout: Option<&Path>,
         drive_environment: impl FnOnce() -> BTreeMap<String, String>,
     ) {
         let sample = Instant::now();
@@ -30,16 +35,35 @@ impl HostProbe {
                 }),
         );
         let deadline = Instant::now() + Duration::from_secs(2);
-        if let Ok(Some(drive)) =
-            work_disks::next_writer_drive(drive_environment, unbuilt, |mount| {
-                work_disks::mounted_space_before(mount, Some(deadline), None)
-            })
+        let drive_environment = if work_disks::DRIVE_VARIABLES
+            .iter()
+            .any(|key| std::env::var_os(key).is_some())
         {
-            self.work_drive = Some(drive.mount.to_string_lossy().into_owned());
-            self.work_free_bytes = Some(drive.space.free);
-            self.work_floor_bytes = Some(drive.required_free);
+            BTreeMap::new()
+        } else {
+            drive_environment()
+        };
+        match work_disks::next_writer_drive(
+            || drive_environment.clone(),
+            unbuilt,
+            |mount| work_disks::mounted_space_before(mount, Some(deadline), None),
+        ) {
+            Ok(Some(drive)) => {
+                self.work_drive = Some(drive.mount.to_string_lossy().into_owned());
+                self.work_free_bytes = Some(drive.space.free);
+                self.work_floor_bytes = Some(drive.required_free);
+            }
+            Ok(None) => {
+                if let Some(checkout) = checkout {
+                    self.read_checkout(checkout);
+                }
+            }
+            Err(_) => {}
         }
-        if let Ok(build) = cargo_build_target::preview() {
+        let lookup = |key: &str| {
+            std::env::var_os(key).or_else(|| drive_environment.get(key).map(Into::into))
+        };
+        if let Ok(Some(build)) = writer_start::preview_build(&lookup, unbuilt, &self.host_id) {
             if let Some(mount) = build.mount {
                 self.cargo_drive = Some(mount.to_string_lossy().into_owned());
                 self.cargo_free_bytes = build.free_bytes;
@@ -54,6 +78,15 @@ impl HostProbe {
         } else if self.swap_total_mb == 0 {
             self.swap_in_pages_per_s = Some(0.0);
         }
+    }
+
+    /// Sample the checkout's filesystem when the launch uses a pinned directory.
+    pub fn read_checkout(&mut self, checkout: &Path) {
+        self.work_drive = Some(checkout.to_string_lossy().into_owned());
+        self.work_floor_bytes = None;
+        self.work_free_bytes = disk_runtime::disk_space(checkout)
+            .ok()
+            .map(|space| space.free);
     }
 }
 

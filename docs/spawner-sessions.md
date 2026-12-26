@@ -176,6 +176,11 @@ registration. The Windows watchdog bridge uses the CLI selected by bootstrap,
 even when that executable is outside PATH. The native installer writes the task
 XML and reports Task Scheduler diagnostics when registration fails.
 
+For a forwarded session, the caller sends the chosen host, readiness, and
+placement ID with the launch arguments. The target checks the checkout's
+filesystem and its current memory, CPU, pressure, and release. It records
+that decision under the caller's placement ID.
+
 ## Compaction window of a launched Claude session
 
 `pg-spawnd session` sets both compaction variables. A role in the host policy's `worker_roles`

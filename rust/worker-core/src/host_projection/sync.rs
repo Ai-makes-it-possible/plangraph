@@ -10,8 +10,11 @@ pub fn sync(
 ) -> Result<Vec<&'static str>, ProjectionError> {
     let mut registry = registry.clone();
     if let Some(home) = std::env::home_dir() {
-        crate::hosts::apply_placement_profiles(&mut registry, &home)
+        let failures = crate::hosts::apply_placement_profiles(&mut registry, &home)
             .map_err(ProjectionError::Profile)?;
+        if let Some(error) = failures.into_values().next() {
+            return Err(ProjectionError::Profile(error));
+        }
     }
     let generated = generate(&registry)?;
     let mut changed = Vec::new();

@@ -185,6 +185,7 @@ with (patch.object(asyncio, 'to_thread', same_thread),
 /// Check and publish projections through the native command with no Python on PATH.
 #[test]
 fn genconfig_command_checks_and_writes_registry_projections() {
+    use serde_json::{json, Value};
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("plangraph");
     fs::create_dir(&config).unwrap();
@@ -198,6 +199,8 @@ fn genconfig_command_checks_and_writes_registry_projections() {
     let run = |operation| {
         Command::new(env!("CARGO_BIN_EXE_plangraph"))
             .env_clear()
+            .env("HOME", root.path())
+            .env("USERPROFILE", root.path())
             .env("XDG_CONFIG_HOME", root.path())
             .env("PATH", root.path())
             .args(["genconfig", operation])
@@ -211,12 +214,41 @@ fn genconfig_command_checks_and_writes_registry_projections() {
     assert!(diagnostic.contains(r#"hosts[1].id: "a.b""#), "{diagnostic}");
     assert!(!config.join("ps-hosts.json").exists());
 
-    fs::write(&registry, r#"{"hosts":[]}"#).unwrap();
+    let mut rows = json!({"self":"local","hosts":[
+        {"id":"local","transport":"local","os":std::env::consts::OS,"repos":{"plangraph":{"root":root.path()}}},
+        {"id":"peer","transport":"ssh","os":"linux","repos":{"plangraph":{"root":"/srv/fixture"}},
+         "caps":{"mem_floor_mb":1024,"max_load_per_core":0,"min_free_gb":10}}
+    ]});
+    fs::write(&registry, rows.to_string()).unwrap();
+    for operation in ["check", "write"] {
+        let invalid = run(operation);
+        assert_eq!(invalid.status.code(), Some(1), "{invalid:?}");
+        assert!(
+            String::from_utf8_lossy(&invalid.stderr).contains("invalid placement caps in registry"),
+            "{invalid:?}"
+        );
+    }
+    assert!(!config.join("overflow-hosts.json").exists());
+    let profiles = root.path().join("configuration/hosts");
+    fs::create_dir_all(&profiles).unwrap();
+    fs::write(
+        profiles.join("peer.toml"),
+        "host='peer'\n[limits]\nmin_free_gb=60\n",
+    )
+    .unwrap();
+    rows["hosts"][1]["caps"]["max_load_per_core"] = json!(0.8);
+    fs::write(&registry, rows.to_string()).unwrap();
     let drift = run("check");
     assert_eq!(drift.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&drift.stdout).contains("2 files differ"));
+    assert!(
+        String::from_utf8_lossy(&drift.stdout).contains("2 files differ"),
+        "{drift:?}"
+    );
     assert!(!config.join("overflow-hosts.json").exists());
     assert!(run("write").status.success());
+    let overflow: Value =
+        serde_json::from_slice(&fs::read(config.join("overflow-hosts.json")).unwrap()).unwrap();
+    assert_eq!(overflow["hosts"]["peer"]["min_free_gb"], 60);
     let current = run("check");
     assert!(current.status.success(), "{current:?}");
     assert!(String::from_utf8_lossy(&current.stdout).contains("0 files differ"));

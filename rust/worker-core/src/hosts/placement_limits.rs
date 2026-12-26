@@ -1,7 +1,7 @@
 use super::{trusted_checkout, valid_id};
 use crate::host_profile::HostProfile;
 use serde_json::Value;
-use std::{fs, io, path::Path};
+use std::{collections::BTreeMap, fs, io, path::Path};
 
 /// Validate the optional policy numbers in either a profile or a registry row.
 pub(crate) fn valid_placement_limits(load: Option<f64>, disk_gib: Option<u64>) -> bool {
@@ -10,29 +10,21 @@ pub(crate) fn valid_placement_limits(load: Option<f64>, disk_gib: Option<u64>) -
 }
 
 /// Apply checkout profiles to caps before projecting routes or constructing live requests.
-/// Profiles can tighten explicit registry constraints, including a disabled writer cap.
-pub fn apply_placement_profiles(registry: &mut Value, home: &Path) -> Result<(), String> {
-    let Some(checkout) = trusted_checkout(registry, home) else {
-        return Ok(());
-    };
+/// Return per-host profile errors so placement can refuse only the affected candidates.
+pub fn apply_placement_profiles(
+    registry: &mut Value,
+    home: &Path,
+) -> Result<BTreeMap<String, String>, String> {
+    let checkout = trusted_checkout(registry, home);
     let Some(hosts) = registry["hosts"].as_array_mut() else {
         return Err("missing placement registry hosts".into());
     };
+    let mut failures = BTreeMap::new();
     for host in hosts {
         let Some(id) = host["id"].as_str().filter(|id| valid_id(id)) else {
             continue;
         };
-        let path = HostProfile::path_in(&checkout, id);
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(_) => return Err(format!("unreadable placement profile for {id}")),
-        };
-        let profile =
-            HostProfile::parse(&text).map_err(|_| format!("invalid placement profile for {id}"))?;
-        if profile.host != id {
-            return Err(format!("placement profile host mismatch for {id}"));
-        }
+        let id = id.to_owned();
         let Some(caps) = host["caps"].as_object_mut() else {
             continue;
         };
@@ -44,8 +36,17 @@ pub fn apply_placement_profiles(registry: &mut Value, home: &Path) -> Result<(),
             || disk.is_some_and(|value| value.as_u64().is_none())
             || !valid_placement_limits(load.and_then(Value::as_f64), disk.and_then(Value::as_u64))
         {
-            return Err("invalid placement caps in registry".into());
+            return Err(format!("invalid placement caps in registry for {id}"));
         }
+        let Some(checkout) = &checkout else { continue };
+        let profile = match profile(checkout, &id) {
+            Ok(Some(profile)) => profile,
+            Ok(None) => continue,
+            Err(error) => {
+                failures.insert(id, error);
+                continue;
+            }
+        };
         if let Some(limit) = profile.limits.max_load_per_core {
             let bound = caps.get("max_load_per_core").and_then(Value::as_f64);
             caps.insert(
@@ -68,7 +69,22 @@ pub fn apply_placement_profiles(registry: &mut Value, home: &Path) -> Result<(),
             caps.insert("max_writers".into(), old.min(u64::from(limit)).into());
         }
     }
-    Ok(())
+    Ok(failures)
+}
+
+/// Read a host's optional profile and keep failures bound to that host.
+fn profile(checkout: &Path, id: &str) -> Result<Option<HostProfile>, String> {
+    let text = match fs::read_to_string(HostProfile::path_in(checkout, id)) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(format!("unreadable placement profile for {id}")),
+    };
+    let profile =
+        HostProfile::parse(&text).map_err(|_| format!("invalid placement profile for {id}"))?;
+    if profile.host != id {
+        return Err(format!("placement profile host mismatch for {id}"));
+    }
+    Ok(Some(profile))
 }
 
 #[cfg(test)]

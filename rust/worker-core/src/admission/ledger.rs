@@ -12,6 +12,40 @@ struct Committed {
     reservation: Reservation,
 }
 
+/// Read the last atomically saved ledger, or an empty one on the first start.
+fn entries(path: &Path) -> io::Result<BTreeMap<String, Committed>> {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Consider outstanding reservations during a preview without writing or taking a lock.
+pub fn preview(state: &Path, request: &mut Request) -> io::Result<Choice> {
+    let original = request.reservations.len();
+    request.reservations.extend(
+        entries(&state.join("admission-ledger.json"))?
+            .into_values()
+            .map(|row| row.reservation),
+    );
+    let choice = decide(request).map_err(io::Error::other);
+    request.reservations.truncate(original);
+    choice
+}
+
+/// Release a promise when its caller confirms it did not start a run.
+pub fn release(state: &Path, run_id: &str) -> io::Result<()> {
+    let _lock = lockfile::lock_private(&state.join("admission.lock"), Duration::from_secs(2))
+        .map_err(io::Error::other)?;
+    let path = state.join("admission-ledger.json");
+    let mut entries = entries(&path)?;
+    if entries.remove(run_id).is_some() {
+        atomic_write_private(&path, &serde_json::to_vec(&entries)?)?;
+    }
+    Ok(())
+}
+
 /// Evaluate and reserve while holding the fleet ledger lock. Queued work takes no place.
 /// Read the clock after acquiring the lock, so concurrent callers serialize in clock order.
 pub fn reserve(
@@ -28,11 +62,7 @@ pub fn reserve(
         .map_err(io::Error::other)?;
     request.now = now()?;
     let path = state.join("admission-ledger.json");
-    let mut entries: BTreeMap<String, Committed> = match fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
-        Err(error) => return Err(error),
-    };
+    let mut entries = entries(&path)?;
     if entries
         .values()
         .any(|row| row.reservation.created_at > request.now)

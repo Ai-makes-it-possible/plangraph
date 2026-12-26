@@ -2,7 +2,6 @@ use pg_worker_core::{
     admission::{self, RunClass},
     fleet_collect::{self, Observation, Readiness},
     fleet_series::{self, Sample, HISTORY_SAMPLES},
-    host_probe::HostProbe,
     hosts::HostRegistry,
 };
 use serde_json::json;
@@ -18,35 +17,14 @@ fn writer_host(state: &std::path::Path, id: &str, transport: &str) -> serde_json
 /// A probe reply with the previous real counter observation already projected.
 fn observed(host: &str, at: u64) -> Observation {
     Observation {
-        probe: HostProbe {
-            host_id: host.into(),
-            os: "linux".into(),
-            mem_total_mb: 32000,
-            mem_available_mb: 16000,
-            swap_total_mb: 4000,
-            swap_free_mb: 3000,
-            cpus: 8,
-            load1: Some(2.0),
-            load5: Some(3.0),
-            load15: None,
-            psi_mem_avg10: Some(0.2),
-            psi_cpu_avg10: Some(0.4),
-            swap_in_pages: Some(100),
-            swap_in_pages_per_s: None,
-            psi_io_avg10: None,
-            pressure_error: None,
-            work_free_bytes: None,
-            cargo_free_bytes: None,
-            cargo_tools_ok: None,
-            work_drive: None,
-            cargo_drive: None,
-            work_floor_bytes: None,
-            writers_running: None,
-            writer_places: None,
-            windows_free_mb: None,
-            release: None,
-            ts_ms: at * 1000,
-        },
+        probe: serde_json::from_value(json!({
+            "host_id":host, "os":"linux", "cpus":8,
+            "mem_total_mb":32000, "mem_available_mb":16000,
+            "swap_total_mb":4000, "swap_free_mb":3000, "swap_in_pages":100,
+            "load1":2.0, "load5":3.0, "psi_mem_avg10":0.2,
+            "psi_cpu_avg10":0.4, "psi_io_avg10":1.5, "ts_ms":at * 1000
+        }))
+        .unwrap(),
         swap_in_pages_per_s: Some(0.5),
         disk_pct: Some(30.0),
         runs: 1,
@@ -132,6 +110,7 @@ fn publishes_one_observation_to_bounded_private_history_and_shadow() {
     assert_eq!(row.cores, reading.cpus.unwrap());
     assert_eq!(row.mem_avail_mb, reading.mem_available_mb);
     assert_eq!(row.psi_mem_avg10, reading.psi_mem_avg10);
+    assert_eq!(reading.psi_io_avg10, Some(1.5));
     assert_eq!(row.swap_used_mb, reading.swap_used_mb);
     assert_eq!(row.sessions, ["example-session".to_owned()].into());
     assert!(reading.placement_open);

@@ -174,14 +174,39 @@ pub fn next_start(
         pin.check_supplied(&once)?;
     }
     let work = next_work_drive(lookup, unbuilt, intent, work_sample)?;
+    let build = build_for_start(lookup, unbuilt, pin, host, intent, &once)?;
+    Ok(Drives { work, build })
+}
+
+/// Ask the same start policy for a build drive, without advancing its cursor.
+pub(crate) fn preview_build(
+    lookup: &dyn Fn(&str) -> Option<OsString>,
+    unbuilt: &[Unbuilt],
+    host: &str,
+) -> io::Result<Option<Placement>> {
+    crate::disk_pressure::admit_with(lookup)?;
+    let once = OneReading {
+        inner: &system_probe(),
+        read: RefCell::default(),
+    };
+    build_for_start(lookup, unbuilt, None, host, Intent::Ask, &once)
+}
+
+/// Include build demand from earlier writers in both preview and final placement.
+fn build_for_start(
+    lookup: &dyn Fn(&str) -> Option<OsString>,
+    unbuilt: &[Unbuilt],
+    pin: Option<&Placement>,
+    host: &str,
+    intent: Intent,
+    probe: &impl MountProbe,
+) -> io::Result<Option<Placement>> {
     let probe = StartProbe {
-        inner: &once,
+        inner: probe,
         unbuilt,
         work: work_drives(lookup(work_disks::DRIVE_VARIABLES[0])),
     };
-    let preview = intent == Intent::Ask;
-    let build = cargo_build_target::start_build(lookup, pin, host, preview, &probe)?;
-    Ok(Drives { work, build })
+    cargo_build_target::start_build(lookup, pin, host, intent == Intent::Ask, &probe)
 }
 
 /// Take the drives of a writer that starts on this computer now, from its own drive variables
