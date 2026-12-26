@@ -16,6 +16,8 @@ pub(super) struct FakeProbe {
     #[cfg(target_os = "linux")]
     pub io: BTreeMap<u32, c_long>,
     pub http: BTreeMap<String, Vec<u8>>,
+    /// Replies by `METHOD path`, for requests whose status matters.
+    pub statuses: BTreeMap<String, (u16, String)>,
     /// Commands that answer only after this long.
     pub slow: BTreeMap<String, Duration>,
     /// Each command and keeper view asked for, with the time limit it was given.
@@ -144,6 +146,12 @@ impl Probe for FakeProbe {
             }
         }
         self.http_get(path, true)
+    }
+
+    fn http_status(&self, method: &str, path: &str) -> Result<(u16, String), String> {
+        let asked = format!("{method} {path}");
+        let found = self.statuses.get(&asked).cloned();
+        found.ok_or_else(|| "HTTP request has no fixture".into())
     }
 
     fn http_get(&self, path: &str, _: bool) -> Result<Vec<u8>, String> {

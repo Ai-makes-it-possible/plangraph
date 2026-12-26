@@ -286,6 +286,16 @@ of this host, or the receipt's Rust source differs from the checkout's
 `keeper.health` reads the Keeper each minute and alarms on the second read in a
 row that gets no answer.
 
+`keeper.routes` reads the Keeper each hour and alarms `overseer` when it lacks a
+route of `origin/main`: it then runs an older program than the code that calls it.
+The check asks with no token and reads main's route tables with
+`git ls-remote` and `git show` in `PG_REPO`, without a fetch. The tables are the
+Python route sets and `keeper_deploy/native_routes.txt`, the routes the native
+service always adds; routes that a setting turns on are not compared. A main that
+the checkout has not fetched, a table it cannot read and an answer that settles
+nothing leave the check blind (`oversight.blind`). A Keeper with both methods for
+one verb records one refused request per method and run.
+
 A runner that no longer starts cannot report itself. `oversight.keeper-runner`
 runs on the worker and WSL hosts, reads the heartbeat of every registry host
 whose `env.PG_HOST_ROLES` names `keeper`, and alarms `attended-impl` and

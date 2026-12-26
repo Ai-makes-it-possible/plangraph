@@ -129,6 +129,7 @@ pub(super) fn control<'py>(
     let result = py.with(&manager, |_| {
         run_pass(py, server, &settings, request, &mut apply_started)
     });
+    super::python::lane_close::forget();
     py.json(&match result {
         Ok(report) => report,
         Err(error) => failed(&error, apply_started),
@@ -256,6 +257,7 @@ fn run_pass(
         response["held"] = json!(held);
         super::report::attach_dispositions(&session, &mut response)?;
     }
+    super::python::lane_close::annotate(&mut response);
     Ok(response)
 }
 

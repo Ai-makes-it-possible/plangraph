@@ -34,6 +34,7 @@ pub(in super::super) fn control<'py>(
             py.with(&budget, |_| run(py, server, &request))
         })
     });
+    crate::keeper_policy::refresh_preview::python::lane_close::forget();
     let reply = match result {
         Ok(rows) => json!({"scan":"ready","rows":rows}),
         Err(reason) => json!({"scan":"failed","reason":pg_worker_core::redact::redact(&reason)}),

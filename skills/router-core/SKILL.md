@@ -74,6 +74,11 @@ reply that lists what was applied and what was refused.
 Single items stay single: this section is for two or more. Read each command's refusal as the
 answer; never edit its output to pass.
 
+## Closing a decision-only item
+Define it with review tier `none`, `evidence_kinds [decision]` and a `no deploy needed: <reason>`
+line. Put both `Closes: plangraph:ID` and `CLOSE plangraph:ID` in the decision row, merge it, then
+run `pg close plangraph:ID --decision-ref D-NNNN` once, with no claim. A question takes the `answer` verb.
+
 ## Logging (after every decision)
 1. Row in `docs/decisions-log.md` (newest first): id, project, decision, by, why/evidence.
 2. Matching rule edit in `DECISIONS.md` if a rule changes.
