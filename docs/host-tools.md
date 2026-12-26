@@ -572,20 +572,17 @@ names each undelivered alert with the exit code of
 
 ### Oversight handoff
 
-The keeper host runs oversight every minute. The [oversight inbox guide](operations/oversight-inbox.md)
-covers schedules, collection, acknowledgements and the failed-unit baseline.
-For `plangraph-keeper.service`, `timer.noisy` reads the errors from every journal line.
-The same guide describes `units.service-failed` (one line per failed manifest
-unit), `keeper.waiting` (replaced the Python oversight check) and `keeper.routes` (a route of main is not served).
-[`sessions.waiting`](operations/oversight-inbox.md#sessions-waiting) reports a project that stands still.
-A failed unit of the manifest is named also when its file is gone, and a forced
-`oversight run --check host.load` neither files nor clears the overflow finding and takes up no line to send.
-On workers, `plangraph oversight run --check feeder.notice` reads persisted feeder
-counters and warns when a current host and notice kind spans 24 hours. See the
-[feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions).
-If the host registry is unreadable, `feeder.error` still reports failure events
-and flags incomplete idle-place coverage. `feeder.silent` and `hold.unowned`
-continue to check the local timer and hold state.
+The keeper host runs oversight every minute. The [oversight inbox guide](operations/oversight-inbox.md) covers
+schedules, collection, acknowledgements and the failed-unit baseline. For `plangraph-keeper.service`, `timer.noisy`
+reads the errors from every journal line. The same guide describes `units.service-failed` (one line per failed
+manifest unit), `keeper.waiting` (replaced the Python oversight check) and `keeper.routes` (a route of main is not
+served). [`sessions.waiting`](operations/oversight-inbox.md#sessions-waiting) reports a project that stands still. A
+failed unit of the manifest is named also when its file is gone, and a forced `oversight run --check host.load`
+neither files nor clears the overflow finding and takes up no line to send. On workers, `plangraph oversight run
+--check feeder.notice` reads persisted feeder counters and warns when a current host and notice kind spans 24 hours.
+See the [feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions). If the host registry is
+unreadable, `feeder.error` still reports failure events and flags incomplete idle-place coverage. `feeder.silent` and
+`hold.unowned` continue to check the local timer and hold state.
 
 `feeder.error` also reads the recorded ticks in `feeder/shadow.json`, dry ticks
 included. When every recorded tick has ended in an error for 15 minutes it raises
@@ -640,22 +637,17 @@ finding in the local inbox.
 Train failure attribution can also use named failures in the local CI Watch
 ledger that match a train part's frozen PR and head.
 
-Resume digests can call `plangraph oversight inbox --role overseer --open`.
-The hourly `runs.failure-reasons` check prints daily totals and per-host counts
-from the configured spawner records in that inbox, including for `attended-impl`.
-It reports missing run inventories and invalid terminal records as coverage gaps.
-New fix lanes attach to the experiment's active Keeper goal. The same goal
-registration check is used for the standing main CI goal.
-See the [run failure reasons experiment](specs/RUN-FAILURE-REASONS-WATCHED-AND-FIXED.md)
-for the Keeper item rules and measurement.
-CI Watch sends same-attempt Rust timeout advisories to this inbox after a
-successful CI run. The finding includes the run, attempt and test timings.
-Handoff checks can call `plangraph oversight handoff-check`, which exits 2 and
-prints unresolved findings when friction is unacknowledged or coverage is incomplete.
-The status card of a session is checked by the separate release binary
-[`handoff-check`](fleet-sync.md#handoff-check), which `host-sync` puts on `PATH`.
-The inbox also holds a [live-page alarm](../deploy/README.md#live-page) that could
-not be delivered, as `live-page.alarm-command` or `live-page.keeper-incident`.
+Resume digests can call `plangraph oversight inbox --role overseer --open`. The hourly `runs.failure-reasons` check
+prints daily totals and per-host counts from the configured spawner records in that inbox, including for
+`attended-impl`. It reports missing run inventories and invalid terminal records as coverage gaps. New fix lanes
+attach to the experiment's active Keeper goal. The same goal registration check is used for the standing main CI goal.
+See the [run failure reasons experiment](specs/RUN-FAILURE-REASONS-WATCHED-AND-FIXED.md) for the Keeper item rules and
+measurement. CI Watch sends same-attempt Rust timeout advisories to this inbox after a successful CI run. The finding
+includes the run, attempt and test timings. Handoff checks can call `plangraph oversight handoff-check`, which exits 2
+and prints unresolved findings when friction is unacknowledged or coverage is incomplete. The status card of a session
+is checked by the separate release binary [`handoff-check`](fleet-sync.md#handoff-check), which `host-sync` puts on
+`PATH`. The inbox also holds a [live-page alarm](../deploy/README.md#live-page) that could not be delivered, as
+`live-page.alarm-command` or `live-page.keeper-incident`.
 
 For a green PR into main, the inbox and resume digest print
 `READY <pr> <head> since <time>: merge?` after an hour with both exact-head
@@ -944,15 +936,13 @@ folder that is no member is not read. Each registered hook program also carries 
 controller that cannot read a newer candidate's hook settings prints `WARN` and
 leaves that check to the candidate CLI.
 
-One released binary is `fleet-msg`: it runs the fleet bus client that sends
-[urgent lines](operations/oversight-inbox.md), from any folder. A release prints
-the path of a client that is missing. `fleet-msg --version` alone is answered by
-the released program itself, so the health probe needs no checkout.
+One released binary is `fleet-msg`: it runs the fleet bus client that sends [urgent
+lines](operations/oversight-inbox.md), from any folder. A release prints the path of a client that is missing.
+`fleet-msg --version` alone is answered by the released program itself, so the health probe needs no checkout.
 
-Each call of the candidate CLI has a time budget: 540 seconds for activation,
-120 seconds for planning, readback and owner lookup. A call that runs out of
-time names the step, the budget and, on Linux, the last child command seen
-under the candidate CLI.
+Each call of the candidate CLI has a time budget: 540 seconds for activation, 120 seconds for planning, readback and
+owner lookup. A call that runs out of time names the step, the budget and, on Linux, the last child command seen under
+the candidate CLI.
 
 Release recovery and failure observations wait up to ten seconds for inbox
 contention. A timeout leaves the previous findings intact and reports the inbox
