@@ -65,7 +65,7 @@ fn a_claimed_key_is_refused_naming_its_holder_unless_the_launch_presents_that_cl
     for card in [json!({}), json!({"claim_epochs":{"demo:FREE":2}})] {
         let error = keeper_admit(answer, card).unwrap_err();
         assert!(
-            error.starts_with("lane_collision: demo:FREE is held by live lane claim of fixture-other (epoch 3, lease until 2030-01-01T00:00:00Z)"),
+            error.starts_with("lane_collision: demo:FREE is held by live lane claim of fixture-other (epoch 3, lease until 2030-01-01T00:00:00Z, run not known yet)"),
             "{error}"
         );
     }

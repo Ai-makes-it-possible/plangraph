@@ -94,10 +94,8 @@ fn execute_with(
     writeln!(out, "{}", admitted["card"]).map_err(|error| error.to_string())
 }
 
-/// Refuse a native writer for an item key another live writer run holds, naming the run; a run
-/// whose liveness cannot be decided refuses with the reason `lane_unreadable`. Check only: the admitted
-/// keys replace the card's `item_keys`, with the mark that they were admitted; any `item_keys`
-/// or mark the caller sent is dropped.
+/// Refuse a held item with the visible run or Keeper claim. A run whose liveness cannot be
+/// decided refuses with `lane_unreadable`. The admitted keys and mark replace caller values.
 pub(crate) fn admit_lane(state: &Path, args: &Args) -> Result<Args, ToolError> {
     admit_with(state, args, |keys, repo, reason| {
         let presented = pg_spawnd::lane_claim::presented(&args["card"]["claim_epochs"])?;

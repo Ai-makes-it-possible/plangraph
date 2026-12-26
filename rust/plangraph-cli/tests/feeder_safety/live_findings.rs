@@ -8,8 +8,14 @@ use std::fs;
 
 const RECORD: &str = ".local/state/plangraph/feeder/starts.jsonl";
 const RUNS: &str = ".local/state/plangraph/runs";
+pub(super) const HAND_SESSION: &str = ".local/state/routing/launch/sessions/hand.json";
 /// Two items of different families, so two batches.
 const TWO_BATCHES: &str = r#"{"items":[{"key":"plangraph:AAA-1","state":"open","priority":20},{"key":"plangraph:BBB-1","state":"open","priority":10}]}"#;
+
+/// Use a PID that stays alive for the duration of every feeder subprocess in the test.
+pub(super) fn hand_writer() -> Value {
+    json!({"name":"writer","session_name":"hand","host":"fixture-writer","pid":std::process::id()})
+}
 
 /// A live computer whose policy starts with `lines`.
 pub(super) fn with_policy(lines: &str) -> Feeder {
@@ -93,14 +99,13 @@ fn the_estimate_of_the_start_itself_does_not_stop_it() {
 /// read about the writers counts as a full computer.
 #[test]
 fn another_writer_or_an_unreadable_record_stops_before_a_claim() {
-    let session = r#"{"name":"writer","session_name":"hand","host":"fixture-writer","pid":1}"#;
-    let sessions = ".local/state/routing/launch/sessions/hand.json";
+    let session = hand_writer().to_string();
     let record = format!("{RUNS}/run-hand/record.json");
     let registered = r#"{"runs":[{"run_id":"run-hand","run_kind":"fleet-session","role":"writer","status":"running","host":"fixture-writer"}]}"#;
     for (path, text, reason) in [
-        (sessions, session, "max_writers"),
+        (HAND_SESSION, session.as_str(), "max_writers"),
         ("runs.json", registered, "max_writers"),
-        (sessions, "{torn", "writers_unreadable"),
+        (HAND_SESSION, "{torn", "writers_unreadable"),
         (record.as_str(), "{torn", "writers_unreadable"),
     ] {
         let feeder = with_policy("");
@@ -109,7 +114,7 @@ fn another_writer_or_an_unreadable_record_stops_before_a_claim() {
         fs::create_dir_all(feeder.at(path).parent().unwrap()).unwrap();
         feeder.write(path, text);
         let (_, row) = scheduled(&feeder);
-        assert_eq!(row["reason"], reason, "{row}");
+        assert_eq!(row["reason"], reason, "{path}: {row}");
         assert!(!feeder.at("claims").exists() && !feeder.at("spawns").exists());
     }
 }

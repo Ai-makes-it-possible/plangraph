@@ -891,7 +891,7 @@ def lane_admit(service, card, prompt):
     from plangraph.routing_errors import SpawnRefused
     done = subprocess.run([_projection_binary(), 'lane-admit', '--state', str(service.state)],
                           input=json.dumps(dict(prompt=prompt, card=card)).encode(),
-                          capture_output=True, timeout=660 if card.get('_launch_claim') and card.get('batch_steps') else 60)
+                          capture_output=True, timeout=live_native_writers(dict(card=card), 'admission-timeout'))
     if done.returncode:
         raise SpawnRefused(done.stderr.decode(errors='replace').strip() or 'lane admission failed')
     return json.loads(done.stdout)
@@ -927,9 +927,7 @@ async def native_spawn(self, card, options):
     refuse_card_sandbox(card)   # before the binary lookup and the sandbox probe
     import asyncio, time
     from plangraph.fleet_snapshot import _projection_binary
-    from .private_io import atomic_write_private
     import socket
-    from plangraph.routing_errors import SpawnRefused
     repo, effort = native_launch_checks(card, options)
     binary = _projection_binary()
     card = await asyncio.to_thread(lane_admit, self, dict(card, _launch_claim=True), options.get('prompt', ''))
@@ -951,7 +949,7 @@ async def native_spawn(self, card, options):
     if reason:
         return self.save_refusal(SpawnRefused(reason), card=card, placement=placement,
                                  host=host, reason=reason, run_kind='native-codex')
-    record = dict(run_id=card.get('admission_run_id') or 'run-' + uuid.uuid4().hex, run_kind='native-codex',
+    record = dict(run_id=live_native_writers(dict(card=card), 'admission-run-id'), run_kind='native-codex',
         host=host, status='running', started=time.time(), role='implement', writer_family='openai',
         base_ref=card.get('base_ref'), repo=str(repo),
         plan=dict(effort=effort, p_source='override'))
@@ -983,8 +981,8 @@ async def native_spawn(self, card, options):
     places = local_writer_places(profile)
     # The target's run records are authoritative. Readiness is only a placement hint.
     with inbox_lock(self.state / 'native-writer-admission'):
-        if card.get('admission_run_id') and record_path.is_file():
-            return self.result(record['run_id'])
+        if saved := live_native_writers(dict(card=card, state=str(self.state)), 'admission-record'):
+            return saved
         active, places = live_native_writers(dict(profile=profile, card=card, places=places, state=str(self.state)), 'capacity')
         if active >= places:
             raise WriterPlaceUnavailable(f'{NO_WRITER_PLACE}: {active}/{places} places occupied')

@@ -1,6 +1,6 @@
 //! Writer-place accounting for readiness, placement and target admission.
-use pg_worker_core::host_profile::HostProfile;
 pub(crate) use pg_worker_core::hosts::{host_row, trusted_checkout};
+use pg_worker_core::{host_profile::HostProfile, run::record::counts_against_writer_cap};
 use serde_json::{json, Value};
 use std::{
     io::{Read, Write},
@@ -27,18 +27,6 @@ pub(crate) fn writer_record(row: &Value) -> bool {
 pub(crate) fn live_writer(row: &Value) -> bool {
     may_hold_place(row)
         && writer_record(row)
-        && row["writer_place_released"] != true
-        && row["origin_receipt"] != true
-        && row["overflow_remote"] != true
-}
-
-/// Whether a record of this computer counts against a caller's writer cap. Every writer counts,
-/// however it was started; a queued start holds no place yet, a stopped or ended run none any more.
-fn counts_against_cap(row: &Value) -> bool {
-    let text = |key: &str| row[key].as_str().unwrap_or_default();
-    pg_worker_core::run::record::holds_writer_place(text("role"), text("status"))
-        && !matches!(text("status"), "queued" | "unknown" | "stopped")
-        && row["ended"].is_null()
         && row["writer_place_released"] != true
         && row["origin_receipt"] != true
         && row["overflow_remote"] != true
@@ -149,6 +137,22 @@ pub(crate) fn host_profile(
 /// Evaluate a placement request or verify the fields to persist on a new native run.
 pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
     Ok(match action {
+        "admission-timeout" => {
+            let card = &request["card"];
+            // Allow the batch launcher its full Keeper retry window.
+            if cfg!(target_os = "linux")
+                && card["_launch_claim"] == true
+                && card["batch_steps"].is_object()
+            {
+                json!(660)
+            } else {
+                json!(60)
+            }
+        }
+        "admission-run-id" => json!(request["card"]["admission_run_id"]
+            .as_str()
+            .map_or_else(pg_worker_core::run::record::new_run_id, str::to_owned)),
+        "admission-record" => admission_record(request)?,
         "occupancy" => occupancy(request),
         "places" => json!(writer_places(
             &request["profile"],
@@ -244,7 +248,10 @@ pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
                     // The native admission holds its lock here, so no writer registers between
                     // this count and the saved record.
                     if let (Some(cap), Some(records)) = (cap, &records) {
-                        let all = records.iter().filter(|row| counts_against_cap(row)).count();
+                        let all = records
+                            .iter()
+                            .filter(|row| counts_against_writer_cap(row))
+                            .count();
                         if all as u64 >= cap {
                             return Ok(json!([all, capped]));
                         }
@@ -267,6 +274,27 @@ pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
         }
         _ => return Err("unknown native writer policy action".into()),
     })
+}
+
+/// Under the registration lock, return the saved run for an admission that already launched.
+fn admission_record(request: &Value) -> Result<Value, String> {
+    use pg_worker_core::run::{
+        record::run_dir,
+        record_file::{read_json, ReadError},
+    };
+
+    let Some(id) = request["card"]["admission_run_id"].as_str() else {
+        return Ok(Value::Null);
+    };
+    let state = Path::new(request["state"].as_str().ok_or("missing admission state")?);
+    let path = run_dir(state, id)
+        .map_err(|error| error.to_string())?
+        .join("record.json");
+    match read_json(&path) {
+        Ok(record) if record["run_id"] == id => Ok(record),
+        Err(ReadError::Missing) => Ok(Value::Null),
+        _ => Err("invalid admission run record".into()),
+    }
 }
 
 /// JSON bridge for the Python dispatch boundary.
@@ -428,6 +456,7 @@ mod tests {
         assert_eq!(ask("capacity", None), json!([0, 4]));
     }
 
+    /// Admission counts active local writers and ignores records that have no place to hold.
     #[test]
     fn a_queued_or_parked_start_holds_no_place_under_a_cap() {
         let row = |fields: Value| {
@@ -435,7 +464,7 @@ mod tests {
             row.as_object_mut()
                 .unwrap()
                 .extend(fields.as_object().unwrap().clone());
-            counts_against_cap(&row)
+            counts_against_writer_cap(&row)
         };
         assert!(row(json!({})));
         assert!(row(json!({"role":"orchestrate"})));

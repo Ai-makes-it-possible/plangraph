@@ -94,6 +94,25 @@ fn native_batch_claim_replays_and_releases_only_acknowledged_epochs() {
 }
 
 #[test]
+/// A claim lost between admission and acquisition identifies the live Keeper claim.
+fn batch_claim_collision_identifies_the_holder_without_a_run_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let services = fixture(dir.path());
+    write_private_executable(dir.path().join("pg"), format!(
+        "#!/bin/sh\n         case \"$1\" in\n         claim-batch) printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"error\":\"conflict\",\"msg\":\"demo:ONE already claimed\"}}]}}'; exit 2;;\n         show) test \"$3\" = demo:ONE || exit 98; printf '%s\\n' '{{\"key\":\"demo:ONE\",\"state\":\"claimed\",\"claimed_by\":\"fixture-holder\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}}';;\n         *) exit 99;;\n         esac\n",
+    ));
+    let error = services
+        .claim_new(&["demo:ONE".into()], false, 120)
+        .unwrap_err();
+    assert_eq!(
+        error,
+        format!(
+            "lane_collision: demo:ONE is held by claim of fixture-holder (epoch 17, lease until {LEASE}, run not known yet)"
+        )
+    );
+}
+
+#[test]
 fn refused_release_falls_back_to_the_keeper_show_verb_without_flags() {
     let dir = tempfile::tempdir().unwrap();
     let services = fixture(dir.path());

@@ -228,6 +228,7 @@ pub fn recover(state: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Publish a snapshot, failing a native startup write whose cancellation already settled.
 pub fn publish(state: &Path, path: &Path, record: &Value) -> io::Result<()> {
     publish_snapshot(state, path, record, None, false)
 }
@@ -254,8 +255,15 @@ pub(super) fn chain_changed(state: &Path, run: &str) -> io::Result<()> {
     }
 }
 
-/// Serialize cancellation updates for legacy producers without activating their journal.
+/// Use the journal for native records and serialize legacy cancellation projections in place.
 pub fn publish_cancellation_projection(path: &Path, record: &Value) -> io::Result<()> {
+    if record["run_kind"] == "native-codex" {
+        let state = path
+            .ancestors()
+            .nth(3)
+            .ok_or_else(|| invalid("native record has no state root"))?;
+        return publish(state, path, record);
+    }
     let parent = path
         .parent()
         .ok_or_else(|| invalid("record has no run directory"))?;
@@ -292,10 +300,17 @@ fn is_admission_timeout(record: &Value) -> bool {
 
 /// Preserve settled outcomes while allowing admission to record the cause of its own stop.
 fn settled_stop_wins(previous: &Value, record: &Value) -> bool {
-    if previous["run_kind"] == "native-codex" || previous["ended"].is_null() {
+    if previous["ended"].is_null() {
         return false;
     }
     let cancelled = previous["status"] == "cancelled";
+    if previous["run_kind"] == "native-codex" {
+        // A saved session or bound batch can be reopened by its owning supervisor.
+        return cancelled
+            && previous["session_id"].is_null()
+            && previous["batch_steps_file"].is_null()
+            && record["status"] != "cancelled";
+    }
     let admission_timed_out = is_admission_timeout(previous);
     if cancelled
         && previous["exit_code"] == 1
@@ -320,6 +335,7 @@ fn settled_stop_wins(previous: &Value, record: &Value) -> bool {
             || (admission_timed_out && !is_admission_timeout(record)))
 }
 
+/// Recover the journal and decide whether to publish while holding its lock.
 fn publish_snapshot(
     state: &Path,
     path: &Path,
@@ -340,20 +356,20 @@ fn publish_snapshot(
     if expected.is_some() && previous.as_ref() != expected {
         return Ok(());
     }
-    // The canceller owns the terminal outcome even if the original runner
-    // publishes an exit based on its older running snapshot.
-    if previous
-        .as_ref()
-        .is_some_and(|previous| settled_stop_wins(previous, record))
-    {
-        return Ok(());
-    }
-    if !chain_changed
-        && previous
-            .as_ref()
-            .is_some_and(|previous| projection(previous) == projection(record))
-    {
-        return atomic_write_private(path, &serde_json::to_vec_pretty(record)?);
+    if let Some(saved) = previous {
+        if settled_stop_wins(&saved, record) {
+            return if saved["run_kind"] == "native-codex" {
+                Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "native startup cancelled",
+                ))
+            } else {
+                Ok(())
+            };
+        }
+        if !chain_changed && projection(&saved) == projection(record) {
+            return atomic_write_private(path, &serde_json::to_vec_pretty(record)?);
+        }
     }
     let entry = Entry {
         path: relative.to_owned(),

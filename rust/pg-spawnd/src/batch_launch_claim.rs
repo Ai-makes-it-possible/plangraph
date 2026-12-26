@@ -307,12 +307,12 @@ mod tests {
     };
 
     #[test]
-    /// Two callers of the same placed batch publish one claim receipt even before registration.
+    /// Two callers share one claim, and a retry can return the run once it is registered.
     fn two_batch_callers_share_the_saved_launch() {
         let state = tempfile::tempdir().unwrap();
         let calls = AtomicUsize::new(0);
         let barrier = Barrier::new(2);
-        std::thread::scope(|scope| {
+        let receipt = std::thread::scope(|scope| {
             let launch = |run: &str| {
                 barrier.wait();
                 with_admission(
@@ -354,8 +354,23 @@ mod tests {
             };
             let one = scope.spawn(move || launch("run-first"));
             let two = scope.spawn(move || launch("run-second"));
-            assert_eq!(one.join().unwrap(), two.join().unwrap());
+            let first = one.join().unwrap();
+            assert_eq!(first, two.join().unwrap());
+            first
         });
         assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+        let run = &receipt.common.writer_run_id;
+        let request = json!({"state": state.path(), "card": {"admission_run_id": run}});
+        assert_eq!(
+            crate::native_writer_policy::decision(&request, "admission-run-id").unwrap(),
+            json!(run)
+        );
+        let replay = || crate::native_writer_policy::decision(&request, "admission-record");
+        assert_eq!(replay().unwrap(), Value::Null);
+        let record = json!({"run_id": run, "status": "running", "run_kind": "native-codex"});
+        let directory = pg_worker_core::run::record::run_dir(state.path(), run).unwrap();
+        std::fs::write(directory.join("record.json"), record.to_string()).unwrap();
+        assert_eq!(replay().unwrap(), record);
     }
 }

@@ -10,6 +10,8 @@ Use audited, absolute provider executables pinned by the admitted card. The comm
 
 The worktree step checks the 5 GB native writer floor before and after creation. It reserves the lane at the admitted base on the forge with an absence lease and the base's green receipt. Only a fresh branch creation or the branch head in this run's saved admission permits the writer to start.
 
+A Keeper claim collision at launch reports the held item, the claimant and the epoch, with `run not known yet` when the Keeper claim is the only evidence of the winner.
+
 The write and fix steps save edits left by the writer through the managed staged gates, with `Plan-Item-Part` for each admitted key and the run's `Writer` trailer. The fast-check step then checks the exact saved head. A gate whose process times out gets one retry on the same head and records `gate timed out` if it expires again.
 
 Before a review, the runner requires the exact-head fast-check stamp and records the review basis. When the reviewer reports `base_stale` (the basis moved after the saved checks), the runner re-runs fast checks to publish a new stamp and basis, saves the stale report as `review_base_retry`, and retries. The first review plus its retries never exceed `REVIEW_TRIES` (three) reviews in total; a third stale report fails the step.

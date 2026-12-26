@@ -69,7 +69,8 @@ fn two_hosts_claim_one_key_second_is_refused_naming_the_claim_holder() {
         error.message.contains("demo:K")
             && error.message.contains("claim of fixture-a")
             && error.message.contains("epoch 1")
-            && error.message.contains("2030-01-01T00:00:00Z"),
+            && error.message.contains("2030-01-01T00:00:00Z")
+            && error.message.contains("run not known yet"),
         "{}",
         error.message
     );

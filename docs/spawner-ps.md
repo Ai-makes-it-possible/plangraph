@@ -71,7 +71,8 @@ A terminal owner row settles the local receipt. Its saved end survives an
 outage, and a later legacy round can replace it with a newer owner start.
 Dispatcher cancellations keep priority. Wait and active PS recognize legacy exits.
 The daemon also imports chain files from the bound writer host and retains
-locally written queue and outcome files.
+locally written queue and outcome files. A changed chain receipt advances the
+owner journal even if the run status is unchanged.
 
 Before a configured RSS replacement, the daemon checks local ownership records
 with admission closed. Any unsettled or unreadable record defers the restart.

@@ -212,6 +212,13 @@ impl Services {
             if legacy {
                 self.save_claim(&ClaimRecord::Refused)?;
             }
+            if let Some((_, item)) = rows
+                .iter()
+                .zip(items)
+                .find(|(row, _)| pg_spawnd::lane_claim::is_claim_collision(row))
+            {
+                return Err(self.claim_collision(item));
+            }
             let reason = rows
                 .iter()
                 .find_map(|row| row["msg"].as_str().or(row["error"].as_str()));
@@ -221,6 +228,20 @@ impl Services {
             ));
         }
         Ok(grants)
+    }
+
+    /// Read the holder when another launcher won between the lane check and the claim.
+    fn claim_collision(&self, item: &str) -> String {
+        let mut show = self.keeper("show");
+        show.arg(item);
+        let holder = match invoke(show, 15, None, "show live claim") {
+            Ok((0, row)) if row["key"] == item && row["state"] == "claimed" => row,
+            _ => Value::Null,
+        };
+        format!(
+            "lane_collision: {item} is held by {}",
+            pg_spawnd::lane_claim::holder(&holder)
+        )
     }
 
     pub(super) fn release(&self, grant: &Grant) -> Result<(), String> {
