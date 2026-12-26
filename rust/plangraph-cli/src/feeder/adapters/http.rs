@@ -1,8 +1,100 @@
 //! Keeper HTTP response decoding: status first, then body; the error names route and status.
 use super::*;
+use std::io::{Seek, Write};
 
 pub const MERGE_INDEX_EXPIRED: &str = "merge_index_expired";
 pub const MERGE_INDEX_RUNNING: &str = "merge_index_running";
+
+/// Negotiate gzip for snapshot GETs and retry a curl initialization refusal within the same budget.
+pub(super) fn keeper_request(
+    env: &Env,
+    verb: &str,
+    body: Option<Value>,
+    max_time_secs: u32,
+    end: Option<Instant>,
+    started: &mut bool,
+) -> Result<std::process::Output, String> {
+    let curl_deadline = Instant::now() + Duration::from_secs(max_time_secs.into());
+    let compressed = body.is_none() && verb.split('?').next() == Some("snapshot");
+    let response = run_curl(
+        env,
+        verb,
+        body.as_ref(),
+        max_time_secs,
+        end,
+        compressed,
+        started,
+    )?;
+    // curl exits 2 when it cannot initialize an option and 4 when a feature was not built in.
+    if compressed && matches!(response.status.code(), Some(2 | 4)) {
+        *started = false;
+        let end = end.map_or(curl_deadline, |end| end.min(curl_deadline));
+        return run_curl(env, verb, None, max_time_secs, Some(end), false, started);
+    }
+    Ok(response)
+}
+
+/// Run one request with the existing deadline, diagnostics and protected curl config.
+fn run_curl(
+    env: &Env,
+    verb: &str,
+    body: Option<&Value>,
+    max_time_secs: u32,
+    end: Option<Instant>,
+    compressed: bool,
+    started: &mut bool,
+) -> Result<std::process::Output, String> {
+    let max_time_secs = match end {
+        Some(end) => request_limit(end, Instant::now(), max_time_secs).ok_or(DEADLINE)?,
+        None => max_time_secs,
+    };
+    let url = env.get("PG_URL").ok_or("PG_URL missing")?;
+    let path = env.get("PG_TOKEN_FILE").ok_or("PG_TOKEN_FILE missing")?;
+    let token = fs::read_to_string(path).map_err(|_| "keeper token file unreadable")?;
+    let token = token.trim();
+    if token.is_empty()
+        || !token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.=+/".contains(&b))
+    {
+        return Err("invalid keeper token".into());
+    }
+    let config = format!("header = \"Authorization: Bearer {token}\"\n");
+    let mut input = tempfile::tempfile().map_err(|_| "keeper request failed")?;
+    input
+        .write_all(config.as_bytes())
+        .and_then(|_| input.rewind())
+        .map_err(|_| "keeper request failed")?;
+    let mut cmd = Command::new("curl");
+    cmd.envs(env);
+    cmd.args([
+        "--disable",
+        "--silent",
+        "--max-time",
+        &max_time_secs.to_string(),
+        "--proto",
+        "=http,https",
+        "--config",
+        "-",
+        "--write-out",
+        "\n%{http_code}\n%{content_type}\n%{size_download}",
+    ])
+    .arg(format!("{}/v1/{verb}", url.trim_end_matches('/')))
+    .stdin(input);
+    if compressed {
+        cmd.arg("--compressed");
+    }
+    if let Some(body) = body {
+        cmd.args([
+            "--header",
+            "Content-Type: application/json",
+            "--data",
+            &body.to_string(),
+        ]);
+    }
+    let window = end.map(|end| (end, end));
+    capture_until(&mut cmd, window, started, false, Ok).map_err(command_error)
+}
 
 fn safe_diagnostic_field(raw: &str, max: usize) -> String {
     raw.chars()
@@ -276,3 +368,6 @@ mod http_response_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod compression_tests;

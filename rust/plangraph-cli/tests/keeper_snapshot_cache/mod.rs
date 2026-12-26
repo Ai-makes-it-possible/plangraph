@@ -21,6 +21,7 @@ macro_rules! case {
     };
 }
 
+mod compression;
 mod deployment;
 mod lifecycle;
 mod protocol;

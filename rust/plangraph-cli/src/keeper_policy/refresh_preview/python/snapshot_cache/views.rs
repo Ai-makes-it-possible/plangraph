@@ -2,7 +2,7 @@
 use serde_json::Value;
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Arc, Condvar, Mutex},
+    sync::{Arc, Condvar, Mutex, OnceLock},
 };
 
 const ENTRIES: usize = 64;
@@ -37,7 +37,10 @@ impl Encode {
 }
 
 #[derive(Default)]
-pub(in crate::keeper_policy) struct Views(Mutex<State>);
+pub(in crate::keeper_policy) struct Views {
+    derived: Mutex<State>,
+    full_gzip: OnceLock<Result<Body, String>>,
+}
 
 #[derive(Default)]
 struct State {
@@ -53,9 +56,21 @@ pub(in crate::keeper_policy) enum View {
 }
 
 impl Views {
+    /// Keep the full compressed representation for the lifetime of the canonical generation.
+    fn full_gzip(&self, body: &[u8], elapsed: &mut Duration) -> Result<Body, String> {
+        self.full_gzip
+            .get_or_init(|| {
+                let started = Instant::now();
+                let result = super::gzip::encode(body).map(Arc::from);
+                *elapsed += started.elapsed();
+                result
+            })
+            .clone()
+    }
+
     /// Reuse an encoded body or elect one builder for this canonical key.
     pub(in crate::keeper_policy) fn get(&self, key: &str) -> View {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.derived.lock().unwrap();
         if let Some(index) = state.bodies.iter().position(|(name, _)| name == key) {
             let entry = state.bodies.remove(index).unwrap();
             let body = Arc::clone(&entry.1);
@@ -77,7 +92,7 @@ impl Views {
         work: Arc<Encode>,
         result: Result<Body, String>,
     ) -> Result<Body, String> {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.derived.lock().unwrap();
         if let Ok(body) = &result {
             if body.len() <= BYTES {
                 while state.bodies.len() >= ENTRIES || state.bytes + body.len() > BYTES {
@@ -198,16 +213,65 @@ pub(super) fn encode<'py>(
     py: &'py Python,
     generation: &Generation,
     selectors: &Selectors,
+    gzip: bool,
     costs: &mut Costs,
 ) -> BridgeResult<Option<Object<'py>>> {
     if !selectors.text && selectors.filters.is_none() {
+        if gzip {
+            let body = py.native(|| {
+                generation
+                    .views
+                    .full_gzip(&generation.body, &mut costs.encode)
+            })?;
+            return bytes(py, &body).map(Some);
+        }
         return bytes(py, &generation.body).map(Some);
     }
     let key = selectors
         .filters
         .as_ref()
         .map_or_else(|| "text".into(), Value::to_string);
-    let body = match generation.views.get(&key) {
+    let body = if gzip {
+        let gzip_key = format!("gzip:{key}");
+        // Resolve identity first so a timed-out follower never leaves a gzip flight pending.
+        let Some(body) = derived(py, generation, selectors, key, costs)? else {
+            return Ok(None);
+        };
+        cached(py, &generation.views, gzip_key, costs, || {
+            py.native(|| super::gzip::encode(&body)).map(Arc::from)
+        })?
+    } else {
+        derived(py, generation, selectors, key, costs)?
+    };
+    body.map(|body| bytes(py, &body)).transpose()
+}
+
+/// Reuse the canonical filtered JSON or text view independently of its wire encoding.
+fn derived(
+    py: &Python,
+    generation: &Generation,
+    selectors: &Selectors,
+    key: String,
+    costs: &mut Costs,
+) -> BridgeResult<Option<Body>> {
+    cached(py, &generation.views, key, costs, || {
+        if let Some(filters) = &selectors.filters {
+            super::projection::encode(py, &generation.body, filters).map(Arc::from)
+        } else {
+            text_body(py, &generation.body)
+        }
+    })
+}
+
+/// Use the bounded derived cache and let one encoder serve all waiting callers.
+fn cached(
+    py: &Python,
+    views: &Views,
+    key: String,
+    costs: &mut Costs,
+    build: impl FnOnce() -> BridgeResult<Body>,
+) -> BridgeResult<Option<Body>> {
+    let body = match views.get(&key) {
         View::Hit(body) => body,
         View::Wait(work) => {
             let deadline =
@@ -219,16 +283,12 @@ pub(super) fn encode<'py>(
         }
         View::Build(work) => {
             let started = Instant::now();
-            let result = if let Some(filters) = &selectors.filters {
-                super::projection::encode(py, &generation.body, filters).map(Arc::from)
-            } else {
-                text_body(py, &generation.body)
-            };
+            let result = build();
             costs.encode += started.elapsed();
-            generation.views.finish(key, work, result)?
+            views.finish(key, work, result)?
         }
     };
-    bytes(py, &body).map(Some)
+    Ok(Some(body))
 }
 
 /// Use the installed snapshot formatter for the previous release's text representation.
@@ -289,53 +349,5 @@ pub(super) fn prepare<'py>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A follower that arrives before completion shares the first encoder's result.
-    #[test]
-    fn snapshot_views_share_pending_encode() {
-        let views = Views::default();
-        let View::Build(encoder) = views.get("view") else {
-            panic!("first lookup must build")
-        };
-        let View::Wait(follower) = views.get("view") else {
-            panic!("second lookup must wait")
-        };
-        assert!(Arc::ptr_eq(&encoder, &follower));
-        let body = views
-            .finish("view".into(), encoder, Ok(Arc::from(&b"body"[..])))
-            .unwrap();
-        let observed = follower.wait(Instant::now()).unwrap().unwrap();
-        assert!(Arc::ptr_eq(&body, &observed));
-    }
-
-    /// Evict by retained bytes and serve an oversized response without retaining it.
-    #[test]
-    fn snapshot_views_enforce_byte_budget() {
-        let views = Views::default();
-        assert_eq!(BYTES, 64 * 1024 * 1024);
-        let body: Body = vec![0; 33 * 1024 * 1024].into();
-        for key in ["first", "second"] {
-            let View::Build(work) = views.get(key) else {
-                panic!("new view must build")
-            };
-            views
-                .finish(key.into(), work, Ok(Arc::clone(&body)))
-                .unwrap();
-        }
-        assert!(matches!(views.get("first"), View::Build(_)));
-        assert!(matches!(views.get("second"), View::Hit(_)));
-        drop(body);
-
-        let View::Build(work) = views.get("large") else {
-            panic!("new view must build")
-        };
-        let large = views
-            .finish("large".into(), work, Ok(vec![0; BYTES + 1].into()))
-            .unwrap();
-        assert_eq!(large.len(), BYTES + 1);
-        assert!(matches!(views.get("large"), View::Build(_)));
-        assert!(matches!(views.get("second"), View::Hit(_)));
-    }
-}
+#[path = "views_tests.rs"]
+mod tests;

@@ -1,6 +1,7 @@
 //! Install the native cache on Keeper's existing authenticated HTTP and writer paths.
 mod bridge;
 pub(in crate::keeper_policy) mod cache;
+mod gzip;
 mod projection;
 mod publish;
 mod timing;
@@ -107,6 +108,7 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
             return Ok(None);
         };
         timing::view(filters.label());
+        let gzip = gzip::requested(&handler)?;
         let mut costs = timing::Costs::new();
         costs.reader_start = timing::start().unwrap_or(costs.reader_start);
         let deadline = timing::deadline().unwrap_or_else(|| Instant::now() + HTTP_WAIT);
@@ -121,7 +123,7 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                 Exception::call(&manager.attr("gen")?.attr("close")?, &[], &[]).map(drop)
             });
             generated.and_then(|resolution| {
-                response(py, resolution, filters, &mut costs).map_err(Into::into)
+                response(py, resolution, filters, gzip, &mut costs).map_err(Into::into)
             })
         } else {
             without_writer_lock(py, &server, || {
@@ -133,7 +135,7 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                         }
                         result => result?,
                     };
-                    Ok(response(py, generated, filters, &mut costs)?)
+                    Ok(response(py, generated, filters, gzip, &mut costs)?)
                 })())
             })?
         };
@@ -152,6 +154,7 @@ fn response<'py>(
     py: &'py Python,
     resolution: Resolution,
     filters: views::Selectors,
+    gzip: bool,
     costs: &mut timing::Costs,
 ) -> Result<Option<Object<'py>>> {
     let generation = match resolution {
@@ -162,13 +165,15 @@ fn response<'py>(
         }
         Resolution::Unavailable => return Ok(None),
     };
-    let Some(body) = views::encode(py, &generation, &filters, costs)? else {
+    let Some(body) = views::encode(py, &generation, &filters, gzip, costs)? else {
         return Ok(None);
     };
     // Legacy dispatch formats non-string text payloads before _text. Both paths
     // carry bytes through _json, where the native send seam restores the MIME type.
     let flag = py.json(&false)?;
-    py.arguments(&[&body, &flag]).map(Some)
+    let reply = py.arguments(&[&body, &flag])?;
+    timing::representation(gzip);
+    Ok(Some(reply))
 }
 
 /// Set a normal Keeper refusal for the original HTTP error dispatcher.
