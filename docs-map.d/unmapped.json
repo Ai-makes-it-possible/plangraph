@@ -64,7 +64,6 @@
   "deploy/systemd/pg-wsl-cache-guard.timer",
   "deploy/systemd/plangraph-agents-view.service",
   "deploy/systemd/plangraph-agents-view.timer",
-  "deploy/systemd/plangraph-crit-path-stall.service",
   "deploy/systemd/plangraph-crit-path-stall.timer",
   "deploy/systemd/plangraph-host-sync.service",
   "deploy/systemd/plangraph-host-sync.timer",

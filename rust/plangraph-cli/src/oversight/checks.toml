@@ -334,6 +334,16 @@ to = ["overseer"]
 limit = 2
 
 [[check]]
+id = "keeper.fleet-projection"
+signal = "failure marker in the published Keeper snapshot"
+algorithm = "threshold"
+period = 55
+hosts = ["keeper"]
+dedup = "keeper.fleet-projection:<host>:<subject>"
+to = ["overseer"]
+clear_after = 1
+
+[[check]]
 id = "oversight.unit"
 signal = "keeper oversight timer disabled or late, or its service failed"
 algorithm = "threshold"

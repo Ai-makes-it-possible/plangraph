@@ -6,6 +6,10 @@ mod note;
 pub(super) mod question;
 
 #[cfg(test)]
+mod claim_activity_tests;
+#[cfg(test)]
+mod dep_audit_tests;
+#[cfg(test)]
 mod fixture;
 #[cfg(test)]
 mod incident_tests;
@@ -13,6 +17,8 @@ mod incident_tests;
 mod note_tests;
 #[cfg(test)]
 mod priority_inherit_tests;
+#[cfg(test)]
+mod project_access_tests;
 #[cfg(test)]
 mod question_tests;
 
