@@ -1663,7 +1663,7 @@ jobs:
         with: {python-version: "3.12"}
       - &rust-pytest
         name: Install pinned Python dependencies for Rust integration tests
-        if: needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' plangraph-cli ')
+        if: needs.select.outputs.rust-packages == '' || needs.select.outputs.affected == 'true' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' plangraph-cli ')
         run: 'python -m pip install --quiet --require-hashes --only-binary=:all: -r ../requirements-ci.txt'
       - uses: ./.github/actions/setup-nextest
       - name: Build pg-jail helper
