@@ -286,7 +286,7 @@ harness alias bookings in that scope. The feeder reads the [routing ledger](spaw
 
 For manual planning, run `plangraph batch form [--repo PATH] [--reviews PATH] [--policy PATH]`.
 It reads Keeper ready items and the feeder's live writer inventory, then prints JSON spawn
-cards in priority order. Each proposed batch contains five to twenty related items. The command
+cards in priority order. The [chain batching policy](../skills/phase-batch-orchestration/SKILL.md#form-the-batch) governs the planned roster. The current selector
 loads `deploy/feeder/policy.toml` from the selected checkout by default and uses the configured
 token estimate and batch limit, with the limit bounded to five through twenty.
 The command uses the spec write set when present and otherwise uses the Keeper item's file metadata.

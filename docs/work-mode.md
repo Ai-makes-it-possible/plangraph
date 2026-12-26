@@ -13,7 +13,7 @@ Only absent files fall through to the next source; unreadable files, malformed
 JSON, missing/unknown keys and unknown values in the selected file return an
 error with its path. A valid repository file overrides even an invalid user file.
 If both files are absent, the setting is `batch`. This repository explicitly
-sets `batch`. `auto` resolves from served writer legs in route output; see [routing](routing.md#automatic-work-mode-d-5952--rule-341).
+sets `batch` and uses [phase-batch orchestration](../skills/phase-batch-orchestration/SKILL.md). `auto` resolves from served writer legs in route output; see [routing](routing.md#automatic-work-mode-d-5952--rule-341).
 See the [schema](schemas/work-mode.schema.json) and
 [example](schemas/examples/work-mode.json).
 
@@ -32,4 +32,3 @@ export directly remains supported; work-mode changes require this local host.
 The select shows repository overrides and auto's resolution and reason; failed
 saves retain the last confirmed selection. Opening Settings loads Work mode on
 the first visit. Refresh retries a failed read or reloads external config changes.
-

@@ -140,8 +140,8 @@ This check waits up to 45 seconds, because it reads Keeper and then the decision
 The feeder's native writer uses the `native-codex` leg and takes its model from the current
 Codex subscription entry in `catalog/ai-registry.json`. Cards carry `model` and
 `effort` with `effort_decision` set to D-7758. Clear work requests medium effort.
-A high review tier, open specification points or open card approvals requests
-high effort. A batch uses high effort if any member does. The existing hold for
+The deployed selector takes the highest effort requested by review tiers, spec points or card approvals.
+Follow the [batch writer effort policy](../skills/batch-writer/SKILL.md) for orchestration. The existing hold for
 high-tier specifications with unresolved points still applies.
 
 Use `{{writer_trailer}}` in custom feeder house rules for the Writer trailer

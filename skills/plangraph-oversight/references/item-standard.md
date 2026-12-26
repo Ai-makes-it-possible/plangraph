@@ -20,6 +20,8 @@ field list below applies to complex items.
 
 `Why:` and `How:` are the keeper's own labels; the other fields are labelled lines under `How:`.
 
+Use the [batch item fields](../../phase-batch-orchestration/SKILL.md#form-the-batch) in every item and brief.
+
 | Field | Content |
 |---|---|
 | Why | what happens, measured: date, run or file, number, whom it stops |
@@ -37,5 +39,4 @@ field list below applies to complex items.
 
 "Properly", "as needed" and "etc." are missing decisions. A path and a symbol, never pasted code.
 
-An old item that falls short gets its missing fields before it joins a batch, once, from whoever forms
-the batch. One that cannot be filled in is not ready; one that nobody can explain is cancelled.
+Cancel an item that nobody can explain.
