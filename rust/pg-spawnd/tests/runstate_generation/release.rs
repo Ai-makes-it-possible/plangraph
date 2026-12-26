@@ -104,11 +104,22 @@ pub(super) fn install_release(home: &Path) -> PathBuf {
     metadata["packages"]
         .as_array_mut()
         .unwrap()
-        .retain(|p| p["name"] == "pg-spawnd");
+        .retain(|p| p["name"] == "pg-spawnd" || p["name"] == "plangraph-cli");
+    // A release must hold the controller program; the other programs of its package stay out.
+    for package in metadata["packages"].as_array_mut().unwrap() {
+        if package["name"] == "plangraph-cli" {
+            package["targets"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|target| target["name"] == "plangraph");
+            package["metadata"]["plangraph"]["host-binaries"] = serde_json::json!(["plangraph"]);
+        }
+    }
     let files = home.join("fixture-tools");
     fs::create_dir(&files).unwrap();
     fs::write(files.join("metadata.json"), metadata.to_string()).unwrap();
     write_executable(files.join("pg-spawnd"), "#!/bin/sh\nexit 99\n");
+    write_executable(files.join("plangraph"), "#!/bin/sh\nexit 0\n");
     write_executable(
         files.join("systemctl"),
         r#"#!/bin/sh
@@ -146,6 +157,7 @@ while [ "$#" -gt 0 ]; do
         case "$1" in
             pg-spawnd) cp "$FIXTURE_DAEMON" "$CARGO_TARGET_DIR/release/$1" ;;
             plangraph-spawn) cp "$FIXTURE_LAUNCHER" "$CARGO_TARGET_DIR/release/$1" ;;
+            plangraph) cp "$FIXTURE_TOOLS/$1" "$CARGO_TARGET_DIR/release/$1" ;;
             *) exit 1 ;;
         esac
     fi
@@ -188,8 +200,8 @@ done
         .find_map(|line| serde_json::from_str::<Value>(line).ok())
         .expect("release receipt");
     assert_eq!(receipt["status"], "current");
-    assert_eq!(receipt["binaries"].as_object().unwrap().len(), 2);
-    for binary in ["plangraph-spawn", "pg-spawnd"] {
+    assert_eq!(receipt["binaries"].as_object().unwrap().len(), 3);
+    for binary in ["plangraph", "plangraph-spawn", "pg-spawnd"] {
         assert!(receipt["binaries"][binary].is_string());
     }
     #[cfg(target_os = "linux")]
