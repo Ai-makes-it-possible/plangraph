@@ -18,6 +18,9 @@ mod artifact;
 mod compiler_cache;
 #[path = "setup_components.rs"]
 mod components;
+#[cfg(target_os = "linux")]
+#[path = "setup_fleet_series.rs"]
+mod fleet_series;
 #[path = "setup_opencode.rs"]
 mod opencode;
 
@@ -246,8 +249,8 @@ fn ci_dependencies(mode: Mode) -> (i32, Vec<String>) {
     }
 }
 
-fn apply(home: &Path, path: &Path, entry: &Entry, mode: Mode) -> Result<&'static str, String> {
-    // Reject symlinks from the target through home; ancestors above home may be links.
+/// Reject symlinks from a setup target through home.
+fn refuse_symlinks(home: &Path, path: &Path) -> Result<(), String> {
     for ancestor in path.ancestors() {
         if std::fs::symlink_metadata(ancestor).is_ok_and(|m| m.file_type().is_symlink()) {
             return Err("symlink ancestor".into());
@@ -256,6 +259,12 @@ fn apply(home: &Path, path: &Path, entry: &Entry, mode: Mode) -> Result<&'static
             break;
         }
     }
+    Ok(())
+}
+
+/// Apply or inspect one manifest file using a locked atomic replacement.
+fn apply(home: &Path, path: &Path, entry: &Entry, mode: Mode) -> Result<&'static str, String> {
+    refuse_symlinks(home, path)?;
     let _lock = if mode == Mode::Apply {
         std::fs::create_dir_all(path.parent().unwrap()).map_err(|_| "mkdir")?;
         Some(atomic::lock(path).map_err(|_| "lock")?)

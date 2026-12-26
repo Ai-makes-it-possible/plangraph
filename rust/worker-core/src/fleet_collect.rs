@@ -1,0 +1,238 @@
+//! One observation of each writer host supplies both durable fleet projections.
+mod local;
+mod route;
+
+pub use local::collect_local;
+pub use route::{peer, readiness};
+
+use crate::{
+    admission::{self, Capabilities, Demand, HostReading, RunClass},
+    fleet_series::{self, Rss, Sample},
+    host_probe::HostProbe,
+    hosts::{HostEntry, HostRegistry, Role},
+    run::record_io::ensure_private_dir,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeSet,
+    ffi::OsString,
+    io,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+/// One physical probe and its accompanying observations. This is the private peer payload.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Observation {
+    pub probe: HostProbe,
+    pub swap_in_pages_per_s: Option<f64>,
+    pub disk_pct: Option<f64>,
+    pub runs: u64,
+    pub ready: u64,
+    pub sessions: BTreeSet<String>,
+    pub oom_kill: Option<u64>,
+    pub top_rss: Vec<Rss>,
+}
+
+/// Placement capabilities and disk capacity from the existing host-ready report.
+pub struct Readiness {
+    pub capabilities: Capabilities,
+    pub work_free_bytes: Option<u64>,
+    pub cargo_free_bytes: Option<u64>,
+}
+
+/// Use the same state overrides as placement readers.
+pub fn state_path(home: &Path, lookup: impl Fn(&str) -> Option<OsString>) -> PathBuf {
+    let env = |name| {
+        lookup(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    env("PLANGRAPH_SPAWN_STATE")
+        .or_else(|| env("XDG_STATE_HOME").map(|path| path.join("plangraph")))
+        .unwrap_or_else(|| home.join(".local/state/plangraph"))
+}
+
+/// Current timestamp for file freshness and observation reporting.
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// Include registered writer hosts and computers serving a worker deployment role.
+pub fn workers(registry: &HostRegistry) -> impl Iterator<Item = &HostEntry> {
+    registry.hosts.iter().filter(|host| {
+        !host.inventory_only()
+            && (host.roles.contains(&Role::Implement)
+                || has_deploy_role(host, "worker")
+                || has_deploy_role(host, "wsl"))
+    })
+}
+
+/// Match a deployment role token in the registry projection.
+fn has_deploy_role(host: &HostEntry, role: &str) -> bool {
+    host.env.get("PG_HOST_ROLES").is_some_and(|roles| {
+        roles
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .any(|value| value == role)
+    })
+}
+
+/// Serialize an entire collection round so a later request cannot be overwritten by an overlap.
+pub fn publish(
+    state: &Path,
+    registry: &HostRegistry,
+    clock: impl FnOnce() -> u64,
+    read: impl Fn(&HostEntry) -> io::Result<Observation> + Sync,
+    ready: impl Fn(&HostEntry) -> Option<Readiness> + Sync,
+) -> io::Result<()> {
+    let dir = state.join("fleet");
+    ensure_private_dir(&dir)?;
+    let _guard = crate::lockfile::try_lock(&dir.join("collect.lock"))
+        .map_err(io::Error::other)?
+        .ok_or_else(|| {
+            io::Error::new(io::ErrorKind::WouldBlock, "fleet collector already running")
+        })?;
+    let results = std::thread::scope(|scope| {
+        workers(registry)
+            .map(|host| {
+                (
+                    host,
+                    scope.spawn(|| {
+                        let observation = read(host).and_then(|row| {
+                            if row.probe.host_id == host.id {
+                                Ok(row)
+                            } else {
+                                Err(io::Error::other("host reading identity mismatch"))
+                            }
+                        });
+                        let readiness = observation.as_ref().ok().and_then(|_| ready(host));
+                        (observation, readiness)
+                    }),
+                )
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|(host, job)| (host, job.join().expect("fleet read panicked")))
+            .collect::<Vec<_>>()
+    });
+    let now = clock();
+    let mut hosts = Vec::new();
+    for (host, (observation, readiness)) in results {
+        let (mut sample, reading, error) = match observation {
+            Ok(row) => {
+                let ts = row.probe.ts_ms / 1000;
+                match admission::reading_age(now, ts) {
+                    Ok(()) => {
+                        let (sample, reading) = project(host, row, readiness);
+                        (sample, reading, None)
+                    }
+                    Err(reason) => (
+                        unavailable_sample(host, now),
+                        HostReading {
+                            ts,
+                            reachable: true,
+                            ..empty_reading(host, ts)
+                        },
+                        Some(reason),
+                    ),
+                }
+            }
+            Err(error) => (
+                unavailable_sample(host, now),
+                empty_reading(host, now),
+                Some(error.to_string()),
+            ),
+        };
+        fleet_series::append_minute(&dir, &mut sample)
+            .map_err(|error| io::Error::other(format!("{} history: {error}", host.id)))?;
+        println!(
+            "{}",
+            serde_json::json!({"host":host.id,"at":now,"reading_at":reading.ts,
+            "readiness_at":reading.capabilities.as_ref().map(|ready| ready.checked_at),
+            "collected":error.is_none(),"reason":error})
+        );
+        hosts.push(reading);
+    }
+    // Identical registry snapshots need the same seed on every collecting worker.
+    let demand = workers(registry)
+        .filter_map(|host| RunClass::Writer.seed(&host.warmup, 1.0))
+        .max_by_key(|demand| demand.mem_mb)
+        .unwrap_or(Demand {
+            mem_mb: 4096,
+            cores: 1.0,
+        });
+    admission::shadow::write_writer(state, now, demand, &hosts)
+}
+
+/// Project shared metrics from the probe once, preserving nulls and the original sample time.
+fn project(
+    host: &HostEntry,
+    row: Observation,
+    readiness: Option<Readiness>,
+) -> (Sample, HostReading) {
+    let probe = row.probe;
+    let ts = probe.ts_ms / 1000;
+    let swap_used = probe.swap_total_mb.checked_sub(probe.swap_free_mb);
+    let sample = Sample {
+        host: host.id.clone(),
+        ts,
+        cpu_load: probe.load1,
+        mem_avail_mb: Some(probe.mem_available_mb),
+        swap_used_mb: swap_used,
+        psi_mem_avg10: probe.psi_mem_avg10,
+        disk_pct: row.disk_pct,
+        cores: probe.cpus,
+        runs: row.runs,
+        ready: row.ready,
+        sessions: row.sessions,
+        oom_kill: row.oom_kill,
+        top_rss: row.top_rss,
+        reachable: true,
+        ..Sample::default()
+    };
+    let reading = HostReading {
+        reachable: true,
+        mem_total_mb: Some(probe.mem_total_mb),
+        mem_available_mb: sample.mem_avail_mb,
+        cpus: Some(sample.cores),
+        load1: sample.cpu_load,
+        load5: probe.load5,
+        swap_used_mb: sample.swap_used_mb,
+        swap_total_mb: Some(probe.swap_total_mb),
+        swap_in_pages_per_s: row.swap_in_pages_per_s,
+        psi_mem_avg10: sample.psi_mem_avg10,
+        psi_cpu_avg10: probe.psi_cpu_avg10,
+        work_free_bytes: readiness.as_ref().and_then(|ready| ready.work_free_bytes),
+        cargo_free_bytes: readiness.as_ref().and_then(|ready| ready.cargo_free_bytes),
+        capabilities: readiness.map(|ready| ready.capabilities),
+        top_rss: Some(sample.top_rss.clone()),
+        ..empty_reading(host, ts)
+    };
+    (sample, reading)
+}
+
+/// Keep a missing observation distinct from an idle host.
+fn unavailable_sample(host: &HostEntry, ts: u64) -> Sample {
+    Sample {
+        host: host.id.clone(),
+        ts,
+        ..Sample::default()
+    }
+}
+
+/// Supply policy fields from the registry even when all measurements are absent.
+fn empty_reading(host: &HostEntry, ts: u64) -> HostReading {
+    HostReading {
+        host: host.id.clone(),
+        host_class: host.class,
+        ts,
+        placement_open: host.caps.max_writers > 0 && host.writer_places != Some(0),
+        controller: host.orchestration_only,
+        placement_fallback: host.placement_fallback,
+        mem_floor_mb: host.caps.mem_floor_mb,
+        ..HostReading::default()
+    }
+}

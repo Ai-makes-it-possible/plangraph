@@ -14,7 +14,7 @@ pub(crate) fn age(now: u64, ts: u64, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct HostReading {
     pub host: String,
     #[serde(default)]

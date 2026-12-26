@@ -1,5 +1,5 @@
 //! The dispatch shadow consumes site readings and completed native runs, without mutating either.
-use super::{learn::CompletedRun, Request, RunClass};
+use super::{learn::CompletedRun, Demand, HostReading, Request, RunClass};
 use crate::{
     hosts::{HostRegistry, Role},
     run::{
@@ -8,7 +8,30 @@ use crate::{
     },
 };
 use serde_json::Value;
-use std::{fs, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+/// Both readers and the collector use one file per admission role.
+fn path(state: &Path, role: &str) -> PathBuf {
+    state.join("placement-shadow").join(format!("{role}.json"))
+}
+
+/// Publish only measurements and the seed demand. Readers supply their own time and run history.
+pub fn write_writer(
+    state: &Path,
+    now: u64,
+    demand: Demand,
+    hosts: &[HostReading],
+) -> io::Result<()> {
+    let value =
+        serde_json::json!({"now":now,"class":RunClass::Writer,"demand":demand,"hosts":hosts});
+    crate::run::record_io::atomic_write_private(
+        &path(state, "implement"),
+        &serde_json::to_vec(&value)?,
+    )
+}
 
 /// Load and prepare the same role-specific request for both observing dispatchers.
 pub fn read(
@@ -20,7 +43,7 @@ pub fn read(
     let Some(class) = role_class(role) else {
         return Ok(None);
     };
-    let value = match read_json(&state.join("placement-shadow").join(format!("{role}.json"))) {
+    let value = match read_json(&path(state, role)) {
         Ok(value) => value,
         Err(ReadError::Missing) => return Ok(None),
         Err(ReadError::Invalid) => return Err("invalid placement readings file".into()),
@@ -35,14 +58,15 @@ pub fn read(
     request.hosts.retain_mut(|reading| {
         let Some(host) = registry.resolve(&reading.host).filter(|host| {
             host.id == reading.host
-                && (class != RunClass::Writer || host.roles.contains(&Role::Implement))
+                && (class != RunClass::Writer
+                    || (!host.inventory_only() && host.roles.contains(&Role::Implement)))
         }) else {
             return false;
         };
         reading.host_class = host.class;
         reading.mem_floor_mb = reading.mem_floor_mb.max(host.caps.mem_floor_mb);
         if class == RunClass::Writer {
-            reading.placement_open &= host.caps.max_writers > 0;
+            reading.placement_open &= host.caps.max_writers > 0 && host.writer_places != Some(0);
         }
         true
     });

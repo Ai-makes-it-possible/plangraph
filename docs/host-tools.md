@@ -413,18 +413,18 @@ branch take effect in the shared hook checkout after they merge into main and th
 
 ## Fleet series history (Rust core)
 
-`pg_worker_core::fleet_series` stores minute samples in
-`<state>/fleet/<host>.ndjson` and attributes lost sessions only across adjacent,
-reachable samples with an increasing OOM counter. Terminal run records receive a
-host-specific `oom_kill_delta`, or null when coverage is unavailable.
+`pg-fleet-series sample` runs once a minute on each worker and publishes its
+single local probe at `fleet/local.json` in its registry state directory.
+Peers read that file through the registry's existing SSH route and WSL hop,
+with a six-second bound per remote read. An unreadable host gets an outage row.
 
-Per host, append retains the newest 1,440 samples (24 hours at minute cadence),
-limited further to 4 MiB. Reads seek directly to that byte tail and parse only the
-newest complete retained rows, so legacy oversized histories do not cause an
-unbounded scan. Older rows are discarded; summaries cover only retained data and
-run attribution becomes unknown when its baseline has expired. An individual
-sample exceeding 4 MiB is rejected without replacing history. Appends take the
-existing nonblocking host lock and atomically replace the private history file.
+The collector atomically replaces private `<state>/fleet/<host>.ndjson` under
+the host lock. It retains up to 1,440 minute rows and 4 MiB per host. Readers
+seek to that bounded tail. Oversized new samples leave history intact.
+Lost sessions require adjacent reachable samples with an increasing OOM counter.
+Terminal runs get a host-specific `oom_kill_delta` when both ends are covered.
+The same observations feed the [placement request](feeder-decision-evidence.md#placement-report).
+Installation and freshness checks use [fleet setup](setup-components.md).
 
 This first slice supplies storage, summaries and run attribution. The reference
 branch's collection module, sampler CLI and systemd service/timer remain open;

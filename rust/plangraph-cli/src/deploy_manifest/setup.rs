@@ -33,6 +33,7 @@ pub enum SetupKind {
     Package { packages: Vec<Package> },
     SitePresence { requirements: Vec<SiteRequirement> },
     Directory { setting: String },
+    FleetSeries,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -95,7 +96,9 @@ pub(super) fn validate(entries: &[SetupComponent]) -> Result<(), String> {
         if !entry.selector.valid() {
             return Err(format!("setup component {name}: invalid selector"));
         }
-        if !entry.kind.valid() {
+        if !entry.kind.valid()
+            || (matches!(entry.kind, SetupKind::FleetSeries) && name != "pg-fleet-series")
+        {
             return Err(format!("setup component {name}: invalid requirements"));
         }
     }
@@ -145,6 +148,7 @@ impl SetupKind {
                 !requirements.is_empty() && distinct(requirements)
             }
             Self::Directory { setting } => setting == DIR_SETTING,
+            Self::FleetSeries => true,
         }
     }
 }

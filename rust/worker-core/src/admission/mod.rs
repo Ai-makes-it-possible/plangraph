@@ -15,5 +15,10 @@ pub use hysteresis::Watermarks;
 pub use readiness::Capabilities;
 pub use reading::HostReading;
 
+/// Apply admission's age limit to a host reading at the time it is consumed.
+pub fn reading_age(now: u64, ts: u64) -> Result<(), String> {
+    reading::age(now, ts, "reading")
+}
+
 #[cfg(test)]
 mod tests;

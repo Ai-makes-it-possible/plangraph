@@ -7,7 +7,7 @@ binary for CI and checks its origin and SHA-256; see [the prebuilt policy binary
 
 Default CLI/MCP admission and SSH target selection use the registry role RAM
 reservation above `caps.mem_floor_mb`. Native writer admission also checks the
-host's writer places.
+host's writer places. See [collected writer readings](feeder-decision-evidence.md#placement-report).
 
 Feeder batch preflight checks the configured spawner state for an existing
 native writer holding any requested item key or the same push ref. A queued

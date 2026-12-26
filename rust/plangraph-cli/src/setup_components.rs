@@ -60,7 +60,7 @@ pub(super) fn run(
             report.1.push(format!("{} out-of-scope", component.name));
         } else {
             #[cfg(target_os = "linux")]
-            linux::run(home, &config, host, mode, component, &mut report);
+            linux::run(home, &config, &registry, mode, component, &mut report);
         }
     }
     #[cfg(not(target_os = "linux"))]
@@ -81,7 +81,7 @@ mod linux {
         env_check::find_cli,
         host_command::{capture, capture_with_output_prefix, child_stdin},
         host_profile::{home_form, HostProfile},
-        hosts::HostEntry,
+        hosts::{HostEntry, HostRegistry},
         run::record_io::create_private_dir,
         work_disks::mounted_space,
     };
@@ -102,7 +102,7 @@ mod linux {
     pub(super) fn run(
         home: &Path,
         config: &Path,
-        host: &HostEntry,
+        registry: &HostRegistry,
         mode: Mode,
         component: &SetupComponent,
         report: &mut Report,
@@ -114,9 +114,11 @@ mod linux {
                 site_report(report, name, home, requirements, mode);
             }
             SetupKind::Directory { setting } => {
-                let (code, status) = directory_status(home, config, host, setting, mode);
+                let (code, status) =
+                    directory_status(home, config, registry.self_host(), setting, mode);
                 row(report, name, setting, status, code);
             }
+            SetupKind::FleetSeries => super::super::fleet_series::run(home, registry, mode, report),
         }
     }
 

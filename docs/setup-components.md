@@ -27,6 +27,7 @@ sync include it; it prints no row where there is nothing to name.
 | `linux-packages` | Registered Linux hosts, including Linux under WSL | Checks the installed package state and the required executables on `PATH`. Apply requests the missing packages in one bounded, noninteractive apt transaction with the caller's privileges and checks the result. A busy package manager or failed transaction is retryable. |
 | `land-app` | `coding-vm` | Checks for `land_app.issuer` and a nonempty, owner-only regular file selected by `land_app.key_file` or its existing default. Setup inspects the key file's metadata. The operator provides both inputs. |
 | `keeper-dump-folder` | Hosts with the `keeper` deployment role or the `PG_KEEPER_BACKUP_DIR` setting on their registry entry | Checks that the configured folder is an owner-only directory on the intended drive. Apply creates a missing final directory with mode 0700. |
+| `pg-fleet-series` | Linux worker and WSL deployment roles | Apply installs the release's `pg-fleet-series` executable and enables its user timer. Check names the local host with unit drift and each registered worker whose latest history reading is missing, unreadable, unreachable, or expired. |
 
 The dump path must be absolute and free of symlink traversal, with an existing
 parent on the deepest matching drive in the local `host-profile.toml`. If
