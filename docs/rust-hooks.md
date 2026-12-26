@@ -80,7 +80,7 @@ The file-size boundary fixtures in `rust/pg-policy/tests/pushed_tree.rs` run the
 pre-push hook with a committed source cap of 1,000 lines in the temporary
 repository. The hook accepts a 1,000-line source file and refuses a 1,001-line
 source file at that cap, even when the pushing checkout exempts the larger file.
-For older protected or checkout hooks, the managed hook stages a private sibling copy that calls the Rust changelog advisory.
+For older protected or checkout hooks, the managed hook stages a private copy in the worktree's Git directory. The copy calls the Rust changelog advisory and locates tools beside the original hook.
 The advisory verifies and reuses prepared policy when available. Otherwise it runs the selected hook's wrapper, which resolves policy beside the wrapper.
 The Rust step warns after 55 seconds, including policy verification or a cold build. Preflight selects its checker independently.
 A managed push warns when the installed CLI predates the advisory entry point.

@@ -81,7 +81,7 @@ fn check_changelog_warning(legacy: &str, scenarios: &[(&str, bool, &str)]) {
             ),
         ],
     );
-    let root = fixture.clone("clone");
+    let root = fixture.clone("clone \"quoted\"");
     write(&root.join("note.txt"), b"Fixture note.\n");
     run(&root, &["add", "note.txt"]);
     run(
@@ -136,7 +136,12 @@ fn check_changelog_warning(legacy: &str, scenarios: &[(&str, bool, &str)]) {
             .env("PG_FIXTURE_MANIFEST", root.join("rust/Cargo.toml"))
             .output()
             .unwrap();
-        assert_eq!(fs::read_to_string(&cargo_log).unwrap(), cargo_calls);
+        assert_eq!(
+            fs::read_to_string(&cargo_log).unwrap(),
+            cargo_calls,
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         output
     };
     for &(scenario, success, expected) in scenarios {

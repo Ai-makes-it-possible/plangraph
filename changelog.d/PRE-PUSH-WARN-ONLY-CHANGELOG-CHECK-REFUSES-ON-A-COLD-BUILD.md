@@ -1,1 +1,1 @@
-- Bound the pre-push changelog advisory for older and current hooks, reusing prepared policy when available and warning if the check times out.
+- Bound the pre-push changelog advisory for older and current hooks, reusing prepared policy when available and warning if the check times out. Keep adapted hooks in Git metadata so an interrupted push leaves the working tree clean.

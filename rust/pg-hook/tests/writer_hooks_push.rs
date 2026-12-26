@@ -27,6 +27,24 @@ fn delegate_checks_the_pushed_rows() {
         let arguments = std::env::split_paths(&arguments)
             .map(|part| part.into_os_string().into_string().unwrap())
             .collect::<Vec<_>>();
+        if std::env::var("PG_FIXTURE_SCENARIO").as_deref() == Ok("unprepared-docs-timeout")
+            && arguments.get(2).is_some_and(|wrapper| wrapper != "-")
+        {
+            assert_eq!(
+                run(
+                    Path::new("."),
+                    &[
+                        "status",
+                        "--porcelain",
+                        "--untracked-files=all",
+                        "--",
+                        "tools"
+                    ]
+                ),
+                "",
+                "the hook left a staged script in the checkout during replay"
+            );
+        }
         std::process::exit(pg_hook::pre_push::run(&arguments));
     }
     if std::env::var_os("PG_FIXTURE_DELEGATE").is_none() {

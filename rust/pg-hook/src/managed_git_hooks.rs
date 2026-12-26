@@ -301,7 +301,7 @@ pub(super) fn push() -> Result<i32> {
             .and_then(Path::parent)
             .is_some_and(|tools| tools.join("check_changelog_docs.py").is_file());
     let adapted = if has_docs {
-        adapt_legacy_advisory(&hook)?
+        adapt_legacy_advisory(&repo, &hook)?
     } else {
         None
     };
@@ -334,8 +334,8 @@ pub(super) fn push() -> Result<i32> {
     replay(&mut legacy, &input)
 }
 
-/// Stage the older advisory beside the selected hook to keep its original imports.
-fn adapt_legacy_advisory(hook: &Path) -> Result<Option<tempfile::NamedTempFile>> {
+/// Stage the older advisory in Git metadata while anchoring tools to the selected hook.
+fn adapt_legacy_advisory(repo: &Path, hook: &Path) -> Result<Option<tempfile::NamedTempFile>> {
     let source = fs::read(hook)?;
     let source = std::str::from_utf8(&source).unwrap_or_default();
     let Some((before, after)) = source.split_once(OLD_DOCS_CALL) else {
@@ -345,9 +345,9 @@ fn adapt_legacy_advisory(hook: &Path) -> Result<Option<tempfile::NamedTempFile>>
         .lines()
         .find(|line| line.contains(DOCS_CALL))
         .ok_or("installed advisory call is unavailable")?;
-    let mut staging = tempfile::Builder::new()
-        .prefix(".pg-pre-push-")
-        .tempfile_in(hook.parent().ok_or("legacy hook has no directory")?)?;
+    let original = serde_json::to_string(hook)?;
+    let before = before.replace("Path(__file__)", &format!("Path({original})"));
+    let mut staging = tempfile::NamedTempFile::new_in(rev_path(repo, "--git-dir")?)?;
     writeln!(staging, "{before}{call}")?;
     staging.write_all(after.as_bytes())?;
     Ok(Some(staging))
