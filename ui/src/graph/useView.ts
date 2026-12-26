@@ -152,8 +152,9 @@ export function useView({ sceneKey, pending, open, nodes, selected, picked, want
     [floor, whole, current],
   )
 
-  // A step is read once its address is here; a picture without an address asks for what it selects.
-  // Two frames later, when a panel that the step opens has taken its place, the picture is read.
+  // Read a step when its address arrives. Without an address, the selection makes the request.
+  // A new scene can place its opened group before paint. In an existing view, other requests
+  // wait two frames for any panel opened by the step to take its place.
   const [turn, setTurn] = useState(0)
   useLayoutEffect(() => {
     if (address === undefined) wish.current = selected

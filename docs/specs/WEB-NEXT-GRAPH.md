@@ -43,7 +43,7 @@ The layered layout with its grid of unlinked boxes, the flow canvas and the item
 
 ## Tests
 
-`ui/src/model/graph.test.ts` (Vitest) and `ui/tests/graph.spec.ts` (Playwright, three sizes) cover layout, navigation, filters and scale. G1 to G7 also run through the sorted tests with 14 groups, 100 phases and 3,000 items.
+`ui/src/model/graph.test.ts` (Vitest) and `ui/tests/graph.spec.ts` (Playwright, three sizes) cover layout, navigation, filters and scale. The browser test compares the group's button in its first rendered frame and at rest on opening and closing. G1 to G7 also run through the sorted tests with 14 groups, 100 phases and 3,000 items.
 The pinned-name drag case in `ui/tests/review.spec.ts` logs and attaches pointer-down, pointer-up and click targets from window and document capture if the panel fails to open. The trace includes the hit-test target and address.
 
 ## Non-goals
