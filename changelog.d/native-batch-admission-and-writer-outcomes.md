@@ -1,0 +1,1 @@
+- Placed native batches verify and record Keeper claim epochs at launch, reserve the forge branch before the first writer turn, and save outstanding working-tree edits through the managed hooks. The serving daemon maintains claim leases and owner projections. Native writer diagnostics now retain gate timeouts and hook refusals, and blocking run queries print the recorded failure.

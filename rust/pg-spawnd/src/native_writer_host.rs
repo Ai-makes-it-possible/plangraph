@@ -6,6 +6,11 @@ mod lab;
 mod merge;
 #[path = "head_gate_publication.rs"]
 mod publication;
+#[path = "native_writer_python.rs"]
+mod python;
+#[cfg(target_os = "linux")]
+#[path = "native_writer_saved.rs"]
+mod saved;
 use pg_worker_core::cargo_build_target::{Placement, PIN_ENV};
 use pg_worker_core::run::lifecycle;
 #[cfg(test)]
@@ -154,6 +159,7 @@ impl Host {
             .env("PATH", &self.tool_path)
             .env_remove(pg_worker_core::writer_publish::WRITER_MODEL)
             .env_remove(pg_worker_core::writer_publish::WRITER_RUN_ID);
+        python::apply(&mut command, &self.repo, &self.tool_path, true);
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -197,6 +203,7 @@ impl Host {
         );
         let mut command = self.command(codex);
         crate::native_writer_sandbox::apply_env(&mut command, std::env::vars_os(), &self.tool_path);
+        python::apply(&mut command, &self.repo, &self.tool_path, false);
         command
             .env(writer_publish::WRITER_MODEL, WRITER_MODEL)
             .env(writer_publish::WRITER_RUN_ID, &self.run_id);
@@ -694,7 +701,9 @@ impl Driver for Host {
             if let Some(argv) = test_seam::turn() {
                 return run_turn_stand_in(self, &argv, session_id);
             }
-            session::execute(self, session_id, prompt)
+            let result = session::execute(self, session_id, prompt);
+            session::check_commit_refusal(self, result.is_ok())?;
+            result
         })
     }
     fn language_refusal(&self) -> Result<Option<String>, String> {
@@ -913,6 +922,16 @@ mod base;
 #[cfg(target_os = "linux")]
 #[path = "native_batch_services.rs"]
 mod batch_services;
+#[cfg(target_os = "linux")]
+#[path = "batch_launch_claim.rs"]
+mod launch_claim;
+#[cfg(target_os = "linux")]
+pub(crate) use launch_claim::admit as admit_batch_launch_claim;
+#[cfg(target_os = "linux")]
+#[path = "batch_claim_watch.rs"]
+mod claim_watch;
+#[cfg(target_os = "linux")]
+pub(crate) use claim_watch::ClaimWatch;
 #[cfg(target_os = "linux")]
 #[path = "native_batch_steps_actions.rs"]
 mod batch_steps_actions;

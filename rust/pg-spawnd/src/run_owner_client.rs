@@ -1,8 +1,6 @@
 //! Refresh dispatcher mirrors from the admitting route's bounded lifecycle transport.
-use crate::adapter::Adapter;
 use pg_worker_core::run::{
     record::{is_terminal_status, valid_run_id},
-    record_io::{atomic_write_private, ensure_private_dir},
     review_signal::is_origin_copy,
 };
 use serde::{Deserialize, Serialize};
@@ -11,12 +9,15 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     path::Path,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 #[path = "run_owner_wait.rs"]
 mod waiting;
 pub(crate) use waiting::{read, wait, wait_spawn};
+#[path = "run_owner_poll.rs"]
+mod polling;
+pub(crate) use polling::Poller;
 
 pub(crate) const QUERY_BUDGET: Duration = Duration::from_secs(15);
 
@@ -37,11 +38,15 @@ const METADATA: &[&str] = &[
 struct Owner {
     cursor: u64,
     runs: BTreeMap<String, Value>,
+    #[serde(default)]
+    current_at: Option<i64>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
 struct Snapshot {
     hosts: BTreeMap<String, Owner>,
+    #[serde(default)]
+    error: Option<String>,
 }
 
 #[derive(Default)]
@@ -49,7 +54,6 @@ pub(crate) struct View {
     snapshot: Snapshot,
     known: BTreeSet<String>,
     current: BTreeSet<String>,
-    unavailable: bool,
 }
 
 impl Snapshot {
@@ -64,24 +68,30 @@ impl Snapshot {
 }
 
 impl Owner {
-    /// Validate a whole page before changing either the rows or the cursor.
-    fn apply(&mut self, page: &Value) -> Option<bool> {
+    /// Validate the cursor envelope, then skip individual rows with unusable metadata.
+    fn apply(&mut self, page: &Value, mut skipped: impl FnMut(u64)) -> Option<bool> {
         let rows = page["rows"].as_array()?;
         let more = page["more"].as_bool()?;
         let next = self.cursor.checked_add(rows.len() as u64)?;
         if page["next_cursor"].as_u64() != Some(next)
             || rows.len() > 100
             || more && rows.is_empty()
-            || !rows.iter().enumerate().all(|(index, row)| {
-                row["seq"].as_u64() == Some(self.cursor + index as u64 + 1)
-                    && row["run_id"].as_str().is_some_and(valid_run_id)
-                    && row["status"].is_string()
-            })
+            || !rows
+                .iter()
+                .enumerate()
+                .all(|(index, row)| row["seq"].as_u64() == Some(self.cursor + index as u64 + 1))
         {
             return None;
         }
         for row in rows.iter().filter(|row| !is_origin_copy(row)) {
-            let id = row["run_id"].as_str().expect("validated run ID");
+            let Some(id) = row["run_id"].as_str().filter(|id| valid_run_id(id)) else {
+                skipped(row["seq"].as_u64().expect("validated sequence"));
+                continue;
+            };
+            if row["status"].as_str().is_none_or(str::is_empty) {
+                skipped(row["seq"].as_u64().expect("validated sequence"));
+                continue;
+            }
             if let Some(previous) = self.runs.get(id) {
                 // Legacy native acknowledgements pin the owner's round start timestamp.
                 // A delayed prior terminal is not evidence about that acknowledged round.
@@ -142,127 +152,19 @@ fn owner_label<'a>(record: &'a Value, known: &'a BTreeSet<String>) -> Option<&'a
 }
 
 impl View {
-    /// Pull validated owner pages, writing each complete page with its cursor.
-    pub(crate) fn refresh(state: &Path, budget: Duration) -> Self {
-        if !state.is_dir()
-            || crate::doctor_sources::inventory_path()
-                .try_exists()
-                .is_ok_and(|exists| !exists)
-        {
-            return Self::default();
-        }
-        Self::collect(state, budget).unwrap_or_else(|_| {
-            let snapshot = Snapshot::load(&state.join("run-lifecycle/owner-projection.json"))
-                .unwrap_or_default();
-            let known = snapshot
-                .hosts
-                .keys()
-                .filter(|host| valid_label(host))
-                .cloned()
-                .collect();
-            Self {
-                snapshot,
-                known,
-                unavailable: true,
-                ..Self::default()
-            }
-        })
-    }
-
-    /// Collect incrementally and publish with a short lock after transport returns.
-    fn collect(state: &Path, budget: Duration) -> io::Result<Self> {
-        let directory = state.join("run-lifecycle");
-        ensure_private_dir(&directory)?;
-        let path = directory.join("owner-projection.json");
-        let mut view = Self {
-            snapshot: Snapshot::load(&path)?,
-            ..Self::default()
-        };
-        let began = Instant::now();
-        let mut invalid = BTreeSet::new();
-        loop {
-            let remaining = budget.saturating_sub(began.elapsed());
-            if remaining.is_zero() {
-                view.unavailable = view.known.is_empty();
-                return Ok(view);
-            }
-            let cursors: BTreeMap<_, _> = view
-                .snapshot
-                .hosts
-                .iter()
-                .map(|(host, owner)| (host.clone(), owner.cursor))
-                .collect();
-            let request = json!({"hosts": cursors}).to_string();
-            let (code, bytes, _) = Adapter(state)
-                .run(
-                    &["runs".into(), "--changed-since".into(), request],
-                    remaining,
-                )
-                .map_err(|_| io::Error::other("owner query failed"))?;
-            if code != 0 {
-                return Err(io::Error::other("owner query failed"));
-            }
-            let output: Value = serde_json::from_slice(&bytes)?;
-            let hosts = output["hosts"]
-                .as_object()
-                .ok_or_else(|| io::Error::other("missing owner pages"))?;
-            view.known = hosts
-                .keys()
-                .filter(|host| valid_label(host))
-                .cloned()
-                .collect();
-            let lock_budget = budget
-                .saturating_sub(began.elapsed())
-                .min(Duration::from_millis(250));
-            let _lock = pg_worker_core::lockfile::lock_for(
-                &directory.join("owner-projection.lock"),
-                lock_budget,
-            )
-            .map_err(io::Error::other)?;
-            let mut committed = Snapshot::load(&path)?;
-            let mut changed = false;
-            let mut more = false;
-            view.current.clear();
-            for host in &view.known {
-                if invalid.contains(host) {
-                    continue;
-                }
-                let owner = committed.hosts.entry(host.clone()).or_default();
-                if owner.cursor != cursors.get(host).copied().unwrap_or_default() {
-                    more = true;
-                    continue;
-                }
-                let from = owner.cursor;
-                match owner.apply(&hosts[host]) {
-                    Some(pending) => {
-                        more |= pending;
-                        changed |= from != owner.cursor;
-                        if !pending {
-                            view.current.insert(host.clone());
-                        }
-                    }
-                    None => {
-                        invalid.insert(host.clone());
-                    }
-                }
-            }
-            if changed {
-                atomic_write_private(&path, &serde_json::to_vec(&committed)?)?;
-            }
-            view.snapshot = committed;
-            if !more {
-                return Ok(view);
-            }
-        }
-    }
-
     /// Overlay only current observations from the run's bound owner.
     pub(crate) fn project(&self, record: Value) -> Value {
-        Self::project_from(record, |record| {
+        let mut projected = Self::project_from(record, |record| {
             owner_label(record, &self.current)
                 .and_then(|host| self.snapshot.hosts.get(host))
                 .and_then(|owner| owner.runs.get(record["run_id"].as_str()?))
-        })
+        });
+        if projected["owner_freshness"] == "quarantined" {
+            if let Some(error) = &self.snapshot.error {
+                projected["remote_query_error"] = json!(error);
+            }
+        }
+        projected
     }
 
     /// Read a captured owner's journal and project paired receipts without a live registry.
@@ -271,7 +173,7 @@ impl View {
         loop {
             let page = pg_worker_core::run::lifecycle::page(state, owner.cursor)?;
             if !owner
-                .apply(&page)
+                .apply(&page, |_| {})
                 .ok_or_else(|| io::Error::other("invalid owner replay page"))?
             {
                 break;
@@ -312,7 +214,9 @@ impl View {
                 .is_some_and(|(started, ended)| started > ended);
         if settled(&record)
             && !resumed
-            && (record["status"] == "cancelled" || row.is_some_and(|row| !settled(row)))
+            && (record["status"] == "cancelled"
+                || (row.is_none() && record["owner_freshness"] == "current")
+                || row.is_some_and(|row| !settled(row)))
         {
             return record;
         }
@@ -346,9 +250,10 @@ impl View {
         let diagnostic =
             |host: &str| json!({"host":host,"status":"unknown","reason":"host query failed"});
         let mut fleet: Vec<_> = self
-            .unavailable
-            .then(|| diagnostic("remote-query"))
-            .into_iter()
+            .snapshot
+            .error
+            .iter()
+            .map(|reason| json!({"host":"remote-query","status":"unknown","reason":reason}))
             .collect();
         for host in &self.known {
             let fresh = self.current.contains(host);
@@ -390,4 +295,29 @@ fn valid_label(host: &str) -> bool {
 pub(crate) fn settled(row: &Value) -> bool {
     row["status"] == "dry_run"
         || row["ended"].is_number() && row["status"].as_str().is_some_and(is_terminal_status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    /// A bad row cannot prevent later rows or the page cursor from advancing.
+    fn bad_owner_row_does_not_block_the_host() {
+        let mut owner = Owner::default();
+        assert_eq!(
+            owner.apply(
+                &json!({"next_cursor": 3, "more": false, "rows": [
+                    {"seq": 1, "run_id": "run-first", "status": "running"},
+                    {"seq": 2, "run_id": "run-bad", "status": null},
+                    {"seq": 3, "run_id": "run-next", "status": "failed", "ended": 4}
+                ]}),
+                |seq| assert_eq!(seq, 2)
+            ),
+            Some(false)
+        );
+        assert_eq!(owner.cursor, 3);
+        assert!(!owner.runs.contains_key("run-bad"));
+        assert!(settled(&owner.runs["run-next"]));
+    }
 }

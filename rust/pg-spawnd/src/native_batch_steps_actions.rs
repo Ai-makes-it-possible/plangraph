@@ -39,6 +39,7 @@ impl CommandRunner for AdmittedTools {
             .env_remove("GH_REPO")
             // A batch push holds the control lock: its hook never waits there for a lease.
             .env(pg_worker_core::cargo_lease_wait::BOUND_ENV, "0");
+        super::python::apply(&mut cmd, dir, &self.0, true);
         let (code, stdout, stderr) = crate::adapter::run_command(cmd, Duration::from_secs(120))
             .map_err(|error| error.into_error_data().message.into_owned())?;
         if code != 0 {
@@ -126,6 +127,10 @@ impl Actions {
         self.record["base_admitted"] = json!(true);
         self.record["admitted_base_sha"] = json!(base);
         self.host.save(&self.record)?;
+        drop(_guard);
+        if self.services.claim_path.ends_with("admission.json") {
+            self.host.reserve_writer_branch()?;
+        }
         Ok(Worktree {
             worktree: self
                 .host
@@ -190,11 +195,12 @@ impl Actions {
     fn turn(&mut self, session: Option<&str>, prompt: &str) -> Result<(String, String), String> {
         let actual = native_writer::batch_turn(&mut self.host, &mut self.record, session, prompt)
             .map_err(|(_, reason)| reason)?;
+        if actual.is_empty() || session.is_some_and(|expected| actual != expected) {
+            return Err("native turn returned another writer session".into());
+        }
+        self.host.save_writer_changes(&self.items)?;
         let head = self.clean_head(None)?;
-        if actual.is_empty()
-            || session.is_some_and(|expected| actual != expected)
-            || !self.host.has_commits_beyond(&self.services.base, &head)?
-        {
+        if !self.host.has_commits_beyond(&self.services.base, &head)? {
             return Err(
                 "native turn failed to return the bound session and a committed head".into(),
             );
@@ -278,7 +284,7 @@ impl StepActions for Actions {
     }
 
     /// Save the terminal outcome and the last head observed in the writer checkout.
-    fn finish(&mut self, code: i32) -> Result<(), String> {
+    fn finish(&mut self, code: i32, reason: Option<&str>) -> Result<(), String> {
         if self.terminal_replay && self.record["exit_code"] == code {
             return Ok(());
         }
@@ -287,6 +293,8 @@ impl StepActions for Actions {
             self.record["final_head"] = json!(head);
         }
         self.record["status"] = json!(if code == 0 { "completed" } else { "failed" });
+        self.record["reason"] = json!(reason);
+        self.record["error"] = json!(reason);
         self.record["ended"] = json!(pg_worker_core::run::finalize::now());
         self.host.save(&self.record)
     }
@@ -558,7 +566,14 @@ pub(in crate::native_writer_host) mod tests {
             claim_path: run.join("batch-steps-claim.json"),
             ci: tools.join("ci"),
             train: tools.join("train"),
-            adoption: None,
+            adoption: Some(
+                ITEMS
+                    .map(|key| super::super::batch_services::Grant {
+                        key: key.into(),
+                        epoch: 7,
+                    })
+                    .to_vec(),
+            ),
         }
     }
 

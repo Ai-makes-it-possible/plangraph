@@ -326,6 +326,8 @@ def resolve_cwd(cwd, card):
                 '--is-inside-work-tree', '--show-toplevel', '--verify', 'HEAD^{commit}'],
                 text=True, encoding='utf-8', errors='replace', stderr=subprocess.DEVNULL,
                 timeout=10, env=checkout_env()).strip().splitlines()
+        except subprocess.TimeoutExpired:
+            raise ParameterRefused('git checkout check is busy. Try again.') from None
         except (OSError, ValueError, subprocess.SubprocessError):
             raise ParameterRefused('cwd must name a git checkout with a committed HEAD') from None
         if inside != 'true' or Path(root).resolve() != Path(value).resolve() or not head:

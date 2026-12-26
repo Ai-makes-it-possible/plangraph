@@ -1,4 +1,35 @@
 use super::*;
+
+/// Each blocking CLI door prints the durable refusal and still returns the JSON record.
+#[test]
+fn caller_sees_saved_failure_detail() {
+    let fleet = Fleet::new();
+    publish(
+        &fleet.state,
+        &json!({"run_id":RUN, "status":"failed", "ended":2,
+        "exit_code":8, "error":"base_stale: behind=57"}),
+    );
+    for args in [
+        vec!["wait", RUN],
+        vec!["result", RUN],
+        vec!["spawn", "--wait=1"],
+    ] {
+        let out = fleet
+            .command(env!("CARGO_BIN_EXE_plangraph-spawn"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(8), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr).trim(),
+            "base_stale: behind=57"
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()["error"],
+            "base_stale: behind=57"
+        );
+    }
+}
 use std::time::Duration;
 
 /// Ended legacy owner rows settle explicit waits and disappear from active ps.

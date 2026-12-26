@@ -1,0 +1,167 @@
+//! Save a writer's working tree through the same managed commit hooks as its own commits.
+use super::{output, session, Driver, Host, WRITER_MODEL};
+use pg_worker_core::{
+    run::chain_record::{self, Admission},
+    writer_publish,
+};
+
+impl Host {
+    /// Commit staged, tracked and new work with the admitted roster after the staged gates pass.
+    pub(super) fn save_writer_changes(&self, items: &[String]) -> Result<(), String> {
+        if self
+            .git(&["status", "--porcelain", "--untracked-files=all"])?
+            .is_empty()
+        {
+            return Ok(());
+        }
+        let _guard = self.lock_worktree(super::lease_wait::Needs {
+            target: true,
+            policy: self.gates_need_policy_lease(),
+        })?;
+        if self
+            .git(&["status", "--porcelain", "--untracked-files=all"])?
+            .is_empty()
+        {
+            return Ok(());
+        }
+        pg_worker_core::writer_hooks::require(
+            &self.cwd,
+            &pg_worker_core::writer_hooks::host_registry(),
+        )?;
+        self.git(&["add", "-A", "--", "."])?;
+        let mut message = String::from("Save the writer's work\n\n");
+        for item in items {
+            message.push_str(&format!("Plan-Item-Part: {item}\n"));
+        }
+        message.push_str(&format!("Writer: {WRITER_MODEL} {}\n", self.run_id));
+        let directory = self
+            .record_path
+            .parent()
+            .ok_or("writer has no record directory")?;
+        let mut commit = self.command("git");
+        commit
+            .current_dir(&self.cwd)
+            .args(["commit", "-m", &message])
+            .env(writer_publish::WRITER_MODEL, WRITER_MODEL)
+            .env(writer_publish::WRITER_RUN_ID, &self.run_id)
+            .env(
+                "PG_WRITER_PLAN_ITEMS",
+                serde_json::to_string(items).map_err(|error| error.to_string())?,
+            );
+        session::language_env(self, &mut commit, directory);
+        output(&mut commit).map(|_| ())
+    }
+
+    /// Reserve the forge lane before opening the first writer turn.
+    pub(super) fn reserve_writer_branch(&mut self) -> Result<(), String> {
+        let mut admission = chain_record::read::<Admission>(&self.state, &self.run_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("launcher admission missing")?;
+        let base = admission.detail.base_commit.clone();
+        if self.head()? != base {
+            return Err("worktree moved before branch reservation".into());
+        }
+        let expected = admission.detail.reserved_head.as_deref();
+        if expected.is_none() {
+            self.prepare_hooks()?;
+            self.fast_checks(&base)?;
+        }
+        let _guard = self.lock_worktree(super::lease_wait::Needs {
+            target: true,
+            policy: writer_publish::is_managed_repository(&self.repo),
+        })?;
+        pg_worker_core::fast_check_stamp::reserve_lane(
+            &self.cwd,
+            &base,
+            &admission.detail.branch,
+            expected,
+            |args| {
+                let mut git = self.command("git");
+                self.apply_cargo_target(&mut git)?;
+                output(
+                    git.current_dir(&self.cwd)
+                        .args(args)
+                        .env(pg_worker_core::cargo_lease_wait::BOUND_ENV, "0"),
+                )
+            },
+        )?;
+        if expected.is_none() {
+            admission.detail.reserved_head = Some(base);
+            admission.common.attempt += 1;
+            admission.common.time = chrono::Utc::now();
+            chain_record::write(&self.state, &admission).map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, path::Path};
+
+    #[test]
+    /// Saved work keeps its staged edits after a refusal and uses the full admitted roster on success.
+    fn batch_save_keeps_edits_on_refusal_and_records_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut host, _, worktree) = super::super::sandbox_tests::fixture_host(&dir);
+        fs::create_dir(host.record_path.parent().unwrap()).unwrap();
+        let original = host.git(&["rev-parse", "HEAD"]).unwrap();
+        let git = crate::native_writer_tools::resolve_on_path(
+            host.tool_path.as_ref(),
+            Path::new("/"),
+            "git",
+        )
+        .unwrap();
+        let bin = dir.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        host.tool_path = std::env::join_paths(
+            [bin.clone()]
+                .into_iter()
+                .chain(std::env::split_paths(&host.tool_path)),
+        )
+        .unwrap()
+        .into_string()
+        .unwrap();
+        pg_worker_core::executable_test_support::write_executable(
+            bin.join("git"),
+            format!(
+                r#"#!/bin/sh
+if [ "$1" = commit ] && [ -e "$0.refuse" ]; then
+  echo 'fixture staged gate refused work' >&2
+  exit 1
+fi
+export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid
+export GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
+exec '{}' "$@"
+"#,
+                git.display()
+            ),
+        );
+        let refusal = bin.join("git.refuse");
+        fs::write(&refusal, "").unwrap();
+        fs::write(worktree.join("new.txt"), "writer edit\n").unwrap();
+        let items = ["demo:ONE".into(), "demo:TWO".into()];
+        let error = host.save_writer_changes(&items).unwrap_err();
+        assert!(
+            error.contains("fixture staged gate refused work"),
+            "{error}"
+        );
+        assert_eq!(host.git(&["rev-parse", "HEAD"]).unwrap(), original);
+        assert_eq!(
+            host.git(&["diff", "--cached", "--name-only"]).unwrap(),
+            "new.txt"
+        );
+        fs::remove_file(refusal).unwrap();
+        host.save_writer_changes(&items).unwrap();
+        let message = host.git(&["log", "-1", "--format=%B"]).unwrap();
+        assert!(
+            message.contains("Plan-Item-Part: demo:ONE\nPlan-Item-Part: demo:TWO"),
+            "{message}"
+        );
+        assert!(
+            message.contains(&format!("Writer: {WRITER_MODEL} {}", host.run_id)),
+            "{message}"
+        );
+    }
+}

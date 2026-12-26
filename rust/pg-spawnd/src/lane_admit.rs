@@ -75,8 +75,22 @@ fn execute_with(
     }
     // The options no host state decides are refused before any run record is read.
     crate::native_writer_host::check_launch_card(&args["card"])?;
-    let admitted = admit(&PathBuf::from(state), &args)
-        .map_err(|error| error.into_error_data().message.into_owned())?;
+    let state = PathBuf::from(state);
+    let card = args
+        .get_mut("card")
+        .and_then(Value::as_object_mut)
+        .expect("validated card");
+    card.remove("admission_run_id");
+    let claim = card.remove("_launch_claim") == Some(Value::Bool(true));
+    #[cfg(target_os = "linux")]
+    if claim {
+        let admitted = crate::native_writer_host::admit_batch_launch_claim(&state, &args, admit)?;
+        return writeln!(out, "{}", admitted["card"]).map_err(|error| error.to_string());
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = claim;
+    let admitted =
+        admit(&state, &args).map_err(|error| error.into_error_data().message.into_owned())?;
     writeln!(out, "{}", admitted["card"]).map_err(|error| error.to_string())
 }
 

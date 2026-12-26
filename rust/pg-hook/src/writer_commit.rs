@@ -94,11 +94,8 @@ pub fn check(
     let assigned: Vec<String> = serde_json::from_str(allowed).map_err(|e| e.to_string())?;
     let items = trailers
         .iter()
-        .filter_map(|trailer| {
-            let (name, item) = trailer.split_once(':')?;
-            name.eq_ignore_ascii_case("Plan-Item")
-                .then_some(item.trim())
-        })
+        .filter_map(|trailer| pg_worker_core::writer_publish::plan_item_trailer(trailer))
+        .map(|(_, item)| item)
         .collect::<Vec<_>>();
     if !assigned.is_empty() && items.is_empty() {
         return Err("missing Plan-Item trailer".into());
@@ -233,6 +230,23 @@ fn record_language_refusal(path: &Path, refusal: &str) -> Result<(), Box<dyn std
     serde_json::to_writer(&mut temp, refusal)?;
     temp.persist(path)?;
     Ok(())
+}
+
+/// Leave the latest rejecting hook's words for the supervisor, or clear them on commit-msg success.
+pub fn record_hook_result(refusal: Option<&str>) -> std::io::Result<()> {
+    let Some(path) = std::env::var_os(pg_worker_core::writer_publish::COMMIT_REFUSAL) else {
+        return Ok(());
+    };
+    let path = Path::new(&path);
+    if let Some(refusal) = refusal {
+        let refusal = pg_worker_core::redact::redact(refusal);
+        pg_worker_core::run::record_io::atomic_write_private(path, &serde_json::to_vec(&refusal)?)
+    } else {
+        match std::fs::remove_file(path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// Give the range validators an unreferenced commit containing the index.

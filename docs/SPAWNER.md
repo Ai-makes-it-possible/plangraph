@@ -57,7 +57,7 @@ See [MiMo seats](operations/spawner-mimo-seats.md) for seat timeout retries and 
 A review card with an empty diff fails once with `empty_diff` before any leg.
 
 ### Writer result finalization
-Managed Git attribution and publication are described in the [writer launch guide](operations/spawner-writer-launch.md#managed-git-hooks). Every writer clone also needs its [clone hooks](operations/spawner-writer-launch.md#writer-clone-hooks). The publication policy build uses the native writer's build-drive floor, including the default cap on an unprofiled mount. Publication and the settings export find the private-word list through one resolver, `worker-core::private_words`.
+Managed writer hooks enforce the admitted item roster and save a rejecting hook's diagnostic in the run. Writer turns and local gates use the shared library directory reported by the Python on the admitted tool PATH when that library exists. The [batch step providers](operations/batch-step-runner-actions.md) describe launch claims, branch reservation and saved work. The [writer launch guide](operations/spawner-writer-launch.md#managed-git-hooks) covers attribution, build-drive floors and the clone hooks.
 Terminal saves dispatch review verdicts to the keeper:
 - `verdict.json` audits outcomes; `verdict.delivered` stops replay.
 - Invalid evidence, missing keys, unwitnessed families and unparseable verdicts skip.
@@ -162,7 +162,7 @@ python -m plangraph.spawner.cli result run-ID
 Cards may also be inline JSON; `spawn --prompt-file FILE` replaces the prompt argument for prompts over the argv limit; it reads UTF-8, strips a BOM, and a bad file exits 2 with a `prompt_file_*` or `prompt_input_*` refusal. `card.context` (`path:start-end` slices, at most 64) is inlined as a CONTEXT PACK for inline-only legs (cap `PLANGRAPH_CONTEXT_PACK_MAX_CHARS`, default 60000; built once per spawn, each slice file read once and passed through `redact`; a secret-looking name, a `.git` part or an untracked file is skipped with a `context_path_refused` warning; with entries, no git work tree, a symlink loop or too many entries refuse the spawn (without entries a failed listing only adds `big_file_scan_skipped`); a range past the end of the file adds `context_range_past_eof`) and a brief naming a 400+ line file without a slice adds a `big_file_unsliced` warning (D-3622, D-3649). `route --leg-scores` adds the catalog intelligence of each routed leg; `--state PATH` precedes the verb; otherwise
 `PLANGRAPH_SPAWN_STATE` or the XDG plangraph state directory is used.
 `spawn --cwd PATH` or card `cwd` selects an absolute existing Git checkout;
-relative, missing, non-checkout and conflicting flag/card paths are refused.
+Relative, missing, invalid and conflicting paths are refused. A Git deadline reports a busy checkout check and invites a retry.
 Without either, the caller's cwd is unchanged. The selected path is recorded in
 `record.cwd` and passed to the runner; `completion.head_sha` is that checkout's
 HEAD at completion; a review without its own checkout (the spawner's default cwd, or never launched) reports its diff_ref head or none (`notify.reviewed_head`). Review records also carry it as `head_sha`, and `seat_verdict --head` checks it even when response artifacts are present. Python review dispatch records the brief digest and the serving attempt's response finish reason for [train delta admission](landing-train.md), and witness routing checks the [rendered gateway provider](opencode-gateway.md).

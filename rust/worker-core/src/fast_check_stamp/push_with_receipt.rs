@@ -180,6 +180,7 @@ impl Pending {
                 Some(&lease),
                 &mut run,
             )
+            .map(|_| ())
         } else {
             run(&[
                 "--no-replace-objects",

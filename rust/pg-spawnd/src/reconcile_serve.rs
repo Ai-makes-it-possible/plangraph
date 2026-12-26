@@ -34,6 +34,9 @@ pub(crate) struct Guard {
     thread: Option<std::thread::JoinHandle<()>>,
     // On: released after watcher joins. Off/shadow deliberately have no owner lock.
     _owner: Option<LockGuard>,
+    _owner_projection: Option<crate::run_owner_client::Poller>,
+    #[cfg(target_os = "linux")]
+    _claim_watch: Option<crate::native_writer_host::ClaimWatch>,
 }
 impl Guard {
     /// Keep the reconciliation owner and its shared RSS admission gate alive.
@@ -43,6 +46,9 @@ impl Guard {
             stop: Arc::new(AtomicBool::new(false)),
             thread: None,
             _owner: None,
+            _owner_projection: None,
+            #[cfg(target_os = "linux")]
+            _claim_watch: None,
         }
     }
 
@@ -119,6 +125,11 @@ fn replay_with(
 pub(crate) fn configured(root: &Path, rss: Arc<RssWatch>) -> Result<Guard, String> {
     crate::records::reconcile_supervisors(root);
     let mut guard = Guard::new(rss);
+    guard._owner_projection = crate::run_owner_client::Poller::start(root);
+    #[cfg(target_os = "linux")]
+    {
+        guard._claim_watch = crate::native_writer_host::ClaimWatch::start(root);
+    }
     // Keep the merged advisory config/shadow behavior. Only explicit on has
     // mutating startup authority in this rollout; off never enters reclaim.
     if std::env::var("PLANGRAPH_RELIABILITY_RECONCILE").as_deref() != Ok("on") {

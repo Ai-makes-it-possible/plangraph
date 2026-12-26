@@ -249,7 +249,13 @@ fn mcp_receipt(record: &Value, state: &Path) -> Value {
         ("host", &record["host"]),
         ("leg", &record["chosen_leg"]["id"]),
         ("head_sha", &record["final_head"]),
-        ("reason", &record["reason"]),
+        (
+            "reason",
+            record
+                .get("error")
+                .filter(|error| error.is_string())
+                .unwrap_or(&record["reason"]),
+        ),
         ("fetch_cmd", &record["fetch_cmd"]),
         ("seat_group", &record["seat_group"]),
     ];

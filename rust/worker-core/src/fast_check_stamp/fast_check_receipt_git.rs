@@ -3,6 +3,51 @@ use super::*;
 use crate::testutil::{commit_all, repo, write};
 
 #[test]
+/// Two separate writers at the same base cannot both reserve one branch on a bare forge.
+fn two_hosts_racing_the_same_lane_get_one_new_ref() {
+    let (source, base) = repo();
+    let temp = tempfile::tempdir().unwrap();
+    let forge = temp.path().join("forge.git");
+    git(temp.path(), &["init", "--bare", forge.to_str().unwrap()]).unwrap();
+    let worktrees = ["first", "second"].map(|name| {
+        git(
+            temp.path(),
+            &["clone", source.path().to_str().unwrap(), name],
+        )
+        .unwrap();
+        let root = temp.path().join(name);
+        git(
+            &root,
+            &["remote", "set-url", "origin", forge.to_str().unwrap()],
+        )
+        .unwrap();
+        publish(&root, &base, &[check("base-checked", 0)]).unwrap();
+        root
+    });
+    let branch = "refs/heads/lane/shared";
+    let barrier = std::sync::Barrier::new(2);
+    let results = std::thread::scope(|scope| {
+        let contenders = worktrees.each_ref().map(|root| {
+            let base = &base;
+            let barrier = &barrier;
+            scope.spawn(move || {
+                reserve_lane(root, base, branch, None, |args| {
+                    if args.contains(&"push") {
+                        barrier.wait();
+                    }
+                    git(root, args).map_err(|error| error.to_string())
+                })
+            })
+        });
+        contenders.map(|result| result.join().unwrap())
+    });
+    let [one, two] = results;
+    assert_ne!(one.is_ok(), two.is_ok(), "{one:?} {two:?}");
+    assert!(one.err().or_else(|| two.err()).unwrap().contains(branch));
+    assert_eq!(git(&forge, &["rev-parse", branch]).unwrap(), base);
+}
+
+#[test]
 fn fetched_lane_receipt_requires_the_same_canonical_validation() {
     let (dir, head) = repo();
     let root = dir.path();

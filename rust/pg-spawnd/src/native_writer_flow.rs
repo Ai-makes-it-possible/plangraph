@@ -175,7 +175,11 @@ pub(super) fn writer_attempt(
         if let Err((code, failure)) = final_gates(driver, record, &head) {
             record["pre_review_gate_failure"] = json!({"head":head, "output":failure});
             record["head_gate"] = pg_spawnd::head_gate::diagnostic(&base, &head, false, &failure);
-            if failure == STOPPED || code == super::LEASE_SPENT || session.is_empty() {
+            if failure == STOPPED
+                || failure.starts_with("gate timed out:")
+                || code == super::LEASE_SPENT
+                || session.is_empty()
+            {
                 return Err((code, failure));
             }
             if rounds::observe(driver, record, &head, "fast_check", 1, &failure)

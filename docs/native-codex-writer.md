@@ -57,7 +57,7 @@ target preparation it needs, follows admission. Native and batch writers
 sample the 5 GiB start floor again after installation, before the first turn.
 An installation or disk refusal ends the run with its reason. A successful
 batch retry clears that reason before the turn. Fresh and resumed turns use the
-same admitted item keys at the commit hook and trailer gate, including approved scope additions.
+same admitted item keys at the commit hook and trailer gate, including approved scope additions. Placed batches save a launcher admission before the first turn and reserve the forge lane at its checked base. The [batch step runner](operations/batch-step-runner-actions.md) saves working-tree edits left by the writer through the managed commit hooks.
 Batch lifecycle tests cover disk refusals around worktree creation and the resume number
 recorded after a failed finish.
 
@@ -224,7 +224,7 @@ reported no session ID to resume). ACCEPT starts the affected tests and lints.
 The exact-head receipt at `<git-dir>/fast-checks/<head>` keeps check timings and
 results. Read it with `plangraph fast-checks --stamp-green <head>`. The worker
 records passing fast checks only after validating the receipt for that head.
-A missing or invalid receipt makes the fast-check result fail. Native receipts
+A missing or invalid receipt makes the fast-check result fail. A gate process that exceeds its deadline runs once more on the same head and reports a gate timeout if it expires again. Native receipts
 also enumerate named live checks that the worker skipped.
 
 Native affected checks use the fleet dispatcher to choose the least-loaded

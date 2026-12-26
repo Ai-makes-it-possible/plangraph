@@ -1,7 +1,10 @@
 //! The batch's existing Keeper CLI and exact-tuple executable provider boundaries.
 use pg_worker_core::{
     batch_steps::{CiClass, Claim, Classification, TrainJoin},
-    run::record_io::atomic_write_private,
+    run::{
+        chain_record::{self, Admission, Receipt},
+        record_io::atomic_write_private,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -15,8 +18,8 @@ use std::{
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Grant {
-    key: String,
-    epoch: u64,
+    pub(super) key: String,
+    pub(super) epoch: u64,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -59,14 +62,14 @@ fn invoke(
     label: &str,
 ) -> Result<(i32, Value), String> {
     let input = input.map(Value::to_string);
-    let (code, bytes, _) =
+    let (code, bytes, diagnostic) =
         crate::adapter::run_command_input(command, Duration::from_secs(timeout), input.as_deref())
             .map_err(|error| format!("{label}: {}", error.into_error_data().message))?;
     if bytes.len() >= 4 * 1024 * 1024 {
         return Err(format!("{label}: response exceeds the record limit"));
     }
     let value = serde_json::from_slice(&bytes)
-        .map_err(|_| format!("{label}: invalid JSON response (exit {code})"))?;
+        .map_err(|_| format!("{label}: invalid JSON response (exit {code}): {diagnostic}"))?;
     Ok((code, value))
 }
 
@@ -132,6 +135,14 @@ impl Services {
     }
 
     pub(super) fn claim(&self, items: &[String]) -> Result<Claim, String> {
+        if let Some(admission) = self.read_admission()? {
+            if admission.common.state != "admitted" {
+                return Err("launcher claim has been released".into());
+            }
+            let grants = Self::admitted_grants(&admission, items)?;
+            self.confirm(items, &admission.detail.claimant, &grants)?;
+            return Self::claim_digest(&grants);
+        }
         let grants = match self.read_claim()? {
             Some(ClaimRecord::Held { grants }) => grants,
             Some(ClaimRecord::Refused) => return Err("batch claim previously refused".into()),
@@ -141,7 +152,7 @@ impl Services {
                         self.verify(items, grants)?;
                         grants.clone()
                     }
-                    None => self.claim_new(items)?,
+                    None => return Err("launcher admission missing".into()),
                 };
                 self.save_claim(&ClaimRecord::Held {
                     grants: grants.clone(),
@@ -150,19 +161,25 @@ impl Services {
             }
         };
         self.verify(items, &grants)?;
-        let encoded = serde_json::to_string(&grants).map_err(|error| error.to_string())?;
-        Ok(Claim {
-            claim: key(&encoded),
-        })
+        Self::claim_digest(&grants)
     }
 
-    fn claim_new(&self, items: &[String]) -> Result<Vec<Grant>, String> {
+    /// Use one stable request key for every retry of the launcher's claim.
+    pub(super) fn claim_new(
+        &self,
+        items: &[String],
+        legacy: bool,
+        timeout: u64,
+    ) -> Result<Vec<Grant>, String> {
         let mut command = self.keeper("claim-batch");
         command.args(items).env(
             "PG_IDEMPOTENCY_KEY",
-            key(&format!("{}:claim:1", self.run_id)),
+            key(&format!(
+                "{}:claim:1",
+                if legacy { &self.run_id } else { &self.batch }
+            )),
         );
-        let (code, answer) = invoke(command, 120, None, "claim-batch")
+        let (code, answer) = invoke(command, timeout, None, "claim-batch")
             .map_err(|reason| format!("{reason}; claim outcome unknown, retaining request key"))?;
         if !matches!(code, 0 | 2) {
             return Err(format!("claim-batch: outcome unknown (exit {code})"));
@@ -192,13 +209,21 @@ impl Services {
             for grant in &grants {
                 self.release(grant)?;
             }
-            self.save_claim(&ClaimRecord::Refused)?;
-            return Err("claim-batch refused at least one item or granted another base".into());
+            if legacy {
+                self.save_claim(&ClaimRecord::Refused)?;
+            }
+            let reason = rows
+                .iter()
+                .find_map(|row| row["msg"].as_str().or(row["error"].as_str()));
+            return Err(format!(
+                "claim-batch refused: {}",
+                reason.unwrap_or("granted another base or an expired lease")
+            ));
         }
         Ok(grants)
     }
 
-    fn release(&self, grant: &Grant) -> Result<(), String> {
+    pub(super) fn release(&self, grant: &Grant) -> Result<(), String> {
         let mut command = self.keeper("release");
         command
             .arg(&grant.key)
@@ -225,6 +250,18 @@ impl Services {
     }
 
     pub(super) fn renew(&self, items: &[String], claim: &Claim) -> Result<(), String> {
+        if let Some(admission) = self.read_admission()? {
+            if admission.common.state != "admitted" {
+                return Err("launcher claim has been released".into());
+            }
+            let grants = Self::admitted_grants(&admission, items)?;
+            if claim.claim != Self::claim_digest(&grants)?.claim {
+                return Err("saved epoch receipt differs from the batch claim".into());
+            }
+            return self
+                .confirm(items, &admission.detail.claimant, &grants)
+                .map(|_| ());
+        }
         let Some(ClaimRecord::Held { grants }) = self.read_claim()? else {
             return Err("saved batch claim unavailable".into());
         };
@@ -235,7 +272,7 @@ impl Services {
         self.verify(items, &grants)
     }
 
-    fn verify(&self, items: &[String], grants: &[Grant]) -> Result<(), String> {
+    pub(super) fn verify(&self, items: &[String], grants: &[Grant]) -> Result<(), String> {
         if grants.len() != items.len()
             || grants
                 .iter()
@@ -312,3 +349,6 @@ impl Services {
 #[cfg(test)]
 #[path = "native_batch_services_tests.rs"]
 mod tests;
+
+#[path = "batch_claim_services.rs"]
+mod launch_receipt;

@@ -199,7 +199,10 @@ pub(crate) fn infra_cause(failure: &str) -> Option<&'static str> {
 /// Whether a failed check still ran over the change: no stop, busy pool or refusal of the build
 /// infrastructure.
 pub(crate) fn check_ran(failure: &str) -> bool {
-    failure != STOPPED && !failure.starts_with(FAST_CHECKS_BUSY) && infra_cause(failure).is_none()
+    failure != STOPPED
+        && !failure.starts_with(FAST_CHECKS_BUSY)
+        && !failure.starts_with("gate timed out:")
+        && infra_cause(failure).is_none()
 }
 /// The exit of a turn or gate whose Cargo lease wait used up its bound. Nothing retries it.
 pub(super) const LEASE_SPENT: i32 = 12;
@@ -243,6 +246,9 @@ fn fast_checks_through_infra(
         };
         if failure == STOPPED {
             return Err((10, STOPPED.into()));
+        }
+        if failure.starts_with("gate timed out:") {
+            return Err((7, failure));
         }
         if exit_of(7, &failure) == LEASE_SPENT {
             return Err((LEASE_SPENT, failure));
@@ -422,6 +428,11 @@ fn finish(
         "failed"
     });
     record["reason"] = json!(reason);
+    if let Some(reason) = reason.as_deref() {
+        record["error"] = json!(reason);
+    } else if let Some(fields) = record.as_object_mut() {
+        fields.remove("error");
+    }
     if exit == 0 && record["status_line"] == "DONE" && record["review"]["verdict"] == "ACCEPT" {
         record["review_test_status"] = json!(if record["review"]["tested"] == true {
             "reported"

@@ -1,7 +1,10 @@
 //! Poll run records within a shared deadline, reusing each owner view within a pass.
 use super::{settled, View, QUERY_BUDGET};
 use crate::{errors::ToolError, records};
-use pg_worker_core::run::{record::valid_run_id, review_signal::is_origin_copy};
+use pg_worker_core::run::{
+    record::{run_dir, valid_run_id},
+    review_signal::is_origin_copy,
+};
 use serde_json::Value;
 use std::{
     collections::HashSet,
@@ -43,7 +46,17 @@ impl<'a> Pass<'a> {
                     .min(QUERY_BUDGET),
             )
         });
-        Ok(view.project(records::read_local_record(self.state, id)?))
+        let record = records::read_local_record(self.state, id)?;
+        let projected = view.project(record.clone());
+        if let Ok(directory) = run_dir(self.state, id) {
+            super::polling::settle(
+                self.state,
+                &directory.join("record.json"),
+                &record,
+                &projected,
+            );
+        }
+        Ok(projected)
     }
 
     /// Follow completed continuations using the same owner view and detect cycles.

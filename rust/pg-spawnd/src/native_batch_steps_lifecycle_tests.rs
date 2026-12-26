@@ -77,7 +77,7 @@ fn worktree_start_checks_the_disk_floor_before_and_after_prepare() {
             )
         );
         assert_eq!(worktree.exists(), created);
-        actions.finish(4).unwrap();
+        actions.finish(4, Some(&error)).unwrap();
         let saved: Value =
             serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
         assert_eq!(saved["reason"], error);
@@ -111,7 +111,7 @@ fn failed_batch_finish_then_restart_appends_the_next_resume_number() {
         &args,
         "lane/fixture".into(),
     );
-    first.finish(4).unwrap();
+    first.finish(4, Some("fixture failed")).unwrap();
 
     let mut saved: Value =
         serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
@@ -123,7 +123,7 @@ fn failed_batch_finish_then_restart_appends_the_next_resume_number() {
         &args,
         "lane/fixture".into(),
     );
-    second.finish(0).unwrap();
+    second.finish(0, None).unwrap();
 
     let rows: Vec<Value> = fs::read_to_string(run.join("ledger.jsonl"))
         .unwrap()

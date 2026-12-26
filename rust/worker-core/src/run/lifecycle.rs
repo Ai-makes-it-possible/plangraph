@@ -229,7 +229,7 @@ pub fn recover(state: &Path) -> io::Result<()> {
 }
 
 pub fn publish(state: &Path, path: &Path, record: &Value) -> io::Result<()> {
-    publish_snapshot(state, path, record, None)
+    publish_snapshot(state, path, record, None, false)
 }
 
 /// Apply a recovered outcome only while the published snapshot still matches its evidence.
@@ -239,7 +239,19 @@ pub fn publish_recovered(
     before: &Value,
     after: &Value,
 ) -> io::Result<()> {
-    publish_snapshot(state, path, after, Some(before))
+    publish_snapshot(state, path, after, Some(before), false)
+}
+
+/// Wake lifecycle consumers when a chain file changed without changing the run's status.
+pub(super) fn chain_changed(state: &Path, run: &str) -> io::Result<()> {
+    let path = super::record::run_dir(state, run)
+        .map_err(io::Error::other)?
+        .join("record.json");
+    match super::record_file::read_json(&path) {
+        Ok(row) => publish_snapshot(state, &path, &row, Some(&row), true),
+        Err(super::record_file::ReadError::Missing) => Ok(()),
+        Err(super::record_file::ReadError::Invalid) => Err(invalid("chain run record unreadable")),
+    }
 }
 
 /// Serialize cancellation updates for legacy producers without activating their journal.
@@ -313,6 +325,7 @@ fn publish_snapshot(
     path: &Path,
     record: &Value,
     expected: Option<&Value>,
+    chain_changed: bool,
 ) -> io::Result<()> {
     let relative = path
         .strip_prefix(state)
@@ -335,9 +348,10 @@ fn publish_snapshot(
     {
         return Ok(());
     }
-    if previous
-        .as_ref()
-        .is_some_and(|previous| projection(previous) == projection(record))
+    if !chain_changed
+        && previous
+            .as_ref()
+            .is_some_and(|previous| projection(previous) == projection(record))
     {
         return atomic_write_private(path, &serde_json::to_vec_pretty(record)?);
     }
@@ -353,68 +367,10 @@ fn publish_snapshot(
     journal.complete(seq, &entry)
 }
 
-pub fn page(state: &Path, mut cursor: u64) -> io::Result<Value> {
-    if !state.join("run-lifecycle").exists() && cursor == 0 {
-        return Ok(json!({"rows": [], "next_cursor": 0, "more": false, "review_projection": 1}));
-    }
-    let journal = Journal::open(state)?;
-    let published = journal.recover()?;
-    if cursor > published {
-        return Err(invalid("lifecycle cursor is ahead of this host"));
-    }
-    let end = published.min(cursor.saturating_add(PAGE_SIZE));
-    let mut rows = Vec::new();
-    while cursor < end {
-        cursor += 1;
-        let entry = journal
-            .row(cursor)?
-            .ok_or_else(|| invalid("missing lifecycle entry"))?;
-        let mut row = projection(&entry.record);
-        row["seq"] = json!(cursor);
-        rows.push(row);
-    }
-    Ok(
-        json!({"rows": rows, "next_cursor": cursor, "more": cursor < published,
-        "review_projection": 1}),
-    )
-}
+#[path = "lifecycle_page.rs"]
+mod paging;
+pub use paging::page;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Admission timeout owns the final outcome after a successful stop in either publisher.
-    #[test]
-    fn admission_timeout_survives_a_late_runner_write() {
-        for journal in [false, true] {
-            let state = tempfile::tempdir().unwrap();
-            let path = state.path().join("runs/run-admission/record.json");
-            let publish = |record: &Value| {
-                if journal {
-                    super::publish(state.path(), &path, record).unwrap();
-                } else {
-                    publish_cancellation_projection(&path, record).unwrap();
-                }
-            };
-            let stored = || serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap();
-            let cancelled =
-                json!({"run_id":"run-admission", "status":"cancelled", "exit_code":1, "ended":2});
-            let mut timeout = cancelled.clone();
-            timeout["status"] = json!("failed");
-            timeout["reason"] = json!("base_admission_timeout");
-            timeout["error"] = json!("base_admission_timeout");
-            timeout["ended"] = json!(3);
-            publish(&cancelled);
-            let mut foreign = timeout.clone();
-            foreign["run_id"] = json!("run-foreign");
-            publish(&foreign);
-            assert_eq!(stored(), cancelled);
-            publish(&timeout);
-            assert_eq!(stored(), timeout);
-            publish(
-                &json!({"run_id":"run-admission", "status":"failed", "exit_code":137, "ended":4}),
-            );
-            assert_eq!(stored(), timeout);
-        }
-    }
-}
+#[path = "lifecycle_tests.rs"]
+mod tests;

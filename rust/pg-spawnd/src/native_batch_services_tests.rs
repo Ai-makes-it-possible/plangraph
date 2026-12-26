@@ -70,9 +70,15 @@ fn native_batch_claim_replays_and_releases_only_acknowledged_epochs() {
          printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}},{{\"key\":\"demo:TWO\",\"error\":\"denied\"}}]}}'; exit 2;;\n         release) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released; printf '{{}}\\n';;\n         *) exit 99;;\n         esac\n",
     ));
     let items = vec!["demo:ONE".into(), "demo:TWO".into()];
-    assert!(services.claim(&items).unwrap_err().contains("unknown"));
+    assert!(services
+        .claim_new(&items, true, 120)
+        .unwrap_err()
+        .contains("unknown"));
     assert!(!dir.path().join("released").exists());
-    assert!(services.claim(&items).unwrap_err().contains("refused"));
+    assert!(services
+        .claim_new(&items, true, 120)
+        .unwrap_err()
+        .contains("refused"));
     assert!(services
         .claim(&items)
         .unwrap_err()
@@ -97,7 +103,10 @@ fn refused_release_falls_back_to_the_keeper_show_verb_without_flags() {
     let items = vec!["demo:ONE".into()];
     // The epoch already advanced, so `release` refuses; `show` must confirm the release
     // without the `--live` flag the keeper CLI does not have.
-    assert!(services.claim(&items).unwrap_err().contains("refused"));
+    assert!(services
+        .claim_new(&items, true, 120)
+        .unwrap_err()
+        .contains("refused"));
     let claim: Value = serde_json::from_slice(&fs::read(&services.claim_path).unwrap()).unwrap();
     assert_eq!(claim["status"], "refused");
 }

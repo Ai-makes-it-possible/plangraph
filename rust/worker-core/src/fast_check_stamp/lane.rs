@@ -88,6 +88,46 @@ pub fn push_with_receipt(
         None,
         &mut run,
     )
+    .map(|_| ())
+}
+
+/// Reserve an absent lane on the forge, atomically with the admitted base's green receipt.
+/// Git may report success for an already-equal ref, so a new admission requires a creation result.
+pub fn reserve_lane(
+    repo: &Path,
+    head: &str,
+    target: &str,
+    expected: Option<&str>,
+    mut run: impl FnMut(&[&str]) -> Result<String, String>,
+) -> Result<(), String> {
+    let target = lane_ref(repo, target)?;
+    let receipt = local_green_receipt(repo, head)?;
+    let designated = receipt_ref_for(&target);
+    let endpoint = push_endpoint(&mut run)?;
+    let before = RemoteRefs::read(&endpoint, &target, Some(&designated), &mut run)?;
+    if let Some(expected) = expected {
+        return if expected == head && before.tip == head && before.receipt == receipt {
+            Ok(())
+        } else {
+            Err(format!("branch reservation lost: {target}"))
+        };
+    }
+    if !before.tip.is_empty() || !before.receipt.is_empty() {
+        return Err(format!("branch already reserved: {target}"));
+    }
+    let lease = format!("--force-with-lease={target}:");
+    let update = format!("{head}:{target}");
+    let report = push_pair(&update, &designated, &receipt, "", Some(&lease), &mut run)
+        .map_err(|error| format!("branch reservation failed for {target}: {error}"))?;
+    let created = report
+        .lines()
+        .filter_map(|line| line.strip_prefix("*\t"))
+        .filter_map(|line| line.split_once('\t'))
+        .any(|(mapping, _)| mapping.ends_with(&format!(":{target}")));
+    if !created {
+        return Err(format!("branch already reserved: {target}"));
+    }
+    Ok(())
 }
 
 /// Resolve the push endpoint itself, since fetch may use a different repository.
@@ -154,19 +194,20 @@ fn push_pair(
     old_receipt: &str,
     head_lease: Option<&str>,
     run: &mut impl FnMut(&[&str]) -> Result<String, String>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let receipt_lease = format!("--force-with-lease={designated}:{old_receipt}");
     let receipt_update = format!("{receipt}:{designated}");
     let mut args = vec![
         "--no-replace-objects",
         "push",
         "--atomic",
+        "--porcelain",
         "--no-follow-tags",
         &receipt_lease,
     ];
     args.extend(head_lease);
     args.extend(["origin", head_update, &receipt_update]);
-    run(&args).map(|_| ())
+    run(&args)
 }
 
 /// Durable evidence used by the owning host to recover its accepted push.

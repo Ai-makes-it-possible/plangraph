@@ -58,19 +58,20 @@ metadata. Process and host measurements come from the owning observation.
 
 ## Owner projection
 
-The dispatcher stores the latest owner metadata and the last contiguous cursor
-for each host in `run-lifecycle/owner-projection.json`. A successful read can
-advance this cursor only with a complete page. A failed or discontinuous page
-keeps its last bookmark, and a later read tries again. Remote origin receipts
-remain visible as `unknown` with `owner_freshness: quarantined` until the owner
-answers for the run. A verified terminal owner row removes the active entry.
-The same refresh supplies installed `wait`, `status` and metadata `result`, as
-well as MCP status and bounded spawn waits. Concurrent readers retry the short
-publication lock within the query budget. A live observation from the same
-generation leaves a settled dispatcher receipt intact. For legacy receipts,
-an owner start after the recorded end can establish a resumed round. A
-dispatcher cancellation remains visible during an owner outage. Wait and
-active PS recognize ended runs with legacy terminal status names.
+The serving daemon advances each host's cursor in
+`run-lifecycle/owner-projection.json`. A contiguous page can contain malformed
+rows. The daemon skips those rows and alarms with their sequence numbers.
+A discontinuous page keeps its previous cursor. A final page, including an
+empty one, records the host's current watermark. Top-level adapter failures
+carry their reported reason in PS and the daemon log.
+Installed queries and MCP read this projection while the daemon owns it.
+A standalone query can advance the cursor within its own 15-second ceiling.
+Origin receipts remain quarantined while awaiting valid owner evidence.
+A terminal owner row settles the local receipt. Its saved end survives an
+outage, and a later legacy round can replace it with a newer owner start.
+Dispatcher cancellations keep priority. Wait and active PS recognize legacy exits.
+The daemon also imports chain files from the bound writer host and retains
+locally written queue and outcome files.
 
 Before a configured RSS replacement, the daemon checks local ownership records
 with admission closed. Any unsettled or unreadable record defers the restart.

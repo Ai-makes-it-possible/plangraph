@@ -199,6 +199,18 @@ enum ReceiptOutcome {
 }
 
 impl ReceiptOutcome {
+    /// Terminal failure detail for the writer record and the launcher that reads it.
+    fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Failed { reason, .. }
+            | Self::NotSaved { reason, .. }
+            | Self::Invalid { reason, .. } => Some(reason),
+            Self::CiRed { .. } => Some("pull request checks are red"),
+            Self::FixRoundsExhausted { .. } => Some("writer fix rounds exhausted"),
+            Self::Joined { .. } => None,
+        }
+    }
+
     fn report(outcome: Outcome) -> (i32, Self) {
         match outcome {
             Outcome::Joined { train, manifest } => (0, Self::Joined { train, manifest }),
@@ -296,7 +308,9 @@ fn run<A: StepActions>(
         .map_err(Refusal::Binding)?;
     actions.restore(runner.steps()).map_err(Refusal::Binding)?;
     let (code, outcome) = ReceiptOutcome::report(runner.run(&mut actions, &mut sink, clock));
-    actions.finish(code).map_err(Refusal::Output)?;
+    actions
+        .finish(code, outcome.reason())
+        .map_err(Refusal::Output)?;
     let receipt = Receipt {
         batch_key: &args.batch_key,
         steps: &sink.log.path,
