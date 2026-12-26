@@ -20,6 +20,8 @@ Freshness admission and refused-worktree cleanup use the shared checkout Git env
 
 ## Writer batch admission
 
+The serving daemon validates its state path and checks the Unix socket or Windows pipe before recovering runs. Only successful recovery allows it to bind the endpoint and start background maintenance, including claim renewal and owner projection polling. Missing state is treated as empty at startup.
+
 Native lane admission and package placement share versioned batch decoding and
 card membership validation. Malformed assigned keys refuse the launch before
 the fixture requirement is evaluated.

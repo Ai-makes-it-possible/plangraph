@@ -1,7 +1,7 @@
 use crate::errors::ToolError;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -36,7 +36,7 @@ pub(crate) fn command(scoped_spawn: bool) -> Result<Command, ToolError> {
     Ok(cmd)
 }
 
-/// Use the installed package or the checkout belonging to this executable or host registry.
+/// Preserve the configured package search path and add the trusted checkout as a fallback.
 /// The caller may be inside a different project's checkout.
 pub(crate) fn apply_python_source(command: &mut Command) {
     let source = |root: &Path| {
@@ -56,11 +56,9 @@ pub(crate) fn apply_python_source(command: &mut Command) {
         });
     if let Some(src) = checkout {
         let inherited = std::env::var_os("PYTHONPATH").unwrap_or_default();
-        let paths = std::iter::once(src).chain(
-            std::env::split_paths(&inherited)
-                .filter(|path| !path.as_os_str().is_empty())
-                .collect::<Vec<PathBuf>>(),
-        );
+        let paths = std::env::split_paths(&inherited)
+            .filter(|path| !path.as_os_str().is_empty())
+            .chain([src]);
         if let Ok(paths) = std::env::join_paths(paths) {
             command.env("PYTHONPATH", paths);
         }

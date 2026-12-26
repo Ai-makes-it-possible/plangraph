@@ -120,6 +120,28 @@ pub(crate) fn wait_connect(socket: &Path, timeout: Duration) -> std::os::unix::n
     spawnd_socket::wait_connect(socket, timeout, None)
 }
 
+/// Wait for the serving daemon to publish a complete owner page before querying MCP.
+pub(crate) fn wait_for_owner_cursor(state: &Path, host: &str, cursor: u64) {
+    let path = state.join("run-lifecycle/owner-projection.json");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let snapshot = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+        if snapshot.as_ref().is_some_and(|row| {
+            let owner = &row["hosts"][host];
+            owner["cursor"] == cursor && owner["current_at"].is_number()
+        }) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "waiting for {host} at {cursor}: {snapshot:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Poll until the file mode equals `expected`, or panic after five seconds.
 pub(crate) fn assert_mode_eventually(path: &Path, expected: u32) {
     let deadline = Instant::now() + Duration::from_secs(5);

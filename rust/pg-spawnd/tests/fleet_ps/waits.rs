@@ -141,6 +141,7 @@ fn owner_refusal_preserves_dispatcher_error() {
     publish(&fleet.owner, &legacy_owner);
     fleet.page(0);
     let (_daemon, mut shim) = fleet.mcp();
+    common::wait_for_owner_cursor(&fleet.state, "owner-fixture", 1);
     let reply = shim.call(
         "tools/call",
         json!({
@@ -159,6 +160,7 @@ fn owner_refusal_preserves_dispatcher_error() {
     publish(&fleet.state, &receipt);
     publish(&fleet.owner, &refused);
     fleet.page(1);
+    common::wait_for_owner_cursor(&fleet.state, "owner-fixture", 2);
     let row = fleet.query(&["status", RUN], 2);
     assert_eq!(row["error"], "fixture admission refused");
 }

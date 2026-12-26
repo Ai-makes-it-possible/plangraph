@@ -85,7 +85,7 @@ pub fn push_with_receipt(
         &designated,
         &receipt,
         &advertised.receipt,
-        None,
+        &[],
         &mut run,
     )
     .map(|_| ())
@@ -117,8 +117,15 @@ pub fn reserve_lane(
     }
     let lease = format!("--force-with-lease={target}:");
     let update = format!("{head}:{target}");
-    let report = push_pair(&update, &designated, &receipt, "", Some(&lease), &mut run)
-        .map_err(|error| format!("branch reservation failed for {target}: {error}"))?;
+    let report = push_pair(
+        &update,
+        &designated,
+        &receipt,
+        "",
+        &["--porcelain", &lease],
+        &mut run,
+    )
+    .map_err(|error| format!("branch reservation failed for {target}: {error}"))?;
     let created = report
         .lines()
         .filter_map(|line| line.strip_prefix("*\t"))
@@ -192,7 +199,7 @@ fn push_pair(
     designated: &str,
     receipt: &str,
     old_receipt: &str,
-    head_lease: Option<&str>,
+    push_options: &[&str],
     run: &mut impl FnMut(&[&str]) -> Result<String, String>,
 ) -> Result<String, String> {
     let receipt_lease = format!("--force-with-lease={designated}:{old_receipt}");
@@ -201,11 +208,10 @@ fn push_pair(
         "--no-replace-objects",
         "push",
         "--atomic",
-        "--porcelain",
         "--no-follow-tags",
         &receipt_lease,
     ];
-    args.extend(head_lease);
+    args.extend_from_slice(push_options);
     args.extend(["origin", head_update, &receipt_update]);
     run(&args)
 }

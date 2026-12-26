@@ -11,6 +11,8 @@ native-spawner implement runs with an item identity.
 Native Codex lane admission derives the writer roster from the launch card and
 brief. If both lack an item, it refuses the launch even when the spawning process
 has `PLANGRAPH_SPAWN_ITEM` set.
+Placed batches record each item's revision from the live Keeper snapshot's
+`updated_at` after verifying the claimant, epoch and lease in that snapshot.
 
 The first batch launch defaults to `round_cause: initial` and holds the ledger
 while it runs. Numbered fixes start at 1 and share one sequence across causes.

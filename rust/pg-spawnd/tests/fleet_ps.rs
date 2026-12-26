@@ -273,6 +273,7 @@ fn owner_mcp_spawn_wait_status_and_ps() {
     );
     fleet.page(0);
     let (_daemon, mut shim) = fleet.mcp();
+    common::wait_for_owner_cursor(&fleet.state, "owner-fixture", 1);
     let spawned = shim.run_tool(
         "plangraph_agent_spawn",
         json!({

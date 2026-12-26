@@ -85,6 +85,94 @@ fn a_claimed_key_is_refused_naming_its_holder_unless_the_launch_presents_that_cl
         .contains("claim_epochs must be"));
 }
 
+/// Persist an adopted claim using the timestamp from the live Keeper snapshot.
+#[cfg(target_os = "linux")]
+#[test]
+fn launch_admission_records_the_keeper_item_revision() {
+    use pg_worker_core::{executable_test_support::write_ready_script, run::chain_record};
+
+    let state = tempfile::tempdir().unwrap();
+    let repo = main_checkout();
+    let origin = "git@example.invalid:fixture/repo.git";
+    assert!(command(repo.path())
+        .args(["remote", "add", "origin", origin])
+        .status()
+        .unwrap()
+        .success());
+    let base = command(repo.path())
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    assert!(base.status.success());
+    let base = std::str::from_utf8(&base.stdout).unwrap().trim();
+    let token = state.path().join("token");
+    fs::write(&token, "fixture-token").unwrap();
+
+    // Store._show exposes the claim identity and deadline. snapshot_filter adds updated_at.
+    let show = json!({"key":"demo:FREE", "state":"claimed", "epoch":3,
+        "claimed_by":"fixture-holder", "lease_until":"2099-01-01T00:00:00Z",
+        "work_exists":{"lanes":[]}});
+    let revision = "2026-12-26T11:20:30Z";
+    let snapshot = json!({"items":[{"key":"demo:FREE", "state":"claimed", "epoch":3,
+        "claimed_by":"fixture-holder", "lease_until":"2099-01-01T00:00:00Z",
+        "updated_at":revision}]});
+    write_ready_script(
+        state.path(),
+        "pg",
+        r#"#!/bin/sh
+        case "$*" in
+          'whoami --json') printf '%s' '{"name":"fixture-holder","role":"router","projects":[],"family":null}' ;;
+          'show --json demo:FREE') printf '%s' "$FIXTURE_SHOW" ;;
+          *) exit 90 ;;
+        esac
+        "#,
+    );
+    write_ready_script(
+        state.path(),
+        "curl",
+        r#"#!/bin/sh
+        IFS= read -r header || exit 91
+        test "$header" = 'header = "Authorization: Bearer fixture-token"' || exit 92
+        for last do :; done
+        case "$last" in
+          */v1/show) printf '%s' "$FIXTURE_SHOW" ;;
+          */v1/snapshot) printf '%s' "$FIXTURE_SNAPSHOT" ;;
+          *) exit 93 ;;
+        esac
+        "#,
+    );
+    let card = json!({"repo":repo.path(), "push_ref":"refs/heads/lane/fixture",
+        "_launch_claim":true, "claim_epochs":{"demo:FREE":3},
+        "batch_steps":{"repo":"fixture/repo", "base":base, "origin":origin}});
+    let admit = |card, snapshot: &Value| {
+        lane_admit_with(state.path(), "### demo:FREE | Fixture", card, |cmd| {
+            let inherited = std::env::var_os("PATH").unwrap_or_default();
+            let paths =
+                std::iter::once(state.path().to_owned()).chain(std::env::split_paths(&inherited));
+            cmd.env("PATH", std::env::join_paths(paths).unwrap())
+                .env("PG_URL", "http://127.0.0.1")
+                .env("PG_TOKEN_FILE", &token)
+                .env("FIXTURE_SHOW", show.to_string())
+                .env("FIXTURE_SNAPSHOT", snapshot.to_string());
+        })
+    };
+    let admitted = admit(card.clone(), &snapshot).unwrap();
+    let run = admitted["admission_run_id"].as_str().unwrap();
+    let receipt = chain_record::read::<chain_record::Admission>(state.path(), run)
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.common.items[0].revision, revision);
+    assert_eq!(receipt.detail.epochs["demo:FREE"], 3);
+
+    let mut changed = snapshot;
+    changed["items"][0]["epoch"] = json!(4);
+    let error = admit(card, &changed).unwrap_err();
+    assert!(
+        error.contains("does not match the admitted claimant and epoch"),
+        "{error}"
+    );
+}
+
 #[test]
 fn keeper_unknown_answer_refuses_unless_override() {
     for answer in [

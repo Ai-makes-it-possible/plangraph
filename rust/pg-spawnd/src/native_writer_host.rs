@@ -253,6 +253,7 @@ impl Host {
         }
         Ok(command)
     }
+    /// Attribute a terminal writer's work and completed item to its commit range.
     fn ledger_row(&self, record: &Value) -> Result<Value, String> {
         let directory = self
             .record_path
@@ -297,6 +298,7 @@ impl Host {
             if record["exit_code"] == 0 {
                 let trailers = self.git(&[
                     "log",
+                    "--no-merges",
                     "--format=%(trailers:key=Plan-Item,valueonly)",
                     &format!("{base}..{head}"),
                     "--",
@@ -531,82 +533,11 @@ impl Host {
     }
 }
 
-/// Thread-local stand-ins for one test that drives the real `Actions` against a fake writer
-/// turn and review seat. Nothing is installed by default, so other tests use the real path.
 #[cfg(test)]
-pub(super) mod test_seam {
-    use std::cell::RefCell;
-
-    thread_local! {
-        static TURN: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
-        static REVIEW: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
-    }
-
-    pub(crate) struct StandIns(Option<Vec<String>>, Option<Vec<String>>);
-
-    impl Drop for StandIns {
-        fn drop(&mut self) {
-            TURN.with(|slot| *slot.borrow_mut() = self.0.take());
-            REVIEW.with(|slot| *slot.borrow_mut() = self.1.take());
-        }
-    }
-
-    /// Scope each thread-local stand-in to the fixture that owns it.
-    pub(super) fn install(turn: Option<Vec<String>>, review: Option<Vec<String>>) -> StandIns {
-        StandIns(
-            TURN.with(|slot| slot.replace(turn)),
-            REVIEW.with(|slot| slot.replace(review)),
-        )
-    }
-
-    pub(super) fn turn() -> Option<Vec<String>> {
-        TURN.with(|slot| slot.borrow().clone())
-    }
-
-    pub(super) fn review() -> Option<Vec<String>> {
-        REVIEW.with(|slot| slot.borrow().clone())
-    }
-}
-
+#[path = "native_writer_host_test_seam.rs"]
+pub(super) mod test_seam;
 #[cfg(test)]
-fn run_turn_stand_in(
-    host: &Host,
-    argv: &[String],
-    session: Option<&str>,
-) -> Result<String, String> {
-    let mut command = host.command(&argv[0]);
-    command
-        .args(&argv[1..])
-        .current_dir(&host.cwd)
-        .env("PLANGRAPH_STAND_IN_SESSION", session.unwrap_or(""));
-    let output = command.output().map_err(|error| error.to_string())?;
-    if !output.status.success() {
-        return Err(format!("turn stand-in failed ({})", output.status));
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .rev()
-        .find_map(|line| line.trim().strip_prefix("SESSION: ").map(str::to_owned))
-        .ok_or_else(|| "turn stand-in printed no SESSION line".into())
-}
-
-#[cfg(test)]
-fn run_review_stand_in(host: &Host, argv: &[String], head: &str) -> Result<Value, String> {
-    let mut command = host.command(&argv[0]);
-    command
-        .args(&argv[1..])
-        .current_dir(&host.cwd)
-        .env("PLANGRAPH_STAND_IN_REVIEW_HEAD", head);
-    let output = command.output().map_err(|error| error.to_string())?;
-    if !output.status.success() {
-        return Err(format!("review stand-in failed ({})", output.status));
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .rev()
-        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-        .ok_or_else(|| "review stand-in printed no JSON".into())
-}
+use test_seam::{run_review_stand_in, run_turn_stand_in};
 
 impl Driver for Host {
     /// Query the shared ledger on the host that owns this writer.
@@ -635,6 +566,7 @@ impl Driver for Host {
     fn prepare_hooks(&mut self) -> Result<(), String> {
         self.install_writer_hooks()
     }
+    /// Fetch main and merge it into the writer branch, binding a refresh commit to its run.
     fn refresh_base(&mut self) -> Result<String, String> {
         let _guard = crate::writer_control::mutation_guard(&self.record_path)?;
         self.git(&[
@@ -643,7 +575,14 @@ impl Driver for Host {
             "+refs/heads/main:refs/remotes/origin/main",
         ])?;
         // Preserve writer commits and dirty files: conflicts fail closed for the orchestrator.
-        self.git(&["merge", "--no-edit", "origin/main"])?;
+        let items = crate::native_writer_scope::trailer_keys(&self.record_path, &self.brief)?;
+        let mut args = vec!["merge", "--no-edit", "--no-log", "origin/main"];
+        let message;
+        if let Some(item) = items.first() {
+            message = format!("Merge origin/main\n\nPlan-Item: {item}");
+            args.extend(["-m", &message]);
+        }
+        self.git(&args)?;
         self.git(&["rev-parse", "origin/main"])
     }
     fn prepare_review(&mut self, head: &str) -> Result<Option<native_writer::ReviewBase>, String> {

@@ -209,7 +209,7 @@ fn start(
             .collect::<Result<_, _>>()?
     };
     let result = (|| {
-        let revisions = service.confirm(items, &claimant, &grants)?;
+        let revisions = Services::admission_revisions(items, &claimant, &grants)?;
         let receipt = Receipt {
             common: Common {
                 schema: chain_record::SCHEMA,

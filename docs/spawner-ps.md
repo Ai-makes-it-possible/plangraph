@@ -65,6 +65,7 @@ A discontinuous page keeps its previous cursor. A final page, including an
 empty one, records the host's current watermark. Top-level adapter failures
 carry their reported reason in PS and the daemon log.
 Installed queries and MCP read this projection while the daemon owns it.
+An immediate result can show `unknown` until the daemon publishes a valid page.
 A standalone query can advance the cursor within its own 15-second ceiling.
 Origin receipts remain quarantined while awaiting valid owner evidence.
 A terminal owner row settles the local receipt. Its saved end survives an

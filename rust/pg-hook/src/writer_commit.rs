@@ -92,19 +92,11 @@ pub fn check(
     let tree = git(&["write-tree"])?;
     whitespace(&tree)?;
     let assigned: Vec<String> = serde_json::from_str(allowed).map_err(|e| e.to_string())?;
-    let items = trailers
-        .iter()
-        .filter_map(|trailer| pg_worker_core::writer_publish::plan_item_trailer(trailer))
-        .map(|(_, item)| item)
-        .collect::<Vec<_>>();
-    if !assigned.is_empty() && items.is_empty() {
-        return Err("missing Plan-Item trailer".into());
-    }
-    for item in items {
-        if !assigned.iter().any(|key| key == item) {
-            return Err(format!("Plan-Item outside writer brief: {item}"));
-        }
-    }
+    pg_worker_core::writer_publish::validate_plan_item_trailers(
+        trailers.iter().map(String::as_str),
+        &assigned,
+    )
+    .map_err(|error| error.to_string())?;
     let base = git(&["rev-parse", "HEAD"])?;
     let head = staged_tip(&tree, Some(&base), message)?;
     check_language(&head)?;

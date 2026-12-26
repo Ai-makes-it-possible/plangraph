@@ -140,7 +140,7 @@ impl Services {
                 return Err("launcher claim has been released".into());
             }
             let grants = Self::admitted_grants(&admission, items)?;
-            self.confirm(items, &admission.detail.claimant, &grants)?;
+            Self::confirm(items, &admission.detail.claimant, &grants)?;
             return Self::claim_digest(&grants);
         }
         let grants = match self.read_claim()? {
@@ -270,6 +270,7 @@ impl Services {
         }
     }
 
+    /// Check an admitted lease or renew the epochs of a standalone batch claim.
     pub(super) fn renew(&self, items: &[String], claim: &Claim) -> Result<(), String> {
         if let Some(admission) = self.read_admission()? {
             if admission.common.state != "admitted" {
@@ -279,9 +280,7 @@ impl Services {
             if claim.claim != Self::claim_digest(&grants)?.claim {
                 return Err("saved epoch receipt differs from the batch claim".into());
             }
-            return self
-                .confirm(items, &admission.detail.claimant, &grants)
-                .map(|_| ());
+            return Self::confirm(items, &admission.detail.claimant, &grants);
         }
         let Some(ClaimRecord::Held { grants }) = self.read_claim()? else {
             return Err("saved batch claim unavailable".into());

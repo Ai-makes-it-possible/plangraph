@@ -14,7 +14,23 @@ impl Services {
 
     /// Verify the live holder and epoch for every admitted item without renewing the lease.
     pub(in super::super) fn confirm(
-        &self,
+        items: &[String],
+        claimant: &str,
+        grants: &[Grant],
+    ) -> Result<(), String> {
+        if items.len() != grants.len() {
+            return Err("claim roster length differs".into());
+        }
+        let read = pg_spawnd::lane_keeper::login().ok_or("PG_URL is required to confirm claims")?;
+        items.iter().zip(grants).try_for_each(|(key, grant)| {
+            let row = read(pg_spawnd::lane_claim::Verb::Show(key))?;
+            live_grant(Some(&row), key, claimant, grant)?;
+            Ok(())
+        })
+    }
+
+    /// Read each item's revision and validate its grant in the same live Keeper snapshot.
+    pub(in super::super) fn admission_revisions(
         items: &[String],
         claimant: &str,
         grants: &[Grant],
@@ -22,29 +38,18 @@ impl Services {
         if items.len() != grants.len() {
             return Err("claim roster length differs".into());
         }
+        let snapshot = pg_spawnd::lane_keeper::claim_snapshot()?;
+        let rows = snapshot["items"]
+            .as_array()
+            .ok_or("Keeper snapshot missing items")?;
         items
             .iter()
             .zip(grants)
             .map(|(key, grant)| {
-                let mut show = self.keeper("show");
-                show.arg(key);
-                let (code, row) = invoke(show, 15, None, "show live claim")?;
-                if code != 0
-                    || key != &grant.key
-                    || row["key"] != *key
-                    || row["epoch"] != grant.epoch
-                    || row["claimed_by"] != claimant
-                    || row["state"] != "claimed"
-                    || !current_lease(&row)
-                {
-                    return Err(format!(
-                        "Keeper claim on {key} does not match the admitted claimant and epoch"
-                    ));
-                }
-                row["revision"]
+                let row = rows.iter().find(|row| row["key"] == *key);
+                live_grant(row, key, claimant, grant)?["updated_at"]
                     .as_str()
-                    .or_else(|| row["updated_at"].as_str())
-                    .filter(|text| !text.is_empty())
+                    .filter(|text| !text.trim().is_empty())
                     .map(str::to_owned)
                     .ok_or_else(|| format!("Keeper did not return a revision for {key}"))
             })
@@ -101,4 +106,22 @@ impl Services {
             claim: key(&encoded),
         })
     }
+}
+
+/// Require the item identity, claimant and epoch to match a currently held lease.
+fn live_grant<'a>(
+    row: Option<&'a Value>,
+    key: &str,
+    claimant: &str,
+    grant: &Grant,
+) -> Result<&'a Value, String> {
+    row.filter(|row| {
+        key == grant.key
+            && row["key"] == key
+            && row["epoch"] == grant.epoch
+            && row["claimed_by"] == claimant
+            && row["state"] == "claimed"
+            && current_lease(row)
+    })
+    .ok_or_else(|| format!("Keeper claim on {key} does not match the admitted claimant and epoch"))
 }
