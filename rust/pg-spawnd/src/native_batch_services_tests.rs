@@ -16,6 +16,7 @@ fn fixture(path: &Path) -> Services {
         claim_path: path.join("claim.json"),
         ci: path.join("ci"),
         train: path.join("train"),
+        adoption: None,
     }
 }
 
@@ -65,52 +66,25 @@ fn native_batch_claim_replays_and_releases_only_acknowledged_epochs() {
     let dir = tempfile::tempdir().unwrap();
     let services = fixture(dir.path());
     write_private_executable(dir.path().join("pg"), format!(
-        "#!/bin/sh\ncase \"$1\" in\nclaim-batch)\n  test -s claim-attempt || exit 98\n  printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" >> claim-keys\n  if [ ! -e delivered ]; then printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" > delivered; exit 1; fi\n  if [ \"$PG_IDEMPOTENCY_KEY\" = \"$(cat delivered)\" ]; then\n    printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}},{{\"key\":\"demo:TWO\",\"error\":\"denied\"}}]}}'; exit 2\n  fi\n  printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":18,\"lease_until\":\"{LEASE}\"}},{{\"key\":\"demo:TWO\",\"epoch\":19,\"lease_until\":\"{LEASE}\"}}]}}';;\nrelease) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released; printf '{{}}\\n';;\n*) exit 99;;\nesac\n",
+        "#!/bin/sh\n         case \"$1\" in\n         claim-batch) printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" >> claim-keys; test -e delivered || {{ touch delivered; exit 1; }}; \
+         printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}},{{\"key\":\"demo:TWO\",\"error\":\"denied\"}}]}}'; exit 2;;\n         release) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released; printf '{{}}\\n';;\n         *) exit 99;;\n         esac\n",
     ));
-    let attempts = dir.path().join("claim-attempt");
     let items = vec!["demo:ONE".into(), "demo:TWO".into()];
-    assert!(services
-        .claim_new(&items, &attempts, 120)
-        .unwrap_err()
-        .contains("unknown"));
+    assert!(services.claim(&items).unwrap_err().contains("unknown"));
     assert!(!dir.path().join("released").exists());
+    assert!(services.claim(&items).unwrap_err().contains("refused"));
     assert!(services
-        .claim_new(&items, &attempts, 120)
+        .claim(&items)
         .unwrap_err()
-        .contains("refused"));
-    let grants = services.claim_new(&items, &attempts, 120).unwrap();
-    assert_eq!(
-        grants.iter().map(|grant| grant.epoch).collect::<Vec<_>>(),
-        [18, 19]
-    );
+        .contains("previously refused"));
     assert_eq!(
         fs::read_to_string(dir.path().join("released")).unwrap(),
         "demo:ONE 17\n"
     );
     let keys = fs::read_to_string(dir.path().join("claim-keys")).unwrap();
     let keys: Vec<_> = keys.lines().collect();
-    assert_eq!(keys.len(), 3);
+    assert_eq!(keys.len(), 2);
     assert_eq!(keys[0], keys[1]);
-    assert_ne!(keys[1], keys[2]);
-}
-
-#[test]
-/// A claim lost between admission and acquisition identifies the live Keeper claim.
-fn batch_claim_collision_identifies_the_holder_without_a_run_receipt() {
-    let dir = tempfile::tempdir().unwrap();
-    let services = fixture(dir.path());
-    write_private_executable(dir.path().join("pg"), format!(
-        "#!/bin/sh\n         case \"$1\" in\n         claim-batch) printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"error\":\"conflict\",\"msg\":\"demo:ONE already claimed\"}}]}}'; exit 2;;\n         show) test \"$3\" = demo:ONE || exit 98; printf '%s\\n' '{{\"key\":\"demo:ONE\",\"state\":\"claimed\",\"claimed_by\":\"fixture-holder\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}}';;\n         *) exit 99;;\n         esac\n",
-    ));
-    let error = services
-        .claim_new(&["demo:ONE".into()], &dir.path().join("claim-attempt"), 120)
-        .unwrap_err();
-    assert_eq!(
-        error,
-        format!(
-            "lane_collision: demo:ONE is held by claim of fixture-holder (epoch 17, lease until {LEASE}, run not known yet)"
-        )
-    );
 }
 
 #[test]
@@ -123,12 +97,9 @@ fn refused_release_falls_back_to_the_keeper_show_verb_without_flags() {
     let items = vec!["demo:ONE".into()];
     // The epoch already advanced, so `release` refuses; `show` must confirm the release
     // without the `--live` flag the keeper CLI does not have.
-    let attempts = dir.path().join("claim-attempt");
-    assert!(services
-        .claim_new(&items, &attempts, 120)
-        .unwrap_err()
-        .contains("refused"));
-    assert_eq!(fs::read_to_string(attempts).unwrap(), "2");
+    assert!(services.claim(&items).unwrap_err().contains("refused"));
+    let claim: Value = serde_json::from_slice(&fs::read(&services.claim_path).unwrap()).unwrap();
+    assert_eq!(claim["status"], "refused");
 }
 
 #[test]
@@ -142,11 +113,11 @@ fn a_saved_held_claim_is_renewed_through_the_keeper_heartbeat() {
         key: "demo:ONE".into(),
         epoch: 17,
     }];
-    fs::write(
-        &services.claim_path,
-        json!({"status":"held", "grants":grants}).to_string(),
-    )
-    .unwrap();
+    services
+        .save_claim(&ClaimRecord::Held {
+            grants: grants.clone(),
+        })
+        .unwrap();
     let items = vec!["demo:ONE".into()];
     let claim = services.claim(&items).unwrap();
     services.renew(&items, &claim).unwrap();

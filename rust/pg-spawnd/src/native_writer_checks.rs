@@ -39,9 +39,6 @@ pub(super) fn fast_checks_through_infra(
         if failure == STOPPED {
             return Err((10, STOPPED.into()));
         }
-        if failure.starts_with("gate timed out:") {
-            return Err((7, failure));
-        }
         if exit_of(7, &failure) == LEASE_SPENT {
             return Err((LEASE_SPENT, failure));
         }

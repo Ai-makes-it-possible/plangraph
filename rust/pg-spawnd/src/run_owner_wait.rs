@@ -1,10 +1,7 @@
 //! Poll run records within a shared deadline, reusing each owner view within a pass.
 use super::{settled, View, QUERY_BUDGET};
 use crate::{errors::ToolError, records};
-use pg_worker_core::run::{
-    record::{run_dir, valid_run_id},
-    review_signal::is_origin_copy,
-};
+use pg_worker_core::run::{record::valid_run_id, review_signal::is_origin_copy};
 use serde_json::Value;
 use std::{
     collections::HashSet,
@@ -46,23 +43,7 @@ impl<'a> Pass<'a> {
                     .min(QUERY_BUDGET),
             )
         });
-        let record = records::read_local_record(self.state, id)?;
-        let projected = view.project(record.clone());
-        if !settled(&projected) && self.began.elapsed() < self.budget {
-            super::polling::request_refresh(self.state);
-        }
-        if let Ok(directory) = run_dir(self.state, id) {
-            return Ok(super::polling::settle(
-                self.state,
-                &directory.join("record.json"),
-                &record,
-                projected,
-                self.budget
-                    .saturating_sub(self.began.elapsed())
-                    .min(QUERY_BUDGET),
-            ));
-        }
-        Ok(projected)
+        Ok(view.project(records::read_local_record(self.state, id)?))
     }
 
     /// Follow completed continuations using the same owner view and detect cycles.
@@ -177,7 +158,6 @@ fn spawn_pending(row: &Value) -> bool {
             && !settled(row)
             && (row["status"] == "running"
                 || row["run_kind"] == "native-codex"
-                || row["receipt_outstanding"] == true
                 || row.get("ended").is_some()
                 || row["status"] == "unknown")
 }

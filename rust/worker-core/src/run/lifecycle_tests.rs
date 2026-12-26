@@ -1,20 +1,5 @@
 use super::*;
 
-/// Chain receipts wake journal consumers even when the run projection is unchanged.
-#[test]
-fn chain_update_advances_the_lifecycle_cursor() {
-    let state = tempfile::tempdir().unwrap();
-    let path = state.path().join("runs/run-chain/record.json");
-    let record = json!({"run_id":"run-chain", "run_kind":"native-codex", "status":"running"});
-    publish(state.path(), &path, &record).unwrap();
-    publish(state.path(), &path, &record).unwrap();
-    assert_eq!(page(state.path(), 0).unwrap()["next_cursor"], 1);
-    chain_changed(state.path(), "run-chain").unwrap();
-    let update = page(state.path(), 1).unwrap();
-    assert_eq!(update["next_cursor"], 2);
-    assert_eq!(update["rows"][0]["run_id"], "run-chain");
-}
-
 /// Admission timeout owns the final outcome after a successful stop in either publisher.
 #[test]
 fn admission_timeout_survives_a_late_runner_write() {

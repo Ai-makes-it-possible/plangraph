@@ -110,6 +110,7 @@ pub struct Write {
 pub struct Vote {
     pub head: String,
     pub basis: Value,
+    pub writer_families: Vec<String>,
     pub seats: Vec<Seat>,
     pub waiting: Vec<WaitingSeat>,
 }
@@ -119,6 +120,7 @@ pub struct Seat {
     pub computer: String,
     pub run_id: String,
     pub served_family: String,
+    pub served_model: String,
     pub from: String,
     pub through: String,
     pub verdict: String,
@@ -199,7 +201,58 @@ macro_rules! step {
 
 step!(Pick, "pick.json", "picked");
 step!(Write, "write.json", "saved", "checked");
-step!(Vote, "vote.json", "accepted");
+impl Step for Vote {
+    const FILE: &'static str = "vote.json";
+    const GOOD: &'static [&'static str] = &["accepted"];
+
+    /// Bind every completed seat and wait to the same full review range.
+    fn valid(&self, common: &Common) -> bool {
+        let base = self.basis["base"].as_str();
+        let mut families = BTreeSet::new();
+        commit_id(&self.head)
+            && base.is_some_and(|base| commit_id(base) && base != self.head)
+            && self.basis["head"] == self.head
+            && !self.writer_families.is_empty()
+            && self.writer_families.iter().all(|family| nonblank(family))
+            && self.seats.len() <= 2
+            && self.seats.iter().all(|seat| {
+                nonblank(&seat.computer)
+                    && record::valid_run_id(&seat.run_id)
+                    && nonblank(&seat.served_family)
+                    && nonblank(&seat.served_model)
+                    && !self.writer_families.contains(&seat.served_family)
+                    && families.insert(&seat.served_family)
+                    && Some(seat.from.as_str()) == base
+                    && seat.through == self.head
+                    && matches!(seat.verdict.as_str(), "ACCEPT" | "REQUEST_CHANGES")
+            })
+            && match common.state.as_str() {
+                "accepted" => {
+                    !self.seats.is_empty()
+                        && self.waiting.is_empty()
+                        && self
+                            .seats
+                            .iter()
+                            .all(|seat| seat.verdict == "ACCEPT" && seat.high == 0)
+                }
+                "request_changes" => {
+                    self.waiting.is_empty()
+                        && self
+                            .seats
+                            .iter()
+                            .any(|seat| seat.verdict == "REQUEST_CHANGES")
+                }
+                "waiting" => {
+                    !self.waiting.is_empty()
+                        && self
+                            .waiting
+                            .iter()
+                            .all(|seat| nonblank(&seat.seat) && nonblank(&seat.reason))
+                }
+                _ => false,
+            }
+    }
+}
 impl Step for Landing {
     const FILE: &'static str = "landing.json";
     const GOOD: &'static [&'static str] = &["handed over"];
@@ -295,6 +348,24 @@ fn directory(state: &Path, run: &str) -> io::Result<PathBuf> {
 
 /// Read one bounded receipt. An invalid file never counts as a missing or complete step.
 pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> {
+    read_receipt(state, run, None)
+}
+
+/// Read a local receipt or require the named provenance recorded by the daemon.
+pub fn read_bound<T: Step>(
+    state: &Path,
+    run: &str,
+    fetched_owner: Option<&str>,
+) -> io::Result<Option<Receipt<T>>> {
+    read_receipt(state, run, Some(fetched_owner))
+}
+
+/// Parse the same bounded bytes for both the typed receipt and optional owner check.
+fn read_receipt<T: Step>(
+    state: &Path,
+    run: &str,
+    owner: Option<Option<&str>>,
+) -> io::Result<Option<Receipt<T>>> {
     use std::io::Read;
     let path = directory(state, run)?.join(T::FILE);
     let file = match record_file::open_record(&path) {
@@ -304,11 +375,50 @@ pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> 
     };
     let mut bytes = Vec::new();
     file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-    let row: Receipt<T> = (bytes.len() as u64 <= MAX_BYTES)
-        .then(|| serde_json::from_slice(&bytes))
-        .ok_or_else(|| io::Error::other("chain record exceeds size limit"))??;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(io::Error::other("chain record exceeds size limit"));
+    }
+    if let Some(expected) = owner {
+        let value: Value = serde_json::from_slice(&bytes)?;
+        let mismatch = match expected {
+            Some(host) => value["fetched_from"].as_str() != Some(host),
+            None => value.get("fetched_from").is_some(),
+        };
+        if mismatch {
+            return Err(io::Error::other("chain receipt owner unverified"));
+        }
+    }
+    let row = serde_json::from_slice(&bytes)?;
     validate(&row, run)?;
     Ok(Some(row))
+}
+
+/// Read an owner-bound vote, checking any head already observed on the writer record.
+pub fn review_vote(state: &Path, writer: &Value) -> io::Result<Option<Receipt<Vote>>> {
+    let run = writer["run_id"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("writer run id is missing"))?;
+    let owner = if super::review_signal::is_origin_copy(writer) {
+        Some(
+            writer["host"]
+                .as_str()
+                .filter(|host| nonblank(host))
+                .ok_or_else(|| io::Error::other("writer run owner is missing"))?,
+        )
+    } else {
+        None
+    };
+    let vote = read_bound::<Vote>(state, run, owner)?;
+    let head = writer["final_head"]
+        .as_str()
+        .or(writer["head_sha"].as_str());
+    if vote.as_ref().is_some_and(|vote| match head {
+        Some(head) => vote.detail.head != head,
+        None => owner.is_none(),
+    }) {
+        return Err(io::Error::other("chain vote names another head"));
+    }
+    Ok(vote)
 }
 
 /// Publish an entire receipt once. Changes require exactly the next attempt for this run.
@@ -319,7 +429,7 @@ pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
     record_io::ensure_private_dir(&dir)?;
     let _lock = crate::lockfile::lock_for(&dir.join("lock"), Duration::from_secs(3))
         .map_err(io::Error::other)?;
-    let attempt = if let Some(previous) = read::<T>(state, run)? {
+    let attempt = if let Some(previous) = read_bound::<T>(state, run, None)? {
         if &previous == receipt {
             return Ok(());
         }

@@ -5,7 +5,6 @@ Host sync installs `plangraph-spawn` beside `pg-spawnd` in the user bin director
 The `runstate_generation` fixture installs the launcher from a disposable worker release. Its checkout carries the unit files selected by the real deployment manifest. The fixture supplies the host-sync policy and environment file so release readback can verify timer enablement recorded by a local systemd stand-in. Families that require other site inputs can remain withheld. Its `systemctl` stand-in lists no failed units, because the release asks for retired units that systemd still holds as failed.
 
 Use `plangraph-spawn --state PATH status RUN_ID`, `wait RUN_ID`, `ps`, or `result RUN_ID` to read run metadata. For remote origin receipts these commands use the executing host's lifecycle journal, including for research runs without an item or a placed checkout. Wait follows a completed run's continuation within the original timeout. The checkout entry `tools/plangraph-spawn` and the Python module remain available for explicit compatibility use. Installed `spawn --wait SECONDS` uses the legacy adapter to admit work, then follows the admitted receipt with the Rust wait. See [Cross-host ps](../spawner-ps.md#owner-projection) for the owner cursor and outage behavior. The compatibility path starts `spawn`, `recheck` and `probe` at [agent priority](run-priority.md); read-only queries keep the caller's.
-Blocking spawn, wait and result print the saved failure diagnostic on stderr and return the JSON record on stdout. The adapter resolves its sources from the installed checkout or host registry when the caller has no `PYTHONPATH`.
 Never use `pgrep -f` wait loops, including in writer/seat briefs: they can match
 the waiting shell itself. Wait reads atomic run records, not process names;
 its timeout stops waiting, not the writer. Process waits use `plangraph wait-pid`
@@ -22,6 +21,10 @@ substring (no longer matched under `pgrep -x --`) with a systemd unit name
 (`.service`/`.scope`/etc.), a `.pid` file path, or the exact process name (`comm`).
 
 ## Local review result capture
+
+The supervisor can bind a remote-free disposable checkout to the registered
+source when both contain the same pinned comparison and the checkout is clean
+at the exact head. The sealed result remains readable after checkout cleanup.
 
 For reviews pinned to a registered checkout and exact diff, the Rust supervisor
 saves the complete rendered answer when the terminal attempt supplies a serving

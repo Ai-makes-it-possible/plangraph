@@ -30,11 +30,6 @@ impl Fixture {
         cancelled["status"] = json!("cancelled");
         let adapter = state.path().join("adapter");
         pg_worker_core::executable_test_support::write_private_executable(&adapter, format!("#!/bin/sh\nprintf '%s %s\\n' \"$3\" \"$4\" >> '{}/calls'\nif [ \"$3\" = cancel ]; then printf '%s' '{}'; else printf '%s' '{}'; fi\n", state.path().display(), cancelled, response));
-        Self::start(state, record)
-    }
-
-    /// Register the receipt and adapter before the daemon starts its first owner poll.
-    fn start(state: TempDir, record: Value) -> Self {
         let config = state.path().join("config/plangraph");
         fs::create_dir_all(&config).unwrap();
         fs::write(
@@ -42,9 +37,6 @@ impl Fixture {
             r#"{"hosts":[{"name":"target","target":"fixture"}]}"#,
         )
         .unwrap();
-        let run = state.path().join("runs/run-native");
-        fs::create_dir_all(&run).unwrap();
-        fs::write(run.join("record.json"), record.to_string()).unwrap();
         let socket = state.path().join("socket");
         let child = Command::new(binary::spawnd())
             .args(["serve", "--no-scope", "--socket"])
@@ -52,7 +44,7 @@ impl Fixture {
             .arg("--state")
             .arg(state.path())
             .env("XDG_CONFIG_HOME", state.path().join("config"))
-            .env("PG_SPAWND_ADAPTER", state.path().join("adapter"))
+            .env("PG_SPAWND_ADAPTER", &adapter)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -60,6 +52,9 @@ impl Fixture {
         let guard = ChildGuard { child };
         let mut client = McpClient::connect(&socket);
         client.initialize();
+        let run = state.path().join("runs/run-native");
+        fs::create_dir_all(&run).unwrap();
+        fs::write(run.join("record.json"), record.to_string()).unwrap();
         Self {
             state,
             _guard: guard,
@@ -84,19 +79,17 @@ impl Fixture {
     }
 }
 #[test]
-/// Result reads the daemon's current snapshot after it has consumed both pages.
 fn native_mcp_result_refreshes_target_receipt() {
-    let state = TempDir::new();
-    let record = json!({"run_id":"run-native","run_kind":"native-codex","host":"target",
-        "status":"running","overflow_remote":true});
+    let mut fixture = Fixture::new(true, "completed");
     let row = json!({
         "seq":1,"run_id":"run-native","status":"completed","ended":2,
         "run_kind":"native-codex","final_head":"final-head","exit_code":0
     });
-    let completed = json!({"hosts":{"target":{"rows":[row],"next_cursor":1,"more":true}}});
+    let completed = json!({"hosts":{"target":{"rows":[row],"next_cursor":1,"more":false}}});
     let current = json!({"hosts":{"target":{"rows":[],"next_cursor":1,"more":false}}});
-    pg_worker_core::executable_test_support::write_private_executable(
-        state.path().join("adapter"),
+    let adapter = fixture.state.path().join("adapter");
+    fs::write(
+        &adapter,
         format!(
             r#"#!/bin/sh
 set -eu
@@ -108,9 +101,8 @@ case "$5" in
 esac
 "#
         ),
-    );
-    let mut fixture = Fixture::start(state, record);
-    common::wait_for_owner_cursor(fixture.state.path(), "target", 1);
+    )
+    .unwrap();
     let result = fixture.call("result", false);
     assert_eq!(result["status"], "completed");
     assert_eq!(result["head_sha"], "final-head");
@@ -118,13 +110,9 @@ esac
     let verbose = fixture.call("result", true);
     assert_eq!(verbose["status"], "completed");
     assert_eq!(verbose["final_head"], "final-head");
-    let calls = fs::read_to_string(fixture.state.path().join("calls")).unwrap();
-    let mut cursors = calls.lines();
-    assert_eq!(cursors.next(), Some(r#"{"hosts":{}}"#));
-    assert_eq!(cursors.next(), Some(r#"{"hosts":{"target":1}}"#));
-    assert!(
-        cursors.all(|line| line == r#"{"hosts":{"target":1}}"#),
-        "{calls}"
+    assert_eq!(
+        fs::read_to_string(fixture.state.path().join("calls")).unwrap(),
+        "{\"hosts\":{}}\n{\"hosts\":{\"target\":1}}\n"
     );
 }
 #[test]

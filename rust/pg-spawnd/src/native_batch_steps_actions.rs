@@ -1,4 +1,6 @@
 //! Adapt the native writer and review seat to the saved batch runner.
+#[path = "native_batch_review.rs"]
+mod batch_review;
 #[path = "native_batch_steps_replay.rs"]
 mod replay;
 
@@ -39,7 +41,6 @@ impl CommandRunner for AdmittedTools {
             .env_remove("GH_REPO")
             // A batch push holds the control lock: its hook never waits there for a lease.
             .env(pg_worker_core::cargo_lease_wait::BOUND_ENV, "0");
-        super::python::apply(&mut cmd, dir, &self.0, true);
         let (code, stdout, stderr) = crate::adapter::run_command(cmd, Duration::from_secs(120))
             .map_err(|error| error.into_error_data().message.into_owned())?;
         if code != 0 {
@@ -120,21 +121,13 @@ impl Actions {
         let sample = disk_free(&mut self.host)?;
         self.require_disk(sample)?;
         let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
-        if self.record["base_admitted"] == true && self.host.cwd.is_dir() {
-            self.host.verify_reserved_checkout(base)?;
-        } else {
-            self.host.prepare_at(Some(base))?;
-        }
+        self.host.prepare_at(Some(base))?;
         // Worktree creation can consume disk after admission, exactly as in the native driver.
         let sample = disk_free(&mut self.host)?;
         self.require_disk(sample)?;
         self.record["base_admitted"] = json!(true);
         self.record["admitted_base_sha"] = json!(base);
         self.host.save(&self.record)?;
-        drop(_guard);
-        if self.services.claim_path.ends_with("admission.json") {
-            self.host.reserve_writer_branch()?;
-        }
         Ok(Worktree {
             worktree: self
                 .host
@@ -199,12 +192,11 @@ impl Actions {
     fn turn(&mut self, session: Option<&str>, prompt: &str) -> Result<(String, String), String> {
         let actual = native_writer::batch_turn(&mut self.host, &mut self.record, session, prompt)
             .map_err(|(_, reason)| reason)?;
-        if actual.is_empty() || session.is_some_and(|expected| actual != expected) {
-            return Err("native turn returned another writer session".into());
-        }
-        self.host.save_writer_changes(&self.items)?;
         let head = self.clean_head(None)?;
-        if !self.host.has_commits_beyond(&self.services.base, &head)? {
+        if actual.is_empty()
+            || session.is_some_and(|expected| actual != expected)
+            || !self.host.has_commits_beyond(&self.services.base, &head)?
+        {
             return Err(
                 "native turn failed to return the bound session and a committed head".into(),
             );
@@ -267,6 +259,48 @@ impl Actions {
         Ok(run)
     }
 
+    /// Save the validated decision to the existing review checkpoint.
+    fn store_review(&mut self, head: &str, run: Value) -> Result<Review, String> {
+        let id = run["run_id"]
+            .as_str()
+            .filter(|id| valid_run_id(id))
+            .ok_or("native review did not return a run receipt")?
+            .to_owned();
+        if run["head"] != head {
+            return Err("native review returned another head".into());
+        }
+        let verdict = match run["verdict"].as_str() {
+            Some("ACCEPT") => Verdict::Accept,
+            Some("REQUEST_CHANGES")
+                if run["text"]
+                    .as_str()
+                    .is_some_and(|text| !text.trim().is_empty()) =>
+            {
+                Verdict::RequestChanges
+            }
+            _ => return Err("native reviewer did not provide an exact, actionable verdict".into()),
+        };
+        self.record["batch_review_receipts"][&id] = run.clone();
+        if matches!(verdict, Verdict::RequestChanges) {
+            let text = run["text"].as_str().ok_or("missing review findings")?;
+            native_writer::rounds::observe(
+                &mut self.host,
+                &mut self.record,
+                head,
+                "review_finding",
+                native_writer::high_med(text),
+                text,
+            )?;
+        }
+        self.save_review(run, verdict);
+        stage::reached(&mut self.record, stage::Reached::Reviewed, head);
+        self.host.save(&self.record)?;
+        Ok(Review {
+            verdict,
+            review: id,
+        })
+    }
+
     fn activate(&mut self) -> Result<(), String> {
         native_writer::clear_ended(&mut self.record, native_writer::SAVED_REOPEN_FIELDS);
         commands::mark_process(&mut self.record);
@@ -288,7 +322,7 @@ impl StepActions for Actions {
     }
 
     /// Save the terminal outcome and the last head observed in the writer checkout.
-    fn finish(&mut self, code: i32, reason: Option<&str>) -> Result<(), String> {
+    fn finish(&mut self, code: i32) -> Result<(), String> {
         if self.terminal_replay && self.record["exit_code"] == code {
             return Ok(());
         }
@@ -297,8 +331,6 @@ impl StepActions for Actions {
             self.record["final_head"] = json!(head);
         }
         self.record["status"] = json!(if code == 0 { "completed" } else { "failed" });
-        self.record["reason"] = json!(reason);
-        self.record["error"] = json!(reason);
         self.record["ended"] = json!(pg_worker_core::run::finalize::now());
         self.host.save(&self.record)
     }
@@ -367,44 +399,24 @@ impl StepActions for Actions {
         self.clean_head(Some(head))?;
         self.stamp(head, Some(stamp))?;
         let run = self.review_run(head, stamp)?;
-        let id = run["run_id"]
-            .as_str()
-            .filter(|id| valid_run_id(id))
-            .ok_or("native review did not return a run receipt")?
-            .to_owned();
-        if run["head"] != head {
-            return Err("native review returned another head".into());
-        }
-        let verdict = match run["verdict"].as_str() {
-            Some("ACCEPT") => Verdict::Accept,
-            Some("REQUEST_CHANGES")
-                if run["text"]
-                    .as_str()
-                    .is_some_and(|text| !text.trim().is_empty()) =>
-            {
-                Verdict::RequestChanges
-            }
-            _ => return Err("native reviewer did not provide an exact, actionable verdict".into()),
-        };
-        self.record["batch_review_receipts"][&id] = run.clone();
-        if matches!(verdict, Verdict::RequestChanges) {
-            let text = run["text"].as_str().ok_or("missing review findings")?;
-            native_writer::rounds::observe(
-                &mut self.host,
-                &mut self.record,
-                head,
-                "review_finding",
-                native_writer::high_med(text),
-                text,
-            )?;
-        }
-        self.save_review(run, verdict);
-        stage::reached(&mut self.record, stage::Reached::Reviewed, head);
-        self.host.save(&self.record)?;
-        Ok(Review {
-            verdict,
-            review: id,
-        })
+        self.store_review(head, run)
+    }
+
+    /// Resume the saved review without spending a step attempt on admission waits.
+    fn review_attempt(
+        &mut self,
+        head: &str,
+        stamp: &str,
+    ) -> Result<pg_spawnd::step_runner::ReviewAttempt, String> {
+        self.batch_review(head, stamp)
+    }
+
+    /// Keep a deferred writer available for batch-steps to reopen.
+    fn finish_waiting(&mut self, reason: &str) -> Result<(), String> {
+        self.record["status"] = json!("waiting");
+        self.record["reason"] = json!(reason);
+        self.record["pid"] = Value::Null;
+        self.host.save(&self.record)
     }
 
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String> {
@@ -560,13 +572,6 @@ pub(in crate::native_writer_host) mod tests {
         tools: &Path,
         base: &str,
     ) -> Services {
-        let claim_path = run.join("batch-steps-claim.json");
-        fs::write(
-            &claim_path,
-            json!({"status":"held","grants": ITEMS.map(|key| json!({"key":key,"epoch":7}))})
-                .to_string(),
-        )
-        .unwrap();
         Services {
             repo: "demo/repo".into(),
             batch: "fixture".into(),
@@ -574,9 +579,10 @@ pub(in crate::native_writer_host) mod tests {
             run_id: "run-fixture".into(),
             repo_dir: root.into(),
             tool_path: format!("{}:/usr/bin:/bin", tools.display()),
-            claim_path,
+            claim_path: run.join("batch-steps-claim.json"),
             ci: tools.join("ci"),
             train: tools.join("train"),
+            adoption: None,
         }
     }
 

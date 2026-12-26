@@ -455,6 +455,9 @@ can then review the bwrap AppArmor profile or the user namespace sysctl.
 
 ### Three-host writer and review rollout
 
+The worker serializes chain receipt times in UTC with the shared Rust record
+types. The same format is used for local evidence and owner projection.
+
 Use `hosts.json` as the source for placement. Give each target its own host
 entry, current main checkout in `repos.plangraph.root`, role-specific
 reservations, and memory floor. List the repository IDs approved for SSH
@@ -486,7 +489,7 @@ It reads `PG_HOST_ROLES`, then the `host-roles` config file, then the local
 registry entry's `env.PG_HOST_ROLES`.
 Role files, the registry, and the generated host projections share
 `${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`.
-Remote `ps` uses `genconfig sources-or-empty` for a bounded lookup of the checkout and state directory in `hosts.json`.
+Remote `ps` uses `genconfig sources-or-empty` for a bounded checkout lookup.
 The lookup checks `PATH` and the user installation and checkout release
 directories when the installed launcher has supplied no helper path.
 Restart the affected spawner units. Run

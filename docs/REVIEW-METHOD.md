@@ -134,6 +134,10 @@ evidence checks.
 
 ## Review in parts
 
+The planner refuses `review base is not an ancestor of head` before measuring
+the range. It refuses `review split exceeds 40 parts` before dispatch when the
+manifest would exceed 40 scopes, including integration scopes.
+
 A native batch review must cite a path in its reviewed diff. Paths without an
 extension count. If the writer discards a verdict as weak, its final diagnostic
 includes the first finding when one was reported.

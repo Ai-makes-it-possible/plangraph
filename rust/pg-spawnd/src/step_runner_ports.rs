@@ -3,6 +3,12 @@ use pg_worker_core::batch_steps::{
     BatchSteps, CiClass, Claim, FastChecks, Fix, Push, Review, TrainJoin, Worktree, Write,
 };
 
+/// An admitted review either decides the head or waits without consuming a step attempt.
+pub enum ReviewAttempt {
+    Decided(Review),
+    Waiting(String),
+}
+
 /// One method per step type. An `Err` is a failed attempt and carries its reason.
 pub trait StepActions {
     /// Restore action state only from the validated, bound checkpoint.
@@ -11,7 +17,12 @@ pub trait StepActions {
     }
 
     /// Record the disposition while the admitted supervisor lock is still held.
-    fn finish(&mut self, _code: i32, _reason: Option<&str>) -> Result<(), String> {
+    fn finish(&mut self, _code: i32) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Persist a waiting disposition before releasing the supervisor lock.
+    fn finish_waiting(&mut self, _reason: &str) -> Result<(), String> {
         Ok(())
     }
 
@@ -20,6 +31,10 @@ pub trait StepActions {
     fn write(&mut self, worktree: &str, brief: &str) -> Result<Write, String>;
     fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String>;
     fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String>;
+    /// Run or resume review without turning deferred admission into a failure.
+    fn review_attempt(&mut self, head: &str, stamp: &str) -> Result<ReviewAttempt, String> {
+        self.review(head, stamp).map(ReviewAttempt::Decided)
+    }
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String>;
     fn push(&mut self, head: &str, stamp: &str, review: &str) -> Result<Push, String>;
     fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String>;
@@ -37,6 +52,11 @@ pub trait StepActions {
 pub trait StageSink {
     /// Record intent when an action cannot safely be repeated after an interruption.
     fn before_attempt(&mut self, _step: &str, _index: usize, _attempt: u32) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Settle review intent after the action durably records a wait.
+    fn defer_review(&mut self) -> Result<(), String> {
         Ok(())
     }
 

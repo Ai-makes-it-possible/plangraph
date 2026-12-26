@@ -115,13 +115,6 @@ pub fn counts_against_writer_cap(row: &Value) -> bool {
         && row["overflow_remote"] != true
 }
 
-/// The dispatch adapter uses a negative exit code for a native supervisor terminated by a signal.
-pub fn native_supervisor_signalled(record: &Value) -> bool {
-    record["run_kind"] == "native-codex"
-        && record["status"] == "failed"
-        && record["exit_code"].as_i64().is_some_and(|code| code < 0)
-}
-
 /// Whether a persisted run status releases its item and worktree ownership.
 pub fn releases_ownership(status: &str) -> bool {
     !matches!(status, "limited" | "needs_input" | "orphaned") && is_terminal_status(status)

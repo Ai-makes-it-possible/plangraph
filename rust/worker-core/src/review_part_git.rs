@@ -279,6 +279,21 @@ pub fn measure_review_patches(
     measure_review_patches_and_ownership(root, base, head, scope).map(|(patches, _)| patches)
 }
 
+/// Refuse a comparison that Git would silently move to a different merge base.
+pub fn require_review_ancestor(root: &Path, base: &str, head: &str) -> Result<(), String> {
+    if !valid_sha(base) || !valid_sha(head) {
+        return Err("review requires pinned Git commits".into());
+    }
+    let mut git = command(root, &["merge-base", "--is-ancestor", base, head]);
+    let (status, _) = git_output_until(&mut git, Instant::now() + Duration::from_secs(10), 1024)
+        .map_err(|error| format!("review ancestry unavailable: {error}"))?;
+    match status.code() {
+        Some(0) => Ok(()),
+        Some(1) => Err("review base is not an ancestor of head".into()),
+        _ => Err("review ancestry unavailable".into()),
+    }
+}
+
 /// Return patches and ownership from the same pinned comparison and rename decisions.
 pub fn measure_review_patches_and_ownership(
     root: &Path,
@@ -286,25 +301,19 @@ pub fn measure_review_patches_and_ownership(
     head: &str,
     scope: Option<&[String]>,
 ) -> Result<(Vec<MeasuredPatch>, ReviewOwnership), String> {
-    if !valid_sha(base) || !valid_sha(head) {
-        return Err("review requires pinned Git commits".into());
-    }
     if scope
         .is_some_and(|scope| scope.is_empty() || !scope.iter().all(|path| valid_diff_path(path)))
     {
         return Err("invalid review path scope".into());
     }
-    let range = format!("{base}...{head}");
+    require_review_ancestor(root, base, head)?;
+    let range = format!("{base}..{head}");
     let mut diff = diff_stream(root, &range)?;
     let entries = read_entries(&mut diff)?;
     if entries.is_empty() {
         return Ok((Vec::new(), BTreeMap::new()));
     }
-    let (owners, groupable) = owners(root, &format!("{base}..{head}"))?;
-    let merge_base = read(root, &["merge-base", base, head])?;
-    let merge_base = std::str::from_utf8(&merge_base)
-        .map_err(|_| "invalid merge base")?
-        .trim();
+    let (owners, groupable) = owners(root, &range)?;
     let mut line = Vec::new();
     diff.read_until(b'\n', &mut line)
         .map_err(|error| error.to_string())?;
@@ -339,7 +348,7 @@ pub fn measure_review_patches_and_ownership(
             };
             let omitted = reason.is_some();
             let bytes = if let Some(reason) = reason {
-                summarize_patch(root, merge_base, head, &paths, reason)?
+                summarize_patch(root, base, head, &paths, reason)?
             } else {
                 patch
             };

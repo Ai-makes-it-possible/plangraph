@@ -171,6 +171,10 @@ struct Receipt<'a> {
 #[derive(Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 enum ReceiptOutcome {
+    Waiting {
+        head: String,
+        reason: String,
+    },
     Joined {
         train: String,
         manifest: String,
@@ -199,20 +203,9 @@ enum ReceiptOutcome {
 }
 
 impl ReceiptOutcome {
-    /// Terminal failure detail for the writer record and the launcher that reads it.
-    fn reason(&self) -> Option<&str> {
-        match self {
-            Self::Failed { reason, .. }
-            | Self::NotSaved { reason, .. }
-            | Self::Invalid { reason, .. } => Some(reason),
-            Self::CiRed { .. } => Some("pull request checks are red"),
-            Self::FixRoundsExhausted { .. } => Some("writer fix rounds exhausted"),
-            Self::Joined { .. } => None,
-        }
-    }
-
     fn report(outcome: Outcome) -> (i32, Self) {
         match outcome {
+            Outcome::Waiting { head, reason } => (0, Self::Waiting { head, reason }),
             Outcome::Joined { train, manifest } => (0, Self::Joined { train, manifest }),
             Outcome::CiRed { head, pr } => (3, Self::CiRed { head, pr }),
             Outcome::Failed {
@@ -283,18 +276,6 @@ pub fn dispatch_native<A: StepActions>(
     run(args, maximum_reviews, admit, out, clock)
 }
 
-/// Allow a fix round only when another review will still fit in the shared review budget.
-pub fn review_limits(maximum_reviews: u64) -> Result<Limits, Refusal> {
-    let fix_rounds = maximum_reviews
-        .checked_sub(1)
-        .and_then(|count| u32::try_from(count).ok())
-        .ok_or_else(|| Refusal::Binding("invalid writer review round limit".into()))?;
-    Ok(Limits {
-        fix_rounds,
-        ..Limits::default()
-    })
-}
-
 /// Run a parsed command after the caller's admission. The caller owns native admission and
 /// passes the shared maximum review count; no action starts until the prefix is bound.
 fn run<A: StepActions>(
@@ -305,7 +286,14 @@ fn run<A: StepActions>(
     clock: &mut dyn FnMut() -> i64,
 ) -> Result<i32, Refusal> {
     let output = |error: std::io::Error| Refusal::Output(format!("batch-steps output: {error}"));
-    let limits = review_limits(maximum_reviews)?;
+    let fix_rounds = maximum_reviews
+        .checked_sub(1)
+        .and_then(|count| u32::try_from(count).ok())
+        .ok_or_else(|| Refusal::Binding("invalid writer review round limit".into()))?;
+    let limits = Limits {
+        fix_rounds,
+        ..Limits::default()
+    };
     let files = state::Files::open(&args).map_err(Refusal::Binding)?;
     let (admitted, mut actions) = admit(&args).map_err(Refusal::Binding)?;
     let (mut runner, mut sink) = files
@@ -313,9 +301,11 @@ fn run<A: StepActions>(
         .map_err(Refusal::Binding)?;
     actions.restore(runner.steps()).map_err(Refusal::Binding)?;
     let (code, outcome) = ReceiptOutcome::report(runner.run(&mut actions, &mut sink, clock));
-    actions
-        .finish(code, outcome.reason())
-        .map_err(Refusal::Output)?;
+    match &outcome {
+        ReceiptOutcome::Waiting { reason, .. } => actions.finish_waiting(reason),
+        _ => actions.finish(code),
+    }
+    .map_err(Refusal::Output)?;
     let receipt = Receipt {
         batch_key: &args.batch_key,
         steps: &sink.log.path,

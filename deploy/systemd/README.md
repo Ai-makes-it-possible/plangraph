@@ -401,7 +401,7 @@ must import the launch module and refuse an empty request;
 executable by the daemon's user) and the gateway URL and a nonblank management
 credential. It reaches only a socket in a private folder served by the same
 user, and one 10 s deadline covers the exchange. The adapter questions leave no
-bytecode in the checkout. The default adapters locate the installed checkout or use the host registry to resolve their import source. The receipt on stdout holds a
+bytecode in the checkout. The receipt on stdout holds a
 status, check names, states and the running version, to which the client adds
 the serving process id (`pid`). It exits 0 when `ready`, 1
 when `unready` and 2 when no daemon answers (`absent`); `--receipt` exits 0 for

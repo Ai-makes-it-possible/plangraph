@@ -27,6 +27,7 @@ struct Script {
     green: bool,
     stamp: &'static str,
     fixes: u8,
+    review_wait: Option<String>,
 }
 
 impl Script {
@@ -84,6 +85,14 @@ impl StepActions for Script {
             verdict,
             review: format!("review-{}", &head[..2]),
         })
+    }
+    /// Simulate one unavailable review before the same head gets a seat.
+    fn review_attempt(&mut self, head: &str, stamp: &str) -> Result<ReviewAttempt, String> {
+        if let Some(reason) = self.review_wait.take() {
+            self.enter("review")?;
+            return Ok(ReviewAttempt::Waiting(reason));
+        }
+        self.review(head, stamp).map(ReviewAttempt::Decided)
     }
     fn fix(&mut self, _: &str, _: &str, _: &str) -> Result<Fix, String> {
         self.enter("fix")?;
@@ -332,6 +341,39 @@ fn a_recorded_prefix_resumes_without_repeating_its_steps() {
         "the two failed pushes of the prefix count"
     );
     resumed.steps().validate().unwrap();
+}
+
+#[test]
+/// A wait does not consume an attempt or reopen the writer's turn.
+fn a_waiting_review_resumes_on_the_saved_head() {
+    let mut runner = Runner::new(inputs(), Limits::default());
+    let mut first = Script::new(&[]);
+    first.review_wait = Some("no free reader".into());
+    let out = runner.run(&mut first, &mut Rows::default(), &mut tick());
+    assert_eq!(
+        out,
+        Outcome::Waiting {
+            head: HEAD.into(),
+            reason: "no free reader".into()
+        }
+    );
+    assert_eq!(
+        names(&runner),
+        ["claim", "worktree", "write", "fast_checks"]
+    );
+    let checkpoint = serde_json::to_vec(runner.steps()).unwrap();
+    let mut resumed = Runner::resume(
+        inputs(),
+        Limits::default(),
+        serde_json::from_slice(&checkpoint).unwrap(),
+    )
+    .unwrap();
+    let mut second = Script::new(&[]);
+    let out = resumed.run(&mut second, &mut Rows::default(), &mut tick());
+    assert!(matches!(out, Outcome::Joined { .. }));
+    assert_eq!(second.calls, ["review", "push", "ci_class", "train_join"]);
+    assert_eq!(resumed.steps().rows[4].stage.attempt, 1);
+    assert!(matches!(&resumed.steps().rows[4].step, Step::Review { head, .. } if head == HEAD));
 }
 
 #[test]

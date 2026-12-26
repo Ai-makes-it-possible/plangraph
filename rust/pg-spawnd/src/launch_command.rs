@@ -33,7 +33,6 @@ impl LaunchAdapter {
             return Ok(Command::new(program));
         }
         let mut cmd = Command::new(&self.python);
-        crate::adapter::apply_python_source(&mut cmd);
         cmd.args(["-m", "plangraph.spawner.cli", "--state"])
             .arg(state)
             .arg("launch-spec");

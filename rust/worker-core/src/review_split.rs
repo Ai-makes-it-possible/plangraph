@@ -212,7 +212,9 @@ pub use integration::add_integration_parts;
 mod git_plan;
 #[path = "review_part_plan.rs"]
 mod part_plan;
-pub use git_plan::{measure_review_patches, measure_review_patches_and_ownership};
+pub use git_plan::{
+    measure_review_patches, measure_review_patches_and_ownership, require_review_ancestor,
+};
 #[cfg(unix)]
 pub use part_client::has_result_handle;
 pub use part_plan::{
@@ -604,3 +606,6 @@ mod tests {
         assert_eq!(banner.lines().count(), 2, "{banner:?}");
     }
 }
+#[cfg(test)]
+#[path = "review_range_guard_tests.rs"]
+mod range_guard_tests;

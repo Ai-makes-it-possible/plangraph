@@ -1,10 +1,7 @@
 //! The batch's existing Keeper CLI and exact-tuple executable provider boundaries.
 use pg_worker_core::{
     batch_steps::{CiClass, Claim, Classification, TrainJoin},
-    run::{
-        chain_record::{self, Admission, Receipt},
-        record_io::atomic_write_private,
-    },
+    run::record_io::atomic_write_private,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -18,14 +15,15 @@ use std::{
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Grant {
-    pub(super) key: String,
-    pub(super) epoch: u64,
+    key: String,
+    epoch: u64,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 enum ClaimRecord {
     Held { grants: Vec<Grant> },
+    Refused,
 }
 
 pub(super) struct Services {
@@ -38,32 +36,11 @@ pub(super) struct Services {
     pub(super) claim_path: PathBuf,
     pub(super) ci: PathBuf,
     pub(super) train: PathBuf,
+    pub(super) adoption: Option<Vec<Grant>>,
 }
 
 fn key(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
-}
-
-/// Under the batch lock, save the request number before the Keeper can see its key.
-fn claim_attempt(path: &Path) -> Result<u64, String> {
-    use std::io::Read;
-    let file = match pg_spawnd::record_file::open_record(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            atomic_write_private(path, b"1").map_err(|error| error.to_string())?;
-            return Ok(1);
-        }
-        Err(error) => return Err(format!("claim attempt unreadable: {error}")),
-    };
-    let mut number = String::new();
-    file.take(21)
-        .read_to_string(&mut number)
-        .map_err(|error| error.to_string())?;
-    number
-        .parse::<u64>()
-        .ok()
-        .filter(|number| *number > 0)
-        .ok_or_else(|| "invalid saved claim attempt".into())
 }
 
 fn provider_command(program: &Path, directory: &Path, tools: &str) -> Command {
@@ -82,14 +59,14 @@ fn invoke(
     label: &str,
 ) -> Result<(i32, Value), String> {
     let input = input.map(Value::to_string);
-    let (code, bytes, diagnostic) =
+    let (code, bytes, _) =
         crate::adapter::run_command_input(command, Duration::from_secs(timeout), input.as_deref())
             .map_err(|error| format!("{label}: {}", error.into_error_data().message))?;
     if bytes.len() >= 4 * 1024 * 1024 {
         return Err(format!("{label}: response exceeds the record limit"));
     }
     let value = serde_json::from_slice(&bytes)
-        .map_err(|_| format!("{label}: invalid JSON response (exit {code}): {diagnostic}"))?;
+        .map_err(|_| format!("{label}: invalid JSON response (exit {code})"))?;
     Ok((code, value))
 }
 
@@ -149,36 +126,43 @@ impl Services {
         }
     }
 
-    pub(super) fn claim(&self, items: &[String]) -> Result<Claim, String> {
-        if let Some(admission) = self.read_admission()? {
-            if admission.common.state != "admitted" {
-                return Err("launcher claim has been released".into());
-            }
-            let grants = Self::admitted_grants(&admission, items)?;
-            self.confirm(items, &admission.detail.claimant, &grants)?;
-            return Self::claim_digest(&grants);
-        }
-        let Some(ClaimRecord::Held { grants }) = self.read_claim()? else {
-            return Err("launcher admission missing".into());
-        };
-        self.verify(items, &grants)?;
-        Self::claim_digest(&grants)
+    fn save_claim(&self, claim: &ClaimRecord) -> Result<(), String> {
+        let bytes = serde_json::to_vec(claim).map_err(|error| error.to_string())?;
+        atomic_write_private(&self.claim_path, &bytes).map_err(|error| error.to_string())
     }
 
-    /// Replay uncertain attempts and retire each definitive refusal before another request.
-    pub(super) fn claim_new(
-        &self,
-        items: &[String],
-        attempts: &Path,
-        timeout: u64,
-    ) -> Result<Vec<Grant>, String> {
-        let attempt = claim_attempt(attempts)?;
+    pub(super) fn claim(&self, items: &[String]) -> Result<Claim, String> {
+        let grants = match self.read_claim()? {
+            Some(ClaimRecord::Held { grants }) => grants,
+            Some(ClaimRecord::Refused) => return Err("batch claim previously refused".into()),
+            None => {
+                let grants = match &self.adoption {
+                    Some(grants) => {
+                        self.verify(items, grants)?;
+                        grants.clone()
+                    }
+                    None => self.claim_new(items)?,
+                };
+                self.save_claim(&ClaimRecord::Held {
+                    grants: grants.clone(),
+                })?;
+                grants
+            }
+        };
+        self.verify(items, &grants)?;
+        let encoded = serde_json::to_string(&grants).map_err(|error| error.to_string())?;
+        Ok(Claim {
+            claim: key(&encoded),
+        })
+    }
+
+    fn claim_new(&self, items: &[String]) -> Result<Vec<Grant>, String> {
         let mut command = self.keeper("claim-batch");
         command.args(items).env(
             "PG_IDEMPOTENCY_KEY",
-            key(&format!("{}:claim:{attempt}", self.batch)),
+            key(&format!("{}:claim:1", self.run_id)),
         );
-        let (code, answer) = invoke(command, timeout, None, "claim-batch")
+        let (code, answer) = invoke(command, 120, None, "claim-batch")
             .map_err(|reason| format!("{reason}; claim outcome unknown, retaining request key"))?;
         if !matches!(code, 0 | 2) {
             return Err(format!("claim-batch: outcome unknown (exit {code})"));
@@ -204,52 +188,17 @@ impl Services {
             }
         }
         if refused {
-            self.retire_claim(attempts, &grants)?;
-            if let Some((_, item)) = rows
-                .iter()
-                .zip(items)
-                .find(|(row, _)| pg_spawnd::lane_claim::is_claim_collision(row))
-            {
-                return Err(self.claim_collision(item));
+            // The key remains stable until each acknowledged grant is released or no longer held.
+            for grant in &grants {
+                self.release(grant)?;
             }
-            let reason = rows
-                .iter()
-                .find_map(|row| row["msg"].as_str().or(row["error"].as_str()));
-            return Err(format!(
-                "claim-batch refused: {}",
-                reason.unwrap_or("granted another base or an expired lease")
-            ));
+            self.save_claim(&ClaimRecord::Refused)?;
+            return Err("claim-batch refused at least one item or granted another base".into());
         }
         Ok(grants)
     }
 
-    /// Finish an attempt only after all acknowledged epochs are released.
-    pub(super) fn retire_claim(&self, attempts: &Path, grants: &[Grant]) -> Result<(), String> {
-        for grant in grants {
-            self.release(grant)?;
-        }
-        let next = claim_attempt(attempts)?
-            .checked_add(1)
-            .ok_or("claim attempt overflow")?;
-        atomic_write_private(attempts, next.to_string().as_bytes())
-            .map_err(|error| error.to_string())
-    }
-
-    /// Read the holder when another launcher won between the lane check and the claim.
-    fn claim_collision(&self, item: &str) -> String {
-        let mut show = self.keeper("show");
-        show.arg(item);
-        let holder = match invoke(show, 15, None, "show live claim") {
-            Ok((0, row)) if row["key"] == item && row["state"] == "claimed" => row,
-            _ => Value::Null,
-        };
-        format!(
-            "lane_collision: {item} is held by {}",
-            pg_spawnd::lane_claim::holder(&holder)
-        )
-    }
-
-    pub(super) fn release(&self, grant: &Grant) -> Result<(), String> {
+    fn release(&self, grant: &Grant) -> Result<(), String> {
         let mut command = self.keeper("release");
         command
             .arg(&grant.key)
@@ -275,18 +224,7 @@ impl Services {
         }
     }
 
-    /// Check an admitted lease or renew the epochs of a standalone batch claim.
     pub(super) fn renew(&self, items: &[String], claim: &Claim) -> Result<(), String> {
-        if let Some(admission) = self.read_admission()? {
-            if admission.common.state != "admitted" {
-                return Err("launcher claim has been released".into());
-            }
-            let grants = Self::admitted_grants(&admission, items)?;
-            if claim.claim != Self::claim_digest(&grants)?.claim {
-                return Err("saved epoch receipt differs from the batch claim".into());
-            }
-            return self.confirm(items, &admission.detail.claimant, &grants);
-        }
         let Some(ClaimRecord::Held { grants }) = self.read_claim()? else {
             return Err("saved batch claim unavailable".into());
         };
@@ -297,7 +235,7 @@ impl Services {
         self.verify(items, &grants)
     }
 
-    pub(super) fn verify(&self, items: &[String], grants: &[Grant]) -> Result<(), String> {
+    fn verify(&self, items: &[String], grants: &[Grant]) -> Result<(), String> {
         if grants.len() != items.len()
             || grants
                 .iter()
@@ -374,6 +312,3 @@ impl Services {
 #[cfg(test)]
 #[path = "native_batch_services_tests.rs"]
 mod tests;
-
-#[path = "batch_claim_services.rs"]
-mod launch_receipt;

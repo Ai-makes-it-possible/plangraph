@@ -349,20 +349,12 @@ fn spawn_adapter(state: &Path, args: &Args, flags: Vec<String>) -> Result<Value,
         })
         .transpose()?
         .unwrap_or(0.0);
-    // A placed batch may spend ten minutes replaying a timed-out Keeper request.
-    let launch_budget = if args
-        .get("card")
-        .is_some_and(|card| card["batch_steps"].is_object())
-    {
-        720
-    } else {
-        380
-    };
-    Duration::try_from_secs_f64(launch_budget as f64 + wait)
+    // Preserve the adapter duration limit before admission can start a run.
+    Duration::try_from_secs_f64(380.0 + wait)
         .map_err(|_| parameter("wait_seconds exceeds the supported adapter duration"))?;
     argv.extend(["--".into(), prompt.into()]);
     // The origin may wait five minutes for a worker before returning a receipt.
-    let mut record = native_call(state, &argv, Duration::from_secs(launch_budget))?;
+    let mut record = native_call(state, &argv, Duration::from_secs(380))?;
     crate::run_owner_client::wait_spawn(state, &mut record, Duration::from_secs_f64(wait))?;
     Ok(record)
 }
@@ -391,16 +383,6 @@ fn native_call(state: &Path, argv: &[String], timeout: Duration) -> Result<Value
 }
 /// The Python owner already handles target-host refresh and proven cancellation.
 pub(crate) fn owner_control(state: &Path, record: &Value, verb: &str) -> Result<Value, ToolError> {
-    owner_control_with_budget(state, record, verb, Duration::from_secs(30))
-}
-
-/// Fetch through the overflow adapter within the caller's remaining budget.
-pub(crate) fn owner_control_with_budget(
-    state: &Path,
-    record: &Value,
-    verb: &str,
-    budget: Duration,
-) -> Result<Value, ToolError> {
     if !["result", "cancel"].contains(&verb) {
         return Err(parameter("invalid run control verb"));
     }
@@ -408,7 +390,7 @@ pub(crate) fn owner_control_with_budget(
         .as_str()
         .filter(|id| pg_worker_core::run::record::valid_run_id(id))
         .ok_or_else(|| parameter("invalid run id"))?;
-    let result = native_call(state, &[verb.into(), id.into()], budget)?;
+    let result = native_call(state, &[verb.into(), id.into()], Duration::from_secs(30))?;
     if result["run_id"] != id || result["run_kind"] != record["run_kind"] {
         return Err(ToolError::Internal(
             "spawn owner returned a different run".into(),

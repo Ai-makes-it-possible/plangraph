@@ -41,16 +41,7 @@ fn lane_admit_with(
     card: Value,
     configure: impl FnOnce(&mut Command),
 ) -> Result<Value, String> {
-    lane_request_with(state, json!({"prompt":prompt,"card":card}), configure)
-}
-
-/// Submit a lane check or registration to the actual command.
-fn lane_request_with(
-    state: &Path,
-    request: Value,
-    configure: impl FnOnce(&mut Command),
-) -> Result<Value, String> {
-    let checkout = request["card"]
+    let checkout = card
         .get("repo")
         .is_none()
         .then(pg_worker_core::git_test_support::main_checkout);
@@ -70,24 +61,14 @@ fn lane_request_with(
         .stdin
         .take()
         .unwrap()
-        .write_all(request.to_string().as_bytes())
+        .write_all(json!({"prompt":prompt,"card":card}).to_string().as_bytes())
         .unwrap();
     let output = child.wait_with_output().unwrap();
     if output.status.success() {
         Ok(serde_json::from_slice(&output.stdout).unwrap())
     } else {
-        let error = String::from_utf8(output.stderr).unwrap().trim().to_owned();
-        if request["launch"].is_object()
-            && error
-                .lines()
-                .last()
-                .is_some_and(|line| line.starts_with("no_writer_place:"))
-        {
-            assert_eq!(output.status.code(), Some(3));
-        } else {
-            assert_eq!(output.status.code(), Some(2));
-        }
-        Err(error)
+        assert_eq!(output.status.code(), Some(2));
+        Err(String::from_utf8(output.stderr).unwrap().trim().to_owned())
     }
 }
 
@@ -95,8 +76,6 @@ fn lane_request_with(
 mod claim;
 #[path = "lane_admit/keeper.rs"]
 mod keeper;
-#[path = "lane_admit/registration.rs"]
-mod registration;
 
 /// Refuse an unassigned launch even when the launching process has its own item.
 #[test]
@@ -300,15 +279,13 @@ fn native_spawn_with(state: &Path, prompt: &str, card: &Value, options: Value) -
         .args(["-c", r#"
 import asyncio, json, os
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 from plangraph.routing_errors import SpawnRefused
 from plangraph.spawner import overflow
 from plangraph.spawner.service import SpawnService
 service = SpawnService(state=Path(os.environ['STATE']))
 card, options = json.loads(os.environ['CARD']), dict(json.loads(os.environ['OPTIONS']), prompt=os.environ['PROMPT'])
 real = overflow.lane_admit
-probe = AsyncMock(returncode=0)
-probe.communicate.return_value = (b'{"tool_path":"fixture","resolved_tools":{},"sandbox_ok":true}', b'')
 class Admitted(Exception):
     pass
 def stop_after_admission(*args):
@@ -316,8 +293,6 @@ def stop_after_admission(*args):
 try:
     with patch('plangraph.fleet_snapshot._projection_binary', return_value=os.environ['NATIVE_BINARY']), \
          patch.object(overflow, 'native_repo', return_value=Path('/')), \
-         patch.object(overflow, 'native_writer_profile', return_value={'writer_places': 1}), \
-         patch('asyncio.create_subprocess_exec', return_value=probe), \
          patch.object(overflow, 'lane_admit', stop_after_admission):
         asyncio.run(overflow.native_spawn(service, card, options))
 except Admitted as exc:
@@ -469,7 +444,7 @@ fn open_queue(state: &Path, prompt: &str, card: &Value, options: Value) -> Strin
         .args(["-c", r#"
 import json, os
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 from plangraph.routing_errors import SpawnRefused
 from plangraph.spawner import overflow, seat_spawn
 from plangraph.spawner.service import SpawnService

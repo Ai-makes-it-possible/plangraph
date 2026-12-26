@@ -77,7 +77,12 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
         ready::required_checks(world.gh),
     );
     let known = source(&mut unread, ctx.home, "keeper-items", (world.items)());
-    let records = source(&mut unread, ctx.home, "run-records", votes::read(ctx.home));
+    let records = source(
+        &mut unread,
+        ctx.home,
+        "run-records",
+        votes::read(ctx.home, ctx.slug),
+    );
     let order = source(&mut unread, ctx.home, "order-file", pace::order(ctx.home));
     let answer = (world.main)();
     let state = match &answer.state {
@@ -208,7 +213,13 @@ fn work(
     let votes = if read.reviewed(&sources.records) {
         let writers: BTreeSet<String> = answers.get(read.check("writers"))?;
         let reviews = reviews.map(Vec::as_slice).unwrap_or_default();
-        votes::count(reviews, &read.approval, &writers, canonical)
+        let chain = BTreeSet::new();
+        let approval = if sources.records.chain_heads.contains(&read.head) {
+            &chain
+        } else {
+            &read.approval
+        };
+        votes::count(reviews, approval, &writers, canonical)
     } else {
         Default::default()
     };

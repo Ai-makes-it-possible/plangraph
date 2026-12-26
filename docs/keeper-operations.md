@@ -876,6 +876,11 @@ checkout's `origin/main`.
 
 ## Split-review receipt read-back
 
+`plangraph keeper-policy review-vote` reads a cited batch writer's vote for
+Keeper. It accepts a JSON request with the state directory, cited run IDs, item
+key and allowed head. The response lists accepted seat witnesses for that item
+and head, is empty when evidence cannot count, or is null for legacy citations.
+
 The Rust merge-refresh service accepts a `part_review_reconciliation` config
 object with `dispatcher` and `proof_root`. Use a project-scoped spawner
 principal and a private absolute proof directory owned by the service account.

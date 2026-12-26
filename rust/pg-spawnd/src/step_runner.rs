@@ -14,7 +14,12 @@ use state::State;
 
 #[path = "step_runner_ports.rs"]
 mod ports;
-pub use ports::{StageSink, StepActions};
+pub use ports::{ReviewAttempt, StageSink, StepActions};
+
+enum Attempt {
+    Row(Step),
+    Waiting { head: String, reason: String },
+}
 
 /// What the batch starts from. All of it is data from the caller.
 #[derive(Clone, Debug)]
@@ -45,6 +50,10 @@ impl Default for Limits {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
+    Waiting {
+        head: String,
+        reason: String,
+    },
     Joined {
         train: String,
         manifest: String,
@@ -211,19 +220,7 @@ impl Runner {
         &self.steps
     }
 
-    /// Report a terminal outcome from the saved prefix without opening another step.
-    pub fn terminal(&self) -> Option<Outcome> {
-        if let Some(row) = self.steps.rows.last() {
-            if let Some(reason) =
-                failure(&row.step).filter(|reason| reason.starts_with("gate timed out:"))
-            {
-                return Some(Outcome::Failed {
-                    step: step_name(&row.step),
-                    step_index: row.stage.step_index,
-                    reason: reason.into(),
-                });
-            }
-        }
+    fn terminal(&self) -> Option<Outcome> {
         match &self.progress.state {
             State::Joined { train, manifest } => Some(Outcome::Joined {
                 train: train.clone(),
@@ -242,12 +239,12 @@ impl Runner {
         }
     }
 
-    /// Run the current step once and return it, inputs taken from the current state.
+    /// Run the current step once using the recorded inputs, or settle a deferred review.
     fn attempt_step(
         &self,
         actions: &mut dyn StepActions,
         sink: &mut dyn StageSink,
-    ) -> Result<Step, String> {
+    ) -> Result<Attempt, String> {
         macro_rules! attempt {
             ($name:literal, $action:expr) => {{
                 sink.before_attempt($name, self.progress.index, self.progress.attempt)?;
@@ -255,7 +252,7 @@ impl Runner {
             }};
         }
         let inputs = &self.inputs;
-        Ok(match &self.progress.state {
+        Ok(Attempt::Row(match &self.progress.state {
             State::Claim => Step::Claim {
                 items: inputs.items.clone(),
                 result: attempt!("claim", actions.claim(&inputs.items)),
@@ -274,11 +271,25 @@ impl Runner {
                 head: head.clone(),
                 result: attempt!("fast_checks", actions.fast_checks(head)),
             },
-            State::Review { head, stamp, .. } => Step::Review {
-                head: head.clone(),
-                stamp: stamp.clone(),
-                result: attempt!("review", actions.review(head, stamp)),
-            },
+            State::Review { head, stamp, .. } => {
+                sink.before_attempt("review", self.progress.index, self.progress.attempt)?;
+                let review = match actions.review_attempt(head, stamp) {
+                    Ok(ReviewAttempt::Waiting(reason)) => {
+                        sink.defer_review()?;
+                        return Ok(Attempt::Waiting {
+                            head: head.clone(),
+                            reason,
+                        });
+                    }
+                    Ok(ReviewAttempt::Decided(review)) => Ok(review),
+                    Err(reason) => Err(reason),
+                };
+                Step::Review {
+                    head: head.clone(),
+                    stamp: stamp.clone(),
+                    result: wrap(review),
+                }
+            }
             State::Fix {
                 head,
                 session,
@@ -317,7 +328,7 @@ impl Runner {
                 result: attempt!("train_join", actions.train_join(head, *pr, *run, *attempt)),
             },
             State::Joined { .. } | State::Red { .. } => unreachable!("terminal state"),
-        })
+        }))
     }
 
     /// Run the list to its end: a joined train, a red CI, or the step that stopped it.
@@ -334,7 +345,8 @@ impl Runner {
             let started = clock().max(self.last_end);
             let (index, attempt) = (self.progress.index, self.progress.attempt);
             let step = match self.attempt_step(actions, sink) {
-                Ok(step) => step,
+                Ok(Attempt::Row(step)) => step,
+                Ok(Attempt::Waiting { head, reason }) => return Outcome::Waiting { head, reason },
                 Err(reason) => {
                     return Outcome::NotSaved {
                         step_index: index,

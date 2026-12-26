@@ -1,7 +1,6 @@
 //! Codex turn transport and private follow-up briefs on the writer host.
 use super::Host;
 use pg_worker_core::host_readiness::{bwrap_start_failure, sandbox_unavailable};
-use pg_worker_core::writer_publish::COMMIT_REFUSAL;
 use serde_json::Value;
 use std::{
     fs,
@@ -28,46 +27,7 @@ fn language_refusal_path(host: &Host, directory: &Path) -> std::path::PathBuf {
 pub(super) fn language_env(host: &Host, command: &mut Command, directory: &Path) {
     command
         .env(LANGUAGE_BASE_ENV, host.base_pin())
-        .env(LANGUAGE_REFUSAL_ENV, language_refusal_path(host, directory))
-        .env(COMMIT_REFUSAL, commit_refusal_path(host, directory));
-}
-
-/// Store commit diagnostics in the same writable turn directory as language refusals.
-fn commit_refusal_path(host: &Host, directory: &Path) -> std::path::PathBuf {
-    language_refusal_path(host, directory).with_file_name("commit-refusal.json")
-}
-
-/// Read the last commit-msg outcome in the current turn.
-pub(super) fn commit_refusal(host: &Host) -> Result<Option<String>, String> {
-    use pg_spawnd::record_file::{read_json, ReadError};
-    let directory = host
-        .record_path
-        .parent()
-        .ok_or("record directory missing")?;
-    match read_json(&commit_refusal_path(host, directory)) {
-        Err(ReadError::Missing) => Ok(None),
-        Ok(Value::String(refusal)) if !refusal.is_empty() => Ok(Some(refusal)),
-        _ => Err("invalid writer commit refusal record".into()),
-    }
-}
-
-/// Clear any diagnostics from an earlier turn before opening a writer session.
-pub(super) fn clear_hook_refusals(host: &Host) -> Result<(), String> {
-    let directory = host
-        .record_path
-        .parent()
-        .ok_or("record directory missing")?;
-    for path in [
-        language_refusal_path(host, directory),
-        commit_refusal_path(host, directory),
-    ] {
-        match fs::remove_file(path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("clear writer hook refusal: {error}")),
-        }
-    }
-    Ok(())
+        .env(LANGUAGE_REFUSAL_ENV, language_refusal_path(host, directory));
 }
 
 /// Retrieve the refusal left by the commit hook during the completed turn.
@@ -138,9 +98,13 @@ pub(super) fn execute_with_disk_guard(
         target: true,
         ..Default::default()
     })?;
-    clear_hook_refusals(host)?;
     // The caller PATH recorded at admission selects Codex for every launch and resume.
     let codex = crate::native_writer_tool::resolve(host.tool_path.as_ref(), &host.cwd)?;
+    match fs::remove_file(language_refusal_path(host, directory)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("clear writer language refusal: {error}")),
+    }
     let log_start = log.metadata().map_err(|e| e.to_string())?.len();
     let mut command = host.writer_command(&codex, session, directory)?;
     let pin = host.cargo_build()?;

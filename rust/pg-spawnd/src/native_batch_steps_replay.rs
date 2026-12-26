@@ -127,6 +127,7 @@ mod tests {
             claim_path: directory.join("claim.json"),
             ci: args.ci_class_command.clone(),
             train: args.train_join_command.clone(),
+            adoption: None,
         };
         let mut actions = Actions::new(host, record, services, &args, "lane/fixture".into());
         let done = |payload| json!({"status":"completed","output":payload});

@@ -7,6 +7,11 @@ cancels only [runs nobody needs](#runs-nobody-needs).
 
 ## Land queue tick
 
+For a batch head with `chain/vote.json`, the queue reads the writer's exact-head
+receipt and checks the seat family against the head's writers. A waiting
+receipt does not authorize queue entry. An unreadable or mismatched receipt
+makes that candidate unreadable.
+
 Without `PG_LAND_QUEUE_MODE=act` the tick is the shadow: it enqueues nothing and appends what it
 would do to `~/.local/state/plangraph/land-queue/shadow.jsonl`. Switching after the shadow day is
 one line in `~/.config/plangraph/land-queue.env`, template

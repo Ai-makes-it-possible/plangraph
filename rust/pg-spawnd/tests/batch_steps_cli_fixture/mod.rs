@@ -1,4 +1,8 @@
-use pg_spawnd::{batch_steps_cli, batch_steps_cli::Admitted, step_runner::StepActions};
+use pg_spawnd::{
+    batch_steps_cli,
+    batch_steps_cli::Admitted,
+    step_runner::{ReviewAttempt, StepActions},
+};
 use pg_worker_core::{batch_steps::*, lockfile, lockfile::LockGuard};
 use serde_json::{json, Value};
 use std::{
@@ -315,7 +319,7 @@ impl StepActions for Actions {
         }
         Ok(Write {
             session: SESSION.into(),
-            head: head(1),
+            head: head(if self.mode == "no-seat" { 2 } else { 1 }),
         })
     }
     fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String> {
@@ -336,6 +340,14 @@ impl StepActions for Actions {
             verdict,
             review: format!("review-{commit}"),
         })
+    }
+    /// Defer admission before any paid review when the fixture has no seat.
+    fn review_attempt(&mut self, commit: &str, stamp: &str) -> Result<ReviewAttempt, String> {
+        if self.mode == "no-seat" {
+            self.step("wait-for-seat");
+            return Ok(ReviewAttempt::Waiting("no free review seat".into()));
+        }
+        self.review(commit, stamp).map(ReviewAttempt::Decided)
     }
     fn fix(&mut self, commit: &str, session: &str, review: &str) -> Result<Fix, String> {
         assert_eq!(session, SESSION);

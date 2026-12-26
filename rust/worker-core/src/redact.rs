@@ -100,16 +100,10 @@ pub fn redact_source(text: &str) -> String {
     redact_inner(text, Mode::Source, &BTreeSet::new(), &BTreeSet::new())
 }
 
-/// Redact structured credentials while preserving long identifiers in a structural field.
-pub(crate) fn redact_record_field(text: &str) -> String {
-    redact_inner(text, Mode::RecordField, &BTreeSet::new(), &BTreeSet::new())
-}
-
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Full,
     Source,
-    RecordField,
 }
 
 fn redact_inner(
@@ -136,9 +130,6 @@ fn redact_inner(
     let out = super::redact_tokens::redact_url_userinfo(&out);
     let out = rs[5].replace_all(&out, REDACTED).into_owned();
     let out = rs[6].replace_all(&out, REDACTED).into_owned();
-    if mode == Mode::RecordField {
-        return out;
-    }
     let out = if allow_shas.is_empty() {
         rs[7].replace_all(&out, REDACTED).into_owned()
     } else {

@@ -274,7 +274,7 @@ fn review_parts_summarize_binary_rename_once() {
     );
 }
 
-/// Use the old blob from the same merge base that supplies the patch's old side.
+/// Refuse the sibling base and use the old blob from the explicit common ancestor.
 #[test]
 fn review_parts_summarize_binary_from_the_merge_base_on_diverged_branches() {
     let (repo, git) = git_fixture();
@@ -291,7 +291,13 @@ fn review_parts_summarize_binary_from_the_merge_base_on_diverged_branches() {
     git(&["commit", "-qam", "head-only change"]);
     let head = git(&["rev-parse", "HEAD"]);
 
-    let files = measure_review_patches(repo.path(), &base, &head, None).unwrap();
+    assert_eq!(
+        measure_review_patches(repo.path(), &base, &head, None)
+            .err()
+            .as_deref(),
+        Some("review base is not an ancestor of head")
+    );
+    let files = measure_review_patches(repo.path(), &common, &head, None).unwrap();
     assert_eq!(files.len(), 1);
     assert!(files[0].omitted);
     assert_eq!(

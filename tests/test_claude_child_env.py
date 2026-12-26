@@ -185,7 +185,7 @@ def test_an_idle_native_run_supervisor_holds_no_cargo_lease_and_a_trim_then_runs
     from plangraph.spawner.service import SpawnService
 
     monkeypatch.setattr('plangraph.fleet_snapshot._projection_binary', lambda: 'pg-spawnd')
-    monkeypatch.setattr(overflow, 'lane_admit', lambda service, card, prompt, launch: service._save(launch['record']) or {'registration': [launch['record'], True]})
+    monkeypatch.setattr(overflow, 'lane_admit', lambda service, card, prompt: card)
     monkeypatch.setattr(overflow, 'native_writer_profile', lambda *args: {'writer_places': 1})
     refill = Mock()
     monkeypatch.setattr(host_ready, 'refill_writer_host', refill)

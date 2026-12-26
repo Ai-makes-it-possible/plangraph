@@ -93,22 +93,6 @@ fn a_turn_without_a_commit_resumes_on_the_items_and_runs_no_gate() {
     assert!(driver.stamped.iter().all(|head| head != "base"));
     assert_eq!(driver.reviews.len(), 1);
 }
-
-#[test]
-/// Resume the original session after a refused last commit, even if the turn made earlier commits.
-fn a_refused_last_commit_does_not_review_the_earlier_head() {
-    let mut driver = Fake {
-        commit_refusals: 1,
-        ..fake()
-    };
-    let record = run(&mut driver, json!({}), "brief");
-    assert_eq!(record["exit_code"], 0);
-    assert_eq!(driver.calls, [None, Some("same-session".into())]);
-    assert!(driver.prompts[1].contains("commit your work"));
-    assert!(driver.prompts[1].contains("fixture staged gate refusal"));
-    assert!(!driver.stamped.iter().any(|head| head == "final-head"));
-    assert_eq!(driver.reviews.len(), 1);
-}
 #[test]
 fn a_fix_turn_without_a_commit_is_resumed_not_reviewed_again() {
     // The first review requests changes; the fix turn commits nothing (HEAD unchanged).

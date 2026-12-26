@@ -1,6 +1,6 @@
-//! Target-host lane checks and native writer registration.
-#[path = "native_writer_registration.rs"]
-mod registration;
+//! `pg-spawnd lane-admit`: the admission of one native writer launch, run by the Python launch
+//! boundary (`overflow.native_spawn`) on the host that executes the writer, against that host's
+//! state. A request that placement sends to another host is checked there, never here.
 use crate::{
     errors::{RefusalKind, ToolError},
     placement::{parameter, Args},
@@ -15,7 +15,6 @@ use std::{
 };
 
 const USAGE: &str = "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin)";
-pub(crate) const NO_WRITER_PLACE: &str = "no_writer_place:";
 /// The refusal reasons of the lane guard, as they open a refusal message.
 const REASONS: [&str; 5] = [
     "lane_unreadable",
@@ -67,12 +66,6 @@ fn execute_with(
         return Err("lane-admit input too large".into());
     }
     let request: Value = serde_json::from_str(&text).map_err(|_| "lane-admit input is not JSON")?;
-    let state = PathBuf::from(state);
-    let launch = request.get("launch").filter(|value| !value.is_null());
-    if let Some(failed) = launch.and_then(|value| value.get("abort")) {
-        let record = registration::abort_launch(&state, failed)?;
-        return writeln!(out, "{record}").map_err(|error| error.to_string());
-    }
     let mut args = Args::new();
     for key in ["prompt", "card"] {
         args.insert(key.into(), request[key].clone());
@@ -81,47 +74,16 @@ fn execute_with(
         return Err("lane-admit input needs a string prompt and an object card".into());
     }
     // The options no host state decides are refused before any run record is read.
-    crate::card_sandbox::refuse(&args["card"])?;
     crate::native_writer_host::check_launch_card(&args["card"])?;
-    let card = args
-        .get_mut("card")
-        .and_then(Value::as_object_mut)
-        .expect("validated card");
-    card.remove("admission_run_id");
-    card.remove("lane_admitted");
-    let result = if let Some(launch) = launch {
-        let mut launch = launch
-            .as_object()
-            .ok_or("invalid launch registration")?
-            .clone();
-        launch.extend(args.clone());
-        registration::register(&state, &Value::Object(launch), &args, admit)?
-    } else {
-        admit(&state, &args).map_err(admission_message)?["card"].clone()
-    };
-    writeln!(out, "{result}").map_err(|error| error.to_string())
+    let admitted = admit(&PathBuf::from(state), &args)
+        .map_err(|error| error.into_error_data().message.into_owned())?;
+    writeln!(out, "{}", admitted["card"]).map_err(|error| error.to_string())
 }
 
-/// Apply the lane guard and, for launches, bind the Keeper claim to the run.
-fn admit_card(
-    state: &Path,
-    args: &Args,
-    admit: impl FnOnce(&Path, &Args) -> Result<Args, ToolError>,
-) -> Result<Args, String> {
-    #[cfg(target_os = "linux")]
-    if args["card"]["batch_steps"].is_object() {
-        return crate::native_writer_host::admit_batch_launch_claim(state, args, admit);
-    }
-    admit(state, args).map_err(admission_message)
-}
-
-/// Render an admission refusal without the CLI error envelope.
-pub(super) fn admission_message(error: ToolError) -> String {
-    error.into_error_data().message.into_owned()
-}
-
-/// Refuse a held item with the visible run or Keeper claim. A run whose liveness cannot be
-/// decided refuses with `lane_unreadable`. The admitted keys and mark replace caller values.
+/// Refuse a native writer for an item key another live writer run holds, naming the run; a run
+/// whose liveness cannot be decided refuses with the reason `lane_unreadable`. Check only: the admitted
+/// keys replace the card's `item_keys`, with the mark that they were admitted; any `item_keys`
+/// or mark the caller sent is dropped.
 pub(crate) fn admit_lane(state: &Path, args: &Args) -> Result<Args, ToolError> {
     admit_with(state, args, |keys, repo, reason| {
         let presented = pg_spawnd::lane_claim::presented(&args["card"]["claim_epochs"])?;
@@ -182,12 +144,14 @@ fn admit_with(
     let card = admitted["card"].as_object_mut().expect("card is an object");
     card.remove("item_keys");
     card.remove("lane_override");
-    let primary = ["item_key", "item"]
-        .into_iter()
-        .filter_map(|field| card.get(field).and_then(Value::as_str))
-        .find(|key| !key.is_empty())
-        .unwrap_or(&keys[0]);
-    card.insert("item_key".into(), serde_json::json!(primary));
+    // The record annotation uses the card's primary key before its environment fallback.
+    if ["item_key", "item"].iter().all(|field| {
+        card.get(*field)
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty)
+    }) {
+        card.insert("item_key".into(), serde_json::json!(keys[0]));
+    }
     card.insert("item_keys".into(), serde_json::json!(keys));
     card.insert("lane_admitted".into(), Value::Bool(true));
     if let Some(reason) = override_used {

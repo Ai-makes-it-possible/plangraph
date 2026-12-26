@@ -12,7 +12,6 @@ use windows_sys::Win32::Security::{
     InitializeSecurityDescriptor, SetSecurityDescriptorDacl, TokenUser, ACCESS_ALLOWED_ACE, ACL,
     ACL_REVISION, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER,
 };
-use windows_sys::Win32::System::Pipes::{WaitNamedPipeW, NMPWAIT_NOWAIT};
 use windows_sys::Win32::System::SystemServices::SECURITY_DESCRIPTOR_REVISION;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 // Declared locally: the windows-sys feature that carries it reads as
@@ -148,35 +147,18 @@ fn with_user_security_descriptor<T>(
     }
 }
 
-/// Refuse an existing pipe even when every instance is busy, without opening a client.
-pub(crate) fn check_pipe_path(name: &str) -> Result<(), String> {
-    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SEM_TIMEOUT};
-
-    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-    // SAFETY: wide is a NUL-terminated pipe name and lives through the call.
-    if unsafe { WaitNamedPipeW(wide.as_ptr(), NMPWAIT_NOWAIT) } != 0 {
-        return Err(format!("already serving on {name}"));
-    }
-    let error = std::io::Error::last_os_error();
-    match error.raw_os_error().map(|code| code as u32) {
-        Some(ERROR_FILE_NOT_FOUND) => Ok(()),
-        Some(ERROR_SEM_TIMEOUT) => Err(format!("already serving on {name}")),
-        _ => Err(format!("cannot probe pipe {name}: {error}")),
-    }
-}
-
 /// Create one server pipe instance guarded by the first-instance flag and the
 /// user-only DACL.
 pub(crate) fn create_pipe_server(
-    name: &str,
     first_instance: bool,
 ) -> Result<tokio::net::windows::named_pipe::NamedPipeServer, String> {
+    let name = pipe_name()?;
     with_user_security_descriptor(|attrs| {
         let mut options = tokio::net::windows::named_pipe::ServerOptions::new();
         options
             .first_pipe_instance(first_instance)
             .reject_remote_clients(true);
-        unsafe { options.create_with_security_attributes_raw(name, attrs) }.map_err(|e| {
+        unsafe { options.create_with_security_attributes_raw(&name, attrs) }.map_err(|e| {
             if e.kind() == std::io::ErrorKind::PermissionDenied {
                 format!("already serving on {name}")
             } else {
@@ -234,23 +216,6 @@ mod tests {
             Ok(())
         })
         .unwrap();
-    }
-
-    /// The startup probe detects both listening and busy pipe instances.
-    #[tokio::test]
-    async fn startup_probe_refuses_live_pipe_instances() {
-        let id = pg_worker_core::run::record::new_run_id();
-        let name = scoped_pipe_name("test", Some(&id)).unwrap();
-        check_pipe_path(&name).unwrap();
-
-        let server = create_pipe_server(&name, true).unwrap();
-        let expected = format!("already serving on {name}");
-        assert_eq!(check_pipe_path(&name).unwrap_err(), expected);
-        let _client = tokio::net::windows::named_pipe::ClientOptions::new()
-            .open(&name)
-            .unwrap();
-        server.connect().await.unwrap();
-        assert_eq!(check_pipe_path(&name).unwrap_err(), expected);
     }
 }
 

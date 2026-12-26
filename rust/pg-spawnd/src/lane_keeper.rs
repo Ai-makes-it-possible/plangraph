@@ -193,34 +193,6 @@ pub fn login() -> Option<Call> {
     }))
 }
 
-/// Read current claim identities and item update timestamps from the Keeper snapshot.
-#[cfg(target_os = "linux")]
-pub fn claim_snapshot() -> Result<Value, String> {
-    let login = Login::from_env().ok_or("PG_URL is required for claim admission")?;
-    let (url, token_file) = login.parts()?;
-    let target = format!("{}/v1/snapshot", url.trim_end_matches('/'));
-    let args = [
-        "--fail",
-        "--get",
-        "--data-urlencode",
-        "open=1",
-        "--data-urlencode",
-        "blocks=items",
-        "--data-urlencode",
-        "fields=key,state,epoch,claimed_by,lease_until,updated_at",
-        "--data-urlencode",
-        "fmt=json",
-        "--",
-        &target,
-    ];
-    request(
-        token_file,
-        &args,
-        "the claim snapshot",
-        Duration::from_secs(15),
-    )
-}
-
 /// Read the existing show endpoint.
 fn show(url: &str, token_file: &OsStr, key: &str, timeout: Duration) -> Result<Value, String> {
     let key_field = format!("key={key}");

@@ -3,7 +3,7 @@ use super::judge::{sentences, Votes};
 use pg_worker_core::{
     review_split::{unquoted_lines, SeatVerdict},
     review_text,
-    run::review_signal,
+    run::{chain_record, review_signal},
 };
 use regex::Regex;
 use serde_json::Value;
@@ -34,6 +34,7 @@ pub(crate) struct Review {
 pub(crate) struct Records {
     pub reviews: BTreeMap<String, Vec<Review>>,
     pub damaged: BTreeSet<String>,
+    pub chain_heads: BTreeSet<String>,
 }
 
 /// The seat of a record. `None` for another role, an unfinished run, a shadow review, a copy of
@@ -65,10 +66,12 @@ fn review(record: &Value) -> Option<Review> {
 }
 
 /// Read every run record once. A missing or unlistable run folder is an unreadable source.
-pub(crate) fn read(home: &Path) -> Result<Records, String> {
-    let root = home.join(".local/state/plangraph/runs");
+pub(crate) fn read(home: &Path, repository: &str) -> Result<Records, String> {
+    let state = home.join(".local/state/plangraph");
+    let root = state.join("runs");
     let runs = fs::read_dir(root).map_err(|error| format!("run records: {}", error.kind()))?;
     let mut records = Records::default();
+    let mut chain = BTreeMap::new();
     for run in runs {
         let run = run.map_err(|error| format!("run records: {}", error.kind()))?;
         let path = run.path().join("record.json");
@@ -94,12 +97,46 @@ pub(crate) fn read(home: &Path) -> Result<Records, String> {
                         .or_default()
                         .push(seat);
                 }
+                let writer_head = record["final_head"]
+                    .as_str()
+                    .or(record["head_sha"].as_str());
+                if record["run_id"]
+                    .as_str()
+                    .is_some_and(|id| run.file_name() == id)
+                    && run.path().join("chain").symlink_metadata().is_ok()
+                {
+                    match chain_record::review_vote(&state, &record) {
+                        Ok(Some(row)) if row.common.repository == repository => {
+                            let votes = chain.entry(row.detail.head).or_insert_with(Vec::new);
+                            votes.extend(row.detail.seats.into_iter().map(|seat| Review {
+                                family: seat.served_family,
+                                part: false,
+                                passed: seat.verdict == "ACCEPT",
+                                decided: row.common.state == "accepted",
+                                high: seat.high != 0,
+                                answer: seat.guarded_paths,
+                            }));
+                        }
+                        Ok(None) if run.path().join("chain/write.json").is_file() => {
+                            if let Some(head) = writer_head {
+                                chain.entry(head.to_owned()).or_default();
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(_) if writer_head.is_some() => {
+                            records.damaged.extend(writer_head.map(str::to_owned));
+                        }
+                        Err(error) => return Err(format!("chain vote unreadable: {error}")),
+                    }
+                }
             }
             _ => records
                 .damaged
                 .extend(crate::pull_requests::record_head(&bytes)),
         }
     }
+    records.chain_heads.extend(chain.keys().cloned());
+    records.reviews.extend(chain);
     Ok(records)
 }
 
@@ -179,3 +216,7 @@ pub(super) fn names_high(answer: &str) -> bool {
         })
     })
 }
+
+#[cfg(test)]
+#[path = "vote_receipt_tests.rs"]
+mod receipt_tests;

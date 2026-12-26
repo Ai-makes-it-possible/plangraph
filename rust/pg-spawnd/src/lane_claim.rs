@@ -149,8 +149,9 @@ pub fn presented(value: &Value) -> Result<BTreeMap<String, u64>, Refusal> {
         .collect()
 }
 
-/// Describe a Keeper claim when the claiming principal, epoch and lease are the only evidence.
-pub fn holder(show: &Value) -> String {
+/// The claim the Keeper shows on an item, as the name of its holder. The Keeper records the
+/// claiming login, the epoch and the lease; it records no lane and no host.
+pub(crate) fn holder(show: &Value) -> String {
     let text = |field: &str| {
         show[field]
             .as_str()
@@ -161,18 +162,10 @@ pub fn holder(show: &Value) -> String {
         .as_u64()
         .map_or_else(|| "unknown".into(), |epoch| epoch.to_string());
     format!(
-        "claim of {} (epoch {epoch}, lease until {}, run not known yet)",
+        "claim of {} (epoch {epoch}, lease until {})",
         text("claimed_by"),
         text("lease_until")
     )
-}
-
-/// Identify a claim refusal for an item that Keeper already granted to another caller.
-pub fn is_claim_collision(row: &Value) -> bool {
-    row["error"] == "conflict"
-        && row["msg"]
-            .as_str()
-            .is_some_and(|message| message.ends_with("already claimed"))
 }
 
 /// Claim every key, all or none. A key another writer claimed refuses unless an override was
@@ -225,7 +218,7 @@ pub fn take(
         };
         let message = answer["msg"].as_str().unwrap_or_default();
         match error.as_str() {
-            Some(_) if is_claim_collision(&answer) => {
+            Some("conflict") if message.ends_with("already claimed") => {
                 let show = call(Verb::Show(key)).unwrap_or(Value::Null);
                 let refusal = format!("lane_collision: {key} is held by {}", holder(&show));
                 if !override_requested {
