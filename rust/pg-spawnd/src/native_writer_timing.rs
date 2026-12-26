@@ -149,7 +149,12 @@ fn execute_one_turn(
     })
 }
 
+/// The local leg-state ledger is Unix only.
+#[cfg(not(unix))]
+fn book_first_turn(_: &impl Driver, _: &mut Value, _: f64) {}
+
 /// Record the first successful turn at its start so concurrent bookings remain visible.
+#[cfg(unix)]
 fn book_first_turn(driver: &impl Driver, record: &mut Value, started: f64) {
     let Some(model) = record["requested_model"].as_str() else {
         return;

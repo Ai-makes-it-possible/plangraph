@@ -59,6 +59,10 @@ Codex wall-clock reset with no date or year. The first successful native writer
 turn records serving evidence for its model and scope at the start of that
 turn, so a booking written during the call stays in force.
 
+The native spawner's use of this ledger is Unix only, because its bundled SQLite
+needs a C compiler for the target. A Windows build books no first turn, adds no
+probe ages from the ledger and leaves `probe --despite-limit` to the adapter.
+
 Resolver results include state/evidence on every candidate (including excluded
 limited candidates) and the selected leg. MCP catalog queries retain limited
 legs for inspection. `views.leg_state(candidates)` exposes a pure web projection

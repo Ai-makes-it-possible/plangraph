@@ -84,6 +84,7 @@ pub(crate) trait Driver {
         None
     }
     /// The routing ledger that observes a successful provider turn on this host.
+    #[cfg(unix)]
     fn leg_state_path(&self) -> Result<Option<PathBuf>, String> {
         self.round_state()
             .map(|_| crate::leg_state::path())

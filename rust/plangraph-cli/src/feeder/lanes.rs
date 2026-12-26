@@ -85,10 +85,13 @@ pub(super) fn pid_alive(pid: u64) -> bool {
 }
 
 /// Use the kernel's PID probe even if this procfs view has no entry for the process.
+/// The wait command's probe calls its own process dead; a session that names it is live.
 #[cfg(target_os = "linux")]
 fn pid_alive_in(pid: u64, proc_root: &Path) -> bool {
-    u32::try_from(pid)
-        .is_ok_and(|pid| crate::wait_pid::unix_pid_alive(pid, None, proc_root).unwrap_or(true))
+    u32::try_from(pid).is_ok_and(|pid| {
+        pid == std::process::id()
+            || crate::wait_pid::unix_pid_alive(pid, None, proc_root).unwrap_or(true)
+    })
 }
 
 /// Other platforms use the session roster and job record for liveness.

@@ -3,6 +3,7 @@
 #[derive(Default)]
 struct Fake {
     round_state: Option<std::path::PathBuf>,
+    #[cfg(unix)]
     leg_state_path: Option<std::path::PathBuf>,
     during_turn: Option<fn(&Self)>,
     calls: Vec<Option<String>>,
@@ -70,6 +71,7 @@ struct Fake {
 }
 impl Driver for Fake {
     /// Keep the test ledger isolated from both the host and the run store.
+    #[cfg(unix)]
     fn leg_state_path(&self) -> Result<Option<std::path::PathBuf>, String> {
         Ok(self.leg_state_path.clone())
     }

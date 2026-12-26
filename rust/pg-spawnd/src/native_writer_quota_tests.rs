@@ -1,6 +1,7 @@
 use super::*;
 
 /// The first success reaches the routing ledger without obscuring a concurrent scoped hold.
+#[cfg(unix)]
 #[test]
 fn native_first_turn_records_success_before_later_failure() {
     let dir = tempfile::tempdir().unwrap();
@@ -45,6 +46,7 @@ fn native_first_turn_records_success_before_later_failure() {
 }
 
 /// A killed first attempt leaves the first successful relaunch eligible to book once.
+#[cfg(unix)]
 #[test]
 fn native_first_turn_books_the_first_success_after_a_kill() {
     let dir = tempfile::tempdir().unwrap();

@@ -50,9 +50,10 @@ fn reserve_drives_with(
             format!("disk_low: could not publish writer drive reservation: {error}")
         }
     })?;
-    // A concurrent cancellation can win over a running snapshot in the lifecycle writer.
+    // A concurrent cancellation or other settled outcome can win over this snapshot in the
+    // lifecycle writer. A request need not name a status, so compare with the one published.
     if !pg_spawnd::record_file::read_json(path).is_ok_and(|saved| {
-        saved["status"] == "running"
+        saved["status"] == record["status"]
             && saved["cwd"] == record["cwd"]
             && saved["cargo_build"] == record["cargo_build"]
     }) {
