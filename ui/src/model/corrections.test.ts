@@ -181,6 +181,15 @@ describe("point 7: what a step shows", () => {
     expect((rects[0]!.x + rects[0]!.width) * v.zoom + v.x).toBeLessThanOrEqual(narrow.width)
   })
 
+  test("an opened group stays fully visible when its neighbour is above it", () => {
+    const size = { width: 390, height: 576 }
+    const group = { x: 0, y: 200, width: 320, height: 548 }
+    const v = focusView([group, { x: 0, y: 0, width: 296, height: 168 }], 0, size, 0.86)
+    expect(v.zoom).toBeGreaterThanOrEqual(0.86)
+    expect(group.y * v.zoom + v.y).toBeGreaterThanOrEqual(0)
+    expect((group.y + group.height) * v.zoom + v.y).toBeLessThanOrEqual(size.height)
+  })
+
   test("else the opened box at a readable size with a part of a neighbour, also when it is larger than the view", () => {
     for (const size of [{ width: 900, height: 600 }, { width: 900, height: 5000 }]) {
       // The neighbour column stands one gap away, to the right or to the left.

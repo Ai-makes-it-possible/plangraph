@@ -49,6 +49,7 @@ fn trailing_slash_and_missing_dir_on_path_match() {
     }
 }
 
+/// An unhealthy WSL handler adds one warning without changing tool reconciliation.
 #[test]
 fn host_registry_resolves_data_checkout_root_case_insensitively() {
     let root = tempfile::tempdir().unwrap();
@@ -92,8 +93,13 @@ fn host_registry_resolves_data_checkout_root_case_insensitively() {
         data_dir_from_hosts_json(Some(root.path()), Some(&root.path().join("xdg")), None),
         Some(("private-data".to_string(), data.clone()))
     );
-    let (code, lines) = sync(&Options::default(), &env);
+    let (code, lines) = sync_with_interop(&Options::default(), &env, Status::Missing);
     assert_eq!(code, 0, "{lines:?}");
+    let (warning, lines) = lines.split_first().expect("WSL interop warning");
+    assert_eq!(
+        warning,
+        r#"WARN host-sync WORKST WSLInterop missing. Run sudo "$(command -v plangraph)" setup apply --component wsl-interop"#
+    );
     let (muse, links) = lines.split_first().expect("Muse availability line");
     assert_eq!(
         muse,

@@ -3,7 +3,7 @@
 use super::{
     publish,
     web_build::{self, Npm},
-    web_history, web_readers,
+    web_deployment, web_history, web_readers,
     web_release::{self, Files},
     web_source, web_stamp, web_telemetry, Config,
 };
@@ -173,6 +173,9 @@ fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Res
     let mut faults = data(cfg, web, &html, &mut files)?;
     if let Some(path) = &web.readers {
         faults.extend(web_readers::add(path, &mut files).map(str::to_owned));
+    }
+    if !web.old {
+        web_deployment::add(&mut files);
     }
     let faults = faults.join("; ");
     if faults.is_empty() {

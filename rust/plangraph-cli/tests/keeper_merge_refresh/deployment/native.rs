@@ -267,6 +267,7 @@ fn undeployed_view_uses_scoped_obligations_contract_declaration() {
         ("POST", "/v1/part_review_context"),
         ("POST", "/v1/part_review_reconcile"),
         ("POST", "/v1/part_review_receipts"),
+        ("POST", "/v1/claim_watchdog"),
     ] {
         assert!(native
             .iter()
@@ -283,7 +284,7 @@ fn undeployed_view_uses_scoped_obligations_contract_declaration() {
             }
         }
     }
-    assert_eq!(native.len(), 4);
+    assert_eq!(native.len(), 5);
     assert_eq!(
         shared
             .iter()
@@ -291,7 +292,7 @@ fn undeployed_view_uses_scoped_obligations_contract_declaration() {
             .map(route_key)
             .collect::<BTreeSet<_>>()
             .len(),
-        49
+        50
     );
 }
 

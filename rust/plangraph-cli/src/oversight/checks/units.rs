@@ -106,7 +106,12 @@ pub(super) fn evaluate_units(
             _ => Err("unknown unit check".into()),
         });
         match sampled {
-            Ok(rows) => signals.extend(rows),
+            Ok(mut rows) => {
+                if unit.name == keeper_journal::UNIT {
+                    super::fleet_projection::dedup_journal(ctx, &mut rows);
+                }
+                signals.extend(rows);
+            }
             Err(error) => problems.push(format!("{}: {error}", unit.key())),
         }
     }

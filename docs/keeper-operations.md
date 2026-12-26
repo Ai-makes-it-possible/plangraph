@@ -340,9 +340,9 @@ publication, idle inputs and render age.
 Each configured HTTP snapshot request emits `snapshot_serve_timing`. Each
 file attempt emits `snapshot_file_timing`. Both include `outcome`, `view`,
 `cache`, `serve_ms`, `hold_ms`, `build_ms`, `encode_ms` and `bytes`.
-The new records contain fixed labels and numeric fields. Skipped work
-contributes zero. The existing writer and request timings still attribute
-capture, encoding, signing and file replacement when those steps run.
+On HTTP, `bytes` counts the response body in its wire encoding, named by
+`encoding=gzip` or `encoding=identity`. Skipped work contributes zero.
+Writer and request timings attribute capture, encoding, signing and replacement.
 An isolated snapshot reader that loses its database session returns 503
 and records the usual request failure line. On a file write it fails only
 that attempt and Keeper stays up. A failed background write is
@@ -925,7 +925,7 @@ The exit status is 1 when a source or a whole renewal call failed.
 `plangraph-claim-heartbeat@.timer` (one instance per profile) runs it every 45 minutes with
 `~/.config/plangraph/claim-heartbeat/PROFILE.env`, which sets `PG_URL`, `PG_TOKEN_FILE` and
 `PLANGRAPH_CLAIM_HEARTBEAT_CONFIG`. Writer sessions are read from the host the unit
-runs on. No instance is enabled by host sync.
+runs on. The separate [renewed-claim watchdog](keeper/crit-path-stall.md#renewed-claims) follows bounded scan pages and reports idle epochs in shadow mode by default. No heartbeat instance is enabled by host sync.
 
 ## A stopped Keeper
 

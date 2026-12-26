@@ -1,8 +1,10 @@
 //! Everything the engine needs from the machine, behind one trait so tests run
 //! the whole stop loop against a fake.
 
+use crate::launch::{Claim, ClaimProcess, Identity};
 use crate::record::Record;
-use std::path::Path;
+use std::fmt::Write;
+use std::path::{Path, PathBuf};
 
 /// What a Claude Code background job reports in `~/.claude/jobs/<job id>/state.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +33,10 @@ pub trait Host {
     /// What /proc says about the pid: the start time of a live process (its identity together
     /// with the pid), confirmed gone, or unreadable (not proof of anything).
     fn process(&self, pid: u32) -> Process;
+    /// Start the detached owner of a claim that has already been saved by the tick.
+    fn spawn_claim(&mut self, state: &Path, pr_dir: &Path, claim: &Claim) -> Result<(), String>;
+    /// Check that a live identity is bound to the same claim environment and worktree.
+    fn claim_process(&self, identity: Identity, claim: &Claim) -> ClaimProcess;
     /// SIGTERM to exactly the process with this pid and start time, and wait for it to exit.
     /// Ok only when that process is confirmed gone; a pid that now belongs to another process
     /// is never signalled.
@@ -46,6 +52,16 @@ pub trait Host {
     fn turn_ended(&self, rec: &Record) -> Option<bool>;
     fn mem_available_mb(&self) -> Option<u64>;
     fn git_head(&self, cwd: &Path) -> Option<String>;
+    /// Whether the original Git checkout has no staged, unstaged or untracked changes.
+    fn worktree_clean(&self, cwd: &Path) -> Option<bool>;
+    /// The current transcript for this exact harness handle, when it can be resolved.
+    fn transcript_file(&self, rec: &Record) -> Option<PathBuf>;
+    /// Resolve the current background job id for a resumed Claude handle when the roster names it.
+    fn resumed_job_id(&self, rec: &Record) -> Option<String>;
+    /// Positive evidence that neither the launch child nor a Claude daemon worker remains.
+    fn claude_worker_gone(&self, _rec: &Record) -> bool {
+        false
+    }
     /// Last sign of life of the session (unix seconds), None when the runtime offers none.
     fn activity_ts(&self, rec: &Record) -> Option<u64>;
     /// The runtime's own state of a Claude job, None when unreadable.
@@ -62,4 +78,33 @@ pub trait Host {
 pub fn line_has(line: &str, event: &str, fields: &[(&str, &str)]) -> bool {
     let has = |want: String| line.split_whitespace().any(|token| token == want);
     has(format!("event={event}")) && fields.iter().all(|(k, v)| has(format!("{k}={v}")))
+}
+
+/// Log a launch diagnostic once per transition and set of fields, without updating the record.
+pub(crate) fn log_launch_once(
+    host: &mut dyn Host,
+    rec: &Record,
+    event: &str,
+    fields: &[(&str, &str)],
+    detail: &str,
+) -> bool {
+    let name = rec.label();
+    let launch = rec.u64("ts").unwrap_or(0).to_string();
+    let sequence = rec.sequence().to_string();
+    let keys = [
+        ("name", name.as_str()),
+        ("launch_ts", launch.as_str()),
+        ("run", rec.str("run_id").unwrap_or("unknown")),
+        ("sequence", sequence.as_str()),
+    ];
+    let identity: Vec<_> = keys.into_iter().chain(fields.iter().copied()).collect();
+    if host.log_has(event, &identity) {
+        return true;
+    }
+    let mut line = format!("event={event}");
+    for (key, value) in identity {
+        write!(line, " {key}={value}").expect("writing to a String is infallible");
+    }
+    line.push_str(detail);
+    host.log(&line)
 }

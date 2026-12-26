@@ -1,15 +1,14 @@
-# Session lifecycle: stop at DONE, reap idle
+# Session lifecycle: stop, reap and resume
 
 `pg-session-resume` (rust/pg-session-resume) closes agent sessions by code and records
-how to resume each one. Nobody types `claude stop`. Later slices of SESSION-AUTO-CLOSE add
-the findings contract, the delivery of findings and the resume itself; this page holds what
-exists.
+how to resume each one. Review producers publish findings for a specific lane and
+reviewed head. The tick resumes the original writer when it can verify a pending round.
 
 ## Launch record
 
 `<state>/launch/sessions/<session_name>.json` (state = `$ROUTING_STATE_DIR`, default
-`~/.local/state/routing`). The launcher owns the launch fields; the tool keeps every unknown
-field and writes only the stop fields below, in one atomic rename. It reads `cwd`, `ts`,
+`~/.local/state/routing`). The launcher owns the initial fields. The tool keeps unknown fields
+and publishes each stop and acknowledged resume in one atomic rename. It reads `cwd`, `ts`,
 `name`, `session_name`, `lane` (else the last component of `cwd`), `agent` (`claude` default,
 `codex`, `opencode`) and the handle: `session_id` (Claude; the job id is `job_id`),
 `thread_id` (Codex), `opencode_session` (OpenCode).
@@ -24,6 +23,98 @@ them when the preview exits. A numbered resume preview receives its brief on std
 The lane status file `$PG_PR_DIR/<lane>.status` (default `~/.local/state/pr`) is the
 batch-writer STATUS_FILE: a line `<lane> DONE` and a line `HEAD: <40 hex>`. The last `HEAD`
 line decides; a malformed one clears an earlier valid one.
+
+## Findings delivery
+
+`pg-session-resume deliver --lane LANE --head HEAD --findings FILE [--pr-dir DIR]`
+prints the allocated round after publication. The latest lane status HEAD must equal
+the supplied 40-digit lowercase SHA. Lane names have 1–128 ASCII characters, begin
+with an alphanumeric character and may also contain hyphens and underscores.
+
+| File in the lane status directory | Contents |
+| --- | --- |
+| `<lane>.findings.<round>.head` | The reviewed SHA followed by one LF. |
+| `<lane>.findings.<round>.txt` | The original UTF-8 prompt, 1–65,536 bytes, with no NUL. |
+| `<lane>.findings.lock` | The stable lock for allocation, publication and idle reaping. |
+
+Rounds use ten decimal digits, starting at `0000000001`. Either file reserves its
+number. Both files are immutable. The producer syncs each private temporary file before
+renaming it and syncs the directory after publishing each file. The head is durable
+before the prompt is visible. After an uncertain publication error, check the numbered
+pair before retrying. A definite `findings-lock-busy` means no round was reserved.
+
+The reaper takes the same lane lock without waiting and holds it through the stop and
+its record updates. A complete valid pair for the current status head above
+`resume.round` keeps the session alive. An invalid lane, busy lock or unreadable lock
+defers the stop with a named reason. A stale or invalid pair supplies no pending round.
+
+## Resume launch wrapper
+
+`pg-session-resume launch --claim ID` runs a previously saved claim in its
+canonical worktree with `PG_RESUME_CLAIM=ID`. The supervisor starts the wrapper
+in its own process group. The wrapper holds the stable
+`<state>/launch/resume-claims/<claim>.lock` until it records the child exit.
+
+The wrapper syncs its PID and start time in the claim's private JSON sidecar
+before starting the agent. It records that dispatch is about to begin before
+exec. The agent receives the original session handle and validated findings as
+separate arguments. Claude retains saved model, effort, permission mode, MCP,
+settings, denied tools and appended system prompt. Legacy records use the fleet
+permission mode and role's tool restrictions when those fields are absent. The
+system prompt is appended when the launch record contains its text. Codex
+retains saved model, effort, sandbox and approval policy.
+A Codex record with Claude-specific settings is refused as
+`unsupported-resume-settings`. A successful exec records
+the child PID and start time and the exact prompt used. If the agent exits
+quickly, the sidecar keeps that identity and the exit status. While a process
+is live, adoption checks that identity against procfs, along with the claim
+environment and working directory. The wrapper refuses a second invocation
+for the same claim even after releasing the lock.
+
+## Resume on findings
+
+`tick` reconciles saved claims and considers the earliest eligible round for the
+newest launch in a stopped lane, even when a predecessor stopped later. A live
+record, pending stop or unresolved claim defers new admission for the lane and
+logs its cause for the first waiting round without an active claim. Admission
+and findings reaper diagnostics leave the launch record untouched. The stop
+snapshot, reviewed sidecar, lane status
+and checkout HEAD must agree. The wrapper rechecks the original worktree's
+identity and cleanliness before exec. Unreadable launch records defer admission
+and log once until the next successful scan of the launch directory.
+A claim stays on its original host. `--resume-min-available-mib` sets the minimum
+available RAM (default 2048 MiB). Each successful wrapper spawn reserves one
+floor's worth of memory in the current tick while its usage may be catching up.
+Unknown or insufficient RAM leaves the round pending and logs
+`ram-insufficient` without reserving an attempt.
+
+Claude and Codex acknowledge with a complete user message in the same transcript
+after the claimed offset. Its joined text must equal the prompt byte for byte.
+OpenCode acknowledges with the wrapper's positive exec receipt for that claim.
+After 60 seconds without a receipt, the tick logs `resume-receipt-pending` for
+an ambiguous claim and continues watching it. Each distinct receipt diagnostic
+is recorded once per claim. After 60 seconds from admission,
+the tick can retire an unpublished owner or a wrapper that recorded it had not
+started dispatch. The tick takes the same claim lock and rereads the sidecar
+before recording failure, so a delayed wrapper cannot start the retired claim.
+Legacy claims without an admission time start that grace on their first tick
+without a positive exec. A definite no-delivery failure can retry after 60
+seconds. Three failed attempts exhaust that round and leave later matching
+rounds eligible.
+
+Acknowledgement advances the round in the launch record and updates
+`<lane>.resume.json` to `running`. The marker carries the lane, host, handle,
+session name, launch timestamp and run ID, round, last stop time and transition
+sequence. A later tick repairs a stale marker from the canonical record and
+upgrades legacy markers that match the launch timestamp, session name and handle.
+The record retains each settled receipt for verification against its original
+findings. A new stop uses a later sequence, even in the same second. A DONE
+status from before the resume is stale. A live Codex or OpenCode child needs
+fresh activity and a fresh turn-end marker for idle reaping. After a Claude
+resume, the supervisor retries a missing job lookup in the daemon roster.
+The launch child can exit before the daemon worker, so without a usable job
+state, recording Claude stopped also needs a fresh roster confirming there is
+no live worker for the handle.
 
 ## Stop
 
@@ -72,9 +163,10 @@ signal (a turn or child that started, or activity that moved, keeps the session)
 (`drive`) owns the stop from there, in this order, each step idempotent and repeated by the next
 tick for as long as the sidecar exists: the sidecar says `attempt`; the stop command succeeds
 (`stopped`); the record holds the stop (`state`, `stopped_ts`, `resume`, one atomic rename); the
-lane copy; the stop line in the log, once (the line carries the stop's identity,
-`handle=<id> stopped_ts=<ts> launch_ts=<ts>`, matched as whole fields, and one already in the log
-is not written again); `logged`; the sidecar is removed. A launch whose sidecar is unresolved
+lane copy; the stop line in the log, once. The log matches whole fields
+`handle=<id> stopped_ts=<ts> launch_ts=<ts>` and includes `sequence=<n>` for new stops, so two
+stops separated by a resume in the same second each get a log line. The sidecar advances to
+`logged` and is removed. A launch whose sidecar is unresolved
 gets no fresh stop. An `attempt` is ambiguous (the stop may have succeeded before the write that
 would say so failed): when the record already holds it, or the runtime shows the session
 stopped, it is a stop (`resume.unconfirmed: true` in the second case); when the session still
@@ -83,11 +175,13 @@ runs it is removed; when the runtime cannot be read it is kept and reported
 `unknown`: it is kept as it is, the launch stays live and gets no fresh stop, and it is reported
 once (`why=unknown-phase`, one marker whether or not the runtime can be read); only the runtime
 showing the session stopped publishes it. A `logged` sidecar of a record that does not hold the stop is removed. A sidecar that cannot be removed is reported (exit 2). All /proc reads
-go through one root. Each lane keeps the copy of its latest stopped launch, ordered by stop time, then launch, then
-session name: a missing or earlier copy is rewritten (publication and repair alike), a later one
-is left. A kernel lock (flock on
+go through one root. New-format lane markers follow launch order, then use the
+lifecycle sequence within a launch. Stopped markers retain the original
+stop-time ordering when comparing against a different legacy launch. A running
+receipt can replace a legacy marker with an earlier launch time. A kernel lock (flock on
 `<state>/launch/pg-session-resume.lock`) keeps two ticks apart: a second one prints that the
-lock is held and leaves the work to the first.
+lock is held and leaves the work to the first. An unusable lock path exits
+with `tick-lock-io`.
 
 Commands:
 
@@ -95,7 +189,7 @@ Commands:
   `--quiet-s` (60); `--session <id>` restricts it to one session, `--delay-s` waits first.
 - `reap`: stop a live session idle for `--idle-min` (30). `python -m plangraph.session_reap`
   stays the reaper for Claude jobs without a record.
-- `tick`: `stop-done` then `reap`.
+- `tick`: settle stops, reap idle sessions, then reconcile and admit resume claims.
 - `stop-hook`: the Claude Stop hook; reads the hook JSON on stdin and starts a detached
   `stop-done --session <id> --quiet-s 0 --delay-s 3`.
 

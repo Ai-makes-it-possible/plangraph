@@ -1,88 +1,13 @@
 //! What a stop leaves on disk besides the launch record: the lane copy and the sidecar of a
 //! stop that is not finished (SESSION-AUTO-CLOSE, docs/SESSION-LIFECYCLE.md).
 
-use crate::engine::Config;
 use crate::host::Host;
-use crate::record::{load_all, write_private, Record};
+use crate::record::{write_durable, Record};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-
-/// One order for the copies of a lane: the later stop wins, a stop of the same second is told
-/// apart by its launch, and the session name settles what is left.
-fn stop_order(stopped_ts: Option<u64>, launch_ts: Option<u64>, name: &str) -> (u64, u64, String) {
-    (
-        stopped_ts.unwrap_or(0),
-        launch_ts.unwrap_or(0),
-        name.to_owned(),
-    )
-}
-
-fn record_order(rec: &Record) -> (u64, u64, String) {
-    stop_order(
-        rec.u64("stopped_ts"),
-        rec.resume_u64("launch_ts"),
-        &rec.label(),
-    )
-}
-
-/// The lane's resume file: the lane-side copy of the launch record's resume handle. A copy of
-/// a later stop is never replaced by an earlier one (publication and repair both come here).
-/// Returns false when it could not be written.
-pub fn write_lane_resume(host: &mut dyn Host, cfg: &Config, rec: &Record, lane: &str) -> bool {
-    let path = cfg.pr_dir.join(format!("{lane}.resume.json"));
-    let on_disk: Option<Value> = std::fs::read(&path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok());
-    let theirs = on_disk.as_ref().map(|v| {
-        stop_order(
-            v.get("stopped_ts").and_then(Value::as_u64),
-            v.get("launch_ts").and_then(Value::as_u64),
-            v.get("session_name")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-        )
-    });
-    if theirs.is_some_and(|t| t >= record_order(rec)) {
-        return true;
-    }
-    let body = json!({"lane": lane, "state": "stopped", "session_name": rec.label(), "agent": rec.agent().name(),
-        "handle": rec.resume_str("handle"), "head": rec.resume_str("head"), "round": rec.resume_round(),
-        "stopped_ts": rec.u64("stopped_ts"), "launch_ts": rec.resume_u64("launch_ts"),
-        "ts": host.now()});
-    let done = write_private(&path, body.to_string().as_bytes());
-    if let Err(e) = &done {
-        host.log(&format!(
-            "event=lane-record-failed name={} lane={lane} error={e}",
-            rec.label()
-        ));
-    }
-    done.is_ok()
-}
-
-/// Every lane gets the copy of its latest stopped launch; the stop itself is never repeated.
-pub fn repair_lane_copies(host: &mut dyn Host, cfg: &Config) -> u32 {
-    let mut latest: Vec<(String, Record)> = vec![];
-    for rec in load_all(&cfg.launch_dir) {
-        let Some(lane) = rec
-            .lane()
-            .filter(|_| rec.stopped() && rec.resume().is_some())
-        else {
-            continue;
-        };
-        match latest.iter_mut().find(|(l, _)| *l == lane) {
-            Some((_, best)) if record_order(best) >= record_order(&rec) => {}
-            Some(entry) => entry.1 = rec,
-            None => latest.push((lane, rec)),
-        }
-    }
-    let mut failed = 0;
-    for (lane, rec) in latest {
-        if !write_lane_resume(host, cfg, &rec, &lane) {
-            failed += 1;
-        }
-    }
-    failed
-}
+mod lane;
+pub(crate) use lane::launch_order;
+pub use lane::{repair_lane_copies, write_lane_resume};
 
 /// What a stop will publish, taken before anything is signalled.
 pub fn snapshot(
@@ -98,7 +23,36 @@ pub fn snapshot(
         "head": cwd.as_deref().and_then(|c| host.git_head(c)),
         "worktree": cwd.as_deref().and_then(|c| host.worktree_id(c)),
         "status_head": status_head, "round": rec.resume_round(), "stopped_ts": host.now(),
+        "sequence": rec.sequence().saturating_add(1),
         "launch_ts": rec.u64("ts"), "launch_run": rec.str("run_id")})
+}
+
+/// Append one stop event per transition, including stops in the same second after a resume.
+pub(super) fn write_stop_log(host: &mut dyn Host, rec: &Record, snap: &Value) -> bool {
+    let handle = snap["handle"].as_str().unwrap_or_default();
+    let at = snap["stopped_ts"].as_u64().unwrap_or(0).to_string();
+    let launch = snap["launch_ts"].as_u64().unwrap_or(0).to_string();
+    let sequence = snap["sequence"].as_u64().map(|n| n.to_string());
+    let mut id = vec![
+        ("handle", handle),
+        ("stopped_ts", at.as_str()),
+        ("launch_ts", launch.as_str()),
+    ];
+    let suffix = sequence.as_deref().map_or_else(String::new, |sequence| {
+        id.push(("sequence", sequence));
+        format!(" sequence={sequence}")
+    });
+    if host.log_has("stop", &id) {
+        return true;
+    }
+    let now = host.now();
+    let age = now.saturating_sub(rec.u64("ts").unwrap_or(now));
+    host.log(&format!(
+        "event=stop name={} age_s={age} reason={} ram_freed_mb={} handle={handle} stopped_ts={at} launch_ts={launch}{suffix}",
+        rec.label(),
+        snap["reason"].as_str().unwrap_or_default(),
+        snap["ram_freed_mb"].as_str().unwrap_or("unknown"),
+    ))
 }
 
 /// How far a stop got, written into its sidecar. Only `STOPPED` is evidence that the session
@@ -138,10 +92,21 @@ pub fn phase(snap: &Value) -> Phase {
     }
 }
 
+/// A snapshot from before a resume acknowledgement cannot drive a newer stop.
 fn same_launch(snap: &Value, rec: &Record) -> bool {
+    let sequence = snap["sequence"].as_u64();
+    let current = rec.sequence();
+    let in_phase = match sequence {
+        None => current == 0,
+        Some(seq) => {
+            seq == current.saturating_add(1)
+                || (seq == current && rec.stopped() && rec.resume_u64("sequence") == Some(seq))
+        }
+    };
     snap.get("handle").and_then(Value::as_str) == rec.handle()
         && snap.get("launch_ts").and_then(Value::as_u64) == rec.u64("ts")
         && snap.get("launch_run").and_then(Value::as_str) == rec.str("run_id")
+        && in_phase
 }
 
 /// The sidecar's snapshot when it belongs to this launch.
@@ -153,7 +118,7 @@ pub fn read_pending(rec: &Record) -> Option<Value> {
 /// Write the sidecar with `phase` (owner-only, atomic); the snapshot's own phase moves with it.
 pub fn write_pending(rec: &Record, snap: &mut Value, phase: &str) -> std::io::Result<()> {
     snap["phase"] = json!(phase);
-    write_private(&pending_path(rec), snap.to_string().as_bytes())
+    write_durable(&pending_path(rec), snap.to_string().as_bytes())
 }
 
 /// Remove the sidecar; one that stays behind is reported (the run exits non-zero).

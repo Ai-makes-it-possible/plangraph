@@ -152,6 +152,8 @@ Older records may lack some fields. The resume still requires the launcher
 flags and checks every available recorded setting.
 Each checked setting must appear once. Interactive roster entries require a live
 process identity before they can block a replacement session.
+Fleet launches also save the effective denied tools and appended system prompt
+in the launch record for the findings-resume wrapper.
 If a background launch acknowledges a short job ID and session resolution fails,
 the launcher records that ID and asks Claude to stop the job.
 

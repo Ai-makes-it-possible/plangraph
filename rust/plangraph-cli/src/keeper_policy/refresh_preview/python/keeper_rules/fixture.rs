@@ -156,6 +156,8 @@ impl<'py> Fixture<'py> {
         let (role, projects) = match name {
             "lead" => ("l1", json!(["demo"])),
             "other" => ("l1", json!(["else"])),
+            "worker" => ("worker", json!(["else"])),
+            "reader" => ("reader", json!(["demo"])),
             _ => ("router", json!([])),
         };
         py.module("plangraph.keeper.auth")

@@ -286,6 +286,16 @@ of this host, or the receipt's Rust source differs from the checkout's
 `keeper.health` reads the Keeper each minute and alarms on the second read in a
 row that gets no answer.
 
+`keeper.fleet-projection` reads the Keeper host's published snapshot at the
+site's `paths.keeper_snapshot`. A `fleet_error` of `projection_failed` opens
+one finding and records the snapshot name and generation time. Each subsequent
+failed snapshot updates that finding. The first readable snapshot without the
+marker clears it. The snapshot read is bounded at 256 MiB. An unreadable snapshot
+produces an `oversight.blind` finding.
+The Keeper journal remains the fallback when the snapshot is unreadable or a
+projection warning is newer than the last healthy snapshot. Other journal
+findings use their existing rules.
+
 A runner that no longer starts cannot report itself. `oversight.keeper-runner`
 runs on the worker and WSL hosts, reads the heartbeat of every registry host
 whose `env.PG_HOST_ROLES` names `keeper`, and alarms `attended-impl` and

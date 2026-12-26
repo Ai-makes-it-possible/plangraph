@@ -42,7 +42,7 @@ and relaunches — never resumes — a busy child quiet >25 min from its handoff
 
 Binding on every level. Each line names its source; read the source, never a copy.
 
-1. Plan graph is the source of tasks. Keeper verbs: ready, show, claim (lease), heartbeat (epoch), evidence {kind, ref}, submit, release, delegate; router-only: verdict, waive_second_family, withdraw_review, set_kind.
+1. The plan graph is the source of tasks. Keeper verbs include ready, show, claim (lease), heartbeat (epoch), evidence {kind, ref}, submit, release and delegate. Use the router for verdict, waive_second_family, withdraw_review, set_kind and remove-dep. Router and authorized oversight principals can add edges. See [add-dep and remove-dep with `--decision`](../../docs/BATCH.md#change-a-single-dependency).
 2. Evidence kinds: commit+ci (commit on main with Plan-Item trailer; newest CI run per check suite + name green), run-record, semaphore-task, decision. Done = merged to main + evidence attached + reviews passed; a claim is not evidence.
 3. Defining items: done_criteria max 600 chars, overflow goes in the description [D-1424]; a lone lane needs a path to a goal (unblocks/goal link) or define refuses `unreachable_goal`.
 4. Planning method: skills/plangraph-planning/SKILL.md (layers, task contract, report schemas).

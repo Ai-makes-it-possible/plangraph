@@ -314,8 +314,8 @@ function Flow(props: CanvasProps) {
         disableKeyboardA11y
         // Only a move by the reader comes with its event.
         onMove={(event) => event && takeOver()}
-        // A focused box must not scroll the pane away from its transform.
-        onScroll={(e) => e.currentTarget.scrollTo(0, 0)}
+        // Override React Flow's inline overflow:hidden so native scrolling cannot shift the view.
+        className="overflow-clip!"
       />
       {heads && <PinnedNames nodes={nodes} heads={heads} />}
     </div>

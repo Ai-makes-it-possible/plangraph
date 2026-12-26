@@ -1,0 +1,2 @@
+["GET /v1/snapshot with gzip"]
+documentation = "docs/keeper-snapshot-staleness.md#http-compression"

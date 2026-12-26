@@ -1,7 +1,7 @@
 // What the reader's own hand does to a move of the graph.
 import type { Locator, Page } from "@playwright/test"
-import { chained, item, plan } from "./support/fixtures.ts"
-import { endGraphDrag } from "./support/graph-drag.ts"
+import { chained, tallAbove } from "./support/fixtures.ts"
+import { clickAfterGraphDrag, endGraphDrag, fold, hold, inView, load, nudge, pending, place, release, resize } from "./support/graph-drag.ts"
 import { moving, painted, still, viewOf } from "./support/painted.ts"
 import { expect, test, type App } from "./support/test.ts"
 
@@ -55,76 +55,6 @@ test("a drag takes over from a move that has not ended", async ({ app, page }) =
   expect(Math.abs(after.y - dragged.y)).toBeLessThan(2)
 })
 
-/** A group of two linked unfinished phases and so many finished ones that, opened, they reach below the view. */
-function manyFinished() {
-  const done = Array.from({ length: 20 }, (_, i) => `F${i}`)
-  const items = [
-    item("harbour", "U-1", "open", "U"),
-    item("harbour", "V-1", "open", "V", ["U-1"]),
-    item("harbour", "NEXT-1", "open", "NEXT", ["U-1"]),
-    ...done.map((phase) => item("harbour", `${phase}-1`, "done", phase)),
-  ]
-  const phases = [...["U", "V", ...done].map((phase) => ({ project: "harbour", phase, group: "g" })), { project: "harbour", phase: "NEXT", group: "h" }]
-  return {
-    "plan.json": plan(items),
-    "groups.json": { schema: 1, groups: [{ id: "g", name: "G" }, { id: "h", name: "H" }], phases },
-  }
-}
-
-/** A group far taller than the view once it is open, and group `h` below it: the fourth of three columns. */
-function tallAbove() {
-  const many = Array.from({ length: 36 }, (_, i) => `F${i}`)
-  const groups = ["g", "a", "b", "h", "c", "d", "e"]
-  const places: [string, string][] = [
-    ...many.map((phase): [string, string] => [phase, "g"]),
-    ["NEXT", "h"],
-    ["LAST", "h"],
-    ...["a", "b", "c", "d", "e"].map((id): [string, string] => [id.toUpperCase(), id]),
-  ]
-  // A link in each of the two groups, so that their layout takes the worker.
-  const after: Record<string, string> = { F1: "F0-1", LAST: "NEXT-1" }
-  const items = places.map(([phase]) => item("harbour", `${phase}-1`, "open", phase, after[phase] ? [after[phase]] : []))
-  return {
-    "plan.json": plan([...items, item("harbour", "NEXT-2", "open", "NEXT")]),
-    "groups.json": {
-      schema: 1,
-      groups: groups.map((id, order) => ({ id, name: id.toUpperCase(), order })),
-      phases: places.map(([phase, group]) => ({ project: "harbour", phase, group })),
-    },
-  }
-}
-
-const fold = (page: Page) => page.getByTestId("finished-fold")
-/** Where the line of the finished phases, or another box, lies on the screen, once the view is at rest. */
-async function place(page: Page, reached: () => Promise<unknown> = () => painted(page), box = fold(page)) {
-  await still(page, reached)
-  const { x, y } = (await box.boundingBox())!
-  return { x: Math.round(x), y: Math.round(y) }
-}
-
-async function load(app: App, page: Page, hash: string, files: App["files"] = manyFinished()) {
-  app.files = files
-  // The page's layouts wait while `holding` is set.
-  await page.addInitScript(() => {
-    const post = Worker.prototype.postMessage
-    const held: (() => void)[] = []
-    let holding = false
-    Worker.prototype.postMessage = function (this: Worker, message: unknown) {
-      if (holding) held.push(() => post.call(this, message))
-      else post.call(this, message)
-    }
-    Object.assign(window, {
-      hold: () => void (holding = true),
-      release: () => {
-        holding = false
-        held.splice(0).forEach((send) => send())
-      },
-    })
-  })
-  await app.open(hash)
-  await painted(page)
-}
-
 async function openGroup(app: App, page: Page) {
   await load(app, page, "#/project/harbour?open=g")
   return place(page)
@@ -135,15 +65,6 @@ test("G4: the reader's click on the finished phases moves the view up to them", 
   await fold(page).click()
   expect((await place(page)).y).toBeLessThan(before.y - 100)
 })
-
-/** Drags the ground of the graph up and to the right. */
-async function nudge(page: Page, up = 40, right = 40) {
-  const view = (await page.getByTestId("graph").boundingBox())!
-  await page.mouse.move(view.x + 6, view.y + view.height - 6)
-  await page.mouse.down()
-  await page.mouse.move(view.x + 6 + right, view.y + view.height - 6 - up)
-  await endGraphDrag(page)
-}
 
 const card = (page: Page, phase: string) => page.locator(`[data-testid="phase-node"][data-phase="${phase}"]`)
 
@@ -160,23 +81,6 @@ async function held(app: App, page: Page) {
   await place(page)
   await hold(page)
 }
-/** Gives the window another size, so that no picture laid out before fits the next step. */
-async function resize(page: Page) {
-  const { width, height } = page.viewportSize()!
-  await page.setViewportSize({ width: width - 60, height })
-}
-const hold = (page: Page) => page.evaluate(() => (window as unknown as { hold(): void }).hold())
-const release = (page: Page) => page.evaluate(() => (window as unknown as { release(): void }).release())
-const pending = (page: Page) => expect(page.getByTestId("graph")).toHaveAttribute("data-pending", "true")
-
-/** Whether a box lies wholly in the graph. */
-const inView = (box: Locator) =>
-  box.evaluate((el) => {
-    const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
-    const r = el.getBoundingClientRect()
-    return r.left >= view.left - 1 && r.right <= view.right + 1 && r.top >= view.top - 1 && r.bottom <= view.bottom + 1
-  })
-
 const HANDS: [string, (page: Page) => Promise<unknown>][] = [
   ["a drag", nudge],
   [
@@ -369,8 +273,9 @@ test("G4: folding the finished phases while the reader pans never leaves an empt
 })
 
 /** Steps of the reader, each done once the page shows its sign. */
-const opens = (group: string) => async (page: Page) => {
-  await box(page, `g:${group}`).locator("[aria-expanded]").first().click()
+const opens = (group: string, drag?: (page: Page) => Promise<void>) => async (page: Page) => {
+  const button = box(page, `g:${group}`).locator("[aria-expanded]").first()
+  await (drag ? clickAfterGraphDrag(page, button, () => drag(page)) : button.click())
   await expect(page.getByTestId("graph").first()).toHaveAttribute("data-address", new RegExp(`open=([^&]*,)?${group}(&|,|$)`))
 }
 const chooses = (words: string, id: string) => async (page: Page) => {
@@ -385,7 +290,6 @@ const pansAway = (phase: string) => async (page: Page) => {
     return view.x + view.width - (await card(page, phase).boundingBox())!.x
   }
   await nudge(page, 0, (await right()) + 10)
-  await place(page, async () => {}, card(page, phase))
   expect(await right()).toBeLessThan(0)
 }
 
@@ -422,7 +326,7 @@ const LATEST: {
     wish: "another item of the chosen phase, whose card was panned away, chosen after a group is opened",
     hash: "?open=h&phase=NEXT&item=NEXT-1",
     files: tallAbove,
-    steps: [pansAway("NEXT"), opens("g"), chooses("next 2 task", "NEXT-2")],
+    steps: [opens("g", pansAway("NEXT")), chooses("next 2 task", "NEXT-2")],
     shown: (page) => card(page, "NEXT"),
   },
 ]

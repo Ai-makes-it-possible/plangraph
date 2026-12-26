@@ -24,7 +24,12 @@ opens a new connection for its next request. It never reads a body sent with
 Open. `200 {"status":"ok","claim_preflight_s":N}` [Health]; `claim_preflight_s` is the claim budget in seconds.
 
 ### `GET /v1/whoami`
-Any role. `200 {name, role, projects[], family|null}` [WhoAmI].
+Any role. `200 {name, role, projects[], family|null}` [WhoAmI]. The native daemon
+adds `project_rights` and `legacy_read_mode` for ordinary L1, worker and reader
+identities. The legacy report lists each project's sorted rights and provenance.
+`route_policy` means each route retains its existing visibility checks.
+If the identity or rights lookup loses its database connection, the route returns
+`503 unavailable`.
 
 ### `GET /v1/write_context`
 Active writer run token. Query `key=K` defaults to the item bound to the token.
@@ -117,9 +122,9 @@ selected item total and the returned count.
 is absent when `blocks` leaves out `items`. A deployment row change is served on
 the next read, although `head_seq` stays the same without an event.
 
-`max_age` (whole seconds, 1 to 600) lets the Keeper answer at once from a kept
-generation whose reader started at most that long ago. See
-[snapshot staleness](../keeper-snapshot-staleness.md).
+`max_age` (whole seconds, 1 to 600) accepts a kept generation whose reader started at most that long ago.
+Successful replies vary on `Accept-Encoding` and use `Content-Encoding: gzip` when allowed. Errors are plain.
+See [snapshot staleness and HTTP compression](../keeper-snapshot-staleness.md#http-compression).
 
 Blank or unknown arguments are ignored. Repeating a nonblank known argument,
 combining `open` and `closed`, providing an invalid selector, or combining
@@ -246,8 +251,22 @@ Errors: `400 bad_state` (not claimed), `403`.
 
 ### `POST /v1/heartbeat`
 Claimant, delegate, or the item's writer run token. `{key, epoch}`.
-`200 {key, epoch, lease_until}` [Claim]; the lease only grows. `400 bad_state`
+`200 {key, epoch, lease_until[, idle_hours]}` [Heartbeat]. The lease only grows. `400 bad_state`
 unless `claimed`.
+
+### `POST /v1/heartbeat_batch`
+Claimant, delegate, or the item's writer run token. `{claims: [{key, epoch}]}`
+returns `200 {results: [...]}` in request order. Each successful row uses
+[Heartbeat]. A refused row contains `{key, error, msg}`.
+The native Keeper includes `idle_hours` on successful renewals after two hours
+without observed work in the current claim window.
+
+### `POST /v1/claim_watchdog`
+Native Keeper only. `{shadow?, after?}` [ClaimWatchdogRequest] returns `200 {idle_claims, next_after?}` [ClaimWatchdogPage].
+Pass `next_after` as `after` to continue. Shadow suppresses alerts and releases. Incomplete observations get their own rows.
+Enabled effects require the configured routing principal. Delivery requests use the default scan options.
+`{delivery: {pending_after: id}}` returns `200 {pending: [{id, notice}]}` [ClaimWatchdogPending]. Start at `0` and advance to the last returned ID.
+Once both recipients accept, `{delivery: {accepted: id}}` records an idempotent acknowledgement and returns `200 {accepted: id}` [ClaimWatchdogAccepted].
 
 ### `POST /v1/release`
 Claimant or router. `{key, epoch}`. `200 {key}` [KeyOnly]; the item is `open`.
@@ -316,6 +335,9 @@ Router. `{ops:[Op], batch_ref?, base_seq?, dry_run?}`, 1..500 ops, all or nothin
 7). `base_seq?` (non-negative int), `dry_run?` (bool). `200 {applied: N, results:[...]}` [ApplyOps];
 dry_run reply `{applied, results, dry_run:true}`. `409 conflict` for stale base_seq. A refusal returns the failing
 op's status and code with `msg` = `op <n> <op> <key>: <code> <message>`.
+A native single router `add_dep` or `remove_dep` with a whole D-id as
+`batch_ref` carries `decision_id` in the resulting `item_defined` event when
+the edge changes.
 
 ### `POST /v1/migrate_descriptions`
 Router. No fields. `200 {migrated:[keys], skipped:[{key,reason}]}` [Migrate];

@@ -46,13 +46,16 @@ export function focusView(
   const window = { width: size.width / zoom, height: size.height / zoom }
   const edge = PADDING / zoom
   const peek = PEEK / zoom
-  let x = box.width + 2 * edge <= window.width ? box.x - (window.width - box.width) / 2 : box.x - edge
-  let y = box.height + 2 * edge <= window.height ? box.y - (window.height - box.height) / 2 : box.y - edge
+  let x = box.width <= window.width ? box.x - (window.width - box.width) / 2 : box.x - edge
+  let y = box.height <= window.height ? box.y - (window.height - box.height) / 2 : box.y - edge
   const moves = rects
     .filter((_, i) => i !== focus)
     .map((r) => ({ x: shift(x, window.width, r.x, r.width, peek), y: shift(y, window.height, r.y, r.height, peek) }))
-    // The head of the box, where its name stands, stays on screen; a box that fits stays whole sideways.
-    .filter((m) => y + m.y <= box.y && x + m.x <= box.x && (box.width > window.width || x + m.x + window.width >= box.x + box.width))
+    // Keep the group's head on screen and keep either dimension whole where it fits.
+    .filter((m) => (
+      x + m.x <= box.x && (box.width > window.width || x + m.x + window.width >= box.x + box.width) &&
+      y + m.y <= box.y && (box.height > window.height || y + m.y + window.height >= box.y + box.height)
+    ))
     .sort((a, b) => Math.abs(a.x) + Math.abs(a.y) - (Math.abs(b.x) + Math.abs(b.y)))
   x += moves[0]?.x ?? 0
   y += moves[0]?.y ?? 0
