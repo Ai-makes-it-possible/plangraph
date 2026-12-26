@@ -90,9 +90,11 @@ Its project cell must be the repository name, such as `project`, or the full
 `owner/project`. The router records that approval through the Keeper's
 `POST /v1/decision_rows` with `kind = "go"`. For a corrected finished GO with
 changed evidence, first withdraw or supersede the earlier GO in a decision row.
-On retry, `land-train finish` and `go-publish` reuse only active GOs and refuse
-a Keeper receipt for a retired row. A list in a withdrawal retires every named
-earlier decision. A scoped writer needs authority over each decision in the list.
+On retry, `land-train finish` and `go-publish` use active GOs and refuse to
+restore a withdrawn GO through the Git log or a retired Keeper receipt. A list
+in a withdrawal retires every named earlier decision, including live feeder
+grants, named merge-close grants, and idle-claim holds. A scoped writer needs
+authority over each decision in the list.
 
 If startup cannot fetch the protected log, it reports the fallback and checks the
 last fetched `origin/main`. Keep the log-edit refusal active for the entire switch.

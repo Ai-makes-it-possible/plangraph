@@ -401,6 +401,8 @@ and requires a complete document from the Keeper ledger. Configuration or read
 failures, including withheld rows, hold with `decision_unreadable`. The row
 check holds with `decision_missing`, `decision_ambiguous`, or
 `decision_withdrawn` for an absent, duplicate, or retired grant.
+A later withdrawal can retire several grants in one decision. The feeder checks
+every D-id in the list with either source.
 
 See [writer feeder operation](writer-feeder-operation.md) for
 <a id="one-name-per-computer"></a>[host identity](writer-feeder-operation.md#one-name-per-computer),

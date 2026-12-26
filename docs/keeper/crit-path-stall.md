@@ -45,7 +45,8 @@ message to the same recipients. At six hours, release is eligible for priorities
 9 and 10. In shadow mode the digest reports `would_release`.
 
 A protected decision can hold an exact epoch with the cell
-`HOLD idle-claim PROJECT:KEY EPOCH UTC-EXPIRY`. A malformed hold naming the claim
+`HOLD idle-claim PROJECT:KEY EPOCH UTC-EXPIRY`. A later withdrawal or supersession
+retires the hold even when its D-id appears later in a list. A malformed hold naming the claim
 leaves its eligibility unreadable. The release rechecks the live claim and
 repository refs after the external reads. Keeper fetches and parses the
 protected decisions at a pinned origin commit outside the request lock. The

@@ -3,6 +3,7 @@
 
 use super::installation;
 use super::python::Result;
+use crate::decision_ledger::{is_retired, retired_ids};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -55,7 +56,7 @@ fn report(result: Result<std::result::Result<String, &'static str>>, source: &st
     }
 }
 
-/// Parse and check one active row, using the frozen Keeper's retirement semantics.
+/// Parse one Keeper grant row and check it against the document's retirement list.
 pub(in crate::keeper_policy::refresh_preview) fn check_row(
     py: &super::Python,
     text: &super::Object<'_>,
@@ -68,8 +69,6 @@ pub(in crate::keeper_policy::refresh_preview) fn check_row(
         .method("_canonical", &[&py.text(id)?])?
         .decode_json()?;
     let lines: BTreeMap<String, Vec<String>> = rows.decode_json()?;
-    let retired: BTreeMap<String, String> =
-        module.method("superseded_map", &[&rows])?.decode_json()?;
     let Some((id, lines)) = id.and_then(|id| lines.get(&id).map(|found| (id, found))) else {
         return Ok(Err("decision_missing"));
     };
@@ -80,7 +79,9 @@ pub(in crate::keeper_policy::refresh_preview) fn check_row(
     let opening = cell
         .trim_start_matches(|c: char| !c.is_alphanumeric())
         .to_ascii_lowercase();
-    if retired.contains_key(&id) || RETIRED.iter().any(|word| opening.starts_with(word)) {
+    if is_retired(&retired_ids(&py.decode(text)?), &id)
+        || RETIRED.iter().any(|word| opening.starts_with(word))
+    {
         return Ok(Err("decision_withdrawn"));
     }
     Ok(Ok(cell))

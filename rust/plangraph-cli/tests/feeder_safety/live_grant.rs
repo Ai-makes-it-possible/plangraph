@@ -31,13 +31,16 @@ fn a_decision_that_is_not_in_the_log_stays_dry() {
 /// A row that a later one retires, or that says it is withdrawn, permits nothing.
 #[test]
 fn a_withdrawn_decision_stays_dry() {
-    for later in [false, true] {
+    for retirement in [
+        None,
+        Some("This supersedes D-7711."),
+        Some("This withdraws D-7710 and D-7711."),
+    ] {
         let feeder = permitted();
         let granted = format!("Feeder-Live: fixture-writer {}", grant::head(&feeder));
-        let rows = if later {
-            row("D-7711", &granted) + &row("D-7712", "This supersedes D-7711.")
-        } else {
-            row("D-7711", &format!("Withdrawn. {granted}"))
+        let rows = match retirement {
+            Some(retirement) => row("D-7711", &granted) + &row("D-7712", retirement),
+            None => row("D-7711", &format!("Withdrawn. {granted}")),
         };
         grant::publish(&feeder, &rows);
         assert_stays_dry(&feeder, "decision_withdrawn");
@@ -66,7 +69,7 @@ fn keeper_grant_overrides_the_log_and_can_be_withdrawn() {
         format!("http://{}", listener.local_addr().unwrap()),
     );
     let responses = [
-        grant.clone() + &row("D-7712", "This supersedes D-7711."),
+        grant.clone() + &row("D-7712", "This supersedes D-7710 and D-7711."),
         grant,
     ];
     let server = std::thread::spawn(move || {

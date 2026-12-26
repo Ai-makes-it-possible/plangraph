@@ -406,12 +406,13 @@ A paged GitHub observation requires a JSON page, including an empty array when t
    pass waits until every delivered key has its deployment evidence.
 
 Run it again after any failure to resume. An active Keeper GO keeps its decision ID on retry.
-When an earlier GO has been withdrawn, finish can use its correction. An active GO row
-for the same PR, head and merge already on the data main is reused (its cell is checked again); a pushed
-`land/d<n>-go-<pr>` branch is merged through its open PR (or a new one) with its own D-id, unless
-another row took that D-id on the data main meanwhile: then the row is written again with a fresh
-D-id on a new branch and the stale PR is closed. Keys the keeper shows `done` or `cancelled` are
-skipped.
+Finish reuses an active GO for the same PR, head and merge and checks its cell again.
+A withdrawn cell cannot be republished by changing its timestamp or D-id. Finish can
+use a corrected row or publish changed evidence. A pending `land/d<n>-go-<pr>`
+branch must carry a GO whose D-id survives retirement checks on the branch and
+on protected main. If another row takes the pending GO's D-id on main, finish
+writes the row with a fresh D-id and closes the stale PR. Keys the keeper shows
+`done` or `cancelled` are skipped.
 
 For a rewritten project, set `PG_SCHEMA` and `PG_DSN` in the environment of
 `land-train finish`, `land-train go-collect`, and `land-train keeper-schema --slug OWNER/NAME`.

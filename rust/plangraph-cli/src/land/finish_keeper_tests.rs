@@ -2,6 +2,40 @@
 use super::*;
 use crate::decision_ledger::Recorded;
 
+/// An unchanged retired GO carried in an import cannot be appended as a new decision.
+#[test]
+fn keeper_finish_refuses_to_republish_an_imported_withdrawn_go() {
+    let fx = fixture();
+    let mut host = Fake::new();
+    let preview = finish_keeper(
+        &args(&fx, false),
+        &mut host,
+        || Ok(LOG.into()),
+        |_, _, _| panic!("Keeper preview attempted to publish a GO"),
+    )
+    .unwrap();
+    let cell = preview[1]
+        .strip_prefix("cell: ")
+        .unwrap()
+        .replace("11:52Z", "11:51Z");
+    let document = format!(
+        "{LOG}| D-7171 | plangraph | {cell} |\n\
+         | D-7172 | plangraph | Withdraws D-7170 and D-7171. |\n"
+    );
+    assert_eq!(
+        finish_keeper(
+            &args(&fx, true),
+            &mut host,
+            || Ok(document),
+            |_, _, _| panic!("Keeper finish attempted to republish a withdrawn GO"),
+        )
+        .unwrap_err(),
+        "D-7171 is withdrawn or superseded"
+    );
+    assert!(!host.called(&["evidence"]));
+    assert!(!host.called(&["merge-close"]));
+}
+
 /// A withdrawn GO with incorrect merge proof gives way to its active replacement.
 #[test]
 fn keeper_finish_reuses_the_correction_to_a_withdrawn_go() {

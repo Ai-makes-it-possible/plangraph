@@ -6,7 +6,7 @@ use crate::decision_ledger;
 use crate::land::finish_row::{Go, DECISIONS_LOG};
 use crate::land::go_statement;
 use regex::Regex;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 /// How far the GO row of the train got.
 pub(super) enum Stage {
@@ -35,6 +35,77 @@ impl Stage {
             Stage::Merged => format!("row already on {BASE}"),
         }
     }
+}
+
+/// Resume an active Git GO or prepare a new row after checking protected main for retirement.
+pub(super) fn log_stage(
+    f: &Finish,
+    host: &mut dyn Host,
+    landed: &Landed,
+    log: &str,
+    changelog: &str,
+) -> Result<(u64, String, Stage), String> {
+    let retired = decision_ledger::retired_ids(log);
+    if let Some((decision, cell)) =
+        find_row(decision_ledger::active_lines(log, &retired), f.pr, landed)?
+    {
+        return Ok((decision, cell, Stage::Merged));
+    }
+    let stale = match pushed_row(host, &f.data_repo, f.pr, landed)? {
+        Some((decision, _, _)) if retired.contains(&decision) => {
+            return Err(format!("D-{decision} is withdrawn or superseded"));
+        }
+        Some((decision, _, Stage::Pushed { branch, .. })) if taken(log, changelog, decision) => {
+            Some((decision, branch))
+        }
+        Some(pending) => {
+            refuse_retired_cell(log, &retired, landed, &pending.1)?;
+            return Ok(pending);
+        }
+        None => None,
+    };
+    let time = host.time();
+    let go = landed.go(f, &time);
+    let cell = row::go_cell(&go);
+    refuse_retired_cell(log, &retired, landed, &cell)?;
+    let decision = row::next_decision(&[log, changelog]);
+    let stage = Stage::New {
+        table_row: row::table_row(decision, &landed.project, &cell),
+        line: row::changelog_line(decision, &landed.project, &go),
+        stale,
+    };
+    Ok((decision, cell, stage))
+}
+
+/// A fresh timestamp or D-id cannot restore an otherwise identical retired finished GO.
+fn refuse_retired_cell(
+    text: &str,
+    retired: &BTreeSet<u64>,
+    landed: &Landed,
+    cell: &str,
+) -> Result<(), String> {
+    if retired.is_empty() {
+        return Ok(());
+    }
+    let cell = go_statement::publication_cell(cell);
+    for line in text.lines() {
+        let Some((id, scope)) = decision_ledger::row_cells(line) else {
+            continue;
+        };
+        let Ok(id) = id.parse() else {
+            continue;
+        };
+        if retired.contains(&id)
+            && (scope == landed.project || scope == landed.slug)
+            && line
+                .split('|')
+                .nth(3)
+                .is_some_and(|old| go_statement::publication_cell(old.trim()) == cell)
+        {
+            return Err(format!("D-{id} is withdrawn or superseded"));
+        }
+    }
+    Ok(())
 }
 
 /// Prefer a literal GO over a mapped GO and require proof of the verified merge.
@@ -150,6 +221,9 @@ pub(in super::super) fn finish_keeper(
         .map(|(_, cell)| cell.clone())
         .unwrap_or_else(|| row::go_cell(&landed.go(f, &host.time())));
     let id = found.as_ref().map(|(id, _)| *id);
+    if id.is_none() {
+        refuse_retired_cell(&text, &retired, &landed, &cell)?;
+    }
     let blocked = close::check_go(f, host, &landed, id, &cell)?;
     if !f.apply {
         return Ok(vec![

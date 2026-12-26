@@ -166,6 +166,13 @@ pub(crate) fn active_lines<'a>(
     })
 }
 
+/// Check a canonical grant identifier against the document's retirement set.
+pub(crate) fn is_retired(retired: &BTreeSet<u64>, id: &str) -> bool {
+    id.strip_prefix("D-")
+        .and_then(|number| number.parse().ok())
+        .is_some_and(|number| retired.contains(&number))
+}
+
 /// Resolve home using the same effective environment as the CLI.
 pub(crate) fn home(env: &BTreeMap<String, String>) -> std::path::PathBuf {
     crate::env::home_from(|name| env.get(name))

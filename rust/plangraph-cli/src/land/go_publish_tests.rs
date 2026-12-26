@@ -160,6 +160,21 @@ fn computed_row_readback_binds_the_ci_attempt() {
     assert!(readback(&duplicate, "name", &decision, &e).is_err());
 }
 
+/// Log publication must stop before allocating another D-id for the withdrawn cell.
+#[test]
+fn log_computed_go_refuses_withdrawal_list_receipt() {
+    let e = crate::land::go_verify_tests::green();
+    let cell = cell(&e, &["name:READY".into()]);
+    let row = rows::table_row(42, "name", &cell);
+    let log = format!("{row}\n| D-44 | name | Withdraws D-41 and D-42. |");
+    assert_eq!(
+        readback(&log, "name", &cell, &e).unwrap_err(),
+        "D-42 is withdrawn or superseded"
+    );
+    let correction = format!("{log}\n{}", rows::table_row(45, "name", &cell));
+    assert_eq!(readback(&correction, "name", &cell, &e).unwrap(), Some(45));
+}
+
 /// A moved decisions tip gets a fresh branch even if it allocated no new decision ID.
 #[test]
 fn computed_publication_branch_changes_with_its_bound_snapshot() {

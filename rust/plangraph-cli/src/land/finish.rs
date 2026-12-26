@@ -10,7 +10,6 @@
 //! key the keeper shows done is skipped, so a train never gets a second row or decision id.
 //! A dry run (the default) does every read and the `go-row check`, and prints what `--apply` writes.
 use super::finish_row::{self as row, CHANGELOG, DECISIONS_LOG};
-use crate::decision_ledger::{active_lines, retired_ids};
 use crate::keeper_commit_map::Aliases;
 use crate::wait::{Options, Outcome};
 use crate::wait_ci::{latest_run, Run};
@@ -278,39 +277,7 @@ pub fn finish(f: &Finish, host: &mut dyn Host) -> Result<Vec<String>, String> {
     };
     let log = show(host, DECISIONS_LOG)?;
     let changelog = show(host, CHANGELOG)?;
-    // Resume the existing row unless main has taken its decision ID.
-    let mut stale = None;
-    let retired = retired_ids(&log);
-    let found = match resume::find_row(active_lines(&log, &retired), f.pr, &landed)? {
-        Some((decision, cell)) => Some((decision, cell, Stage::Merged)),
-        None => match resume::pushed_row(host, &f.data_repo, f.pr, &landed)? {
-            Some((decision, _, Stage::Pushed { branch, .. }))
-                if resume::taken(&log, &changelog, decision) =>
-            {
-                stale = Some((decision, branch));
-                None
-            }
-            Some((decision, _, _)) if retired.contains(&decision) => {
-                return Err(format!("D-{decision} is withdrawn or superseded"));
-            }
-            other => other,
-        },
-    };
-    let (decision, cell, stage) = match found {
-        Some(found) => found,
-        None => {
-            let decision = row::next_decision(&[&log, &changelog]);
-            let time = host.time();
-            let go = landed.go(f, &time);
-            let cell = row::go_cell(&go);
-            let stage = Stage::New {
-                table_row: row::table_row(decision, project, &cell),
-                line: row::changelog_line(decision, project, &go),
-                stale,
-            };
-            (decision, cell, stage)
-        }
-    };
+    let (decision, cell, stage) = resume::log_stage(f, host, &landed, &log, &changelog)?;
     let blocked = close::check_go(f, host, &landed, Some(decision), &cell)?;
     let mut lines = vec![format!(
         "{} D-{decision} GO #{} keys={} ({})",
