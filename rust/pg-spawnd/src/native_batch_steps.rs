@@ -98,6 +98,7 @@ fn validate_identity(
     }
 }
 
+/// Validate a bound batch and reserve drives for its first activation.
 fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     let state = pg_spawnd::state::resolve_state(None, |key| std::env::var_os(key))?;
     let outside = "request is outside the configured native run directory";
@@ -182,22 +183,20 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         );
     }
     // A resumed run stays on its drives; a new one takes the drives that have room for it.
-    let (worktree, placement) = if resume {
+    if resume {
         let placement = commands::cargo_admission(record.get("cargo_build"), true, &record)?;
-        (Path::new(text(&record, "cwd")?).to_path_buf(), placement)
+        record["cargo_build"] = json!(placement);
     } else {
         let pin = request.get("cargo_build");
         let default = directory.join("worktree");
-        match super::start_drives::start_drives(&state, &record, pin, default) {
-            Ok(drives) => drives,
-            Err(reason) => {
-                commands::refuse_start(record, &path, 8, reason.clone())?;
-                return Err(reason);
-            }
+        if let Err(reason) =
+            super::start_drives::reserve_drives(&state, &path, &mut record, pin, default)
+        {
+            commands::refuse_start(record, &path, 8, reason.clone())?;
+            return Err(reason);
         }
-    };
-    record["cargo_build"] = json!(placement);
-    record["cwd"] = json!(worktree);
+    }
+    let worktree = Path::new(text(&record, "cwd")?).to_path_buf();
     record["review_dir"] = json!(directory.join("reviews"));
     pg_spawnd::lane_guard::publish_marker(&request, &mut record);
     let mut host = Host::from_request(&request, &record, path)?;

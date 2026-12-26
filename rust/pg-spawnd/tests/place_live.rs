@@ -235,15 +235,14 @@ fn place_refresh_publishes_three_roles_and_consecutive_unknowns() {
         assert!(sweep["hosts"]["worker"]["received_at_ms"].is_number());
     }
     for (role, class) in [
-        ("implement", "writer"),
+        ("implement-live", "writer"),
         ("review", "reviewer"),
         ("research", "research"),
     ] {
         let path = fleet
             .root
             .path()
-            .join("placement-shadow")
-            .join(format!("{role}.json"));
+            .join(format!("placement-shadow/{role}.json"));
         let request: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         assert_eq!(request["class"], class);
         let request: pg_worker_core::admission::Request = serde_json::from_value(request).unwrap();
@@ -310,7 +309,8 @@ fn place_live_and_refresh_apply_coordinator_holds() {
     let live = choice(&mut fleet.place("writer", "maintenance,unreachable,worker", "run-held"));
     assert_eq!(live["host"], "worker", "{live}");
     choice(&mut fleet.command(&["place", "--refresh"]));
-    let path = fleet.root.path().join("placement-shadow/implement.json");
+    let root = fleet.root.path();
+    let path = root.join("placement-shadow/implement-live.json");
     let request = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     let shadow =
         serde_json::to_value(pg_worker_core::admission::decide(&request).unwrap()).unwrap();
@@ -375,9 +375,8 @@ fn place_live_and_refresh_use_the_probe_run_directory() {
         "{live}"
     );
     choice(&mut command(&["place", "--refresh"]));
-    let request: Value =
-        serde_json::from_slice(&fs::read(state.join("placement-shadow/implement.json")).unwrap())
-            .unwrap();
+    let path = state.join("placement-shadow/implement-live.json");
+    let request: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(
         request["hosts"][0]["writers_running"],
         reply["writers_running"]

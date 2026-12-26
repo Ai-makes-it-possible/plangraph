@@ -1,5 +1,5 @@
 use pg_worker_core::{
-    admission::{live, RunClass},
+    admission::{live, shadow, RunClass},
     host_probe::{self, HostProbe},
     hosts::{HostEntry, HostRegistry},
     lockfile,
@@ -115,12 +115,7 @@ pub(super) fn refresh(out: &mut dyn Write) -> Result<(), String> {
         ("research", RunClass::Research),
     ] {
         let request = readings.request(class);
-        let bytes = serde_json::to_vec(&request).map_err(|error| error.to_string())?;
-        atomic_write_private(
-            &state.join("placement-shadow").join(format!("{name}.json")),
-            &bytes,
-        )
-        .map_err(|error| error.to_string())?;
+        shadow::write_live(&state, name, &request).map_err(|error| error.to_string())?;
     }
     let bytes = serde_json::to_vec(&sweep).map_err(|error| error.to_string())?;
     atomic_write_private(&path, &bytes).map_err(|error| error.to_string())?;
@@ -167,6 +162,7 @@ pub(crate) fn enrich_probe(probe: &mut HostProbe) {
 /// Attach local run ownership and the disk selection the next native writer would use.
 fn measure(probe: &mut HostProbe, state: &Path, registry: &HostRegistry) {
     let host = registry.self_host();
+    probe.release = pg_worker_core::admission::release::for_local_host(host);
     let profile = serde_json::to_value(registry).ok().and_then(|raw| {
         let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
         let cwd = std::env::current_dir().ok()?;

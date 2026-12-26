@@ -2,3 +2,4 @@
 - Reserve capacity across concurrent starts and publish private placement decisions and fleet sweeps. Oversight reports stale or incomplete measurements.
 - Refresh placement after every readiness sweep, retain the sweep exit status, and keep the feeder's local admission active when an entire placement snapshot expires. Honor worker holds, skip inventory-only entries, and use the registered local run directory for probe measurements.
 - Select Rust tests when the example host profile or fleet-sync verification guide changes.
+- Keep compatible, healthy releases eligible while main advances. Record lag in the decision, prefer current hosts at equal headroom, and retain the minute collector as a fallback for the live sweep.

@@ -33,13 +33,13 @@ Way of a request: browser, login proxy (login and second factor), mutual TLS sid
 `rust/plangraph-cli/tests/owner_web/kept.rs` puts the real parts together: the built page in a real
 browser, a test proxy that does what the login proxy and `deploy/keeper-proxy/nginx.conf` do, the service
 behind its unix socket, and the keeper daemon on a scratch PostgreSQL. It answers, reloads, restarts
-service and keeper, changes the answer, saves while the keeper is down and after a lost reply. It is run
-by hand, because it needs what no CI job has in one place: the built page, a Chromium
-(`npm --prefix ui ci`, `UI_BROWSER` or `npx playwright install chromium`), PostgreSQL server tools
-(`PG_BIN`) and psycopg (`PLANGRAPH_TEST_PG_PYTHONPATH`), on one host.
+service and keeper, changes the answer, saves while the keeper is down and after a lost reply.
+The first CI UI shard runs it with the checked build, Chromium and a disposable PostgreSQL
+inside the loopback-only build jail. The proof needs PostgreSQL server tools (`PG_BIN`)
+and psycopg (`PLANGRAPH_TEST_PG_PYTHONPATH`) for a local run.
 
 ```sh
-cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web -- --ignored --exact kept::a_save_is_kept --nocapture
+cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --features web-save-proof --test owner_web -- --exact kept::a_save_is_kept --nocapture
 ```
 
 The installed `plangraph owner serve` admits only a peer of another user id, which needs root to make. The

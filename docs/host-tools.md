@@ -409,25 +409,7 @@ first-parent history, so recent merges of old topics do not cause false alarms.
 An old HEAD with no missing upstream commits is current. Gate changes in a topic
 branch take effect in the shared hook checkout after they merge into main and that checkout syncs.
 
-## Fleet series history (Rust core)
-
-`pg_worker_core::fleet_series` stores minute samples in
-`<state>/fleet/<host>.ndjson` and attributes lost sessions only across adjacent,
-reachable samples with an increasing OOM counter. Terminal run records receive a
-host-specific `oom_kill_delta`, or null when coverage is unavailable.
-
-Per host, append retains the newest 1,440 samples (24 hours at minute cadence),
-limited further to 4 MiB. Reads seek directly to that byte tail and parse only the
-newest complete retained rows, so legacy oversized histories do not cause an
-unbounded scan. Older rows are discarded; summaries cover only retained data and
-run attribution becomes unknown when its baseline has expired. An individual
-sample exceeding 4 MiB is rejected without replacing history. Appends take the
-existing nonblocking host lock and atomically replace the private history file.
-
-This first slice supplies storage, summaries and run attribution. The reference
-branch's collection module, sampler CLI and systemd service/timer remain open;
-no timer or live-host action is installed by this slice.
-
+See [Fleet series history](fleet-series.md) for sampler deployment and retained readings.
 
 ### Package host readiness
 
@@ -508,11 +490,19 @@ source clocks must be within 30 seconds, and capability evidence expires
 after 300 seconds. Starts sharing a spawner state reserve demand under the same
 lock for 120 seconds. With no admitted candidate the choice has no host.
 
+Rust placement accepts commit lag when the installed launch protocol and run
+and placement record schemas meet the caller's requirements. It logs
+`behind by N` and prefers the current release at equal resource headroom.
+A version mismatch identifies the protocol or schema in the refusal. A failed
+or interrupted activation refuses placement, as does an install older than
+24 hours when main has advanced past it. Readiness still requires the host's
+other capabilities, and an unreadable host leaves other candidates usable.
+
 The keeper's `host-ready.timer` starts 30 seconds after boot and 60 seconds
 after the previous sweep ends. After every readiness sweep, including one
 that exits 1 for an unready host,
-`pg-spawnd place --refresh` publishes `placement/readings.json` plus the
-implement, review and research requests in `placement-shadow/`. Systemd
+`pg-spawnd place --refresh` publishes `placement/readings.json` plus
+`implement-live.json`, `review.json` and `research.json` in `placement-shadow/`. Systemd
 reports the readiness exit status. Inventory-only hosts are outside the
 placement sweep.
 `placement.readings` raises an urgent finding after ten minutes without a
@@ -947,7 +937,8 @@ in one warning. Host-sync continues its normal checks.
 ## Writer PostgreSQL test readiness
 
 The worker-only fixture uses PostgreSQL 16 server tools and the test checkout's
-Python and psycopg. In the Plangraph checkout, run
+Python and psycopg. CI stages the CLI for the owner-web fixture with
+`web-save-proof`. In the Plangraph checkout, run
 `plangraph host-sync --install-env writer-test-postgres` as the writer account
 after the site package provisioner installs the tools. The manifest then
 activates `plangraph-writer-test-postgres.service`.

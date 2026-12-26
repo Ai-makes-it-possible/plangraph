@@ -27,6 +27,7 @@ fn fixture_probe(id: &str) -> Result<HostProbe, HostProbeError> {
         writers_running: None,
         writer_places: None,
         windows_free_mb: None,
+        release: None,
         ts_ms: 0,
     })
 }

@@ -1,0 +1,13 @@
+[Unit]
+Description=Collect fleet capacity every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+RandomizedDelaySec=10s
+FixedRandomDelay=true
+Persistent=true
+Unit=pg-fleet-series.service
+
+[Install]
+WantedBy=timers.target

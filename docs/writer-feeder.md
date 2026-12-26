@@ -117,7 +117,9 @@ unreachable-host diagnostics do not prove a writer exists.
 Fleet-launch writers also consume a slot on their host and hold every plangraph
 item key on their card. The feeder matches launcher records to spawner rows by
 run ID and counts each run once. A recent working job record, an active Claude
-roster entry or a live PID establishes liveness for sessions absent from ps.
+roster entry or a live PID establishes liveness for sessions absent from ps. On
+Linux, the kernel can confirm a PID even when the feeder's procfs hides its entry.
+The feeder also recognizes its own PID as live.
 Whole item-key tokens in fleet-session rows carry the same scope before the
 launcher's session record appears.
 An item-level claim refusal records its key/reason in `skipped` and tries the next
@@ -177,9 +179,9 @@ from reusing a pre-launch measurement to over-admit.
 Unknown hosts refuse. The facts host must be the spawner's configured host name.
 Policy lookup tries that full name, then the computer's id, then the first DNS
 label ([computer names](#one-name-per-computer)). Keep private full-name overrides
-in a local policy file. Counting uses the same case-insensitive DNS/alias identity
-as admission. Registry IDs/aliases from `~/.config/plangraph/hosts.json` and optional
-policy `[host_aliases]` mappings resolve host names; explicit policy aliases win.
+in a local policy file. Feeder writer counts and fleet occupancy share a case-insensitive
+resolver for registry names, former host names and DNS names. The feeder reads registry aliases
+from `~/.config/plangraph/hosts.json` and gives explicit policy `[host_aliases]` precedence.
 A facts host inconsistent with registry `self` or `PLANGRAPH_HOST_NAME` refuses;
 active writers with no host refuse instead of silently counting zero.
 
@@ -201,8 +203,8 @@ Live hosts admit by free RAM above `ram_floor_bytes`, divided by
 `writer_places` or `max_writers` caps the resulting writer limit, with the
 feeder's configured limit as the fallback. Low work disk or a build queue with
 at least one waiting writer per pool slot pauses new writers. Active builds
-consume pool slots. Parked writers count toward the queue while their run
-is still active and their writer place has been released for the build lease.
+consume pool slots. Live selection and the final start check use the smaller of
+the local and policy caps. Parked writers count toward both the ceiling and the queue.
 The native writer supervisor publishes the affected build host and the start
 of the wait during backoff, then clears the wait before retrying.
 The decision records the queue depth and limit, writer ceiling and the
@@ -278,7 +280,7 @@ limits its own account or leg; an older booking is unknown, whatever reset it na
 bookings apply to their combo. An active unscoped limit on the native writer leg
 stops that leg. Codex harness limits cover all the aliases written for the same
 credential scope. A real success or a verified quota reprobe can clear older
-harness alias bookings in that scope. An unreadable booking store adds
+harness alias bookings in that scope. The feeder reads the [routing ledger](spawner-leg-state.md). An unreadable booking store adds
 `quota_booking_unreadable` (D-7462).
 
 For manual planning, run `plangraph batch form [--repo PATH] [--reviews PATH] [--policy PATH]`.
@@ -398,6 +400,7 @@ See [writer feeder operation](writer-feeder-operation.md) for
 <a id="one-name-per-computer"></a>[host identity](writer-feeder-operation.md#one-name-per-computer),
 <a id="free-disk-for-a-new-start"></a>[disk admission](writer-feeder-operation.md#free-disk-for-a-new-start),
 <a id="batch-roster-admission"></a>[batch admission](writer-feeder-operation.md#batch-roster-admission),
+[owner-named incidents](writer-feeder-operation.md#owner-named-p10-incidents),
 <a id="writer-model-and-effort"></a>[writer model and effort](writer-feeder-operation.md#writer-model-and-effort),
 <a id="batch-brief-rendering"></a>[batch briefs](writer-feeder-operation.md#batch-brief-rendering),
 <a id="codex-pool-pace"></a>[pool pace](writer-feeder-operation.md#codex-pool-pace),

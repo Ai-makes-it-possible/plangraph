@@ -13,6 +13,9 @@ mismatched identity refuses fleet setup before any changes. Deployment roles
 come from `PG_HOST_ROLES`, the local `host-roles` file, or the self entry's
 deployment-role setting, in that order.
 
+Host-sync installs [role-scoped user units](../deploy/systemd/README.md) from
+the deployment manifest during release rollout.
+
 Before registering the host, use `plangraph setup apply --component bootstrap-files`
 to install the default files. The same selector works with `setup check`.
 The explicit tool and CI installers can still be selected by name.

@@ -72,11 +72,7 @@ pub(crate) fn stamp_path(state: &Path, keeper: bool) -> PathBuf {
 }
 
 pub(crate) fn state_path(home: &Path) -> PathBuf {
-    env::var_os("XDG_STATE_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".local/state"))
-        .join("plangraph")
+    pg_worker_core::admission::release::state_path(home)
 }
 
 type Planner = fn(&serde_json::Value, bool) -> Result<Vec<plan::Binary>, String>;
@@ -302,7 +298,13 @@ pub(super) fn run(args: &[OsString]) -> i32 {
         .ok_or_else(|| io::Error::other("HOME is not set"))
         .and_then(|home| {
             let keeper = keeper_backup(home, keeper.then_some(true)).map_err(io::Error::other)?;
-            install(Path::new(repo), home, keeper)
+            install(Path::new(repo), home, keeper).inspect_err(|_| {
+                if let Err(error) =
+                    pg_worker_core::admission::release::record_failed_activation(&state_path(home))
+                {
+                    eprintln!("FAIL placement activation receipt: {error}");
+                }
+            })
         });
     match result {
         Ok(()) => {

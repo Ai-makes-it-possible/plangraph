@@ -92,6 +92,8 @@ pub struct HostProbe {
     pub writer_places: Option<u64>,
     #[serde(default)]
     pub windows_free_mb: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<crate::admission::release::ReleaseEvidence>,
     pub ts_ms: u64,
 }
 
@@ -335,8 +337,19 @@ fn with_capacity(
         writers_running: None,
         writer_places: None,
         windows_free_mb: None,
+        release: None,
         ts_ms,
     }
+}
+
+/// Derive swap-in pressure from distinct, adjacent counter observations of one host.
+pub(crate) fn swap_in_rate(prior: &HostProbe, probe: &HostProbe) -> Option<f64> {
+    let elapsed = probe.ts_ms.checked_sub(prior.ts_ms)?;
+    if elapsed == 0 || elapsed > crate::host_readiness::MAX_AGE_SECS * 1000 {
+        return None;
+    }
+    let pages = probe.swap_in_pages?.checked_sub(prior.swap_in_pages?)?;
+    Some(pages as f64 * 1000.0 / elapsed as f64)
 }
 
 #[cfg(test)]

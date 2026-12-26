@@ -1,6 +1,6 @@
 use super::{
-    reading::{age, nonnegative, MAX_AGE_S},
-    Demand, HostReading, RunClass,
+    reading::{disk_fraction, nonnegative, volume_name},
+    reading_age, Demand, HostReading, RunClass,
 };
 use crate::{fleet_series::valid_host, slots::effective_free_mb_from_promises};
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,7 @@ pub struct Policy {
     pub require_cargo_slot: bool,
     pub tie_order: Vec<String>,
     pub cpu_watermarks: super::Watermarks,
+    pub release_contract: super::release::ReleaseContract,
 }
 
 impl Default for Policy {
@@ -45,6 +46,7 @@ impl Default for Policy {
             require_cargo_slot: false,
             tie_order: Vec::new(),
             cpu_watermarks: super::Watermarks::default(),
+            release_contract: super::release::ReleaseContract::default(),
         }
     }
 }
@@ -125,6 +127,7 @@ pub struct Choice {
 struct Fit {
     score: f64,
     cpu_margin: f64,
+    behind: u64,
     free_mb: u64,
     detail: String,
 }
@@ -138,30 +141,34 @@ fn resources(
     let policy = &request.policy;
     let class = request.class;
     let demand = request.demand_on(host);
-    if !host.reachable {
-        return Err("unknown: host unreachable".into());
-    }
     if let Some(reason) = &host.probe_error {
         return Err(reason.clone());
     }
+    if !host.reachable {
+        return Err("unknown: host unreachable".into());
+    }
     if !host.placement_open {
-        return Err("placement closed".into());
+        return Err(host
+            .writer_occupancy_refusal
+            .as_deref()
+            .unwrap_or("placement closed")
+            .into());
     }
     if host.controller && class.heavy() {
         return Err("heavy command refused on controller".into());
     }
-    age(request.now, host.ts, "reading")?;
+    reading_age(request.now, host.ts)?;
+    if let Some(reason) = &host.readiness_refusal {
+        return Err(reason.clone());
+    }
+    let behind = host.require_release(policy.release_contract, request.now)?;
     if host.live && host.work_free_bytes.is_none() {
         return Err("unknown: work disk free bytes".into());
     }
     host.capabilities
         .as_ref()
         .ok_or("unknown: readiness")?
-        .require(
-            class,
-            request.now,
-            class.builds() || host.live && class.needs_cargo(),
-        )?;
+        .require(class, request.now, host.live)?;
 
     let total = host
         .mem_total_mb
@@ -180,7 +187,7 @@ fn resources(
                 && request
                     .now
                     .checked_sub(r.created_at)
-                    .is_some_and(|age| age < MAX_AGE_S)
+                    .is_some_and(|age| age < super::reading::MAX_AGE_S)
         })
         .collect();
     let reserved = host.controller && !class.session();
@@ -258,41 +265,25 @@ fn resources(
     } else {
         work
     };
+    let lag = if behind == 0 {
+        String::new()
+    } else {
+        format!("; behind by {behind}")
+    };
     Ok(Fit {
         score: (headroom as f64 / total as f64)
             .min(cpu.margin)
             .min(cpu.disk_pressure_margin)
             .min(disk),
         cpu_margin: cpu.margin,
+        behind,
         free_mb: available,
         detail: format!(
-            "admitted: {headroom} MiB after demand; {}; work free {} bytes",
+            "admitted: {headroom} MiB after demand; {}; work free {} bytes{lag}",
             cpu.description,
             host.work_free_bytes.unwrap()
         ),
     })
-}
-
-/// A display name includes the selected volume when the input names one.
-fn volume_name(drive: Option<&str>) -> String {
-    drive.map_or_else(String::new, |path| format!(" ({path})"))
-}
-
-/// Measure the remaining fraction above the selected volume's floor.
-fn disk_fraction(
-    free: Option<u64>,
-    floor: u64,
-    kind: &str,
-    drive: Option<&str>,
-) -> Result<f64, String> {
-    let free = free.ok_or_else(|| format!("unknown: {kind} disk free bytes"))?;
-    let remaining = free.checked_sub(floor).ok_or_else(|| {
-        format!(
-            "{kind} disk{} {free} bytes < floor {floor} bytes",
-            volume_name(drive)
-        )
-    })?;
-    Ok(remaining as f64 / free.max(1) as f64)
 }
 
 /// Evaluate a frozen reading and already committed reservations. This call performs no I/O.
@@ -355,6 +346,7 @@ pub fn decide(request: &Request) -> Result<Choice, &'static str> {
         tier(a)
             .cmp(&tier(b))
             .then_with(|| right.score.total_cmp(&left.score))
+            .then_with(|| left.behind.cmp(&right.behind))
             .then_with(|| right.cpu_margin.total_cmp(&left.cpu_margin))
             .then_with(|| order(a).cmp(&order(b)))
             .then_with(|| a.host.cmp(&b.host))
@@ -364,6 +356,7 @@ pub fn decide(request: &Request) -> Result<Choice, &'static str> {
         fits.iter()
             .find(|(other, alt)| {
                 tier(host) == tier(other)
+                    && alt.behind <= fit.behind
                     && alt.score >= fit.score * 0.9
                     && request.last_host.as_deref() == Some(other.host.as_str())
             })

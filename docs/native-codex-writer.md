@@ -240,11 +240,11 @@ The review seat follows the current spawner route. A card can pin a seat with
 The review record includes the selected leg and its harness. Before each
 automatic review attempt, the worker checks the host's route for repository-capable seats.
 A deferred review records `review_status: deferred_to_batch_seat`.
-`review_causes` copies the `skipped` entries from the review route plan. Each
-entry has `leg`, `reason` and `evidence` fields. When a quota reset time is
-available, it appears at `evidence.reset_at`. Before handing the head to batch
-review, the worker runs fast checks and verifies the head again.
-`writer_checks_only` records that head and the check acceptance time.
+`review_causes` copies skipped legs, reasons and evidence from the review route.
+Quota resets appear as `evidence.reset_at`. Before batch review, the worker runs
+fast checks, verifies the head and records acceptance in `writer_checks_only`.
+If missing test evidence alone prevents a verdict, single, paired and split reviews end after one attempt as `review_setup_gap` and send the head through terminal intake.
+Each split scope needs two independently served seats accounted for before a test gap can end the review. A resumed writer can issue a fresh ticket after a late review returns a test gap.
 The card's `review_dir` selects a target-host directory; the default is
 `<worktree>/reviews`. The run record stores `writer_status_path` and
 `writer_slices_path`. A card can set either path explicitly using an absolute

@@ -1,0 +1,1 @@
+- Merge-queue pool refreshes remove runners on computers at their load limit or without a usable load reading and log the reason for each exclusion.

@@ -296,11 +296,17 @@ impl Snapshot {
         repo: &Path,
         home: &Path,
     ) -> Result<(), String> {
-        self.restore_with(
+        let restored = self.restore_with(
             repo,
             home,
             crate::host_sync::host_profile::restore_projection,
-        )
+        );
+        // Restoring the previous receipt replaces its file and advances its mtime.
+        // Publish the failed activation before the caller can retire the journal.
+        let marked =
+            pg_worker_core::admission::release::record_failed_activation(&state_path(home))
+                .map_err(|error| format!("record failed activation for placement: {error}"));
+        restored.and(marked)
     }
 
     /// Restore the captured files before refreshing any active unit environment.

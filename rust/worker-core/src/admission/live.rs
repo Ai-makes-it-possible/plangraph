@@ -5,10 +5,9 @@ use super::{decide, ledger, Capabilities, Choice, Demand, HostReading, Policy, R
 use crate::{
     host_probe::HostProbe,
     hosts::{HostEntry, HostRegistry, Role},
-    run::{record::valid_run_id, record_file::read_json},
+    run::record::valid_run_id,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -64,6 +63,7 @@ pub struct Readings<'a> {
     fleet: &'a Fleet<'a>,
     samples: Vec<Sample>,
     now: u64,
+    readiness_time: chrono::DateTime<chrono::Utc>,
 }
 
 impl<'a> Fleet<'a> {
@@ -103,14 +103,24 @@ impl<'a> Fleet<'a> {
                 })
                 .collect::<Vec<_>>()
                 .into_iter()
-                .map(|thread| thread.join())
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .map_err(|_| io::Error::other("placement probe worker failed"))?;
+                .map(|thread| {
+                    thread.join().unwrap_or_else(|_| Sample {
+                        received_at_ms: None,
+                        probe: None,
+                        error: Some("unknown: placement probe worker failed".into()),
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
+        let readiness_time = chrono::Utc::now();
         Ok(Readings {
             fleet: self,
             samples,
-            now: unix_ms()? / 1000,
+            now: readiness_time
+                .timestamp()
+                .try_into()
+                .map_err(io::Error::other)?,
+            readiness_time,
         })
     }
 }
@@ -187,10 +197,7 @@ impl Readings<'_> {
                     {
                         return Some("unknown: cargo disk free bytes".into());
                     }
-                    match capabilities(self.fleet.state, id, sample) {
-                        Some(data) => data.fresh(self.now).err(),
-                        None => Some("unknown: readiness".into()),
-                    }
+                    self.capabilities(id, sample).err()
                 });
                 let prior = previous.and_then(|sweep| sweep.hosts.get(id));
                 let unknown_sweeps = if error.is_some() {
@@ -214,10 +221,20 @@ impl Readings<'_> {
         }
     }
 
+    /// Use the same readiness evidence for the sweep and every role's request.
+    fn capabilities(&self, host: &str, sample: &Sample) -> Result<Capabilities, String> {
+        super::readiness::live_capabilities(
+            self.fleet.state,
+            host,
+            sample.probe.as_ref().and_then(|probe| probe.cargo_tools_ok),
+            self.readiness_time,
+        )
+    }
+
     /// Translate transport, capabilities and the coordinator's hold to a placement reading.
     fn reading(&self, candidate: &Candidate<'_>, sample: &Sample, class: RunClass) -> HostReading {
         let host = candidate.host;
-        let capabilities = capabilities(self.fleet.state, &host.id, sample);
+        let capabilities = self.capabilities(&host.id, sample);
         let role = role(class);
         let ramp = class.seed(&host.warmup, 1.0);
         let remote = host.id != self.fleet.registry.self_host().id;
@@ -263,7 +280,14 @@ impl Readings<'_> {
             writer_places: None,
             live: true,
             top_rss: None,
-            capabilities,
+            readiness_refusal: capabilities.as_ref().err().cloned(),
+            capabilities: capabilities.ok(),
+            release: sample
+                .probe
+                .as_ref()
+                .and_then(|probe| probe.release.clone()),
+            running_writers: None,
+            writer_occupancy_refusal: None,
         };
         if let Some(probe) = &sample.probe {
             reading.mem_total_mb = Some(probe.mem_total_mb);
@@ -291,7 +315,7 @@ impl Readings<'_> {
             reading.writers_running = probe.writers_running;
             reading.writer_places = probe
                 .writer_places
-                .map(|places| places.min(host.caps.max_writers));
+                .map(|places| places.min(host.writer_capacity()));
         }
         reading.apply_worker_hold(self.fleet.state);
         reading
@@ -306,26 +330,6 @@ fn role(class: RunClass) -> Role {
         RunClass::Research => Role::Research,
         _ => Role::Session,
     }
-}
-
-/// Read the host-bound readiness record without using its old resource estimates.
-fn capabilities(state: &Path, host: &str, sample: &Sample) -> Option<Capabilities> {
-    let mut record = read_json(&state.join("host-ready").join(format!("{host}.json"))).ok()?;
-    if record["host"] != host || record["ok"] != true {
-        return None;
-    }
-    if let Some(iso) = record["checked_at"].as_str() {
-        let seconds = chrono::DateTime::parse_from_rfc3339(iso).ok()?.timestamp();
-        record["checked_at"] = u64::try_from(seconds).ok()?.into();
-    }
-    if record.get("cargo_tools_ok").is_none() {
-        record["cargo_tools_ok"] = sample
-            .probe
-            .as_ref()
-            .and_then(|probe| probe.cargo_tools_ok)
-            .map_or(Value::Null, Value::Bool);
-    }
-    serde_json::from_value(record).ok()
 }
 
 /// Collect and judge one dispatch. A run ID reserves capacity and logs the choice, including queues.

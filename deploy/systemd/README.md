@@ -38,8 +38,7 @@ They fail for a unit file or binary target the manifest does not name, for an en
 program a unit runs (`Exec*`, any directory) from a path its binary entry does not declare for the unit's roles, for an
 `EnvironmentFile` its entry omits, and for a template or `@NAME@` placeholder unit without an installer or with an
 installer script Git does not track. An invalid escape, NUL, or invalid UTF-8 in
-an executable path stops the scan with the unit and line number. Nothing in them reads systemd. The
-tables below describe the units; the manifest decides where they are installed.
+an executable path stops the scan with the unit and line number. The tests read Git and the working tree.
 
 `plangraph deploy-status` shows how long an entry has been observed not live.
 An unreadable sample leaves the host's status unknown and preserves pending
@@ -64,6 +63,7 @@ and `sample failed:` with the first line of the reason. The daily report carries
 | pg-snapshot-pull.timer | timer driving pg-snapshot-pull.service every 5 min | reader host |
 | og-memory-copy.service + .timer | Refreshes the private Omnigraph outage copy every 15 min. Check age with `og-memory doctor`. | Linux hosts with Omnigraph configured |
 | pg-host-link.service + .timer | Tailscale link to the coordinator | worker host |
+| pg-fleet-series.service + .timer | Samples the local worker and publishes fleet history and writer placement evidence each minute with a fixed per-host delay | worker and WSL deployment roles |
 | pg-host-ssh-link@.service + @.timer | SSH link and outage evidence for each configured worker | coordinator |
 | pg-ci-watch.service + .timer | Rust CI failure scan and keeper fix tasks every 5 min; see [CI watch](../../docs/ci-watch.md) | CI watcher host |
 | pg-merge-close.service + .timer | `plangraph merge-close --keeper-scope` applies eligible merged items every ten minutes through Keeper. The first pass seeds its durable cursors from Keeper evidence. The service uses `PG_URL` and a system `PG_TOKEN_FILE`. See [scheduled Keeper merge close](../../docs/keeper-operations.md#scheduled-keeper-merge-close). | keeper host |
@@ -597,6 +597,10 @@ advance the hook checkout. `plangraph landing verify-hosts REPO HEAD` then
 checks each roster host's hook bytes, stamped binaries and the `plangraph` its
 configured push-worker `PATH` resolves; a failed step keeps the old hook in
 service, and a retry starts a fresh attempt on the same release head.
+
+Rust placement reads the local release receipt and rollout journal. A rollback
+records the failed activation before retiring its journal. A later successful
+release receipt clears the placement refusal.
 
 Install matching builds of the worker tools before enabling build mounts. In
 the worker service's effective environment, run `pg-spawnd host build-target`

@@ -1,11 +1,9 @@
 //! Detect an unused worker while another worker is at its writer limit.
 use crate::feeder::{host_id, known_names};
 use crate::oversight::inbox::{entries, read_json};
-use pg_worker_core::{host_profile::HostProfile, hosts::HostRegistry};
+use pg_worker_core::{admission::host_ready_age, host_profile::HostProfile, hosts::HostRegistry};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
-
-const READY_MAX_AGE: i64 = 600;
 
 struct Sample {
     host: String,
@@ -30,6 +28,12 @@ pub(super) fn observe(
     }
     let known = known_names(&registry)?;
     let registry = HostRegistry::load(&registry).map_err(|error| error.to_string())?;
+    let fresh = |now, at| {
+        let (Ok(now), Ok(at)) = (u64::try_from(now), u64::try_from(at)) else {
+            return false;
+        };
+        host_ready_age(now, at).is_ok()
+    };
     let mut samples = Vec::new();
     let mut invalid = 0;
     // One computer may still report under a former name too. Its newest record is chosen first,
@@ -77,10 +81,7 @@ pub(super) fn observe(
     }
     for (host, (at, row, entry)) in newest {
         let at = at.timestamp();
-        if row["ok"] != true
-            || !row["host"].is_string()
-            || !(0..=READY_MAX_AGE).contains(&now.saturating_sub(at))
-        {
+        if row["ok"] != true || !row["host"].is_string() || !fresh(now, at) {
             continue;
         }
         let (Some(live_runs), Some(writers)) = (
@@ -131,7 +132,7 @@ pub(super) fn observe(
     Ok((samples.iter().filter(|row| row.live_runs == 0 && row.writers == 0).map(|row| {
         let old = prior.get(&row.host).unwrap_or(&Value::Null);
         let since = old["at"].as_i64()
-            .filter(|at| (0..=READY_MAX_AGE).contains(&row.at.saturating_sub(*at)))
+            .filter(|at| fresh(row.at, *at))
             .and_then(|_| old["since"].as_i64())
             .unwrap_or(row.at)
             .max(starts.get(&row.host).copied().unwrap_or_default());

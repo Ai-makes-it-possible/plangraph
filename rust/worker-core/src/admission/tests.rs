@@ -17,6 +17,30 @@ fn reading(host: &str, total_gib: u64, free_gib: u64, cpus: usize, load: f64) ->
     })
 }
 
+/// A current probe can carry the previous sweep through another publication cycle.
+#[test]
+fn host_ready_age_is_independent_of_load_age() {
+    let mut host = reading("fixture", 32, 24, 8, 0.0);
+    host["ts"] = json!(1480);
+    let mut request: Request = serde_json::from_value(json!({
+        "now":1600, "class":"writer", "demand":{"mem_mb":1024,"cores":1.0},
+        "hosts":[host]
+    }))
+    .unwrap();
+    assert_eq!(decide(&request).unwrap().host.as_deref(), Some("fixture"));
+    request.hosts[0].ts += 1;
+    request.now += 1;
+    assert_eq!(
+        decide(&request).unwrap().refusals[0].reason,
+        "unknown: readiness 601 s old"
+    );
+    request.hosts[0].ts -= 1;
+    assert_eq!(
+        decide(&request).unwrap().refusals[0].reason,
+        "unknown: reading 121 s old"
+    );
+}
+
 #[test]
 fn unwritable_target_excludes_builds_and_unwritable_run_root_excludes_all_runs() {
     let host = reading("fixture", 32, 24, 8, 0.0);
@@ -255,7 +279,8 @@ fn writer_checks_work_and_cargo_volumes_separately() {
 /// Reading freshness and capability freshness have independent cutoffs.
 #[test]
 fn reading_and_readiness_ages_are_checked_independently() {
-    let host = reading("fixture", 32, 24, 12, 0.0);
+    let mut host = reading("fixture", 32, 24, 12, 0.0);
+    host["live"] = json!(true);
     let mut request: Request = serde_json::from_value(json!({
         "now":1300,"class":"reviewer","demand":{"mem_mb":1024,"cores":1},
         "hosts":[host]
@@ -274,4 +299,89 @@ fn reading_and_readiness_ages_are_checked_independently() {
         decide(&request).unwrap().refusals[0].reason,
         "unknown: readiness 301 s old"
     );
+}
+
+/// Only compatible, fully activated releases stay eligible while main advances.
+#[test]
+fn placement_uses_release_contract_instead_of_commit_equality() {
+    let mut behind = reading("behind", 32, 24, 8, 0.0);
+    behind["ts"] = json!(100_000);
+    behind["capabilities"]["checked_at"] = json!(100_000);
+    behind["release"] = json!({
+        "launch_protocol":1, "run_record_schema":1, "placement_record_schema":1,
+        "activation":"active", "installed_at":99_000, "behind_main":16
+    });
+    let mut request: Request = serde_json::from_value(json!({
+        "now":100_000, "class":"writer", "demand":{"mem_mb":1024,"cores":1.0},
+        "hosts":[behind]
+    }))
+    .unwrap();
+    let choice = decide(&request).unwrap();
+    assert_eq!(choice.host.as_deref(), Some("behind"));
+    assert!(choice.observations["behind"].contains("behind by 16"));
+    assert!(choice.inputs["behind"].contains("behind_main=16"));
+
+    let mut current = behind.clone();
+    current["host"] = json!("current");
+    current["release"]["behind_main"] = json!(0);
+    request.hosts.push(serde_json::from_value(current).unwrap());
+    request.last_host = Some("behind".into());
+    assert_eq!(decide(&request).unwrap().ranking, ["current", "behind"]);
+
+    for (field, value, reason) in [
+        ("launch_protocol", json!(2), "launch protocol mismatch"),
+        ("run_record_schema", json!(2), "run record schema mismatch"),
+        (
+            "placement_record_schema",
+            json!(2),
+            "placement record schema mismatch",
+        ),
+        ("activation", json!("failed"), "failed activation"),
+        ("activation", json!("partial"), "half activation"),
+        ("installed_at", json!(13_599), "install older than 24 hours"),
+    ] {
+        let mut rejected = behind.clone();
+        rejected["release"][field] = value;
+        request.hosts[0] = serde_json::from_value(rejected).unwrap();
+        let choice = decide(&request).unwrap();
+        assert_eq!(choice.host.as_deref(), Some("current"));
+        assert!(
+            choice.refusals[0].reason.contains(reason),
+            "{field}: {choice:?}"
+        );
+    }
+}
+
+/// The live and minute publishers retain independent requests across the transition to stale data.
+#[test]
+fn writer_shadow_uses_live_then_minute_without_overwriting_either() {
+    let state = tempfile::tempdir().unwrap();
+    let registry = || {
+        crate::hosts::HostRegistry::from_json_str(&json!({
+        "version":1,"self":"live","hosts": (["live","minute"].map(|id| json!({
+            "id":id,"aliases":[],"os":"linux","transport":"local","roles":["implement"],
+            "state_dir":state.path(),"repos":{},"session_mb":1024,
+            "warmup":{"warmup_s":1,"ramp_mb":{"implement":1024}},
+            "caps":{"max_runs":4,"max_writers":4,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024}
+        })))
+    }).to_string()).map_err(|error| error.to_string())
+    };
+    let request: Request = serde_json::from_value(json!({
+        "now":1000,"class":"writer","demand":{"mem_mb":1024,"cores":1.0},
+        "hosts":[reading("live",32,24,8,0.0)]
+    }))
+    .unwrap();
+    let mut minute: HostReading =
+        serde_json::from_value(reading("minute", 32, 24, 8, 0.0)).unwrap();
+    minute.ts = 1100;
+    shadow::write_live(state.path(), "implement", &request).unwrap();
+    shadow::write_writer(state.path(), 1100, request.demand, &[minute]).unwrap();
+    let chosen = |now| {
+        let request = shadow::read(state.path(), "implement", now, registry)
+            .unwrap()
+            .unwrap();
+        decide(&request).unwrap().host.unwrap()
+    };
+    assert_eq!(chosen(1120), "live");
+    assert_eq!(chosen(1121), "minute");
 }

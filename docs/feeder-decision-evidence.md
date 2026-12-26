@@ -21,22 +21,36 @@ Run `plangraph feed placement-report --hours 24` on a feeder host to read its
 event journal. Each host's count includes admitted runs in the chosen window.
 Each run includes the observed placement candidates, including refusal, rank,
 load per core, free memory in MiB, free bytes on the build mount, and occupied
-writer places. A legacy start can lack placement evidence. The report skips
+writer places. `behind_main` records release or checkout lag when measured.
+A legacy start can lack placement evidence. The report skips
 malformed journal lines and returns their count in `skipped_lines`. Starts and
 candidates recorded under a former computer name share the count and placement history of its
 [registry id](writer-feeder.md#one-name-per-computer).
 
-The readiness service publishes the writer request at
-`placement-shadow/implement.json` under the spawner state directory.
-Readers use `run::record_file` (a regular file of at most 8 MiB, no link followed).
-Each host reading must be at most 120 seconds old and its readiness meets the
-age limit for the type of evidence. Future timestamps are invalid.
+`pg-fleet-series.timer` publishes a private writer request at
+`placement-shadow/implement.json` in the spawner state directory. It combines
+the minute probes with the existing local or Keeper `host-ready` evidence.
+The request uses the same CPU, RAM and swap readings as fleet history.
+The readiness service's live writer sweep uses
+`placement-shadow/implement-live.json`. The feeder prefers this request
+while fresh and can fall back to the minute collector. Both use bounded
+regular files, and a failed reading affects its own host.
+Host load expires after 120 seconds. Readiness expires after 300 seconds
+for live placement and 600 seconds for the minute collector. Future timestamps
+are refused. The chooser preserves sweep failures in the refusal and evaluates
+checkout lag against the [installed release contract](host-tools.md#live-placement).
+Full hosts and hosts with unknown writer occupancy
+have no open writer places. The refusal reports missing occupancy evidence,
+including the invalid record when the collector can identify it. Stale or
+unreachable load readings supply no load or rank.
 When several names identify the same host, fractional seconds determine which
 readiness measurement is newest. Only single-component names are used to open
 readiness and fleet files.
-The feeder and the spawner's route observation prepare the same request using
-the registered writer roster and completed native runs for learned demand.
-The shared chooser ranks and explains every supplied candidate. The record
+The request seeds memory from the largest configured writer warmup across the
+roster, with a 4 GiB default. Readers learn demand from completed native runs.
+The shared chooser ranks and explains every supplied candidate. The automatic
+spawner decision journal waits up to one second for concurrent appends, rotates
+at 4 MiB and keeps one previous segment. The record
 also lists registered writer hosts without readings. An available request
 limits proposals to the ranked winner and refuses when no candidate qualifies.
 The feeder applies its ordinary local gates when the request is missing.
