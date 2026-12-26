@@ -261,5 +261,9 @@ fn main() {
             std::env::set_var("PLANGRAPH_LIFECYCLE_PUBLISHER", path);
         }
     }
-    std::process::exit(cli::run(args, probe));
+    std::process::exit(cli::run(args, |id| {
+        let mut reply = probe(id)?;
+        place::enrich_probe(&mut reply);
+        Ok(reply)
+    }));
 }

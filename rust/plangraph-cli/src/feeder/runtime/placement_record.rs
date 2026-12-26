@@ -14,7 +14,7 @@ use std::{
     path::Path,
 };
 
-/// Scope the operator's shared writer reading to the configured fleet.
+/// Scope the shared writer reading to the fleet and leave expired local admission to the feeder.
 pub(super) fn read(
     home: &Path,
     env: &Env,
@@ -41,10 +41,17 @@ pub(super) fn read(
             .filter(|host| !host.inventory_only() && host.roles.contains(&Role::Implement))
     });
     let sample = || -> Option<Value> {
+        let registry_self = registry.as_ref().ok()?.self_host();
+        let local = super::super::sources::host_override(env)
+            .map(|name| host_id(name, &policy.host_aliases))
+            .unwrap_or_else(|| registry_self.id.clone());
         let request = admission::shadow::read(&path, "implement", now.try_into().ok()?, || {
             registry.clone()
         })
         .ok()??;
+        if admission::shadow::expired_for_local(&request, &local) {
+            return None;
+        }
         evaluate(&request, runs, policy).ok()
     };
     let mut record = sample().unwrap_or_else(|| {

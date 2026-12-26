@@ -288,7 +288,7 @@ pub(super) fn is_worker_role(policy: Option<&Value>, role: &str) -> bool {
         .is_some_and(|roles| roles.iter().any(|candidate| candidate == role))
 }
 
-/// Compatibility caller for the same live placement entry point, without a reservation.
+/// Select an attended-session host from the supplied policy without a run ID.
 pub(super) fn legacy_host(policy_path: &Path, explicit: Option<&str>) -> Result<String, String> {
     let policy = crate::host_policy::load(Some(policy_path))?;
     let placement = Placement::detect(policy.as_ref(), None);

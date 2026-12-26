@@ -38,7 +38,7 @@ fn needs(outputs: Value, jobs: &[&str]) -> Value {
     needs
 }
 
-/// Compare the saved Python decisions without requiring the pre-port Git history.
+/// Compare saved Python decisions with explicit overrides for later Rust coverage.
 #[test]
 fn ci_select_selection_golden() {
     #[derive(Deserialize)]
@@ -72,6 +72,7 @@ fn ci_select_selection_golden() {
                 | "deploy/omniroute/clients/litellm/config.yaml"
                 | "deploy/omniroute/combos.json"
                 | "docs/ci-gate.md"
+                | "docs/fleet-sync.md"
                 | "docs/SPAWNER.md"
                 | "docs/operations/spawner-prompt-rules.md"
                 | "docs/contract/keeper-contract-v1-routes.md"
@@ -125,7 +126,6 @@ fn ci_select_selection_golden() {
                 // The fleet launcher test runs the guard wrapper.
                 | "tools/hooks/ctx_guard_session.py"
         ) {
-            // These paths gained Rust coverage after the Python snapshot.
             expected[2] = true;
         }
         // The interface's column stands before "full": set for a full row, its workflow and the

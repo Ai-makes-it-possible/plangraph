@@ -67,17 +67,52 @@ fn probe_error_exits_two() {
     );
 }
 
+/// The injected parser fixture stays independent of a matching registry and its run inventory.
 #[test]
 fn fixture_probe_succeeds_with_one_json_object() {
-    let (result, out) = call(&["probe", "--json", "--host-id", "code"]);
+    if std::env::var_os("PG_FIXTURE_PROBE_CHILD").is_none() {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join("plangraph");
+        std::fs::create_dir(&config).unwrap();
+        std::fs::write(config.join("hosts.json"), serde_json::json!({
+                "version":1,"self":"fixture-probe","hosts":[{
+                    "id":"fixture-probe","aliases":[],"transport":"local","os":"linux",
+                "state_dir":home.path().join("state"),"repos":{},
+                "roles":["implement"],"session_mb":1024,
+                "caps":{"max_runs":2,"max_writers":2,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
+                "warmup":{"warmup_s":120,"ramp_mb":{"implement":1024}}
+            }]
+        }).to_string()).unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "cli::tests::fixture_probe_succeeds_with_one_json_object",
+            ])
+            .env("PG_FIXTURE_PROBE_CHILD", "1")
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env("XDG_CONFIG_HOME", home.path())
+            .env("PLANGRAPH_SPAWN_STATE", home.path().join("state"))
+            .env("PLANGRAPH_WORKTREE_MOUNTS", "")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && stdout.contains("1 passed"),
+            "{stdout}"
+        );
+        return;
+    }
+    let (result, out) = call(&["probe", "--json", "--host-id", "fixture-probe"]);
     assert_eq!(result, Ok(()));
     assert!(out.ends_with('\n'), "one trailing newline");
     let body = out.trim_end_matches('\n');
     assert!(!body.contains('\n'), "exactly one line");
     let value: serde_json::Value = serde_json::from_str(body).expect("exactly one JSON object");
     assert!(value.is_object());
-    assert_eq!(value["host_id"], "code");
+    assert_eq!(value["host_id"], "fixture-probe");
     assert_eq!(value["os"], "fixture");
+    assert!(value["writers_running"].is_null(), "{value}");
 }
 
 #[test]

@@ -1,6 +1,7 @@
 use super::Capabilities;
 use crate::fleet_series::Rss;
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 pub(crate) const MAX_AGE_S: u64 = crate::host_readiness::MAX_AGE_SECS;
 
@@ -75,6 +76,14 @@ pub(crate) fn nonnegative(value: Option<f64>, name: &str) -> Result<f64, String>
 }
 
 impl HostReading {
+    /// Apply the coordinator's current hold to this placement candidate.
+    pub(super) fn apply_worker_hold(&mut self, state: &Path) {
+        if let Some(reason) = crate::worker_host::placement_refusal(state, &self.host) {
+            self.placement_open = false;
+            self.probe_error = Some(reason.into());
+        }
+    }
+
     /// One line of the readings a placement decision rests on, for the decision log.
     pub(crate) fn inputs(&self) -> String {
         let gib = |bytes: Option<u64>| bytes.map_or("?".into(), |b| (b >> 30).to_string());

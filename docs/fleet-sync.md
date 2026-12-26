@@ -117,7 +117,7 @@ projection retains `floor_mb` from the registry for status consumers.
 `host-sync --install-release` regenerates both projections from `hosts.json`,
 including when its binaries are already current. Use `plangraph genconfig write` to
 apply a registry edit between installs. See
-[post-merge verification](host-tools.md#three-host-writer-and-review-rollout).
+[post-merge verification](#post-merge-verification).
 
 `drift --registry PATH` prints host, live SHA, release SHA, commits behind.
 `drift --json` emits an array. Missing objects or unreachable transports produce
@@ -125,6 +125,32 @@ apply a registry edit between installs. See
 objects, so fetch the release and host commits first.
 Routerctl calls `python3 -m plangraph.fleet_sync drift`; its integration lives in
 the private data repository.
+
+### Post-merge verification
+
+Install matching spawner and readiness binaries before activating the callers
+and check the registry's `self` on every host. Host sync installs role-scoped
+units and refreshes projections. For a registry-only edit run
+`python3 -m plangraph.fleet_sync genconfig write`. The config and projections
+share `${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`. Remote `ps` can obtain
+checkout routes through `genconfig sources-or-empty`.
+
+The deploy manifest assigns `host-ready.service` and `host-ready.timer` to
+the keeper role. For manual installation, copy both files from
+`deploy/host-ready/` into the orchestration user's `~/.config/systemd/user/`,
+run `systemctl --user daemon-reload`, and run `systemctl --user enable --now host-ready.timer`.
+Check the timer and journal with `systemctl --user list-timers host-ready.timer`
+and `journalctl --user -u host-ready.service`. Check each readiness row's
+`ok` and `checked_at`, the tool and test environment (`pytest` and `xdist`),
+and the service umask's group and other write bits. Package readiness
+expires after 120 seconds.
+
+Submit a writer and a review from a placement origin and confirm both run
+types land on the remote Linux worker and on the WSL workstation. Compare
+each run's host with its placement receipt. Record the run IDs and selected
+hosts, then attach a 24-hour sample showing work on all three hosts.
+Review transfers use the exact base and head of `diff_ref`. Approved
+repositories can transfer unpublished commits in a temporary Git bundle.
 
 ## Advance and rollback (slice 2)
 

@@ -21,7 +21,7 @@ impl Fleet {
         fs::create_dir_all(root.path().join("host-ready")).unwrap();
         let entry = |id: &str, transport: &str| {
             json!({
-                "id":id, "aliases":[], "transport":transport, "os":"linux", "state_dir":"/fixture/state",
+                "id":id, "aliases":[], "transport":transport, "os":"linux", "state_dir":root.path().join("registry-state"),
                 "remote_placement":true,
                 "caps":{"max_runs":8,"max_writers":8,"max_seats":8,"max_sessions":8,"mem_floor_mb":1024},
                 "warmup":{"warmup_s":120,"ramp_mb":{"implement":1024,"review":1024,"research":1024,"session":1024}},
@@ -39,7 +39,7 @@ impl Fleet {
         let ssh = root.path().join("ssh");
         pg_worker_core::executable_test_support::write_executable(
             &ssh,
-            "#!/bin/sh\n             [ \"$2\" = BatchMode=yes ] && [ \"$4\" = ConnectTimeout=3 ] || exit 2\n             for id do :; done\n             if [ \"$id\" = offline ]; then exec sleep 60; fi\n             exec cat \"$FIXTURE_FLEET/$id.json\"\n",
+            "#!/bin/sh\n             [ \"$2\" = BatchMode=yes ] && [ \"$4\" = ConnectTimeout=3 ] || exit 2\n             for id do :; done\n             if [ \"$id\" = offline ]; then exec sleep 60; fi\n             if [ \"$id\" = inventory ]; then touch \"$FIXTURE_FLEET/probed-inventory\"; fi\n             exec cat \"$FIXTURE_FLEET/$id.json\"\n",
         );
         Self { root }
     }
@@ -83,7 +83,9 @@ impl Fleet {
         let path = self.root.path();
         command
             .args(args)
+            .env("HOME", path)
             .env("PLANGRAPH_SPAWN_STATE", path)
+            .env("PLANGRAPH_WORKTREE_MOUNTS", "")
             .env("XDG_CONFIG_HOME", path.join("config"))
             .env("FIXTURE_FLEET", path)
             .env("PATH", format!("{}:/usr/bin:/bin", path.display()));
@@ -216,12 +218,19 @@ fn place_live_eight_simultaneous_calls_only_reserve_three_places() {
 /// A sweep publishes readbacks and shadow requests without taking a reservation.
 #[test]
 fn place_refresh_publishes_three_roles_and_consecutive_unknowns() {
-    let fleet = Fleet::new(&["oldbinary", "worker"]);
+    let fleet = Fleet::new(&["oldbinary", "worker", "unready"]);
     fleet.host("worker", 0.0, 0, 0, Some(120 << 30));
     fleet.host("oldbinary", 0.0, 0, 0, None);
+    fleet.host("unready", 0.0, 0, 0, Some(120 << 30));
+    fs::write(
+        fleet.root.path().join("host-ready/unready.json"),
+        r#"{"host":"unready","ok":false}"#,
+    )
+    .unwrap();
     for streak in 1..=3 {
         let sweep = choice(&mut fleet.command(&["place", "--refresh"]));
         assert_eq!(sweep["hosts"]["oldbinary"]["unknown_sweeps"], streak);
+        assert_eq!(sweep["hosts"]["unready"]["unknown_sweeps"], streak);
         assert_eq!(sweep["hosts"]["worker"]["unknown_sweeps"], 0);
         assert!(sweep["hosts"]["worker"]["received_at_ms"].is_number());
     }
@@ -237,10 +246,142 @@ fn place_refresh_publishes_three_roles_and_consecutive_unknowns() {
             .join(format!("{role}.json"));
         let request: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         assert_eq!(request["class"], class);
-        assert_eq!(request["hosts"].as_array().unwrap().len(), 3);
+        let request: pg_worker_core::admission::Request = serde_json::from_value(request).unwrap();
+        assert_eq!(request.hosts.len(), 4);
+        assert_eq!(
+            pg_worker_core::admission::decide(&request)
+                .unwrap()
+                .host
+                .as_deref(),
+            Some("worker")
+        );
     }
     assert!(!fleet.root.path().join("admission-ledger.json").exists());
     assert!(fleet.root.path().join("placement/readings.json").is_file());
+}
+
+/// Inventory entries never have placement readiness, even if SSH can reach them.
+#[test]
+fn place_refresh_skips_inventory_only_hosts() {
+    let fleet = Fleet::new(&["inventory", "worker"]);
+    let path = fleet.root.path().join("config/plangraph/hosts.json");
+    let mut registry: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let row = &mut registry["hosts"][1];
+    row["class"] = json!("server");
+    row["roles"] = json!([]);
+    row["caps"] =
+        json!({"max_runs":0,"max_writers":0,"max_seats":0,"max_sessions":0,"mem_floor_mb":0});
+    fs::write(path, registry.to_string()).unwrap();
+    fleet.host("worker", 0.0, 0, 0, Some(120 << 30));
+    for _ in 0..3 {
+        let sweep = choice(&mut fleet.command(&["place", "--refresh"]));
+        assert!(sweep["hosts"].get("inventory").is_none(), "{sweep}");
+        assert_eq!(sweep["hosts"]["worker"]["unknown_sweeps"], 0);
+    }
+    assert!(!fleet.root.path().join("probed-inventory").exists());
+}
+
+/// The coordinator's current holds apply to both real command paths.
+#[test]
+fn place_live_and_refresh_apply_coordinator_holds() {
+    use pg_worker_core::worker_host::{Observation, Store};
+    let fleet = Fleet::new(&["maintenance", "unreachable", "worker"]);
+    for (host, load) in [("maintenance", 0.0), ("unreachable", 0.0), ("worker", 1.2)] {
+        fleet.host(host, load, 0, 0, Some(120 << 30));
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    Store::new(fleet.root.path(), "maintenance")
+        .unwrap()
+        .set_maintenance(now, now + 600)
+        .unwrap();
+    Store::new(fleet.root.path(), "unreachable")
+        .unwrap()
+        .observe_liveness(Observation {
+            now,
+            ssh: false,
+            tailscale: None,
+            remote_runs: None,
+            placed_runs: Default::default(),
+        })
+        .unwrap();
+    let live = choice(&mut fleet.place("writer", "maintenance,unreachable,worker", "run-held"));
+    assert_eq!(live["host"], "worker", "{live}");
+    choice(&mut fleet.command(&["place", "--refresh"]));
+    let path = fleet.root.path().join("placement-shadow/implement.json");
+    let request = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let shadow =
+        serde_json::to_value(pg_worker_core::admission::decide(&request).unwrap()).unwrap();
+    assert_eq!(shadow["host"], "worker", "{shadow}");
+    for decision in [live, shadow] {
+        for (host, reason) in [
+            ("maintenance", "worker host rejoining"),
+            ("unreachable", "worker host unreachable"),
+        ] {
+            assert!(
+                decision["refusals"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| { row["host"] == host && row["reason"] == reason }),
+                "{decision}"
+            );
+        }
+    }
+}
+
+/// The local readings and the real probe reply count the same registry-owned runs.
+#[test]
+#[cfg(target_os = "linux")]
+fn place_live_and_refresh_use_the_probe_run_directory() {
+    let fleet = Fleet::new(&[]);
+    let folder = fleet.root.path().join("registry-state/runs/run-fixture");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("record.json"),
+        json!({
+            "run_id":"run-fixture","status":"running","run_kind":"native-codex","role":"implement"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let state = fleet.root.path().join(".local/state/plangraph");
+    let command = |args: &[&str]| {
+        let mut command = fleet.command(args);
+        command
+            .env_remove("PLANGRAPH_SPAWN_STATE")
+            .env_remove("XDG_STATE_HOME");
+        command
+    };
+    let reply = choice(&mut command(&["probe", "--json", "--host-id", "origin"]));
+    assert_eq!(reply["writers_running"], 1, "{reply}");
+    let live = choice(&mut command(&[
+        "place",
+        "--live",
+        "--class",
+        "writer",
+        "--hosts",
+        "origin",
+        "--run-id",
+        "run-count",
+    ]));
+    assert!(
+        live["inputs"]["origin"]
+            .as_str()
+            .unwrap()
+            .contains("writers_running=1"),
+        "{live}"
+    );
+    choice(&mut command(&["place", "--refresh"]));
+    let request: Value =
+        serde_json::from_slice(&fs::read(state.join("placement-shadow/implement.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        request["hosts"][0]["writers_running"],
+        reply["writers_running"]
+    );
 }
 
 /// A failure before probing is recorded as unavailable rather than as a start.

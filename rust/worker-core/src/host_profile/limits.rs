@@ -23,6 +23,16 @@ impl PlacementLimits {
 mod tests {
     use super::super::HostProfile;
 
+    /// The schema example gives operators one writer cap to edit.
+    #[test]
+    fn example_profile_has_one_writer_cap() {
+        let text = include_str!("../../../../configuration/hosts/example-host.toml");
+        let profile = HostProfile::parse(text).unwrap();
+        assert_eq!(profile.writer_limit(), Some(4));
+        assert_eq!(profile.max_writers, Some(4));
+        assert_eq!(profile.limits.max_writers, None);
+    }
+
     /// Per-host placement settings are typed and retain the existing writer cap precedence.
     #[test]
     fn profile_placement_limits_are_validated() {

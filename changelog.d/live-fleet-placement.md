@@ -1,2 +1,4 @@
 - Add live host placement for session starts and the spawner placement CLI, with parallel probes for CPU pressure, I/O pressure, memory, worktree and Cargo storage, and writer occupancy.
 - Reserve capacity across concurrent starts and publish private placement decisions and fleet sweeps. Oversight reports stale or incomplete measurements.
+- Refresh placement after every readiness sweep, retain the sweep exit status, and keep the feeder's local admission active when an entire placement snapshot expires. Honor worker holds, skip inventory-only entries, and use the registered local run directory for probe measurements.
+- Select Rust tests when the example host profile or fleet-sync verification guide changes.

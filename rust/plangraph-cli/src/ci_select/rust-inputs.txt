@@ -51,6 +51,8 @@ deploy/systemd/keeper-backup.env.example
 deploy/systemd/pg-ci-watch.service
 # the same test pins the documented command.
 docs/ci-watch.md
+# The deployment tests check the readiness rollout and verification instructions.
+docs/fleet-sync.md
 deploy/systemd/pg-disk-hygiene.service
 deploy/systemd/pg-feeder.service
 deploy/systemd/pg-keeper-backup.service
@@ -101,6 +103,8 @@ src/plangraph/routing_support/opencode_overlay.py
 src/plangraph/routing_support/opencode_render.py
 src/plangraph/routing_support/resolver.py
 configuration/opencode/providers.json
+# The host profile tests embed the example and check its writer cap.
+configuration/hosts/example-host.toml
 configuration/rust_build.toml
 configuration/settings-page.toml
 src/plangraph/settings.py

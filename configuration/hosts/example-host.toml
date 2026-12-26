@@ -8,7 +8,6 @@ max_writers = 4
 pool_slots = 3
 [limits]
 max_load_per_core = 0.85
-max_writers = 4
 min_free_gb = 20
 
 [traits]

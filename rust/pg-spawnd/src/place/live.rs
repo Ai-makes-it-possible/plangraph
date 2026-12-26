@@ -79,7 +79,7 @@ fn choose(
         &fleet,
         class,
         Some(run),
-        |id| local_probe(id, state, &registry),
+        |id| local_probe(id, &registry),
         extra,
     )
     .map_err(|error| error.to_string())
@@ -98,10 +98,15 @@ pub(super) fn refresh(out: &mut dyn Write) -> Result<(), String> {
     let previous = read_json(&path)
         .ok()
         .and_then(|value| serde_json::from_value(value).ok());
-    let candidates: Vec<_> = registry.hosts.iter().map(candidate).collect();
+    let candidates: Vec<_> = registry
+        .hosts
+        .iter()
+        .filter(|host| !host.inventory_only())
+        .map(candidate)
+        .collect();
     let readings = live::Fleet::new(&state, &registry, &candidates);
     let readings = readings
-        .read(|id| local_probe(id, &state, &registry))
+        .read(|id| local_probe(id, &registry))
         .map_err(|error| error.to_string())?;
     let sweep = readings.sweep(previous.as_ref());
     for (name, class) in [
@@ -139,9 +144,10 @@ fn candidate(host: &HostEntry) -> live::Candidate<'_> {
 }
 
 /// Use the same local probe for the live CLI and the refresh sweep.
-fn local_probe(id: &str, state: &Path, registry: &HostRegistry) -> Option<HostProbe> {
+fn local_probe(id: &str, registry: &HostRegistry) -> Option<HostProbe> {
     let mut probe = host_probe::probe(id).ok()?;
-    measure(&mut probe, state, registry);
+    let state = run_state(registry).ok()?;
+    measure(&mut probe, &state, registry);
     Some(probe)
 }
 
@@ -150,18 +156,10 @@ pub(crate) fn enrich_probe(probe: &mut HostProbe) {
     let Ok(registry) = crate::worker_liveness::registry() else {
         return;
     };
-    let local = registry.self_host();
-    if local.id != probe.host_id {
+    if registry.self_host().id != probe.host_id {
         return;
     }
-    let state = if std::env::var_os("PLANGRAPH_SPAWN_STATE").is_none_or(|value| value.is_empty())
-        && !local.state_dir.is_empty()
-    {
-        Ok(PathBuf::from(&local.state_dir))
-    } else {
-        state()
-    };
-    if let Ok(state) = state {
+    if let Ok(state) = run_state(&registry) {
         measure(probe, &state, &registry);
     }
 }
@@ -223,9 +221,19 @@ fn drive_environment() -> BTreeMap<String, String> {
     }
 }
 
-/// Resolve refresh and live decisions from the same spawner state convention.
+/// Locate the coordinator's placement, readiness and reservation records.
 fn state() -> Result<PathBuf, String> {
     crate::state::resolve_state(None, |key| std::env::var_os(key))
+}
+
+/// Resolve the local run inventory consistently for local and SSH probes.
+fn run_state(registry: &HostRegistry) -> Result<PathBuf, String> {
+    let local = registry.self_host();
+    match std::env::var_os("PLANGRAPH_SPAWN_STATE") {
+        Some(path) if !path.is_empty() => Ok(path.into()),
+        _ if !local.state_dir.is_empty() => Ok(PathBuf::from(&local.state_dir)),
+        _ => state(),
+    }
 }
 
 /// Write a single JSON response.

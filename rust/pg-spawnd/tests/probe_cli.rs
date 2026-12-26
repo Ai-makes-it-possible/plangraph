@@ -209,16 +209,53 @@ fn checkout_local_targets_use_canonical_paths() {
     }
 }
 
+/// A real probe reply carries the fixture's local writer count and work-volume measurement.
 #[test]
 #[cfg(any(target_os = "linux", windows))]
-#[ignore = "live capacity smoke test; requires host capacity access"]
+#[cfg_attr(
+    windows,
+    ignore = "live capacity smoke test; requires host capacity access"
+)]
 fn probe_json() {
-    let output = cli(&["probe", "--json", "--host-id", "code"]);
+    use std::fs;
+    let fixture = tempfile::tempdir().unwrap();
+    let home = fixture.path().canonicalize().unwrap();
+    let config = home.join("config/plangraph");
+    let bin = home.join("bin");
+    fs::create_dir_all(&config).unwrap();
+    fs::create_dir(&bin).unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        fs::create_dir_all(pg_worker_core::work_disks::worktree_root(&home)).unwrap();
+        let true_bin =
+            pg_worker_core::env_check::find_cli("true", Some("/usr/bin:/bin".as_ref())).unwrap();
+        std::os::unix::fs::symlink(true_bin, bin.join("mountpoint")).unwrap();
+    }
+    fs::write(config.join("hosts.json"), serde_json::json!({
+        "version":1,"self":"probe-fixture","hosts":[{
+            "id":"probe-fixture","aliases":[],"transport":"local","os":std::env::consts::OS,
+            "state_dir":home.join("runs-state"),"repos":{},
+            "roles":["implement"],"session_mb":1024,
+            "caps":{"max_runs":2,"max_writers":2,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
+            "warmup":{"warmup_s":120,"ramp_mb":{"implement":1024}}
+        }]
+    }).to_string()).unwrap();
+    let output = output(
+        Command::new(binary::spawnd())
+            .args(["probe", "--json", "--host-id", "probe-fixture"])
+            .env_clear()
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("XDG_CONFIG_HOME", home.join("config"))
+            .env("PLANGRAPH_WORKTREE_MOUNTS", &home)
+            .env("PATH", bin),
+    );
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
     assert_eq!(output.stdout.iter().filter(|&&b| b == b'\n').count(), 1);
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let object = value.as_object().unwrap();
+    assert_eq!(object.len(), 26);
     let keys = [
         "host_id",
         "os",
@@ -232,11 +269,16 @@ fn probe_json() {
         "load15",
         "ts_ms",
     ];
-    assert_eq!(object.len(), keys.len());
     for key in keys {
         assert!(object.contains_key(key), "missing {key}");
     }
-    assert_eq!(value["host_id"], "code");
+    assert_eq!(value["host_id"], "probe-fixture");
+    assert_eq!(value["writers_running"], 0, "{value}");
+    #[cfg(target_os = "linux")]
+    {
+        assert_eq!(value["work_drive"], home.to_str().unwrap(), "{value}");
+        assert!(value["work_free_bytes"].is_u64(), "{value}");
+    }
     #[cfg(windows)]
     for key in ["load1", "load5", "load15"] {
         assert!(value[key].is_null());

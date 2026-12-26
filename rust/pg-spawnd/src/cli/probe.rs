@@ -33,8 +33,7 @@ pub(super) fn parse_probe(
     if !json {
         return Err("missing --json".into());
     }
-    let mut result = reader(&id).map_err(|e| e.to_string())?;
-    crate::place::enrich_probe(&mut result);
+    let result = reader(&id).map_err(|e| e.to_string())?;
     writeln!(
         out,
         "{}",

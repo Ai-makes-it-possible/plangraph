@@ -1,5 +1,5 @@
 //! The dispatch shadow consumes site readings and completed native runs, without mutating either.
-use super::{learn::CompletedRun, Request, RunClass};
+use super::{learn::CompletedRun, reading::MAX_AGE_S, Request, RunClass};
 use crate::{
     hosts::{HostRegistry, Role},
     run::{
@@ -35,6 +35,7 @@ pub fn read(
     request.hosts.retain_mut(|reading| {
         let Some(host) = registry.resolve(&reading.host).filter(|host| {
             host.id == reading.host
+                && !host.inventory_only()
                 && (class != RunClass::Writer || host.roles.contains(&Role::Implement))
         }) else {
             return false;
@@ -44,10 +45,27 @@ pub fn read(
         if class == RunClass::Writer {
             reading.placement_open &= host.caps.max_writers > 0;
         }
+        reading.apply_worker_hold(state);
         true
     });
     request.completed_runs = completed_runs(state, &registry, class);
     Ok(Some(request))
+}
+
+/// Leave admission to this host's own gates when its reply and the rest of the sweep have expired.
+pub fn expired_for_local(request: &Request, local_id: &str) -> bool {
+    let local_answered = request.hosts.iter().any(|reading| {
+        reading.host == local_id
+            && reading.reachable
+            && reading.ts != 0
+            && reading.placement_open
+            && reading.probe_error.is_none()
+    });
+    local_answered
+        && request
+            .hosts
+            .iter()
+            .all(|reading| request.now.saturating_sub(reading.ts) > MAX_AGE_S)
 }
 
 /// Learn from durable completed records without reconciling live supervisor state.

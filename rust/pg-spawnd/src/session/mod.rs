@@ -77,7 +77,7 @@ pub fn is_attended_for_stop(marker: &Path, window: u64, now: f64) -> bool {
     policy::is_attended_for_stop(marker, window, now)
 }
 
-/// Preview the live choice for compatibility callers.
+/// Preview the attended-session host without reserving capacity.
 pub fn legacy_host(policy_path: &Path, explicit: Option<&str>) -> Result<String, String> {
     placement::legacy_host(policy_path, explicit)
 }

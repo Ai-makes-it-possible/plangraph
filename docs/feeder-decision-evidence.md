@@ -26,11 +26,11 @@ malformed journal lines and returns their count in `skipped_lines`. Starts and
 candidates recorded under a former computer name share the count and placement history of its
 [registry id](writer-feeder.md#one-name-per-computer).
 
-The site operator must publish the writer request at
-`placement-shadow/implement.json` under the spawner state directory. This
-repository ships the readers. They read the file with `run::record_file` (a regular
-file of at most 8 MiB, no link followed). Each host reading and its readiness check must
-be at most 120 seconds old, and neither timestamp can be in the future.
+The readiness service publishes the writer request at
+`placement-shadow/implement.json` under the spawner state directory.
+Readers use `run::record_file` (a regular file of at most 8 MiB, no link followed).
+Each host reading must be at most 120 seconds old and its readiness meets the
+age limit for the type of evidence. Future timestamps are invalid.
 When several names identify the same host, fractional seconds determine which
 readiness measurement is newest. Only single-component names are used to open
 readiness and fleet files.
@@ -39,8 +39,11 @@ the registered writer roster and completed native runs for learned demand.
 The shared chooser ranks and explains every supplied candidate. The record
 also lists registered writer hosts without readings. An available request
 limits proposals to the ranked winner and refuses when no candidate qualifies.
-A missing request remains visible as unavailable placement evidence, with the
-ordinary local gates still determining the dry decision.
+The feeder applies its ordinary local gates when the request is missing.
+When all receipts have expired, it also uses those gates if the local host
+answered and placement is open there. Active worker holds and a missing
+local response still block placement in that case. A recent sweep with
+only unknown hosts still supplies a shared refusal.
 
 A tick reads work disks before quota: an ordered drive policy stops at the first eligible
 disk, a pinned one reads only the first, else all are read. With none eligible, it ends there.

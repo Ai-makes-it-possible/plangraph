@@ -214,7 +214,7 @@ impl Readings<'_> {
         }
     }
 
-    /// Translate transport and capability evidence to the shared decision's wire shape.
+    /// Translate transport, capabilities and the coordinator's hold to a placement reading.
     fn reading(&self, candidate: &Candidate<'_>, sample: &Sample, class: RunClass) -> HostReading {
         let host = candidate.host;
         let capabilities = capabilities(self.fleet.state, &host.id, sample);
@@ -293,6 +293,7 @@ impl Readings<'_> {
                 .writer_places
                 .map(|places| places.min(host.caps.max_writers));
         }
+        reading.apply_worker_hold(self.fleet.state);
         reading
     }
 }

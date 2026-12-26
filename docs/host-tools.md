@@ -487,7 +487,8 @@ returns the chosen host, ranking, refusals, and the inputs used. It probes each
 candidate in parallel through its registry route and writes a private decision
 to `placement/decisions.jsonl` in spawner state. `--log FILE` copies the receipt.
 The session launcher uses the same chooser and honors disabled and last-resort
-hosts. Session previews take no reservation.
+hosts. Session previews take no reservation. Live choices and refresh requests
+apply the coordinator's worker liveness and maintenance holds.
 
 The probe measures free RAM, CPU and I/O pressure separately, running native
 writers, and free bytes on the selected worktree and Cargo volumes. Load per
@@ -496,7 +497,10 @@ core is the CPU fallback when pressure is unavailable. Host I/O pressure of
 load ceiling is 0.85. Host profiles can tighten it with
 `[limits].max_load_per_core`, cap writers with `max_writers`, and raise the
 volume floor with `min_free_gb`. Individual drive floors still apply.
-Genconfig projects the effective registry caps.
+Genconfig projects the effective registry caps. Set the writer cap once in the
+host profile. Local and SSH probes count runs in the registered local
+`state_dir` unless `PLANGRAPH_SPAWN_STATE` overrides it. Placement receipts,
+reservations and readiness still use the coordinator's state directory.
 
 An SSH probe has five seconds to reply. Older probes that omit the work
 volume are refused. Receive time governs the 120-second reading lifetime,
@@ -505,28 +509,18 @@ after 300 seconds. Starts sharing a spawner state reserve demand under the same
 lock for 120 seconds. With no admitted candidate the choice has no host.
 
 The keeper's `host-ready.timer` starts 30 seconds after boot and 60 seconds
-after the previous sweep ends. After a successful readiness sweep,
+after the previous sweep ends. After every readiness sweep, including one
+that exits 1 for an unready host,
 `pg-spawnd place --refresh` publishes `placement/readings.json` plus the
-implement, review and research requests in `placement-shadow/`. A failed
-readiness sweep skips the post-start refresh.
+implement, review and research requests in `placement-shadow/`. Systemd
+reports the readiness exit status. Inventory-only hosts are outside the
+placement sweep.
 `placement.readings` raises an urgent finding after ten minutes without a
 fresh sweep or three unknown readings in a row for a host. It warns about
 incomplete placement coverage and reports the last day's admissions by host.
 
-Install matching spawner and readiness binaries on every host before
-activating the callers and check `self` on each computer. Host sync installs
-role-scoped units and refreshes projections. For a registry-only edit run
-`python3 -m plangraph.fleet_sync genconfig write`. The config and projections
-share `${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`. Remote `ps` can obtain
-checkout routes through `genconfig sources-or-empty`.
-
-Check the timer and journal with `systemctl --user list-timers host-ready.timer`
-and `journalctl --user -u host-ready.service`. Check each readiness row's
-`ok` and `checked_at`, the tool and test environment (`pytest` and `xdist`)
-and non-writable group and other bits on the service umask. Package readiness
-expires after 120 seconds. Compare a placed run's host with its placement
-receipt. Review transfers use the exact base and head of `diff_ref`. Approved
-repositories can transfer unpublished commits in a temporary Git bundle.
+See the [post-merge verification](fleet-sync.md#post-merge-verification) for
+timer installation and writer and review placement checks.
 
 ### Fleet worker liveness and maintenance
 
