@@ -2,7 +2,7 @@ use super::*;
 use std::{fmt, path::Path};
 
 pub(super) use super::launch_text::spawn_card;
-use super::launch_text::{launch_text, status_path};
+use super::launch_text::{launch_text, status_path, Place};
 use super::writer_order::Writer;
 
 #[derive(Debug)]
@@ -147,13 +147,15 @@ pub(super) fn tick_with_writer(
             let status = status_path(&batch, 0, reviews);
             let (card, brief) = launch_text(
                 &batch,
-                repo,
-                reviews,
-                &status,
+                &Place {
+                    repo,
+                    reviews,
+                    status: &status,
+                    host: &facts.host,
+                },
                 policy,
                 rules,
                 writer,
-                &facts.host,
             );
             let row = json!({"decision":"would_spawn","host":facts.host,"leg":writer.leg,
                 "reason":"eligible","card":card,"brief":brief});
@@ -243,13 +245,15 @@ pub(super) fn tick_with_writer(
             }
             let (card, brief) = launch_text(
                 &items,
-                repo,
-                reviews,
-                &status,
+                &Place {
+                    repo,
+                    reviews,
+                    status: &status,
+                    host: &facts.host,
+                },
                 policy,
                 rules,
                 writer,
-                &facts.host,
             );
             let answer = launch.start_with_ownership(&card, &brief, &claims);
             let written = answer.as_ref().map_err(|(error, _)| error.as_str());

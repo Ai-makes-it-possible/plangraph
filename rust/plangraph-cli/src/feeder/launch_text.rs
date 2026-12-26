@@ -130,17 +130,27 @@ pub(super) fn spawn_card(items: &[Task], repo: &str, reviews: &str, policy: &Pol
     }
     c
 }
+/// Where one writer works and reports.
+pub(super) struct Place<'a> {
+    pub repo: &'a str,
+    pub reviews: &'a str,
+    pub status: &'a str,
+    pub host: &'a str,
+}
 /// Bind the exact routed leg to the card and use that same identity in its instructions.
 pub(super) fn launch_text(
     items: &[Task],
-    repo: &str,
-    reviews: &str,
-    status: &str,
+    place: &Place,
     policy: &Policy,
     rules: &str,
     writer: &Writer,
-    host: &str,
 ) -> (Value, String) {
+    let Place {
+        repo,
+        reviews,
+        status,
+        host,
+    } = *place;
     let mut card = batch_card(items, repo, reviews, status, policy, host);
     let native = native_trailer(&card);
     if writer.leg == WRITER_LEG {
