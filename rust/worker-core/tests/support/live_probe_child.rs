@@ -4,6 +4,15 @@ fn main() {
         Some("witness") => println!("witness"),
         Some("fail") => std::process::exit(1),
         Some("sleep") => std::thread::sleep(std::time::Duration::from_secs(2)),
+        Some("non-utf8") | Some("oversize") => {
+            use std::io::Write;
+            let bytes = if std::env::args().nth(1).as_deref() == Some("non-utf8") {
+                vec![0xff]
+            } else {
+                vec![b'x'; 65537]
+            };
+            std::io::stdout().write_all(&bytes).unwrap();
+        }
         #[cfg(target_os = "linux")]
         Some("cargo") => cargo(false),
         #[cfg(target_os = "linux")]

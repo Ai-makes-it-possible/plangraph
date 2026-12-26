@@ -36,6 +36,7 @@ pub(super) mod unit_owner;
 #[path = "rollout_unit_retry.rs"]
 mod unit_retry;
 pub(in crate::host_sync) use cli::run;
+pub(crate) use cli::run_acceptance;
 
 #[path = "rollout_config.rs"]
 mod config;
@@ -77,6 +78,17 @@ impl Cycle<'_> {
         if self.dry_run {
             self.preview_finish();
             return Ok(None);
+        }
+        if let Err(error) = super::acceptance::tick(
+            self.home,
+            &self.config.repo,
+            &self.config.shared_dir(),
+            &self.config.github_repo,
+            &self.config.host,
+            receipt,
+            None,
+        ) {
+            eprintln!("WAIT host-sync acceptance: {}", redact::redact(&error));
         }
         mirrors::sync(self)?;
         let reader_current = receipt["process_reader_current"] == true;

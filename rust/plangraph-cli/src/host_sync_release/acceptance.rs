@@ -1,0 +1,366 @@
+//! Evaluate due acceptance checks against the activated release of this computer.
+use super::{binary_dir, executable, object_id, restart_plan, sha256_file, state_path};
+use crate::close_proof::{Acceptance, LiveCommand};
+use pg_worker_core::{
+    host_command::{isolate_git, output_before},
+    live_probe::{run_bound, Spec},
+    run::chain_record::{ChainRecord, Install, InstallEntry, LandingQueue},
+};
+use serde_json::Value;
+use std::{
+    fs::{self, File},
+    io::{self, Read},
+    path::{Path, PathBuf},
+    process::Command,
+    time::{Duration, Instant},
+};
+
+const TICK_BUDGET: Duration = Duration::from_secs(60);
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "acceptance_tests.rs"]
+mod tests;
+
+struct Release<'a> {
+    repo: &'a Path,
+    repository: &'a str,
+    computer: &'a str,
+    revision: &'a str,
+    activation: String,
+    activated_at_ms: u64,
+    binaries: &'a serde_json::Map<String, Value>,
+    bin: PathBuf,
+    deadline: Instant,
+    clock: &'a dyn Fn() -> u64,
+}
+
+/// Use the same scheduler after a new activation and on a healthy ordinary tick.
+pub(super) fn tick(
+    home: &Path,
+    repo: &Path,
+    shared: &Path,
+    repository: &str,
+    computer: &str,
+    receipt: &Value,
+    selected: Option<&str>,
+) -> Result<usize, String> {
+    let deadline = Instant::now() + TICK_BUDGET;
+    let revision = receipt["activated_head"]
+        .as_str()
+        .filter(|sha| object_id(sha))
+        .ok_or("release receipt has no activated revision")?;
+    let binaries = receipt["binaries"]
+        .as_object()
+        .ok_or("release receipt has no binaries")?;
+    let published = shared.join(format!("{revision}.{computer}.good"));
+    let receipt_file = File::open(&published).map_err(|_| "release activation is not published")?;
+    let published_at_ms = restart_plan::modified_ms(&receipt_file)
+        .map_err(|_| "release activation time is unreadable")?;
+    let installed_at_ms = receipt["installed_at_ms"]
+        .as_u64()
+        .ok_or("release receipt has no installation time")?;
+    if fs::read_to_string(&published).ok().as_deref() != Some(revision) {
+        return Err("release activation changed".into());
+    }
+    let state = state_path(home);
+    let lock = File::open(state.join("release-install.lock"))
+        .map_err(|_| "release install lock is unavailable")?;
+    lock.try_lock_shared()
+        .map_err(|_| "release installation is changing")?;
+    let state = std::env::var_os("PLANGRAPH_SPAWN_STATE")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or(state);
+    let release = Release {
+        repo,
+        repository,
+        computer,
+        revision,
+        activated_at_ms: published_at_ms.max(installed_at_ms),
+        binaries,
+        activation: format!("activation-{published_at_ms}-{installed_at_ms}"),
+        bin: binary_dir(home),
+        deadline,
+        clock: &now_ms,
+    };
+    release.run_due(&state, selected)
+}
+
+impl Release<'_> {
+    /// Process only valid merged chain records in this installation's repository.
+    fn run_due(&self, state: &Path, selected: Option<&str>) -> Result<usize, String> {
+        let dirs = match fs::read_dir(state.join("runs")) {
+            Ok(dirs) => dirs,
+            Err(error) if selected.is_none() && error.kind() == io::ErrorKind::NotFound => {
+                return Ok(0)
+            }
+            Err(_) => return Err("writer run records are unavailable".into()),
+        };
+        let mut recognized = false;
+        let mut checks = 0;
+        for dir in dirs {
+            if Instant::now() >= self.deadline {
+                break;
+            }
+            let Ok(dir) = dir else { continue };
+            let writer = dir.file_name();
+            let Some(writer) = writer.to_str() else {
+                continue;
+            };
+            let Ok(landing) = ChainRecord::<LandingQueue>::read(state, writer) else {
+                continue;
+            };
+            if landing.common.repository != self.repository
+                || landing.common.state != "merged"
+                || selected
+                    .is_some_and(|key| !landing.common.items.iter().any(|item| item.key == key))
+            {
+                continue;
+            }
+            let Some(merge) = landing.step.0.merge_commit.as_deref() else {
+                continue;
+            };
+            let Ok(changed) = self.landed_paths(merge) else {
+                continue;
+            };
+            let watch_secs = if long_watch(&changed) { 86400 } else { 7200 };
+            recognized = true;
+            match self.run_one(state, &landing, merge, watch_secs, selected) {
+                Ok(ran) => checks += ran,
+                Err(error) if selected.is_some() => return Err(error),
+                Err(error) => eprintln!(
+                    "WAIT host-sync acceptance: {writer}: {}",
+                    pg_worker_core::redact::redact(&error)
+                ),
+            }
+        }
+        if selected.is_some() && !recognized {
+            return Err("no merged chain record covers this item on the current release".into());
+        }
+        Ok(checks)
+    }
+
+    /// Read ancestry and the merged change without interpreting command output as arguments.
+    fn landed_paths(&self, merge: &str) -> Result<String, String> {
+        self.git(&["merge-base", "--is-ancestor", merge, self.revision])?;
+        self.git(&[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            &format!("{merge}^"),
+            merge,
+            "--",
+        ])
+    }
+
+    /// Advance each watched item without substituting answers from a previous activation.
+    fn run_one(
+        &self,
+        state: &Path,
+        landing: &ChainRecord<LandingQueue>,
+        merge: &str,
+        watch_secs: u64,
+        selected: Option<&str>,
+    ) -> Result<usize, String> {
+        let mut record = match ChainRecord::<Install>::read(state, &landing.common.writer_run_id) {
+            Ok(record) => record,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let mut common = landing.common.clone();
+                common.attempt = 0;
+                ChainRecord {
+                    common,
+                    step: Install {
+                        entries: Vec::new(),
+                    },
+                }
+            }
+            Err(_) => return Err("install record is unreadable".into()),
+        };
+        if record.common.batch_id != landing.common.batch_id
+            || record.common.repository != landing.common.repository
+        {
+            return Err("install record belongs to another landing".into());
+        }
+        let mut changes = 0;
+        let mut checks = 0;
+        for item in &landing.common.items {
+            if Instant::now() >= self.deadline {
+                break;
+            }
+            if selected.is_some_and(|key| item.key != key) {
+                continue;
+            }
+            let Some((_, id)) = item.key.split_once(':') else {
+                continue;
+            };
+            let path = format!("{}:acceptance.d/{id}.toml", self.revision);
+            let Ok(bytes) = self.git(&["show", &path]) else {
+                continue;
+            };
+            let plan = Acceptance::parse(id, bytes.as_bytes())?;
+            let live = plan.live_on(&item.key, self.computer);
+            if live.is_empty() {
+                continue;
+            }
+            let index = record.step.entries.iter().position(|entry| {
+                entry.key == item.key
+                    && entry.computer == self.computer
+                    && entry.activation == self.activation
+                    && entry.revision == self.revision
+            });
+            let mut entry = index
+                .map(|index| record.step.entries[index].clone())
+                .filter(|entry| {
+                    entry.acceptance_digest == plan.digest() && entry.merge_commit == merge
+                })
+                .unwrap_or_else(|| self.entry(&item.key, merge, plan.digest()));
+            let before = entry.clone();
+            checks += self.run_item(&mut entry, &live, watch_secs)?;
+            if let Some(index) = index {
+                if record.step.entries[index] != entry {
+                    record.step.entries[index] = entry;
+                    changes += 1;
+                }
+            } else if entry != before {
+                record.step.entries.push(entry);
+                changes += 1;
+            }
+        }
+        if changes > 0 {
+            record.common.attempt = record
+                .common
+                .attempt
+                .checked_add(1)
+                .ok_or("install attempt overflow")?;
+            record.common.time =
+                chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            record.common.state = "installed".into();
+            record.common.reason = None;
+            record.write(state).map_err(|error| error.to_string())?;
+        }
+        Ok(checks)
+    }
+
+    /// Start a new, empty observation history at the published activation.
+    fn entry(&self, key: &str, merge: &str, digest: &str) -> InstallEntry {
+        InstallEntry {
+            key: key.into(),
+            computer: self.computer.into(),
+            merge_commit: merge.into(),
+            contains_merge: true,
+            activation: self.activation.clone(),
+            revision: self.revision.into(),
+            activated_at_ms: self.activated_at_ms,
+            acceptance_digest: digest.into(),
+            answers: Default::default(),
+            watch_start_ms: None,
+            watch_end_ms: None,
+        }
+    }
+
+    /// Use the remaining tick time for direct, receipt-pinned commands.
+    fn run_item(
+        &self,
+        entry: &mut InstallEntry,
+        live: &[(&str, &LiveCommand)],
+        watch_secs: u64,
+    ) -> Result<usize, String> {
+        let goals: Vec<_> = live.iter().map(|(point, _)| *point).collect();
+        let due = entry.due(&goals, (self.clock)(), watch_secs);
+        let mut count = 0;
+        for (point, check) in live.iter().filter(|(point, _)| due.contains(point)) {
+            let left = self
+                .deadline
+                .saturating_duration_since(Instant::now())
+                .as_secs();
+            if left == 0 {
+                break;
+            }
+            let spec = self.command(check, left)?;
+            let answer = run_bound(&spec);
+            let first_failure = entry.observe(point, answer, (self.clock)(), &goals, watch_secs);
+            count += 1;
+            if first_failure {
+                break;
+            }
+        }
+        Ok(count)
+    }
+
+    /// Refuse commands outside the verified receipt and bind argv to the exact executable.
+    fn command(&self, check: &LiveCommand, seconds: u64) -> Result<Spec, String> {
+        let mut command = check.command.clone();
+        let name = executable(&command[0]);
+        let expected = self
+            .binaries
+            .get(&name)
+            .and_then(Value::as_str)
+            .ok_or("acceptance program is outside the current release receipt")?;
+        let path = self.bin.join(name);
+        if !path.symlink_metadata().is_ok_and(|meta| meta.is_file())
+            || !native_binary(&path)
+            || sha256_file(&path).ok().as_deref() != Some(expected)
+        {
+            return Err("acceptance executable changed after release readback".into());
+        }
+        command[0] = path
+            .to_str()
+            .ok_or("acceptance executable path is not UTF-8")?
+            .into();
+        Ok(Spec {
+            command,
+            expected: check.expected.clone(),
+            timeout_secs: check.timeout_secs.min(seconds),
+        })
+    }
+
+    /// Read only from the installed checkout with the remaining host tick budget.
+    fn git(&self, args: &[&str]) -> Result<String, String> {
+        let mut command = Command::new("git");
+        isolate_git(&mut command);
+        command.current_dir(self.repo).args(args);
+        let bytes = output_before(&mut command, TICK_BUDGET, Some(self.deadline))
+            .map_err(|_| "installed revision does not provide the required git object")?;
+        String::from_utf8(bytes)
+            .map_err(|_| "installed revision has unreadable acceptance data".into())
+    }
+}
+
+/// Accept native executable formats and refuse interpreter scripts in the receipt.
+fn native_binary(path: &Path) -> bool {
+    let mut magic = [0; 4];
+    File::open(path)
+        .and_then(|mut file| file.read_exact(&mut magic))
+        .is_ok()
+        && match magic {
+            [0x7f, b'E', b'L', b'F'] => cfg!(unix),
+            [b'M', b'Z', _, _] => cfg!(windows),
+            [0xfe, 0xed, 0xfa, 0xce | 0xcf]
+            | [0xce | 0xcf, 0xfa, 0xed, 0xfe]
+            | [0xca, 0xfe, 0xba, 0xbe | 0xbf]
+            | [0xbe | 0xbf, 0xba, 0xfe, 0xca] => cfg!(target_os = "macos"),
+            _ => false,
+        }
+}
+
+/// Use the 24-hour window for the controller and worker orchestration components.
+fn long_watch(paths: &str) -> bool {
+    paths.lines().any(|path| {
+        path.starts_with("rust/pg-spawnd/")
+            || path.starts_with("src/plangraph/keeper/")
+            || ["feeder", "keeper_policy", "land", "merge_close"]
+                .iter()
+                .any(|module| {
+                    path.strip_prefix("rust/plangraph-cli/src/")
+                        .is_some_and(|tail| {
+                            tail == format!("{module}.rs")
+                                || tail.starts_with(&format!("{module}/"))
+                        })
+                })
+    })
+}
+
+/// Record UTC wall time after a command has finished.
+fn now_ms() -> u64 {
+    u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0)
+}

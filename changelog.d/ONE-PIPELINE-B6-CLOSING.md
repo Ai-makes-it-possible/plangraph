@@ -1,0 +1,1 @@
+- Add acceptance checks bound to the current host-sync release and show each point of an item's done criteria with `plangraph close-proof points`.

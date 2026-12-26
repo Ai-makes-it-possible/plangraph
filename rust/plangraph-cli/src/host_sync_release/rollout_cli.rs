@@ -35,6 +35,35 @@ fn read_config(path: &Path) -> io::Result<Config> {
     File::open(path).and_then(|file| serde_json::from_reader(file).map_err(io::Error::other))
 }
 
+/// Run due checks for a single item on the current, independently verified installation.
+pub(crate) fn run_acceptance(key: &str) -> Result<usize, String> {
+    let env = Env::from_process();
+    let home = env.home.as_deref().ok_or("HOME is not set")?;
+    let mut config = read_config(&policy_path(home, env.xdg_config_home.as_deref()))
+        .map_err(|_| "host-sync policy is unreadable")?;
+    config.validate()?;
+    config.with_keeper_backup = super::super::keeper_backup(home, config.keeper_backup_policy)?;
+    let revision = super::super::git(&config.repo, &["rev-parse", "HEAD"])
+        .map_err(|_| "current checkout revision is unavailable")?;
+    let receipt = super::super::readback(
+        &config.repo,
+        &revision,
+        home,
+        config.with_keeper_backup,
+        super::super::Readback::Artifacts,
+    )
+    .map_err(|_| "current release receipt is unavailable")?;
+    super::super::acceptance::tick(
+        home,
+        &config.repo,
+        &config.shared_dir(),
+        &config.github_repo,
+        &config.host,
+        &receipt,
+        Some(key),
+    )
+}
+
 /// Validate the override arguments before opening any rollout state.
 fn clear_bad(args: &[OsString]) -> i32 {
     let parsed = match args {

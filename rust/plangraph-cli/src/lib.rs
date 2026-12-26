@@ -10,6 +10,7 @@ pub mod bench_fetch;
 pub mod brief_tests;
 pub mod ci_select;
 pub mod ci_watch;
+pub mod close_proof;
 pub mod codex_readiness;
 pub mod decision_record;
 pub mod deploy_manifest;

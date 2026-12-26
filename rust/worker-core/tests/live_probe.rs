@@ -58,6 +58,28 @@ fn runner_checks_exit_output_and_timeout() {
     assert!(!run("p:F", &s, 1).unwrap().passed);
 }
 
+/// Bound probes reserve failures for completed checks and preserve the literal output contract.
+#[test]
+fn bound_probe_distinguishes_unclear_from_failure() {
+    use pg_worker_core::run::chain_record::Answer;
+
+    let mut s = spec();
+    assert_eq!(run_bound(&s), Answer::Passed);
+    s.expected = "witness".into();
+    assert_eq!(run_bound(&s), Answer::Failed);
+    s.command = child("fail");
+    assert_eq!(run_bound(&s), Answer::Failed);
+    s.command = child("non-utf8");
+    assert_eq!(run_bound(&s), Answer::Unclear);
+    s.command = child("oversize");
+    assert_eq!(run_bound(&s), Answer::Unclear);
+    s.command = child("sleep");
+    s.timeout_secs = 1;
+    assert_eq!(run_bound(&s), Answer::Unclear);
+    s.command[0].push_str("-missing");
+    assert_eq!(run_bound(&s), Answer::Unclear);
+}
+
 #[test]
 fn daily_runner_records_failure_and_gate_refuses_it() {
     let dir = tempfile::tempdir().unwrap();

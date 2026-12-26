@@ -11,6 +11,9 @@ use std::{env, fs};
 
 const ARTIFACT_RECEIPT_ENV: &str = "PLANGRAPH_RELEASE_ARTIFACT_RECEIPT";
 
+#[path = "host_sync_release/acceptance.rs"]
+mod acceptance;
+pub(crate) use rollout::run_acceptance;
 #[path = "host_sync_release/build.rs"]
 mod build;
 #[path = "host_sync_release/claude_hooks.rs"]

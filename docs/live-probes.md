@@ -1,5 +1,23 @@
 # Feature live probes (D-5050)
 
+## Release acceptance checks
+
+Use `plangraph close-proof points PROJECT:ITEM` to read the current done criteria
+from Keeper and display its points. Declare the points' checks in
+[`acceptance.d/`](../acceptance.d/README.md). For a writer run with its merged
+landing record locally available, host-sync runs due checks after publishing an
+activation and on healthy ordinary ticks. `plangraph close-proof run PROJECT:ITEM`
+runs the same due checks for one item on the verified local release.
+
+The current revision, activation, acceptance digest, point and computer bind
+each observation. A completed command with the expected whole stdout and zero
+exit status passes. An output mismatch or nonzero exit fails. Timeout, command
+startup failure or unreadable or oversized stdout is unclear and can be retried.
+The journal stores the verdict and time. It carries neither command output nor
+stderr. A watch ends when its checks pass again after the required window.
+
+The existing feature probe service below still consumes its legacy envelope.
+
 The runner envelope for an item of kind `feature` carries `live_probe`: an absolute executable argv,
 exact expected stdout (including newline), and optional `timeout_secs` (default
 30, maximum 300). A keeper query is expressed as a read-only command returning a

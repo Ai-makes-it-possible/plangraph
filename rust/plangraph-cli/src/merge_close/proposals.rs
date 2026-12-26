@@ -25,8 +25,16 @@ pub(super) fn batch(report: &Value, count: u64, alert: bool) -> Result<Value, St
         .collect();
     let mut refusals = BTreeMap::new();
     let mut duties = Vec::new();
+    let mut proof_missing = Vec::new();
     for row in listed {
         let reason = row["reason"].as_str().ok_or("missing refusal reason")?;
+        if let Some(points) = missing_points(reason) {
+            let mut row = row.clone();
+            row["state"] = json!("merged, proof missing");
+            row["missing_points"] = json!(points);
+            proof_missing.push(row);
+            continue;
+        }
         let tag = tag(reason);
         // The owner's hold on a unit is one way a deployment is missing.
         let held =
@@ -48,12 +56,27 @@ pub(super) fn batch(report: &Value, count: u64, alert: bool) -> Result<Value, St
         json!({"merged_not_done": count, "alert": alert, "refusals": refusals,
               "proposals": proposals, "deployment_pending": duties,
               "deployment_pending_count": duties.len(),
+              "proof_missing": proof_missing,
+              "proof_missing_count": proof_missing.len(),
               // The oversight alarm on overdue merges reads these two from the state file.
               "merged_open": report["merged_open"],
               "merged_open_unread": report["merged_open_unread"],
               // Named for the reader of the hourly report: what was not read, and what moved on.
               "unread_projects": report["unread_projects"],
               "moved_projects": report["moved_projects"]}),
+    )
+}
+
+/// Get the names carried by an explicit Keeper proof refusal.
+pub(super) fn missing_points(reason: &str) -> Option<Vec<&str>> {
+    let reason = reason
+        .strip_prefix("evidence_unverified: ")
+        .unwrap_or(reason);
+    Some(
+        reason
+            .strip_prefix("proof_missing: ")?
+            .split("; ")
+            .collect(),
     )
 }
 
@@ -72,6 +95,24 @@ fn tag(reason: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Missing proofs remain visible in saved pass state without a manual routing proposal.
+    #[test]
+    fn the_state_file_lists_the_missing_points() {
+        let report = json!({
+            "would_close": [],
+            "listed": [{"key":"demo:GOAL","reason":"proof_missing: Alpha; Beta"}],
+        });
+        let state = batch(&report, 1, false).unwrap();
+        assert_eq!(state["proof_missing_count"], 1);
+        assert_eq!(state["proof_missing"][0]["key"], "demo:GOAL");
+        assert_eq!(
+            state["proof_missing"][0]["missing_points"],
+            json!(["Alpha", "Beta"])
+        );
+        assert_eq!(state["refusals"], json!({}));
+        assert_eq!(state["proposals"], json!([]));
+    }
 
     /// A hold the deploy scan found is a duty; any other hold stays a refusal.
     #[test]

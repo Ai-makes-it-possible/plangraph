@@ -201,12 +201,13 @@ fn reasons(report: &Value) -> String {
         part_text(&mut lines, row);
     }
     for row in report["listed"].as_array().into_iter().flatten() {
-        let _ = writeln!(
-            lines,
-            "listed\t{}\t{}",
-            row["key"].as_str().unwrap_or("?"),
-            row["reason"].as_str().unwrap_or("?")
-        );
+        let key = row["key"].as_str().unwrap_or("?");
+        let reason = row["reason"].as_str().unwrap_or("?");
+        if let Some(points) = super::proposals::missing_points(reason) {
+            let _ = writeln!(lines, "merged, proof missing\t{key}\t{}", points.join("; "));
+            continue;
+        }
+        let _ = writeln!(lines, "listed\t{key}\t{reason}");
     }
     let mut not_live = BTreeSet::new();
     for row in report["would_close"].as_array().into_iter().flatten() {
