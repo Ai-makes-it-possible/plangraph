@@ -64,11 +64,12 @@ pub(crate) fn fixture_watch_write(
     };
     start_daemon_without_serving(&py);
     let fixture = Fixture::unbound(&py);
-    fixture.sql("UPDATE items SET state='in_review', done_criteria='Live: Release reports ready.', note='no deploy needed: fixture' WHERE key='demo:LAMPS'");
+    fixture.sql("UPDATE items SET state='in_review', done_criteria='Live: Release reports ready. Merged.', note='no deploy needed: fixture' WHERE key='demo:LAMPS'");
     let store = &fixture.store;
     let key = py.text("demo:LAMPS").unwrap();
     let row = store.method("_item", &[&key]).unwrap();
     let writer = landing.common.writer_run_id.clone();
+    let merge = landing.step.0.merge_commit.clone().unwrap();
     let prepared = Prepared::fixture(
         row.decode_json().unwrap(),
         plan,
@@ -102,6 +103,10 @@ pub(crate) fn fixture_watch_write(
     assert_eq!(
         outcome.step.entries[0].proofs[0].point,
         "Release reports ready"
+    );
+    assert_eq!(
+        outcome.step.entries[0].proofs[1].reference,
+        format!("landing-queue.json {merge}")
     );
     let write = store.method("_write", &[]).unwrap();
     py.with(&write, |_| {
@@ -271,4 +276,106 @@ fn a_failure_in_the_watch_raises_one_incident() {
         "1"
     );
     assert_eq!(fixture.show("demo:LAMPS")["state"], "open");
+}
+
+#[test]
+/// A prepared owner decision is authorized when apply_ops calls the inner Store method.
+#[cfg(target_os = "linux")]
+fn close_proof_regression_batch_decision_write() {
+    use crate::keeper_policy::refresh_preview::close_proof::Catalog;
+    use serde_json::{json, Value};
+
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "close_proof_regression_batch_decision_write",
+    ) else {
+        return;
+    };
+    start_daemon_without_serving(&py);
+    let fixture = Fixture::unbound(&py);
+    fixture.sql("UPDATE items SET state='in_review', kind='question', review_tier='none', evidence_kinds='[\"decision\"]', note='no deploy needed: fixture' WHERE key='demo:LAMPS'");
+    let store = &fixture.store;
+    let key = py.text("demo:LAMPS").unwrap();
+    let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
+    for (name, value) in [
+        ("_decision_evidence", json!([[], false])),
+        ("_closes_token_sha", Value::Null),
+        ("_read_batch", json!("digest")),
+    ] {
+        let stub = mock
+            .call(&[], &[("return_value", &py.json(&value).unwrap())])
+            .unwrap();
+        store.set(name, &stub).unwrap();
+    }
+    let row = store
+        .method("_item", &[&key])
+        .unwrap()
+        .decode_json()
+        .unwrap();
+    let catalog = Catalog::read(fixture.root.path().into(), None, false);
+    let prepared = catalog.prepare(row, None, None, Default::default(), true);
+    python::close_proof::fixture_prepared("demo:LAMPS", prepared);
+    let result = store
+        .attr("_run_op")
+        .unwrap()
+        .call_preserving_error(
+            &[
+                &fixture.principal("router"),
+                &py.json(&json!({"op": "close_on_decision", "key": "demo:LAMPS"}))
+                    .unwrap(),
+                &py.text("fixture").unwrap(),
+                &py.int(1).unwrap(),
+            ],
+            || Ok(()),
+        )
+        .unwrap();
+    assert!(result.is_some(), "{:?}", py.exception_summary());
+    assert_eq!(fixture.show("demo:LAMPS")["state"], "done");
+}
+
+#[test]
+/// Exercise Keeper's own show dispatcher with its default and the explicit CLI format.
+fn close_proof_regression_real_keeper_show_default() {
+    use serde_json::{json, Value};
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "close_proof_regression_real_keeper_show_default",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::unbound(&py);
+    let class = py
+        .module("plangraph.keeper.api")
+        .unwrap()
+        .attr("KeeperHandler")
+        .unwrap();
+    let handler = class.attr("__new__").unwrap().call(&[&class], &[]).unwrap();
+    for (query, as_text) in [
+        (json!({"key": ["demo:LAMPS"]}), true),
+        (json!({"key": ["demo:LAMPS"], "fmt": ["json"]}), false),
+    ] {
+        let reply = handler
+            .attr("_read")
+            .unwrap()
+            .call(
+                &[
+                    &py.text("show").unwrap(),
+                    &py.text("").unwrap(),
+                    &py.json(&query).unwrap(),
+                    &fixture.principal("router"),
+                ],
+                &[("store", &fixture.store)],
+            )
+            .unwrap();
+        assert_eq!(
+            reply.tuple_at(1).unwrap().decode_json::<bool>().unwrap(),
+            as_text
+        );
+        let item = reply.tuple_at(0).unwrap().decode_json::<Value>().unwrap();
+        if as_text {
+            assert!(item.as_str().unwrap().contains("demo:LAMPS"));
+        } else {
+            assert_eq!(item["key"], "demo:LAMPS");
+        }
+    }
 }

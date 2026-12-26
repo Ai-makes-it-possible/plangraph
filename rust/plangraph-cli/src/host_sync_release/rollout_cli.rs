@@ -64,6 +64,12 @@ fn modified(path: &Path) -> Option<u64> {
     super::super::restart_plan::modified_ms(&File::open(path).ok()?).ok()
 }
 
+/// Read the host's release policy using the same location as the timer.
+pub(super) fn configured_rollout(home: &Path) -> io::Result<Config> {
+    let env = Env::from_process();
+    read_config(&policy_path(home, env.xdg_config_home.as_deref()))
+}
+
 /// Bind an authenticated local fleet receipt to the published activation that produced it.
 pub(crate) fn acceptance_receipt(
     repository: &str,
@@ -72,7 +78,7 @@ pub(crate) fn acceptance_receipt(
 ) -> Option<AcceptanceReceipt> {
     let env = Env::from_process();
     let home = env.home.as_deref()?;
-    let config = read_config(&policy_path(home, env.xdg_config_home.as_deref())).ok()?;
+    let config = configured_rollout(home).ok()?;
     if !config.github_repo.eq_ignore_ascii_case(repository) || config.host != computer {
         return None;
     }
@@ -108,8 +114,7 @@ pub(crate) fn acceptance_receipt(
 pub(crate) fn run_acceptance(item: &crate::close_proof::Item<'_>) -> Result<usize, String> {
     let env = Env::from_process();
     let home = env.home.as_deref().ok_or("HOME is not set")?;
-    let mut config = read_config(&policy_path(home, env.xdg_config_home.as_deref()))
-        .map_err(|_| "host-sync policy is unreadable")?;
+    let mut config = configured_rollout(home).map_err(|_| "host-sync policy is unreadable")?;
     config.validate()?;
     config.with_keeper_backup = super::super::keeper_backup(home, config.keeper_backup_policy)?;
     let revision = super::super::git(&config.repo, &["rev-parse", "HEAD"])

@@ -2,10 +2,42 @@
 use super::{cycle_lock, Config};
 use crate::atomic;
 use pg_worker_core::redact::redact;
-use std::{fs, io, path::Path};
+use std::{
+    fs,
+    io::{self, Read},
+    path::Path,
+};
 
 pub(super) const SCHEMA_HOLD: &str = "held for Keeper schema change";
 const GENERATION: &str = "pending generation: ";
+
+/// Report the owning host's publication marker alongside its verified artifacts.
+pub(in crate::host_sync::release) fn observed_activation(
+    repo: &Path,
+    home: &Path,
+    revision: &str,
+) -> Option<serde_json::Value> {
+    let config = super::cli::configured_rollout(home).ok()?;
+    config.validate().ok()?;
+    if config.repo.canonicalize().ok()? != repo.canonicalize().ok()? {
+        return None;
+    }
+    let marker = config
+        .shared_dir()
+        .join(format!("{revision}.{}.good", config.host));
+    atomic::regular(&marker).ok()?;
+    let file = fs::File::open(marker).ok()?;
+    let published = super::super::restart_plan::modified_ms(&file).ok()?;
+    let mut contents = String::new();
+    file.take(65).read_to_string(&mut contents).ok()?;
+    (contents == revision && published > 0).then(|| {
+        serde_json::json!({
+            "repository": config.github_repo,
+            "computer": config.host,
+            "published_at_ms": published,
+        })
+    })
+}
 
 /// Record a failure under the fleet lock, returning whether this head is now fenced.
 pub(super) fn record_failure(

@@ -1,4 +1,4 @@
-//! Match local install answers to the independently observed release activation.
+//! Match install answers in the controller's run copy to authenticated release receipts.
 use super::*;
 use crate::{close_proof::LiveEvidence, host_sync::release};
 use chrono::Utc;
@@ -25,19 +25,38 @@ impl Catalog {
             else {
                 continue;
             };
-            if local != Some(host) {
-                // A remote install journal is accepted only after the owning daemon has fetched it.
-                p.details
-                    .push(format!("authenticated activation and journal on {host}"));
-                continue;
-            }
-            let Some(identity) = release::acceptance_receipt(repository, host, receipt) else {
-                continue;
+            let activation = if local == Some(host) {
+                let Some(identity) = release::acceptance_receipt(repository, host, receipt) else {
+                    continue;
+                };
+                let activation = (identity.id.clone(), identity.activated_at_ms);
+                p.receipt = Some(identity);
+                Some(activation)
+            } else {
+                remote_activation(repository, host, receipt)
             };
             p.proofs.current_installs.insert(host.clone());
             let plan = p.plan.as_ref().ok().and_then(Option::as_ref);
             let digest = plan.map(Acceptance::digest);
-            let has_live = plan.is_some_and(|plan| !plan.live_on(key, host).is_empty());
+            let live = plan.map_or_else(Vec::new, |plan| plan.live_on(key, host));
+            if live.is_empty() {
+                continue;
+            }
+            if live.iter().any(|(_, check)| {
+                let program = &check.command[0];
+                let binaries = &receipt["binaries"];
+                binaries.get(program).is_none() && binaries.get(format!("{program}.exe")).is_none()
+            }) {
+                p.details.push(format!(
+                    "acceptance program missing from release receipt on {host}"
+                ));
+                continue;
+            }
+            let Some((activation, activated_at_ms)) = activation else {
+                p.details
+                    .push(format!("authenticated activation on {host}"));
+                continue;
+            };
             if let Some(install) = &p.install {
                 if !same_batch(
                     &p.landing.as_ref().ok_or("landing is missing")?.common,
@@ -48,10 +67,10 @@ impl Catalog {
                 if let Some(entry) = install.step.entries.iter().find(|entry| {
                     entry.key == key
                         && entry.computer == *host
-                        && entry.activation == identity.id
+                        && entry.activation == activation
                         && entry.revision == revision
                         && entry.merge_commit == merge
-                        && entry.activated_at_ms == identity.activated_at_ms
+                        && entry.activated_at_ms == activated_at_ms
                         && Some(entry.acceptance_digest.as_str()) == digest
                 }) {
                     p.failed |= entry
@@ -73,7 +92,7 @@ impl Catalog {
                     }
                     p.proofs.live.push(LiveEvidence {
                         receipt_computer: host.clone(),
-                        receipt_activation: identity.id.clone(),
+                        receipt_activation: activation,
                         receipt_revision: revision.into(),
                         merge_commit: merge.into(),
                         merged_at_ms: merged_at,
@@ -82,15 +101,184 @@ impl Catalog {
                         incident_during_watch: false,
                         install: entry.clone(),
                     });
-                } else if has_live {
+                } else {
                     p.details
                         .push(format!("current activation checks on {host}"));
                 }
-            } else if has_live {
+            } else {
                 p.details.push(format!("initial checks on {host}"));
             }
-            p.receipt = Some(identity);
         }
         Ok(())
     }
+}
+
+/// Use publication and install times from the authenticated host's report.
+fn remote_activation(repository: &str, computer: &str, receipt: &Value) -> Option<(String, u64)> {
+    let activation = &receipt["activation"];
+    if activation["computer"] != computer
+        || !activation["repository"]
+            .as_str()?
+            .eq_ignore_ascii_case(repository)
+    {
+        return None;
+    }
+    let published = activation["published_at_ms"]
+        .as_u64()
+        .filter(|time| *time != 0)?;
+    let installed = receipt["installed_at_ms"]
+        .as_u64()
+        .filter(|time| *time != 0)?;
+    Some((
+        release::activation_id(published, installed),
+        published.max(installed),
+    ))
+}
+
+#[test]
+/// Install coverage comes from the authenticated fleet receipt even for a remote computer.
+fn close_proof_regression_remote_install_receipt() {
+    use pg_worker_core::run::chain_record::{Common, InstallEntry, ItemRevision, Landing as Merge};
+    use serde_json::json;
+
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = Source {
+        repo,
+        deadline: Instant::now() + Duration::from_secs(5),
+    };
+    let revision = source.git(&["rev-parse", "HEAD"]).unwrap();
+    let revision = revision.trim();
+    let state = tempfile::tempdir().unwrap();
+    let mut catalog = Catalog::read(state.path().into(), None, false);
+    catalog.local = Some("node-a".into());
+    catalog.receipts.insert("node-b".into(), Some(json!({
+        "revision": revision, "installed_at_ms": 1, "binaries": {"plangraph.exe": "a".repeat(64)},
+    })));
+    let mut prepared = catalog.prepare(
+        json!({"key": "fixture:CASE", "kind": "question", "evidence_kinds": ["decision"]}),
+        None,
+        None,
+        BTreeSet::new(),
+        true,
+    );
+    prepared.proofs.required_installs.insert("node-b".into());
+    catalog
+        .live(
+            &mut prepared,
+            "fixture:CASE",
+            ("fixture/repo", revision, 0, 7200),
+            &source,
+        )
+        .unwrap();
+    assert!(prepared.proofs.current_installs.contains("node-b"));
+
+    let plan = Acceptance::parse("CASE", br#"
+key = "fixture:CASE"
+[[checks]]
+point = "Reports health"
+live = { command = ["plangraph", "health"], expected = "ok", timeout_secs = 1, computers = ["node-b"] }
+"#).unwrap();
+    let time = "2026-12-26T16:00:00Z";
+    let common = Common {
+        schema: 1,
+        attempt: 1,
+        batch_id: "batch".into(),
+        writer_run_id: "run-writer".into(),
+        repository: "fixture/repo".into(),
+        items: vec![ItemRevision {
+            key: "fixture:CASE".into(),
+            revision: revision.into(),
+        }],
+        time: time.into(),
+        state: "merged".into(),
+        reason: None,
+    };
+    let mut entry = InstallEntry {
+        key: "fixture:CASE".into(),
+        computer: "node-b".into(),
+        activation: release::activation_id(2, 1),
+        activated_at_ms: 2,
+        revision: revision.into(),
+        merge_commit: revision.into(),
+        contains_merge: true,
+        acceptance_digest: plan.digest().into(),
+        answers: Default::default(),
+        watch_start_ms: None,
+        watch_end_ms: None,
+    };
+    entry.observe(
+        "Reports health",
+        Answer::Passed,
+        3,
+        &["Reports health"],
+        7200,
+    );
+    entry.observe(
+        "Reports health",
+        Answer::Passed,
+        7_200_003,
+        &["Reports health"],
+        7200,
+    );
+    std::fs::create_dir_all(state.path().join("runs/run-writer")).unwrap();
+    let install = ChainRecord {
+        common: Common {
+            state: "installed".into(),
+            ..common.clone()
+        },
+        step: Install {
+            entries: vec![entry],
+        },
+    };
+    install.write(state.path()).unwrap();
+    prepared.install = Some(ChainRecord::read(state.path(), "run-writer").unwrap());
+    prepared.plan = Ok(Some(plan));
+    prepared.landing = Some(ChainRecord {
+        common,
+        step: LandingQueue(Merge {
+            number: 1,
+            reviewed_head: revision.into(),
+            merge_run_id: Some(1),
+            merge_commit: Some(revision.into()),
+            merge_time: Some(time.into()),
+            since: time.into(),
+        }),
+    });
+    let landing = ("fixture/repo", revision, 0, 7200);
+    let receipt = catalog
+        .receipts
+        .get_mut("node-b")
+        .unwrap()
+        .as_mut()
+        .unwrap();
+    receipt["activation"] =
+        json!({"repository":"fixture/repo","computer":"node-b","published_at_ms":4});
+    catalog
+        .live(&mut prepared, "fixture:CASE", landing, &source)
+        .unwrap();
+    assert!(prepared.proofs.live.is_empty());
+    catalog
+        .receipts
+        .get_mut("node-b")
+        .unwrap()
+        .as_mut()
+        .unwrap()["activation"]["published_at_ms"] = json!(2);
+    catalog
+        .live(&mut prepared, "fixture:CASE", landing, &source)
+        .unwrap();
+    assert_eq!(prepared.proofs.live.len(), 1);
+    prepared.proofs.merged = true;
+    prepared.proofs.ci_run = Some(1);
+    let item = Item {
+        key: "fixture:CASE",
+        kind: "lane",
+        done: "Live: Reports health.",
+        evidence_kinds: &[],
+    };
+    assert_eq!(
+        prepared
+            .proofs
+            .decide(&item, prepared.plan.as_ref().unwrap().as_ref()),
+        Ok(())
+    );
 }

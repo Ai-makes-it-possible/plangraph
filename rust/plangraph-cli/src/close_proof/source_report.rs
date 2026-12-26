@@ -15,7 +15,7 @@ impl Reports {
             };
             let run_json =
                 github::bounded(deadline.saturating_duration_since(Instant::now()), || {
-                    gh.value(&format!("repos/{repository}/actions/runs/{run}"))
+                    gh.value(&format!("actions/runs/{run}"))
                 })
                 .ok()?;
             if run_json["run_attempt"] != 1 || run_json["id"].as_u64() != Some(run) {

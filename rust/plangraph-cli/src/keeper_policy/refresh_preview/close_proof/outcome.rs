@@ -39,33 +39,42 @@ impl Publication {
                         "research artifact read on main".into(),
                         p.proofs.research_files[point.words].clone(),
                     ),
-                    _ => match p.plan.as_ref().ok()?.as_ref()?.check(point.words)? {
-                        Check::Test(test) => (
-                            format!("test {} passed", test.name),
-                            format!("{} at merge run {}", test.file, p.proofs.ci_run?),
-                        ),
-                        Check::Live(live) => {
-                            let answers = p
-                                .proofs
-                                .live
-                                .iter()
-                                .filter(|entry| live.computers.contains(&entry.receipt_computer))
-                                .map(|entry| {
-                                    format!(
-                                        "{} {} {}",
-                                        entry.receipt_computer,
-                                        entry.receipt_activation,
-                                        entry.install.watch_end_ms.unwrap_or_default()
-                                    )
-                                })
-                                .collect::<Vec<_>>()
-                                .join(", ");
-                            (
-                                "initial and final checks passed".into(),
-                                format!("install.json {answers}"),
-                            )
+                    _ => {
+                        let plan = p.plan.as_ref().ok()?.as_ref()?;
+                        match plan.check(point.words)? {
+                            Check::Test(test) => (
+                                format!("test {} passed", test.name),
+                                format!(
+                                    "{} at workflow run {}",
+                                    test.file,
+                                    p.proofs.test_run(point.words, plan, test)?
+                                ),
+                            ),
+                            Check::Live(live) => {
+                                let answers = p
+                                    .proofs
+                                    .live
+                                    .iter()
+                                    .filter(|entry| {
+                                        live.computers.contains(&entry.receipt_computer)
+                                    })
+                                    .map(|entry| {
+                                        format!(
+                                            "{} {} {}",
+                                            entry.receipt_computer,
+                                            entry.receipt_activation,
+                                            entry.install.watch_end_ms.unwrap_or_default()
+                                        )
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
+                                (
+                                    "initial and final checks passed".into(),
+                                    format!("install.json {answers}"),
+                                )
+                            }
                         }
-                    },
+                    }
                 };
                 proofs.push(ProofLine {
                     point: redact(point.words),

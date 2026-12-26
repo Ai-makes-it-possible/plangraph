@@ -138,6 +138,7 @@ impl Catalog {
         prepared
     }
 
+    /// Pin the current declaration, landing, reports and installation evidence.
     fn fill(
         &self,
         p: &mut Prepared,
@@ -176,6 +177,7 @@ impl Catalog {
         p.plan = Ok(source.plan(main, key)?);
         if let Ok(Some(plan)) = &p.plan {
             plan.for_item(&item)?;
+            source.validate_plan(main, plan)?;
         }
         if item.kind == "research" {
             p.proofs.research_files = points(item.done)
@@ -206,7 +208,14 @@ impl Catalog {
             {
                 let repository =
                     github::repository(&source.git(&["remote", "get-url", "origin"])?)?;
-                set_merge(p, &item, &source, &repository, &fallback.merge, None);
+                set_merge(
+                    p,
+                    &item,
+                    &source,
+                    &repository,
+                    (&fallback.merge, main),
+                    None,
+                );
                 p.proofs.reviewed = fallback.reviewed;
                 self.live(p, key, (&repository, &fallback.merge, 0, 0), &source)?;
             }
@@ -239,7 +248,14 @@ impl Catalog {
         p.landing = Some(landing.clone());
         p.proofs.review_required = row["review_tier"] != "none";
         let writer = &landing.common.writer_run_id;
-        set_merge(p, &item, &source, &repository, merge, step.merge_run_id);
+        set_merge(
+            p,
+            &item,
+            &source,
+            &repository,
+            (merge, main),
+            step.merge_run_id,
+        );
         p.vote = optional(
             ChainRecord::read(&p.state, writer),
             "vote record is unreadable",
@@ -252,7 +268,14 @@ impl Catalog {
             ChainRecord::read(&p.state, writer),
             "install journal is unreadable",
         )?;
-        let changed = source.git(&["diff", "--name-only", &format!("{merge}^"), merge, "--"])?;
+        let changed = source.git(&[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            &format!("{merge}^"),
+            merge,
+            "--",
+        ])?;
         let merged_at = step
             .merge_time
             .as_deref()
@@ -331,23 +354,29 @@ fn same_batch(
     a.batch_id == b.batch_id && a.repository == b.repository && a.items == b.items
 }
 
+/// Bind the landing to CI and the reports that prove named tests.
 fn set_merge(
     p: &mut Prepared,
     item: &Item<'_>,
     source: &Source<'_>,
     repository: &str,
-    merge: &str,
+    revisions: (&str, &str),
     run: Option<u64>,
 ) {
     p.proofs.merged = true;
-    p.proofs.ci_run = source.merge_run(repository, merge, run);
-    if let Some(run) = p.proofs.ci_run {
-        if let Ok(Some(plan)) = &p.plan {
-            let (tests, missing) = source.tests(repository, merge, run, plan, item);
-            p.proofs.tests = tests;
-            p.details.extend(missing);
-        }
-    } else {
+    p.proofs.ci_run = source.merge_run(repository, revisions.0, run);
+    if let Ok(Some(plan)) = &p.plan {
+        let (tests, missing) = source.tests(repository, revisions, p.proofs.ci_run, plan, item);
+        p.proofs.later_test_runs.extend(
+            tests
+                .iter()
+                .map(|test| test.run)
+                .filter(|id| Some(*id) != p.proofs.ci_run),
+        );
+        p.proofs.tests = tests;
+        p.details.extend(missing);
+    }
+    if p.proofs.ci_run.is_none() {
         p.details.push("green merge run unavailable".into());
     }
 }

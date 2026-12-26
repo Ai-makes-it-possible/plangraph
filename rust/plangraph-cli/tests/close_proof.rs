@@ -255,3 +255,92 @@ test = { file = "rust/example/tests/docs.rs", name = "documented_behavior" }
     proofs.ci_run = Some(42);
     assert!(proofs.decide(&item, Some(&plan)).is_ok());
 }
+
+#[cfg(unix)]
+#[test]
+/// Keeper serves text by default, so both CLI verbs must explicitly request JSON.
+fn close_proof_regression_keeper_show_format() {
+    let root = tempfile::tempdir().unwrap();
+    let token = root.path().join("token");
+    std::fs::write(&token, "fixture").unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        root.path().join("curl"),
+        r#"#!/bin/sh
+case "$*" in
+  *'/show?'*'fmt=json'*) printf '{"key":"fixture:CASE","done_criteria":"Merged."}\n200' ;;
+  *'/show?'*) printf 'fixture:CASE Merged.\n200' ;;
+  *) exit 22 ;;
+esac
+"#,
+    );
+    for (verb, wanted) in [
+        ("points", "Merged"),
+        ("run", "host-sync policy is unreadable"),
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args(["close-proof", verb, "fixture:CASE"])
+            .env_clear()
+            .env("HOME", root.path())
+            .env("PATH", root.path())
+            .env("PG_URL", "http://127.0.0.1")
+            .env("PG_TOKEN_FILE", &token)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stdout.contains(wanted) || stderr.contains(wanted),
+            "{verb}: {stdout}{stderr}"
+        );
+        assert_eq!(output.status.success(), verb == "points");
+    }
+}
+
+#[test]
+/// CI validates each declaration against the checked-out test and release inventory.
+fn close_proof_regression_acceptance_inventory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("acceptance.d")).unwrap();
+    std::fs::create_dir(root.join("deploy")).unwrap();
+    std::fs::write(
+        root.join("deploy/manifest.toml"),
+        include_str!("../../../deploy/manifest.toml"),
+    )
+    .unwrap();
+    let path = root.join("acceptance.d/CASE.toml");
+    let run = || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args(["close-proof", "validate-acceptance", root.to_str().unwrap()])
+            .output()
+            .unwrap()
+    };
+    std::fs::write(&path, r#"key = "fixture:CASE"
+[[checks]]
+point = "Reports health"
+live = { command = ["plangraph", "health"], expected = "ok", timeout_secs = 1, computers = ["node-a"] }
+"#).unwrap();
+    let good = run();
+    assert!(good.status.success(), "{:?}", good);
+    std::fs::write(
+        &path,
+        r#"key = "fixture:CASE"
+[[checks]]
+point = "Reports health"
+test = { file = "tests/sample.rs", name = "absent" }
+"#,
+    )
+    .unwrap();
+    let missing = run();
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr)
+        .contains("test absent in tests/sample.rs is missing"));
+    std::fs::write(path, r#"key = "fixture:CASE"
+[[checks]]
+point = "Reports health"
+live = { command = ["foreign", "health"], expected = "ok", timeout_secs = 1, computers = ["node-a"] }
+"#).unwrap();
+    let foreign = run();
+    assert!(!foreign.status.success());
+    assert!(String::from_utf8_lossy(&foreign.stderr).contains("outside the install inventory"));
+}

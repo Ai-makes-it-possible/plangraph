@@ -28,6 +28,7 @@ pub(in super::super) fn begin(
         return Ok(());
     }
     let mut keys = BTreeSet::new();
+    let mut decisions = BTreeSet::new();
     if let Some(key) = body["key"].as_str() {
         keys.insert(key.to_owned());
     }
@@ -39,6 +40,9 @@ pub(in super::super) fn begin(
             ) {
                 if let Some(key) = op["key"].as_str() {
                     keys.insert(key.to_owned());
+                    if matches!(op["op"].as_str(), Some("close_on_decision" | "answer")) {
+                        decisions.insert(key.to_owned());
+                    }
                 }
             }
         }
@@ -77,20 +81,20 @@ pub(in super::super) fn begin(
                 }
             }
         }
+        let mut resolved_keys = BTreeMap::new();
         for key in keys {
             let resolved = view.method("resolve_key", &[&py.text(&key)?])?;
-            if let Some(key) = resolved.decode_json::<Option<String>>()? {
-                let item = view.method("_item", &[&py.text(&key)?])?;
-                if item.truth()? {
-                    prepare(
-                        py,
-                        &view,
-                        &item,
-                        &item,
-                        matches!(verb.as_str(), "close_on_decision" | "answer" | "apply_ops"),
-                        None,
-                    )?;
-                }
+            if let Some(resolved) = resolved.decode_json::<Option<String>>()? {
+                let decision = matches!(verb.as_str(), "close_on_decision" | "answer")
+                    || decisions.contains(&key);
+                let flag = resolved_keys.entry(resolved).or_insert(false);
+                *flag |= decision;
+            }
+        }
+        for (key, decision) in resolved_keys {
+            let item = view.method("_item", &[&py.text(&key)?])?;
+            if item.truth()? {
+                prepare(py, &view, &item, &item, decision, None)?;
             }
         }
         Ok(())

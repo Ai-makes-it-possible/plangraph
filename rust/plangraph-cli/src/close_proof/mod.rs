@@ -1,5 +1,6 @@
 //! Parse and evaluate the checked evidence for an item's current done criteria.
 mod acceptance;
+mod acceptance_inventory;
 mod points;
 pub(crate) mod source;
 mod source_report;
@@ -69,6 +70,7 @@ pub struct Proofs {
     pub review_required: bool,
     pub verified_decision: bool,
     pub tests: Vec<TestProof>,
+    pub later_test_runs: BTreeSet<u64>,
     pub live: Vec<LiveEvidence>,
     pub required_installs: BTreeSet<String>,
     pub current_installs: BTreeSet<String>,
@@ -145,30 +147,40 @@ impl Proofs {
             PointKind::Ci => self.merged && self.ci_run.is_some(),
             PointKind::Review => self.merged && self.reviewed,
             _ => {
-                let Some(plan) = plan.filter(|_| self.merged && self.ci_run.is_some()) else {
+                let Some(plan) = plan.filter(|_| self.merged) else {
                     return false;
                 };
                 match plan.check(point.words) {
-                    Some(Check::Test(test)) => self.tests.iter().any(|proof| {
-                        Some(proof.run) == self.ci_run
-                            && &proof.test == test
-                            && proof.point == point.words
-                            && proof.acceptance_digest == plan.digest()
-                    }),
-                    Some(Check::Live(live)) => live.computers.iter().all(|computer| {
-                        let mut matched = self
-                            .live
-                            .iter()
-                            .filter(|proof| proof.receipt_computer == *computer);
-                        matched
-                            .next()
-                            .is_some_and(|proof| proof.proves(key, point.words, plan.digest()))
-                            && matched.next().is_none()
-                    }),
+                    Some(Check::Test(test)) => self.test_run(point.words, plan, test).is_some(),
+                    Some(Check::Live(live)) if self.ci_run.is_some() => {
+                        live.computers.iter().all(|computer| {
+                            let mut matched = self
+                                .live
+                                .iter()
+                                .filter(|proof| proof.receipt_computer == *computer);
+                            matched
+                                .next()
+                                .is_some_and(|proof| proof.proves(key, point.words, plan.digest()))
+                                && matched.next().is_none()
+                        })
+                    }
                     _ => false,
                 }
             }
         }
+    }
+
+    /// Identify the verified report that proves this exact test declaration.
+    pub(crate) fn test_run(&self, point: &str, plan: &Acceptance, test: &NamedTest) -> Option<u64> {
+        self.tests
+            .iter()
+            .find(|proof| {
+                (Some(proof.run) == self.ci_run || self.later_test_runs.contains(&proof.run))
+                    && &proof.test == test
+                    && proof.point == point
+                    && proof.acceptance_digest == plan.digest()
+            })
+            .map(|proof| proof.run)
     }
 }
 
@@ -177,6 +189,21 @@ pub(crate) fn watch_seconds(paths: &str) -> u64 {
     if paths.lines().any(|path| {
         path.starts_with("rust/pg-spawnd/")
             || path.starts_with("src/plangraph/keeper/")
+            || path.strip_prefix("deploy/systemd/").is_some_and(|unit| {
+                matches!(
+                    unit,
+                    "plangraph-keeper.service"
+                        | "pg-spawnd-serve.service"
+                        | "pg-feeder.service"
+                        | "pg-feeder.timer"
+                        | "plangraph-land-queue.service"
+                        | "plangraph-land-queue.timer"
+                        | "pg-merge-close.service"
+                        | "pg-merge-close.timer"
+                        | "pg-merge-close-continue.service"
+                        | "pg-merge-close-continue.timer"
+                )
+            })
             || [
                 "feeder",
                 "keeper_policy",
@@ -233,9 +260,12 @@ impl LiveEvidence {
 /// Display Keeper's current done points or run due checks on this host.
 pub fn run(env: &Env, args: &[String]) -> i32 {
     let [verb, key] = args else {
-        eprintln!("usage: plangraph close-proof (points|run) KEY");
+        eprintln!("usage: plangraph close-proof (points|run) KEY | validate-acceptance ROOT");
         return 2;
     };
+    if verb == "validate-acceptance" {
+        return acceptance_inventory::run(std::path::Path::new(key));
+    }
     if !matches!(verb.as_str(), "points" | "run") || !crate::merge_close::named::qualified(key) {
         eprintln!("usage: plangraph close-proof (points|run) KEY");
         return 2;
@@ -244,7 +274,7 @@ pub fn run(env: &Env, args: &[String]) -> i32 {
         env,
         max_time_secs: 20,
     };
-    let route = format!("show?key={}", key.replace(':', "%3A"));
+    let route = format!("show?key={}&fmt=json", key.replace(':', "%3A"));
     let output = keeper.call(&route, None).and_then(|reply| {
         let row = if reply["item"].is_object() {
             &reply["item"]
@@ -281,4 +311,13 @@ pub fn run(env: &Env, args: &[String]) -> i32 {
             1
         }
     }
+}
+
+#[test]
+/// A Keeper service-only rollout still needs a full day of watch.
+fn close_proof_regression_keeper_unit_watch() {
+    assert_eq!(
+        watch_seconds("deploy/systemd/plangraph-keeper.service\n"),
+        86400
+    );
 }

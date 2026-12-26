@@ -4,7 +4,7 @@ use crate::close_proof::{Item, LiveCommand};
 use pg_worker_core::{
     host_command::{isolate_git, output_before},
     live_probe::{run_bound, Spec},
-    run::chain_record::{ChainRecord, Install, InstallEntry, LandingQueue},
+    run::chain_record::{ChainRecord, ChainWriter, Install, InstallEntry, LandingQueue},
 };
 use serde_json::Value;
 use std::{
@@ -87,7 +87,7 @@ pub(super) fn tick(
 }
 
 /// Identify one published installation, including when its revision is reactivated.
-pub(super) fn activation_id(published: u64, installed: u64) -> String {
+pub(crate) fn activation_id(published: u64, installed: u64) -> String {
     format!("activation-{published}-{installed}")
 }
 
@@ -172,7 +172,9 @@ impl Release<'_> {
         watch_secs: u64,
         selected: Option<&Item<'_>>,
     ) -> Result<usize, String> {
-        let mut record = match ChainRecord::<Install>::read(state, &landing.common.writer_run_id) {
+        let writer = ChainWriter::lock(state, &landing.common.writer_run_id)
+            .map_err(|error| error.to_string())?;
+        let mut record = match writer.read::<Install>() {
             Ok(record) => record,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let mut common = landing.common.clone();
@@ -191,7 +193,6 @@ impl Release<'_> {
         {
             return Err("install record belongs to another landing".into());
         }
-        let mut changes = 0;
         let mut checks = 0;
         for item in &landing.common.items {
             if Instant::now() >= self.deadline {
@@ -216,6 +217,13 @@ impl Release<'_> {
                 plan.for_item(selected)?;
             }
             let live = plan.live_on(&item.key, self.computer);
+            plan.validate_sources(
+                |test| source.has_test(self.revision, test),
+                |program| {
+                    !live.iter().any(|(_, check)| check.command[0] == program)
+                        || self.binaries.contains_key(&executable(program))
+                },
+            )?;
             if live.is_empty() {
                 continue;
             }
@@ -233,17 +241,14 @@ impl Release<'_> {
                 .unwrap_or_else(|| self.entry(&item.key, merge, plan.digest()));
             let before = entry.clone();
             checks += self.run_item(&mut entry, &live, watch_secs)?;
-            if let Some(index) = index {
-                if record.step.entries[index] != entry {
-                    record.step.entries[index] = entry;
-                    changes += 1;
-                }
-            } else if entry != before {
-                record.step.entries.push(entry);
-                changes += 1;
+            if entry == before {
+                continue;
             }
-        }
-        if changes > 0 {
+            if let Some(index) = index {
+                record.step.entries[index] = entry;
+            } else {
+                record.step.entries.push(entry);
+            }
             record.common.attempt = record
                 .common
                 .attempt
@@ -253,7 +258,7 @@ impl Release<'_> {
                 chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             record.common.state = "installed".into();
             record.common.reason = None;
-            record.write(state).map_err(|error| error.to_string())?;
+            writer.write(&record).map_err(|error| error.to_string())?;
         }
         Ok(checks)
     }

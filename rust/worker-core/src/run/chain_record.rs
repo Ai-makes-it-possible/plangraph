@@ -65,7 +65,20 @@ impl<T: Step> ChainRecord<T> {
     /// Publish an entire new attempt, or leave the file alone on an exact retry.
     pub fn write(&self, state: &Path) -> io::Result<bool> {
         let writer = &self.common.writer_run_id;
-        self.validate(writer)?;
+        ChainWriter::lock(state, writer)?.write(self)
+    }
+}
+
+/// Exclusive access to the chain while a reader decides what to publish.
+pub struct ChainWriter {
+    dir: PathBuf,
+    writer: String,
+    _lock: crate::lockfile::LockGuard,
+}
+
+impl ChainWriter {
+    /// Pin the run and hold its writer lock until the transaction finishes.
+    pub fn lock(state: &Path, writer: &str) -> io::Result<Self> {
         let dir = chain_dir(state, writer)?;
         if !dir.parent().is_some_and(|run| run.is_dir()) {
             return Err(io::Error::new(
@@ -75,21 +88,37 @@ impl<T: Step> ChainRecord<T> {
         }
         ensure_private_dir(&dir)?;
         private_chain_dir(&dir)?;
-        let _lock =
+        let lock =
             lock_private(&dir.join(".write.lock"), Duration::ZERO).map_err(io::Error::other)?;
-        let path = dir.join(T::FILE);
-        match Self::read_at(&path, writer) {
-            Ok(prior) if prior == *self => return Ok(false),
+        Ok(Self {
+            dir,
+            writer: writer.into(),
+            _lock: lock,
+        })
+    }
+
+    /// Read the version held stable by this writer lock.
+    pub fn read<T: Step>(&self) -> io::Result<ChainRecord<T>> {
+        ChainRecord::read_at(&self.dir.join(T::FILE), &self.writer)
+    }
+
+    /// Publish a complete next attempt while retaining the lock.
+    pub fn write<T: Step>(&self, record: &ChainRecord<T>) -> io::Result<bool> {
+        record.validate(&self.writer)?;
+        let path = self.dir.join(T::FILE);
+        match self.read::<T>() {
+            Ok(prior) if prior == *record => return Ok(false),
             Ok(prior)
-                if prior.common.attempt.checked_add(1) == Some(self.common.attempt)
-                    && prior.common.batch_id == self.common.batch_id
-                    && prior.common.repository == self.common.repository
-                    && prior.common.items.iter().map(|item| &item.key).eq(self
+                if prior.common.attempt.checked_add(1) == Some(record.common.attempt)
+                    && prior.common.batch_id == record.common.batch_id
+                    && prior.common.repository == record.common.repository
+                    && prior.common.items.iter().map(|item| &item.key).eq(record
                         .common
                         .items
                         .iter()
                         .map(|item| &item.key)) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound && self.common.attempt == 1 => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound && record.common.attempt == 1 => {
+            }
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {
                 return Err(io::Error::other(
@@ -97,14 +126,16 @@ impl<T: Step> ChainRecord<T> {
                 ))
             }
         }
-        let bytes = serde_json::to_vec(self).map_err(io::Error::other)?;
+        let bytes = serde_json::to_vec(record).map_err(io::Error::other)?;
         if bytes.len() as u64 > record_file::MAX_RECORD_BYTES {
             return Err(io::Error::other("chain record exceeds size limit"));
         }
         atomic_write_private(&path, &bytes)?;
         Ok(true)
     }
+}
 
+impl<T: Step> ChainRecord<T> {
     /// Bound the read and require a complete, correctly bound record.
     fn read_at(path: &Path, writer: &str) -> io::Result<Self> {
         let bytes = record_file::read_bytes(path).map_err(|error| match error {

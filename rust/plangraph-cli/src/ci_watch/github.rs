@@ -60,6 +60,12 @@ pub(crate) fn deadline() -> Option<Instant> {
 }
 
 pub fn command(program: &str, args: &[&str]) -> Result<String, String> {
+    #[cfg(test)]
+    if let Some(reply) =
+        FIXTURE_COMMAND.with_borrow(|fixture| fixture.as_ref().map(|call| call(program, args)))
+    {
+        return reply;
+    }
     let output = run(program, args)?;
     if !output.status.success() {
         return Err(format!("{program} request failed (details suppressed)"));
@@ -341,4 +347,31 @@ impl Github for Gh {
         )
         .map(|_| ())
     }
+}
+
+#[cfg(test)]
+type FixtureCommand = dyn Fn(&str, &[&str]) -> Result<String, String>;
+
+#[cfg(test)]
+thread_local! {
+    static FIXTURE_COMMAND: std::cell::RefCell<Option<Box<FixtureCommand>>> = const {
+        std::cell::RefCell::new(None)
+    };
+}
+
+#[cfg(test)]
+/// Observe the actual subprocess argv without reaching the forge.
+pub(crate) fn with_fixture_command<T>(
+    command: impl Fn(&str, &[&str]) -> Result<String, String> + 'static,
+    run: impl FnOnce() -> T,
+) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            FIXTURE_COMMAND.take();
+        }
+    }
+    assert!(FIXTURE_COMMAND.replace(Some(Box::new(command))).is_none());
+    let _reset = Reset;
+    run()
 }

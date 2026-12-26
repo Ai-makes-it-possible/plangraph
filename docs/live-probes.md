@@ -8,18 +8,28 @@ from Keeper and display its points. Declare the points' checks in
 landing record locally available, host-sync runs due checks after publishing an
 activation and on healthy ordinary ticks. `plangraph close-proof run PROJECT:ITEM`
 runs the same due checks for one item on the verified local release.
+CI runs `plangraph close-proof validate-acceptance ROOT` against the checkout to
+check that declared tests exist and declared programs belong to the release inventory.
+Research goals list their output paths in backticks. Keeper reads every named
+result from the same pinned main tree before accepting the goal.
 
 Keeper compares the current item, the pinned main ref, the chain records and
-the local activation before the write. A watch deadline and the checks still
-due appear in the merge-close report. A remote computer's journal requires
-authenticated transport from that computer's daemon.
+the local activation before the write. It compares remote observations in the
+controller’s protected run copy with the revision and activation times reported
+by that computer through release receipts. Remote answers become available when
+the serving daemon delivers the owning computer’s journal to that copy. The
+merge-close report lists the watch deadline and the checks still due.
+The Keeper service, spawner, feeder and landing units require a 24-hour watch,
+including changes that touch only their unit files.
 
 The current revision, activation, acceptance digest, point and computer bind
 each observation. A completed command with the expected whole stdout and zero
 exit status passes. An output mismatch or nonzero exit fails. Timeout, command
 startup failure or unreadable or oversized stdout is unclear and can be retried.
 The journal stores the verdict and time. It carries neither command output nor
-stderr. A watch ends when its checks pass again after the required window.
+stderr. Host-sync holds the run's chain lock from before evaluating which probes
+are due until each changed item is recorded. A failure remains terminal for
+that activation. A watch ends when its checks pass again after the required window.
 
 The existing feature probe service below still consumes its legacy envelope.
 

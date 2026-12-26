@@ -3,3 +3,6 @@ documentation = "docs/live-probes.md#release-acceptance-checks"
 
 ["plangraph close-proof run"]
 documentation = "docs/live-probes.md#release-acceptance-checks"
+
+["plangraph close-proof validate-acceptance"]
+documentation = "docs/live-probes.md#release-acceptance-checks"

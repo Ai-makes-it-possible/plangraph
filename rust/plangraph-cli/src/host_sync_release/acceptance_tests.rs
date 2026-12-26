@@ -85,6 +85,7 @@ fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
     );
     let binaries = json!({"probe": sha256_file(&bin.join("probe")).unwrap()});
     let time = Cell::new(merged_ms + 100);
+    let clock_reads = Cell::new(0);
     let release = Release {
         repo: &repo,
         repository: "fixture/repo",
@@ -95,7 +96,10 @@ fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
         binaries: binaries.as_object().unwrap(),
         bin,
         deadline: Instant::now() + TICK_BUDGET,
-        clock: &|| time.get(),
+        clock: &|| {
+            clock_reads.set(clock_reads.get() + 1);
+            time.get()
+        },
     };
     let item = Item {
         key: KEY,
@@ -121,6 +125,19 @@ fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
     );
     assert_eq!(initial.step.entries[0].watch_end_ms, None);
     time.set(time.get() + 7_200_000);
+    let held = pg_worker_core::lockfile::lock_private(
+        &state.join("runs").join(writer).join("chain/.write.lock"),
+        Duration::ZERO,
+    )
+    .unwrap();
+    clock_reads.set(0);
+    let _ = release.run_due(&state, Some(&item));
+    assert_eq!(
+        clock_reads.get(),
+        0,
+        "the final probe ran while a writer held the lock"
+    );
+    drop(held);
     assert_eq!(release.run_due(&state, None).unwrap(), 1);
     let watched = ChainRecord::<Install>::read(&state, writer).unwrap();
     assert_eq!(watched.common.attempt, 2);
@@ -141,7 +158,7 @@ fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
             receipt_computer: release.computer.into(),
             receipt_activation: release.activation.clone(),
             receipt_revision: merge.clone(),
-            merge_commit: merge,
+            merge_commit: merge.clone(),
             merged_at_ms: merged_ms,
             observed_at_ms: time.get(),
             watch_secs: 7200,
@@ -159,8 +176,31 @@ fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
         plan,
         facts,
         &state,
-        landing,
+        landing.clone(),
         watched,
+    );
+    fs::write(
+        repo.join("acceptance.d/LAMPS.toml"),
+        format!(
+            r#"{PLAN}
+[[checks]]
+point = "The test passes"
+test = {{ file = "tests/sample.rs", name = "absent" }}
+"#
+        ),
+    )
+    .unwrap();
+    let invalid = commit("declaration names a missing test");
+    let release = Release {
+        revision: &invalid,
+        ..release
+    };
+    let error = release
+        .run_one(&state, &landing, &merge, 7200, None)
+        .unwrap_err();
+    assert!(
+        error.contains("test absent in tests/sample.rs is missing"),
+        "{error}"
     );
 }
 

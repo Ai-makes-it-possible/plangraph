@@ -22,11 +22,11 @@ marker applies to the following points. The merge, CI and independent review
 points use the landing evidence.
 
 Specify one check per point. Test checks name the repository-relative source file
-and case. The test must exist in the merge tree and the landing's merge run must
-be green. A changed test file in the landed range or an exact pass in the run's
-stored report supplies the case proof. CI checks the TOML, test declarations and
-installed program names. Live checks name the executables as they appear in release
-receipts, with the platform suffix resolved by host-sync. Use literal argv and
+and case on main. Keeper requires a passing case in the report of the merge run
+or a green run of main that contains the merge and exercises the current test
+source. CI runs `plangraph close-proof validate-acceptance .` to check the TOML,
+test declarations and deployed program names. Live checks use the deployed binary
+name. Host-sync resolves the platform executable suffix. Use literal argv and
 exact stdout, including a final newline if the program writes one. Use a timeout
 from 1 to 300 seconds. Each computer needs its own current result.
 

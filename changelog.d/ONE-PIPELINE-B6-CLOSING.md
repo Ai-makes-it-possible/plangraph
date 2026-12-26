@@ -1,3 +1,4 @@
 - Add acceptance checks bound to the current host-sync release and show each point of an item's done criteria with `plangraph close-proof points`.
 - Check prepared acceptance proofs before Keeper closes an item and report missing checks, installations and watch deadlines in merge-close.
 - Set the Keeper's close proof shadow to expire at the end of December 30, 2026 UTC.
+- Require recorded test passes, verify acceptance sources and remote activations, and serialize live probes with their journal writes.

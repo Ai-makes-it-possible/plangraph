@@ -1,5 +1,5 @@
 //! Read the pinned tree and the landing's CI run before entering a Keeper write.
-use super::{Acceptance, Check, Item, NamedTest, TestProof};
+use super::{source_report::Reports, Acceptance, Check, Item, NamedTest, TestProof};
 use crate::ci_watch::github::{self, Gh, Github};
 use pg_worker_core::host_command::{isolate_git, output_before};
 use serde_json::Value;
@@ -82,22 +82,67 @@ impl Source<'_> {
             .is_ok()
     }
 
-    /// Read a named repository artifact from the pinned main tree.
+    /// Read every artifact named by a repository path in the pinned main tree.
     pub fn research_file(&self, main: &str, point: &str) -> Option<String> {
-        point.split('`').skip(1).step_by(2).find_map(|path| {
-            let path_ok = Path::new(path).extension().is_some()
-                && pg_worker_core::review_split::valid_diff_path(path)
-                && !path.contains(':');
-            if !path_ok {
+        let mut paths = Vec::new();
+        for path in point.split('`').skip(1).step_by(2).filter(|path| {
+            !path.is_empty()
+                && !path.starts_with('-')
+                && (Path::new(path).extension().is_some()
+                    || path.contains('/')
+                    || !path.contains(char::is_whitespace))
+        }) {
+            if !pg_worker_core::review_split::valid_diff_path(path) || path.contains(':') {
                 return None;
             }
-            let entry = self.git(&["ls-tree", main, "--", path]).ok()?;
-            if !entry.starts_with("100644 blob ") || entry.trim_end().split_once('\t')?.1 != path {
+            let entry = self
+                .git(&["ls-tree", "-z", main, "--", &format!(":(literal){path}")])
+                .ok()?;
+            if !entry.starts_with("100644 blob ")
+                || entry.strip_suffix('\0')?.split_once('\t')?.1 != path
+            {
                 return None;
             }
             let content = self.git(&["show", &format!("{main}:{path}")]).ok()?;
-            (!content.trim().is_empty()).then(|| path.to_owned())
-        })
+            if content.trim().is_empty() {
+                return None;
+            }
+            paths.push(path);
+        }
+        (!paths.is_empty()).then(|| paths.join(", "))
+    }
+
+    /// Check a named case against the same pinned tree used to read the declaration.
+    pub fn has_test(&self, revision: &str, test: &NamedTest) -> bool {
+        self.test_src(revision, test)
+            .is_ok_and(|text| named_test(test, &text))
+    }
+
+    /// Validate the declaration against the deployed inventory and test sources on main.
+    pub fn validate_plan(&self, revision: &str, plan: &Acceptance) -> Result<(), String> {
+        use crate::deploy_manifest::{Manifest, MANIFEST_PATH};
+        let inventory = std::cell::OnceCell::new();
+        let validated = plan.validate_sources(
+            |test| self.has_test(revision, test),
+            |program| {
+                inventory
+                    .get_or_init(|| {
+                        self.git(&["show", &format!("{revision}:{MANIFEST_PATH}")])
+                            .and_then(|text| Manifest::parse(&text))
+                    })
+                    .as_ref()
+                    .is_ok_and(|manifest| super::acceptance_inventory::deployed(manifest, program))
+            },
+        );
+        if let Some(Err(error)) = inventory.into_inner() {
+            return Err(error);
+        }
+        validated
+    }
+
+    /// Read the exact source recorded in a Git tree.
+    fn test_src(&self, revision: &str, test: &NamedTest) -> Result<String, String> {
+        self.git(&["show", &format!("{revision}:{}", test.file)])
     }
 
     /// Distinguish a missing declaration in a readable tree from any read or parse failure.
@@ -119,6 +164,7 @@ impl Source<'_> {
         Ok(Some(plan))
     }
 
+    /// Verify the recorded merge run or find the green workflow run at the merge commit.
     pub fn merge_run(&self, repository: &str, merge: &str, run: Option<u64>) -> Option<u64> {
         let left = self.deadline.saturating_duration_since(Instant::now());
         let mut gh = Gh {
@@ -126,12 +172,12 @@ impl Source<'_> {
         };
         github::bounded(left, || {
             if let Some(run) = run {
-                let value = gh
-                    .value(&format!("repos/{repository}/actions/runs/{run}"))
-                    .ok()?;
+                let value = gh.value(&format!("actions/runs/{run}")).ok()?;
                 return green_run(&value, repository, merge, true).filter(|id| *id == run);
             }
-            let path = format!("repos/{repository}/actions/workflows/tests.yml/runs?head_sha={merge}&branch=main&per_page=30");
+            let path = format!(
+                "actions/workflows/tests.yml/runs?head_sha={merge}&branch=main&per_page=30"
+            );
             gh.page(&path, Some("workflow_runs"))
                 .ok()?
                 .iter()
@@ -139,54 +185,97 @@ impl Source<'_> {
         })
     }
 
-    /// A changed named test in the landed range is evidenced by this green run.
-    pub fn tests(
+    /// Find green runs on the ancestry path from this landing to the pinned main.
+    fn later_runs(
         &self,
         repository: &str,
         merge: &str,
-        run: u64,
+        main: &str,
+        run: Option<u64>,
+    ) -> Vec<(u64, String)> {
+        let mut gh = Gh {
+            repo: repository.into(),
+        };
+        let rows = github::bounded(self.deadline.saturating_duration_since(Instant::now()), || {
+            gh.page(
+                "actions/workflows/tests.yml/runs?branch=main&event=push&status=success&per_page=30",
+                Some("workflow_runs"),
+            )
+        }).unwrap_or_default();
+        rows.iter()
+            .filter_map(|row| {
+                let revision = row["head_sha"]
+                    .as_str()
+                    .filter(|sha| crate::deploy_manifest::stamp::object_id(sha))?;
+                let id =
+                    green_run(row, repository, revision, false).filter(|id| Some(*id) != run)?;
+                (self.contains(merge, revision) && self.contains(revision, main))
+                    .then(|| (id, revision.to_owned()))
+            })
+            .collect()
+    }
+
+    /// Require a passing row for the current test source in a verified workflow run.
+    pub fn tests(
+        &self,
+        repository: &str,
+        revisions: (&str, &str),
+        run: Option<u64>,
         plan: &Acceptance,
         item: &Item<'_>,
     ) -> (Vec<TestProof>, Vec<String>) {
         let mut proofs = Vec::new();
         let mut missing = Vec::new();
-        let mut reports = None;
+        let (merge, main) = revisions;
+        let mut merge_report = None;
+        let mut later = None;
         for point in super::points(item.done) {
             let Some(Check::Test(test)) = plan.check(point.words) else {
                 continue;
             };
-            let source = self.git(&["show", &format!("{merge}:{}", test.file)]);
-            if !source.is_ok_and(|source| named_test(test, &source)) {
+            let Ok(current) = self.test_src(main, test).and_then(|source| {
+                named_test(test, &source)
+                    .then_some(source)
+                    .ok_or_else(|| "test is absent".into())
+            }) else {
                 missing.push(format!(
-                    "check {} in {} is missing from the merge tree",
+                    "check {} in {} is missing from the pinned main tree",
                     test.name, test.file
                 ));
                 continue;
-            }
-            let changed = self.git(&[
-                "diff",
-                "--name-only",
-                &format!("{merge}^"),
-                merge,
-                "--",
-                &test.file,
-            ]);
-            if !changed.is_ok_and(|paths| paths.lines().any(|file| file == test.file))
-                && !reports
-                    .get_or_insert_with(|| {
-                        super::source_report::Reports::download(repository, run, self.deadline)
-                    })
-                    .passed(self, merge, test)
-            {
+            };
+            let passed = |revision: &str, id, report: &mut Option<Reports>| {
+                self.test_src(revision, test)
+                    .is_ok_and(|source| source == current)
+                    && report
+                        .get_or_insert_with(|| Reports::download(repository, id, self.deadline))
+                        .passed(self, revision, test)
+            };
+            let proved = run
+                .filter(|id| passed(merge, *id, &mut merge_report))
+                .or_else(|| {
+                    later
+                        .get_or_insert_with(|| {
+                            self.later_runs(repository, merge, main, run)
+                                .into_iter()
+                                .map(|(id, rev)| (id, rev, None))
+                                .collect::<Vec<_>>()
+                        })
+                        .iter_mut()
+                        .find_map(|(id, revision, report)| {
+                            passed(revision, *id, report).then_some(*id)
+                        })
+                });
+            let Some(report_run) = proved else {
                 missing.push(format!(
-                    "check {} in {} has no passing report for merge run {run}",
+                    "check {} in {} has no passing report from the merge or later main",
                     test.name, test.file
                 ));
                 continue;
-            }
+            };
             proofs.push(TestProof {
                 test: test.clone(),
-                run,
+                run: report_run,
                 point: point.words.into(),
                 acceptance_digest: plan.digest().into(),
             });
@@ -264,3 +353,7 @@ fn main_pin_refuses_a_changed_ref() {
     fs::write(&path, "b".repeat(40)).unwrap();
     assert!(!pin.current());
 }
+
+#[cfg(test)]
+#[path = "source_tests.rs"]
+mod tests;

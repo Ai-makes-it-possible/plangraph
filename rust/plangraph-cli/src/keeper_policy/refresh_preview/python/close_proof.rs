@@ -68,6 +68,7 @@ pub(super) fn bind(py: &Python, store: &Object<'_>) -> Result<()> {
         ("_live_status", &LIVE),
         ("_note_live_probe_pending", &NOTE),
         ("close_on_decision", &DECISION),
+        ("_close_on_decision", &DECISION),
         ("answer", &DECISION),
     ] {
         py.bind_method(store, name, hook)?;

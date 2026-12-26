@@ -222,8 +222,63 @@ impl Step for Outcome {
                         || (entry.missing_goals.is_empty() && !entry.proofs.is_empty()))
                     && entry.missing_goals.iter().all(|goal| words(goal))
                     && entry.proofs.iter().all(|proof| {
-                        words(&proof.point) && words(&proof.line) && words(&proof.reference)
+                        words(&proof.point) && words(&proof.line) && valid_proof_reference(proof)
                     })
             })
+    }
+}
+
+/// Permit exact commit IDs in the two commit reference formats.
+fn valid_proof_reference(proof: &ProofLine) -> bool {
+    let prefix = match proof.line.as_str() {
+        "merged on main" => "landing-queue.json ",
+        "review accepted" => "vote.json ",
+        _ => return words(&proof.reference),
+    };
+    proof
+        .reference
+        .strip_prefix(prefix)
+        .is_some_and(|commit| commit.len() == 40 && object_id(commit))
+}
+
+#[test]
+/// Full commit references are allowed only in the two commit proof forms.
+fn close_proof_regression_full_commit_reference() {
+    let mut common = Common {
+        schema: 1,
+        attempt: 1,
+        batch_id: "batch".into(),
+        writer_run_id: "run-writer".into(),
+        repository: "fixture/repo".into(),
+        time: "2026-12-26T16:00:00Z".into(),
+        state: "done".into(),
+        reason: None,
+        items: Vec::new(),
+    };
+    let commit = "a".repeat(40);
+    common.items.push(super::ItemRevision {
+        key: "fixture:CASE".into(),
+        revision: commit.clone(),
+    });
+    let mut outcome = Outcome {
+        entries: vec![OutcomeEntry {
+            key: "fixture:CASE".into(),
+            state: "done".into(),
+            missing_goals: Vec::new(),
+            proofs: vec![ProofLine {
+                point: "Merged".into(),
+                line: "merged on main".into(),
+                reference: format!("landing-queue.json {commit}"),
+            }],
+        }],
+    };
+    assert!(outcome.valid(&common));
+    for bad in [
+        format!("landing-queue.json {commit}aa"),
+        format!("install.json {commit}"),
+        format!("landing-queue.json {commit} extra"),
+    ] {
+        outcome.entries[0].proofs[0].reference = bad;
+        assert!(!outcome.valid(&common));
     }
 }

@@ -602,6 +602,8 @@ file carries the shadow's `would refuse` rows under `close_proof_shadow`.
 For watch incidents the Keeper service takes `PG_URL` and
 `PG_CLOSE_PROOF_INCIDENT_TOKEN_FILE` from its optional `close-proof-incident.env`.
 The credential needs permission to append incidents to the affected items.
+A verified owner decision uses the same close proof gate through `apply_ops` and
+the individual decision endpoint.
 
 `pg-merge-close` and `pg-reconcile-merged` skip a scheduled pass when the Keeper
 says that a refresh or another close pass is running: `scan: "running"`, the
