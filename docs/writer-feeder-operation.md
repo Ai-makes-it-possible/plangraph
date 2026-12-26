@@ -284,7 +284,9 @@ policy cap, which the second count does not apply.
   start holds that lock the feeder does not start (`writer_admission_busy`). A run record without
   its `run_id` or `status`, a writer's session record without its `name`, `session_name` or `host`,
   any other record that cannot be read, a session roster that is needed and not answered, or a run
-  of unknown state counts as a full computer (`writers_unreadable`).
+  of unknown state counts as a full computer (`writers_unreadable`). The decision row names the
+  source in `unreadable_source`, for example `run record <run id>: invalid_json`: the record file or
+  the probe and the kind of error, with no path beyond the run id.
 * The lock is given back before the spawner runs, because the spawner takes it itself. The spawner
   counts native writers against the host profile, not against the feeder's cap, and a hand launch
   takes no lock.

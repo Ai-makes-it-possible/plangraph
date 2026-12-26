@@ -31,7 +31,7 @@ fn a_record_without_a_needed_field_is_unreadable() {
         let file = home.path().join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, record).unwrap();
-        let said = places::records_unreadable(&Env::new(), home.path());
+        let said = places::records_unreadable(&Env::new(), home.path()).is_some();
         assert_eq!(said, unreadable, "{record}");
     }
 }

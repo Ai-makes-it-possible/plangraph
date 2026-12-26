@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
 const SETTING: &str = ".config/plangraph/feeder-live.toml";
@@ -162,11 +163,11 @@ pub(super) fn unreadable(
     state: &Path,
     with_setting: bool,
     budgeted: bool,
-) -> Option<&'static str> {
+) -> Option<(&'static str, Option<String>)> {
     if (with_setting || budgeted) && records(state).is_none() {
-        Some("start_record_unreadable")
-    } else if with_setting && places::records_unreadable(env, home) {
-        Some("writers_unreadable")
+        Some(("start_record_unreadable", None))
+    } else if with_setting {
+        places::records_unreadable(env, home).map(|source| ("writers_unreadable", Some(source)))
     } else {
         None
     }
@@ -201,6 +202,8 @@ pub(super) struct Gate {
     pub(super) env: Env,
     /// The hold that stopped the last start right before the spawner process.
     pub(super) stopped: RefCell<Option<(String, bool)>>,
+    /// What could not be read when unreadable writers held a start; the tick row names it.
+    pub(super) unreadable: Rc<RefCell<Option<String>>>,
 }
 
 fn held(reason: impl Into<String>) -> (String, bool) {
@@ -237,9 +240,12 @@ impl Gate {
     /// the setting. A parked writer keeps its place in this count.
     fn places_taken(&self) -> Option<(String, bool)> {
         let (repo, here) = (&self.options.repo, (self.computer.as_str(), &self.names));
-        match sources::strict_writers(&self.env, &self.home, repo, here, false) {
+        match sources::strict_writers(&self.env, &self.home, repo, here, false, true) {
             Ok(writers) => (writers.len() >= self.setting.writers).then(|| held("max_writers")),
-            Err((reason, fault)) => Some((reason.into(), fault)),
+            Err(unread) => {
+                self.unreadable.replace(unread.source);
+                Some((unread.reason.into(), unread.fault))
+            }
         }
     }
 
@@ -262,7 +268,8 @@ impl Gate {
         if let Some(held) = self.switched_off() {
             return Some(held);
         }
-        if places::records_unreadable(&self.env, &self.home) {
+        if let Some(source) = places::records_unreadable(&self.env, &self.home) {
+            self.unreadable.replace(Some(source));
             return Some(("writers_unreadable".into(), true));
         }
         let Some(rows) = records(&self.state) else {
