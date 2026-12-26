@@ -233,6 +233,7 @@ export class Stub {
       login,
       login_header,
       answers,
+      editable_settings: { "demo.toml#limit": { min: 1, max: 20 } },
       ...(Object.keys(this.lists).length && { lists: this.lists }),
       ...(unreadable.length && { unreadable }),
       ...(this.sent && { sent: this.sent }),

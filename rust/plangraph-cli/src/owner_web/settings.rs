@@ -54,6 +54,11 @@ struct EditRequest {
     replaces: i64,
 }
 
+/// Serialize the catalogue included in the owner's state reply.
+pub fn editable_settings() -> Value {
+    json!(policy::editable())
+}
+
 impl Session<'_> {
     /// Record one validated wish, or take the current one back.
     pub(super) fn save_setting(&self, body: &[u8]) -> Result<Reply, Reply> {
@@ -119,7 +124,7 @@ impl Session<'_> {
 
     /// Add only the owner's catalogue and current wishes to the signed-in state.
     pub(super) fn settings_state(&self, state: &mut Value) {
-        state["editable_settings"] = json!(policy::editable());
+        state["editable_settings"] = editable_settings();
         let deadline = self.deadline.checked_sub(REPLY_RESERVE);
         let Some(Ok(chains)) =
             deadline.map(|last| in_effect::<Wish>(self.keeper, None, Some(last)))
