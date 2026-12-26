@@ -1,0 +1,9 @@
+
+[[check]]
+id = "host.wsl-interop"
+signal = "local WSLInterop kernel handler"
+algorithm = "absence"
+period = 300
+hosts = ["all"]
+dedup = "host.wsl-interop:<host>:<subject>"
+to = ["overseer"]

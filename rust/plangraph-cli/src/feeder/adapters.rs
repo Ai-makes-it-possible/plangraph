@@ -70,7 +70,7 @@ fn output_before(cmd: &mut Command, deadline: Option<Instant>) -> Result<Value, 
     cmd.stdin(Stdio::null()).env("PYTHONDONTWRITEBYTECODE", "1");
     let out = capture_output(cmd, deadline)?;
     if !out.status.success() {
-        return Err("adapter returned failure".into());
+        return Err(format!("adapter returned failure ({})", out.status));
     }
     serde_json::from_slice(&out.stdout).map_err(|_| "adapter returned invalid JSON".into())
 }

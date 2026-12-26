@@ -1,0 +1,1 @@
+- Repair WSL Windows executable interop through setup, surface handler faults in host-sync and oversight, and name failed writer listing sources in feeder refusals.

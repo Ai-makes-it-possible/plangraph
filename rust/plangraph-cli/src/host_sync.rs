@@ -163,8 +163,20 @@ pub fn cli_main() -> i32 {
     run_cli(&args)
 }
 
+/// Report WSL interop and reconcile the local fleet tools and launch policy.
 pub fn sync(options: &Options, env: &Env) -> (i32, Vec<String>) {
     let mut lines = Vec::with_capacity(FLEET_TOOLS.len());
+    let interop = crate::setup::wsl_interop::current();
+    if !matches!(
+        interop,
+        crate::setup::wsl_interop::Status::NotNeeded | crate::setup::wsl_interop::Status::Good
+    ) {
+        lines.extend(
+            interop
+                .diagnostic(&local_host(env))
+                .map(|line| format!("WARN host-sync {line}")),
+        );
+    }
     lines.push(muse_check(env.path.as_deref(), env.home.as_deref()));
     let mut missing = Vec::new();
     let mut policy_failed = false;
@@ -248,6 +260,23 @@ pub fn sync(options: &Options, env: &Env) -> (i32, Vec<String>) {
     }
 
     (i32::from(failed || policy_failed || checker_failed), lines)
+}
+
+/// Use the configured host identity, falling back to the kernel's host label.
+fn local_host(env: &Env) -> String {
+    use pg_worker_core::{host_projection::config_dir_with_xdg, hosts::HostRegistry};
+    env.host_name
+        .clone()
+        .or_else(|| {
+            let config = config_dir_with_xdg(
+                env.home.as_deref()?,
+                env.xdg_config_home.as_deref().map(Path::as_os_str),
+            );
+            HostRegistry::load(&config.join("hosts.json"))
+                .ok()
+                .map(|registry| registry.self_host().id.clone())
+        })
+        .unwrap_or_else(pg_worker_core::cargo_pool::host_name)
 }
 
 /// Report the Muse installation using the same lookup as the spawner.

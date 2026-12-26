@@ -23,6 +23,7 @@ mod components;
 mod fleet;
 #[path = "setup_opencode.rs"]
 mod opencode;
+pub(crate) mod wsl_interop;
 
 pub const MANIFEST: &str = include_str!("../../../setup/manifest.toml");
 #[derive(Deserialize)]
@@ -65,6 +66,9 @@ pub fn run_selected(
     mode: Mode,
     component: Option<&str>,
 ) -> (i32, Vec<String>) {
+    if component == Some(wsl_interop::COMPONENT) {
+        return wsl_interop::run(mode, true);
+    }
     if component == Some(oversight::COMPONENT) && cfg!(target_os = "linux") {
         return oversight::run(home, mode);
     }

@@ -130,6 +130,9 @@ fn run_cycle(args: &[OsString]) -> i32 {
             return 1;
         }
     };
+    if let Some(line) = crate::setup::wsl_interop::current().diagnostic(&config.host) {
+        eprintln!("WARN host-sync {line}");
+    }
     let mut cycle = Cycle {
         unit_health: Default::default(),
         config: &config,

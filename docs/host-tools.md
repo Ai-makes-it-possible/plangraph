@@ -19,11 +19,15 @@ ledger, because `--cleanup-free-bytes` counts up to half of the filesystem only.
 and writes the configured floor for hosts with Windows memory placement.
 See [the WSL rollout notes](operations/worker-disks.md#wsl-cache-guard).
 
-NOTE Host-sync sessions. Add `host-sync --check-protoc` to the host setup check
-and record its output on all three workers. On the affected worker, install the
-well-known include files that match its system protoc and repeat the check.
-Temporal builds use the SDK's vendored descriptor compiler. Verify the worker
-build during the Dell push-gate probe with its normal shared Cargo target.
+### WSL interop warnings
+
+On WSL, host-sync and the `host.wsl-interop` oversight check name the computer,
+the state of `WSLInterop` and the [root setup command](setup-components.md#wsl-executable-interop)
+in one warning. Host-sync continues its normal checks.
+
+Record `host-sync --check-protoc` on each worker and repeat it after installing
+well-known includes that match system protoc. Temporal builds use the SDK's
+vendored descriptor compiler. Verify the Dell worker build with its shared target.
 
 Standalone `plangraph-cli` and `pg-spawnd` builds both preserve JSON object
 order when serializing part-credit generations. The outbox checks those

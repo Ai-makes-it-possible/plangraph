@@ -41,6 +41,7 @@ pub enum SetupKind {
     },
     UserScopesContinue {},
     OpencodeMcpOff {},
+    WslInterop {},
     /// Operator input that needs root: earlyoom has to avoid the Keeper.
     EarlyoomAvoid {},
     /// `unit` and `limit` are the defaults; the registry entry's settings win.
@@ -165,7 +166,10 @@ impl SetupKind {
                 !requirements.is_empty() && distinct(requirements)
             }
             Self::Directory { setting } => setting == DIR_SETTING,
-            Self::UserScopesContinue {} | Self::OpencodeMcpOff {} | Self::EarlyoomAvoid {} => true,
+            Self::UserScopesContinue {}
+            | Self::OpencodeMcpOff {}
+            | Self::EarlyoomAvoid {}
+            | Self::WslInterop {} => true,
             Self::UnitMemory { unit, limit } => service_unit(unit) && memory_size(limit),
             Self::UserUnits { family, replaces } => {
                 letter_led(family, b"-")

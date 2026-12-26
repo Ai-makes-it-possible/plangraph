@@ -1,0 +1,8 @@
+["plangraph setup check --component wsl-interop"]
+documentation = "docs/setup-components.md#wsl-executable-interop"
+
+["plangraph setup apply --component wsl-interop"]
+documentation = "docs/setup-components.md#wsl-executable-interop"
+
+["plangraph oversight run --check host.wsl-interop"]
+documentation = "docs/host-tools.md#wsl-interop-warnings"

@@ -35,3 +35,17 @@ fn a_record_without_a_needed_field_is_unreadable() {
         assert_eq!(said, unreadable, "{record}");
     }
 }
+
+/// Name the torn file within the launcher sessions directory.
+#[test]
+fn an_unreadable_launcher_session_names_its_file() {
+    let home = tempfile::tempdir().unwrap();
+    let env = Env::new();
+    let sessions = super::lanes::sessions_dir(home.path(), &env);
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::write(sessions.join("fixture-session.json"), "{torn").unwrap();
+    assert_eq!(
+        places::records_unreadable(&env, home.path()).as_deref(),
+        Some("launcher session record \"fixture-session.json\": invalid_json")
+    );
+}
