@@ -2551,6 +2551,8 @@ name = "pg-session-resume"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "pg-worker-core",
+ "serde",
  "serde_json",
  "tempfile",
 ]
@@ -2563,6 +2565,7 @@ dependencies = [
  "chrono",
  "fancy-regex",
  "libc",
+ "pg-session-resume",
  "pg-worker-core",
  "plangraph-cli",
  "quick-xml",
