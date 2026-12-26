@@ -212,7 +212,7 @@ fn claim_activity_release_rechecks_work_and_epoch_after_the_scan() {
                 &py.arguments(&[&fixture.store, &holder, &arg]).unwrap(),
             )
             .unwrap();
-        decisions.set("side_effect", &side_effect).unwrap();
+        super::origin::at_next_hold(&py, &decisions, &side_effect);
         assert_eq!(
             watchdog(&py, &fixture, "router", false).unwrap()["idle_claims"],
             json!([])

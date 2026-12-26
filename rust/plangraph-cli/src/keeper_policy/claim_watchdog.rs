@@ -1,22 +1,18 @@
 //! Run both the existing dependency check and the Keeper's live-lease watchdog.
 use crate::feeder::{Env, SlowKeeper, Transport};
-use pg_worker_core::{
-    bus_receipt::receipt_id, host_command::capture_with_environment_until,
-    run::record_io::atomic_write_private,
-};
-use serde::{Deserialize, Serialize};
+use pg_worker_core::run::record_io::atomic_write_private;
+use serde::Deserialize;
 use serde_json::json;
-use sha2::{Digest as _, Sha256};
 use std::{
-    collections::BTreeSet,
     fs::{self, File},
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
 };
 
+mod delivery;
+
 const PENDING_BUDGET: Duration = Duration::from_secs(20);
-const SEND_TIMEOUT: Duration = Duration::from_secs(8);
 const PENDING_EXHAUSTED: &str =
     "pending delivery budget exhausted with notices left for the next run";
 
@@ -97,7 +93,7 @@ pub(super) fn scan(
     if !shadow {
         match PendingPass::open(config) {
             Ok(mut pass) => {
-                failed |= pass.retry(keeper, config, env);
+                failed |= pass.retry(keeper, config, env, true);
                 pending = Some(pass);
             }
             Err(error) => failed |= delivery_failed(Err(error)),
@@ -117,13 +113,12 @@ pub(super) fn scan(
                 .as_mut()
                 .filter(|_| alerts.clone().any(|row| row.action == "released"))
             {
-                failed |= pass.retry(keeper, config, env);
+                failed |= pass.retry(keeper, config, env, false);
             }
-            failed |= delivery_failed(deliver(
+            failed |= delivery_failed(delivery::idle(
                 config,
                 env,
                 alerts.filter(|row| row.action != "released"),
-                None,
             ));
         }
         failed |= digest.idle_claims.iter().any(|row| {
@@ -145,7 +140,7 @@ pub(super) fn scan(
     }
 }
 
-/// A scheduled pass shares its remaining delivery time and resumes after its last attempt.
+/// A scheduled pass shares its delivery time and resumes after the last completed attempt.
 struct PendingPass {
     cursor: PathBuf,
     _lock: File,
@@ -163,7 +158,7 @@ impl PendingPass {
             Ok(bytes) => serde_json::from_slice::<i64>(&bytes)
                 .ok()
                 .filter(|&id| id >= 0)
-                .ok_or("invalid claim watchdog pending cursor")?,
+                .unwrap_or(0),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
             Err(_) => return Err("claim watchdog pending cursor is unreadable".into()),
         };
@@ -176,13 +171,39 @@ impl PendingPass {
     }
 
     /// Spend the remaining delivery time and save rotation progress for the next run.
-    fn retry(&mut self, keeper: &impl Transport, config: &Path, env: &Env) -> bool {
+    fn retry(&mut self, keeper: &impl Transport, config: &Path, env: &Env, wrap: bool) -> bool {
+        self.retry_with(keeper, wrap, |notice, end| {
+            let delivery = delivery::Locked::open(config, true)?;
+            Ok(delivery_failed(delivery.send(
+                env,
+                std::iter::once(notice),
+                Some(end),
+            )))
+        })
+    }
+
+    /// A resumed pass visits the newer notices first and then covers the earlier range once.
+    fn retry_with(
+        &mut self,
+        keeper: &impl Transport,
+        wrap: bool,
+        mut send: impl FnMut(&Idle, Instant) -> Result<bool, String>,
+    ) -> bool {
         if self.remaining.is_zero() {
             return delivery_failed(Err(PENDING_EXHAUSTED.into()));
         }
         let start = Instant::now();
-        let result = drain_pending(keeper, config, env, &mut self.after, start + self.remaining);
-        // At the end of the queue, begin the next scheduled pass with the oldest outstanding notice.
+        let end = start + self.remaining;
+        let resume = self.after;
+        let mut result = drain_pending(keeper, &mut self.after, i64::MAX, end, &mut send);
+        if let (true, Ok(failed)) = (wrap && resume > 0, result.as_ref()) {
+            let mut earlier = 0;
+            result = drain_pending(keeper, &mut earlier, resume, end, &mut send)
+                .map(|wrapped_failed| *failed | wrapped_failed);
+            if result.is_err() {
+                self.after = earlier;
+            }
+        }
         let next = if result.is_ok() { 0 } else { self.after };
         let saved = atomic_write_private(&self.cursor, next.to_string().as_bytes())
             .map_err(|_| "cannot save claim watchdog pending cursor".into());
@@ -192,13 +213,13 @@ impl PendingPass {
     }
 }
 
-/// Advance past failed sends and stop with a failure if the pass cannot reach the end.
+/// Visit one range, advancing past completed attempts and stopping on interruption.
 fn drain_pending(
     keeper: &impl Transport,
-    config: &Path,
-    env: &Env,
     after: &mut i64,
+    through: i64,
     end: Instant,
+    send: &mut impl FnMut(&Idle, Instant) -> Result<bool, String>,
 ) -> Result<bool, String> {
     let mut failed = false;
     'pages: while Instant::now() < end {
@@ -213,32 +234,41 @@ fn drain_pending(
             return Ok(failed);
         }
         for Notice { id, notice } in page.pending {
+            if id > through {
+                return Ok(failed);
+            }
             if Instant::now() >= end {
                 break 'pages;
             }
             if id <= *after || !notice.alert || notice.action != "released" {
                 return Err("invalid pending claim notice identity".into());
             }
-            *after = id;
-            if delivery_failed(deliver(config, env, std::iter::once(&notice), Some(end))) {
-                failed = true;
-                continue;
+            let refused = send(&notice, end)? || delivery_failed(acknowledge(keeper, id, end));
+            if refused && Instant::now() >= end {
+                return Err(PENDING_EXHAUSTED.into());
             }
-            let result = keeper.call_before(
-                "claim_watchdog",
-                Some(json!({"delivery":{"accepted":id}})),
-                Some(end),
-            );
-            failed |= delivery_failed(result.and_then(|reply| {
-                if reply["accepted"] == id {
-                    Ok(())
-                } else {
-                    Err("invalid claim notice acknowledgement".into())
-                }
-            }));
+            *after = id;
+            failed |= refused;
+            if id == through {
+                return Ok(failed);
+            }
         }
     }
     Err(PENDING_EXHAUSTED.into())
+}
+
+/// Acknowledge an accepted notice within the same deadline as its delivery.
+fn acknowledge(keeper: &impl Transport, id: i64, end: Instant) -> Result<(), String> {
+    let reply = keeper.call_before(
+        "claim_watchdog",
+        Some(json!({"delivery":{"accepted":id}})),
+        Some(end),
+    )?;
+    if reply["accepted"] == id {
+        Ok(())
+    } else {
+        Err("invalid claim notice acknowledgement".into())
+    }
 }
 
 /// Log a failed delivery or acknowledgement and let the current scan continue.
@@ -250,9 +280,6 @@ fn delivery_failed(result: Result<(), String>) -> bool {
         false
     }
 }
-
-#[derive(Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
-struct Delivery(String, i64, i64, String, #[serde(default)] bool);
 
 /// Render shadow and live actions regardless of delivery.
 fn render(digest: &Digest) {
@@ -269,116 +296,6 @@ fn render(digest: &Digest) {
     }
 }
 
-/// Send each alert within its recipient timeout and persist each successful dispatch.
-fn deliver<'a>(
-    config: &Path,
-    env: &Env,
-    rows: impl Iterator<Item = &'a Idle>,
-    deadline: Option<Instant>,
-) -> Result<(), String> {
-    let mut rows = rows.peekable();
-    if rows.peek().is_none() {
-        return Ok(());
-    }
-    let home = std::env::var_os("HOME")
-        .map(std::path::PathBuf::from)
-        .ok_or("HOME is unset")?;
-    let bus = crate::fleet_client::path(&home, env)?;
-    let state = config.with_file_name("claim-watchdog.json");
-    let _lock = match deadline {
-        Some(_) => crate::atomic::lock_for(&state, Duration::ZERO),
-        None => crate::atomic::try_lock(&state),
-    }
-    .map_err(|_| "claim watchdog delivery is busy")?;
-    let mut delivered: BTreeSet<Delivery> = match fs::read(&state) {
-        Ok(bytes) => {
-            serde_json::from_slice(&bytes).map_err(|_| "invalid claim watchdog delivery state")?
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
-        Err(_) => return Err("claim watchdog delivery state is unreadable".into()),
-    };
-    let mut refused = Vec::new();
-    for row in rows {
-        let observed = row.last_work.ok_or("missing claim work timestamp")?;
-        let last_work =
-            chrono::DateTime::from_timestamp(observed, 0).ok_or("invalid claim work timestamp")?;
-        let epoch = row.epoch.ok_or("missing claim epoch")?;
-        let holder = row.holder.as_deref().ok_or("missing claim holder")?;
-        let released = row.action == "released";
-        let (kind, text) = if released {
-            (
-                "claim_watchdog_release",
-                format!(
-                    "{} epoch {epoch} was released after {:.2}h idle despite renewal",
-                    row.key,
-                    row.idle_hours.ok_or("missing claim idle hours")?
-                ),
-            )
-        } else {
-            (
-                "claim_watchdog",
-                format!(
-                    "{} epoch {epoch} has renewed without work since {}",
-                    row.key,
-                    last_work.to_rfc3339()
-                ),
-            )
-        };
-        for recipient in BTreeSet::from(["routing", holder]) {
-            let entry = Delivery(
-                row.key.clone(),
-                epoch,
-                observed,
-                recipient.to_owned(),
-                released,
-            );
-            if delivered.contains(&entry) {
-                continue;
-            }
-            let identity = serde_json::to_vec(&(kind, (&row.key, epoch, observed, recipient)))
-                .map_err(|_| "invalid claim alert identity")?;
-            let digest = format!("{:x}", Sha256::digest(identity));
-            let now = Instant::now();
-            if deadline.is_some_and(|end| now >= end) {
-                return Err("pending delivery budget exhausted before send".into());
-            }
-            let latest = now + SEND_TIMEOUT;
-            let result = capture_with_environment_until(
-                Command::new(&bus).args([
-                    "send",
-                    "--msg-id",
-                    &digest[..32],
-                    "--",
-                    recipient,
-                    &text,
-                ]),
-                deadline.map_or(latest, |end| end.min(latest)),
-            );
-            let accepted = result.ok().is_some_and(|output| {
-                let text = String::from_utf8_lossy(&output.stdout);
-                output.status.success()
-                    && (receipt_id(&text).is_some()
-                        || text.split_whitespace().next() == Some("queued"))
-            });
-            if !accepted {
-                refused.push(format!("{} to {recipient}", row.key));
-                continue;
-            }
-            delivered.retain(|old| old.0 != row.key || old.3 != recipient || old.4 != released);
-            delivered.insert(entry);
-            let bytes = serde_json::to_vec(&delivered)
-                .map_err(|_| "cannot encode claim watchdog delivery")?;
-            atomic_write_private(&state, &bytes)
-                .map_err(|_| "cannot save claim watchdog delivery")?;
-        }
-    }
-    if refused.is_empty() {
-        Ok(())
-    } else {
-        Err(format!("could not deliver {}", refused.join(", ")))
-    }
-}
-
 /// An expired delivery pass reports incomplete work before attempting any request.
 #[test]
 fn claim_activity_watchdog_expired_pending_budget_fails_before_a_send() {
@@ -390,11 +307,67 @@ fn claim_activity_watchdog_expired_pending_budget_fails_before_a_send() {
     let mut after = 3;
     let result = drain_pending(
         &transport,
-        Path::new("unused"),
-        &Env::new(),
         &mut after,
+        i64::MAX,
         Instant::now(),
+        &mut |_, _| panic!("expired pass attempted a send"),
     );
     assert_eq!(result, Err(PENDING_EXHAUSTED.into()));
     assert_eq!(after, 3);
+}
+
+/// The later drain spends the shared budget without advancing past an interrupted send.
+#[test]
+fn claim_activity_watchdog_keeps_the_cursor_when_a_send_uses_the_remaining_budget() {
+    use std::cell::Cell;
+
+    struct Keeper {
+        polls: Cell<usize>,
+    }
+
+    impl Transport for Keeper {
+        /// Start with an empty queue and return a notice on the next drain.
+        fn call(
+            &self,
+            verb: &str,
+            body: Option<serde_json::Value>,
+        ) -> Result<serde_json::Value, String> {
+            assert_eq!(verb, "claim_watchdog");
+            assert_eq!(body.unwrap(), json!({"delivery":{"pending_after":3}}));
+            let polls = self.polls.get();
+            self.polls.set(polls + 1);
+            match polls {
+                0 => Ok(json!({"pending":[]})),
+                1 => Ok(json!({"pending":[{"id":4,"notice":{
+                    "key":"demo:NEW","action":"released","alert":true
+                }}]})),
+                _ => panic!("unexpected pending request"),
+            }
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let mut pass = PendingPass::open(&root.path().join("keeper.json")).unwrap();
+    pass.after = 3;
+    let budget = Duration::from_millis(400);
+    pass.remaining = budget;
+    let keeper = Keeper {
+        polls: Cell::new(0),
+    };
+    assert!(!pass.retry_with(&keeper, false, |_, _| panic!("empty pass attempted a send")));
+    assert!(pass.remaining < budget);
+
+    let mut attempted = false;
+    assert!(pass.retry_with(&keeper, false, |notice, end| {
+        assert_eq!(notice.key, "demo:NEW");
+        attempted = true;
+        std::thread::sleep(end.saturating_duration_since(Instant::now()));
+        Ok(true)
+    }));
+    assert!(attempted);
+    assert_eq!(fs::read_to_string(&pass.cursor).unwrap(), "3");
+    assert!(pass.retry_with(&keeper, false, |_, _| panic!(
+        "expired pass attempted a send"
+    )));
+    assert_eq!(keeper.polls.get(), 2);
 }

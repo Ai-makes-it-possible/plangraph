@@ -79,6 +79,26 @@ pub(super) fn watchdog_fixture<'py>(
     decisions
 }
 
+static OBSERVE_ONCE: MethodDef = method(c"fixture_observe_claim_hold_once", observe_once);
+
+/// Run a fixture action at the next hold observation, then let the real parser run.
+pub(super) fn at_next_hold<'py>(py: &'py Python, decisions: &Object<'py>, action: &Object<'py>) {
+    let payload = py.arguments(&[decisions, action]).unwrap();
+    let callback = py.scoped_callable(&OBSERVE_ONCE, &payload).unwrap();
+    decisions.set("side_effect", &callback).unwrap();
+}
+
+/// Disarm before the action can read decisions through another request.
+unsafe extern "C" fn observe_once(payload: Raw, args: Raw) -> Raw {
+    invoke(payload, args, |py, payload, _| {
+        payload
+            .tuple_at(0)?
+            .set("side_effect", &py.module("builtins")?.attr("None")?)?;
+        payload.tuple_at(1)?.call(&[], &[])?;
+        py.module("unittest.mock")?.attr("DEFAULT").map(Some)
+    })
+}
+
 /// Configure the fixture to read decisions from a local origin.
 fn protected_origin(py: &Python, fixture: &Fixture<'_>) {
     let root = fixture.root.path();
@@ -138,10 +158,10 @@ pub(super) fn git(path: &std::path::Path, args: &[&str], at: i64) {
     assert!(output.status.success(), "{output:?}");
 }
 
-static LATE_HOLD: MethodDef = method(c"fixture_late_claim_hold", late_hold);
+static ORIGIN_CHANGE: MethodDef = method(c"fixture_change_claim_origin", origin_change);
 
-/// Publish the hold after observation, when the principal is rechecked in the transaction.
-unsafe extern "C" fn late_hold(payload: Raw, args: Raw) -> Raw {
+/// Change the origin during the transaction's principal recheck, after observation.
+unsafe extern "C" fn origin_change(payload: Raw, args: Raw) -> Raw {
     invoke(payload, args, |py, payload, args| {
         let result = payload
             .tuple_at(0)?
@@ -149,15 +169,19 @@ unsafe extern "C" fn late_hold(payload: Raw, args: Raw) -> Raw {
         if result.is_some() && payload.tuple_at(1)?.attr("in_transaction")?.truth()? {
             let upstream = py.decode(&payload.tuple_at(2)?)?;
             let repo = std::path::Path::new(&upstream);
-            fs::write(repo.join("DECISIONS.md"), py.decode(&payload.tuple_at(3)?)?)
-                .map_err(|error| error.to_string())?;
-            git(repo, &["commit", "-qam", "Publish a hold"], START);
+            if let Some(hold) = payload.tuple_at(3)?.decode_json::<Option<String>>()? {
+                fs::write(repo.join("DECISIONS.md"), hold).map_err(|error| error.to_string())?;
+                git(repo, &["commit", "-qam", "Publish a hold"], START);
+            } else {
+                fs::rename(repo, repo.with_extension("offline"))
+                    .map_err(|error| error.to_string())?;
+            }
         }
         Ok(result)
     })
 }
 
-/// A real origin can take longer than 250 ms to fetch and publish a hold during the scan.
+/// A delayed fetch can succeed, but a moved or unavailable origin fences release.
 #[test]
 fn claim_activity_watchdog_checks_a_protected_origin_at_the_release_boundary() {
     let Some(py) = interpreter_with(
@@ -171,7 +195,7 @@ fn claim_activity_watchdog_checks_a_protected_origin_at_the_release_boundary() {
                 .unwrap();
             write_executable(
                 bin.path().join("git"),
-                &format!("#!/bin/sh\n[ \"$3\" != fetch ] || sleep 0.4\nexec {git:?} \"$@\"\n"),
+                format!("#!/bin/sh\n[ \"$3\" != fetch ] || sleep 0.4\nexec {git:?} \"$@\"\n"),
             );
             let paths = std::iter::once(bin.path().to_owned()).chain(
                 std::env::split_paths(&std::env::var_os("PATH").unwrap()).collect::<Vec<_>>(),
@@ -191,24 +215,32 @@ fn claim_activity_watchdog_checks_a_protected_origin_at_the_release_boundary() {
         "| D-1 | demo | HOLD idle-claim {KEY} {epoch} 2027-03-01T00:00:00Z | routing | review |"
     );
     let original = fixture.store.attr("_check_principal").unwrap();
-    let payload = py
-        .arguments(&[
-            &original,
-            &fixture.conn,
-            &py.text(upstream.to_str().unwrap()).unwrap(),
-            &py.text(&hold).unwrap(),
-        ])
-        .unwrap();
-    let callback = py.scoped_callable(&LATE_HOLD, &payload).unwrap();
-    fixture.store.set("_check_principal", &callback).unwrap();
+    let change_origin = |hold: Option<&str>| {
+        let payload = py
+            .arguments(&[
+                &original,
+                &fixture.conn,
+                &py.text(upstream.to_str().unwrap()).unwrap(),
+                &py.json(&hold).unwrap(),
+            ])
+            .unwrap();
+        let callback = py.scoped_callable(&ORIGIN_CHANGE, &payload).unwrap();
+        fixture.store.set("_check_principal", &callback).unwrap();
+    };
     let action =
         || watchdog(&py, &fixture, "router", false).unwrap()["idle_claims"][0]["action"].clone();
 
+    change_origin(Some(&hold));
     assert_eq!(action(), "hold_unreadable");
-    assert_eq!(fixture.show(KEY)["state"], "claimed");
     fixture.store.set("_check_principal", &original).unwrap();
+    assert_eq!(fixture.show(KEY)["state"], "claimed");
     assert_eq!(action(), "held");
     git(&upstream, &["revert", "--no-edit", "HEAD"], START);
+    change_origin(None);
+    assert_eq!(action(), "hold_unreadable");
+    fixture.store.set("_check_principal", &original).unwrap();
+    assert_eq!(fixture.show(KEY)["state"], "claimed");
+    fs::rename(upstream.with_extension("offline"), &upstream).unwrap();
     assert_eq!(action(), "released");
     assert_eq!(fixture.show(KEY)["state"], "open");
 }

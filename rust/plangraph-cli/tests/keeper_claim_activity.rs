@@ -129,38 +129,32 @@ printf '%s\n200\napplication/json\n%s' "$reply" "${#reply}"
     assert!(run(false).contains("\"key\":\"demo:NEXT\""));
 }
 
-/// An old notice that uses the remaining budget leaves the next notice first on the next pass.
+/// Resume at the saved position, then return to the older notices.
 #[test]
-fn scheduled_claim_watchdog_resumes_after_a_budget_limited_notice() {
+fn scheduled_claim_watchdog_resumes_then_wraps_pending_notices() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path();
     let site = root.join("site.toml");
     fs::write(&site, "[paths]\nfleet_msg = '~/fleet-msg'\n").unwrap();
     fs::write(root.join("fixture.token"), "fixture").unwrap();
-    // The first empty poll spends enough time to leave less than one send timeout.
     write_executable(
         root.join("curl"),
         r#"#!/bin/sh
 dir=${0%/*}
 case "$*" in
     *'"pending_after":0'*)
-        if [ ! -e "$dir/polled" ]; then
-            : > "$dir/polled"
-            sleep 14
-            reply='{"pending":[]}'
-        else
-            reply=$(cat "$dir/pending.json")
-        fi;;
+        if [ -e "$dir/older" ]; then reply=$(cat "$dir/older");
+        elif [ -e "$dir/newer" ]; then reply=$(cat "$dir/newer");
+        else reply='{"pending":[]}'; fi;;
     *'"pending_after":1'*)
-        reply=$(cat "$dir/newer.json");;
-    *'"pending_after":'*)
-        reply='{"pending":[]}';;
-    *'"accepted":2'*)
-        rm -f "$dir/newer.json"
-        printf '%s' '{"pending":[]}' > "$dir/newer.json"
-        reply='{"accepted":2}';;
+        if [ -e "$dir/newer" ]; then reply=$(cat "$dir/newer");
+        else reply='{"pending":[]}'; fi;;
+    *'"pending_after":'*) reply='{"pending":[]}';;
+    *'"accepted":1'*) rm "$dir/older" || exit 2; reply='{"accepted":1}';;
+    *'"accepted":2'*) rm "$dir/newer" || exit 2; reply='{"accepted":2}';;
+    *'"accepted":3'*) rm "$dir/older" || exit 2; reply='{"accepted":3}';;
     *)
-        reply='{"idle_claims":[{"key":"demo:NEW","action":"released","alert":true}]}';;
+        reply='{"idle_claims":[]}';;
 esac
 printf '%s\n200\napplication/json\n%s' "$reply" "${#reply}"
 "#,
@@ -170,7 +164,6 @@ printf '%s\n200\napplication/json\n%s' "$reply" "${#reply}"
         r#"#!/bin/sh
 dir=${0%/*}
 printf '%s\n' "$6" >> "$dir/attempts"
-case "$6" in demo:OLD*) sleep 30;; esac
 printf '%s\n' 'queued'
 "#,
     );
@@ -180,18 +173,17 @@ printf '%s\n' 'queued'
             "last_work":1_800_000_000,"idle_hours":7.0
         }})
     };
-    let old = notice(1, "demo:OLD");
-    let new = notice(2, "demo:NEW");
-    fs::write(
-        root.join("pending.json"),
-        json!({"pending":[old, new]}).to_string(),
-    )
-    .unwrap();
-    fs::write(
-        root.join("newer.json"),
-        json!({"pending":[new]}).to_string(),
-    )
-    .unwrap();
+    let queue = |id, name, key| {
+        fs::write(
+            root.join(name),
+            json!({"pending":[notice(id, key)]}).to_string(),
+        )
+        .unwrap();
+    };
+    let cursor = root.join("claim-watchdog-pending.json");
+    fs::write(&cursor, "1").unwrap();
+    queue(1, "older", "demo:OLD");
+    queue(2, "newer", "demo:NEW");
     let run = || {
         Command::new(env!("CARGO_BIN_EXE_plangraph"))
             .args(["keeper-policy", "claim-watchdog", "--config"])
@@ -209,20 +201,31 @@ printf '%s\n' 'queued'
             .output()
             .unwrap()
     };
-    let first = run();
-    assert!(!first.status.success(), "{first:?}");
-    assert!(
-        String::from_utf8_lossy(&first.stderr).contains("pending delivery budget exhausted"),
-        "{first:?}"
-    );
-    let attempts = || fs::read_to_string(root.join("attempts")).unwrap();
-    assert_eq!(attempts().lines().count(), 1, "{}", attempts());
-    let second = run();
-    assert!(second.status.success(), "{second:?}");
-    let attempts = attempts();
-    assert_eq!(attempts.lines().count(), 2, "{attempts}");
-    assert!(
-        attempts.lines().nth(1).unwrap().starts_with("demo:NEW "),
-        "{attempts}"
-    );
+    let lock = fs::File::create(root.join("claim-watchdog.json.plangraph-lock")).unwrap();
+    lock.lock().unwrap();
+    let blocked = run();
+    drop(lock);
+    assert!(!blocked.status.success(), "{blocked:?}");
+    assert!(String::from_utf8_lossy(&blocked.stdout).contains("\"claim_watchdog\":\"scan\""));
+    assert_eq!(fs::read_to_string(&cursor).unwrap(), "1");
+    assert!(!root.join("attempts").exists());
+
+    let resumed = run();
+    assert!(resumed.status.success(), "{resumed:?}");
+    assert!(!root.join("newer").exists());
+    assert!(!root.join("older").exists(), "{resumed:?}");
+    let attempts = fs::read_to_string(root.join("attempts")).unwrap();
+    let keys: Vec<_> = attempts
+        .lines()
+        .map(|line| line.split_whitespace().next().unwrap())
+        .collect();
+    assert_eq!(keys, ["demo:NEW", "demo:OLD"]);
+    assert_eq!(fs::read_to_string(&cursor).unwrap(), "0");
+
+    fs::write(&cursor, "invalid").unwrap();
+    queue(3, "older", "demo:RECOVER");
+    let recovered = run();
+    assert!(recovered.status.success(), "{recovered:?}");
+    assert!(!root.join("older").exists());
+    assert_eq!(fs::read_to_string(&cursor).unwrap(), "0");
 }

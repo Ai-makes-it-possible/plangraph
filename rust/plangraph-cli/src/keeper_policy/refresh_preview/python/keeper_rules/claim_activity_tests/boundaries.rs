@@ -1,5 +1,6 @@
 use super::{
-    clock, keeper_handler, watchdog, watchdog_fixture, watchdog_request, Fixture, KEY, START,
+    clock, keeper_handler, origin::at_next_hold, watchdog, watchdog_fixture, watchdog_request,
+    Fixture, KEY, START,
 };
 use crate::feeder::{Env, Transport};
 use crate::keeper_policy::claim_watchdog;
@@ -185,7 +186,7 @@ fn claim_activity_watchdog_lets_another_keeper_request_finish_during_observation
     let observe = py
         .scoped_callable(&OBSERVE, &py.arguments(&[&thread, &outcome]).unwrap())
         .unwrap();
-    decisions.set("side_effect", &observe).unwrap();
+    at_next_hold(&py, &decisions, &observe);
     let digest = py
         .with(&timer("claim_watchdog"), |_| {
             watchdog(&py, &fixture, "router", true)

@@ -57,10 +57,12 @@ using the ordinary release's project and track floors.
 
 The scheduled command budgets 20 seconds per run for pending release notice
 requests, sends, and acknowledgements. If the budget expires, the claim scan
-continues and the command exits nonzero. An interrupted pass saves its last
-attempted notice ID in `claim-watchdog-pending.json` beside the config. The next
-pass resumes after that ID. After reaching the end of the queue, the following
-pass starts with the oldest outstanding notice.
+continues and the command exits nonzero. An interrupted pass saves the ID of its
+last completed attempt in `claim-watchdog-pending.json` beside the config. The
+next pass resumes after that ID and, if time remains, wraps to the oldest
+outstanding notice through the saved ID. A busy receipt lock or a send cut short
+by the shared deadline leaves that notice next in line. A malformed cursor
+restarts delivery from the oldest outstanding notice.
 
 A notice stays eligible for retry for 24 hours after release. Keeper retains
 the audit row after expiry. Dispatch uses stable message IDs and remembers each
