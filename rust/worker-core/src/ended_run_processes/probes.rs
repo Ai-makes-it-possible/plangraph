@@ -9,6 +9,7 @@ use super::{
 use crate::disk_hygiene;
 use serde_json::{json, Value};
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     ffi::OsStr,
     fs, io,
@@ -19,8 +20,9 @@ use std::{
 
 /// The name the leg probe gives its folder.
 const PREFIX: &str = "plangraph-leg-probe-";
-/// Kernel process start times and file times are rounded differently.
-const CLOCK_SLACK: f64 = 1.0;
+/// `/proc/stat` gives the boot time without its fraction of a second, so a computed process start
+/// can lie this much before the true one, and one tick more for the start counted in whole ticks.
+const BOOT_SECOND: f64 = 1.0;
 
 /// Each entry of a tree by path: device, inode, size and change time. A copy can keep the
 /// modification time of what it overwrites; it cannot set the change time back.
@@ -178,31 +180,37 @@ pub(super) fn select(
     members: &[&Process],
     relevant: &[&Run],
     folder: &ProbeFolder,
-) -> Result<Selection, &'static str> {
+) -> Result<Selection, Cow<'static, str>> {
     for process in members {
         if process.cgroup.as_deref().is_some_and(supervised) {
-            return Err("live supervising service cannot be excluded");
+            return Err("live supervising service cannot be excluded".into());
         }
         if !process
             .cwd
             .as_deref()
             .is_some_and(|cwd| cwd.starts_with(&folder.path))
         {
-            return Err("probe process works outside its probe folder");
+            return Err("probe process works outside its probe folder".into());
         }
         // Each member passes the protected-project veto, not only the one that matched.
         if !process
             .path(policy)
             .is_some_and(|path| path.starts_with(&folder.path))
         {
-            return Err("probe process works in a protected or unverifiable path");
+            return Err("probe process works in a protected or unverifiable path".into());
         }
-        let started = snapshot.started(process);
-        if started < folder.born - CLOCK_SLACK || started > folder.born + policy.min_age as f64 {
-            return Err("probe process start time does not match its probe folder");
+        let (started, born) = (snapshot.started(process), folder.born);
+        let early = BOOT_SECOND + 1.0 / snapshot.ticks_per_second as f64;
+        if started < born - early || started > born + policy.min_age as f64 {
+            let apart = started - born;
+            return Err(format!(
+                "probe process start time does not match its probe folder: started {started:.3}, \
+                 folder born {born:.3}, difference {apart:+.3} s"
+            )
+            .into());
         }
         if !snapshot.older_than(process, policy.min_age) {
-            return Err("probe process is too young");
+            return Err("probe process is too young".into());
         }
         let parent = process.stat.parent;
         // An orphan is adopted by init or by the user's service manager.
@@ -212,18 +220,18 @@ pub(super) fn select(
                 .get(&parent)
                 .is_some_and(|row| row.program() == "systemd");
         if !adopted && !members.iter().any(|member| member.stat.pid == parent) {
-            return Err("probe process still has a live parent");
+            return Err("probe process still has a live parent".into());
         }
         if process
             .owner
             .as_ref()
             .is_some_and(|owner| !relevant.iter().any(|run| &run.record == owner))
         {
-            return Err("conflicting or unknown run ownership");
+            return Err("conflicting or unknown run ownership".into());
         }
     }
     if relevant.iter().any(|run| !run.released(snapshot)) {
-        return Err("run still owns the group or activation is uncertain");
+        return Err("run still owns the group or activation is uncertain".into());
     }
     Ok(selected(members, None, None))
 }

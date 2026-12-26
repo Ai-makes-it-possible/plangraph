@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test"
 import { item, plan } from "./support/fixtures.ts"
 import { Stub } from "./support/owner.ts"
 import { extra, items } from "./support/questions.ts"
-import { expect, test } from "./support/test.ts"
+import { expect, test, type App } from "./support/test.ts"
 
 const COLOUR = "harbour:Q-COLOUR"
 const DAYS = "harbour:Q-DAYS"
@@ -53,15 +53,16 @@ const kept = (page: Page, login: string) =>
 /** No page shows what the owner saved, typed or began, nor offers to go on with it. */
 async function nothingOfAlex(page: Page) {
   await go(page, `#/questions/${COLOUR}`)
+  await expect(words(page)).toHaveValue("")
   await expect(page.getByTestId("your-answer")).toHaveCount(0)
   await expect(page.getByText("Saved under")).toHaveCount(0)
-  await expect(words(page)).toHaveValue("")
   await expect(page.getByRole("radio", { name: /^Blue/ })).not.toBeChecked()
   await go(page, `#/questions/${DAYS}`)
   await expect(words(page)).toHaveValue("")
   await expect(status(page).getByText("Not confirmed yet")).toHaveCount(0)
   await expect(button(page, "Try again")).toHaveCount(0)
   await go(page, "#/questions")
+  await expect(page.getByRole("heading", { level: 1, name: "Questions" })).toBeAttached()
   await expect(page.getByRole("list", { name: "Answered" })).toHaveCount(0)
   // The owner's number of waiting questions is 2.
   await expect(count(page).filter({ hasText: "2" })).toHaveCount(0)
@@ -209,3 +210,54 @@ test("the confirmation of a save that arrives under another login shows nothing"
   await focus(page)
   await expect(status(page)).toHaveText(SAVED)
 })
+
+// A refused save returns the keeper's wording while the static plan stays the same.
+async function learnWording(app: App, page: Page) {
+  await app.open(`#/questions/${COLOUR}`)
+  await expect(button(page, "Signed in as alex")).toBeVisible()
+  await words(page).fill("a dark one")
+  const question = service.items.find((item) => item.key === COLOUR)!
+  question.title = "Only the former login learned these words"
+  await button(page, "Save answer").click()
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(question.title)
+  return question.title
+}
+
+const LEARNED_BY = "plangraph-ui.learned-by"
+const STORED_QUESTION = `plangraph-ui.question:${COLOUR}`
+
+for (const legacy of [false, true]) {
+  test(`a reload holds back ${legacy ? "unowned" : "another login’s"} learned wording`, async ({ app, page }) => {
+    await learnWording(app, page)
+    if (legacy) await page.evaluate((key) => sessionStorage.removeItem(key), LEARNED_BY)
+    let release!: () => void
+    const after = new Promise<void>((done) => (release = done))
+    service.become("sam")
+    service.heldReads.push({ status: null, after })
+    try {
+      await page.reload()
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(items().find((item) => item.key === COLOUR)!.title)
+    } finally {
+      release()
+    }
+    await expect(page.getByRole("button", { name: "Signed in as sam" })).toBeVisible()
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(items().find((item) => item.key === COLOUR)!.title)
+    expect(await page.evaluate((key) => sessionStorage.getItem(key), STORED_QUESTION)).toBeNull()
+  })
+}
+
+for (const code of [401, 403]) {
+  test(`a ${code} state drops the former login’s files and learned wording`, async ({ app, page }) => {
+    const learned = await learnWording(app, page)
+    // The login proxy also refuses the data files after the switch.
+    await page.route("**/plan.json", (route) => route.fulfill({ status: code }))
+    service.become("sam")
+    service.unread = code
+    await page.evaluate(() => dispatchEvent(new Event("focus")))
+    await expect(page.getByRole("button", { name: "Signed in as alex" })).toHaveCount(0)
+    await expect(page.getByRole("heading", { name: learned })).toHaveCount(0)
+    await expect(page.getByTestId("question-view")).toHaveCount(0)
+    await expect(page.getByText("plan.json could not be read.")).toBeVisible()
+    expect(await page.evaluate((key) => sessionStorage.getItem(key), STORED_QUESTION)).toBeNull()
+  })
+}

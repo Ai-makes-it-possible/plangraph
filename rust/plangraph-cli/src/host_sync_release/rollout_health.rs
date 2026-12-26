@@ -1,11 +1,12 @@
 //! Read-only rollout health probes.
-use pg_worker_core::{host_command, redact};
+use pg_worker_core::{host_command, redact, writer_families::python_command};
 use std::{
     collections::BTreeSet,
     ffi::OsStr,
+    io::{Seek, Write},
     path::Path,
     process::{Command, Stdio},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Retry one failed probe after a short pause, returning only the second failure.
@@ -98,6 +99,7 @@ pub(super) fn binary_health(repo: &Path, bin: &Path, names: &[String]) -> Result
 fn binary_probe(repo: &Path, exe: &Path, isolated: &Path, name: &str) -> Result<(), String> {
     let probe = name.strip_suffix(".exe").unwrap_or(name);
     let (args, usage_exit) = match probe {
+        "plangraph" => return seats_probe(repo, exe, isolated),
         "pg-spawnd" => {
             command(repo, exe.as_os_str(), &["health", "probe", "--json"])?;
             return Ok(());
@@ -129,6 +131,43 @@ fn binary_probe(repo: &Path, exe: &Path, isolated: &Path, name: &str) -> Result<
         ));
     }
     Ok(())
+}
+
+/// The controller CLI answers a real read-only request, so a program without the gate command
+/// fails. The request needs the candidate's family table, so the interpreter setting stays.
+fn seats_probe(repo: &Path, exe: &Path, isolated: &Path) -> Result<(), String> {
+    let failed = |why: String| format!("plangraph routing-policy required-seats: {why}");
+    let mut request = tempfile::tempfile().map_err(|e| failed(e.to_string()))?;
+    writeln!(
+        request,
+        r#"{{"families":["xiaomi","gpt"],"writers":["google"]}}"#
+    )
+    .and_then(|()| request.rewind())
+    .map_err(|e| failed(e.to_string()))?;
+    let mut command = Command::new(exe);
+    command
+        .args(["routing-policy", "required-seats"])
+        .stdin(Stdio::from(request))
+        .current_dir(isolated)
+        .env("PYTHONDONTWRITEBYTECODE", "1");
+    for (key, value) in python_command(Some(repo)).get_envs() {
+        if let Some(value) = value {
+            command.env(key, value);
+        }
+    }
+    let output = host_command::capture_with_stdin(&mut command, Instant::now() + PROBE_BUDGET)
+        .map_err(|e| failed(e.to_string()))?;
+    if !output.status.success() {
+        return Err(failed(format!(
+            "exited {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    match serde_json::from_slice::<Vec<usize>>(&output.stdout) {
+        Ok(seats) if seats == [0, 1] => Ok(()),
+        _ => Err(failed("the answer is not [0,1]".into())),
+    }
 }
 
 /// Dispatch a configured read-only health probe without a shell.

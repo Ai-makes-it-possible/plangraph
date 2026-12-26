@@ -46,6 +46,15 @@ well. Each finding needs nonempty text and a boolean `confirmed`. Use
 `clear_fix: true` to mark a clear fix. An `ACCEPT` verdict requires zero
 confirmed blockers and stops further review-driven fixes.
 
+Native batch fixes require one class-search row in the writer status file for
+each HIGH or MED finding (a P1 finding counts as HIGH and a P2 finding as
+MED). Number the findings in review order, starting at
+one. Use `CLASS HEAD/N | class | searched: files and symbols | none` or replace
+`none` with the number of sibling fixes followed by `more fixed`. The fix
+receipt stays incomplete if any row is missing, duplicate, or malformed.
+
+A native writer admitted as a fix round has no verdict file: its first saved internal review counts as its own verdict and its later turns follow it, each counted once; without saved turns the verdict file is still required. A replan splits any slice whose file list would pass the Keeper's 2000-character note cap into consecutive slices, and refuses the plan with `replan_plan_invalid` when one path alone cannot fit.
+
 Before the next writer starts, admission reads prior verdict files and saves
 immutable `runs/<writer-run-id>/round-verdict.json` snapshots. Missing required
 verdicts and invalid, oversized, or mismatched verdicts refuse admission.
@@ -70,6 +79,14 @@ permits a single final fix within the cap when the latest verdict has 1–2
 confirmed MED findings, all marked `clear_fix: true`, and zero confirmed HIGH
 findings.
 
+Reviews use the primary `file:line` citation of each HIGH finding to detect
+churn. A pair of adjacent reviews churns when they cite a shared file. Two
+consecutive churn pairs stop the lane with `high_file_churn`, which names the stop even when
+`no_progress` also applies. Rounds without a review (`fast_check`, `push`) are skipped when pairing reviews. For a published
+lane the terminal replan receives the three review rounds and defines the
+slices before closing the original PR. An unpublished lane uses the existing
+claim return and reports its findings to routing.
+
 For a batch with a PR, a stall queues a replan under `replans/` by batch, PR,
 and next level. The job uses the Keeper item for item details and the batch
 ledger for review findings. It plans slices and reports them while keeping the
@@ -81,10 +98,16 @@ there. Refusals leave a run record. Dry runs skip enqueueing.
 Terminal PR replans are queued by the same batch ledger and PR, so one batch
 has one terminal job per PR; the job keeps the triggering member as the Keeper
 item for item text. They define slices under that parent item and close the PR
-unmerged. The strongest available planning leg groups counted files into
-slices targeting about 1,500 changed lines each. The plan excludes lockfiles and
-generated files and covers every counted file once. Saved steps let retries
-skip completed work.
+unmerged. Each slice carries explicit file metadata so the feeder can reserve
+its write set and include those paths in the launch card. The replan job runs
+the strongest available planning leg in a disposable worktree and supplies
+the item text, counted files, confirmed findings and recorded failing-check
+counts. The planner groups files by failing area, targets about 1,500 changed
+lines per slice and puts shared test selection, execution or setup changes in
+their own slices. The job rejects a plan with missing or duplicated files or a
+shared test path mixed into another
+slice. Lockfiles and generated files are excluded. An invalid response leaves
+the job pending. Saved steps let retries skip completed work.
 The report uses one delivery ID per job and reaches `sent` only after a
 receiver receipt of the form `sent <id> seq=<n>`.
 
@@ -118,10 +141,12 @@ the fingerprint.
 Progress tests use isolated Rust Git fixtures so inherited hook repository
 variables cannot redirect fixture commits into the pushing checkout.
 
-The native-codex worker's in-session review loop also uses
-`round_progress::stop_reason`, with confirmed HIGH and MED counts from
-`REQUEST_CHANGES` rounds and the same maximum of eight review rounds. See
-[native-codex writer](native-codex-writer.md).
+A native Codex writer with an item identity takes the host admission lock
+before its first turn. Its run record stores numbered `native_fix_rounds`
+with the head, failure cause, blocker count and redacted failure output.
+Admission reads them alongside standalone rounds. Failed checks and review
+findings share the eight-round ceiling across sessions. A stall queues the
+existing PR replan or PR-less return job.
 
 Native submit and typed fleet writer briefs use the same host run and Keeper lane
 checks. The fleet launch checks again before registering a new run.

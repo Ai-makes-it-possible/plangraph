@@ -3,7 +3,10 @@ use super::{Context, Observation};
 use crate::{
     fast_checks::fleet,
     oversight::finding::{Severity, Signal},
-    site::config::{expand, SiteConfig},
+    site::{
+        config::{expand, SiteConfig},
+        host_run,
+    },
 };
 use pg_worker_core::{
     fleet_series::{self, Rss},
@@ -12,6 +15,9 @@ use pg_worker_core::{
 };
 use serde::Serialize;
 use serde_json::json;
+
+#[path = "memory_kills.rs"]
+mod kills;
 
 pub(super) const ID: &str = "host.memory";
 const MAX_PROCESS_SAMPLE_AGE_S: u64 = 180;
@@ -24,6 +30,8 @@ struct Reading {
     swap_total_mb: u64,
     swap_free_mb: u64,
     top_rss: Vec<Rss>,
+    /// The processes ended for lack of memory; `None` where the journal cannot be read.
+    killed: Option<Vec<kills::Kill>>,
 }
 
 impl Reading {
@@ -96,11 +104,24 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
             swap_total_mb: probe.swap_total_mb,
             swap_free_mb: probe.swap_free_mb,
             top_rss,
+            killed: None,
         });
+    }
+    let hosts: Vec<_> = rows
+        .iter()
+        .map(|row| kills::Host {
+            host: row.host.clone(),
+            route: route(&registry, &row.host),
+        })
+        .collect();
+    let mut found = kills::collect(ctx.probe, &hosts);
+    for row in &mut rows {
+        row.killed = found.kills.remove(&row.host).flatten();
     }
     let spawner_state = super::operational::sources::spawn_state(ctx, None);
     let spawnd_rss = rss_sample(&spawner_state, std::path::Path::new("/proc"), now);
     let mut alerts = signals(&rows);
+    alerts.append(&mut found.signals);
     if let Some(sample) = spawnd_rss.as_ref().filter(|sample| sample.over_cap()) {
         let mut signal = Signal::new(
             &format!("{}/pg-spawnd", ctx.host),
@@ -110,13 +131,27 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         signal.evidence = json!({"spawnd_rss": sample});
         alerts.push(signal);
     }
+    let mut blind = Vec::new();
+    for (what, hosts) in [("capacity", &missing), ("kills", &found.unknown)] {
+        if !hosts.is_empty() {
+            blind.push(format!("{what} unavailable for {}", hosts.join(", ")));
+        }
+    }
     Ok(Observation {
         signals: alerts,
-        data: json!({"hosts": rows, "unavailable": missing, "spawnd_rss": spawnd_rss}),
-        complete: missing.is_empty(),
-        blind: (!missing.is_empty())
-            .then(|| format!("capacity unavailable for {}", missing.join(", "))),
+        data: json!({"hosts": rows, "unavailable": missing, "kills_unavailable": found.unknown, "spawnd_rss": spawnd_rss}),
+        complete: blind.is_empty(),
+        blind: (!blind.is_empty()).then(|| blind.join("; ")),
     })
+}
+
+/// How to reach a registry host: directly for this computer, else by the registry's route.
+fn route(registry: &HostRegistry, host: &str) -> Result<Vec<String>, String> {
+    if host == registry.self_host().id {
+        return Ok(Vec::new());
+    }
+    let entry = registry.hosts.iter().find(|entry| entry.id == host);
+    host_run::route(entry.ok_or("host is not in the registry")?)
 }
 
 /// Read only a recent sample bound to the currently visible local instance.

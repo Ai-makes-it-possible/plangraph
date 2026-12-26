@@ -49,6 +49,8 @@ interface Props {
   selected: string | null
   /** The card of the search result chosen last; a new object asks for it anew. */
   picked?: { box: string } | null
+  /** The box that gets the focus back; a first picture drawn after its panel closed shows it. */
+  wanted?: { box: string } | null
   address?: string
   readable: number
   floor?: number
@@ -58,15 +60,15 @@ interface Props {
  * The view moves only when the reader opens a group or a phase, and then only as far as needed.
  * A panel or a window that changes its size keeps the centre and the zoom.
  */
-export function useView({ sceneKey, pending, open, nodes, selected, picked, address, readable, floor }: Props) {
+export function useView({ sceneKey, pending, open, nodes, selected, picked, wanted, address, readable, floor }: Props) {
   const width = useViewportStore((s) => s.width)
   const height = useViewportStore((s) => s.height)
   const { viewportStore } = useReactFlowStoreApi()
   const { setViewport, getViewport } = useReactFlow()
   const painted = useRef<Painted | null>(null)
   const [ready, setReady] = useState<string | null>(null)
-  const latest = useRef({ nodes, selected, open, pending })
-  latest.current = { nodes, selected, open, pending }
+  const latest = useRef({ nodes, selected, open, pending, wanted })
+  latest.current = { nodes, selected, open, pending, wanted }
   // Where a running move ends; the viewport itself is still on the way there.
   const goal = useRef<{ view: View; until: number } | null>(null)
   const revealing = useRef(false)
@@ -189,7 +191,9 @@ export function useView({ sceneKey, pending, open, nodes, selected, picked, addr
       const order = (latest.current.open ?? []).map(groupBox)
       const area = boxes.filter((n) => n.type === "area").sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)).at(-1)
       const view = area ? towards(current(), boxes, area, size) : whole(boxes, size)
-      const box = boxes.find((n) => n.id === latest.current.selected)
+      // A group asked for is where the picture starts anyway; a phase may lie outside of that.
+      const { selected, wanted } = latest.current
+      const box = boxes.find((n) => n.id === selected) ?? boxes.find((n) => n.type === "phase" && n.id === wanted?.box)
       move(box ? revealIn(view, box.rect, areaOf(boxes, box), size) : view, false)
       wish.current = null
     } else if (revealing.current && !arrived) {

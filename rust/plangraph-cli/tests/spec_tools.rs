@@ -98,7 +98,8 @@ fn spec_start_links_keeper_references_without_replacing_the_note() {
                     request,
                     json!({"base_seq": 43, "ops": [{"op": "edit", "key": "demo:SAMPLE", "fields": {
                         "design_ref": "docs/specs/SAMPLE.md",
-                        "note": "line one\nline two\nplan_source: plan.yaml#SAMPLE"
+                        "note": "line one\nline two\nplan_source: plan.yaml#SAMPLE",
+                        "replace_note": true
                     }}]})
                 );
             }

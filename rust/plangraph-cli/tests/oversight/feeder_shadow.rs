@@ -1,4 +1,4 @@
-use super::{fs, oversight, oversight_command};
+use super::{bus_client, fs, oversight, oversight_command};
 use serde_json::{json, Value};
 
 /// Compare a healthy and failed tick to real runs, including a missing fleet member.
@@ -101,6 +101,8 @@ fn feeder_shadow_alarm_clears_and_notifies_again() {
         .unwrap()
         .retain(|row| row["id"] == "code");
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
+    // A bus that takes no line, so that each one stays due and is logged.
+    bus_client(home, "#!/bin/sh\nexit 1\n");
 
     let now = chrono::Utc::now().timestamp();
     let shadow = json!([{"at":now-1,"host":"code","batches":[],"idle_slots":1,
@@ -210,12 +212,7 @@ fn feeder_shadow_reports_a_silent_unit_and_knows_permitted_starts() {
         ),
     );
     // A bus client that confirms each line: an unconfirmed urgent line stays open until sent.
-    let client = home.join(".local/bin");
-    fs::create_dir_all(&client).unwrap();
-    write_private_executable(
-        client.join("fleet-msg"),
-        "#!/bin/sh\necho 'sent 1f seq=1'\n",
-    );
+    bus_client(home, "#!/bin/sh\necho 'sent 1f seq=1'\n");
     let now = chrono::Utc::now().timestamp();
     let timer_since = |at: i64| {
         let at = chrono::DateTime::from_timestamp(at, 0).unwrap();

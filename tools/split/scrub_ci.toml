@@ -1323,6 +1323,18 @@ value_sha256 = "2d474f8f26c4fcc9d82168fab6bff3265b795ac6fcda45fb513411c07979fc8f
 why = "Rust test doc comment describing authorization checks against an already warmed snapshot"
 
 [[scrub.allow_value]]
+path = "deploy/systemd/plangraph-keeper.service"
+rule = "high-entropy"
+value_sha256 = "6e9c22e3774d2052d6bd7c2420627eaba97e7c1c710754aeee96198e2c900b99"
+why = "Public glibc allocator setting of the Keeper unit, not a secret"
+
+[[scrub.allow_value]]
+path = "rust/plangraph-cli/tests/keeper_unit.rs"
+rule = "high-entropy"
+value_sha256 = "6e9c22e3774d2052d6bd7c2420627eaba97e7c1c710754aeee96198e2c900b99"
+why = "Public glibc allocator setting of the Keeper unit, not a secret"
+
+[[scrub.allow_value]]
 path = "rust/plangraph-cli/tests/container_runner.rs"
 rule = "ipv4"
 value_sha256 = "9fee1dbd126b61ad5eb62f3d8f5e212f23c9b2e198dc972306821b4b2b9df745"

@@ -19,6 +19,8 @@ mod live_guard;
 mod live_host;
 #[path = "feeder_safety/placement.rs"]
 mod placement;
+#[path = "feeder_safety/records.rs"]
+mod records;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
@@ -26,10 +28,7 @@ use feeder_safety_support::{
     mechanical_args, tick_row, Feeder, CONFIG, FIXED_FACTS, JOURNAL, MARKER, RECEIPT, STATE,
 };
 use serde_json::{json, Value};
-use std::fs;
-use std::io::ErrorKind;
-use std::os::unix::fs::symlink;
-use std::process::Command;
+use std::{fs, io::ErrorKind, os::unix::fs::symlink, process::Command};
 
 const REVIEWS: &str = ".local/share/plangraph/handoffs/plan-order/reviews";
 

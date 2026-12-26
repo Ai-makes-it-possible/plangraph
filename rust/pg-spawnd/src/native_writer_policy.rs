@@ -1,9 +1,10 @@
 //! Writer-place accounting for readiness, placement and target admission.
 use pg_worker_core::host_profile::HostProfile;
+pub(crate) use pg_worker_core::hosts::{host_row, trusted_checkout};
 use serde_json::{json, Value};
 use std::{
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 /// Whether a record can still hold a writer place: it is running or waiting and has not ended.
@@ -12,13 +13,20 @@ pub(crate) fn may_hold_place(row: &Value) -> bool {
     matches!(row["status"].as_str(), Some("running" | "waiting")) && row["ended"].is_null()
 }
 
+/// Whether a record is a native writer's. Native writer launch required the implement role before
+/// records carried it, so a native-codex record that names no role is one.
+pub(crate) fn writer_record(row: &Value) -> bool {
+    row["run_kind"] == "native-codex"
+        && matches!(
+            row["role"].as_str(),
+            None | Some("implement" | "writer" | "fix")
+        )
+}
+
 /// Select locally owned native runs that currently occupy a writer place.
 pub(crate) fn live_writer(row: &Value) -> bool {
     may_hold_place(row)
-        && row["run_kind"] == "native-codex"
-        // Native writer launch required the implement role before records carried it.
-        && (row["role"].is_null()
-            || matches!(row["role"].as_str(), Some("implement" | "writer" | "fix")))
+        && writer_record(row)
         && row["writer_place_released"] != true
         && row["origin_receipt"] != true
         && row["overflow_remote"] != true
@@ -108,32 +116,6 @@ pub(crate) fn writer_places(profile: &Value, cores: &Value, total_mb: &Value) ->
     hardware_writer_places(cores, total_mb)
 }
 
-/// The registry row that `name` means, by id or alias in any case.
-pub(crate) fn host_row<'a>(registry: &'a Value, name: &str) -> Option<&'a Value> {
-    let name = name.to_lowercase();
-    let same = |id: &Value| id.as_str().is_some_and(|id| id.to_lowercase() == name);
-    registry["hosts"]
-        .as_array()?
-        .iter()
-        .find(|row| same(&row["id"]) || row["aliases"].as_array().into_iter().flatten().any(same))
-}
-
-/// `~` and `~/x` under `home`; any other path as it is.
-fn expand_home(path: &str, home: &Path) -> PathBuf {
-    match path.strip_prefix('~') {
-        Some("") => home.to_owned(),
-        Some(rest) if rest.starts_with('/') => home.join(&rest[1..]),
-        _ => PathBuf::from(path),
-    }
-}
-
-/// The product checkout that the registry's `self` names, whose host profiles are trusted.
-pub(crate) fn trusted_checkout(registry: &Value, home: &Path) -> Option<PathBuf> {
-    let own = host_row(registry, registry["self"].as_str()?)?;
-    let root = own["repos"]["plangraph"]["root"].as_str()?;
-    (!root.is_empty()).then(|| expand_home(root, home))
-}
-
 /// The registry row of `name` with the writer places of its profile in the trusted checkout,
 /// else in `fallback`; `None` when neither checkout is known.
 pub(crate) fn host_profile(
@@ -164,7 +146,7 @@ pub(crate) fn host_profile(
     decision(&json!({"path":path.to_str(),"profile":row}), "profile").map(Some)
 }
 
-/// Evaluate one request against compact readiness evidence or current target records.
+/// Evaluate a placement request or verify the fields to persist on a new native run.
 pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
     Ok(match action {
         "occupancy" => occupancy(request),
@@ -238,7 +220,17 @@ pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
             );
             match action {
                 "limit" => capped,
-                "record" => json!({"writer_places":places,"writer_capacity_scope":project}),
+                "record" => {
+                    let card = &request["card"];
+                    let mut record =
+                        json!({"writer_places":places,"writer_capacity_scope":project});
+                    if card.get("batch_exception").is_some() {
+                        let receipt = crate::native_batch_admission::owner_incident_receipt(card)?;
+                        record["batch_exception"] = receipt["batch_exception"].clone();
+                        record["batch_exception_count"] = receipt["batch_exception_count"].clone();
+                    }
+                    record
+                }
                 _ => {
                     // One rule, two reads. Admission reads each record in full as it judges it,
                     // so it is exact at that moment: a resume publishes `running` without the
@@ -368,6 +360,20 @@ mod tests {
             host_profile(&registry, None, away, None),
             Ok(Some(json!({})))
         );
+    }
+
+    #[test]
+    fn a_native_record_without_a_role_is_a_writer_and_a_review_record_is_not() {
+        for (mut row, writer) in [
+            (json!({"run_kind":"native-codex"}), true),
+            (json!({"run_kind":"native-codex","role":"fix"}), true),
+            (json!({"run_kind":"native-codex","role":"review"}), false),
+            (json!({"run_kind":"claude"}), false),
+        ] {
+            assert_eq!(writer_record(&row), writer, "{row}");
+            row["status"] = json!("running");
+            assert_eq!(live_writer(&row), writer, "{row}");
+        }
     }
 
     #[test]

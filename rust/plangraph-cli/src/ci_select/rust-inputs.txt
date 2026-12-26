@@ -21,6 +21,8 @@ src/plangraph/review/review_brief.md
 # pg-hook shadow tests replay the Python guard.
 tools/hooks/bash_guard.py
 tools/hooks/context_guard.py
+# The fleet launcher test runs the guard wrapper over a compacted transcript.
+tools/hooks/ctx_guard_session.py
 src/plangraph/routing_errors.py
 # pg-hook runs the SendMessage hook commands it registers.
 .claude/settings.json
@@ -30,6 +32,7 @@ src/plangraph/routing_errors.py
 .plangraph/work-mode.json
 # plangraph-cli devstack_script runs the dev stack script against fake tools.
 tools/devstack.sh
+deploy/earlyoom/avoid.regex
 deploy/feeder/**
 # The Omnigraph bootstrap fixture embeds both entry points.
 deploy/bootstrap.ps1
@@ -99,6 +102,7 @@ src/plangraph/routing_support/opencode_render.py
 src/plangraph/routing_support/resolver.py
 configuration/opencode/providers.json
 configuration/rust_build.toml
+configuration/settings-page.toml
 src/plangraph/settings.py
 .github/workflows/**
 .github/actions/bounded-step/action.yml
@@ -255,7 +259,9 @@ tools/preflight_private_scrub.py
 deploy/omniroute/lib/invoke-go-gate.ps1
 deploy/omniroute/clients/*.jsonc
 deploy/omniroute/clients/models.md
-# plangraph-cli owner_web tests read the proxy files and the example configuration.
+# plangraph-cli owner_web tests read the proxy files, example configuration and profile contract.
+capabilities.d/WEB-LOGIN-AND-USER-PROFILES.toml
+docs/specs/WEB-LOGIN-AND-USER-PROFILES.md
 deploy/keeper-proxy/docker-compose.yml
 deploy/keeper-proxy/README.md
 deploy/keeper-proxy/nginx.conf

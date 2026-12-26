@@ -1,0 +1,46 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "OWNER-ANSWER-REACHES-THE-AGENT-BY-ITSELF": {
+      "outcome": "A saved answer or a finished task reaches the session that asked by itself, within minutes, and the page shows how far it got.",
+      "read_set": [
+        "rust/plangraph-cli/src/owner_web/serve.rs",
+        "rust/plangraph-cli/src/owner_web/store.rs",
+        "ui/src/data/owner.ts"
+      ],
+      "write_set": [
+        "capabilities.d/",
+        "changelog.d/",
+        "configuration/settings-page.toml",
+        "deploy/systemd/owner-web.toml.example",
+        "docs-map.d/",
+        "docs/keeper-operations.md",
+        "docs/owner-web.md",
+        "docs/pass-command.md",
+        "docs/settings-page.md",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/owner_web/",
+        "rust/plangraph-cli/src/pass/",
+        "rust/plangraph-cli/tests/owner_web.rs",
+        "rust/plangraph-cli/tests/owner_web/",
+        "rust/plangraph-cli/tests/pass_cmd.rs",
+        "ui/src/",
+        "ui/tests/"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/",
+        "rust/pg-spawnd/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web --test pass_cmd && npm --prefix ui run typecheck",
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 150000
+    }
+  }
+}

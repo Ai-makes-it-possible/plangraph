@@ -1,6 +1,7 @@
 // What the reader's own hand does to a move of the graph.
 import type { Locator, Page } from "@playwright/test"
 import { chained, item, plan } from "./support/fixtures.ts"
+import { endGraphDrag } from "./support/graph-drag.ts"
 import { moving, painted, still, viewOf } from "./support/painted.ts"
 import { expect, test, type App } from "./support/test.ts"
 
@@ -16,7 +17,7 @@ test("a drag takes over from a move that has not ended", async ({ app, page }) =
     await page.mouse.move(view.x + 6, view.y + view.height - 6)
     await page.mouse.down()
     await page.mouse.move(view.x + 206, view.y + view.height - 106)
-    await page.mouse.up()
+    await endGraphDrag(page)
   }
   /** Where a box lies from the middle of the graph. */
   const offset = () =>
@@ -141,7 +142,7 @@ async function nudge(page: Page, up = 40, right = 40) {
   await page.mouse.move(view.x + 6, view.y + view.height - 6)
   await page.mouse.down()
   await page.mouse.move(view.x + 6 + right, view.y + view.height - 6 - up)
-  await page.mouse.up()
+  await endGraphDrag(page)
 }
 
 const card = (page: Page, phase: string) => page.locator(`[data-testid="phase-node"][data-phase="${phase}"]`)

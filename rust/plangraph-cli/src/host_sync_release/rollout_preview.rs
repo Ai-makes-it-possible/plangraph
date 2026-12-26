@@ -53,6 +53,10 @@ impl Cycle<'_> {
             );
         }
         self.trace(
+            "PLAN controller-programs",
+            "verify the installed plangraph and pg-spawnd digests and the probe path",
+        );
+        self.trace(
             "PLAN freshness",
             format!("verify HEAD and refreshed origin/main match {}", self.sha),
         );
