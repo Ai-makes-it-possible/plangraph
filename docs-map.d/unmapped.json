@@ -564,8 +564,6 @@
   "rust/plangraph-cli/src/fast_check_selector.rs",
   "rust/plangraph-cli/src/fast_check_target_tests.rs",
   "rust/plangraph-cli/src/fast_checks_busy_tests.rs",
-  "rust/plangraph-cli/src/feeder/adapters.rs",
-  "rust/plangraph-cli/src/feeder/adapters/http.rs",
   "rust/plangraph-cli/src/feeder/attempts.rs",
   "rust/plangraph-cli/src/feeder/capacity.rs",
   "rust/plangraph-cli/src/feeder/deadline.rs",

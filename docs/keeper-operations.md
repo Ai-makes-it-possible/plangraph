@@ -340,9 +340,9 @@ publication, idle inputs and render age.
 Each configured HTTP snapshot request emits `snapshot_serve_timing`. Each
 file attempt emits `snapshot_file_timing`. Both include `outcome`, `view`,
 `cache`, `serve_ms`, `hold_ms`, `build_ms`, `encode_ms` and `bytes`.
-The new records contain fixed labels and numeric fields. Skipped work
-contributes zero. The existing writer and request timings still attribute
-capture, encoding, signing and file replacement when those steps run.
+On HTTP, `bytes` counts the response body in its wire encoding, named by
+`encoding=gzip` or `encoding=identity`. Skipped work contributes zero.
+Writer and request timings attribute capture, encoding, signing and replacement.
 An isolated snapshot reader that loses its database session returns 503
 and records the usual request failure line. On a file write it fails only
 that attempt and Keeper stays up. A failed background write is

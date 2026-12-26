@@ -4,7 +4,7 @@ use super::deadline::{deadlines, request_limit, source_deadline, work_deadline, 
 use super::*;
 use pg_worker_core::host_command::capture_until;
 use std::fs;
-use std::io::{self, Seek, Write};
+use std::io;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -285,6 +285,7 @@ const CURL_NOT_CONNECTED: [i32; 5] = [5, 6, 7, 35, 60];
 /// curl ends with these on a URL it cannot use.
 const CURL_BAD_URL: [i32; 2] = [1, 3];
 
+/// Send a Keeper request and preserve the feeder's transport error classification.
 fn post(
     env: &Env,
     verb: &str,
@@ -293,12 +294,13 @@ fn post(
     end: Option<Instant>,
 ) -> Result<Value, CallError> {
     let mut started = false;
-    let out =
-        run_curl(env, verb, body, max_time_secs, end, &mut started).map_err(|error| CallError {
+    let out = http::keeper_request(env, verb, body, max_time_secs, end, &mut started).map_err(
+        |error| CallError {
             sent: started,
             fault: !started && error != DEADLINE,
             error,
-        })?;
+        },
+    )?;
     let failed = |sent, fault, error| Err(CallError { sent, fault, error });
     match out.status.code() {
         Some(0) => http_response(&out.stdout, verb).or_else(|error| failed(true, false, error)),
@@ -317,65 +319,6 @@ fn post(
             format!("keeper request failed: curl {status}", status = out.status),
         ),
     }
-}
-
-/// Run one request; `started` says whether curl ran at all.
-fn run_curl(
-    env: &Env,
-    verb: &str,
-    body: Option<Value>,
-    max_time_secs: u32,
-    end: Option<Instant>,
-    started: &mut bool,
-) -> Result<std::process::Output, String> {
-    let now = Instant::now();
-    let max_time_secs = match end {
-        Some(end) => request_limit(end, now, max_time_secs).ok_or(DEADLINE)?,
-        None => max_time_secs,
-    };
-    let url = env.get("PG_URL").ok_or("PG_URL missing")?;
-    let path = env.get("PG_TOKEN_FILE").ok_or("PG_TOKEN_FILE missing")?;
-    let token = fs::read_to_string(path).map_err(|_| "keeper token file unreadable")?;
-    let token = token.trim();
-    if token.is_empty()
-        || !token
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.=+/".contains(&b))
-    {
-        return Err("invalid keeper token".into());
-    }
-    let config = format!("header = \"Authorization: Bearer {token}\"\n");
-    let mut input = tempfile::tempfile().map_err(|_| "keeper request failed")?;
-    input
-        .write_all(config.as_bytes())
-        .and_then(|_| input.rewind())
-        .map_err(|_| "keeper request failed")?;
-    let mut cmd = Command::new("curl");
-    cmd.envs(env);
-    cmd.args([
-        "--disable",
-        "--silent",
-        "--max-time",
-        &max_time_secs.to_string(),
-        "--proto",
-        "=http,https",
-        "--config",
-        "-",
-        "--write-out",
-        "\n%{http_code}\n%{content_type}\n%{size_download}",
-    ])
-    .arg(format!("{}/v1/{verb}", url.trim_end_matches('/')))
-    .stdin(input);
-    if let Some(body) = body {
-        cmd.args([
-            "--header",
-            "Content-Type: application/json",
-            "--data",
-            &body.to_string(),
-        ]);
-    }
-    let window = end.map(|end| (end, end));
-    capture_until(&mut cmd, window, started, false, Ok).map_err(command_error)
 }
 
 mod launching;
