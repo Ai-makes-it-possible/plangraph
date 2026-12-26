@@ -1,5 +1,7 @@
 #![cfg(unix)]
 //! Each launch path gives the worktree it starts in hooks that run on a real push.
+#[path = "writer_hooks_push/changelog.rs"]
+mod changelog;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
@@ -21,6 +23,12 @@ const PRIVATE_WORD: &str = "zebraquartz";
 /// Stand in for the legacy hook: run the policy check the real one hands to `plangraph`.
 #[test]
 fn delegate_checks_the_pushed_rows() {
+    if let Some(arguments) = std::env::var_os("PG_FIXTURE_DOCS_ARGS") {
+        let arguments = std::env::split_paths(&arguments)
+            .map(|part| part.into_os_string().into_string().unwrap())
+            .collect::<Vec<_>>();
+        std::process::exit(pg_hook::pre_push::run(&arguments));
+    }
     if std::env::var_os("PG_FIXTURE_DELEGATE").is_none() {
         return;
     }
@@ -116,7 +124,8 @@ impl Fixture {
         write_ready_executable(
             tools.join("cargo"),
             format!(
-                "#!/bin/sh\nif [ -n \"${{PG_FIXTURE_CARGO_LOG:-}}\" ]; then printf '%s\\n' \"$1\" >> \"$PG_FIXTURE_CARGO_LOG\"; fi\n\
+                "#!/bin/sh\nif [ \"$1\" = run ]; then\n  [ \"$5\" = \"$PG_FIXTURE_MANIFEST\" ] || exit 97\n  printf 'wrapper checkout policy ran\\n'\n  exit 0\nfi\n\
+                 if [ -n \"${{PG_FIXTURE_CARGO_LOG:-}}\" ]; then printf '%s\\n' \"$1\" >> \"$PG_FIXTURE_CARGO_LOG\"; fi\n\
                  case \"$*\" in\n*pg-hook*) name=commit-msg built='{}' ;;\n\
                  *) name=pg-policy built='{}' ;;\nesac\n\
                  printf '{{\"reason\":\"compiler-artifact\",\"target\":{{\"name\":\"%s\",\"kind\":[\"bin\"]}},\"executable\":\"%s\"}}\\n' \"$name\" \"$built\"\n",
@@ -129,7 +138,9 @@ impl Fixture {
             format!(
                 r#"#!/bin/sh
 case "$2:$PG_FIXTURE_SCENARIO" in
---changelog-docs:*) exec "$3" "$4" --base "$5" --head "$6" --warn-only ;;
+--changelog-docs:older-cli) printf 'usage: plangraph pre-push-open-pr REMOTE_REF REMOTE_OID MAIN HEAD\n' >&2; exit 2 ;;
+--changelog-docs:*) PG_FIXTURE_DOCS_ARGS="$2:$3:$4:$5:$6" exec "$PG_FIXTURE_TEST" --exact {DELEGATE} --nocapture ;;
+--prepared-changelog-docs:*) PG_FIXTURE_DOCS_ARGS="$2:$3:$4" exec "$PG_FIXTURE_TEST" --exact {DELEGATE} --nocapture ;;
 *:tampered) [ "$2" = --managed-policy-version ] || exec "$PG_FIXTURE_TEST" --ignored --exact alter_prepared_policy ;;
 esac
 printf '%s\n' '{}'
@@ -147,6 +158,11 @@ case "$PG_FIXTURE_SCENARIO:$4" in
 esac
 if [ "$PG_FIXTURE_SCENARIO:$1:${{2##*/}}" = size-timeout:-I:check_file_size.py ]; then
     exec sleep 120
+fi
+if [ "${{1##*/}}" = preflight.py ]; then
+    [ -z "${{PG_CHANGELOG_DOCS_BIN+x}}" ] || {{ printf 'checker leaked into preflight\n' >&2; exit 97; }}
+    git init -q "$PG_FIXTURE_FOREIGN" && cd "$PG_FIXTURE_FOREIGN" || exit 97
+    exec "$PG_FIXTURE_PYTHON" "$PG_FIXTURE_WRAPPER"
 fi
 exec "$PG_FIXTURE_PYTHON" "$@"
 "#
@@ -290,99 +306,6 @@ fn a_native_writer_worktree_installs_hooks_for_itself_only() {
     };
     assert!(setting(&worktree));
     assert!(!setting(&host));
-}
-
-/// Replay the protected legacy hook through the installed managed entry point.
-#[test]
-fn installed_hook_reuses_policy_for_the_changelog_warning() {
-    let hook = include_str!("../../../tools/hooks/pre-push");
-    // Use the same refusal handler with a shorter file-size deadline.
-    let legacy = hook.replacen("text=True, timeout=60)", "text=True, timeout=2)", 1);
-    assert_ne!(hook, legacy);
-    let fixture = Fixture::with_legacy(
-        legacy.as_bytes(),
-        &[
-            (
-                "tools/check_file_size.py",
-                include_bytes!("../../../tools/check_file_size.py"),
-            ),
-            (
-                "tools/check_changelog_docs.py",
-                include_bytes!("../../../tools/check_changelog_docs.py"),
-            ),
-        ],
-    );
-    let root = fixture.clone("clone");
-    write(&root.join("note.txt"), b"Fixture note.\n");
-    run(&root, &["add", "note.txt"]);
-    run(
-        &root,
-        &[
-            "commit",
-            "-qm",
-            "note\n\nPlan-Item: plangraph:TEST\nWriter: codex/test",
-        ],
-    );
-    writer_hooks::arm(&root, &fixture.registry, fixture.cargo()).unwrap();
-
-    let policy = fixture.root.join("policy");
-    write_ready_executable(
-        &policy,
-        b"#!/bin/sh\n[ \"$1\" = --check-changelog-docs ] || exit 98\n[ \"$PG_FIXTURE_SCENARIO\" != docs-timeout ] || exec sleep 120\nprintf 'prepared changelog policy ran\\n'\n",
-    );
-    let override_policy = fixture.root.join("override-policy");
-    write_ready_executable(
-        &override_policy,
-        b"#!/bin/sh\nprintf 'caller policy ran\\n'\n",
-    );
-    let cargo_log = fixture.root.join("cargo.log");
-    let push = |scenario: &str, override_policy: Option<&Path>| {
-        fs::write(&cargo_log, []).unwrap();
-        let mut push = fixture.push_command(&root);
-        for key in ["PG_POLICY_BIN", "PG_CHANGELOG_DOCS_BIN"] {
-            if let Some(policy) = override_policy {
-                push.env(key, policy);
-            } else {
-                push.env_remove(key);
-            }
-        }
-        let output = push
-            .args([
-                "push",
-                "origin",
-                &format!("HEAD:refs/heads/batch-{scenario}"),
-            ])
-            .env("PG_FIXTURE_CARGO_LOG", &cargo_log)
-            .env("PG_FIXTURE_SCENARIO", scenario)
-            .output()
-            .unwrap();
-        assert_eq!(fs::read_to_string(&cargo_log).unwrap(), "build\n");
-        output
-    };
-    for (scenario, success, expected) in [
-        ("ordinary", true, "prepared changelog policy ran"),
-        ("override", true, "prepared changelog policy ran"),
-        (
-            "docs-timeout",
-            true,
-            "warning: check-changelog-docs: command timed out",
-        ),
-        ("tampered", true, "missing or stale protected policy"),
-        (
-            "size-timeout",
-            false,
-            "pre-push: subprocess timeout: push refused",
-        ),
-    ] {
-        let override_policy = (scenario == "override").then_some(override_policy.as_path());
-        let output = push(scenario, override_policy);
-        let diagnostics = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.success(), success, "{diagnostics}");
-        assert!(diagnostics.contains(expected), "{diagnostics}");
-        for unexpected in ["caller policy ran", "tampered policy ran"] {
-            assert!(!diagnostics.contains(unexpected), "{diagnostics}");
-        }
-    }
 }
 
 /// Replace the staged executable after preparation and before the advisory step.

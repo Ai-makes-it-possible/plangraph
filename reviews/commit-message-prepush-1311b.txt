@@ -1,0 +1,10 @@
+Scope prepared changelog policy to the pre-push advisory
+
+Route the advisory through the Rust entry point for current and older
+protected hooks. Keep policy selection out of preflight and preserve the
+supplied wrapper for the unprepared check. Report older CLI compatibility
+and exercise both the advisory and file-size deadlines in the push fixture.
+
+Plan-Item-Part: plangraph:PRE-PUSH-WARN-ONLY-CHANGELOG-CHECK-REFUSES-ON-A-COLD-BUILD
+Python-Edit: port pre-push-open-pr
+Writer: gpt-6.2-sol prepush-1311 (codex)

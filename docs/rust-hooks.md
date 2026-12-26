@@ -81,8 +81,9 @@ pre-push hook with a committed source cap of 1,000 lines in the temporary
 repository. The hook accepts a 1,000-line source file and refuses a 1,001-line
 source file at that cap, even when the pushing checkout exempts the larger file.
 The managed hook runs the warn-only changelog check in Rust and uses the prepared policy after verifying its record and digest.
-The installed hook sets the legacy wrapper's binary selection. The Rust child warns on timeout within the legacy hook's 60-second limit.
-Standalone hook fixtures supply a prebuilt policy through the compatibility wrapper.
+For the older protected hook, the managed hook stages a private sibling copy with its advisory call routed through the same Rust entry point.
+The checker selection is local to the advisory call. Preflight uses its own environment, and a standalone wrapper resolves policy beside the wrapper.
+The Rust child warns on timeout within the older hook's 60-second limit. A managed push warns when the installed CLI predates the advisory entry point.
 
 The `git_install` pre-push fixture holds a managed target's exclusive lease and sets
 `PLANGRAPH_CARGO_LEASE_WAIT_SECS=1`, so the hook's refusal of a held lease is seen after one

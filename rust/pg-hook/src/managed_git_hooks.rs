@@ -2,7 +2,7 @@
 use pg_hook::pre_push::{self, MANAGED_POLICY, MANAGED_REMOTE};
 use pg_worker_core::writer_publish;
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsStr,
     fs,
     io::{Read, Seek, Write},
     path::{Path, PathBuf},
@@ -14,9 +14,19 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const CUSTOM_COMMIT: &str = "custom-commit-msg";
 const CUSTOM_PUSH: &str = "custom-pre-push";
 const INPUT_LIMIT: u64 = 1024 * 1024;
-const DOCS_BIN: &str = "PG_CHANGELOG_DOCS_BIN";
-// Leave time for the wrapper to return before the protected legacy hook's 60-second timeout.
-const DOCS_LIMIT: Duration = Duration::from_secs(55);
+const DOCS_CALL: &str = "\"pre-push-open-pr\", \"--changelog-docs\"";
+const OLD_DOCS_CALL: &str = concat!(
+    "    r = subprocess.run(\n",
+    "        [PYTHON, str(CHANGELOG_DOCS), \"--base\", base, \"--head\", head, \"--warn-only\"],\n",
+    "        capture_output=True,\n",
+    "        text=True,\n",
+    "        timeout=60,\n",
+    "    )\n",
+    "    if r.stdout:\n",
+    "        sys.stderr.write(r.stdout)\n",
+    "    if r.stderr:\n",
+    "        sys.stderr.write(r.stderr)\n",
+);
 
 /// Check the installed hook name without resolving the executable link.
 pub(super) fn invoked_as(name: &str) -> bool {
@@ -221,14 +231,6 @@ pub(super) fn custom_commit() -> Result<()> {
 /// Warm protected policy before letting the legacy pre-push invoke its bounded Rust child.
 pub(super) fn push() -> Result<i32> {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
-    if let [mode, flags @ ..] = arguments.as_slice() {
-        if mode == "--check-changelog-docs" {
-            return changelog_docs(flags);
-        }
-        if mode == "--check-prepared-changelog-docs" {
-            return prepared_changelog_docs(flags);
-        }
-    }
     let [remote, _] = arguments.as_slice() else {
         return Err("invalid pre-push invocation".into());
     };
@@ -243,12 +245,17 @@ pub(super) fn push() -> Result<i32> {
     }
     let rows = std::str::from_utf8(&input)?;
     let mut updates = Vec::new();
+    let mut has_updates = false;
     for row in rows.lines() {
         let fields: Vec<_> = row.split_ascii_whitespace().collect();
         let [_, head, destination, _] = fields.as_slice() else {
             return Err("invalid pre-push ref record".into());
         };
-        if pre_push::managed_destination(destination) && !head.bytes().all(|byte| byte == b'0') {
+        if head.bytes().all(|byte| byte == b'0') {
+            continue;
+        }
+        has_updates = true;
+        if pre_push::managed_destination(destination) {
             updates.push((*destination, *head));
         }
     }
@@ -284,23 +291,40 @@ pub(super) fn push() -> Result<i32> {
     if custom.is_file() && replay(Command::new(custom).args(&arguments), &input)? != 0 {
         return Err("custom pre-push hook refused".into());
     }
-    let mut legacy = if let Some(preparation) = &prepared {
+    let hook = prepared.as_ref().map_or_else(
+        || repo.join("tools/hooks/pre-push"),
+        |preparation| preparation.legacy_hook(),
+    );
+    let adapted = if prepared.is_some() {
+        adapt_legacy_advisory(&hook)?
+    } else {
+        None
+    };
+    if has_updates
+        && hook.parent().and_then(Path::parent).is_some_and(|tools| {
+            tools.join("check_changelog_docs.py").is_file()
+                && (adapted.is_some()
+                    || fs::read_to_string(&hook).is_ok_and(|source| source.contains(DOCS_CALL)))
+        })
+    {
+        warn_if_older_cli(&repo);
+    }
+    let mut legacy = if prepared.is_some() {
         let python = writer_publish::python_interpreter(&repo, None)?;
         let mut command = Command::new(python);
         command
             .args(["-E", "-s", "-B"])
-            .arg(preparation.legacy_hook());
+            .arg(adapted.as_ref().map_or(hook.as_path(), |file| file.path()));
         command
     } else {
-        Command::new(repo.join("tools/hooks/pre-push"))
+        Command::new(hook)
     };
     legacy
         .args(&arguments)
         .env_remove(MANAGED_REMOTE)
         .env_remove(MANAGED_POLICY)
         .env_remove("PG_POLICY_BIN")
-        // Protected legacy hooks select the Rust step through the compatibility wrapper.
-        .env(DOCS_BIN, std::env::current_exe()?)
+        .env_remove("PG_CHANGELOG_DOCS_BIN")
         .env(MANAGED_REMOTE, remote);
     if let Some(preparation) = &prepared {
         legacy.env(MANAGED_POLICY, preparation.record());
@@ -308,51 +332,47 @@ pub(super) fn push() -> Result<i32> {
     replay(&mut legacy, &input)
 }
 
-/// Apply the advisory deadline without changing the status of strict wrapper callers.
-fn changelog_docs(flags: &[OsString]) -> Result<i32> {
-    let warn_only = matches!(flags, [base, _, head, _, warn]
-        if base == "--base" && head == "--head" && warn == "--warn-only");
-    if warn_only && std::env::var_os(MANAGED_POLICY).is_some() {
-        return Ok(pre_push::warn_changelog_docs(
-            Command::new(std::env::current_exe()?)
-                .arg("--check-prepared-changelog-docs")
-                .args(flags),
-            DOCS_LIMIT,
-        ));
-    }
-    // An unprepared checkout, or a later preflight checker, uses its usual policy.
-    let repo = std::env::current_dir()?;
-    let python = writer_publish::python_interpreter(&repo, None)?;
-    let mut command = Command::new(python);
-    command
-        .arg(repo.join("tools/check_changelog_docs.py"))
-        .args(flags)
-        .env_remove(DOCS_BIN);
-    if warn_only {
-        return Ok(pre_push::warn_changelog_docs(&mut command, DOCS_LIMIT));
-    }
-    let status = command.status()?;
-    Ok(status.code().unwrap_or(1))
+/// Replay the older protected hook with the installed advisory call beside its original imports.
+fn adapt_legacy_advisory(hook: &Path) -> Result<Option<tempfile::NamedTempFile>> {
+    let source = fs::read_to_string(hook)?;
+    let Some((before, after)) = source.split_once(OLD_DOCS_CALL) else {
+        return Ok(None);
+    };
+    let call = include_str!("../../../tools/hooks/pre-push")
+        .lines()
+        .find(|line| line.contains(DOCS_CALL))
+        .ok_or("installed advisory call is unavailable")?;
+    let mut staging = tempfile::Builder::new()
+        .prefix(".pg-pre-push-")
+        .tempfile_in(hook.parent().ok_or("legacy hook has no directory")?)?;
+    writeln!(staging, "{before}{call}")?;
+    staging.write_all(after.as_bytes())?;
+    Ok(Some(staging))
 }
 
-/// Verify the private record and run policy within the same advisory deadline.
-fn prepared_changelog_docs(flags: &[OsString]) -> Result<i32> {
-    let repo = std::env::current_dir()?;
-    let base = writer_publish::resolve_protected_base(&repo)?;
-    let record = std::env::var_os(MANAGED_POLICY).ok_or("missing protected policy record")?;
-    let policy = writer_publish::prepared_policy_executable(&repo, &base, Path::new(&record))?;
-    let mut command = Command::new(policy);
-    command
-        .arg("--check-changelog-docs")
-        .args(flags)
-        .env("GIT_NO_REPLACE_OBJECTS", "1");
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        Err(command.exec().into())
+/// Explain an advisory skip when the installed CLI still recognizes only the older modes.
+fn warn_if_older_cli(repo: &Path) {
+    let Ok(python) = writer_publish::python_interpreter(repo, None) else {
+        return;
+    };
+    // A supported command runs Python on empty stdin, including the first implementation of the mode.
+    let result = pg_worker_core::host_command::capture_with_environment(
+        launcher_command("plangraph")
+            .args(["pre-push-open-pr", "--changelog-docs"])
+            .arg(python)
+            .args(["-", "", ""])
+            .env_remove(MANAGED_POLICY)
+            .stdin(Stdio::null()),
+        Duration::from_secs(5),
+    );
+    if result.is_ok_and(|out| {
+        out.status.code() == Some(2)
+            && out
+                .stderr
+                .starts_with(b"usage: plangraph pre-push-open-pr ")
+    }) {
+        eprintln!("pre-push: changelog and docs check skipped: installed plangraph lacks --changelog-docs");
     }
-    #[cfg(not(unix))]
-    Ok(command.status()?.code().unwrap_or(1))
 }
 
 /// Match the legacy hook's Cargo bin lookup for non-login shells.
