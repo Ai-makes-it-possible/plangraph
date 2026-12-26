@@ -12,6 +12,25 @@ impl Inbox {
         }
     }
 
+    /// The liveness producer calls once per episode, rearming the same open finding.
+    pub(in crate::oversight) fn owe_episode(
+        &mut self,
+        reading: &super::Reading<'_>,
+        subject: &str,
+    ) {
+        let key = reading.key(subject);
+        if let Some(finding) = self
+            .findings
+            .values_mut()
+            .find(|row| row.is_open() && reading.applies_to(row) && row.key == key)
+        {
+            finding.ack = None;
+            finding.owed = true;
+            finding.owed_since = Some(reading.now);
+            finding.touch();
+        }
+    }
+
     /// Whether the line of a finding may still be sent: not once it closed or was acknowledged.
     pub fn wants(&self, id: &str) -> bool {
         let found = self.findings.get(id);

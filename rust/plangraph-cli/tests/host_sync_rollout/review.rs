@@ -1,12 +1,12 @@
 use super::*;
 
-/// Read current findings through the attended inbox CLI.
+/// Read current findings through the overseer inbox CLI.
 pub(super) fn open_findings(fixture: &Fixture) -> Vec<Value> {
     let output = fixture.command(&[
         "oversight",
         "inbox",
         "--role",
-        "attended-impl",
+        "overseer",
         "--json",
         "--open",
     ]);

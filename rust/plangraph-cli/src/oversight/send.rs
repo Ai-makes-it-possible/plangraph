@@ -2,7 +2,7 @@
 use super::collect::REMOTE_TIMEOUT;
 use super::finding::Finding;
 use super::inbox::{entries, private_dirs, read_json, Store};
-use super::outbox::{deliver, live, CANNOT_START};
+use super::outbox::{deliver, live, CANNOT_START, DEFERRED};
 use super::runner::Runtime;
 use crate::atomic;
 use pg_worker_core::bus_receipt::receipt_id;
@@ -17,8 +17,8 @@ mod reports;
 pub(super) use reports::record_unrecorded;
 use reports::{report_client, report_missing_session};
 
-/// No send of a run ends later than this after its start; the unit stops it after 90 s.
-pub(super) const RUN_LIMIT: Duration = Duration::from_secs(75);
+/// Time for session resolution and delivery after the checks and their lock.
+pub(super) const DELIVERY_LIMIT: Duration = Duration::from_secs(75);
 /// The folder, inside the spool, where the client writes the one line of a send.
 pub(super) const STAGING: &str = "oversight";
 
@@ -53,7 +53,10 @@ pub(super) fn delivery(
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
         Err(error) => return Err(error.to_string()),
     };
-    discard_legacy_copies(spool)?;
+    let cleanup = discard_legacy_copies(spool);
+    if let Err(error) = &cleanup {
+        log(&format!("NOTIFY-CLEANUP {error}"));
+    }
     let program = crate::fleet_client::path(&runtime.home, &runtime.env).unwrap_or_else(|error| {
         // A config that cannot be read must not silence the lines that say so.
         log(&format!(
@@ -68,11 +71,11 @@ pub(super) fn delivery(
     }
     let mut stopped = None;
     let site = crate::site::config::SiteConfig::load(&runtime.home).unwrap_or_default();
-    let overseer = site.oversight.overseer_role;
+    let overseer = site.oversight.role();
     let session = waiting
         .iter()
         .any(|line| line.to.iter().any(|role| role == "overseer"))
-        .then(|| crate::fleet_client::live_overseer(&runtime.home, &runtime.env, &overseer, end));
+        .then(|| crate::fleet_client::live_overseer(&runtime.home, &runtime.env, overseer, end));
     let mut route_env = runtime.env.clone();
     let mut projected = None;
     let session = session.map(|result| {
@@ -83,7 +86,7 @@ pub(super) fn delivery(
                 .filter(|value| !value.is_empty())
             {
                 projected =
-                    crate::fleet_client::live_inventory(Path::new(inventory), &overseer, &target)?;
+                    crate::fleet_client::live_inventory(Path::new(inventory), overseer, &target)?;
                 if let Some(inventory) = &projected {
                     route_env.insert(
                         "FLEET_MSG_INVENTORY".into(),
@@ -95,19 +98,9 @@ pub(super) fn delivery(
         })
     });
     let missing_session = session.as_ref().and_then(|result| result.as_ref().err());
-    report_missing_session(store, runtime, now, missing_session, &overseer)?;
+    report_missing_session(store, runtime, now, missing_session, overseer)?;
 
-    let mut addressed = waiting.clone();
-    if let Some(Ok(target)) = &session {
-        for line in &mut addressed {
-            for role in &mut line.to {
-                if role == "overseer" {
-                    role.clone_from(target);
-                }
-            }
-        }
-    }
-    let mut bus = bus(&program, spool, &route_env, &addressed, end);
+    let mut bus = bus(&program, spool, &route_env, end);
     let send = |role: &str, message: &str| {
         let target = match (role, &session) {
             ("overseer", Some(Ok(target))) => target.as_str(),
@@ -126,7 +119,7 @@ pub(super) fn delivery(
     let left: Vec<_> = store.read()?.still_owed(&runtime.host, &[]);
     let why = stopped.as_deref();
     report_client(store, runtime, now, &program, why, &left, log)?;
-    if why.is_none() {
+    if why.is_none() && cleanup.is_ok() {
         drain(&program, spool, &runtime.env, end);
     }
     Ok(Some(unrecorded))
@@ -179,29 +172,19 @@ fn remove_copy(path: &Path) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-/// The sender of one run's urgent lines. No send ends after `end`: a recipient gets at most
-/// the limit of one command, and no more than its share of what is left among those to come.
+/// Give each cause its own full command limit, or leave it due for the next run.
 pub(super) fn bus<'a>(
     program: &'a Path,
     spool: &'a Path,
     env: &'a BTreeMap<String, String>,
-    urgent: &[Finding],
     end: Instant,
 ) -> impl FnMut(&str, &str) -> Result<(), String> + 'a {
-    let recipients = urgent.iter().flat_map(|finding| finding.to.iter().cloned());
-    let mut waiting: BTreeSet<String> = recipients.collect();
-    let mut budgets = BTreeMap::<String, Duration>::new();
     move |role, message| {
-        let budget = budgets.entry(role.to_owned()).or_insert_with(|| {
-            let to_come = u32::try_from(waiting.len().max(1)).unwrap_or(u32::MAX);
-            waiting.remove(role);
-            let share = end.saturating_duration_since(Instant::now()) / to_come;
-            share.min(REMOTE_TIMEOUT)
-        });
-        let began = Instant::now();
-        let result = push(program, spool, env, role, message, *budget, end);
-        *budget = budget.saturating_sub(began.elapsed());
-        result
+        // Include staging overhead before starting the command's own 8 s clock.
+        if end.saturating_duration_since(Instant::now()) < REMOTE_TIMEOUT + Duration::from_secs(1) {
+            return Err(DEFERRED.into());
+        }
+        push(program, spool, env, role, message, REMOTE_TIMEOUT, end)
     }
 }
 
@@ -242,6 +225,9 @@ fn push(
     end: Instant,
 ) -> Result<(), String> {
     let staging = attempt(spool)?;
+    if end.saturating_duration_since(Instant::now()) < limit {
+        return Err(DEFERRED.into());
+    }
     let reply = client(
         program,
         staging.path(),

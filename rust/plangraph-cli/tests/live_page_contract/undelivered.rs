@@ -2,14 +2,14 @@
 use super::{capture, deployment, fs, json, Command, Path, LIMIT};
 use std::io::{BufRead, BufReader, Write};
 
-/// The rows an attended session finds open in its inbox.
+/// The open rows in the overseer inbox.
 fn open_rows(root: &Path) -> Vec<serde_json::Value> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
     command.args([
         "oversight",
         "inbox",
         "--role",
-        "attended-impl",
+        "overseer",
         "--json",
         "--open",
     ]);

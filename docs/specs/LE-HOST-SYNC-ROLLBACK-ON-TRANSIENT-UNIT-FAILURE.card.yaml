@@ -45,7 +45,7 @@
       ],
       "exports": [
         "E1 B1 B2 B3 plangraph host-sync run [CONFIG]",
-        "E2 B3 B4 plangraph oversight inbox --role attended-impl --json --open",
+        "E2 B3 B4 plangraph oversight inbox --role overseer --json --open",
         "E3 B5 plangraph host-sync run --dry-run [CONFIG]",
         "X1 transient_unit_failure_keeps_candidate_release",
         "X2 reports_only_units_that_first_fail_after_activation",

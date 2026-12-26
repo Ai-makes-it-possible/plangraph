@@ -24,7 +24,7 @@ sync include it; it prints no row where there is nothing to name.
 
 | Component | Applies to | Check and apply |
 | --- | --- | --- |
-| `fleet-msg` | Registered hosts | Checks sender startup using local help output. On Unix, apply can link a missing launcher to the installed Plangraph CLI when the checkout client is present. Host sync supplies the standalone release binary. |
+| `fleet-msg` | Registered hosts | Checks sender startup using local help output. On Unix, apply can install a regular launcher from the Plangraph CLI when the checkout client is present. Host sync supplies the standalone release binary. |
 | `linux-packages` | Registered Linux hosts, including Linux under WSL | Checks the installed package state and the required executables on `PATH`. Apply requests the missing packages in one bounded, noninteractive apt transaction with the caller's privileges and checks the result. A busy package manager or failed transaction is retryable. |
 | `land-app` | `coding-vm` | Checks for `land_app.issuer` and a nonempty, owner-only regular file selected by `land_app.key_file` or its existing default. Setup inspects the key file's metadata. The operator provides both inputs. |
 | `keeper-dump-folder` | Hosts with the `keeper` deployment role or the `PG_KEEPER_BACKUP_DIR` setting on their registry entry | Checks that the configured folder is an owner-only directory on the intended drive. Apply creates a missing final directory with mode 0700. |

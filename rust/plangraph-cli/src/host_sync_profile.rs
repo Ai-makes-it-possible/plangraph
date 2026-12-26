@@ -391,7 +391,7 @@ fn serve_profile_honors_hand_writer_site_settings() {
 fn profile_report_does_not_propagate_a_broken_inbox() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
-    let inbox = home.join(".local/state/plangraph/oversight/inbox/attended-impl/open/fixture.json");
+    let inbox = home.join(".local/state/plangraph/oversight/inbox/overseer/open/fixture.json");
     fs::create_dir_all(inbox.parent().unwrap()).unwrap();
     fs::write(&inbox, "{").unwrap();
     let findings = vec!["fixture drift".into()];

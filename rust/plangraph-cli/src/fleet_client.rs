@@ -71,7 +71,12 @@ pub(crate) fn live_overseer(
     role: &str,
     end: Instant,
 ) -> Result<String, String> {
-    let mut resolver = Command::new(home.join(".local/bin/fleet-name"));
+    let local = home.join(".local/bin/fleet-name");
+    let mut resolver = if missing(&local).is_none() || !env.contains_key("PATH") {
+        Command::new(local)
+    } else {
+        Command::new("fleet-name")
+    };
     resolver.envs(env).env("HOME", home).arg(role);
     let output = pg_worker_core::host_command::capture_before(
         &mut resolver,
@@ -180,24 +185,48 @@ fn installed(home: &Path) -> PathBuf {
         .join(format!("fleet-msg{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// Supply the sender name from the installed CLI until host-sync installs its standalone binary.
+/// Supply a regular launcher that release publication and rollback can replace.
 #[cfg(unix)]
 pub(crate) fn setup_apply(home: &Path) -> Result<(), String> {
+    use std::fs;
+    use std::io::{self, ErrorKind};
+
     let wrapper = installed(home);
-    if wrapper.symlink_metadata().is_ok() {
-        return Ok(());
-    }
+    let cli = std::env::current_exe().map_err(|error| error.to_string())?;
+    let legacy = match fs::read_link(&wrapper) {
+        Ok(link) if link == cli || !wrapper.exists() => Some(link),
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) if error.kind() == ErrorKind::InvalidInput => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+    };
     let checkout = path(home, &environment())?;
     if let Some(error) = problem(&checkout) {
         return Err(error);
     }
-    std::fs::create_dir_all(home.join(".local/bin")).map_err(|error| error.to_string())?;
-    let cli = std::env::current_exe().map_err(|error| error.to_string())?;
-    match std::os::unix::fs::symlink(cli, &wrapper) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(error.to_string()),
-    }
+    let bin = home.join(".local/bin");
+    fs::create_dir_all(&bin).map_err(|error| error.to_string())?;
+    let publish = || -> io::Result<()> {
+        let mut input = fs::File::open(&cli)?;
+        let mut staged = tempfile::NamedTempFile::new_in(&bin)?;
+        io::copy(&mut input, staged.as_file_mut())?;
+        staged
+            .as_file()
+            .set_permissions(input.metadata()?.permissions())?;
+        staged.as_file().sync_all()?;
+        if let Some(link) = legacy {
+            // The release installer refuses links, so replacing this entry never follows it.
+            if fs::read_link(&wrapper).ok() == Some(link) {
+                staged.persist(&wrapper).map_err(|error| error.error)?;
+            }
+        } else if let Err(error) = staged.persist_noclobber(&wrapper) {
+            if error.error.kind() != ErrorKind::AlreadyExists {
+                return Err(error.error);
+            }
+        }
+        fs::File::open(&bin)?.sync_all()
+    };
+    publish().map_err(|error| error.to_string())
 }
 
 /// Name the host and sender when a no-send startup probe fails.

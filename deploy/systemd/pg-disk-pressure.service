@@ -3,7 +3,7 @@ Description=Sample free space and request worker disk cleanup during a build hol
 
 [Service]
 Type=oneshot
-LogLevelMax=notice
+# checks.always-failing uses info-level systemd success records for this unit.
 SyslogLevel=notice
 EnvironmentFile=-%h/.config/plangraph/plangraph.env
 EnvironmentFile=-%h/.config/plangraph/host-link.env

@@ -25,6 +25,13 @@ fn run() -> i32 {
     {
         return plangraph_cli::feeder::run_as_ssh(std::env::args_os().skip(1).collect());
     }
+    #[cfg(unix)]
+    if std::env::args_os()
+        .next()
+        .is_some_and(|name| std::path::Path::new(&name).file_name() == Some("fleet-msg".as_ref()))
+    {
+        return plangraph_cli::fleet_client::run(std::env::args_os().skip(1).collect());
+    }
     let mut native_args = std::env::args_os().skip(1);
     if native_args.next().as_deref() == Some(std::ffi::OsStr::new("genconfig")) {
         return pg_worker_core::host_projection_cli::run(native_args);

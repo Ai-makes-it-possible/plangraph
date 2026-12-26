@@ -222,6 +222,21 @@ fn setup_checks_the_alarm_sender_and_repairs_a_missing_launcher() {
     );
     assert!(setup("apply").status.success());
     assert!(setup("check").status.success());
+    let launcher = home.join(".local/bin/fleet-msg");
+    assert!(launcher.symlink_metadata().unwrap().file_type().is_file());
+    fs::remove_file(&launcher).unwrap();
+    std::os::unix::fs::symlink(home.join("missing-launcher"), &launcher).unwrap();
+    assert!(setup("apply").status.success());
+    assert!(launcher.symlink_metadata().unwrap().file_type().is_file());
+    let non_unicode = Command::new(&launcher)
+        .env_clear()
+        .env("HOME", home)
+        .arg("--help")
+        .arg(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"\xff"))
+        .output()
+        .unwrap();
+    assert!(non_unicode.status.success(), "{non_unicode:?}");
+    assert!(setup("check").status.success());
     pg_worker_core::executable_test_support::write_executable(&client, "#!/missing/interpreter\n");
     let broken = setup("check");
     assert_eq!(broken.status.code(), Some(1), "{broken:?}");

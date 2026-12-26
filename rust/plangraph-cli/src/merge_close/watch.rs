@@ -6,8 +6,7 @@ use super::{
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
-/// The proposal run's Keeper: no request starts or lasts past the pass budget. Every error stays
-/// what the Keeper or curl made it, and a spent budget reads as a timeout: the skip rule reads them.
+/// The proposal run's Keeper enforces the pass budget for both requests and replies.
 struct BudgetKeeper<'a> {
     env: &'a Env,
     max_time_secs: u32,
@@ -15,26 +14,35 @@ struct BudgetKeeper<'a> {
 }
 
 impl BudgetKeeper<'_> {
-    /// `None` once the budget is spent. Never zero: curl reads that as no limit at all.
+    /// A request needs at least one whole second. Curl treats zero as unlimited.
     fn limit(&self, now: Instant) -> Option<u32> {
         let left = self.deadline.saturating_duration_since(now);
         let seconds = left.as_secs().min(u64::from(self.max_time_secs));
         (seconds > 0).then_some(seconds as u32)
     }
-}
-
-impl Transport for BudgetKeeper<'_> {
-    fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
-        let max_time_secs = self.limit(Instant::now()).ok_or(KEEPER_TIMEOUT)?;
-        let result = SlowKeeper {
-            env: self.env,
-            max_time_secs,
-        }
-        .call_before(verb, body, Some(self.deadline));
+    /// Preserve transport errors received during the pass and reject every late reply.
+    fn bounded_call(
+        &self,
+        request: impl FnOnce(u32, Instant) -> Result<Value, String>,
+    ) -> Result<Value, String> {
+        let limit = self.limit(Instant::now()).ok_or(KEEPER_TIMEOUT)?;
+        let result = request(limit, self.deadline);
         if Instant::now() >= self.deadline {
             return Err(KEEPER_TIMEOUT.into());
         }
         result
+    }
+}
+
+impl Transport for BudgetKeeper<'_> {
+    fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+        self.bounded_call(|max_time_secs, deadline| {
+            SlowKeeper {
+                env: self.env,
+                max_time_secs,
+            }
+            .call_before(verb, body, Some(deadline))
+        })
     }
 }
 
@@ -85,8 +93,10 @@ fn reconcile_before(
         .ok_or("missing watcher alert state")?;
     let batch = proposals::batch(&report, count, alert)?;
     let text = batch.to_string();
+    let expired = std::cell::Cell::new(false);
     let check = || {
         if deadline.is_some_and(|end| Instant::now() >= end) {
+            expired.set(true);
             Err(std::io::Error::from(std::io::ErrorKind::TimedOut))
         } else {
             Ok(())
@@ -94,7 +104,7 @@ fn reconcile_before(
     };
     pg_worker_core::run::record_io::atomic_write_private_checked(state, text.as_bytes(), &check)
         .map_err(|err| {
-            if err.kind() == std::io::ErrorKind::TimedOut {
+            if expired.get() {
                 KEEPER_TIMEOUT.into()
             } else {
                 format!("write watcher state {}: {err}", state.display())
@@ -213,6 +223,44 @@ mod tests {
             deadline: Instant::now() + Duration::from_millis(900),
         };
         let result = reconcile_with(&keeper, &Ready, None, &state, Duration::from_secs(5));
+        assert_eq!(result, Err(KEEPER_TIMEOUT.into()));
+        assert_eq!(std::fs::read_to_string(state).unwrap(), "previous");
+    }
+    /// A late reply cannot be accepted by the bounded transport or overwrite the proposal.
+    #[test]
+    fn late_reply_and_expired_publication_keep_watcher_state() {
+        struct Reply;
+        impl Transport for Reply {
+            fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+                assert_eq!(verb, "close_merged_auto");
+                if body.is_some_and(|body| body["refresh"].is_string()) {
+                    return Ok(json!({"scan":"ready"}));
+                }
+                Ok(json!({"merged_not_done":0,"alert":false,"would_close":[],"listed":[]}))
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("watch.json");
+        std::fs::write(&state, "previous").unwrap();
+        let env = Env::new();
+        let keeper = BudgetKeeper {
+            env: &env,
+            max_time_secs: 10,
+            deadline: Instant::now() + Duration::from_millis(1200),
+        };
+        let result = keeper.bounded_call(|_, end| {
+            std::thread::sleep(end.saturating_duration_since(Instant::now()));
+            Reply.call("close_merged_auto", None)
+        });
+        assert_eq!(result, Err(KEEPER_TIMEOUT.into()));
+        let result = reconcile_before(
+            &Reply,
+            &Reply,
+            None,
+            &state,
+            Duration::from_secs(5),
+            Some(keeper.deadline),
+        );
         assert_eq!(result, Err(KEEPER_TIMEOUT.into()));
         assert_eq!(std::fs::read_to_string(state).unwrap(), "previous");
     }

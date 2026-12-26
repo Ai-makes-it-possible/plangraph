@@ -179,7 +179,7 @@ fn first_health_failure_restores_without_fencing_even_with_another_hosts_receipt
         assert!(!shared.join(format!("{}.first.good", fixture.tip)).exists());
         assert!(!fixture.home.join("requests").exists());
     }
-    let inbox = fixture.command(&["oversight", "inbox", "--role", "attended-impl", "--json"]);
+    let inbox = fixture.command(&["oversight", "inbox", "--role", "overseer", "--json"]);
     assert!(
         String::from_utf8_lossy(&inbox.stdout).contains("dry-run-spawn"),
         "{inbox:?}"

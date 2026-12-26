@@ -119,13 +119,13 @@ fn probe() -> FakeProbe {
         ),
     );
     probe.commands.insert(
-        format!("journalctl --user --no-pager --quiet --output=json --output-fields=MESSAGE,PRIORITY --lines=64 _SYSTEMD_INVOCATION_ID={invocation} _SYSTEMD_USER_UNIT=pg-merge-close.service"),
+        format!("journalctl --user --no-pager --quiet --output=json --all --output-fields=MESSAGE,PRIORITY --lines=64 _SYSTEMD_INVOCATION_ID={invocation} _SYSTEMD_USER_UNIT=pg-merge-close.service"),
         (0, String::new()),
     );
     probe.commands.insert(
         "systemctl --system show pganchor.socket --property=Result --property=ExecMainCode --property=ExecMainStatus --property=InvocationID"
             .into(),
-        (0, "Result=trigger-limit-hit\n".into()),
+        (0, "Result=trigger-limit-hit\nInvocationID=\n".into()),
     );
     probe
 }
@@ -139,10 +139,7 @@ fn a_failed_manifest_unit_alarms_at_the_start_and_once_a_day() {
     let summaries: BTreeSet<_> = first.signals.iter().map(|s| s.summary.as_str()).collect();
     assert_eq!(
         summaries,
-        BTreeSet::from([
-            READ,
-            "pganchor.socket failed: result trigger-limit-hit; journal not read"
-        ])
+        BTreeSet::from([READ, "pganchor.socket failed: result trigger-limit-hit"])
     );
     let state = tempfile::tempdir().unwrap();
     let store = Store::new(state.path());
@@ -359,7 +356,7 @@ fn slow_reads_stay_inside_the_runner_deadline_and_cost_no_other_unit() {
         BTreeSet::from([
             "pg-merge-close.service failed: cause not read",
             "pg-oversight.service failed: result timeout; journal not read",
-            "pganchor.socket failed: result trigger-limit-hit; journal not read",
+            "pganchor.socket failed: result trigger-limit-hit",
         ])
     );
 }

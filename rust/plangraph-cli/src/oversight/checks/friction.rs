@@ -5,7 +5,7 @@ use crate::oversight::{
     finding::{one_line, Severity, Signal},
     inbox::{entries, read_json},
 };
-use chrono::DateTime;
+use chrono::{DateTime, Utc};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::{
@@ -152,16 +152,24 @@ fn runs(root: &Path, now: i64) -> Result<(Vec<Incident>, usize), String> {
             continue;
         }
         let path = dir.join("record.json");
+        let gap = || {
+            let modified = fs::metadata(&path)
+                .or_else(|_| fs::metadata(&dir))
+                .and_then(|metadata| metadata.modified())
+                .ok()
+                .map(DateTime::<Utc>::from);
+            usize::from(modified.is_none_or(|at| now.saturating_sub(at.timestamp()) <= DAY))
+        };
         let row = match read_json::<Value>(&path) {
             Ok(Some(row)) => row,
             Ok(None) | Err(_) => {
-                gaps += 1;
+                gaps += gap();
                 continue;
             }
         };
         match terminal_reason(&row, now) {
             Ok(reason) => incidents.extend(reason.map(|reason| (reason.to_owned(), Vec::new()))),
-            Err(()) => gaps += 1,
+            Err(()) => gaps += gap(),
         }
         for refusal in row["push_failures"].as_array().into_iter().flatten() {
             match event_time(&refusal["at"]) {
@@ -170,7 +178,7 @@ fn runs(root: &Path, now: i64) -> Result<(Vec<Incident>, usize), String> {
                     Some(reason) => incidents.push((reason.to_owned(), Vec::new())),
                     None => gaps += 1,
                 },
-                Err(_) => gaps += 1,
+                Err(_) => gaps += gap(),
             }
         }
     }
@@ -352,22 +360,26 @@ mod run_record_tests {
     #[test]
     fn review_followup_friction_keeps_valid_run_incidents() {
         let root = tempfile::tempdir().unwrap();
+        let recorded = Utc::now();
         for (name, row) in [
             ("run-no-status", json!({})),
             (
                 "run-no-time",
                 json!({"status":"failed","reason":"missing time"}),
             ),
-            ("run-no-reason", json!({"status":"failed","ended":990})),
+            (
+                "run-no-reason",
+                json!({"status":"failed","ended":recorded.timestamp()}),
+            ),
             (
                 "run-good",
-                json!({"status":"failed","ended":990,"reason":"test failure"}),
+                json!({"status":"failed","ended":recorded.timestamp(),"reason":"test failure"}),
             ),
             (
                 "run-pushes",
                 json!({"status":"completed","push_failures":[
                     {"at":"invalid","output":"ignored malformed row"},
-                    {"at":"1970-01-01T00:16:35Z","output":"forge refused push"}
+                    {"at":recorded.to_rfc3339(),"output":"forge refused push"}
                 ]}),
             ),
         ] {
@@ -376,7 +388,9 @@ mod run_record_tests {
             fs::write(dir.join("record.json"), row.to_string()).unwrap();
         }
         fs::create_dir(root.path().join("run-missing-record")).unwrap();
-        let (incidents, gaps) = runs(root.path(), 1000).unwrap();
+        let now = Utc::now().timestamp();
+        let (incidents, gaps) = runs(root.path(), now).unwrap();
+        assert_eq!(runs(root.path(), now + DAY + 1).unwrap().1, 0);
         assert_eq!(gaps, 5);
         let reasons: BTreeSet<_> = incidents.into_iter().map(|(reason, _)| reason).collect();
         assert_eq!(

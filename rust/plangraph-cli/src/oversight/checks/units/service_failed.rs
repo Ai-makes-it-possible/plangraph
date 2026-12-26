@@ -118,10 +118,18 @@ fn last_result(probe: &dyn Probe, scope: Scope, unit: &str) -> Option<(String, b
     let code = field("ExecMainCode");
     let result = result_cause(field("Result"), code, field("ExecMainStatus"));
     let remaining = end.saturating_duration_since(Instant::now());
-    let journal = field("InvocationID")
-        .filter(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .filter(|_| !remaining.is_zero())
-        .and_then(|id| last_error(probe, scope, unit, id, remaining));
+    let journal = match field("InvocationID") {
+        Some("") => Some(None),
+        None if field("Result") == Some("trigger-limit-hit") => Some(None),
+        Some(id)
+            if id.len() == 32
+                && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+                && !remaining.is_zero() =>
+        {
+            last_error(probe, scope, unit, id, remaining)
+        }
+        _ => None,
+    };
     let summary = match &journal {
         Some(Some(error)) => format!("{result}; {error}"),
         Some(None) => result.clone(),
@@ -152,12 +160,15 @@ fn last_error(
         Scope::System => ("--system", "_SYSTEMD_UNIT"),
     };
     let invocation = format!("_SYSTEMD_INVOCATION_ID={invocation}");
+    let program = unit.strip_suffix(".service").unwrap_or(unit);
+    let program = format!("{}:", program.strip_prefix("pg-").unwrap_or(program));
     let unit = format!("{field}={unit}");
     let args = [
         manager,
         "--no-pager",
         "--quiet",
         "--output=json",
+        "--all",
         "--output-fields=MESSAGE,PRIORITY",
         "--lines=64",
         &invocation,
@@ -172,17 +183,24 @@ fn last_error(
         return None;
     }
     for row in output.stdout.lines().rev() {
-        let row: Value = serde_json::from_str(row).ok()?;
-        let message = row["MESSAGE"].as_str()?;
-        let priority = row["PRIORITY"].as_str()?.parse::<u8>().ok()?;
+        let Ok(row) = serde_json::from_str::<Value>(row) else {
+            continue;
+        };
+        let Some(message) = row["MESSAGE"].as_str() else {
+            continue;
+        };
+        let priority = row["PRIORITY"]
+            .as_str()
+            .and_then(|value| value.parse::<u8>().ok());
         if let Some(error) = message.lines().rev().find(|line| {
-            let lower = line.trim_start().to_ascii_lowercase();
-            priority <= 3
-                || [
-                    "error:", "error ", "fatal:", "panic:", "refused:", "blocked ",
-                ]
-                .iter()
-                .any(|prefix| lower.starts_with(prefix))
+            let trimmed = line.trim_start();
+            let lower = trimmed.to_ascii_lowercase();
+            priority.is_some_and(|value| value <= 3)
+                || trimmed.starts_with(&program)
+                || super::journal_runs::own_report(trimmed).is_some()
+                || ["fatal:", "panic:"]
+                    .iter()
+                    .any(|prefix| lower.starts_with(prefix))
         }) {
             let safe = pg_worker_core::redact::redact(error);
             return Some(Some(crate::oversight::finding::one_line(&safe, 120)));

@@ -101,3 +101,30 @@ fn live_inventory_uses_the_role_route_and_preserves_relative_key_references() {
     );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), data.to_string());
 }
+
+/// A known session routed to a different host cannot shadow the configured role.
+#[test]
+fn a_conflicting_session_alias_is_refused() {
+    let inventory = tempfile::NamedTempFile::new().unwrap();
+    let data = serde_json::json!({"agents": {"overseer": "one", "session": "two"}});
+    std::fs::write(inventory.path(), data.to_string()).unwrap();
+    assert_eq!(
+        live_inventory(inventory.path(), "overseer", "session").unwrap_err(),
+        "live session conflicts with the configured fleet bus route",
+    );
+}
+
+/// Release capture and live publication can use a launcher installed by setup.
+#[cfg(unix)]
+#[test]
+fn setup_launcher_can_be_snapshotted_and_replaced_by_release() {
+    use std::io::Write;
+    let home = tempfile::tempdir().unwrap();
+    program(&home.path().join("code/plangraph").join(CLIENT));
+    setup_apply(home.path()).unwrap();
+    let launcher = installed(home.path());
+    crate::atomic::regular(&launcher).unwrap();
+    crate::atomic::publish_executable_with(&launcher, |file| file.write_all(b"release fixture"))
+        .unwrap();
+    assert_eq!(std::fs::read(launcher).unwrap(), b"release fixture");
+}

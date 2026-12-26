@@ -56,7 +56,7 @@ fn failed_probe_save_still_reports_the_unverified_observation() {
         Err("fixture journal write failure".into())
     });
     assert_eq!(Evidence::load(home).unwrap().probes.len(), 1);
-    let inbox = fs::read_dir(state_path(home).join("oversight/inbox/attended-impl/open"))
+    let inbox = fs::read_dir(state_path(home).join("oversight/inbox/overseer/open"))
         .unwrap()
         .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
         .collect::<String>();

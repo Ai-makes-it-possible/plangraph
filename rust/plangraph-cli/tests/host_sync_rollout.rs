@@ -417,7 +417,7 @@ fn refuses_failed_or_missing_ci_and_counts_the_same_failed_step_in_the_inbox() {
             fixture.base
         );
     }
-    let inbox = fixture.command(&["oversight", "inbox", "--role", "attended-impl", "--json"]);
+    let inbox = fixture.command(&["oversight", "inbox", "--role", "overseer", "--json"]);
     assert!(inbox.status.success(), "{inbox:?}");
     let out = String::from_utf8(inbox.stdout).unwrap();
     let rows: Value = serde_json::from_str(out.split_once('\n').unwrap().1).unwrap();

@@ -79,7 +79,12 @@ pub(super) fn run(
 /// Add the deployed sender's startup check to local fleet setup without running a live send.
 fn sender(home: &Path, host: &str, mode: Mode) -> Report {
     if mode == Mode::DryRun {
-        return (0, vec![format!("fleet-msg {host} would check sender")]);
+        let action = if cfg!(unix) {
+            "would check sender and install a missing launcher during apply"
+        } else {
+            "would check sender"
+        };
+        return (0, vec![format!("fleet-msg {host} {action}")]);
     }
     #[cfg(unix)]
     if mode == Mode::Apply {

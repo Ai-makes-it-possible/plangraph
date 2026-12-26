@@ -1,38 +1,18 @@
 //! The real command against another host, and against a host configuration it cannot use.
 #![cfg(target_os = "linux")]
+mod agents_view_support;
+
 use pg_worker_core::executable_test_support::write_ready_script;
 use serde_json::{json, Value};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
-fn put(home: &Path, path: &str, value: Value) {
-    let path = home.join(path);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, value.to_string()).unwrap();
-}
+use agents_view_support::{command, printed, put};
 
+/// Collect the inventory through the same command and publication fixture as the local tests.
 fn run(home: &Path, path: &str, args: &[&str]) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
-        .arg("agents-view")
-        .args(args)
-        .env_clear()
-        .env("HOME", home)
-        .env("HOSTNAME", "here")
-        .env("PATH", path)
-        .env("PLANGRAPH_SPAWN_STATE", home.join("state"))
-        .env("PLANGRAPH_OVERFLOW_HOSTS", home.join("overflow.json"))
-        .env("PLANGRAPH_SCRUB_WORDS", home.join("words.txt"))
-        .env("PLANGRAPH_AGENTS_PROC", home)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let bytes = if args.contains(&"--write") {
-        let journal = std::str::from_utf8(&output.stdout).unwrap();
-        assert!(journal.starts_with("agents-view:") && journal.lines().count() == 1);
-        fs::read(home.join(".local/state/plangraph/agents-view.json")).unwrap()
-    } else {
-        output.stdout
-    };
-    serde_json::from_slice(&bytes).unwrap()
+    let mut command = command(home, path);
+    command.arg("agents-view").args(args);
+    printed(command)
 }
 
 #[test]

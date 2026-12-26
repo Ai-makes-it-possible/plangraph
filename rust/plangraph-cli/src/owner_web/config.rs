@@ -1,6 +1,6 @@
 //! `owner-web.toml`, the settings of the service.
 use super::store;
-use crate::site::config::expand;
+use crate::site::config::{expand, SiteConfig};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
@@ -30,7 +30,7 @@ pub struct Config {
     pub readers: BTreeMap<String, Vec<String>>,
     /// The pass folder of this computer's sessions; `owner serve` names one where none is set.
     pub pass_dir: Option<PathBuf>,
-    /// The role that is told of an answer that reaches no asker.
+    /// The effective role, with the old owner-web key accepted for migration.
     #[serde(default = "overseer")]
     pub overseer_role: String,
     #[serde(skip)]
@@ -82,6 +82,12 @@ impl Config {
         }
         if !pg_worker_core::turn_budget::safe_name(&config.overseer_role) {
             return invalid("overseer_role");
+        }
+        let site_role = SiteConfig::load(home)
+            .ok()
+            .and_then(|site| site.oversight.overseer_role);
+        if let Some(role) = site_role {
+            config.overseer_role = role;
         }
         config.token_file = expand(home, &config.token_file.to_string_lossy());
         let unread = "cannot read the token file of owner-web.toml";
@@ -146,4 +152,50 @@ mod tests {
         assert!(!is_private(0o100640, 1000, 1000));
         assert!(!is_private(0o100602, 1000, 1000));
     }
+}
+
+/// Owner-web uses the site destination when both the shared and legacy settings exist.
+#[cfg(test)]
+#[test]
+fn configured_site_role_wins_over_the_legacy_owner_role() {
+    use std::{fs, io::Write, os::unix::fs::OpenOptionsExt};
+
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let owner = home.join("owner-web.toml");
+    fs::write(
+        &owner,
+        r#"
+owner_login = "fixture"
+origin = "https://example.test"
+socket = "~/owner.sock"
+proxy_uid = 0
+keeper_url = "http://keeper.invalid"
+token_file = "~/fixture-token"
+start_order = ["demo"]
+default_receiver = "fixture"
+overseer_role = "previous"
+"#,
+    )
+    .unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(home.join("fixture-token"))
+        .unwrap()
+        .write_all(b"fixture")
+        .unwrap();
+    assert_eq!(
+        Config::load(&owner, home).unwrap().overseer_role,
+        "previous"
+    );
+    let dir = home.join(".config/plangraph");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("site.toml"),
+        "[oversight]\noverseer_role = \"lead\"\n",
+    )
+    .unwrap();
+    assert_eq!(Config::load(&owner, home).unwrap().overseer_role, "lead");
 }

@@ -82,7 +82,15 @@ fn oversight_inbox(feeder: &Feeder) -> Vec<Value> {
         run.status,
         String::from_utf8_lossy(&run.stderr)
     );
-    assert_eq!(run.stdout, b"OVERSIGHT checked=1 blind=0 dropped=0\n");
+    let output = String::from_utf8(run.stdout).unwrap();
+    let mut lines = output.lines();
+    assert_eq!(lines.next(), Some("OVERSIGHT checked=1 blind=0 dropped=0"));
+    assert!(
+        lines
+            .last()
+            .is_some_and(|line| line.starts_with("FINDINGS unchanged=")),
+        "{output}"
+    );
     let inbox = feeder
         .command()
         .args(["oversight", "inbox", "--role", "overseer", "--json"])
@@ -126,6 +134,7 @@ fn a_feeder_that_only_fails_for_fifteen_minutes_raises_one_alarm() {
     let client = "../code/plangraph/tools/fleet-msg";
     std::fs::create_dir_all(feeder.at("code/plangraph/tools")).unwrap();
     feeder.script(client, "exit 1");
+    feeder.script("fleet-name", r#"echo "$1""#);
     let tick = || {
         let args = ["feed", "--once", "--dry-run", "--record-shadow"];
         let output = feeder.command().args(args).output().unwrap();

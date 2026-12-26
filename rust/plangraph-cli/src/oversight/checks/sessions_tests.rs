@@ -182,15 +182,24 @@ fn unmeasured_session_keeps_context_peer_signals() {
 fn expected_role_with_unknown_activity_is_incomplete() {
     let mut row = session();
     row.activity = None;
+    let home = tempfile::tempdir().unwrap();
+    let config_dir = home.path().join(".config/plangraph");
+    std::fs::create_dir_all(&config_dir).unwrap();
+    std::fs::write(
+        config_dir.join("site.toml"),
+        "[oversight]\noverseer_role = \"orchestrator\"\n",
+    )
+    .unwrap();
     let mut config = config::Config::parse(config::BUILTIN).unwrap();
-    config.expected_roles = vec!["orchestrator".into()];
+    config.expected_roles = vec!["overseer".into()];
+    row.role = "orchestrator".into();
     let result = evaluate_census(
         &super::Context {
             check: &config::Check::test("session.expected", 60),
             config: &config,
             probe: &FakeProbe::default(),
             env: &Default::default(),
-            home: std::path::Path::new("/fixture"),
+            home: home.path(),
             host: "fixture",
             roles: &Default::default(),
             prior: serde_json::Value::Null,

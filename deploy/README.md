@@ -16,7 +16,7 @@ The `plangraph-render.timer` republishes the static plan page every five minutes
 
 An answer under another repository name than `PLANGRAPH_REPO` (GitHub forwards a renamed repository) is its own failure: `follow` reports `repository_renamed` with `setting` and `answered`, keeps both names in the state file, and alarms once per pair through `PLANGRAPH_ALERT_CMD`.
 
-An alarm that cannot be delivered is an oversight finding in the `attended-impl` inbox: `live-page.alarm-command` when no alert command is set or it fails, `live-page.keeper-incident` when the incident is refused. A later delivery on the same way closes it.
+An alarm that cannot be delivered is an oversight finding in the `overseer` inbox: `live-page.alarm-command` when no alert command is set or it fails, `live-page.keeper-incident` when the incident is refused. A later delivery on the same way closes it.
 
 Keep `PLANGRAPH_STATE` outside `PLANGRAPH_OUT`. It defaults to `$XDG_STATE_HOME/plangraph/live-follow.json` or `$HOME/.local/state/plangraph/live-follow.json`. Store the read-only GitHub token in the file named by `PLANGRAPH_GH_TOKEN_FILE`, using `GH_TOKEN=…`. The installed gate passes that value only to `gh` in its environment. Every nginx location of the pages requires authentication because they hold the private Keeper snapshot.
 

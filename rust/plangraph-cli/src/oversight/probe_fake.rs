@@ -52,6 +52,7 @@ impl FakeProbe {
             modified: at,
             len: bytes.len() as u64,
             file: true,
+            dir: false,
         };
         self.files.insert(path.into(), (meta, bytes));
     }

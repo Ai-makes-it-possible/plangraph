@@ -14,7 +14,7 @@ default_receiver = "router"
 # A saved answer is told to the asking session here (docs/pass-command.md); unset, the folder below.
 # pass_dir = "~/.local/state/plangraph/pass"
 # The role told of an answer that reaches no asking session.
-# overseer_role = "overseer"
+# Set [oversight].overseer_role in site.toml for the owner-web and alarm recipient.
 
 # Keeper principal that takes the answers of a project.
 [receivers]

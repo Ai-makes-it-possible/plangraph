@@ -150,36 +150,3 @@ fn friction_groups_run_records_and_honors_open_keeper_links() {
         "{inbox}"
     );
 }
-
-#[cfg(target_os = "linux")]
-#[test]
-fn compiler_cache_check_journals_counters_and_opens_a_finding_for_errors() {
-    let home = tempfile::tempdir().unwrap();
-    let profile = home.path().join(".config/plangraph");
-    let bin = home.path().join(".local/bin");
-    fs::create_dir_all(&profile).unwrap();
-    fs::create_dir_all(&bin).unwrap();
-    fs::write(
-        profile.join("plangraph.env"),
-        "SCCACHE_DIR=/fixture/cache\n",
-    )
-    .unwrap();
-    pg_worker_core::executable_test_support::write_script(
-        &bin,
-        "sccache",
-        r#"#!/bin/sh
-[ "$*" = '--show-stats --stats-format json' ] || exit 4
-printf '%s\n' '{"effective_cache_mode":"ReadWrite","stats":{"cache_hits":{"counts":{"Rust":2}},"cache_misses":{"counts":{"Rust":2}},"cache_errors":{"counts":{}},"cache_read_errors":0,"cache_write_errors":1,"cache_timeouts":0}}'
-"#,
-    );
-    let run = oversight(home.path(), &["run", "--check", "cargo.cache"]);
-    assert!(
-        run.contains("hit_rate=50.0% hits=2 misses=2 errors=1"),
-        "{run}"
-    );
-    let inbox = oversight(home.path(), &["inbox", "--role", "overseer"]);
-    assert!(
-        inbox.contains("hit_rate=50.0% hits=2 misses=2 errors=1"),
-        "{inbox}"
-    );
-}

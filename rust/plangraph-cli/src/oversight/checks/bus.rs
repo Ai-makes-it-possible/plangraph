@@ -222,9 +222,23 @@ pub(super) fn spool(
 ) -> Result<Vec<Signal>, String> {
     let mut old = 0;
     let mut oldest = 0;
-    // Also what a killed oversight run left in its staging folder.
-    let staged = probe.list_dir(&path.join(STAGING))?;
-    for file in probe.list_dir(path)?.into_iter().chain(staged) {
+    let staging = path.join(STAGING);
+    let mut files = probe.list_dir(path)?;
+    if probe.stat(&staging)?.is_none_or(|meta| meta.dir) {
+        let staged = probe.list_dir(&staging)?;
+        // A killed run can leave a message in its private, one-level attempt directory.
+        for attempt in staged.iter().filter(|entry| {
+            entry
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("attempt-"))
+        }) {
+            if probe.stat(attempt)?.is_some_and(|meta| meta.dir) {
+                files.extend(probe.list_dir(attempt)?);
+            }
+        }
+        files.extend(staged);
+    }
+    for file in files {
         if file.extension().is_none_or(|ext| ext != "json") {
             continue;
         }

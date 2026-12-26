@@ -193,8 +193,9 @@ It looks every 30 seconds.
 - **Cannot be reached.** A role has a pass folder here when its `events`, `seen` or `lock` file is in it. For
   any other role, and for an item that names no asking session (`owner` empty, `owner`, `operator` or no role
   name), the overseer gets the line at once, with the reason.
-- **Settings.** `pass_dir`, by default `pass` below the state folder of plangraph, and `overseer_role`, by
-  default `overseer`.
+- **Settings.** `pass_dir` defaults to `pass` below the state folder. The recipient uses
+  `[oversight].overseer_role` in site settings. The legacy owner-web key supplies the
+  fallback when the site has no setting. The default role is `overseer`.
 
 What was sent is recorded in `owner-web.sent.json` in the pass folder, so a restart loses nothing and sends
 nothing twice. A line is also not added twice where the record is lost. Answers saved before the service first
@@ -238,7 +239,7 @@ order applies, and the Keeper gets the lift verbs last.
 mode 0600; with another owner or mode the service does not start. Unit: `deploy/systemd/pg-owner-web.service`. The proxy
 steps and live checks are in `deploy/keeper-proxy/README.md`.
 
-Optional: `sign_out_url` and `[readers]` (above), and `pass_dir` and `overseer_role`
+Optional: `sign_out_url` and `[readers]` (above), and `pass_dir`
 ([delivery](#how-a-session-learns-of-a-row)).
 
 ## Known limits

@@ -29,17 +29,16 @@ pub struct SiteConfig {
 }
 
 /// The site's session role addressed by system alarms.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Oversight {
-    pub overseer_role: String,
+    pub overseer_role: Option<String>,
 }
 
-impl Default for Oversight {
-    fn default() -> Self {
-        Self {
-            overseer_role: "overseer".into(),
-        }
+impl Oversight {
+    /// The explicitly configured role, or the default on hosts without a setting.
+    pub fn role(&self) -> &str {
+        self.overseer_role.as_deref().unwrap_or("overseer")
     }
 }
 
@@ -275,7 +274,7 @@ impl SiteConfig {
             format!("site config invalid: {}", msg.lines().next().unwrap_or(""))
         })?;
         config.lab.validate()?;
-        if !pg_worker_core::turn_budget::safe_name(&config.oversight.overseer_role) {
+        if !pg_worker_core::turn_budget::safe_name(config.oversight.role()) {
             return Err("site config invalid: oversight.overseer_role".into());
         }
         Ok(config)

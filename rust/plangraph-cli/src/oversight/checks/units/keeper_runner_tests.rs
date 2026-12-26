@@ -93,7 +93,7 @@ fn a_keeper_without_a_route_is_reported() {
 
 /// The alarm goes to the overseer from the hosts that are not the keeper.
 #[test]
-fn the_watch_runs_off_the_keeper_and_reaches_the_attended_session() {
+fn the_watch_runs_off_the_keeper_and_reaches_the_overseer_session() {
     let config = config::Config::parse(config::BUILTIN).unwrap();
     let check = config.check.iter().find(|check| check.id == ID).unwrap();
     assert_eq!(check.hosts, ["worker", "wsl"]);

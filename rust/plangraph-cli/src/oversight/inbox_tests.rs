@@ -172,3 +172,101 @@ fn profile_drift_keeps_distinct_messages() {
     assert_eq!(findings.len(), 2);
     assert_ne!(findings[0].id, findings[1].id);
 }
+
+/// A scheduled check upgrades stored release rows and finishes removing old copies.
+#[test]
+fn scheduled_pass_upgrades_stored_inbox_rows() {
+    use super::{
+        config::{Config, BUILTIN},
+        probe_fake::FakeProbe,
+        runner::{run_checks, Runtime},
+    };
+    use std::{collections::BTreeSet, sync::Arc, time::Duration};
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path());
+    store
+        .edit(|inbox| {
+            for (check, probe, subject) in [
+                ("checks.always-failing", None, "old-schedule"),
+                ("oversight.blind", Some("alpha.intake"), "old-blind"),
+                ("landing.train-age", None, "old-retired"),
+                ("live-page.alarm-command", None, "old-external"),
+            ] {
+                let reading = Reading {
+                    check,
+                    probe,
+                    host: "fixture",
+                    to: &["attended-impl".into()],
+                    dedup: "<check>:<host>:<subject>",
+                    now: 9990,
+                    period: 0,
+                    clear_after: 1,
+                };
+                let changes = inbox.observe_with_coverage(
+                    &reading,
+                    vec![Signal::new(subject, Severity::Urgent, subject)],
+                    true,
+                );
+                inbox.owe(&changes.urgent);
+            }
+            Ok(())
+        })
+        .unwrap();
+    let old = state.path().join("inbox/attended-impl/open");
+    let copies: Vec<_> = std::fs::read_dir(&old)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            let bytes = std::fs::read(&path).unwrap();
+            (path, bytes)
+        })
+        .collect();
+    let runtime = Arc::new(Runtime {
+        config: Config::parse(BUILTIN).unwrap(),
+        env: Default::default(),
+        home: state.path().into(),
+        host: "fixture".into(),
+        roles: BTreeSet::new(),
+        probe: Arc::new(FakeProbe::default()),
+    });
+    let run = |id| {
+        run_checks(
+            &FakeClock(10_000),
+            Arc::clone(&runtime),
+            &store,
+            Some(id),
+            Duration::from_secs(1),
+        )
+    };
+    assert_eq!(
+        run("alpha.intake").err().as_deref(),
+        Some("unknown scheduled check alpha.intake")
+    );
+    run("oversight.stale").unwrap();
+    assert_eq!(std::fs::read_dir(&old).unwrap().count(), 0);
+    let rows = store.read().unwrap();
+    for row in rows
+        .list("overseer", 10_000)
+        .into_iter()
+        .chain(rows.list("attended-impl", 10_000))
+        .filter(|row| row.summary.starts_with("old-"))
+    {
+        match row.summary.as_str() {
+            "old-blind" | "old-retired" => assert!(!row.is_open() && !row.still_due()),
+            _ => assert!(row.is_open() && row.to == ["overseer"] && row.still_due()),
+        }
+    }
+    assert_eq!(
+        rows.list("overseer", 10_000)
+            .into_iter()
+            .chain(rows.list("attended-impl", 10_000))
+            .filter(|row| row.summary.starts_with("old-"))
+            .count(),
+        4
+    );
+    for (path, bytes) in copies {
+        std::fs::write(path, bytes).unwrap();
+    }
+    run("oversight.stale").unwrap();
+    assert_eq!(std::fs::read_dir(&old).unwrap().count(), 0);
+}

@@ -66,9 +66,10 @@ skipped and reported in status rather than aborting other run checks.
 `python -m plangraph.spawner.stall_watchdog status` emits the persisted `! stall` lines
 for routerctl status to include. Routerctl lives outside this repository; its
 host integration must invoke this command or read `watchdog/status.txt`.
-The Linux unit runs the same tick through `plangraph oversight watchdog-tick PYTHON`.
-It journals new, changed and ended stalls plus the unchanged count. The full tick status
-stays on disk and diagnostic and error lines remain visible in the journal.
+The Linux unit runs the tick through `plangraph oversight watchdog-tick PYTHON`.
+It journals new, changed and ended stalls plus the unchanged count. A skipped Keeper read
+and a rate-limited process sample leave their last findings in place. The tick keeps its
+per-step time limits and exit status. Full status and diagnostics remain available.
 
 A local planned run still waiting for its first dispatch is marked
 `stalled_no_leg` after ten minutes. Set `PLANGRAPH_WATCHDOG_NO_LEG_SECONDS` to

@@ -1,10 +1,17 @@
-//! Host release and profile observations for the attended inbox.
+//! Host release and profile observations for the overseer inbox.
 use super::finding::{Severity, Signal};
 use super::{inbox, Clock, Store, SystemClock};
 use std::path::Path;
 use std::time::Duration;
 
 const HOST_SYNC_WAIT: Duration = Duration::from_secs(10);
+
+/// Whether this writer owns the finding's routing outside the check schedule.
+pub(super) fn owns_finding(check: &str) -> bool {
+    matches!(check, "host-sync" | "host-profile")
+        || check.starts_with("host-sync.")
+        || check.starts_with("live-page.")
+}
 
 /// Deliver one release finding per host, revision and step, counting repeat observations.
 pub(crate) fn release_failure(

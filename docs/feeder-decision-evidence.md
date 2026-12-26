@@ -73,6 +73,10 @@ sample. Other source reads use the service safety window. A begun batch
 proceeds through the independent request and launch caps. Losing a batch
 member causes a fresh pick after the feeder releases its remaining claims.
 
+The Keeper transport also honors the merge watcher's absolute pass deadline.
+If the deadline has expired, the transport returns a deadline error before
+reading Keeper settings or starting a request.
+
 ## Start budget
 
 Each tick reads the [Keeper's start budget](keeper-operations.md#feeder-start-budget).

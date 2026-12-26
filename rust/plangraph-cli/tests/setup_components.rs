@@ -238,6 +238,10 @@ fn apply_repairs_only_missing_components_and_then_skips() {
     row(&rows, "linux-packages jq would-install");
     row(&rows, &format!("{DUMP} would-create"));
     row(&rows, "land-app out-of-scope");
+    row(
+        &rows,
+        "fleet-msg ws-build would check sender and install a missing launcher during apply",
+    );
     assert!(!fixture.dump.exists());
     assert_eq!(fs::read_dir(&fixture.home).unwrap().count(), 0);
     assert!(!fixture.calls().contains("apt "));
@@ -255,6 +259,7 @@ fn apply_repairs_only_missing_components_and_then_skips() {
     let home = snapshot(&fixture.home);
     let rows = fixture.run(&["apply"], None, 0);
     row(&rows, "linux-packages jq installed");
+    row(&rows, "fleet-msg ws-build ok");
     row(&rows, &format!("{DUMP} created"));
     assert_eq!(fixture.dump.metadata().unwrap().mode() & 0o777, 0o700);
     assert_eq!(fs::read_dir(&fixture.dump).unwrap().count(), 0);
@@ -264,6 +269,8 @@ fn apply_repairs_only_missing_components_and_then_skips() {
     assert!(after.lines().next().unwrap().ends_with("install -- jq"));
     assert!(after.lines().any(|line| line == "probe jq"));
     assert!(snapshot(&fixture.home) == home, "first apply changed home");
+    let check = fixture.run(&["check"], None, 0);
+    row(&check, "fleet-msg ws-build ok");
     let drive = snapshot(&fixture.drive);
     let rows = fixture.run(&["apply"], None, 0);
     row(&rows, "linux-packages jq ok");

@@ -44,7 +44,7 @@ impl Daily {
         self.hosts.values().sum()
     }
 
-    /// Render the total and per-host observations for the attended inbox.
+    /// Render the total and per-host observations for the overseer inbox.
     fn signal(&self) -> Signal {
         let hosts = self
             .hosts

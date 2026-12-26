@@ -82,8 +82,19 @@ fn a_staged_message_counts_as_backlog() {
     let mut fake = FakeProbe::default();
     let staged = "/fixture/queue/oversight/left.json";
     fake.file(staged, 3, 1300, "{\"created\":1000}");
+    let attempt = Path::new("/fixture/queue/oversight/attempt-killed");
+    fake.file(attempt.to_str().unwrap(), 4, 1300, "");
+    let metadata = &mut fake.files.get_mut(attempt).unwrap().0;
+    metadata.file = false;
+    metadata.dir = true;
+    fake.file(
+        "/fixture/queue/oversight/attempt-killed/nested.json",
+        5,
+        1300,
+        "{\"created\":1000}",
+    );
     let rows = spool(&fake, Path::new("/fixture/queue"), "fixture", 1301, 300).unwrap();
-    assert_eq!(rows[0].evidence["overdue"], 1);
+    assert_eq!(rows[0].evidence["overdue"], 2);
 }
 
 /// A partly written file cannot hide an older queued message.

@@ -105,16 +105,18 @@ fn failed_unit_carries_bounded_redacted_journal_error_or_the_read_gap() {
         ),
     );
     let journal = format!(
-        "journalctl --user --no-pager --quiet --output=json --output-fields=MESSAGE,PRIORITY --lines=64 _SYSTEMD_INVOCATION_ID={invocation} _SYSTEMD_USER_UNIT=pg-keeper-backup.service"
+        "journalctl --user --no-pager --quiet --output=json --all --output-fields=MESSAGE,PRIORITY --lines=64 _SYSTEMD_INVOCATION_ID={invocation} _SYSTEMD_USER_UNIT=pg-keeper-backup.service"
     );
     let gap = alarms(&probe, "keeper", Path::new("/fixture"));
     assert!(gap[0].contains("journal not read"), "{gap:?}");
     let old = json!({"MESSAGE":"old failure", "PRIORITY":"3"});
-    let latest = json!({"MESSAGE":format!("error: token=\"fixtureSecret\"; {} end of error", "disk write ".repeat(50)), "PRIORITY":"3"});
+    let latest = json!({"MESSAGE":format!("keeper-backup: token=\"fixtureSecret\"; {} end of error", "disk write ".repeat(500)), "PRIORITY":"6"});
     let info = json!({"MESSAGE":"a later informational line", "PRIORITY":"6"});
-    probe
-        .commands
-        .insert(journal, (0, format!("{old}\n{latest}\n{info}\n")));
+    let unreadable = json!({"MESSAGE":[27, 65], "PRIORITY":null});
+    probe.commands.insert(
+        journal,
+        (0, format!("{old}\n{latest}\n{info}\n{unreadable}\n")),
+    );
     let found = alarms(&probe, "keeper", Path::new("/fixture"));
     let line = &found[0];
     assert!(
@@ -131,4 +133,40 @@ fn failed_unit_carries_bounded_redacted_journal_error_or_the_read_gap() {
     assert!(error.contains("disk write"), "{line}");
     assert!(!error.contains("end of error"), "{line}");
     assert_eq!(error.chars().count(), 120);
+}
+
+/// A system journal must prove access before an invocation query can supply its error.
+#[test]
+fn system_journal_requires_access_and_filters_to_the_failed_unit() {
+    let mut probe = FakeProbe::default();
+    let invocation = format!("{:032x}", 3);
+    let unit = "pg-merge-close.service";
+    let query = format!(
+        "journalctl --system --no-pager --quiet --output=json --all --output-fields=MESSAGE,PRIORITY --lines=64 _SYSTEMD_INVOCATION_ID={invocation} _SYSTEMD_UNIT={unit}"
+    );
+    probe.commands.insert(
+        query,
+        (
+            0,
+            json!({"MESSAGE":"merge-close: keeper failed", "PRIORITY":"6"}).to_string(),
+        ),
+    );
+    let read = |probe: &FakeProbe| {
+        last_error(
+            probe,
+            Scope::System,
+            unit,
+            &invocation,
+            Duration::from_secs(1),
+        )
+    };
+    assert_eq!(read(&probe), None);
+    probe.commands.insert(
+        "journalctl --system -q -n 1 _PID=1".into(),
+        (0, "system journal present".into()),
+    );
+    assert_eq!(
+        read(&probe),
+        Some(Some("merge-close: keeper failed".into()))
+    );
 }

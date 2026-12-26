@@ -3,6 +3,9 @@ Description=Plangraph deterministic stall watchdog
 
 [Service]
 Type=oneshot
+# The tick has per-step limits, including 120 s for round-watch plus 20 s per queued
+# delivery. The outbox length varies, so systemd leaves the full tick time available.
+TimeoutStartSec=infinity
 WorkingDirectory=@ROOT@
 Environment="PYTHONPATH=@ROOT@/src"
 EnvironmentFile=-%h/.config/plangraph/watchdog.env

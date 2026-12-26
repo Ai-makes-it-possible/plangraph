@@ -23,6 +23,9 @@ pub(super) fn live(store: &Store, urgent: &[Finding]) -> Result<Vec<Finding>, St
     Ok(waiting.cloned().collect())
 }
 
+/// No complete send slot remains in this invocation.
+pub(super) const DEFERRED: &str = "no time left to send in this run";
+
 /// Send one summary per role and cause, leaving every line without a receipt due.
 /// Return the receipts that could not be written.
 pub(super) fn deliver(
@@ -58,7 +61,7 @@ pub(super) fn deliver(
                 )
             };
             if let Err(error) = send(role, &message(role, &cause, &lines, now)) {
-                if error.starts_with(CANNOT_START) {
+                if error.starts_with(CANNOT_START) || error == DEFERRED {
                     break 'recipients;
                 }
                 if error != NO_SESSION {
@@ -113,7 +116,7 @@ fn message(role: &str, cause: &str, lines: &[&Finding], now: i64) -> String {
     one_line(&text, MESSAGE_CHARS)
 }
 
-/// Keep details of a single current line, and count older lines without repeating their text.
+/// Count waiting lines and report their oldest and newest times.
 fn part(cause: &str, lines: &[&Finding], now: i64) -> String {
     let old = lines.iter().filter(|line| stale(line, now)).count();
     let times = || lines.iter().map(|line| line.waiting_since());

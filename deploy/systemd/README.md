@@ -298,7 +298,7 @@ Oversight still monitors that service's failures. Set `[]` to include all units.
 Newly failed release-health units get one user-manager start in a shared
 30-second observation window. Only fresh failed reruns enter rollback and
 fencing. A recovered unit produces a journal warning and, on successful
-activation, an attended inbox warning that clears on the next healthy cycle.
+activation, an overseer inbox warning that clears on the next healthy cycle.
 An indeterminate unit produces a `NOT VERIFIED` finding and is checked read-only
 on the next live cycle. If the follow-up journal cannot be saved, host sync
 logs the write failure and still sends the finding to the inbox. Release
@@ -321,7 +321,7 @@ checks open and closed pull requests back to the original merge before retrying.
 A Keeper schema change holds the release
 before activation. The rollout test exercises that hold with an executable Keeper
 migration registry. Read each host’s failures with
-`plangraph oversight inbox --role attended-impl`.
+`plangraph oversight inbox --role overseer`.
 
 A failed activation restores the previous checkout and captured artifacts.
 Recovery retires a journal with an exact good receipt. When it cannot verify

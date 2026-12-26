@@ -169,15 +169,30 @@ impl Inbox {
 
     /// Use the current policy for existing rows, including lines held across an upgrade.
     pub(super) fn refresh_policy(&mut self, checks: &[super::config::Check], now: i64) {
+        let retired = super::config::RETIRED_ALPHA;
         for finding in self.findings.values_mut() {
-            if let Some(check) = checks.iter().find(|check| check.id == finding.check) {
-                if finding.to != check.to {
-                    finding.to.clone_from(&check.to);
-                    finding.touch();
-                }
-            } else if finding.is_open()
-                && super::config::RETIRED_ALPHA.contains(&finding.check.as_str())
-            {
+            let check = finding.check.as_str();
+            let retired = retired.contains(&check)
+                || (check == "oversight.blind"
+                    && finding
+                        .probe
+                        .as_deref()
+                        .is_some_and(|id| retired.contains(&id)));
+            let recipients = checks
+                .iter()
+                .find(|row| row.id == check)
+                .map(|row| row.to.clone())
+                .or_else(|| {
+                    (retired
+                        || super::release::owns_finding(check)
+                            && finding.to.iter().any(|role| role == "attended-impl"))
+                    .then(|| vec!["overseer".into()])
+                });
+            if let Some(to) = recipients.filter(|to| *to != finding.to) {
+                finding.to = to;
+                finding.touch();
+            }
+            if retired && finding.is_open() {
                 finding.state = State::Cleared;
                 finding.cleared_at = Some(timestamp(now));
                 finding.owed = false;

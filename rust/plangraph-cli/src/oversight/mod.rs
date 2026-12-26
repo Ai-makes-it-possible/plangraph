@@ -50,12 +50,16 @@ pub(crate) use release::installed_live;
 pub(crate) use release::live_page_alarm;
 pub(crate) use release::{release_failure, release_recovered, release_reprobe, ReprobeObservation};
 
-const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json [--coverage]] [--open] [--actionable] | ack ID --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check | writers";
+const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json [--coverage]] [--open] [--actionable] | ack ID --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check | writers | router-alert MESSAGE | watchdog-tick PYTHON";
 
 /// Runs the oversight command with the CLI's effective environment.
 pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> i32 {
-    match command(home, env, args, &SystemClock) {
-        Ok(()) => 0,
+    let result = match args.split_first() {
+        Some((verb, rest)) if verb == "watchdog-tick" => watchdog_log::tick(home, env, rest),
+        _ => command(home, env, args, &SystemClock).map(|()| 0),
+    };
+    match result {
+        Ok(status) => status,
         Err(error) => {
             eprintln!("oversight: {error}");
             2
@@ -80,7 +84,6 @@ fn command(
         return Err(USAGE.into());
     };
     match verb.as_str() {
-        "watchdog-tick" => watchdog_log::tick(home, env, args)?,
         "router-alert" => router_alert::record(home, env, host, &store, clock.now(), args)?,
         "run" => {
             let forced = match args {
@@ -88,7 +91,6 @@ fn command(
                 [check, id] if check == "--check" => Some(id.as_str()),
                 _ => return Err(USAGE.into()),
             };
-            let previous = journal::findings(&store, clock.now(), forced)?;
             let runtime = Runtime {
                 config: load_config(env)?,
                 env: env.clone(),
@@ -100,21 +102,30 @@ fn command(
                 home: home.into(),
                 probe: Arc::new(SystemProbe { env: env.clone() }),
             };
-            // Taken before the run waits for its lock: that wait counts against the unit too.
-            let end = Instant::now() + send::RUN_LIMIT;
             let runtime = Arc::new(runtime);
             let report = run_checks(clock, Arc::clone(&runtime), &store, forced, CHECK_TIMEOUT)?;
             // The forced `host.load` is a diagnostic: it sends nothing, drains no spool and writes no
             // receipt.
-            if forced != Some(checks::HOST_LOAD_ID) {
-                let spool = send::spool_dir(|name| env.get(name).map(String::as_str), home);
-                let (now, mut log) = (clock.now(), |line: &str| eprintln!("{line}"));
-                let sent =
-                    send::delivery(&store, &runtime, now, &spool, &report.urgent, end, &mut log)?;
-                if let Some(failed) = sent {
-                    send::record_unrecorded(&store, &runtime, clock.now(), &failed)?;
+            let delivery = (|| {
+                if forced != Some(checks::HOST_LOAD_ID) {
+                    let end = Instant::now() + send::DELIVERY_LIMIT;
+                    let spool = send::spool_dir(|name| env.get(name).map(String::as_str), home);
+                    let (now, mut log) = (clock.now(), |line: &str| eprintln!("{line}"));
+                    let sent = send::delivery(
+                        &store,
+                        &runtime,
+                        now,
+                        &spool,
+                        &report.urgent,
+                        end,
+                        &mut log,
+                    )?;
+                    if let Some(failed) = sent {
+                        send::record_unrecorded(&store, &runtime, clock.now(), &failed)?;
+                    }
                 }
-            }
+                Ok::<_, String>(())
+            })();
             println!(
                 "OVERSIGHT checked={} blind={} dropped={}",
                 report.checked, report.blind, report.dropped
@@ -125,10 +136,10 @@ fn command(
             if let Some(hosts) = report.diagnostic {
                 println!("HOST-LOAD {hosts}");
             }
-            let current = journal::findings(&store, clock.now(), forced)?;
-            for line in journal::changes(&previous, &current, true) {
-                println!("{line}");
+            if forced != Some(checks::HOST_LOAD_ID) {
+                journal::record(&store, clock.now(), forced, |line| println!("{line}"))?;
             }
+            delivery?;
         }
         "collect" if args.is_empty() => {
             for report in collect::collect(

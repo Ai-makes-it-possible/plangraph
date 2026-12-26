@@ -57,7 +57,7 @@ pub(super) fn evaluate_census(
                 .iter()
                 .map(|role| {
                     if role == "overseer" {
-                        site.oversight.overseer_role.clone()
+                        site.oversight.role().to_owned()
                     } else {
                         role.clone()
                     }

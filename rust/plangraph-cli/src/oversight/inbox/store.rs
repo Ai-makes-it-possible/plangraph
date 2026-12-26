@@ -4,9 +4,12 @@ use crate::atomic;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::{
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
 };
+
+type Copies = BTreeMap<String, BTreeMap<PathBuf, u64>>;
 
 pub(in crate::oversight) struct Store {
     pub root: PathBuf,
@@ -18,18 +21,23 @@ impl Store {
     }
 
     pub fn read(&self) -> Result<Inbox, String> {
+        self.read_copies().map(|(inbox, _)| inbox)
+    }
+
+    /// Inventory all physical copies so the next edit can finish an interrupted move.
+    fn read_copies(&self) -> Result<(Inbox, Copies), String> {
         let mut inbox = Inbox::default();
+        let mut copies = Copies::new();
         for role in entries(&self.root.join("inbox"), true)? {
-            for path in entries(&role.join("open"), false)? {
-                load_finding(&path, &mut inbox)?;
-            }
+            let mut paths = entries(&role.join("open"), false)?;
             for month in entries(&role.join("cleared"), true)? {
-                for path in entries(&month, false)? {
-                    load_finding(&path, &mut inbox)?;
-                }
+                paths.extend(entries(&month, false)?);
+            }
+            for path in paths {
+                load_finding(path, &mut inbox, &mut copies)?;
             }
         }
-        Ok(inbox)
+        Ok((inbox, copies))
     }
 
     /// Edit the inbox within its ordinary atomic write lock budget.
@@ -65,27 +73,22 @@ impl Store {
     ) -> Result<T, String> {
         private_dirs(&self.root)?;
         let _lock = lock(&self.root.join("inbox")).map_err(|e| e.to_string())?;
-        let mut inbox = self.read()?;
-        let before = inbox.findings.clone();
+        let (mut inbox, mut copies) = self.read_copies()?;
         let result = edit(&mut inbox)?;
         for (id, finding) in &inbox.findings {
-            let prior = before.get(id);
-            if prior == Some(finding) {
-                continue;
-            }
+            let mut existing = copies.remove(id).unwrap_or_default();
             for role in &finding.to {
-                write_json(&self.finding_path(role, finding)?, finding)?;
+                let path = self.finding_path(role, finding)?;
+                if existing.remove(&path) != Some(finding.revision) {
+                    write_json(&path, finding)?;
+                }
             }
-            if let Some(prior) = prior {
-                for role in &prior.to {
-                    let old_path = self.finding_path(role, prior)?;
-                    if !finding.to.contains(role) || old_path != self.finding_path(role, finding)? {
-                        match fs::remove_file(old_path) {
-                            Ok(()) => (),
-                            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-                            Err(error) => return Err(error.to_string()),
-                        }
-                    }
+            // All current destinations have a copy before we remove any obsolete one.
+            for path in existing.into_keys() {
+                match fs::remove_file(path) {
+                    Ok(()) => (),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                    Err(error) => return Err(error.to_string()),
                 }
             }
         }
@@ -105,11 +108,12 @@ impl Store {
     }
 }
 
-fn load_finding(path: &Path, inbox: &mut Inbox) -> Result<(), String> {
+/// Index a stored copy and keep its payload if it is the newest revision.
+fn load_finding(path: PathBuf, inbox: &mut Inbox, copies: &mut Copies) -> Result<(), String> {
     if path.extension().is_none_or(|ext| ext != "json") {
         return Ok(());
     }
-    let Some(finding): Option<Finding> = read_json(path)? else {
+    let Some(finding): Option<Finding> = read_json(&path)? else {
         return Ok(());
     };
     if finding.schema != 1
@@ -119,6 +123,10 @@ fn load_finding(path: &Path, inbox: &mut Inbox) -> Result<(), String> {
     {
         return Err("invalid finding schema or filename".into());
     }
+    copies
+        .entry(finding.id.clone())
+        .or_default()
+        .insert(path, finding.revision);
     if inbox
         .findings
         .get(&finding.id)

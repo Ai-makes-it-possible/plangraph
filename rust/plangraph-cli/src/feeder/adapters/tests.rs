@@ -554,3 +554,17 @@ fn waiting_reviews_ignore_dead_runs_and_refuse_a_partial_listing() {
     let unreachable = serde_json::json!({"host":"h","status":"unknown"});
     assert!(count(vec![run(false), unreachable]).is_err());
 }
+
+/// The slow adapter refuses an expired caller budget before reading Keeper settings.
+#[test]
+fn slow_keeper_forwards_the_absolute_deadline() {
+    let env = Env::new();
+    let keeper = SlowKeeper {
+        env: &env,
+        max_time_secs: 30,
+    };
+    assert_eq!(
+        keeper.call_before("ready", None, Some(Instant::now())),
+        Err(DEADLINE.into())
+    );
+}

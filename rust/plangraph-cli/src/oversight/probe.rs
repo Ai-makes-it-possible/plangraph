@@ -17,6 +17,7 @@ pub(super) struct Metadata {
     pub modified: i64,
     pub len: u64,
     pub file: bool,
+    pub dir: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -131,6 +132,7 @@ fn metadata(meta: &fs::Metadata) -> Metadata {
             .map_or(0, |time| time.as_secs() as i64),
         len: meta.len(),
         file: meta.is_file(),
+        dir: meta.is_dir(),
     }
 }
 

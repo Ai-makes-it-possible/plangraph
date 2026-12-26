@@ -123,7 +123,7 @@ fn stale_finding_checks_prior_heartbeat_then_clears_after_recovery() {
 
 /// The independent timer watcher sends each oversight fault to both fleet roles once.
 #[test]
-fn oversight_unit_faults_reach_routing_and_attended_session() {
+fn oversight_unit_faults_reach_the_overseer_session() {
     let state = tempfile::tempdir().unwrap();
     let store = Store::new(state.path());
     let mut config = Config::parse(BUILTIN).unwrap();

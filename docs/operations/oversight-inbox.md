@@ -2,10 +2,10 @@
 
 The `pg-oversight.timer` user unit runs `plangraph oversight run --due` each
 minute. The host's role determines which checks run. Each check follows its cadence in
-`rust/plangraph-cli/src/oversight/checks.toml`. The runner updates
+`checks.toml` and `checks-keeper.toml` under `rust/plangraph-cli/src/oversight/`. The runner updates
 `heartbeat.json` and appends check results to `runs.jsonl` under
 `~/.local/state/plangraph/oversight/`.
-The user service allows up to 90 seconds for each invocation. The oversight
+The user service allows up to 180 seconds for each invocation. The oversight
 CLI tests launch the Cargo-built binary in a temporary home with an isolated
 environment.
 
@@ -36,8 +36,9 @@ persists or recovers. After recovery, use
 `plangraph oversight ack ID --fix SHA` to record the fix commit.
 
 To inspect one signal, run `plangraph oversight run --check ID`.
-Urgent transitions notify the site overseer. The scheduled runner journals new, changed and ended
-findings and one unchanged count.
+Urgent transitions notify the site overseer. The runner journals new, changed and ended
+findings and one unchanged count using its last saved snapshot. Acknowledging a finding
+leaves it open in the journal until the condition clears.
 The shipped schedule leaves out the two checks that read alpha, while feeder idle-capacity
 findings still run.
 
@@ -171,8 +172,9 @@ that baseline produce `units.failed` findings.
 `units.service-failed` reads manifest units every five minutes and alarms at the start of a
 failure and daily while it lasts. It shows the systemd result, exit status or signal, and the
 last error found in a bounded journal tail for that invocation. The journal line is redacted
-and capped at 120 characters. A missing invocation or unreadable journal is named as a gap.
-A partial first message can be followed by the full cause when it becomes readable.
+and capped at 120 characters. A unit with no invocation can still report its systemd result.
+When an invocation has an unreadable journal, the message names that gap and can be
+followed by the full cause once it becomes readable.
 
 ## Alarm delivery
 
@@ -239,7 +241,7 @@ byte). A cause is made of systemd's or the run record's result word and exit
 number, or of fixed words such as `reported an error`: no finding or incident
 repeats a line that a service or a run printed, or a recorded reason. Dry runs and the feeder's routine refusals do not count as failures. A
 service whose timer is off, or that is inactive and not enabled, opens nothing.
-Each group is one finding for `attended-impl`. When an open item declares
+Each group is one finding for `overseer`. When an open item declares
 `Friction-Signature:` for the cause, for the recorded reason of its runs (matched only, never
 repeated) or for `failed systemd unit NAME`, that item
 gets one incident, and one more when a run succeeds and the group ends. The check

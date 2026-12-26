@@ -20,12 +20,13 @@ const FIELDS: &str = "--output-fields=MESSAGE,MESSAGE_ID,JOB_RESULT,USER_UNIT,UN
 _SYSTEMD_USER_UNIT,USER_INVOCATION_ID,INVOCATION_ID,_SYSTEMD_INVOCATION_ID,SYSLOG_IDENTIFIER,\
 UNIT_RESULT,EXIT_CODE,EXIT_STATUS";
 /// What a run that exits 0 is counted as when a line of it starts so.
-const REPORTS: [(&str, &str); 5] = [
+const REPORTS: [(&str, &str); 6] = [
     ("ALERT ", ALERT),
     ("ERROR ", "reported an error"),
     ("error:", "reported an error"),
     ("BLOCKED ", REFUSAL),
     ("REFUSED ", REFUSAL),
+    ("refused:", REFUSAL),
 ];
 const ALERT: &str = "reported an alert";
 /// The `journalctl` arguments that ask for the entry of the first process. Without access the
@@ -85,7 +86,7 @@ fn journal_args(scope: Scope, services: &[&str]) -> Vec<String> {
 }
 
 /// The fixed words for a failure that a line of the program reports; the line itself is dropped.
-fn own_report(line: &str) -> Option<&'static str> {
+pub(super) fn own_report(line: &str) -> Option<&'static str> {
     if line.starts_with('{') {
         return serde_json::from_str::<Value>(line)
             .ok()
@@ -99,7 +100,10 @@ fn own_report(line: &str) -> Option<&'static str> {
     }
     REPORTS
         .iter()
-        .find(|(prefix, _)| line.starts_with(prefix))
+        .find(|(prefix, _)| {
+            line.get(..prefix.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+        })
         .map(|(_, words)| *words)
 }
 

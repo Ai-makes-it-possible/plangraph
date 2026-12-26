@@ -88,6 +88,13 @@ fn hourly_router_heartbeat_stays_quiet_and_a_missed_beat_alerts_once() {
             .arg("--apply")
             .current_dir(&fixture.0)
             .env("HOME", &fixture.0)
+            .env("XDG_CONFIG_HOME", fixture.0.join(".config"))
+            .env("XDG_STATE_HOME", fixture.0.join(".local/state"))
+            .env_remove("FLEET_MSG_INVENTORY")
+            .env(
+                "PLANGRAPH_OVERSIGHT_CHECKS",
+                fixture.0.join("missing-checks.toml"),
+            )
             .env("PLANGRAPH_ENV_FILE", fixture.0.join("empty.env"))
             .env("PLANGRAPH_SITE_CONFIG", site.join("site.toml"))
             .env("FLEET_MSG_SPOOL", fixture.0.join("spool"))
@@ -112,6 +119,34 @@ fn hourly_router_heartbeat_stays_quiet_and_a_missed_beat_alerts_once() {
     assert!(tick(70).contains(&format!("{target}: alert")));
     let deliveries = fs::read_to_string(fixture.0.join("deliveries")).unwrap();
     assert_eq!(deliveries, "lead-0042\nlead-0042\n");
+    let report = Command::new(bin.join("plangraph"))
+        .env_clear()
+        .env("HOME", &fixture.0)
+        .args([
+            "oversight",
+            "inbox",
+            "--role",
+            "overseer",
+            "--open",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(report.status.success(), "{report:?}");
+    let stdout = String::from_utf8(report.stdout).unwrap();
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    let router: Vec<_> = rows
+        .iter()
+        .filter(|row| row["check"] == "router.liveness")
+        .collect();
+    assert_eq!(router.len(), 1, "{rows:?}");
+    assert_eq!(router[0]["count"], 2);
+    assert!(router[0]["summary"]
+        .as_str()
+        .unwrap()
+        .contains("alert: target"));
+    assert!(router[0]["owed"].is_null());
 }
 
 #[test]

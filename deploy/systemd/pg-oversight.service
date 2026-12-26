@@ -5,5 +5,7 @@ Description=plangraph host oversight checks
 Type=oneshot
 WorkingDirectory=-%h/code/plangraph
 ExecStart=%h/.local/bin/plangraph oversight run --due
-TimeoutStartSec=90s
+# Up to 60 s for the runner lock + 30 s for checks + 75 s for delivery = 165 s.
+# The remaining 15 s cover state and journal publication.
+TimeoutStartSec=180s
 UMask=0077

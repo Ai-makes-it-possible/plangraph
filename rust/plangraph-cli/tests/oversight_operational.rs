@@ -32,7 +32,7 @@ fn land_waiting_count_reports_an_empty_acceptance_inventory() {
     assert_eq!(serde_json::from_slice::<u64>(&run.stdout).unwrap(), 0);
 }
 
-/// A due run observes the native run records and keeps one alert per cause in each role inbox.
+/// A due run observes the native run records and keeps one alert per cause in the overseer inbox.
 #[test]
 fn due_operational_writer_alarms_route_each_cause_to_the_overseer() {
     let home = tempfile::tempdir().unwrap();
