@@ -20,6 +20,8 @@ use pg_worker_core::{
 const INPUT_LIMIT: u64 = 1024 * 1024;
 const RECORD_LIMIT: u64 = 256 * 1024;
 const DIAGNOSTIC_HISTORY: usize = 32;
+const COUNT_REACHED: &str = "compaction count limit already reached";
+const AGE_REACHED: &str = "session age limit already reached";
 
 /// Read the event and emit at most one piece of Claude hook context.
 pub fn run(directory: &Path, input: impl Read, mut output: impl Write) -> io::Result<i32> {
@@ -51,8 +53,12 @@ pub fn run(directory: &Path, input: impl Read, mut output: impl Write) -> io::Re
         .filter(|record| record["session_id"] == sid);
     let generation_path = directory.join(format!("{sid}.compaction-generation.json"));
     let context = if kind == "SessionStart" {
-        mark_compaction(&generation_path);
-        Some(recovery::context(record.as_ref()))
+        let mut context = recovery::context(record.as_ref());
+        if let Err(error) = mark_compaction(&generation_path) {
+            eprintln!("session-compaction: cannot mark compaction: {error}");
+            recover_pending_orders(directory, sid, &mut context);
+        }
+        Some(context)
     } else {
         post_tool(
             directory,
@@ -76,24 +82,48 @@ pub fn run(directory: &Path, input: impl Read, mut output: impl Write) -> io::Re
 }
 
 /// Publish a generation independently of any tool event already evaluating a notice.
-fn mark_compaction(path: &Path) {
+fn mark_compaction(path: &Path) -> io::Result<()> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
     let generation = json!(format!("{now}-{}", std::process::id()));
-    if let Err(error) = atomic_write_private(path, generation.to_string().as_bytes()) {
-        eprintln!("session-compaction: cannot mark compaction: {error}");
+    atomic_write_private(path, generation.to_string().as_bytes())
+}
+
+/// Recover known pending orders when a failed write cannot re-arm the next tool event.
+fn recover_pending_orders(directory: &Path, sid: &str, context: &mut String) {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok();
+    let until = guard_state_dir()
+        .and_then(|dir| read_json(&dir.join(format!("{sid}.attended.json")))["until"].as_f64());
+    if until
+        .zip(now)
+        .is_some_and(|(until, now)| until > now.as_secs_f64())
+    {
+        return;
+    }
+    let previous = read_json(&directory.join(format!("{sid}.compaction-notice.json")));
+    let reasons: Vec<_> = [("over_count", COUNT_REACHED), ("over_age", AGE_REACHED)]
+        .into_iter()
+        .filter_map(|(key, reason)| (previous[key] == true).then_some(reason))
+        .collect();
+    if !reasons.is_empty() {
+        context.insert_str(0, &format!(
+            "Pending handover after compaction: {}. Follow the fleet-handoff skill and use the ready command from the earlier notice.\n\n",
+            reasons.join(", ")
+        ));
     }
 }
 
-/// Publish changed notice state while the session lock is held.
-fn save_notices(path: &Path, previous: &Value, notices: &Value) {
+/// Publish changed notice state while the session lock is held and report if it is current.
+fn save_notices(path: &Path, previous: &Value, notices: &Value) -> bool {
     if notices != previous {
         if let Err(error) = atomic_write_private(path, notices.to_string().as_bytes()) {
             eprintln!("session-compaction: cannot save notice state: {error}");
+            return false;
         }
     }
+    true
 }
 
 /// Read a small JSON document from a regular file.
@@ -159,28 +189,24 @@ fn post_tool(
     let evidence = usage(directory, sid, event);
     let notice_path = directory.join(format!("{sid}.compaction-notice.json"));
     let previous = read_json(&notice_path);
-    let guard_state = state_home().map(|path| path.join("autoos/ctx-guard"));
+    let guard_state = guard_state_dir();
     let warning = guard_state
         .as_ref()
         .map(|path| path.join(format!("{sid}.json")));
-    if let Some(state) = &guard_state {
-        let lease = state.join(format!("{sid}.attended.json"));
-        if attendance::refresh(&lease, event, guard) {
-            if previous.is_object() {
-                save_notices(
-                    &notice_path,
-                    &previous,
-                    &json!({"diagnostics":previous["diagnostics"]}),
-                );
-            }
-            if let Some(warning) = warning {
-                let _ = fs::remove_file(warning);
-            }
-            return None;
-        }
+    let lease = guard_state.map(|path| path.join(format!("{sid}.attended.json")));
+    if lease
+        .as_deref()
+        .is_some_and(|path| attendance::refresh(path, event, guard))
+    {
+        return None;
     }
-    let reannounce = generation != previous["generation"];
-    let reannounce_hard = generation != previous["hard_generation"];
+    let lease_end = lease
+        .as_deref()
+        .and_then(|path| read_json(path)["until"].as_f64());
+    let resume = lease_end.is_some();
+    let reannounce = resume || generation != previous["generation"];
+    let hard_rearm = resume || previous["hard_rearm"] == true;
+    let reannounce_hard = hard_rearm || generation != previous["hard_generation"];
     let mut diagnostics = Vec::new();
     let mut reasons = Vec::new();
     let usage = evidence.as_ref().ok();
@@ -222,9 +248,7 @@ fn post_tool(
             over_count = true;
         }
         Some(_) if exact.is_some() => over_count = false,
-        _ if reannounce && over_count => {
-            reasons.push("compaction count limit already reached".into())
-        }
+        _ if reannounce && over_count => reasons.push(COUNT_REACHED.into()),
         _ => {}
     }
     if exact.zip(count_limit).is_none() {
@@ -251,7 +275,7 @@ fn post_tool(
         }
     } else {
         if reannounce && over_age {
-            reasons.push("session age limit already reached".into());
+            reasons.push(AGE_REACHED.into());
         }
         diagnostics
             .push("Session start time or age limit unavailable in the launch record.".into());
@@ -268,8 +292,17 @@ fn post_tool(
     let notices = json!({
         "over_count":over_count, "over_age":over_age, "diagnostics":seen,
         "generation":generation, "hard_generation":hard_generation,
+        "hard_rearm":hard_rearm && fill.zip(hard).is_none(),
     });
-    save_notices(&notice_path, &previous, &notices);
+    let saved = save_notices(&notice_path, &previous, &notices);
+    // Keep an expired lease until the notice state captures the re-arm. Clear a lease
+    // whose proof was lost while it was active so it no longer suppresses the watchdog.
+    let still_active = lease_end
+        .zip(now)
+        .is_some_and(|(end, now)| end > now.as_secs_f64());
+    if let Some(lease) = lease.filter(|_| saved || still_active) {
+        let _ = fs::remove_file(lease);
+    }
     if hard_warning
         || over_count && (reannounce || previous["over_count"] != true)
         || over_age && (reannounce || previous["over_age"] != true)
@@ -304,8 +337,8 @@ fn positive(value: &Value) -> Option<u64> {
     value.as_u64().filter(|&number| number > 0)
 }
 
-/// Locate the existing hard-cap warning directory from the guard's state root.
-fn state_home() -> Option<PathBuf> {
+/// Locate the watchdog's hard-cap warning and attendance lease directory.
+fn guard_state_dir() -> Option<PathBuf> {
     env::var_os("XDG_STATE_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -314,6 +347,7 @@ fn state_home() -> Option<PathBuf> {
                 .or_else(|| env::var_os("USERPROFILE"))
                 .map(|home| PathBuf::from(home).join(".local/state"))
         })
+        .map(|root| root.join("autoos/ctx-guard"))
 }
 
 /// Emit the ready command and card instructions used by the fleet handover protocol.
@@ -327,7 +361,9 @@ fn handoff(marker: &str, reason: &str, record: &Value) -> String {
     let guard = adjacent.unwrap_or(installed);
     let guard = guard.to_string_lossy();
     let guard = shlex::try_quote(&guard).unwrap_or_else(|_| "context_guard.py".into());
-    let destination = record["handoff"].as_str().filter(|path| !path.is_empty());
+    let destination = record["handoff_path"]
+        .as_str()
+        .filter(|path| !path.is_empty());
     let target = destination
         .and_then(|path| shlex::try_quote(path).ok())
         .unwrap_or_else(|| "<handoff-path>".into());

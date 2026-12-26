@@ -6,6 +6,7 @@ use std::{
     fs,
     path::Path,
     process::{Command, Output},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const SID: &str = "11111111-1111-1111-1111-111111111111";
@@ -105,6 +106,41 @@ fn an_unreachable_host_leaves_the_pass_at_exit_0_and_a_local_fault_fails_it() {
 
     script(&root.join("bin"), "claude", "exit 1");
     assert_eq!(watchdog(root, &["--apply"]).status.code(), Some(1));
+}
+
+/// A retained warning triggers the idle alert after the operator's lease expires.
+#[test]
+fn hard_cap_idle_alert_resumes_when_attendance_expires() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    site(root);
+    fs::create_dir_all(root.join("guard")).unwrap();
+    fs::create_dir_all(root.join("state/launch")).unwrap();
+    fs::write(root.join("state/launch/build.json"), "{}").unwrap();
+    let now = SystemTime::now();
+    let warning_time = now - Duration::from_secs(3600);
+    fs::File::open(root.join(format!("claude/projects/p/{SID}.jsonl")))
+        .unwrap()
+        .set_modified(warning_time)
+        .unwrap();
+    let epoch = |time: SystemTime| time.duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let warning = root.join(format!("guard/{SID}.json"));
+    let lease = root.join(format!("guard/{SID}.attended.json"));
+    let data = json!({"level":"hard","ctx":310000,"ts":epoch(warning_time)}).to_string();
+    fs::write(&warning, &data).unwrap();
+    fs::write(&lease, json!({"until":epoch(now) + 60}).to_string()).unwrap();
+    let active = watchdog(root, &[]);
+    assert_eq!(active.status.code(), Some(0), "{active:?}");
+    assert!(String::from_utf8_lossy(&active.stdout).contains("attended window active"));
+    fs::write(&lease, json!({"until":epoch(now) - 1}).to_string()).unwrap();
+    let expired = watchdog(root, &["--apply"]);
+    assert_eq!(expired.status.code(), Some(0), "{expired:?}");
+    let inbox = fs::read_to_string(root.join("state/inbox/L0.md")).unwrap();
+    assert!(
+        inbox.contains("after HARD-CAP, no fresh handoff (ready marker missing)"),
+        "{inbox}"
+    );
+    assert_eq!(fs::read_to_string(warning).unwrap(), data);
 }
 
 /// The answer of the other computer, as the installed command reads it.

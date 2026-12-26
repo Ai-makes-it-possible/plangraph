@@ -5,7 +5,6 @@ use pg_worker_core::run::{record_file::open_record, record_io::atomic_write_priv
 use regex::Regex;
 use serde_json::{json, Value};
 use std::{
-    fs,
     io::{Read, Seek, SeekFrom},
     path::Path,
     sync::LazyLock,
@@ -15,7 +14,7 @@ const WINDOW_BYTES: u64 = 1024 * 1024;
 static MACHINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^(?:<\s*/?[a-z_:][\w:.-]*|SYSTEM NOTIFICATION)").unwrap());
 
-/// Refresh the shared lease. Only a successful private write can suppress the guard.
+/// Refresh the shared lease for a proven turn, leaving old leases for notice re-arming.
 pub(super) fn refresh(path: &Path, event: &Value, guard: &Value) -> bool {
     let window = guard
         .get("attended_window_s")
@@ -26,7 +25,6 @@ pub(super) fn refresh(path: &Path, event: &Value, guard: &Value) -> bool {
         .zip(window)
         .and_then(|(file, window)| until(Path::new(file), i64::try_from(window).ok()?));
     let Some(lease) = lease else {
-        let _ = fs::remove_file(path);
         return false;
     };
     let document = json!({"until": lease});

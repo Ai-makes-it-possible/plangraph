@@ -279,7 +279,9 @@ For a session of this computer the pass:
 
 For opted-in [coordinating sessions](spawner-sessions.md#compaction-window-of-a-launched-claude-session),
 PostToolUse handles handover timing after compactions or elapsed session age. It writes the
-same attendance lease the watchdog reads. A resume keeps the session age. The ready marker
+same attendance lease the watchdog reads. The watchdog can alert as soon as that lease
+expires if the existing hard-cap warning and the idle transcript meet its alert criteria.
+A resume keeps the session age. The ready marker
 starts the successor, whose new launch record starts a fresh age and compaction count.
 
 A recycle waits when the role is recorded on an unknown computer, or when a session of the role

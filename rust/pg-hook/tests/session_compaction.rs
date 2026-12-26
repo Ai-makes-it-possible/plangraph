@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "session_compaction/rearming.rs"]
+mod rearming;
+
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -59,7 +62,7 @@ impl Fixture {
         fs::write(&self.record, json!({
             "session_id":"fixture", "started_at": start,
             "prompt_file": self.path().join("brief.md"), "state_file": self.path().join("state.md"),
-            "handoff": "handoff.md",
+            "handoff": self.path().join("predecessor.ready-snapshot.md"),
             "compaction_limits":{"max_compactions":5, "max_age_s":86400},
         }).to_string()).unwrap();
     }
@@ -134,7 +137,8 @@ fn coordinator_guard_checks_limits_independently() {
     assert_ne!(first.is_some(), second.is_some());
     let count = first.or(second).unwrap();
     assert!(count.starts_with("HANDOFF-NOW 5 compactions (limit 5)"));
-    assert!(count.contains(" ready handoff.md"));
+    assert!(count.contains(" ready <handoff-path>"));
+    assert!(!count.contains("predecessor.ready-snapshot.md"));
     assert!(count.contains("handoff-check <card> --log"));
     assert_eq!(count.matches("HANDOFF-NOW").count(), 1);
     assert!(post(5, 10000).is_none());
@@ -263,6 +267,10 @@ fn coordinator_guard_honors_operator_attendance() {
     let usage = json!({"type":"assistant", "message":{"usage":{"input_tokens":220000}}});
     fs::write(&transcript, format!("{launch}\n{usage}\n")).unwrap();
     assert!(post().unwrap().starts_with("HARD-CAP"));
+    let warning = fixture.path().join("autoos/ctx-guard/fixture.json");
+    let original_warning = fs::read(&warning).unwrap();
+    let notices = fixture.path().join("fixture.compaction-notice.json");
+    let original_notices = fs::read(&notices).unwrap();
     let marker = fixture
         .path()
         .join("autoos/ctx-guard/fixture.attended.json");
@@ -275,6 +283,8 @@ fn coordinator_guard_honors_operator_attendance() {
     fs::write(&transcript, format!("{launch}\n{typed}\n{usage}\n")).unwrap();
     assert!(post().is_none());
     assert!(marker.is_file());
+    assert_eq!(fs::read(&warning).unwrap(), original_warning);
+    assert_eq!(fs::read(&notices).unwrap(), original_notices);
     let old = operator_row("typed", 1801);
     fs::write(&transcript, format!("{launch}\n{old}\n{usage}\n")).unwrap();
     assert!(post().unwrap().starts_with("HARD-CAP"));

@@ -57,7 +57,7 @@ description: Use when the context guard prints HANDOFF-NOW or HARD-CAP, or befor
 `## Traps` records a capacity limit with its measured cause and the keeper item that fixes it.
 
 3. Run `handoff-check <card> --log`. On exit 1 it prints one reason per line: fix the card and rerun until it exits 0 (exit 2 is a wrong call). `--log` adds the new Done lines to the worklog, each once. `coverage unknown:` on stderr names a child on a host that could not be asked.
-4. Then run the guard's `ready` step with the absolute command from the HANDOFF-NOW or HARD-CAP line: `python3 <absolute-guard-path> ready <handoff-path>` (copy it from the message; the guard path differs per install). Never run the hook wrapper (`ctx_guard_session.py`): it has no ready step and exits 2. `ready` exits 0 only after it wrote the marker; on any other exit fix what it names and rerun. The watchdog relaunches you only from a fresh handoff plus card and alerts routing when a session at its cap has no marker.
+4. Run the guard's `ready` command from the HANDOFF-NOW or HARD-CAP line. If it shows `<handoff-path>`, replace that placeholder with the quoted path of the handoff you just wrote. Use the absolute guard path from the message. The hook wrapper (`ctx_guard_session.py`) exits 2 for `ready`. The guard exits 0 after writing the marker. If it returns another exit code, fix what it reports and rerun. The watchdog relaunches you from a fresh handoff plus card and alerts routing when a session at its cap has no marker.
 5. Close out as your brief says (for example CARD-READY or RECYCLE-READY with the paths) and stop. Start no new work.
 
 The successor's brief (the launch prompt) is the same text every time; only the bracketed parts change:
