@@ -27,6 +27,8 @@ static SNAPSHOT: super::MethodDef = keywords(c"native_deployment_snapshot", read
 impl Python {
     pub(in super::super) fn deployment_client(&self, args: &[String]) -> Result<i32> {
         read::install_text(self)?;
+        super::project_access::install_text(self)?;
+        super::claim_activity::install_text(self)?;
         super::deployment_graph::install_client(self, args)?;
         let cli = self.module("plangraph.keeper.cli")?;
         match cli

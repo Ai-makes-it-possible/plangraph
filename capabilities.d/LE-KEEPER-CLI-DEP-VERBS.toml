@@ -1,0 +1,5 @@
+["plangraph keeper --as ROLE add-dep"]
+documentation = "docs/BATCH.md#change-a-single-dependency"
+
+["plangraph keeper --as ROLE remove-dep"]
+documentation = "docs/BATCH.md#change-a-single-dependency"

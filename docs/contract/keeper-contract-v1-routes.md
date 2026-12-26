@@ -24,7 +24,10 @@ opens a new connection for its next request. It never reads a body sent with
 Open. `200 {"status":"ok","claim_preflight_s":N}` [Health]; `claim_preflight_s` is the claim budget in seconds.
 
 ### `GET /v1/whoami`
-Any role. `200 {name, role, projects[], family|null}` [WhoAmI].
+Any role. `200 {name, role, projects[], family|null}` [WhoAmI]. The native daemon
+adds `project_rights` and `legacy_read_mode` for ordinary L1, worker and reader
+identities. The legacy report lists each project's sorted rights and provenance.
+`route_policy` means each route retains its existing visibility checks.
 
 ### `GET /v1/write_context`
 Active writer run token. Query `key=K` defaults to the item bound to the token.
@@ -316,6 +319,9 @@ Router. `{ops:[Op], batch_ref?, base_seq?, dry_run?}`, 1..500 ops, all or nothin
 7). `base_seq?` (non-negative int), `dry_run?` (bool). `200 {applied: N, results:[...]}` [ApplyOps];
 dry_run reply `{applied, results, dry_run:true}`. `409 conflict` for stale base_seq. A refusal returns the failing
 op's status and code with `msg` = `op <n> <op> <key>: <code> <message>`.
+A native single router `add_dep` or `remove_dep` with a whole D-id as
+`batch_ref` carries `decision_id` in the resulting `item_defined` event when
+the edge changes.
 
 ### `POST /v1/migrate_descriptions`
 Router. No fields. `200 {migrated:[keys], skipped:[{key,reason}]}` [Migrate];

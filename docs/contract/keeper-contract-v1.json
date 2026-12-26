@@ -69,7 +69,27 @@
     "PartReviewCoverage": {"type": "object", "properties": {"digest": {"type": "string"}, "window": {"allOf": [{"$ref": "#/$defs/PartReviewWindow"}, {"type": "object", "required": ["version", "complete", "source_revision", "record_count", "records"]}]}}, "required": ["window", "digest"]},
     "Error": {"type": "object", "properties": {"error": {"enum": ["validation", "forbidden", "not_found", "method_not_allowed", "too_large", "bad_state", "conflict", "locked", "epoch_stale", "lease_held", "same_principal", "same_family", "family_unknown", "evidence_missing", "evidence_unverified", "cycle", "unavailable", "internal"]}, "msg": {"type": "string"}}, "required": ["error", "msg"]},
     "Health": {"type": "object", "properties": {"status": {"const": "ok"}, "claim_preflight_s": {"type": "number", "exclusiveMinimum": 0}}, "required": ["status"]},
-    "WhoAmI": {"type": "object", "properties": {"name": {"type": "string"}, "role": {"enum": ["router", "l1", "worker", "reviewer", "system", "reader", "spawner", "oversight"]}, "projects": {"type": "array", "items": {"type": "string"}}, "family": {"type": ["string", "null"]}}, "required": ["name", "role", "projects", "family"]},
+    "WhoAmI": {
+      "type": "object",
+      "properties": {
+        "name": {"type": "string"},
+        "role": {"enum": ["router", "l1", "worker", "reviewer", "system", "reader", "spawner", "oversight"]},
+        "projects": {"type": "array", "items": {"type": "string"}},
+        "family": {"type": ["string", "null"]},
+        "legacy_read_mode": {"const": "route_policy"},
+        "project_rights": {"type": "array", "items": {"$ref": "#/$defs/ProjectRights"}}
+      },
+      "required": ["name", "role", "projects", "family"]
+    },
+    "ProjectRights": {
+      "type": "object",
+      "properties": {
+        "project": {"type": "string"},
+        "rights": {"type": "array", "uniqueItems": true, "items": {"enum": ["read", "define_edit", "claim", "close_own", "batch_apply"]}},
+        "provenance": {"const": "legacy"}
+      },
+      "required": ["project", "rights", "provenance"]
+    },
     "Item": {"type": "object", "properties": {"depends_on_deployed": {"type": "array", "items": {"type": "string"}}, "effective_state": {"type": "string"}, "deployment": {"$ref": "#/$defs/DeploymentState"}, "key": {"type": "string"}, "project": {"type": "string"}, "id": {"type": "string"}, "title": {"type": "string"}, "kind": {"enum": ["lane", "gate", "goal", "question", "decision", "operator_task"]}, "state": {"enum": ["open", "claimed", "in_review", "done", "cancelled"]}, "epoch": {"type": "integer"}, "round": {"type": "integer"}, "priority": {"type": "integer"}, "depends_on": {"type": "array", "items": {"type": "string"}}, "evidence_kinds": {"type": "array", "items": {"type": "string"}}, "review_tier": {"enum": ["standard", "high", "none"]}, "claimed_by": {"type": ["string", "null"]}, "delegate": {"type": ["string", "null"]}, "lease_until": {"type": ["string", "null"]}, "reviewer": {"type": ["string", "null"]}, "operator": {"type": "boolean"}, "owner": {"type": ["string", "null"]}, "track": {"type": ["string", "null"]}, "done_criteria": {"type": ["string", "null"]}, "description": {"type": ["string", "null"]}, "host": {"type": ["string", "null"]}, "wait": {"type": ["string", "null"]}, "estimate_h": {"type": ["number", "null"]}, "corrects": {"type": ["string", "null"]}, "fixes": {"type": ["string", "null"]}, "note": {"type": ["string", "null"]}, "merged_on_default": {"type": "boolean"}}, "required": ["key", "project", "id", "title", "kind", "state", "epoch", "priority", "depends_on", "evidence_kinds", "review_tier", "claimed_by", "lease_until", "operator"]},
     "SpecBlocked": {"type": "object", "properties": {"key": {"type": "string"}, "reasons": {"type": "array", "items": {"type": "object", "properties": {"code": {"enum": ["missing_edge", "unmet_prerequisite", "open_question", "held_at_dispatch"]}, "prerequisite": {"type": "string"}, "state": {"type": "string"}, "id": {"type": "string"}}, "required": ["code"]}}}, "required": ["key", "reasons"]},
     "SpecNotice": {"type": "object", "properties": {"key": {"type": "string"}, "code": {"enum": ["needs_spec", "unverified_packet", "legacy_classification_needed", "spec_preflight_unavailable"]}}, "required": ["key", "code"]},

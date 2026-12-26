@@ -1,0 +1,157 @@
+//! Run both the existing dependency check and the Keeper's live-lease watchdog.
+use crate::{
+    feeder::{Env, SlowKeeper, Transport},
+    site::config::{expand, SiteConfig},
+};
+use pg_worker_core::{
+    bus_receipt::receipt_id, host_command::capture_with_environment,
+    run::record_io::atomic_write_private,
+};
+use serde::Deserialize;
+use serde_json::json;
+use sha2::{Digest as _, Sha256};
+use std::{collections::BTreeSet, fs, path::Path, process::Command, time::Duration};
+
+#[derive(Deserialize)]
+struct Digest {
+    idle_claims: Vec<Idle>,
+}
+
+#[derive(Deserialize)]
+struct Idle {
+    key: String,
+    epoch: i64,
+    holder: String,
+    last_work: Option<i64>,
+    idle_hours: Option<f64>,
+    action: String,
+    alert: bool,
+}
+
+/// The scheduled entry point retains independent reporting and exit status for both checks.
+pub(super) fn run(args: &[String]) -> i32 {
+    let (config, shadow) = match args {
+        [flag, config] if flag == "--config" => (Path::new(config), false),
+        [flag, config, shadow] if flag == "--config" && shadow == "--shadow" => {
+            (Path::new(config), true)
+        }
+        _ => {
+            eprintln!("usage: plangraph keeper-policy claim-watchdog --config PATH [--shadow]");
+            return 2;
+        }
+    };
+    let python = std::env::var_os("PG_KEEPER_PYTHON").unwrap_or_else(|| "python3".into());
+    let mut critical = Command::new(python);
+    critical
+        .args(["-m", "plangraph.keeper.crit_path_stall", "--config"])
+        .arg(config);
+    if shadow {
+        critical.arg("--dry-run");
+    }
+    let critical = critical.status().is_ok_and(|status| status.success());
+    if !critical {
+        eprintln!("claim watchdog: critical-path check failed");
+    }
+    let env: Env = std::env::vars().collect();
+    let live = (SlowKeeper {
+        env: &env,
+        max_time_secs: 60,
+    })
+    .call("claim_watchdog", Some(json!({"shadow":shadow})))
+    .and_then(|reply| serde_json::from_value(reply).map_err(|_| "invalid live-lease digest".into()))
+    .and_then(|digest| publish(config, digest));
+    if let Err(error) = &live {
+        eprintln!("claim watchdog: live-lease check failed: {error}");
+    }
+    i32::from(!critical || live.is_err())
+}
+
+/// Render shadow actions regardless of delivery. Persist each recipient's successful dispatch.
+fn publish(config: &Path, digest: Digest) -> Result<(), String> {
+    println!(
+        "{}",
+        json!({"claim_watchdog":"scan","idle_claims":digest.idle_claims.len()})
+    );
+    for row in &digest.idle_claims {
+        println!(
+            "{}",
+            json!({"claim_watchdog":row.action,"key":row.key,"epoch":row.epoch,
+            "holder":row.holder,"idle_hours":row.idle_hours})
+        );
+    }
+    if !digest.idle_claims.iter().any(|row| row.alert) {
+        return Ok(());
+    }
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .ok_or("HOME is unset")?;
+    let site = SiteConfig::load(&home)?;
+    let bus = site
+        .paths
+        .fleet_msg
+        .as_ref()
+        .map(|path| expand(&home, path))
+        .unwrap_or_else(|| expand(&home, &site.paths.checkout).join("tools/fleet-msg"));
+    let state = config.with_file_name("claim-watchdog.json");
+    let _lock = crate::atomic::try_lock(&state).map_err(|_| "claim watchdog delivery is busy")?;
+    let mut delivered: BTreeSet<(String, i64, i64, String)> = match fs::read(&state) {
+        Ok(bytes) => {
+            serde_json::from_slice(&bytes).map_err(|_| "invalid claim watchdog delivery state")?
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
+        Err(_) => return Err("claim watchdog delivery state is unreadable".into()),
+    };
+    let mut refused = Vec::new();
+    for row in digest.idle_claims.iter().filter(|row| row.alert) {
+        let observed = row.last_work.ok_or("missing claim work timestamp")?;
+        let last_work =
+            chrono::DateTime::from_timestamp(observed, 0).ok_or("invalid claim work timestamp")?;
+        let text = format!(
+            "{} epoch {} has renewed without work since {}",
+            row.key,
+            row.epoch,
+            last_work.to_rfc3339()
+        );
+        for recipient in BTreeSet::from(["routing", row.holder.as_str()]) {
+            let entry = (row.key.clone(), row.epoch, observed, recipient.to_owned());
+            if delivered.contains(&entry) {
+                continue;
+            }
+            let identity = serde_json::to_vec(&("claim_watchdog", &entry))
+                .map_err(|_| "invalid claim alert identity")?;
+            let digest = format!("{:x}", Sha256::digest(identity));
+            let result = capture_with_environment(
+                Command::new(&bus).args([
+                    "send",
+                    "--msg-id",
+                    &digest[..32],
+                    "--",
+                    recipient,
+                    &text,
+                ]),
+                Duration::from_secs(8),
+            );
+            let accepted = result.ok().is_some_and(|output| {
+                let text = String::from_utf8_lossy(&output.stdout);
+                output.status.success()
+                    && (receipt_id(&text).is_some()
+                        || text.split_whitespace().next() == Some("queued"))
+            });
+            if !accepted {
+                refused.push(format!("{} to {recipient}", row.key));
+                continue;
+            }
+            delivered.retain(|(key, _, _, name)| key != &row.key || name != recipient);
+            delivered.insert(entry);
+            let bytes = serde_json::to_vec(&delivered)
+                .map_err(|_| "cannot encode claim watchdog delivery")?;
+            atomic_write_private(&state, &bytes)
+                .map_err(|_| "cannot save claim watchdog delivery")?;
+        }
+    }
+    if refused.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("could not deliver {}", refused.join(", ")))
+    }
+}

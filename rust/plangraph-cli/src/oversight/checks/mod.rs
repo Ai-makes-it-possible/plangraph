@@ -33,6 +33,7 @@ mod feeder_schedule_tests;
 pub(super) mod feeder_shadow;
 #[cfg(test)]
 mod feeder_tests;
+mod fleet_projection;
 pub(super) mod friction;
 mod host_fleet_share;
 mod host_load;
@@ -96,6 +97,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     "integration.unproven",
     "quota.runway",
     "keeper.health",
+    fleet_projection::ID,
     "oversight.stale",
     "oversight.unit",
     units::keeper_runner::ID,
@@ -200,6 +202,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         land_queue::ID => land_queue::evaluate(ctx),
         ci_waiting::ID => ci_waiting::evaluate(ctx),
         "keeper.health" => keeper::evaluate(ctx),
+        fleet_projection::ID => fleet_projection::evaluate(ctx),
         "quota.runway" => quota::evaluate(ctx),
         "session.silent" | "session.expected" | "session.ctx" => sessions::evaluate(ctx),
         "bus.unanswered" | "bus.spool" => bus::evaluate(ctx),
