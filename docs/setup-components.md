@@ -1,5 +1,7 @@
 # Fleet setup components
 
+The [script gate](script-gate.md) setup component writes Codex tool hooks and hourly count units.
+
 On a registered host, run `plangraph setup check` to inspect requirements and
 `plangraph setup apply` to repair missing parts. Use `--component NAME` to
 work on one component. `setup apply --dry-run` reports planned repairs without

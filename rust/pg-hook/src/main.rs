@@ -61,9 +61,13 @@ fn finish(
         0
     })
 }
+/// Dispatch the configured Rust hook and preserve the adapter's exit convention.
 fn main() {
     std::panic::set_hook(Box::new(|_| {})); // Shadow panics belong in JSONL, not Python stderr.
     let args: Vec<_> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|arg| arg == "script-gate") {
+        std::process::exit(pg_hook::script_gate::hook(std::io::stdin().lock()));
+    }
     if args.get(1).is_some_and(|arg| arg == "agent-writer-route") {
         std::process::exit(agent_writer_route::hook(
             std::io::stdin().lock(),

@@ -1,5 +1,7 @@
 # Rust hook shadow harness (RUST-HOOKS slice 1)
 
+The Rust hook also records script writes and execution through the [script gate](script-gate.md).
+
 The crate also provides the independent `checkpoint-size BASE HEAD` packaging
 gate. Run `cargo run --manifest-path rust/Cargo.toml -p pg-hook --bin
 checkpoint-size -- BASE HEAD` from the checkout root. It reports committed PR

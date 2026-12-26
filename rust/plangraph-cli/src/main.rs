@@ -33,6 +33,9 @@ fn run() -> i32 {
     if args.first().is_some_and(|arg| arg == "live-page") {
         return plangraph_cli::live_page::run(&args[1..]);
     }
+    if args.first().is_some_and(|arg| arg == "script-gate") {
+        return plangraph_cli::script_gate::run(&args[1..]);
+    }
 
     // Verbs that build or test: their whole process tree runs at build priority. A computer that
     // GitHub starts for one job has no other work, and its tests need a parent at normal priority.

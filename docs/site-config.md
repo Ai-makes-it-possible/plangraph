@@ -94,7 +94,7 @@ state_files = ["~/work/*/STATE.md"]                   # `*` matches any run of c
 |---|---|---|
 | `plangraph host-run [--host ID] CHECKOUT CMD...` | `paths.hosts`, `host_run.*` | per-session `ws-test.sh` kits |
 | `plangraph host-profile (check\|env\|drift) PROFILE` | `paths.checkout` | hand env lines in unit files and per-host drive notes |
-| `plangraph keeper --as ROLE ARGS...` | `paths.checkout`, `keeper.*` | one `pgk-<role>.sh` wrapper per principal |
+| `plangraph keeper --as ROLE ARGS...` | `paths.checkout`, `keeper.*` | one `pgk-<role>.sh` wrapper per principal. [Script-gate publishing](script-gate.md#hourly-count) uses the router profile's URL, token file and timeout. |
 | `plangraph resume-digest --role ROLE [--card F] [--tree D]... [--since T] [--job D]` | `paths.keeper_snapshot`, `resume.*` | Keeper, Git and open oversight findings |
 | `plangraph doctor site [--limit N]` | `paths.checkout`, `site_check.*` | nothing: the gate that keeps site directories script-free |
 | `plangraph lane-cleanup` ([branch lifetime](lane-lifetime.md)) | `lane_cleanup.*`, `land_app.*` | hand deletion of finished branches |

@@ -23,6 +23,7 @@ Batch ui-16 item B and docs/throughput-telemetry.md. Installed collector schedul
 | Computer load | worker-core resource_history from agents-view --write | Five minutes, new history starts on deployment. Seven days of full readings with hourly thinning afterward. |
 | Time to merge | throughput_pr_time from the queue's pull request lookup and the old landing table, throughput/page_merge_time.rs | Hourly collector. One value per pull request. |
 | Writers at work | writer counts in resource_history frames, live_page/web_telemetry_load.rs | Hourly means per computer for the last seven days, from five-minute samples. Only agents with a recorded writer role. Tokens of these sessions are not measured. |
+| Script gate | Keeper hourly observations from /v1/script_gate | The last seven days of recorded counts and native-operation shares per published host. |
 | Keeper context | pg-telemetry::report_client | Reads current PostgreSQL events, gives event counts and weekly seat evidence, which cannot supply missing per-day PRs, proof of rounds or CI minutes. |
 
 ## State and ownership

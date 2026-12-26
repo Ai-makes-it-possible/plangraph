@@ -1,5 +1,7 @@
 # CI gate
 
+The [script gate](script-gate.md) reuses the language policy suffix check for watched files.
+
 `tests.yml` runs on pull requests, pushes to `main`, merge queue events, manual dispatch and a six-hour schedule on `main`.
 
 Opening, synchronizing, reopening, or labeling a pull request starts `tests.yml`.

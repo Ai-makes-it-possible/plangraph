@@ -34,6 +34,7 @@ mod release;
 pub(super) mod request_rss;
 pub(super) mod review_return;
 pub(super) mod scheduled_close;
+mod script_gate;
 pub(super) mod snapshot_cache;
 mod spec_prerequisites;
 mod startup;

@@ -39,36 +39,49 @@ impl Manifest {
                 if hook.kind != "command" {
                     continue;
                 }
-                let path = hook
+                let paths = hook
                     .command
                     .as_deref()
-                    .and_then(executable_path)
+                    .and_then(executable_paths)
                     .ok_or_else(|| {
                         format!(
                             "{SETTINGS_PATH}: {event} command hook needs a literal executable path"
                         )
                     })?;
-                let mut entries = self.binary.iter().filter(|entry| {
-                    on_roles(&entry.hosts, &roles)
-                        && if entry.install_paths.is_empty() {
-                            path == format!("~/.local/bin/{}", entry.bin)
-                        } else {
-                            entry.install_paths_on(&roles).contains(&path.as_str())
-                        }
-                });
-                let entry = entries.next().ok_or_else(|| {
+                for path in paths {
+                    let mut entries = self.binary.iter().filter(|entry| {
+                        on_roles(&entry.hosts, &roles)
+                            && if entry.install_paths.is_empty() {
+                                path == format!("~/.local/bin/{}", entry.bin)
+                            } else {
+                                entry.install_paths_on(&roles).contains(&path.as_str())
+                            }
+                    });
+                    let entry = entries.next().ok_or_else(|| {
                     format!("{SETTINGS_PATH}: {path} has no installation for all hosts in deploy/manifest.toml")
                 })?;
-                if entries.next().is_some() {
-                    return Err(format!(
-                        "{SETTINGS_PATH}: {path} has multiple manifest binaries"
-                    ));
+                    if entries.next().is_some() {
+                        return Err(format!(
+                            "{SETTINGS_PATH}: {path} has multiple manifest binaries"
+                        ));
+                    }
+                    binaries.insert(path, (entry.package.as_str(), entry.bin.as_str()));
                 }
-                binaries.insert(path, (entry.package.as_str(), entry.bin.as_str()));
             }
         }
         Ok(binaries)
     }
+}
+
+/// Accept the dual-binary gate only as the exact wrapper shipped with the program.
+fn executable_paths(command: &str) -> Option<Vec<String>> {
+    if command == pg_hook::script_gate::HOOK_COMMAND {
+        return Some(vec![
+            "~/.local/bin/guard-hook".into(),
+            "~/.local/share/plangraph/hooks/pg-hook".into(),
+        ]);
+    }
+    executable_path(command).map(|path| vec![path])
 }
 
 /// Read the executable in a direct invocation or in the registered sh positional-argument wrapper.

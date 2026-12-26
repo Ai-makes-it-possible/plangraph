@@ -17,6 +17,8 @@ use std::{
 
 #[path = "web_telemetry_load.rs"]
 mod samples;
+#[path = "web_script_gate.rs"]
+mod script_gate;
 use samples::{load, samples_reason};
 
 /// Load telemetry once for the release. Every unavailable input becomes chart text.
@@ -62,6 +64,7 @@ pub(super) fn publish(
         chart.reason.clone_from(&reason);
     }
     charts.extend(observed);
+    charts.extend(script_gate::load(env, &labels.computers));
     encode(today, charts)
 }
 

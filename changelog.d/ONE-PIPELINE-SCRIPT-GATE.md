@@ -1,0 +1,1 @@
+- Record script writes and runs from Claude and Codex tool calls and track repair script limits in the Keeper register.

@@ -1,7 +1,6 @@
 # plangraph systemd units
 
-Use `systemctl --user` for the user units below. The WSL cache guard uses
-a root system service and timer.
+Use `systemctl --user` for the user units below. The WSL cache guard uses a root system service and timer. Claude release verification accepts both installed hook binaries only through the exact managed script-gate command.
 
 ## 0. The deploy manifest
 

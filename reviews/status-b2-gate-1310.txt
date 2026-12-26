@@ -1,0 +1,60 @@
+BLOCKED plangraph:ONE-PIPELINE-SCRIPT-GATE Part 1 is staged. The commit hook refused the OpenCode adapter under D-4691. The brief orders its commit before Part 2.
+BLOCKED commit-msg commit-msg: FAIL configuration/opencode/plugins/bash-guard/index.mjs in 9e31d49993d4a6e1151b7ccad5f7059ddbc6d21f: new code must be Rust (D-4691). Remove more lines than this edit adds or use a base OPERATOR allowlist decision.
+BLOCKED check-changelog-docs check-changelog-docs: base origin/main is HEAD itself - cannot diff against HEAD | Follow-up on the newer origin/main: check-changelog-docs: ok - 0 path(s), changelog no, docs-map 0 warning(s)/0 error(s). This run did not include the staged changes.
+commits: none
+Part 1 tooling: rust/pg-hook/src/script_gate.rs:104 records G1/G2. Failure alarms are fail-open per the overseer ruling.
+Register and hourly count: rust/plangraph-cli/src/keeper_policy/refresh_preview/python/script_gate.rs:21 registers GET/POST /v1/script_gate. GET returns project-scoped aggregates. POST checks the router principal and accepts only typed operations.
+Plan page: rust/plangraph-cli/src/live_page/web_script_gate.rs:10 projects the Keeper counts onto existing telemetry charts using published host labels.
+Coverage: rust/pg-hook/tests/script_gate.rs:108 exercises over 80 G1/G2 and free shell calls. Lines 225 and 278 cover direct file tools and the missing/crashing gate.
+Coverage: rust/pg-hook/tests/script_gate_register.rs:35 uses fixture Git merges to prove the fifth and tenth landing limits. Line 105 proves the five-hour history fallback.
+Coverage: rust/plangraph-cli/tests/script_gate.rs:24 verifies setup is idempotent and preserves existing hooks. Line 52 verifies inventory, clone exclusions and unreadable inputs.
+Guarded .claude/settings.json:6 adds the monitored tool matcher. The existing independent hook entries remain in place.
+Guarded configuration/opencode/plugins/bash-guard/index.mjs:1522 adds a Rust gate invocation. The legacy OpenCode guard still runs on the existing paths. The new lines require base authority.
+Guarded rust/pg-hook/src/guard_hook.rs:188 accepts a dedicated script-gate identifier. The alarm/allow branch is limited to that identifier.
+Guarded rust/plangraph-cli/src/deploy_manifest/claude_hooks.rs:77 recognizes only the exact shipped dual-binary hook wrapper. Other registrations retain the existing validation.
+Guarded rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs binds only /v1/script_gate. Writer mutations lack router authority and other route tables are unchanged.
+Outside initial area: rust/pg-policy/src/lib.rs shares the existing suffix check. rust/pg-hook/Cargo.toml and rust/Cargo.lock add the existing workspace SHA-256 library to pg-hook.
+Outside initial area: rust/plangraph-cli/src/live_page/web_telemetry.rs and web_script_gate.rs publish the requested hourly observations on the existing Telemetry page.
+Outside initial area: deploy/systemd/README.md, docs/{ci-gate,keeper-operations,setup-components}.md and docs/specs/WEB-TELEMETRY-PAGE.md cover the affected mapped interfaces.
+Removed tests: none.
+not done: Part 2 enforcement, owner override, native success streaks and frozen retirement await the Part 1 commit. Four-host live proofs, hook installation, real register entries, independent review and CI remain open.
+Memory recall: the native environment lacked OG_MEMORY_BASE_URL and OG_MEMORY_TOKEN_FILE. No credential contents printed.
+Docs candidate: check-changelog-docs: FAIL - 51 path(s), changelog yes, docs-map 0 warning(s)/3 error(s)
+Docs follow-up: the reported live_page/** and site/** mappings are addressed in deploy/README.md and docs/site-config.md. The corrected staged tree has no authorized commit to use as --head.
+LESSON The planned OpenCode hook addition still needs a base OPERATOR decision for JavaScript at configuration/opencode/plugins/bash-guard/index.mjs:1522 (run b2-gate-1310).
+test: cargo check -p pg-hook |     Finished `dev` profile [optimized + debuginfo] target(s) in 19.61s
+test: cargo test -p pg-hook --test script_gate |     Finished `test` profile [optimized + debuginfo] target(s) in 57.18s |     Finished `test` profile [optimized + debuginfo] target(s) in 0.14s | test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test: cargo check -p pg-hook |     Finished `dev` profile [optimized + debuginfo] target(s) in 3.76s
+test: cargo test -p pg-hook --test script_gate |     Finished `test` profile [optimized + debuginfo] target(s) in 6.15s |     Finished `test` profile [optimized + debuginfo] target(s) in 0.19s | test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+test: cargo test -p pg-hook --test script_gate script_gate_adapter_alarms_on_missing_and_crashed_gate |     Finished `test` profile [optimized + debuginfo] target(s) in 4.36s |     Finished `test` profile [optimized + debuginfo] target(s) in 0.15s | test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test: cargo test -p pg-hook --test script_gate --test script_gate_register |     Finished `test` profile [optimized + debuginfo] target(s) in 5.09s |     Finished `test` profile [optimized + debuginfo] target(s) in 0.16s | test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s | test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+test: cargo check -p plangraph-cli |     Finished `dev` profile [optimized + debuginfo] target(s) in 55.66s
+test: cargo test -p plangraph-cli --test deploy_manifest |     Finished `test` profile [optimized + debuginfo] target(s) in 3m 09s |     Finished `test` profile [optimized + debuginfo] target(s) in 1m 59s | test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test: cargo test -p plangraph-cli --test script_gate |     Finished `test` profile [optimized + debuginfo] target(s) in 2.39s |     Finished `test` profile [optimized + debuginfo] target(s) in 0.17s | test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test: cargo check -p pg-policy |     Finished `dev` profile [optimized + debuginfo] target(s) in 1.35s
+test: cargo test -p pg-policy --test language_gate --test capability_registry |     Finished `test` profile [optimized + debuginfo] target(s) in 4.37s |     Finished `test` profile [optimized + debuginfo] target(s) in 0.12s | test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s | test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.39s
+test: cargo clippy -p pg-hook --all-targets -- -D warnings |     Finished `dev` profile [optimized + debuginfo] target(s) in 23.31s
+test: cargo clippy -p plangraph-cli --all-targets -- -D warnings |     Finished `dev` profile [optimized + debuginfo] target(s) in 1m 37s
+test: cargo clippy -p pg-policy --all-targets -- -D warnings |     Finished `dev` profile [optimized + debuginfo] target(s) in 4.73s
+test: cargo fmt --all --check | exit 0 with no summary
+test: git diff --check and git diff --cached --check | exit 0 with no summary
+test: node --check configuration/opencode/plugins/bash-guard/index.mjs | exit 0 with no summary
+test: python3 tools/check_file_size.py | check-file-size: ok - 10563 tracked file(s) measured, 3 binary file(s) skipped, 13 baseline entr(y/ies)
+test: python3 tools/split/scrub_check.py . --rules tools/split/manifest.toml --rules tools/split/scrub_ci.toml | scrub_check: 0 hit(s) in 0 file(s)
+test: python3 tools/split/scrub_check.py . --rules tools/split/manifest.toml --rules tools/split/scrub_ci.toml | scrub_check: 0 hit(s) in 0 file(s)
+test: python3 tools/affected_tests.py --base origin/main --local --files-only | exit 0, 39 files selected with 30 deferred to CI
+test: python3 tools/affected_tests.py --base origin/main --local --files-only --run -n 2 |     Finished `dev` profile [optimized + debuginfo] target(s) in 1m 51s | rc=124 (timeout before a pytest or AFFECTED summary)
+test: python3 tests/hooks/test_opencode_bash_guard_a.py, first run | Ran 33 tests in 2.088s | FAILED (failures=21)
+LESSON The missing Rust child caused an unhandled stdin EPIPE in OpenCode. The adapter now lets the child spawn/close handlers report the outcome; all three directly affected suites pass.
+test: python3 tests/hooks/test_opencode_bash_guard_a.py | Ran 33 tests in 23.908s | OK
+test: python3 tests/hooks/test_opencode_bash_guard_b.py | Ran 30 tests in 19.194s | OK
+test: python3 tests/hooks/test_opencode_bash_guard_c.py | Ran 19 tests in 13.703s | OK
+test: cargo test -p pg-worker-core --test executable_fixtures, first run |     Finished `test` profile [optimized + debuginfo] target(s) in 1m 09s |     Finished `test` profile [optimized + debuginfo] target(s) in 0.11s | test result: FAILED. 17 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+LESSON The fixture guard flagged two direct executable mode setters. Both new fixtures now use the shared executable writer without changing their content or mode.
+test: python3 tools/split/scrub_check.py . --rules tools/split/manifest.toml --rules tools/split/scrub_ci.toml | scrub_check: 0 hit(s) in 0 file(s)
+test: cargo test -p pg-worker-core --test executable_fixtures |     Finished `test` profile [optimized + debuginfo] target(s) in 0.32s |     Finished `test` profile [optimized + debuginfo] target(s) in 0.14s | test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.91s
+test: cargo test -p pg-hook --test script_gate --test script_gate_register --test faults --test policy |     Finished `test` profile [optimized + debuginfo] target(s) in 4.93s |     Finished `test` profile [optimized + debuginfo] target(s) in 0.09s | test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s | test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s | test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s | test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s | cargo fmt --all --check: exit 0 with no summary
+b2-gate-1310 DONE
+HEAD: 845c9b767e6b6249b3a9df106178436091b00c6f
+REVIEW: none
+VERDICT: REQUEST_CHANGES

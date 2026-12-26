@@ -1,0 +1,62 @@
+FIXED docs/script-gate.md:17 | Scope Part 1 hook coverage to Claude and Codex and record the OpenCode Rust launcher follow-up on line 19. The adapter and OpenCode tests have no working-tree diff.
+FIXED changelog.d/ONE-PIPELINE-SCRIPT-GATE.md:1 | Name the two shipped integrations.
+FIXED capabilities.d/ONE-PIPELINE-SCRIPT-GATE.toml:1 | State the scope of the hook integrations without changing command declarations.
+FIXED rust/pg-hook/tests/script_gate.rs:47 | Identify the PreToolUse entry point under test. All assertions and fixtures are retained.
+FIXED deploy/README.md:48 | Retain the inherited telemetry documentation for the live_page mapping.
+FIXED docs/site-config.md:97 | Retain the inherited site documentation for the Keeper wrapper mapping. The three prior docs-map errors no longer reproduce on this tree.
+FIXED docs/script-gate.md:19 | Remove the inherited docs-map fragment for the deferred OpenCode adapter.
+commits: none
+not done: OpenCode Rust launcher and Part 2 are deferred by the round brief. Live deployment and review remain open.
+Round files
+docs/script-gate.md
+changelog.d/ONE-PIPELINE-SCRIPT-GATE.md
+capabilities.d/ONE-PIPELINE-SCRIPT-GATE.toml
+rust/pg-hook/tests/script_gate.rs
+docs-map.d/84c13bf22e10120d470104265169e65cc35978a3e3fbfb1ac53ccd4cee4934af.map (removed from the uncommitted set)
+reviews/status-b2-gate-1318.txt
+reviews/commit-message-b2-gate-1318.txt
+Guarded paths carried from Part 1 require Gate-Edit: D-7658. The round adds no guarded path, removes no test, and changes no Python.
+Checks
+test: bash ~/doccheck.sh (inherited tree, rc 0)
+check-changelog-docs: ok - 54 path(s), changelog yes, docs-map 0 warning(s)/0 error(s)
+test: bash ~/doccheck.sh (updated tree, rc 0)
+check-changelog-docs: ok - 55 path(s), changelog yes, docs-map 0 warning(s)/0 error(s)
+test: git diff --check and git diff --cached --check | exit 0, no summary
+test: python3 -m pytest -q tests/test_check_changelog_docs.py (installed pg-policy, rc 1)
+/usr/bin/python3: No module named pytest
+Memory recall: Unverified (rc 1). pg-ctx navigation has no local index. Used checkout-local text search.
+test: cargo check -p pg-hook (initial session ended while queued)
+cargo: this host is overloaded; the build waits for the build host or for a lower load. This is not a hang: run cargo with a timeout of at least 3600 s.
+test: cargo check -p pg-hook |     Finished `dev` profile [optimized + debuginfo] target(s) in 1m 42s
+test: cargo check -p plangraph-cli |     Finished `dev` profile [optimized + debuginfo] target(s) in 3m 09s
+test: cargo check -p pg-policy |     Finished `dev` profile [optimized + debuginfo] target(s) in 56.09s
+test: cargo fmt --all --check | exit 0, no summary
+test: cargo clippy -p pg-hook --all-targets -- -D warnings |     Finished `dev` profile [optimized + debuginfo] target(s) in 17.73s
+test: cargo clippy -p plangraph-cli --all-targets -- -D warnings |     Finished `dev` profile [optimized + debuginfo] target(s) in 1m 51s
+test: cargo clippy -p pg-policy --all-targets -- -D warnings |     Finished `dev` profile [optimized + debuginfo] target(s) in 2.66s
+test: cargo test -p pg-hook --test script_gate --test script_gate_register --test guard_hook --test faults --test policy --test secret_read --test settings_registration |     Finished `test` profile [optimized + debuginfo] target(s) in 1m 55s |     Finished `test` profile [optimized + debuginfo] target(s) in 15.75s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.91s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.75s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.87s
+test: cargo test -p plangraph-cli --test script_gate --test deploy_manifest --test site_keeper --test setup_components --test owner_web |     Finished `test` profile [optimized + debuginfo] target(s) in 7m 09s |     Finished `test` profile [optimized + debuginfo] target(s) in 1m 39s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+test result: FAILED. 10 passed; 97 failed; 2 ignored; 0 measured; 0 filtered out; finished in 30.03s
+error: test failed, to rerun pass `-p plangraph-cli --test owner_web`
+BLOCKED sandbox rust/plangraph-cli/tests/owner_web/support.rs:53 and kept_parts.rs:365 | Operation not permitted while binding fixture sockets. Two owner service tests also failed at doors.rs:198 and :237.
+test: cargo test -p pg-policy --test language_gate --test capability_registry --test changelog_docs |     Finished `test` profile [optimized + debuginfo] target(s) in 52.76s |     Finished `test` profile [optimized + debuginfo] target(s) in 0.14s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.72s
+test: cargo test -p pg-worker-core --test executable_fixtures |     Finished `test` profile [optimized + debuginfo] target(s) in 1m 22s |     Finished `test` profile [optimized + debuginfo] target(s) in 22.39s
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 73.00s
+test: cargo test -p plangraph-cli --no-fail-fast --test script_gate --test setup_components --test site_keeper |     Finished `test` profile [optimized + debuginfo] target(s) in 1m 35s |     Finished `test` profile [optimized + debuginfo] target(s) in 22.09s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.97s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.36s
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test: python3 tools/split/scrub_check.py . --rules tools/split/manifest.toml --rules tools/split/scrub_ci.toml (rc 0, tracked files)
+scrub_check: warning: no --words, the private-word rule is inactive
+scrub_check: 0 hit(s) in 0 file(s)

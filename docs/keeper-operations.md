@@ -1,5 +1,7 @@
 # Keeper operations
 
+Keeper holds the per-host [script register and hourly count](script-gate.md#keeper-route).
+
 See [Keeper](KEEPER.md) for the storage model and verb contracts and
 [Keeper delivery evidence](keeper-delivery-evidence.md) for merge hints and commit trailers.
 

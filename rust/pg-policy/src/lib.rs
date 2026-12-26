@@ -12,6 +12,16 @@ const INDEX: &str = "tools/new_code_decisions_index.txt";
 const BLOCKED: &[&str] = &[
     ".bash", ".cjs", ".cts", ".js", ".jsx", ".mjs", ".mts", ".py", ".sh", ".ts", ".tsx",
 ];
+/// Match the suffixes covered by the new-code language policy.
+pub fn blocked_suffix(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|suffix| {
+            BLOCKED
+                .iter()
+                .any(|blocked| suffix.eq_ignore_ascii_case(&blocked[1..]))
+        })
+}
 /// Stable diagnostic used to identify a Python freeze refusal in writer runs.
 pub const PYTHON_FREEZE: &str = line_policy::PYTHON_FREEZE;
 pub use python_ports::report as report_python_ports;
@@ -108,17 +118,18 @@ fn blocked(path: &str, revision: &str) -> bool {
 
 /// Classify source by its suffix or the interpreter line of its text prefix.
 fn blocked_language(path: &str, revision: &str) -> Option<BlockedLanguage> {
-    if let Some(suffix) = Path::new(path).extension().and_then(|ext| ext.to_str()) {
-        if BLOCKED
-            .iter()
-            .any(|blocked| suffix.eq_ignore_ascii_case(&blocked[1..]))
-        {
-            return Some(if suffix.eq_ignore_ascii_case("py") {
+    let path_name = Path::new(path);
+    if blocked_suffix(path_name) {
+        return Some(
+            if path_name
+                .extension()
+                .is_some_and(|suffix| suffix.eq_ignore_ascii_case("py"))
+            {
                 BlockedLanguage::Python
             } else {
                 BlockedLanguage::Other
-            });
-        }
+            },
+        );
     }
     // Bound the read and terminate git rather than materializing large blobs.
     use std::io::Read;

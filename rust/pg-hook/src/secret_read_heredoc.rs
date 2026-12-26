@@ -2,6 +2,7 @@
 use std::collections::VecDeque;
 
 pub(super) struct Heredoc {
+    pub(super) gate_command: Option<usize>,
     end: String,
     strip_tabs: bool,
     expand: bool,
@@ -39,6 +40,7 @@ pub(super) fn heredoc(chars: &[char], index: &mut usize) -> Option<Heredoc> {
     }
     *index = at;
     Some(Heredoc {
+        gate_command: None,
         end,
         strip_tabs,
         expand,
@@ -90,6 +92,7 @@ pub(super) fn skip_heredocs(
     index: &mut usize,
     pending: &mut VecDeque<Heredoc>,
     commands: &mut Vec<Vec<String>>,
+    mut classify: impl FnMut(usize, bool),
 ) {
     while let Some(doc) = pending.pop_front() {
         let body_start = *index;
@@ -111,6 +114,15 @@ pub(super) fn skip_heredocs(
                 break;
             }
             body_end = *index;
+        }
+        if let Some(command) = doc.gate_command {
+            let body = &chars[body_start..body_end];
+            let prefix = if doc.strip_tabs {
+                &body[body.iter().take_while(|c| **c == '\t').count()..]
+            } else {
+                body
+            };
+            classify(command, prefix.starts_with(&['#', '!']));
         }
         if doc.expand {
             let mut substitutions = Vec::new();

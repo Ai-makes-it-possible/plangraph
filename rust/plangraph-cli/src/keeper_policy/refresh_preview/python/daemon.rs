@@ -160,6 +160,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         refresh.set("control", &py.scoped_callable(&CONTROL, &data)?)?;
         super::reconcile::install(py, &server)?;
         super::feeder_backoff::install(py)?;
+        super::script_gate::install(py)?;
         super::part_reconcile::install(py, &server, &raw)?;
         super::review_return::install(py)?;
         super::lift::install(py, &raw.decode_json()?)?;

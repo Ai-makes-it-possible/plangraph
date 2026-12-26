@@ -191,7 +191,7 @@ fn run_hook() -> i32 {
         eprintln!("guard-hook: expected GUARD TIMEOUT_MS PROGRAM [ARGS]");
         return 2;
     };
-    let Some(guard @ ("bash" | "context")) = guard.to_str() else {
+    let Some(guard @ ("bash" | "context" | "script-gate")) = guard.to_str() else {
         eprintln!("guard-hook: invalid guard identifier");
         return 2;
     };
@@ -232,6 +232,10 @@ fn run_hook() -> i32 {
             code
         }
         Err(reason) => {
+            if guard == "script-gate" {
+                pg_hook::script_gate::alarm(&format!("{guard} {reason}"));
+                return 0;
+            }
             let first = marker
                 .and_then(|marker| incident(&marker, guard, reason))
                 .unwrap_or(true);

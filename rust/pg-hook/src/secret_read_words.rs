@@ -9,48 +9,22 @@ mod ansi_quote;
 mod case;
 #[path = "secret_read_heredoc.rs"]
 mod heredocs;
+#[path = "script_gate_steps.rs"]
+mod steps;
 
 use heredocs::{heredoc, skip_heredocs};
+pub(crate) use steps::policy_steps;
+pub use steps::{command_steps, simple_commands, CommandStep};
 
-/// Split a command into simple commands of words. Operators and substitutions start a new
-/// command; a bare `<` is kept as its own word so the redirect target can be checked.
-pub fn simple_commands(text: &str) -> Vec<Vec<String>> {
-    let mut commands = split_commands(text, None, ShellTiming::External);
-    commands.retain(|command| !command.is_empty());
-    commands
-}
+pub(crate) const OUTPUT_REDIRECT: &str = "\0>";
+pub(crate) const INPUT_REDIRECT: &str = "\0<";
 
-/// Keep shell list boundaries for consumers that track effects between commands.
-pub fn command_steps(text: &str, timing: ShellTiming) -> Vec<CommandStep> {
-    let mut separators = Vec::new();
-    let commands = split_commands(text, Some(&mut separators), timing);
-    let mut steps = Vec::with_capacity(commands.len() + separators.len());
-    let mut separators = separators.into_iter().peekable();
-    for (index, words) in commands.into_iter().enumerate() {
-        while separators.peek().is_some_and(|(at, _)| *at == index) {
-            steps.push(separators.next().unwrap().1);
-        }
-        if !words.is_empty() {
-            steps.push(CommandStep::Words(words));
-        }
-    }
-    steps
-}
-
-/// A simple command or a shell token that affects execution of adjacent commands.
-pub enum CommandStep {
-    Words(Vec<String>),
-    ShellTime(usize),
-    OnSuccess,
-    Sequence,
-    Pipeline,
-    Branch,
-}
-
+/// Share shell tokenization, with additional annotations for the write policy consumer.
 fn split_commands(
     text: &str,
     mut separators: Option<&mut Vec<(usize, CommandStep)>>,
     shell_timing: ShellTiming,
+    policy: bool,
 ) -> Vec<Vec<String>> {
     struct Substitution {
         end: char,
@@ -105,6 +79,9 @@ fn split_commands(
         }
         if escaped {
             if c != '\n' {
+                if policy && matches!(c, '$' | '~') {
+                    word.push('\0');
+                }
                 word.push(c);
                 in_word = true;
                 plain_word = false;
@@ -114,6 +91,9 @@ fn split_commands(
             if c == '\'' {
                 single = false;
             } else {
+                if policy && matches!(c, '$' | '~') {
+                    word.push('\0');
+                }
                 word.push(c);
             }
         } else if c == '\\' {
@@ -136,6 +116,11 @@ fn split_commands(
             }
         } else if c == '`' || (next == Some('(') && (c == '$' || !double && matches!(c, '<' | '>')))
         {
+            if policy && c == '<' {
+                if let Some(separators) = separators.as_deref_mut() {
+                    separators.push((commands.len() - 1, CommandStep::ProcessInput));
+                }
+            }
             boundary!();
             cases.substitution(substitutions.len());
             index += usize::from(c != '`');
@@ -151,11 +136,19 @@ fn split_commands(
             if c == '"' {
                 double = false;
             } else {
+                if policy && c == '~' {
+                    word.push('\0');
+                }
                 word.push(c);
             }
         } else if c == '$' && next == Some('\'') {
             index += 1;
-            word.push_str(&ansi_quote::consume(&chars, &mut index));
+            for ch in ansi_quote::consume(&chars, &mut index).chars() {
+                if policy && matches!(ch, '$' | '~') {
+                    word.push('\0');
+                }
+                word.push(ch);
+            }
             in_word = true;
             plain_word = false;
         } else if c == '$' && next == Some('"') {
@@ -229,24 +222,40 @@ fn split_commands(
                 boundary!();
             }
             if c == '\n' {
-                skip_heredocs(&chars, &mut index, &mut pending, &mut commands);
+                skip_heredocs(
+                    &chars,
+                    &mut index,
+                    &mut pending,
+                    &mut commands,
+                    |at, shebang| {
+                        if let Some(separators) = separators.as_deref_mut() {
+                            separators.push((at, CommandStep::HereDoc { shebang }));
+                        }
+                    },
+                );
             }
         } else if c == '<' && next == Some('<') {
             if chars.get(index + 1) == Some(&'<') {
                 flush!(false);
-                commands.last_mut().unwrap().push(">".into());
+                if !policy {
+                    commands.last_mut().unwrap().push(">".into());
+                }
                 index += 2;
-            } else if let Some(doc) = heredoc(&chars, &mut index) {
+            } else if let Some(mut doc) = heredoc(&chars, &mut index) {
                 if word.bytes().all(|byte| byte.is_ascii_digit()) {
                     word.clear();
                     in_word = false;
                 }
                 flush!(false);
+                doc.gate_command = policy.then(|| commands.len() - 1);
                 pending.push_back(doc);
             }
         } else if c == '<' && next != Some('<') && next != Some('(') {
             flush!(false);
-            commands.last_mut().unwrap().push("<".into());
+            commands
+                .last_mut()
+                .unwrap()
+                .push(if policy { INPUT_REDIRECT } else { "<" }.into());
         } else if c == '>' {
             if word.bytes().all(|byte| byte.is_ascii_digit()) {
                 word.clear();
@@ -275,7 +284,10 @@ fn split_commands(
                     index += 1;
                 }
             } else {
-                commands.last_mut().unwrap().push(">".into());
+                commands
+                    .last_mut()
+                    .unwrap()
+                    .push(if policy { OUTPUT_REDIRECT } else { ">" }.into());
             }
         } else if c.is_whitespace() {
             flush!(false);
@@ -290,6 +302,7 @@ fn split_commands(
     commands
 }
 
+/// Recognize a scalar shell variable assignment.
 pub(super) fn is_assignment(word: &str) -> bool {
     word.split_once('=').is_some_and(|(name, _)| {
         !name.is_empty()

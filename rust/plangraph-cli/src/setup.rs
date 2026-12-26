@@ -23,6 +23,8 @@ mod components;
 mod fleet;
 #[path = "setup_opencode.rs"]
 mod opencode;
+#[path = "script_gate_setup.rs"]
+mod script_gate;
 pub(crate) mod wsl_interop;
 
 pub const MANIFEST: &str = include_str!("../../../setup/manifest.toml");
@@ -66,6 +68,9 @@ pub fn run_selected(
     mode: Mode,
     component: Option<&str>,
 ) -> (i32, Vec<String>) {
+    if component == Some(script_gate::COMPONENT) {
+        return script_gate::run(home, mode);
+    }
     if component == Some(wsl_interop::COMPONENT) {
         return wsl_interop::run(mode, true);
     }

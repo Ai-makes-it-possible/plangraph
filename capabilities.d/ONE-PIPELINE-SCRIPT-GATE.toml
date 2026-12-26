@@ -1,0 +1,12 @@
+# Part 1 hook integrations are Claude and Codex.
+["pg-hook script-gate"]
+documentation = "docs/script-gate.md"
+
+["plangraph script-gate"]
+documentation = "docs/script-gate.md#register"
+
+["plangraph setup apply --component script-gate-hooks"]
+documentation = "docs/script-gate.md#hourly-count"
+
+["Keeper POST /v1/script_gate"]
+documentation = "docs/script-gate.md#keeper-route"

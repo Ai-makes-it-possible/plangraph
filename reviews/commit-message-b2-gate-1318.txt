@@ -1,0 +1,9 @@
+Record Claude and Codex script activity with the Rust gate
+
+Register repair scripts in Keeper, track their landing limits, and publish
+hourly inventory. Document the active hook integrations and their mapped
+interfaces. Defer the OpenCode integration to its Rust launcher.
+
+Plan-Item-Part: plangraph:ONE-PIPELINE-SCRIPT-GATE
+Gate-Edit: D-7658
+Writer: gpt-6.2-sol b2-gate-1310 (codex)
