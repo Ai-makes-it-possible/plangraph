@@ -1,13 +1,16 @@
-//! `ready`: can the serving daemon launch? The checks run in the daemon's own process
-//! environment, and the reply carries check names and states only, never a path, URL or key. The
-//! `ready` client adds the process id of the daemon it reached.
+//! `ready`: can the serving daemon launch the legs of its computer? The checks run in the
+//! daemon's own process environment, and the reply carries check names and states only, never a
+//! path, URL or key. A harness or the gateway that the computer's registry entry does not list as
+//! served is `not_used`. The `ready` client adds the process id of the daemon it reached.
 
+use pg_worker_core::hosts::{Harness, Serves};
+use pg_worker_core::readiness_receipt::passes;
 use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const HARNESSES: [&str; 4] = ["claude", "codex", "agy", "opencode"];
+const NOT_USED: &str = "not_used";
 /// Both fit, with the SSH connect, inside the watchdog's 16 s readiness exchange.
 const ADAPTER_BUDGET: Duration = Duration::from_secs(8);
 #[cfg(unix)]
@@ -24,19 +27,40 @@ pub(crate) fn report(state: &Path) -> Value {
     checks.insert("state".into(), writable(state).into());
     checks.insert("adapter".into(), adapter(state).into());
     let path = search_path(&home);
-    for name in HARNESSES {
-        checks.insert(name.into(), harness(name, &home, &path).into());
+    let serves = serves();
+    for served in Harness::ALL {
+        let name = served.name();
+        let state = if serves
+            .as_ref()
+            .is_none_or(|serves| serves.harnesses.contains(&served))
+        {
+            harness(name, &home, &path)
+        } else {
+            NOT_USED
+        };
+        checks.insert(name.into(), state.into());
     }
-    checks.insert(
-        "gateway".into(),
-        crate::gateway_witness::settings_status().into(),
-    );
-    let ready = checks.values().all(|status| status == "ok");
+    let gateway = if serves.as_ref().is_none_or(|serves| serves.gateway) {
+        crate::gateway_witness::settings_status()
+    } else {
+        NOT_USED
+    };
+    checks.insert("gateway".into(), gateway.into());
+    let ready = checks
+        .iter()
+        .all(|(name, state)| state.as_str().is_some_and(|state| passes(name, state)));
     json!({
         "status": if ready { "ready" } else { "unready" },
         "version": VERSION,
         "checks": checks,
     })
+}
+
+/// What this computer's own registry entry says it serves, read at each request. Without the
+/// field, or without a registry that can be read, everything is required.
+fn serves() -> Option<Serves> {
+    let registry = crate::worker_liveness::registry().ok()?;
+    registry.self_host().serves.clone()
 }
 
 /// An unlinked executable means a newer daemon is installed than the one serving.
@@ -160,7 +184,7 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
             .as_object()
             .into_iter()
             .flatten()
-            .filter(|(_, status)| *status != "ok")
+            .filter(|(name, state)| !state.as_str().is_some_and(|state| passes(name, state)))
             .map(|(name, status)| format!("{name}={}", status.as_str().unwrap_or("?")))
             .collect();
         eprintln!("unready: {}", failed.join(","));

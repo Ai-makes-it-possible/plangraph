@@ -130,7 +130,12 @@ fn mark_the_hook_name_in(fixture: &mut Fixture, dir: &str, members: &str, cli_ma
 /// consumer of a build host whose producer saw only the first.
 fn shared_hook_name(dir: &str, members: &str) -> Fixture {
     let mut fixture = candidate();
-    mark_the_hook_name_in(&mut fixture, dir, members, r#""plangraph", "fixture-hook""#);
+    mark_the_hook_name_in(
+        &mut fixture,
+        dir,
+        members,
+        r#""plangraph", "pg-spawnd", "fixture-hook""#,
+    );
     let package = |name: &str, bins: &[&str]| {
         let targets: Vec<_> = bins
             .iter()
@@ -141,7 +146,7 @@ fn shared_hook_name(dir: &str, members: &str) -> Fixture {
     fs::write(
         fixture.home.join("metadata.json"),
         json!({"packages": [
-            package("plangraph-cli", &["plangraph", "fixture-hook"]),
+            package("plangraph-cli", &["plangraph", "pg-spawnd", "fixture-hook"]),
             package("other", &["fixture-hook"]),
         ]})
         .to_string(),
@@ -208,7 +213,7 @@ fn a_member_pattern_stops_the_release_before_any_change() {
         &mut fixture,
         "tools/other",
         r#""plangraph-cli", "tools/*""#,
-        r#""plangraph""#,
+        r#""plangraph", "pg-spawnd""#,
     );
     let output = fixture.run();
     let error = refused_before_any_change(&fixture, &output);
@@ -225,7 +230,7 @@ fn a_crate_outside_the_release_workspace_does_not_block() {
         &mut fixture,
         "other",
         r#""plangraph-cli""#,
-        r#""plangraph""#,
+        r#""plangraph", "pg-spawnd""#,
     );
     let output = fixture.run();
     assert!(output.status.success(), "{output:?}");

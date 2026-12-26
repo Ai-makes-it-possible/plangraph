@@ -8,7 +8,7 @@ pub mod config;
 pub mod host_profile;
 pub mod host_run;
 pub mod keeper_as;
-mod predecessor;
+pub(crate) mod predecessor;
 pub mod resume;
 pub mod resume_git;
 

@@ -1,5 +1,5 @@
 //! Observe one request through authorization, cache admission and the actual HTTP send.
-use super::{forward, wrap, Object, Python, Raw, Result, HTTP_WAIT};
+use super::{cache::Required, forward, wrap, Object, Python, Raw, Result, HTTP_WAIT};
 use crate::keeper_policy::refresh_preview::python::batch::{invoke, method};
 use std::{
     cell::RefCell,
@@ -13,6 +13,7 @@ struct Request {
     view: &'static str,
     outcome: &'static str,
     retry: bool,
+    required: Option<Required>,
 }
 
 thread_local! {
@@ -77,6 +78,19 @@ pub(super) fn record(costs: Costs) {
 /// Mark an admitted request that must restart authorization before responding.
 pub(super) fn retry() {
     update(|request| request.retry = true);
+}
+
+/// The first head this request saw, kept over its authorization retries.
+pub(super) fn required() -> Option<Required> {
+    REQUEST.with_borrow(|request| {
+        request
+            .as_ref()
+            .and_then(|request| request.required.clone())
+    })
+}
+
+pub(super) fn require(head: Option<Required>) {
+    update(|request| request.required = head);
 }
 
 /// Record the effective validated response view.
@@ -171,6 +185,7 @@ unsafe extern "C" fn request(original: Raw, args: Raw) -> Raw {
             view: "full",
             outcome: "error",
             retry: false,
+            required: None,
         }));
         let result = dispatch(py, &handler, &original, &args);
         if let Some(request) = REQUEST.take() {

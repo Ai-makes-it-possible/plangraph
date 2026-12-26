@@ -9,12 +9,16 @@ CPUWeight=800
 WorkingDirectory=%h/code/plangraph/.claude/worktrees/proposal
 Environment=PYTHONPATH=%h/code/plangraph/.claude/worktrees/proposal/src
 Environment=PG_LANDING_HOSTS=%h/.config/plangraph/hosts.json
+# Keeper threads can retain separate allocator arenas. Two arenas limit memory growth from fragmentation.
+Environment=MALLOC_ARENA_MAX=2
 StateDirectory=plangraph-keeper
 StateDirectoryMode=0700
 ExecStart=%h/.local/bin/plangraph keeper-policy serve-merge-refresh --config %h/.local/share/plangraph/keeper.json --cursor-state %S/plangraph-keeper/merge-close.json
 # Every exit that nobody ordered starts it again; `systemctl --user stop` still stops it.
 Restart=always
 RestartSec=5
+# Last to die for lack of memory. A user unit cannot go below its user manager, which has 100.
+OOMScoreAdjust=100
 
 [Install]
 WantedBy=default.target

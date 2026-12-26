@@ -10,8 +10,12 @@ mod binary;
 mod card_fixture;
 #[path = "native_writer_fixture/codex.rs"]
 mod codex_fixture;
+#[path = "native_writer_fixture/records.rs"]
+mod records_fixture;
 #[path = "native_writer_fixture/slices.rs"]
 mod slices_fixture;
+#[path = "native_writer_fixture/wait.rs"]
+mod wait_fixture;
 #[path = "native_writer_fixture/work_root.rs"]
 mod work_root;
 use std::{fs, path::Path, process::Command};
@@ -454,6 +458,7 @@ printf '{{"index_identity":"fixture-index","index_commit":"%s","index":"fixture-
         .env("GIT_AUTHOR_NAME", "Fixture").env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
         .env("GIT_COMMITTER_NAME", "Fixture").env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
         .env("NATIVE_BINARY", spawnd)
+        .env("FIXTURE_WAIT", wait_fixture::command())
         .env("PG_TEST_BUILD_MOUNT", build_mount)
         .env("PLANGRAPH_NATIVE_REVIEW_CLI", serde_json::json!(["python3", review_cli]).to_string())
         .env("FIXTURE_DIR", &dir).env("FIXTURE_BASE", &base).env("PLANGRAPH_HOST_NAME", "fixture")
@@ -717,7 +722,6 @@ async def check():
         assert final['manifest']['worktree'] == final['cwd'], final
         if marker == 'reject marker':
             assert final['exit_code'] == 3 and final['review']['verdict'] == 'REQUEST_CHANGES', final
-            assert final['round_stop'] == 'no_progress' and final['review_rounds'] == 3, final
             assert final['resumes'] == 2 and final['session_id'] == 'fixture-session', final
             messages = final['steer_messages']
             assert len(messages) == 1 and messages[0]['message'] == 'drop the fixture scope', messages
@@ -773,9 +777,7 @@ async def check():
             updated.write_text(json.dumps(run))
             updated.replace(run_file)
             artifact = pending.with_suffix('.txt')
-            for _ in range(150):
-                if artifact.is_file(): break
-                await asyncio.sleep(.05)
+            await asyncio.to_thread(__import__('subprocess').run, json.loads(os.environ['FIXTURE_WAIT']), env=dict(os.environ, FIXTURE_WAIT_REQUEST=json.dumps(dict(file=str(artifact), record=str(root/'state'/'runs'/final['run_id']/'record.json')))), check=True)
             assert artifact.read_text() == (
                 f'HEAD: {head}\nFILES READ: writer.txt\n'
                 'TESTS: cargo test -p fixture — 1 passed\nVERDICT: ACCEPT\n')
@@ -783,21 +785,14 @@ async def check():
         holding = await admitted_spawn(service, dict(card=card, prompt='brief marker hold marker'))
         holding = service.result(holding['run_id'])
         pidfile = pathlib.Path(holding['cwd'])/'hold.pid'
-        for _ in range(500):
-            if pidfile.exists(): break
-            await asyncio.sleep(.01)
-        assert pidfile.exists(), holding
+        await asyncio.to_thread(__import__('subprocess').run, json.loads(os.environ['FIXTURE_WAIT']), env=dict(os.environ, FIXTURE_WAIT_REQUEST=json.dumps(dict(file=str(pidfile), record=str(root/'state'/'runs'/holding['run_id']/'record.json'), running=True))), check=True)
         assert holding['cwd'] != record['cwd'], holding
         assert subprocess.check_output(['git','-C',card['repo'],'status','--porcelain'], text=True) == ''
         codex_pid, tool_pid = map(int, pidfile.read_text().split())
         try:
             service.tasks[holding['run_id']].cancel()
             await asyncio.gather(service.tasks[holding['run_id']], return_exceptions=True)
-            for _ in range(100):
-                stat = subprocess.run(['ps','-o','stat=','-p',str(tool_pid)], capture_output=True, text=True).stdout.strip()
-                if not stat or stat.startswith('Z'): break
-                await asyncio.sleep(.01)
-            assert not stat or stat.startswith('Z'), 'native cancellation left Codex tools alive'
+            await asyncio.to_thread(__import__('subprocess').run, json.loads(os.environ['FIXTURE_WAIT']), env=dict(os.environ, FIXTURE_WAIT_REQUEST=json.dumps(dict(pid=tool_pid, record=str(root/'state'/'runs'/holding['run_id']/'record.json')))), check=True)
         finally:
             import signal
             try: os.killpg(codex_pid, signal.SIGKILL)
@@ -822,26 +817,12 @@ else:
     if slices == Some(false) {
         slices_fixture::verify_file_keeper(&dir);
     }
-    let mut completed = Vec::new();
-    for entry in fs::read_dir(dir.join("state/runs")).unwrap() {
-        let path = entry.unwrap().path().join("ledger.jsonl");
-        if !path.exists() {
-            continue;
-        }
-        let ledger = fs::read_to_string(path).unwrap();
-        let row: serde_json::Value = serde_json::from_str(ledger.lines().next().unwrap()).unwrap();
-        if row["exit_code"] == 0 {
-            // One counted CLI execution per completed run logs 1,234.
-            assert_eq!(row["tokens"], 1234);
-            assert_eq!(row["review_rounds"], 1);
-            assert!(row["wall_minutes"].as_f64().unwrap() > 0.0);
-            completed.push(row["changed_lines"].as_u64().unwrap());
-        }
+    if slices.is_none() && !systemd_path {
+        records_fixture::verify_reject_stop(&dir.join("state"));
     }
     // The plain, local-only-base and missing-marker runs commit writer.txt and
     // writer-path, one line each; the kill-marker relaunch also keeps the killed
     // attempt's partial.txt.
-    completed.sort_unstable();
     let expected: &[u64] = if slices.is_some() {
         &[2, 2]
     } else if systemd_path {
@@ -849,6 +830,6 @@ else:
     } else {
         &[2, 2, 2, 3]
     };
-    assert_eq!(completed, expected);
+    records_fixture::verify_completed_rows(&dir.join("state"), expected);
     fixture.close().unwrap();
 }

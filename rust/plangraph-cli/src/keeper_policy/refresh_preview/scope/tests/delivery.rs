@@ -57,7 +57,16 @@ fn exercise(py: &Python, incident: Option<(&str, Incident)>, watched: bool) {
     ];
     if watched {
         configure_watch(py, server, store, none);
-        let report = pass(&items, false);
+        // Every scanned name has an index, as the daemon's scan leaves it.
+        let report = harness.pass_after(&items, false, || {
+            let warmed = store.attr("_warmed").unwrap();
+            let demo = py.text("demo").unwrap();
+            let index = warmed.method("__getitem__", &[&demo]).unwrap();
+            for alias in ["peer", "plangraph"] {
+                let alias = py.text(alias).unwrap();
+                warmed.method("__setitem__", &[&alias, &index]).unwrap();
+            }
+        });
         assert_eq!(
             report["would_close"].as_array().unwrap().len(),
             1,

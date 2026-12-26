@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react"
-import { layoutPicture } from "@/model/engine"
 import type { Layout, LayoutInput } from "@/model/layout"
 import type { Job } from "@/model/queue"
 import { Recent } from "@/model/recent"
@@ -54,7 +53,11 @@ export function useScene(
     let live = true
     let job: Job<Layout> | undefined
     // A group that is already laid out is not laid out again when another one opens.
-    const layout = (input: LayoutInput) => {
+    // The engine is loaded with the first picture that is asked for.
+    const layout = async (input: LayoutInput) => {
+      const { layoutPicture } = await import("@/model/engine")
+      // A picture that is no longer asked for must not take the place of a newer one in the line.
+      if (!live) throw new Error("a newer picture was asked for")
       job = layoutPicture("scene", JSON.stringify([input.nodes, input.edges, input.aspect, input.maxWidth]), groupLayouts, input)
       return job.done
     }

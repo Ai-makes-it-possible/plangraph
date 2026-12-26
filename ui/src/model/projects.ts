@@ -1,5 +1,6 @@
 import { projectName, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
+import type { DeploymentCounts, DeploymentStatus } from "@/data/deployment"
 import { count, noCounts, type Counts } from "./counts"
 
 export interface ProjectRow extends Counts {
@@ -12,6 +13,27 @@ export interface ProjectRow extends Counts {
   paused: string | null
   /** Nothing open and nothing running. */
   finished: boolean
+}
+
+export const DEPLOYMENT_WORDS: Record<DeploymentStatus, string> = {
+  pending: "Merged",
+  deployed: "In production",
+  nothing_to_deploy: "Nothing to install",
+  unknown: "Not known",
+}
+
+/** A partial tally can report installations already seen, while unknown items stay visible. */
+export function deployedText(progress: DeploymentCounts | undefined, done: number) {
+  if (!progress || progress.done !== done || (done > 0 && progress.unknown === done)) return { label: "Not known" }
+  const { deployed, merged, nothing_to_deploy, unknown } = progress
+  const label = unknown === 0 ? String(deployed) : deployed > 0 ? `${deployed} recorded` : "Not known"
+  const summary = [
+    ...(deployed > 0 || unknown === 0 ? [`${deployed} in production`] : []),
+    `${merged} merged`,
+    `${nothing_to_deploy} nothing to install`,
+    ...(unknown ? [`${unknown} not known`] : []),
+  ].join(" · ")
+  return { label, summary }
 }
 
 /** Hidden projects are left out unless the whole order is wanted. */

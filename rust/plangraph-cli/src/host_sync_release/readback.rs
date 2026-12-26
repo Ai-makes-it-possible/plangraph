@@ -76,6 +76,7 @@ fn readback_with(
     }
     let receipt = ReleaseReceipt::load(&stamp, &release)?;
     verify_installed(&binary_dir(home), &receipt)?;
+    let controller = super::controller::evidence(&binary_dir(home), &receipt)?;
     if handoff {
         if let Some(result) =
             super::rollout_handoff::verify(repo, home, &release, keeper, scope, &receipt)?
@@ -134,6 +135,7 @@ fn readback_with(
         "process_reader_artifact_current": process_reader_artifact_current,
         "units": receipt.units,
         "unit_health": unit_health,
+        "controller": controller,
         "binaries": receipt.binaries.into_iter().map(|(name, artifact)| (name, artifact.sha256)).collect::<BTreeMap<_, _>>(),
     }))
 }

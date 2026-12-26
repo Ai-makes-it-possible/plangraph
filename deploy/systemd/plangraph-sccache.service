@@ -14,6 +14,8 @@ ExecStartPre=+/usr/bin/test -d ${SCCACHE_DIR}
 ExecStart=%h/.local/bin/sccache
 Restart=on-failure
 RestartSec=5s
+# Compiles run as children of this server: they die before sessions and the Keeper.
+OOMScoreAdjust=500
 # The daemon handles storage. The client runs rustc inside the build sandbox.
 NoNewPrivileges=yes
 NoExecPaths=/

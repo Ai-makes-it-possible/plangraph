@@ -17,7 +17,13 @@ pub(in crate::keeper_policy::refresh_preview) fn annotate<'py>(
     reply: &Object<'py>,
 ) -> Result<()> {
     let mut rows = Vec::new();
-    let mut unread = Vec::new();
+    // A repository the report could not read hides its items: its name is a gap too.
+    let mut unread: Vec<String> = reply
+        .method(
+            "get",
+            &[&py.text("unread_projects")?, &py.json(&json!([]))?],
+        )?
+        .decode_json()?;
     for list in ["would_close", "listed"] {
         let entries = reply.method("__getitem__", &[&py.text(list)?])?;
         for row in entries.decode_json::<Vec<Value>>()? {

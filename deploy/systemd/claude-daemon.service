@@ -13,7 +13,7 @@ RestartSec=5
 # Sessions it starts must outlive a daemon restart and a stop of this unit's main process.
 KillMode=process
 # Not immune like the interactive shells (-900), not first victim: 200 is where herdr/keeper sit.
-# Writer/seat/test trees are raised to >= 500 by the spawner launcher and pytest conftest (OOM-ADJ-INHERIT 1, 2).
+# Writer, review and build trees are raised to >= 500 by their launch class (worker-core priority.rs).
 OOMScoreAdjust=200
 OOMPolicy=continue
 

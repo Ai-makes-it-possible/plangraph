@@ -9,6 +9,8 @@ mod limit;
 mod recovery;
 #[path = "serve_restart.rs"]
 mod restart;
+#[path = "serve_silent.rs"]
+mod silent;
 #[path = "serve_table.rs"]
 mod table;
 use host::{alive, wait_for, Host};
@@ -96,11 +98,12 @@ fn releasing_host(flags: &[&str]) -> Host {
             r#"#!/bin/sh
 set -eu
 if [ "$1" = metadata ]; then
-  printf '{{"packages":[{{"name":"pg-spawnd","metadata":{{"plangraph":{{"host-binaries":["pg-spawnd"]}}}},"targets":[{{"name":"pg-spawnd","kind":["bin"]}}]}}]}}\n'
+  printf '{{"packages":[{{"name":"pg-spawnd","metadata":{{"plangraph":{{"host-binaries":["pg-spawnd","plangraph"]}}}},"targets":[{{"name":"pg-spawnd","kind":["bin"]}},{{"name":"plangraph","kind":["bin"]}}]}}]}}\n'
 else
   echo built >> "$HOME/builds"
   /usr/bin/mkdir -p "$CARGO_TARGET_DIR/release"
   /usr/bin/cp '{}' "$CARGO_TARGET_DIR/release/pg-spawnd"
+  /usr/bin/cp "$HOME/controller-release/plangraph" "$CARGO_TARGET_DIR/release/plangraph"
 fi
 "#,
             host.daemon.display()

@@ -48,6 +48,7 @@ launch transports ([candidate projection](routing.md#rust-candidate-projection))
 
 The host's `writer_places` value in `configuration/hosts/<host>.toml` overrides
 the hardware default. Set it to zero to disable native writer admission.
+[Settings](settings-page.md) reads the profile through the same `worker-core::hosts::trusted_checkout`.
 Existing profiles can spell it `max_writers`. When both keys are present,
 `writer_places` takes precedence. A registry entry can set `writer_places` where the profile leaves the limit
 unset. Admission applies this rule in `overflow.py`; `agents-view` applies its Rust twin (`native-writer-policy places`).
@@ -56,7 +57,10 @@ per 6 GiB of total memory. An orchestration-only host defaults to zero and is
 considered after workers when it has places. The target host counts its running
 and waiting native writers that hold a writer place and publishes a run record
 under the admission lock. Waiting native writers retain their own lane keys.
+For a singleton owner incident, the target verifies the decision against the
+admitted roster before writing the receipt and counting the exception.
 Only a record with status `running` or `waiting` and no `ended` can hold a place.
+A `native-codex` record that names no role is a writer's, here and in the batch check.
 Admission reads every record in full as it counts. The writer-place count of `agents-view`
 only displays: it reads the bytes of every record and parses in full just those that can hold
 a place, so ended runs still add their reading to its time.
@@ -69,6 +73,15 @@ their checkout name or item-key project, and a listed project's writers use
 its own places. Review and research runs consume no native writer places.
 A writer place does not raise a run's priority: a placed run starts below the
 host's own work ([priority of fleet work](operations/run-priority.md)).
+
+A spawn card may carry `writer_cap`; the feeder sets it to the limit it admitted
+against. Under the admission lock the spawner counts every run record of the
+computer that holds a writer place against that cap: native writers, hand runs,
+fleet sessions and controllers. Review, research, queued, parked and remote
+records do not count. A hand registration takes the same lock, so it lands before
+the count or after the saved record. At the cap the start takes the full-place
+path (`no_writer_place`) and launches nothing. The cap stops the spawn that carries
+it; it does not refuse a hand start.
 
 If placement runs out of writer places, the capacity queue publishes
 `reason=no_writer_place` and `queue_position`. The supervisor rechecks admission
@@ -473,6 +486,13 @@ hygiene pass and never walks the tree; see
 A hard stop (`hygiene_watchdog` in `pg-worker-core`) ends a hygiene pass that its systemd unit
 started with deletion enabled and that runs past its time. The stored report then stays that of
 the last complete pass, unless the stop came while this pass was already writing its own.
+
+## Writer lane guard
+
+A writer launch passes, in order: live run records and unmerged remote branches of the
+launch repository (`pg-spawnd lane-admit`), the Keeper's open lanes and claim, then the
+start under the Keeper claim. Rules, overrides and deploy needs:
+[claim before start](native-writer-progress-admission.md#claim-before-start).
 
 ## Home folders
 

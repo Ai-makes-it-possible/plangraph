@@ -247,3 +247,47 @@ fn no_status_event_ignores_note_and_reads_daily_limit_messages() {
         }
     }
 }
+
+/// Only a provider error frame or an error line makes a refusal permanent.
+#[test]
+fn permanent_refusals_come_from_provider_errors_not_from_reviewed_text() {
+    let gone = r#"{"type":"error","error":{"message":"Model a-free has been deprecated. Use a instead.","status":410}}"#;
+    assert_eq!(
+        permanent(gone, ""),
+        Some((
+            Permanent::ModelGone,
+            "Model a-free has been deprecated. Use a instead.".into()
+        ))
+    );
+    for (line, kind) in [
+        (
+            r#"{"type":"error","error":{"status":401}}"#,
+            Permanent::Unauthorized,
+        ),
+        ("HTTP 410: gone", Permanent::ModelGone),
+        (
+            "Error: Model a-free has been deprecated. Use a instead.",
+            Permanent::ModelGone,
+        ),
+        // Both forms reach the provider scanner as the same line.
+        ("\u{1b}[31mHTTP 410:\u{1b}[0m gone", Permanent::ModelGone),
+        ("progress 40%\rHTTP 410: gone", Permanent::ModelGone),
+    ] {
+        assert_eq!(permanent("", line).unwrap().0, kind, "{line}");
+    }
+    for line in [
+        "the patch treats an unknown model as HTTP 410",
+        r#"{"type":"text","part":{"text":"Model a has been deprecated"}}"#,
+        FREE,
+        "Error: the model request timed out",
+        // A transient reply can clear, whatever its words say.
+        "HTTP 503: Model router reports upstream endpoint not found",
+        "HTTP 502: Model a has been deprecated. Use b instead.",
+        r#"{"type":"error","error":{"status":503,"message":"Model a has been deprecated. Use b instead."}}"#,
+        "Error: unknown model a",
+        "Error: model endpoint not found",
+        "Error: upstream replied HTTP 503. Model a has been deprecated. Use b instead.",
+    ] {
+        assert_eq!(permanent(line, line), None, "{line}");
+    }
+}

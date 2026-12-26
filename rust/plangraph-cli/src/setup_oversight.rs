@@ -91,7 +91,7 @@ pub(super) fn configure_units(
 }
 
 /// Run the installed user manager for the account issuing setup.
-fn systemctl(args: &[&str]) -> Result<bool, String> {
+pub(super) fn systemctl(args: &[&str]) -> Result<bool, String> {
     Command::new("systemctl")
         .arg("--user")
         .args(args)

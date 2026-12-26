@@ -2,6 +2,7 @@
 //! shared with the launcher and the Python spawner, so unknown fields are kept.
 
 use serde_json::Value;
+use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 
 pub struct Record {
@@ -61,6 +62,7 @@ impl Record {
                 .to_str()
                 .map(str::to_owned)
         })
+        .filter(|lane| crate::contract::valid_lane(lane))
     }
 
     /// Whether this launch was stopped. A stop belongs to the launch that produced it: a respawn
@@ -102,9 +104,12 @@ impl Record {
 
     /// The 8-char Claude job id: `job_id`, else the head of the session id.
     pub fn job_id(&self) -> Option<String> {
-        let job = self
-            .str("job_id")
-            .or_else(|| self.handle().map(|h| &h[..h.len().min(8)]))?;
+        let job = self.str("job_id").or_else(|| {
+            if self.resume_boundary_ns().is_some() {
+                return None;
+            }
+            self.handle().map(|h| &h[..h.len().min(8)])
+        })?;
         job.bytes()
             .all(|b| b.is_ascii_alphanumeric())
             .then(|| job.to_owned())
@@ -128,18 +133,73 @@ impl Record {
             .unwrap_or(0)
     }
 
+    /// The last canonical stop/resume transition, with legacy records starting at zero.
+    pub fn sequence(&self) -> u64 {
+        self.u64("lifecycle_seq").unwrap_or(0)
+    }
+
+    /// The lower time bound for runtime evidence after an acknowledged resume.
+    pub fn resume_boundary_ns(&self) -> Option<u64> {
+        Some(crate::resume::saved_receipt(self, self.resume_round())?.launched_ns)
+    }
+
+    /// Update an existing stop or resume snapshot.
+    pub fn set_resume(&mut self, key: &str, value: Value) {
+        if let Some(resume) = self.value.get_mut("resume").and_then(Value::as_object_mut) {
+            resume.insert(key.to_owned(), value);
+        }
+    }
+
+    /// Remove a state field when the launch no longer holds that state.
+    pub fn remove(&mut self, key: &str) {
+        if let Some(record) = self.value.as_object_mut() {
+            record.remove(key);
+        }
+    }
+
     pub fn set(&mut self, key: &str, v: Value) {
         if let Some(map) = self.value.as_object_mut() {
             map.insert(key.to_owned(), v);
         }
     }
 
+    /// Persist the canonical launch before publishing its derived records.
     pub fn save(&self) -> std::io::Result<()> {
-        write_private(
+        write_durable(
             &self.path,
             serde_json::to_string_pretty(&self.value)?.as_bytes(),
         )
     }
+}
+
+/// Open a regular file without letting a FIFO block a Linux lifecycle command.
+pub(crate) fn open_regular(path: &Path) -> std::io::Result<File> {
+    open_regular_with_policy(path, false)
+}
+
+/// Open a findings payload directly, rejecting a symlink in its final component on Linux.
+pub(crate) fn open_regular_no_follow(path: &Path) -> std::io::Result<File> {
+    open_regular_with_policy(path, true)
+}
+
+/// Check the kind of the opened file so replacement of its path cannot change the read.
+fn open_regular_with_policy(path: &Path, _no_follow: bool) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let links = if _no_follow { libc::O_NOFOLLOW } else { 0 };
+        options.custom_flags(libc::O_NONBLOCK | links);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "expected a regular file",
+        ));
+    }
+    Ok(file)
 }
 
 /// Replace `path` atomically with `bytes`. On Unix the temporary file starts at mode 0600.
@@ -159,27 +219,112 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         options.mode(0o600);
     }
     let mut file = options.open(&tmp)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
+    let synced = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
-    std::fs::rename(tmp, path)
+    let published = synced.and_then(|()| std::fs::rename(&tmp, path));
+    if published.is_err() {
+        let _ = std::fs::remove_file(tmp);
+    }
+    published
+}
+
+/// Make an atomic private replacement durable before exposing the next phase.
+pub(crate) fn write_durable(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_private(path, bytes)?;
+    let dir = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("missing parent directory"))?;
+    std::fs::File::open(dir)?.sync_all()
 }
 
 /// Every readable record of the directory in name order; a broken file is skipped.
 pub fn load_all(dir: &Path) -> Vec<Record> {
-    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        .collect();
-    paths.sort();
+    record_paths(dir)
+        .filter_map(Result::ok)
+        .filter_map(|path| read(path).ok())
+        .collect()
+}
+
+/// Before admitting a new writer, retain uncertainty about every unreadable record.
+pub fn load_all_checked(dir: &Path) -> std::io::Result<Vec<Record>> {
+    read_listed_records(record_paths(dir))
+}
+
+/// Read a completed listing, skipping entries that disappeared before open.
+fn read_listed_records(
+    paths: impl Iterator<Item = std::io::Result<PathBuf>>,
+) -> std::io::Result<Vec<Record>> {
     paths
-        .into_iter()
-        .filter_map(|path| {
-            let value: Value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
-            value.is_object().then_some(Record { path, value })
+        .filter_map(|path| match path {
+            Ok(path) => match read(path.clone()) {
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::NotFound
+                        && path
+                            .symlink_metadata()
+                            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+                {
+                    None // An entry removed after listing no longer owns a launch.
+                }
+                result => Some(result),
+            },
+            Err(error) => Some(Err(error)),
         })
         .collect()
+}
+
+/// Resolve the same ordered set of launch records for both readers.
+fn record_paths(dir: &Path) -> impl Iterator<Item = std::io::Result<PathBuf>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Vec::new().into_iter()
+        }
+        Err(error) => return vec![Err(error)].into_iter(),
+    };
+    let mut paths: Vec<_> = entries
+        .map(|entry| entry.map(|e| e.path()))
+        .filter(|path| {
+            path.as_ref()
+                .map_or(true, |path| path.extension().is_some_and(|x| x == "json"))
+        })
+        .collect();
+    paths.sort_by(|left, right| left.as_ref().ok().cmp(&right.as_ref().ok()));
+    paths.into_iter()
+}
+
+/// Decode a single JSON object as a durable launch record.
+fn read(path: PathBuf) -> std::io::Result<Record> {
+    let value: Value = serde_json::from_reader(std::io::BufReader::new(open_regular(&path)?))?;
+    if !value.is_object() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "expected a launch object",
+        ));
+    }
+    Ok(Record { path, value })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{read_listed_records, record_paths};
+    use std::{fs, io, os::unix::fs::symlink};
+
+    /// Disappearance after listing releases ownership, while a dangling entry is still unreadable.
+    #[test]
+    fn checked_listing_skips_only_a_record_that_disappeared() {
+        let dir = tempfile::tempdir().unwrap();
+        let removed = dir.path().join("removed.json");
+        let kept = dir.path().join("kept.json");
+        fs::write(&removed, "{}").unwrap();
+        fs::write(&kept, "{}").unwrap();
+        let listed = record_paths(dir.path());
+        fs::remove_file(&removed).unwrap();
+        let rows = read_listed_records(listed).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].path, kept);
+
+        symlink(&removed, dir.path().join("dangling.json")).unwrap();
+        assert!(matches!(read_listed_records(record_paths(dir.path())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound));
+    }
 }

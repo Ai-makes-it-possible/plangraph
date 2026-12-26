@@ -4,7 +4,31 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The row of a registry document that `name` means, by id or alias in any case. Admission reads
+/// the document as it is, so that a key it does not know configures no less.
+pub fn host_row<'a>(registry: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+    let name = name.to_lowercase();
+    let same = |id: &serde_json::Value| id.as_str().is_some_and(|id| id.to_lowercase() == name);
+    registry["hosts"]
+        .as_array()?
+        .iter()
+        .find(|row| same(&row["id"]) || row["aliases"].as_array().into_iter().flatten().any(same))
+}
+
+/// The product checkout that the registry's `self` names, whose host profiles are trusted.
+pub fn trusted_checkout(registry: &serde_json::Value, home: &Path) -> Option<PathBuf> {
+    let own = host_row(registry, registry["self"].as_str()?)?;
+    let root = own["repos"]["plangraph"]["root"].as_str()?;
+    // `~` and `~/x` stand below the home; any other path is as it is.
+    let expanded = match root.strip_prefix('~') {
+        Some("") => home.to_owned(),
+        Some(rest) if rest.starts_with('/') => home.join(&rest[1..]),
+        _ => PathBuf::from(root),
+    };
+    (!root.is_empty()).then_some(expanded)
+}
 
 /// How a worker reaches a host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +122,41 @@ pub enum HostClass {
     Server,
 }
 
+/// A harness a computer can be meant to serve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Harness {
+    Claude,
+    Codex,
+    Agy,
+    Opencode,
+}
+
+impl Harness {
+    pub const ALL: [Harness; 4] = [Self::Claude, Self::Codex, Self::Agy, Self::Opencode];
+
+    /// The harness as the registry, a readiness check and `PLANGRAPH_<NAME>_BIN` spell it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Agy => "agy",
+            Self::Opencode => "opencode",
+        }
+    }
+}
+
+/// The legs a computer is meant to serve. `pg-spawnd ready` holds it to these and lists any
+/// other harness, and an unserved gateway, as `not_used`. It states intent only: a missing
+/// program or credential of a served leg stays a fault.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Serves {
+    pub harnesses: BTreeSet<Harness>,
+    /// Whether it serves legs that go through the gateway.
+    pub gateway: bool,
+}
+
 /// One host in the registry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -131,6 +190,9 @@ pub struct HostEntry {
     pub session_mb: u64,
     pub roles: Vec<Role>,
     pub repos: BTreeMap<String, RepoEntry>,
+    /// Absent: the host is held to every harness and the gateway.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serves: Option<Serves>,
 }
 
 /// The whole hosts file.

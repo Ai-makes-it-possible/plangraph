@@ -34,7 +34,7 @@ and Rust input registry as inputs of the CLI, worker core, policy binary and sta
 - **Freeze** (`check_freeze`): the build opens with policy version, base and grant digest; the freeze must carry the same three
   and the same full selection.
 - **No train on a red main**: `build` asks `plangraph main-state` first and refuses with `main_red`, `main_pending`,
-  `state_unknown` or `ref_not_forward_only`. A push whose suites its selection skipped, matrix jobs listed under their
+  `state_unknown` or `ref_not_forward_only`; a red refusal names each blocking run. A push whose suites its selection skipped, matrix jobs listed under their
   `${{ }}` name template included (`main_skipped.rs`), is green when its `select` and `ci-gate` jobs succeeded.
   A failed scheduled baseline on the current tip enters the same red-main verdict and CI Watch alarm.
   A successful idle schedule, in which only `select` and `ci-gate` ran, leaves that tip's verdict unchanged.

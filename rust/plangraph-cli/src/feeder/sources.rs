@@ -1,12 +1,12 @@
-use super::adapters::{claim_env, output, spawner_listing, Env, Logins, Transport};
+use super::adapters::{claim_env, output, Env, Logins, Transport};
 use super::deadline::{check_source, source_deadline};
 use super::lanes;
 use super::places;
-use super::start_disk::{disk_limit, drives_here, DiskSample};
 use super::*;
+use pg_worker_core::run::ended_runs::Wanted;
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 pub(super) fn read_json(path: &Path) -> Result<Value, String> {
     serde_json::from_str(&fs::read_to_string(path).map_err(|_| "JSON file unreadable")?)
         .map_err(|_| "invalid JSON file".into())
@@ -29,6 +29,14 @@ pub(super) fn registry_policy(home: &Path, p: &mut Policy) -> Result<Option<Stri
         .as_str()
         .filter(|host| !host.trim().is_empty())
         .map(str::to_owned))
+}
+
+/// The computer names the feeder takes for one: those of the policy and of the registry. A
+/// file that cannot be read adds none.
+pub(crate) fn names_policy(policy: &Path, home: &Path) -> Policy {
+    let mut names = super::runtime::load_policy(policy).unwrap_or_default();
+    let _ = registry_policy(home, &mut names);
+    names
 }
 
 /// Explicit registry roles exclude a host before any Keeper or capacity reads.
@@ -156,12 +164,19 @@ fn decode_runs(
     Ok(runs)
 }
 
-fn merge_hand_lanes(data: &mut Value, home: &Path, env: &Env) -> Result<(), String> {
+/// `ended` names the runs of this computer that the listing leaves out as ended.
+fn merge_hand_lanes(
+    data: &mut Value,
+    home: &Path,
+    env: &Env,
+    mut ended: BTreeSet<String>,
+) -> Result<(), String> {
     let rows = data["runs"].as_array().ok_or("ps missing runs")?;
-    let listed = rows
-        .iter()
-        .filter_map(|row| row["run_id"].as_str().map(str::to_owned))
-        .collect();
+    ended.extend(
+        rows.iter()
+            .filter_map(|row| row["run_id"].as_str().map(str::to_owned)),
+    );
+    let listed = ended;
     let sessions = lanes::sessions_dir(home, env);
     lanes::mark_lane_cards(data, &lanes::lane_cards(&sessions));
     let roster_failure = std::cell::Cell::new(None);
@@ -195,8 +210,17 @@ pub(super) struct Inventory {
     pub runs: Vec<Run>,
     pub ready: Value,
     pub snapshot: Value,
-    /// Why this computer's writers were not listed, and whether that is a fault of this computer.
-    pub writers_unread: Option<(&'static str, bool)>,
+    /// Why this computer's writers were not listed.
+    pub writers_unread: Option<Unread>,
+}
+
+/// Why this computer's writers were not listed.
+pub(super) struct Unread {
+    pub reason: &'static str,
+    /// Whether that is a fault of this computer.
+    pub fault: bool,
+    /// The record or probe that could not be read, and the kind of the error.
+    pub source: Option<String>,
 }
 
 /// The writers of the computer `here` as the strict reader lists them. A tick that may write
@@ -207,13 +231,22 @@ pub(super) fn strict_writers(
     repo: &Path,
     (computer, names): (&str, &Policy),
     read_only: bool,
-) -> Result<Vec<Value>, (&'static str, bool)> {
+    keep: bool,
+) -> Result<Vec<Value>, Unread> {
+    let busy = Unread {
+        reason: "writer_admission_busy",
+        fault: false,
+        source: None,
+    };
     let _lock = match read_only {
         true => None,
-        false => Some(places::admission_lock(env, home).ok_or(("writer_admission_busy", false))?),
+        false => Some(places::admission_lock(env, home).ok_or(busy)?),
     };
-    places::writers(env, home, repo, (computer, names), read_only)
-        .map_err(|_| ("writers_unreadable", true))
+    places::writers(env, home, repo, (computer, names), read_only, keep).map_err(|source| Unread {
+        reason: "writers_unreadable",
+        fault: true,
+        source: Some(source),
+    })
 }
 
 /// The listing with this computer's writers as the strict reader has them.
@@ -240,24 +273,40 @@ fn with_strict_writers(
 }
 
 /// Read, in this order, this computer's writers, the fleet and the Keeper's items. The strict
-/// list decides the places and the scopes of this computer's writers.
+/// list decides the places and the scopes of this computer's writers. `keep` stores which run
+/// records have ended.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn runs(
     env: &Env,
     repo: &Path,
     state: &Path,
     home: &Path,
     read_only: bool,
+    keep: bool,
     here: Option<(&str, &Policy)>,
 ) -> Result<Inventory, String> {
-    let writers = here.map(|here| strict_writers(env, home, repo, here, read_only));
-    let mut listing = spawner_listing(env, repo);
+    let writers = here.map(|here| strict_writers(env, home, repo, here, read_only, keep));
+    let (mut listing, _empty) = super::records::others(env, repo)?;
     let _read_only = match read_only {
         true => super::read_only_ssh::apply(&mut listing, env)?,
         false => None,
     };
     let mut data = output(listing)?;
-    pg_worker_core::run::roster::deduplicate(data["runs"].as_array_mut().ok_or("ps missing runs")?);
-    merge_hand_lanes(&mut data, home, env)?;
+    let rows = data["runs"].as_array_mut().ok_or("ps missing runs")?;
+    // An ended record of this computer is read for a row that another computer lists.
+    let mut wanted = Wanted::default();
+    let listed = rows.iter().filter_map(|row| row["run_id"].as_str());
+    wanted.ids.extend(listed.map(str::to_owned));
+    super::records::want_receipts(state, &mut wanted);
+    if !read_only {
+        super::backoff::want_open_starts(state, &mut wanted);
+    }
+    // The strict list has reconciled this computer's records just now.
+    let reconciled = read_only || matches!(writers, Some(Ok(_)));
+    let own = super::records::settled(env, home, &wanted, keep, reconciled);
+    rows.splice(0..0, own.rows);
+    pg_worker_core::run::roster::deduplicate(rows);
+    merge_hand_lanes(&mut data, home, env, own.ids)?;
     read_runs(&data)?;
     check_source()?;
     let claiming = claim_env(env);
@@ -271,8 +320,9 @@ pub(super) fn runs(
     let ready = super::form::ready(&keeper)?;
     super::validate_ready(&ready)?;
     // Snapshot is the existing API with full persisted notes, including claimed
-    // items. Show omits note; brief only includes its final line and truncates it.
-    let snapshot = keeper.call("snapshot?fmt=json", None)?;
+    // items. Show carries one item's note; brief only includes its final line and truncates it.
+    let query = super::backoff::discovery::inventory_query(state, read_only);
+    let snapshot = keeper.call(query, None)?;
     if !read_only {
         let rows = data["runs"].as_array().expect("decoded runs");
         // A missing record proves nothing while a record of this computer cannot be read.
@@ -294,136 +344,10 @@ pub(super) fn runs(
         writers_unread,
     })
 }
-#[allow(clippy::too_many_arguments)]
-/// Merge per-tick accounting and the available quota observation into the host sample.
-fn apply_facts(
-    mut f: HostFacts,
-    runs: &[Run],
-    p: &Policy,
-    now: i64,
-    off: bool,
-    local: Option<&str>,
-    quota: Option<&Value>,
-) -> Result<HostFacts, String> {
-    if local.is_some_and(|local| !same_host(local, &f.host, p)) {
-        return Err("facts_host_mismatch".into());
-    }
-    f.now = now;
-    f.kill_switch = off;
-    let occupying = runs
-        .iter()
-        .filter(|r| r.writer() && !r.writer_place_released && same_host(&r.host, &f.host, p));
-    f.running_writers = occupying.clone().count();
-    let unmeasured = occupying
-        .filter(|r| r.started.is_none_or(|at| at >= f.observed_at as f64))
-        .count() as u64;
-    f.free_ram_bytes = f
-        .free_ram_bytes
-        .saturating_sub(p.ram_per_run_bytes.saturating_mul(unmeasured));
-    if let Some(rows) = quota {
-        f.quota_remaining_percent = super::quota::remaining(rows, now, p.quota_max_age_seconds)
-            .or(f.quota_remaining_percent);
-    }
-    Ok(f)
-}
-pub(super) type LocalQuota = fn(&Env, &Path) -> Result<Value, String>;
-
-#[derive(Debug)]
-pub(super) struct TickFacts {
-    pub outcome: FactsOutcome,
-    pub windows: Vec<Value>,
-    pub accounts: std::collections::BTreeMap<String, quota::AccountQuota>,
-}
-
-/// Collect live inputs with independent affirmative quota evidence and pool telemetry.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn facts(
-    env: &Env,
-    repo: &Path,
-    mut f: HostFacts,
-    runs: &[Run],
-    home: &Path,
-    p: &Policy,
-    local: Option<&str>,
-    now: i64,
-    off: bool,
-    read_quota: LocalQuota,
-    sample: DiskSample,
-) -> Result<TickFacts, String> {
-    check_source()?;
-    let drives = drives_here(env, &f.host, runs, p, sample);
-    check_source()?;
-    f.free_disk_bytes = disk_limit(f.free_disk_bytes, drives)?;
-    let center = env
-        .get("PLANGRAPH_QUOTA_FACTS")
-        .filter(|path| !path.is_empty())
-        .map_or_else(
-            || home.join(".config/plangraph/quota-facts.json"),
-            PathBuf::from,
-        );
-    let local_rows = read_quota(env, repo);
-    check_source()?;
-    let rows = quota::rows_for_host(
-        local_rows.ok(),
-        f.quota_remaining_percent,
-        &center,
-        now,
-        p.quota_facts_max_age_seconds,
-        p.quota_max_age_seconds,
-    );
-    let quota_rows = match &rows {
-        Ok(rows) => rows.as_ref(),
-        Err(quota::StaleQuota(_, partial)) => partial.as_ref(),
-    };
-    let accounts = quota_rows.map_or_else(Default::default, |rows| {
-        quota::account_quota(rows, "codex", now, p.quota_max_age_seconds)
-    });
-    let windows = rows
-        .as_ref()
-        .ok()
-        .and_then(Option::as_ref)
-        .map_or_else(Vec::new, |rows| {
-            super::pool::pool_use_samples(
-                rows,
-                "codex",
-                i128::from(now) * 1_000_000_000,
-                p.quota_max_age_seconds,
-            )
-        });
-    let outcome = finish_facts(f, runs, p, now, off, host_override(env).or(local), rows)?;
-    Ok(TickFacts {
-        outcome,
-        windows,
-        accounts,
-    })
-}
-
-/// A missing observation preserves the sample and carries its quota diagnostic.
-#[derive(Debug)]
-pub(super) enum FactsOutcome {
-    Ready(HostFacts),
-    QuotaStale { reason: String, facts: HostFacts },
-}
-
-/// Keep the host facts usable even when quota completeness checks fail.
-fn finish_facts(
-    sample: HostFacts,
-    runs: &[Run],
-    policy: &Policy,
-    now: i64,
-    off: bool,
-    local: Option<&str>,
-    quota: Result<Option<Value>, quota::StaleQuota>,
-) -> Result<FactsOutcome, String> {
-    match quota {
-        Ok(rows) => apply_facts(sample, runs, policy, now, off, local, rows.as_ref())
-            .map(FactsOutcome::Ready),
-        Err(quota::StaleQuota(reason, _)) => {
-            let facts = apply_facts(sample, runs, policy, now, off, local, None)?;
-            Ok(FactsOutcome::QuotaStale { reason, facts })
-        }
-    }
-}
+mod facts;
+#[cfg(test)]
+use facts::{apply_facts, finish_facts};
+pub(super) use facts::{facts, FactsOutcome, LocalQuota, TickFacts};
 
 #[cfg(test)]
 mod tests;
