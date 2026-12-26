@@ -6,7 +6,7 @@ use crate::owner_web::stored_digest;
 use serde_json::{json, Value};
 use std::cell::Cell;
 
-mod world;
+pub(in super::super) mod world;
 use world::{with_keeper, Keeper};
 
 const ALL: [&str; 2] = ["demo:A", "tools:T"];

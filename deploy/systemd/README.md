@@ -706,7 +706,7 @@ must be available before the first throughput tick.
 ### Keeper deploy smoke
 
 See [Keeper deployment](keeper-deploy.md) for the guarded restart, registry,
-smoke checks, and recovery when the candidate Keeper is unavailable. The smoke
+smoke checks, route check, and recovery when the candidate Keeper is unavailable. The smoke
 success message goes to stderr so the train receives the invocation ID on stdout.
 After a native schema migration commits, startup verification can take up to
 180 seconds. A failure names the startup step and reports the committed change.

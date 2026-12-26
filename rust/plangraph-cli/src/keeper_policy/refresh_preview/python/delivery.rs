@@ -39,6 +39,7 @@ impl Python {
     pub(in super::super) fn bind_delivery_gate(&self) -> Result<()> {
         self.bind_release_proof()?;
         self.bind_moved_gates()?;
+        self.bind_lane_classification()?;
         let class = self
             .module("plangraph.keeper.store_waiver")?
             .attr("WaiverMixin")?;

@@ -124,6 +124,9 @@ fn ci_select_selection_golden() {
                 | "tools/devstack.sh"
                 // The fleet launcher test runs the guard wrapper.
                 | "tools/hooks/ctx_guard_session.py"
+                // The keeper route check's tests read today's route tables.
+                | "src/plangraph/inbox/routes.py"
+                | "src/plangraph/keeper/api_routes.py"
         ) {
             // These paths gained Rust coverage after the Python snapshot.
             expected[2] = true;

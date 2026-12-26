@@ -3,7 +3,7 @@
 The alternative `close_on_decision(p, key, decision_ref="D-5024", epoch=E)`
 needs no batch file. The router or the **current claimant** may call it; a
 non-router must supply the current claim epoch (a delegate alone is not enough).
-The item must be `claimed` or `in_review`, have tier `none`, and declare exactly
+The item must be `claimed` or `in_review` (the router may also close an `open` one, below), have tier `none`, and declare exactly
 `evidence_kinds: [decision]`, regardless of item kind. A stored `standard`/`high`
 decision-only item closes only through review; claimants still cannot close
 `operator_task` (router or operator answer only). New decision-only declarations
@@ -33,7 +33,21 @@ Success sets `state=done`, records the caller as `reviewer`, and appends the
 locking `closed_on_decision` event with `decision_ref`, `decision_ids` and
 `row_sha256` and `decision_commit_sha`; those proof fields are also returned to the caller.
 
-CLI usage (after attaching the matching decision evidence):
+**The router closes an `open` item in one call, with no claim** (the Keeper
+service installs this):
+
+```sh
+pg close demo:A --decision-ref D-5024
+```
+
+No evidence is attached first: the call records it and the close in one
+transaction, and a refusal keeps neither. The row on `origin/main` needs both
+whole tokens, `CLOSE demo:A` and `Closes: demo:A`. The item still needs live
+evidence or its `no deploy needed: <reason>` line, and finished dependencies. Each
+refusal names one missing piece: the token, `review_tier`, `evidence_kinds` or
+the dependency. A question is not closed this way: the `answer` verb closes it.
+
+CLI usage for a claimed item (after attaching the matching decision evidence):
 
 ```sh
 pg close demo:A --decision-ref D-5024 --epoch 3

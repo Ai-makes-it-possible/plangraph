@@ -1,0 +1,5 @@
+- The Keeper no longer refuses to close a merged item for a branch whose work the default branch already holds. The close reply and `plangraph merge-close` name each lane with its class. A branch with real unmerged work, or one that cannot be read, still refuses the close.
+- A `Closes:` row now closes a decision-only item in one `md-sync` pass. When the Keeper cannot close it, the item stays in review and the sync log names the missing part.
+- Keeper's decision-close wrappers ignore unused request values, including numbers outside the range of a floating-point value.
+- The router closes an open decision-only item with one `close --decision-ref` call and no claim. A refusal names the missing token, review tier, evidence kind or dependency.
+- The oversight check `keeper.routes` alarms when the running Keeper lacks a route of `origin/main`.

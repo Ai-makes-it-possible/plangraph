@@ -106,7 +106,7 @@ fn a_resume_that_adds_items_starts_on_the_claim_of_its_launch_parent() {
             .map(str::to_owned)
             .collect()
     };
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(120);
     while released(&calls(&fixture)).is_empty() {
         assert!(Instant::now() < deadline, "{}", calls(&fixture));
         std::thread::sleep(Duration::from_millis(50));

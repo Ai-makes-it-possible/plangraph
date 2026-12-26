@@ -1,6 +1,6 @@
 //! Call the native refresh and transactional close through the authenticated Keeper endpoint.
 use super::{
-    busy, deployment_text, part_text,
+    busy, deployment_text, lane_text, part_text,
     preflight::{Manager, Waited},
     Env, SlowKeeper, Transport,
 };
@@ -184,6 +184,8 @@ fn render(report: &Value, apply: bool) -> String {
         .filter_map(Value::as_str)
     {
         let _ = writeln!(lines, "closed\t{key}");
+        let lanes = &report["closed_lanes"][key];
+        lane_text(&mut lines, &json!({"key": key, "lanes": lanes}));
     }
     lines + &reasons(report)
 }
@@ -278,6 +280,19 @@ mod tests {
         let said = super::reasons(&report);
         let held = said.lines().filter(|line| line.contains("merge-close.off"));
         assert_eq!(held.count(), 1, "{said}");
+    }
+
+    /// The scheduled journal names each lane of a closed item with its class.
+    #[test]
+    fn scheduled_apply_names_the_lanes_of_a_closed_item() {
+        let report = serde_json::json!({
+            "closed":["demo:A"], "merged_not_done":0,
+            "closed_lanes":{"demo:A":[{"ref":"lane/a","class":"superseded"}]},
+        });
+        assert_eq!(
+            super::render(&report, true),
+            "closed\tdemo:A\nlane\tdemo:A\tlane/a\tsuperseded\nmerged-not-done\t0\n"
+        );
     }
 
     /// The scheduled journal reports the scan budget alongside partial deliveries.

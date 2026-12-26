@@ -1,9 +1,79 @@
 # Merge close: restarts and rewritten commit ids
 
-This page covers two things: how the scheduled merge jobs wait out a restart of
-the Keeper, and how the Keeper reads commit ids after a history rewrite. Restart
-the Keeper service (`plangraph keeper-policy serve-merge-refresh`) after you
-install a release.
+This page covers which branches stop a close, how a `Closes:` row closes a
+decision-only item, how the scheduled merge jobs wait
+out a restart of the Keeper, and how the Keeper reads commit ids after a history
+rewrite. Restart the Keeper service
+(`plangraph keeper-policy serve-merge-refresh`) after you install a release.
+
+## Lane classes at close
+
+A lane is a branch whose name holds the item's key. A lane stops the close of
+its item only when it may carry work that the default branch does not have.
+Each lane head is compared with one fixed commit of the default branch.
+
+| Class | Meaning | Stops the close |
+|---|---|---|
+| `merged` | The head is an ancestor of the default branch. | no |
+| `superseded` (`identical`) | Every path the lane changes is byte-identical on the default branch. | no |
+| `superseded` (`same_item`) | For each differing path, the commit that gave the default branch its content is later than the lane, carries the item's `Plan-Item` trailer and is no revert or `Train N: drop`. | no |
+| `unmerged` | At least one path is work that the default branch does not have. | yes |
+| `unknown` | Git could not prove the answer. | yes |
+
+A merge that only brings one side's change into the default branch is followed
+to that side, also with more than two sides. A merge that chose something else,
+for example an older version over a newer one, must carry the trailer itself. A
+file that became a directory is judged by the commit that made the change.
+
+A lane is `unknown`, for example, in a shallow repository, with replaced
+objects, with more than one merge base, with more than 200 differing paths, when
+a read runs out of time, or when a close cannot list the branch heads. The local
+and the remote copy of a branch must both be finished. Every branch with the
+item's key counts, also one that a cut list leaves out, unless the pull request
+of that branch head is verified closed on the repository that `origin` names now
+(local and `origin` branches only). When the forge does not answer, the close
+goes on only if Git alone proves every lane finished.
+
+The merge index refresh computes the content proofs, so a scheduled close finds
+them after a restart. A close reads the current lane heads: a head that moved
+since the refresh has no proof yet and stays `unknown`.
+
+The manual close, the automatic pass and `show` read the same answer. The reply
+of `close_merged` and the rows of the automatic pass list every lane with its
+class. A scheduled pass names the lanes of the closed keys in `closed_lanes`,
+and `plangraph merge-close` prints one `lane` line for each.
+
+## Closes rows for decision-only items
+
+A decisions row with `Closes: <key>` and no commit id lets `md-sync` close an
+item that ships nothing. The Keeper adds the missing steps to the same
+`md-sync` batch: the note, the `decision` evidence and `close_on_decision`. The
+wrapper reads the fields it needs to plan those steps and passes the original
+request values through to Keeper's validation.
+
+All of these must hold:
+
+* the item is open, is no operator task, has review tier `none`, and asks for no
+  evidence kind other than `decision`;
+* the item has no `Live:` clause;
+* the row is on the protected `origin/main`, a router wrote it, and it closes
+  the item by a bare token;
+* when the item still lacks live evidence, the row says why nothing is deployed:
+  `no deploy needed: <reason>`. This statement starts the row text or a
+  sentence of it and stands outside quotes; after `e.g.`, `i.e.`, `cf.` or
+  `vs.` it is an example, not the row's statement.
+
+When one is missing, the item stays in review and `md-sync` logs one line,
+`<key> stays in review: <code and reason>`, with codes such as
+`live_evidence_missing` and `evidence_unverified`. For each item it closes,
+`md-sync` logs `<key> closed on D-<n>: no deploy needed: <reason>`, and a
+preview says `would close`. An item that an earlier pass already moved to review
+is not touched.
+
+The Keeper reads the protected decision log once per batch with its own row
+parser, and the close check uses that same text. Inside the write transaction it checks the item's note
+again. When the note changed or the close check refuses, the item stays in
+review and the other steps of the batch still run.
 
 ## Scheduled close during a refresh
 

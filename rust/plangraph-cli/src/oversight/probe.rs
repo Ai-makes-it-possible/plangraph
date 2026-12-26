@@ -88,8 +88,14 @@ pub(super) trait Probe: Send + Sync {
     fn io_priority(&self, _: u32) -> Option<c_long> {
         None
     }
+
     /// Read a bounded keeper response.
     fn http_get(&self, path: &str, authenticated: bool) -> Result<Vec<u8>, String>;
+
+    /// Send one request without a token and return the status with the body.
+    fn http_status(&self, _method: &str, _path: &str) -> Result<(u16, String), String> {
+        Err("this probe reads no HTTP status".into())
+    }
 
     /// Read an authenticated keeper view that must answer within `limit`.
     fn keeper_view(&self, path: &str, limit: Duration) -> Result<Vec<u8>, String>;
@@ -246,6 +252,32 @@ impl Probe for SystemProbe {
         let client = crate::keeper_events::Client::new(&self.env)?;
         let value: serde_json::Value = client.get_within(path, limit)?;
         serde_json::to_vec(&value).map_err(|e| e.to_string())
+    }
+
+    fn http_status(&self, method: &str, path: &str) -> Result<(u16, String), String> {
+        let url = self.env.get("PG_URL").ok_or("PG_URL required")?;
+        let url = format!("{}/{path}", url.trim_end_matches('/'));
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_global(Some(COMMAND_TIMEOUT))
+            .build()
+            .into();
+        let sent = match method {
+            "GET" => agent.get(url).call(),
+            "POST" => agent.post(url).send_empty(),
+            _ => return Err(format!("no probe sends {method}")),
+        };
+        let mut response = sent.map_err(|_| "keeper request failed")?;
+        let status = response.status().as_u16();
+        let body = response
+            .body_mut()
+            .with_config()
+            .limit(FILE_CAP)
+            .read_to_string()
+            .map_err(|_| "cannot read keeper response body")?;
+        Ok((status, body))
     }
 
     /// Read a bounded keeper response.

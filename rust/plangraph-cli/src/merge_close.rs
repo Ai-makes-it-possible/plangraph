@@ -19,9 +19,11 @@ pub(crate) mod named;
 mod preflight;
 mod proposals;
 mod refresh;
+mod text;
 pub mod undeployed;
 
 use refresh::refresh_index;
+use text::{deployment_text, lane_text, page_text, part_text};
 
 /// Keep a bound on each keeper call, including a page of close results.
 const MAX_TIME_SECS: u32 = 300;
@@ -206,99 +208,6 @@ impl ClosePass {
             merged_not_done,
         }
     }
-}
-
-/// Render the item-level reason of a deployment row.
-fn deployment_text(text: &mut String, row: &Value) {
-    let age = row["age_hours"]
-        .as_u64()
-        .map_or_else(|| "?".into(), |n| format!("{n}h"));
-    let label = match row["reason"].as_str() {
-        None | Some("deploy_pending") => "deployment-pending",
-        Some(reason) => reason,
-    };
-    let missing = row["missing"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect::<Vec<_>>()
-        .join(",");
-    let _ = writeln!(
-        text,
-        "{label}\t{}\t{age}\t{missing}",
-        row["key"].as_str().unwrap_or("?")
-    );
-}
-
-fn part_text(text: &mut String, row: &Value) {
-    let _ = writeln!(
-        text,
-        "merged-part\t{}\t{}\t{}",
-        row["key"].as_str().unwrap_or("?"),
-        row["pr"],
-        row["merge_sha"].as_str().unwrap_or("?")
-    );
-}
-
-fn page_text(text: &mut String, result: &Value) {
-    let rows = |name: &str| result[name].as_array().into_iter().flatten();
-    for (label, name) in [("closed", "closed"), ("would-close", "would_close")] {
-        for row in rows(name) {
-            let heads: Vec<&str> = row["prs"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|p| p["head"].as_str())
-                .collect();
-            let _ = writeln!(
-                text,
-                "{label}\t{}\t{}{}",
-                row["key"].as_str().unwrap_or("?"),
-                heads.join(","),
-                flagged(&row["flags"])
-            );
-        }
-    }
-    for row in rows("parts") {
-        part_text(text, row);
-    }
-    for row in rows("listed") {
-        let _ = writeln!(
-            text,
-            "listed\t{}\t{}\t{}",
-            row["key"].as_str().unwrap_or("?"),
-            row["state"].as_str().unwrap_or("?"),
-            row["reason"]
-                .as_str()
-                .unwrap_or("?")
-                .replace(['\n', '\t'], " ")
-        );
-    }
-}
-
-/// `\tFLAGGED name: run ids; ...` for the flags a close stored (`seats_missing`), else nothing.
-fn flagged(flags: &Value) -> String {
-    let Some(flags) = flags.as_object().filter(|f| !f.is_empty()) else {
-        return String::new();
-    };
-    let parts: Vec<String> = flags
-        .iter()
-        .map(|(name, flag)| {
-            let runs: Vec<&str> = flag["run_ids"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect();
-            if runs.is_empty() {
-                name.clone()
-            } else {
-                format!("{name}: {}", runs.join(","))
-            }
-        })
-        .collect();
-    format!("\tFLAGGED {}", parts.join("; "))
 }
 
 /// The repositories the keeper's merged-on-default scan reads (`repos`, or `merge_scan` of its config).

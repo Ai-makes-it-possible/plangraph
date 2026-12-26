@@ -172,6 +172,7 @@ guard hook wrapper `tools/hooks/ctx_guard_session.py` is registered too, because
 a fleet launcher test runs it.
 The two container files of the disposable runner (`setup/runner.Dockerfile`,
 `setup/proxy.Dockerfile`) are compiled into the CLI and are registered too.
+The Keeper route tests read `keeper/api_routes.py` and `inbox/routes.py`, so both are too.
 
 Every six hours the schedule runs every suite on the default branch. If a
 successful attempt already recorded full coverage of that exact main commit,

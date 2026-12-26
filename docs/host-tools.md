@@ -575,13 +575,13 @@ names each undelivered alert with the exit code of
 The keeper host runs oversight every minute. The [oversight inbox guide](operations/oversight-inbox.md) covers
 schedules, collection, acknowledgements and the failed-unit baseline. For `plangraph-keeper.service`, `timer.noisy`
 reads the errors from every journal line. The same guide describes `units.service-failed` (one line per failed
-manifest unit) and `keeper.waiting`, which replaced the Python oversight-check unit.
-[`sessions.waiting`](operations/oversight-inbox.md#sessions-waiting) reports a project that stands still. A failed
-unit of the manifest is named also when its file is gone, and a forced `oversight run --check host.load` neither files
-nor clears the overflow finding and takes up no line to send. On workers, `plangraph oversight run --check
-feeder.notice` reads persisted feeder counters and warns when a current host and notice kind spans 24 hours. See the
-[feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions). If the host registry is unreadable,
-`feeder.error` still reports failure events and flags incomplete idle-place coverage. `feeder.silent` and
+manifest unit), `keeper.waiting` (replaced the Python oversight check) and `keeper.routes` (a route of main is not
+served). [`sessions.waiting`](operations/oversight-inbox.md#sessions-waiting) reports a project that stands still. A
+failed unit of the manifest is named also when its file is gone, and a forced `oversight run --check host.load`
+neither files nor clears the overflow finding and takes up no line to send. On workers, `plangraph oversight run
+--check feeder.notice` reads persisted feeder counters and warns when a current host and notice kind spans 24 hours.
+See the [feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions). If the host registry is
+unreadable, `feeder.error` still reports failure events and flags incomplete idle-place coverage. `feeder.silent` and
 `hold.unowned` continue to check the local timer and hold state.
 
 `feeder.error` also reads the recorded ticks in `feeder/shadow.json`, dry ticks
