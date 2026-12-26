@@ -24,10 +24,12 @@ that it cannot attribute the change to the request.
 If a background refresh fails, the page marks the last readable settings as stale. Search and refresh
 keep drafts and pending retries for settings that remain in the list.
 
-The existing publisher reconciles requests when `PLANGRAPH_WEB_SETTINGS_WRITE=1`. The same operation
-is available through `plangraph live-page publish-settings` with the publisher's environment. It uses
-the publisher's Keeper read profile and the forge login from its configured token file. The forge login
-needs permission to create and delete event branches and open and close pull requests in the configured repository.
+The existing publisher reconciles requests when `PLANGRAPH_WEB_SETTINGS_WRITE=1` and
+`PLANGRAPH_SETTINGS_TOKEN_FILE` names a readable file containing a dedicated forge token as `GH_TOKEN=…`.
+The same operation is available through `plangraph live-page publish-settings` with the publisher's
+environment. It uses the publisher's Keeper read profile. The dedicated forge token needs permission
+to create and delete event branches and open and close pull requests in the configured repository.
+When the switch or a usable dedicated token is missing, the page and command report that publication is off and give the reason.
 One Keeper event identifies one proposal. The publisher verifies the patch contains the requested
 source line and leaves review and landing to the normal repository process.
 

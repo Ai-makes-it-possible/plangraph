@@ -7,6 +7,7 @@ use std::{
 };
 
 const OPT_IN: &str = crate::owner_web::settings::publication::ENABLED;
+const TOKEN_FILE: &str = "PLANGRAPH_SETTINGS_TOKEN_FILE";
 
 /// Serve the exact sequence of fixture requests expected from one publication.
 fn keeper(site: &mut Fixture, replies: Vec<(&'static str, Value)>) -> JoinHandle<()> {
@@ -173,11 +174,26 @@ fn settings(site: &Fixture) -> Value {
 fn settings_release_gates_proposal_reads_and_reports_failure() {
     let mut site = settings_release();
     assert_eq!(site.publish("off"), 0);
+    assert_eq!(
+        settings(&site)["faults"],
+        json!([
+            "Settings publication is switched off. PLANGRAPH_WEB_SETTINGS_WRITE is not set to 1."
+        ])
+    );
+    assert!(settings(&site).get("changes").is_none());
+    assert!(settings(&site).get("changes_unreadable").is_none());
+
+    site.env.insert(OPT_IN.into(), "1".into());
+    assert_eq!(site.publish("no-settings-token"), 0);
+    assert_eq!(
+        settings(&site)["faults"],
+        json!(["Settings publication is switched off. PLANGRAPH_SETTINGS_TOKEN_FILE is not set."])
+    );
     assert!(settings(&site).get("changes").is_none());
     assert!(settings(&site).get("changes_unreadable").is_none());
     assert!(!site.path("private/settings-forge.json").exists());
 
-    site.env.insert(OPT_IN.into(), "1".into());
+    add_settings_token(&mut site);
     assert_eq!(site.publish("unreadable"), 0);
     assert_eq!(settings(&site)["changes_unreadable"], true);
     assert!(site
@@ -191,11 +207,21 @@ fn settings_release_gates_proposal_reads_and_reports_failure() {
     );
 }
 
+/// Configure a forge credential dedicated to writing settings proposals.
+fn add_settings_token(site: &mut Fixture) {
+    site.write("settings-token", "GH_TOKEN=fixture-settings-token\n");
+    site.env.insert(
+        TOKEN_FILE.into(),
+        site.path("settings-token").display().to_string(),
+    );
+}
+
 /// Reconcile kept wishes and publish statuses only for visible, listed rows.
 #[test]
 fn settings_release_projects_only_visible_rows() {
     let mut site = settings_release();
     site.env.insert(OPT_IN.into(), "1".into());
+    add_settings_token(&mut site);
     let wishes: Vec<_> = ["batch_max_items", "open_pr_bound", "landing_backlog_max"]
         .into_iter()
         .enumerate()

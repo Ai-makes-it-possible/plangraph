@@ -61,7 +61,7 @@ trait Forge {
 pub(crate) fn run(
     repo: &str,
     env: &BTreeMap<String, String>,
-    token: Option<&str>,
+    token: &str,
     ledger: &Path,
 ) -> Result<Value, Failure> {
     let started_at = super::now();
@@ -85,7 +85,7 @@ pub(crate) fn run(
 fn reconcile_kept(
     repo: &str,
     env: &BTreeMap<String, String>,
-    token: Option<&str>,
+    token: &str,
     ledger: &Path,
     deadline: Instant,
 ) -> Result<Value, Failure> {
@@ -93,8 +93,6 @@ fn reconcile_kept(
         Failure::Transport("another settings publication still holds the lock".into())
     })?;
     let keeper = keeper(env)?;
-    let token =
-        token.ok_or_else(|| Failure::Refused("settings publisher has no forge login".into()))?;
     let mut wishes = BTreeMap::new();
     let heads = follow::<Wish>(&keeper, None, Some(deadline), |row| {
         wishes.insert(row.seq, row.clone());

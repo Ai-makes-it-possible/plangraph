@@ -18,8 +18,8 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
-pub(super) use web_settings::sync_settings;
-use web_settings::{publish_settings, settings_write_enabled};
+use web_settings::publish_settings;
+pub(super) use web_settings::{sync_settings, SettingsPublication};
 
 /// The element of the rendered page that holds the plan it was rendered from.
 const SNAPSHOT: &str = r#"<script type="application/json" id="snapshot-data">"#;
@@ -175,7 +175,7 @@ fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Res
         }
     }
     let mut faults = data(cfg, web, &html, &mut files)?;
-    if !web.old && settings_write_enabled(&web.env) && files.contains_key("settings.json") {
+    if !web.old {
         publish_settings(cfg, web, &mut files, &mut faults);
     }
     if web

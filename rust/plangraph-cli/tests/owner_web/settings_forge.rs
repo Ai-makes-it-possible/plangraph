@@ -1,7 +1,7 @@
 //! Exercise the real settings publication CLI and the authenticated forge adapter.
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::{fs, process::Command};
+use std::{fs, path::Path, process::Command};
 
 const SOURCE: &str = "# preserve this comment\nbatch_max_items = 6 # keep\nopen_pr_bound = 20\n";
 const LIST: &str = "repos/owner/repo/pulls?state=all&base=main&head=owner:codex/settings-1";
@@ -11,12 +11,27 @@ const CONTENT: &str = "repos/owner/repo/contents/deploy/feeder/policy.toml";
 const COMPARE: &str = "repos/owner/repo/compare/main...codex%2Fsettings-1";
 const PULLS: &str = "repos/owner/repo/pulls";
 
-/// Serve ordered gh responses in a subprocess without touching the test runner's environment.
+/// Run the forge fixture with separate credentials for following and settings publication.
 fn command(web: &Web, exchanges: &[(Vec<String>, Option<Value>)]) -> std::process::Output {
     let root = web.dir.path();
+    fs::write(
+        root.join("settings-token"),
+        "GH_TOKEN=fixture-settings-token\n",
+    )
+    .unwrap();
+    invoke(root, web.url(), Some("settings-token"), exchanges)
+}
+
+/// Serve ordered gh responses in a subprocess without touching the test runner's environment.
+fn invoke(
+    root: &Path,
+    keeper_url: &str,
+    settings_file: Option<&str>,
+    exchanges: &[(Vec<String>, Option<Value>)],
+) -> std::process::Output {
     let bin = root.join("bin");
     fs::create_dir_all(&bin).unwrap();
-    fs::write(root.join("forge-token"), "GH_TOKEN=fixture-forge-token\n").unwrap();
+    fs::write(root.join("forge-token"), "GH_TOKEN=fixture-read-token\n").unwrap();
     fs::write(root.join("call"), "0\n").unwrap();
     for (index, (args, response)) in exchanges.iter().enumerate() {
         fs::write(root.join(format!("args-{index}")), args.join("\n") + "\n").unwrap();
@@ -32,30 +47,32 @@ fn command(web: &Web, exchanges: &[(Vec<String>, Option<Value>)]) -> std::proces
         r#"#!/bin/sh
 set -eu
 test "$1" = api
-test "$GH_TOKEN" = fixture-forge-token
 shift
 index=$(cat "$HOME/call")
 printf '%s\n' "$((index + 1))" >"$HOME/call"
+test "$GH_TOKEN" = fixture-settings-token
 printf '%s\n' "$@" >"$HOME/seen-$index"
 cmp "$HOME/args-$index" "$HOME/seen-$index"
 cat "$HOME/response-$index"
 "#,
     );
-    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
-        .args(["live-page", "publish-settings"])
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+    cli.args(["live-page", "publish-settings"])
         .env_clear()
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
         .env("HOME", root)
-        .env("PG_URL", web.url())
+        .env("PG_URL", keeper_url)
         .env("PG_TOKEN_FILE", root.join("token"))
         .env("PLANGRAPH_WEB_SETTINGS_WRITE", "1")
         .env("PLANGRAPH_OUT", root.join("out"))
         .env("PLANGRAPH_LIVE_TREE", root.join("tree"))
         .env("PLANGRAPH_STATE", root.join("state.json"))
         .env("PLANGRAPH_REPO", "owner/repo")
-        .env("PLANGRAPH_GH_TOKEN_FILE", root.join("forge-token"))
-        .output()
-        .unwrap();
+        .env("PLANGRAPH_GH_TOKEN_FILE", root.join("forge-token"));
+    if let Some(file) = settings_file {
+        cli.env("PLANGRAPH_SETTINGS_TOKEN_FILE", root.join(file));
+    }
+    let output = cli.output().unwrap();
     assert_eq!(
         fs::read_to_string(root.join("call")).unwrap().trim(),
         exchanges.len().to_string(),
@@ -69,6 +86,31 @@ cat "$HOME/response-$index"
         );
     }
     output
+}
+
+/// Publisher opt-in with only the read token performs no forge calls and explains why.
+#[test]
+fn forge_publication_refuses_without_a_separate_settings_token() {
+    let root = tempfile::tempdir().unwrap();
+    for (file, reason) in [
+        (None, "PLANGRAPH_SETTINGS_TOKEN_FILE is not set"),
+        (
+            Some("absent"),
+            "PLANGRAPH_SETTINGS_TOKEN_FILE has no readable token",
+        ),
+        (
+            Some("forge-token"),
+            "the settings token matches the check-reading token",
+        ),
+    ] {
+        let output = invoke(root.path(), "http://fixture.invalid", file, &[]);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(reason),
+            "{output:?}"
+        );
+        assert!(!root.path().join("settings-forge.json").exists());
+    }
 }
 
 /// Build the forge contents response with the bytes the repository actually contains.

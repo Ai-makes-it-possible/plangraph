@@ -225,17 +225,12 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
     let command = match args {
+        #[cfg(unix)]
+        [command] if command == "publish-settings" => command.as_str(),
         [command, flag, _] if command == "publish" && flag == "--page" => command.as_str(),
-        [command]
-            if matches!(command.as_str(), "follow" | "check" | "export")
-                || (cfg!(unix) && command == "publish-settings") =>
-        {
-            command.as_str()
-        }
+        [command] if matches!(command.as_str(), "follow" | "check" | "export") => command.as_str(),
         _ => {
-            eprintln!(
-                "plangraph live-page follow|check|export|publish-settings|publish --page FILE"
-            );
+            eprintln!("plangraph live-page follow|check|export|publish --page FILE");
             return 2;
         }
     };
@@ -275,17 +270,18 @@ fn run_command(command: &str, args: &[String], env: &BTreeMap<String, String>) -
     #[cfg(unix)]
     if command == "publish-settings" {
         return match web::sync_settings(&cfg, env) {
-            Ok(statuses) => {
+            web::SettingsPublication::Active(Ok(statuses)) => {
                 println!("{statuses}");
                 i32::from(statuses.as_object().is_some_and(|rows| {
                     rows.values()
                         .any(|row| row["state"] == "unknown" || row["state"] == "refused")
                 }))
             }
-            Err(
+            web::SettingsPublication::Disabled(reason)
+            | web::SettingsPublication::Active(Err(
                 crate::fleet_msg::Failure::Refused(reason)
                 | crate::fleet_msg::Failure::Transport(reason),
-            ) => {
+            )) => {
                 eprintln!("settings publisher: {reason}");
                 1
             }
