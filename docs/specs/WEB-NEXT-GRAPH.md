@@ -42,7 +42,8 @@ The layered layout with its grid of unlinked boxes, the flow canvas and the item
 
 ## Tests
 
-`ui/src/model/graph.test.ts` (Vitest) and `ui/tests/graph.spec.ts` (Playwright, three sizes), tagged UI-FLOW-MODEL, L1, L2, L3, LAYOUT, NAV, TOGGLE, CONNECTIONS, RUNS, SCALE, TESTS. G1 to G7: `ui/src/model/sorted.test.ts` and `ui/tests/sorted.spec.ts`, also with 14 groups, 100 phases and 3,000 items, where each step is timed until the boxes it asks for are in the visible area and the view is at rest.
+`ui/src/model/graph.test.ts` (Vitest) and `ui/tests/graph.spec.ts` (Playwright, three sizes) cover layout, navigation, filters and scale. G1 to G7 also run through the sorted tests with 14 groups, 100 phases and 3,000 items.
+The pinned-name drag case in `ui/tests/review.spec.ts` attaches pointer-down, pointer-up and click targets from window and document capture if the panel fails to open. The attachment includes the hit-test target and address.
 
 ## Non-goals
 

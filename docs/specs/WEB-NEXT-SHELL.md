@@ -16,7 +16,7 @@ The owner's choice of React and TypeScript below `ui/` (D-7467) and the item tex
 
 ## State and ownership
 
-The page holds no server state. `ui/src/data/` owns the reading of each file beside the page; `ui/src/lib/route.ts::parseHash` owns the address.
+The page holds no server state. `ui/src/data/` reads files beside the page and `ui/src/lib/route.ts::parseHash` owns the address. The page menu includes [Decisions](../ui/VIEWS.md#7-decisions), with a shareable address for each decision and for the applied filters.
 
 ## Call paths
 

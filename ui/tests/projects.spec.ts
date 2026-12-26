@@ -31,14 +31,36 @@ test("UI-FLOW-MODEL: one row per project with counts over the data", async ({ ap
   await expect(page.getByTestId("project-row")).toHaveCount(3)
   expect(await names(page)).toEqual(["field-notes", "harbour", "alpha"])
   const alpha = page.locator('[data-project="alpha"]')
-  for (const [id, text] of [["open", "2"], ["running", "1"], ["done", "1"], ["deployed", "–"], ["priority", "9"]] as const) {
+  for (const [id, text] of [["open", "2"], ["running", "1"], ["done", "1"], ["deployed", "Not known"], ["priority", "9"]] as const) {
     await expect(alpha.getByTestId(id)).toHaveText(text)
   }
-  await expect(alpha.getByTestId("deployed")).toHaveAttribute("title", "not recorded yet")
   await expect(alpha.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "25")
   await expect(page.getByText("stalled")).toHaveCount(0)
   await noSidewaysOverflow(page)
   await touchTargets(page)
+})
+
+test("the project and its items distinguish deployment dispositions", async ({ app, page }) => {
+  const dispositions = [["pending", "Merged"], ["deployed", "In production"], ["nothing_to_deploy", "Nothing to install"], ["unknown", "Not known"]] as const
+  const done = dispositions.map(([deployment_status], i) => item("alpha", `DEP-${i}`, "done", "SCREENS", [], { deployment_status }))
+  const total = { done: 4, merged: 1, deployed: 1, nothing_to_deploy: 1, unknown: 1 }
+  app.files["plan.json"] = plan([...items.filter((entry) => entry.key !== "alpha:A-4"), ...done], {
+    deployment_progress: { alpha: { total, phases: { SCREENS: total } } },
+  })
+  await page.setViewportSize({ width: page.viewportSize()!.width === 1440 ? 1400 : page.viewportSize()!.width, height: page.viewportSize()!.height })
+  await app.open()
+  const cell = page.locator('[data-project="alpha"]').getByTestId("deployed")
+  await expect(cell).toHaveText("1 recorded")
+  await expect(cell).toHaveAttribute("title", "1 in production · 1 merged · 1 nothing to install · 1 not known")
+  await noSidewaysOverflow(page)
+  await page.locator('[data-project="alpha"]').getByRole("link", { name: "alpha" }).click()
+  await expect(page.getByTestId("project-deployment")).toHaveText("1 in production · 1 merged · 1 nothing to install · 1 not known")
+  await noSidewaysOverflow(page)
+  for (const [i, [, label]] of dispositions.entries()) {
+    await app.open(`#/project/alpha?phase=SCREENS&item=DEP-${i}`)
+    await expect(page.getByTestId("details").getByTestId("deployment-status")).toHaveText(label)
+    await noSidewaysOverflow(page)
+  }
 })
 
 test("a paused project visibly shows its reason in the list", async ({ app, page }) => {

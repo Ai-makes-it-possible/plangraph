@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest"
 import { readPlan } from "@/data/plan"
-import { dependenciesOf, evidenceRows, indexItems, waitsFor } from "./details"
+import { agentBrief, dependenciesOf, evidenceRows, indexItems, waitsFor } from "./details"
 
 const item = (project: string, id: string, state: string, deps: string[] = [], extra = {}) => ({
   project,
@@ -94,4 +94,41 @@ test("a cancelled dependency is not waited for; it and one outside the plan stay
   expect(waitsFor(x, all).on.map((d) => d.key)).toEqual(["alpha:GONE"])
   expect(waitsFor(all.byKey.get("alpha:Y")!, all).on).toEqual([])
   expect(dependenciesOf(x, all).map((d) => d.key)).toEqual(["alpha:OFF", "alpha:GONE"])
+})
+
+test("only a cancelled item shows the reason from its latest cancellation", () => {
+  const plan = readPlan({
+    items: [item("alpha", "OFF", "cancelled"), item("alpha", "OPEN", "open"), item("alpha", "OLD", "cancelled")],
+    activity: [
+      { type: "cancelled", key: "alpha:OFF", reason: "A superseded reason" },
+      { type: "cancelled", key: "alpha:OPEN", reason: "It reopened" },
+      { type: "cancelled", key: "alpha:OFF", reason: "The experiment ended" },
+      { type: "cancelled", key: "alpha:OLD", reason: { nested: "hidden" } },
+    ],
+  })
+  expect(plan.items.map((row) => row.cancelReason)).toEqual(["The experiment ended", null, null])
+})
+
+test("the agent brief uses published work, state and links and caps a long Unicode description", () => {
+  const [task, dep] = readPlan({ items: [
+    item("alpha", "TASK", "open", ["alpha:OLDER", "alpha:MISSING"], {
+      title: "Draw the plans", description: "Why: It clarifies the site.\nHow: Sketch the orchard.",
+      done_criteria: "A drawing is ready", choices: { refs: ["doc:docs/plans.md"] },
+      evidence: [{ kind: "commit", ref: { sha: "0123456", repo: "someone/tool" } }],
+    }),
+    item("alpha", "OLDER", "done"),
+  ] }).items
+  const index = indexItems([task!, dep!])
+  const brief = agentBrief(task!, index)
+  expect(brief).toContain("alpha:TASK — Draw the plans")
+  expect(brief).toContain("Why: It clarifies the site.\nHow: Sketch the orchard.")
+  expect(brief).toContain("Done when: A drawing is ready")
+  expect(brief).toContain("alpha:OLDER (Done)")
+  expect(brief).toContain("alpha:MISSING (state not known)")
+  expect(brief).toContain("doc:docs/plans.md")
+  expect(brief).toContain("https://github.com/someone/tool/commit/0123456")
+  const capped = agentBrief({ ...task!, description: "🌱".repeat(5000) }, index)
+  expect(capped.length).toBeLessThanOrEqual(4000)
+  expect(capped).toMatch(/\[Brief truncated\]$/)
+  expect(capped).not.toMatch(/[\uD800-\uDFFF]/u)
 })

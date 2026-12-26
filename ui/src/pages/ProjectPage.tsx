@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, List, Network, X } from "lucide-react"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react"
 import { Progress } from "@/components/Progress"
 import { Button } from "@/components/ui/button"
+import type { DeploymentCounts } from "@/data/deployment"
 import { projectName, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
 import type { CanvasNode } from "@/graph/Canvas"
@@ -18,6 +19,7 @@ import { usePhone } from "@/lib/useMedia"
 import { useSize } from "@/lib/useSize"
 import { useStoredFlag } from "@/lib/useStored"
 import { isFinished } from "@/model/counts"
+import { deployedText } from "@/model/projects"
 import { groupBox, linkPath, linksOf, phaseBox, restLinks, type Link } from "@/model/scene"
 import { boxedOf, buildTree, OTHER, UNSORTED, unsortedOf, type PhaseNode } from "@/model/tree"
 import { READABLE_ZOOM } from "@/model/view"
@@ -44,6 +46,7 @@ const Graph = lazyPart<ComponentProps<typeof GroupCanvas> & { list: ReactNode }>
 interface Props {
   items: Item[]
   groups: GroupsFile
+  deployment?: DeploymentCounts
   route: ProjectRoute
   /** The address `route` was read from. */
   address: string
@@ -53,7 +56,8 @@ interface Props {
   picked: { box: string } | null
 }
 
-export function ProjectPage({ items, groups, route, address, answers, picked }: Props) {
+/** Show the project, its recorded delivery totals and the selected phase or item. */
+export function ProjectPage({ items, groups, deployment, route, address, answers, picked }: Props) {
   const index = useMemo(() => indexItems(items), [items])
   const tree = useMemo(() => buildTree(items, route.project, groups), [items, route.project, groups])
   const boxes = useMemo(() => boxedOf(tree), [tree])
@@ -102,6 +106,7 @@ export function ProjectPage({ items, groups, route, address, answers, picked }: 
   const [arrows, setArrows] = useState(false)
   const fit = useRef<() => void>(null)
   const name = projectName(groups, route.project)
+  const deployed = deployedText(deployment, tree.counts.done)
 
   // The box to focus after a step.
   const [wanted, setWanted] = useState<{ box: string } | null>(null)
@@ -281,6 +286,11 @@ export function ProjectPage({ items, groups, route, address, answers, picked }: 
             <p className="text-xs text-muted-foreground">{plural(boxes.groups.length, "group")}</p>
             <div data-testid="project-counts" className="w-full sm:w-auto">
               <Legend counts={tree.counts} bar={<Progress counts={tree.counts} label={`${name}: share done`} number />} />
+              {tree.counts.done > 0 && (
+                <p data-testid="project-deployment" className="text-xs text-muted-foreground">
+                  {deployed.summary ?? "Deployment not known"}
+                </p>
+              )}
             </div>
           </>
         )}

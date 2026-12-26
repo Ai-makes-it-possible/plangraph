@@ -1,5 +1,8 @@
 import { REPOSITORY, type Evidence, type Item } from "@/data/plan"
+import { STATE } from "@/graph/states"
 import { isClosed, isRule, waitsOnOwner } from "./counts"
+import { decisionParts } from "./decisionParts"
+import { namedRefs } from "./refs"
 
 export interface ItemIndex {
   byKey: Map<string, Item>
@@ -60,4 +63,32 @@ export function evidenceRows(evidence: Evidence[]): EvidenceRow[] {
     for (const each of hosts) parts.push({ text: each.revision === null ? `on ${each.host}` : `on ${each.host} at ${short(each.revision)}` })
     return { kind, at, verified, parts }
   })
+}
+
+const BRIEF_LIMIT = 4_000
+const TRUNCATED = "\n\n[Brief truncated]"
+
+/** A portable brief made from published text and references, with a marker inside the cap. */
+export function agentBrief(item: Item, index: ItemIndex): string {
+  const parts = decisionParts(item.description)
+  const dependencies = dependenciesOf(item, index).map(({ key, item }) =>
+    `- ${key} (${item ? STATE[item.state].label : "state not known"})`,
+  )
+  const links = [...new Set([
+    ...(item.choices?.refs ?? parts.refs),
+    ...namedRefs(parts.body, item.project, (key) => index.byKey.has(key)).map((ref) => ref.text),
+    ...item.knowledgeRefs,
+    ...(item.designRef ? [item.designRef] : []),
+    ...evidenceRows(item.evidence).flatMap((row) => row.parts.flatMap((part) => part.href ?? [])),
+  ])]
+  const brief = [
+    `${item.key} — ${item.title || item.id}`,
+    parts.body,
+    item.doneCriteria && `Done when: ${item.doneCriteria}`,
+    dependencies.length && `Dependencies\n${dependencies.join("\n")}`,
+    links.length && `Links\n${links.map((link) => `- ${link}`).join("\n")}`,
+  ].filter(Boolean).join("\n\n")
+  if (brief.length <= BRIEF_LIMIT) return brief
+  const head = brief.slice(0, BRIEF_LIMIT - TRUNCATED.length).replace(/[\uD800-\uDBFF]$/, "").trimEnd()
+  return head + TRUNCATED
 }

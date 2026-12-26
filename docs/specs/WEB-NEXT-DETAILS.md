@@ -4,7 +4,7 @@
 - base commit. 34ba4f190a18acf04dbecdfc074fb74b5d76c85d
 - card SHA-256. 3fe459e2867982f03bf48b8306d9a6508b7e3052a1be39599c5422dc8fe1f25b
 - tree SHA-256. 0ce9c8a0cae68fc4cb422a2022c570ad988a0017b522289ccebe606545e3c41e
-- evidence_after_deploy. Open an old `#sel=` address of the live plan.
+- evidence_after_deploy. At 390 and 1,400 px, open and reload item addresses in all five states. Check the path, deployment word, a published cancellation reason, and Back. Copy an agent brief from a long item and check its limit and marker.
 
 ## Objective
 
@@ -36,6 +36,8 @@ Editing items; rendering markup in descriptions; asking another server for names
 
 ## Acceptance
 
-State, waits, description, done criteria, priority, dates, dependencies both ways with state (a cancelled one stands among them as cancelled and is not waited for), evidence and reviews are shown without object dumps and without sideways overflow at 390 px; a link to a commit or pull request only with a known repository; an unknown key is named; Escape steps from item to list to graph.
+Every state shows its published details after a reload, including a cancellation reason when present in the published activity window. The path shows the project, group, phase and item key. Owner, review tier, estimate, done criteria, choices and the recorded answer use fields from the plan. Done items also show the Keeper's deployment disposition.
+“Copy for an agent” uses the clipboard directly and includes the key, title, published work description and done criteria, dependency states and references. The 4,000-character cap includes the truncation marker.
+Unknown keys are named. Item text wraps without sideways scrolling at 390 px. Back returns to the previous address and Escape steps from item to list to graph.
 
 Written by the implementer together with the change; no separate design review ran.

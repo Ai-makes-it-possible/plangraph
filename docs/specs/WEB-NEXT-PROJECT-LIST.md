@@ -16,7 +16,11 @@ The owner's choice of React and TypeScript below `ui/` (D-7467) and the item tex
 
 ## State and ownership
 
-The reader's order is kept in browser storage under `plangraph-ui.project-order`. Start order and paused reasons are owned by `groups.json` (`projects[]`); no project name is in the code.
+The reader's order is kept in browser storage under `plangraph-ui.project-order`. Start order and paused reasons come from `groups.json` (`projects[]`).
+The Rust publisher reads the version 1 Keeper dispositions from the snapshot used to render the plan. It adds a scalar `deployment_status` to each done item and
+`deployment_progress[project]` with `total` and `phases[track]` counts, using `no phase` for an item without a Keeper track.
+Each count has `done` and its partition `merged` (Keeper `pending`), `deployed`, `nothing_to_deploy` and `unknown`. A missing or unreadable disposition counts as unknown.
+Each reader's totals use only the items in their scoped plan. The reader gets the disposition without the underlying installation duties.
 
 ## Call paths
 
@@ -32,7 +36,7 @@ The table and its phone cards from the comparison page; `ui/src/model/counts.ts:
 
 ## Non-goals
 
-Recording of deployed state; a shared order between readers.
+The Keeper owns recorded deployment state. A project with missing deployment data shows “Not known”. A partial project with a known deployment shows how many are recorded and includes unknown items in its project summary.
 
 ## Acceptance
 

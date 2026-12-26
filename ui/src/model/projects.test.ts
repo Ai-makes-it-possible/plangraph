@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest"
 import { readGroups } from "@/data/groups"
 import { readPlan } from "@/data/plan"
-import { orderRows, projectRows, reorder } from "./projects"
+import { deployedText, orderRows, projectRows, reorder } from "./projects"
 
 const items = (project: string, ...states: string[]) =>
   states.map((state, i) => ({ project, id: `${i}`, key: `${project}:${i}`, state, priority: i }))
@@ -63,4 +63,21 @@ describe("project rows", () => {
     expect(reorder(["a", "b", "c", "d"], "d", "b")).toEqual(["a", "d", "b", "c"])
     expect(reorder(["a", "b"], "a", "a")).toEqual(["a", "b"])
   })
+})
+
+test("deployment totals distinguish unreadable counts from a recorded zero", () => {
+  const progress = readPlan({
+    items: [],
+    deployment_progress: {
+      missing: { total: { done: 2, merged: 0, deployed: 0, nothing_to_deploy: 0, unknown: 2 } },
+      recorded: { total: { done: 2, merged: 1, deployed: 0, nothing_to_deploy: 1, unknown: 0 } },
+      partial: { total: { done: 2, merged: 0, deployed: 1, nothing_to_deploy: 0, unknown: 1 } },
+      broken: { total: { done: 2, merged: 0, deployed: 2, nothing_to_deploy: 0, unknown: 2 } },
+    },
+  }).deploymentProgress
+  expect(deployedText(progress.get("missing"), 2)).toEqual({ label: "Not known" })
+  expect(deployedText(progress.get("recorded"), 2).label).toBe("0")
+  expect(deployedText(progress.get("partial"), 2).label).toBe("1 recorded")
+  expect(deployedText(progress.get("broken"), 2)).toEqual({ label: "Not known" })
+  expect(deployedText(progress.get("recorded"), 3)).toEqual({ label: "Not known" })
 })
