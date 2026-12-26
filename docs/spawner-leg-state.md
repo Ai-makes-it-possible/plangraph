@@ -48,6 +48,9 @@ to apply.
 
 ### Explicit recovery probe
 
+The native local leg ledger is available on Unix. It backs this recovery probe,
+native first-turn evidence, and the review route's local probe ages.
+
 `plangraph-spawn probe --leg ID --despite-limit` reserves one call for that leg
 on this computer every 30 minutes. A confirmed local refusal releases the slot.
 The outer adapter deadline uses the named probe's timeout plus 30 seconds for
@@ -224,7 +227,7 @@ the runner.
 
 ## Evidence age
 
-`plangraph-spawn route --role review --json` reports `probe_age_seconds` for
+On Unix, `plangraph-spawn route --role review --json` reports `probe_age_seconds` for
 candidates with probe timestamps. For eligible models, it also looks up the
 latest unscoped local attempt, including a failed probe. A failed ledger read
 appears as `probe_evidence_error`.

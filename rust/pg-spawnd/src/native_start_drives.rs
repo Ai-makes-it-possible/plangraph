@@ -50,9 +50,9 @@ fn reserve_drives_with(
             format!("disk_low: could not publish writer drive reservation: {error}")
         }
     })?;
-    // A concurrent cancellation can win over a running snapshot in the lifecycle writer.
+    // A concurrent cancellation can replace the published reservation.
     if !pg_spawnd::record_file::read_json(path).is_ok_and(|saved| {
-        saved["status"] == "running"
+        saved["status"] == record["status"]
             && saved["cwd"] == record["cwd"]
             && saved["cargo_build"] == record["cargo_build"]
     }) {

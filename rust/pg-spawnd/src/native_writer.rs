@@ -1,6 +1,7 @@
 //! Native CLI writer lifecycle, independent of placement and transport.
 use crate::writer_control::STOPPED;
 use serde_json::Value;
+#[cfg(unix)]
 use std::path::PathBuf;
 #[path = "native_writer_blocked.rs"]
 pub(crate) mod blocked;
@@ -84,6 +85,7 @@ pub(crate) trait Driver {
         None
     }
     /// The routing ledger that observes a successful provider turn on this host.
+    #[cfg(unix)]
     fn leg_state_path(&self) -> Result<Option<PathBuf>, String> {
         self.round_state()
             .map(|_| crate::leg_state::path())

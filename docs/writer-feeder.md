@@ -119,6 +119,7 @@ item key on their card. The feeder matches launcher records to spawner rows by
 run ID and counts each run once. A recent working job record, an active Claude
 roster entry or a live PID establishes liveness for sessions absent from ps. On
 Linux, the kernel can confirm a PID even when the feeder's procfs hides its entry.
+The feeder also recognizes its own PID as live.
 Whole item-key tokens in fleet-session rows carry the same scope before the
 launcher's session record appears.
 An item-level claim refusal records its key/reason in `skipped` and tries the next

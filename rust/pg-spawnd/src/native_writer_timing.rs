@@ -85,8 +85,10 @@ fn execute_one_turn(
     turns.push(json!({"started": chrono::Utc::now().to_rfc3339()}));
     driver.save(record).map_err(|e| (6, e))?;
     let started = super::stage::now();
+    #[cfg(unix)]
     let leg_boundary = pg_worker_core::run::finalize::now();
     let result = driver.execute(session, prompt);
+    #[cfg(unix)]
     if result.is_ok() && record["first_turn_leg_evidence_at"].is_null() {
         book_first_turn(driver, record, leg_boundary);
     }
@@ -150,6 +152,7 @@ fn execute_one_turn(
 }
 
 /// Record the first successful turn at its start so concurrent bookings remain visible.
+#[cfg(unix)]
 fn book_first_turn(driver: &impl Driver, record: &mut Value, started: f64) {
     let Some(model) = record["requested_model"].as_str() else {
         return;

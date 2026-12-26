@@ -3,7 +3,9 @@
 #[derive(Default)]
 struct Fake {
     round_state: Option<std::path::PathBuf>,
+    #[cfg(unix)]
     leg_state_path: Option<std::path::PathBuf>,
+    #[cfg(unix)]
     during_turn: Option<fn(&Self)>,
     calls: Vec<Option<String>>,
     heads: usize,
@@ -70,6 +72,7 @@ struct Fake {
 }
 impl Driver for Fake {
     /// Keep the test ledger isolated from both the host and the run store.
+    #[cfg(unix)]
     fn leg_state_path(&self) -> Result<Option<std::path::PathBuf>, String> {
         Ok(self.leg_state_path.clone())
     }
@@ -116,6 +119,7 @@ impl Driver for Fake {
         self.turn_indexes.push(self.last_saved["nav_index"].clone());
         self.calls.push(session.map(str::to_owned));
         self.prompts.push(prompt.into());
+        #[cfg(unix)]
         if let Some(during_turn) = self.during_turn {
             during_turn(self);
         }

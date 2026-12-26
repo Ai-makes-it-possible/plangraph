@@ -2,3 +2,4 @@
 - Use the routing ledger for recovery and first-success evidence, preserve in-flight bookings, and carry test gaps through split reviews.
 - Count launcher PIDs hidden by procfs, publish native drive reservations under the admission lock, and retry split reviews with unfilled scopes.
 - Preserve native writer and batch cancellations during drive reservation and startup refusal.
+- Build the native leg ledger on Unix, accept drive reservations from requests without a status, and count the feeder's own PID as live.
