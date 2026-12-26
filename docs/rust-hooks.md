@@ -388,6 +388,8 @@ The ready test fixtures generate their handoff with the checkout-built Rust CLI.
 The Rust integration test runs the hook directly with an isolated tool path.
 The fleet helper supplies `PLANGRAPH_CI_BIN` to pytest. Local pytest can receive
 that executable or build it from the checkout with Cargo.
+One ready fixture leaves `AUTOOS_HANDOFF_CHECK` unset and finds the built
+[`handoff-check`](fleet-sync.md#handoff-check) on `PATH`, as a host does.
 
 Writer prompt parsing looks for skill frontmatter in the first 12 lines of
 the opening brief and allows a title before it. The Bash wait parser also

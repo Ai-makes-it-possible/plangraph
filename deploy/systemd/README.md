@@ -282,6 +282,13 @@ checks that receipt for the same candidate revision before installing. A
 setting and nothing is installed. Each failed binary, Keeper
 whoami, or dry-run spawn probe gets one retry after a short pause. The installed
 `pg-spawnd` runs a read-only state-directory probe within the command timeout.
+Every release receipt must hold the controller programs `plangraph` and
+`pg-spawnd`, and every read-back compares the installed bytes with it and reports
+both paths and digests under `controller`; a receipt without one of them is
+refused. The installed `plangraph` must answer `routing-policy required-seats`
+with `[0,1]` for two test families. A `whoami` or `spawn` probe that names a
+controller program runs the installed one, and the rollout stops when the probe's
+`PATH` reaches another file first (step `controller-path`, restored, no revert).
 Host sync counts a unit failure against rollout health when the unit was running,
 starting or had a previous successful run. It checks the pre-install manager
 and journal state and reports first-start failures separately in the journal.

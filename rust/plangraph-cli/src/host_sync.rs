@@ -1,10 +1,7 @@
-//! Verify and repair PATH symlinks for handoff-check and the fleet tools.
-use serde_json::Value;
+//! Verify and repair the PATH entries of handoff-check and the fleet tools.
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 #[path = "host_sync_profile.rs"]
 pub(crate) mod host_profile;
@@ -15,6 +12,14 @@ pub(crate) mod unit_env;
 
 #[path = "host_sync_plan.rs"]
 mod plan;
+
+#[path = "host_sync_links.rs"]
+mod links;
+
+#[path = "host_sync_data_dir.rs"]
+mod data_dir;
+use data_dir::resolve_data_dir;
+use links::create_symlink;
 
 #[path = "host_sync_release.rs"]
 pub(crate) mod release;
@@ -28,8 +33,6 @@ mod protoc;
 pub(crate) mod wsl_guard;
 
 pub const FLEET_TOOLS: [&str; 3] = ["handoff-check", "resume-digest", "fleet-name"];
-
-static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Options {
@@ -176,7 +179,22 @@ pub fn sync(options: &Options, env: &Env) -> (i32, Vec<String>) {
         }
     }
 
+    let native = links::native_checker(env);
+    let mut checker_failed = false;
+    if let Some(native) = &native {
+        match links::sync_native(native, options, env) {
+            Ok(line) => lines.push(line),
+            Err(reason) => {
+                checker_failed = true;
+                lines.push(format!("FAIL {}: {reason}", links::CHECKER));
+            }
+        }
+    }
+
     for tool in FLEET_TOOLS {
+        if native.is_some() && tool == links::CHECKER {
+            continue;
+        }
         if let Some(resolved) = resolve_on_path(tool, env.path.as_deref()) {
             lines.push(format!("OK {tool}: {}", resolved.display()));
         } else {
@@ -185,7 +203,7 @@ pub fn sync(options: &Options, env: &Env) -> (i32, Vec<String>) {
     }
 
     if missing.is_empty() {
-        return (i32::from(policy_failed), lines);
+        return (i32::from(policy_failed || checker_failed), lines);
     }
 
     let bin_dir = match resolve_bin_dir(options, env) {
@@ -220,7 +238,7 @@ pub fn sync(options: &Options, env: &Env) -> (i32, Vec<String>) {
 
     let mut failed = false;
     for tool in missing {
-        match link_and_verify(tool, &data_dir, &bin_dir, env.path.as_deref()) {
+        match links::link_and_verify(tool, &data_dir, &bin_dir, env.path.as_deref()) {
             Ok(line) => lines.push(line),
             Err(reason) => {
                 failed = true;
@@ -229,7 +247,7 @@ pub fn sync(options: &Options, env: &Env) -> (i32, Vec<String>) {
         }
     }
 
-    (i32::from(failed || policy_failed), lines)
+    (i32::from(failed || policy_failed || checker_failed), lines)
 }
 
 /// Report the Muse installation using the same lookup as the spawner.
@@ -240,78 +258,6 @@ fn muse_check(path: Option<&OsStr>, home: Option<&Path>) -> String {
     )
 }
 
-fn link_and_verify(
-    tool: &str,
-    data_dir: &Path,
-    bin_dir: &Path,
-    path_env: Option<&OsStr>,
-) -> Result<String, String> {
-    let src = data_dir.join("router/bin").join(tool);
-    if !is_executable(&src) {
-        return Err(format!(
-            "source executable missing or not executable at {}",
-            src.display()
-        ));
-    }
-    let abs_src = std::path::absolute(&src)
-        .map_err(|e| format!("cannot resolve source path {}: {e}", src.display()))?;
-    fs::create_dir_all(bin_dir)
-        .map_err(|e| format!("cannot create bin dir {}: {e}", bin_dir.display()))?;
-    let dst = bin_dir.join(tool);
-    ensure_link_slot_safe(&dst)?;
-    atomic_symlink(&abs_src, &dst, tool)?;
-    if resolve_on_path(tool, path_env).is_none() {
-        return Err(format!(
-            "linked at {} but still does not resolve on PATH",
-            dst.display()
-        ));
-    }
-    Ok(format!(
-        "LINKED {tool}: {} -> {}",
-        dst.display(),
-        abs_src.display()
-    ))
-}
-
-fn ensure_link_slot_safe(dst: &Path) -> Result<(), String> {
-    match fs::symlink_metadata(dst) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        // Replace broken symlinks left behind by retired checkouts.
-        Ok(meta) if meta.file_type().is_symlink() && fs::metadata(dst).is_err() => Ok(()),
-        Ok(_) => Err(format!(
-            "destination {} exists and is not a dangling symlink",
-            dst.display()
-        )),
-        Err(e) => Err(format!("cannot inspect {}: {e}", dst.display())),
-    }
-}
-
-fn atomic_symlink(src: &Path, dst: &Path, tool: &str) -> Result<(), String> {
-    let parent = dst
-        .parent()
-        .ok_or_else(|| format!("missing parent for {}", dst.display()))?;
-    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(".host-sync.{tool}.{}.{seq}", std::process::id()));
-    let _ = fs::remove_file(&tmp);
-    create_symlink(src, &tmp)
-        .map_err(|e| format!("cannot create symlink {}: {e}", dst.display()))?;
-    if let Err(e) = fs::rename(&tmp, dst) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("cannot install symlink {}: {e}", dst.display()));
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn create_symlink(src: &Path, dst: &Path) -> io::Result<()> {
-    std::os::unix::fs::symlink(src, dst)
-}
-
-#[cfg(windows)]
-fn create_symlink(src: &Path, dst: &Path) -> io::Result<()> {
-    std::os::windows::fs::symlink_file(src, dst)
-}
-
 fn resolve_bin_dir(options: &Options, env: &Env) -> Result<PathBuf, String> {
     if let Some(dir) = &options.bin_dir {
         return Ok(dir.clone());
@@ -320,85 +266,6 @@ fn resolve_bin_dir(options: &Options, env: &Env) -> Result<PathBuf, String> {
         .as_ref()
         .map(|home| home.join(".local/bin"))
         .ok_or_else(|| "HOME is not set and --bin-dir was not provided".to_string())
-}
-
-fn resolve_data_dir(options: &Options, env: &Env) -> Result<PathBuf, String> {
-    if let Some(dir) = &options.data_dir {
-        return require_checkout_dir(dir, "--data-dir");
-    }
-    if let Some(dir) = &env.pg_data_dir {
-        return require_checkout_dir(dir, "PG_DATA_DIR");
-    }
-    if let Some((repo_id, dir)) = data_dir_from_hosts_json(
-        env.home.as_deref(),
-        env.xdg_config_home.as_deref(),
-        env.host_name.as_deref(),
-    ) {
-        return require_checkout_dir(&dir, &format!("hosts.json repos.{repo_id}.root"));
-    }
-    Err("private data checkout not found".to_string())
-}
-
-fn require_checkout_dir(dir: &Path, source: &str) -> Result<PathBuf, String> {
-    if dir.is_dir() {
-        Ok(dir.to_path_buf())
-    } else {
-        Err(format!(
-            "private data checkout ({source}) not found at {}",
-            dir.display()
-        ))
-    }
-}
-
-fn data_dir_from_hosts_json(
-    home: Option<&Path>,
-    xdg_config_home: Option<&Path>,
-    host_name: Option<&str>,
-) -> Option<(String, PathBuf)> {
-    let config_root = xdg_config_home
-        .map(Path::to_path_buf)
-        .or_else(|| home.map(|h| h.join(".config")))?;
-    let raw = fs::read_to_string(config_root.join("plangraph/hosts.json")).ok()?;
-    let registry: Value = serde_json::from_str(&raw).ok()?;
-    let target = host_name
-        .filter(|s| !s.is_empty())
-        .or_else(|| registry.get("self")?.as_str())?;
-    let hosts = registry.get("hosts")?.as_array()?;
-    let host = hosts.iter().find(|entry| {
-        let id_match = entry
-            .get("id")
-            .and_then(Value::as_str)
-            .is_some_and(|id| id.eq_ignore_ascii_case(target));
-        let alias_match = entry
-            .get("aliases")
-            .and_then(Value::as_array)
-            .is_some_and(|aliases| {
-                aliases
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .any(|alias| alias.eq_ignore_ascii_case(target))
-            });
-        id_match || alias_match
-    })?;
-    let repos = host.get("repos")?.as_object()?;
-    let candidates: Vec<(String, PathBuf)> = repos
-        .iter()
-        .filter(|(repo_id, _)| repo_id.as_str() != "plangraph")
-        .filter_map(|(repo_id, entry)| {
-            let root = entry.get("root")?.as_str().filter(|s| !s.is_empty())?;
-            Some((repo_id.clone(), PathBuf::from(root)))
-        })
-        .collect();
-    if let Some(found) = candidates
-        .iter()
-        .find(|(_, root)| root.join("router/bin").is_dir())
-    {
-        return Some(found.clone());
-    }
-    if candidates.len() == 1 {
-        return candidates.into_iter().next();
-    }
-    None
 }
 
 pub fn resolve_on_path(tool: &str, path_env: Option<&OsStr>) -> Option<PathBuf> {
@@ -476,107 +343,5 @@ fn best_effort_canonical(path: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn make_exec(path: &Path) {
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        #[cfg(unix)]
-        pg_worker_core::executable_test_support::write_executable(path, "#!/bin/sh\nexit 0\n");
-        #[cfg(not(unix))]
-        fs::write(path, "#!/bin/sh\nexit 0\n").unwrap();
-    }
-
-    #[test]
-    fn parse_args_validates_flags() {
-        let args: Vec<OsString> = ["--data-dir", "/a", "--bin-dir", "/b"]
-            .into_iter()
-            .map(OsString::from)
-            .collect();
-        assert_eq!(
-            parse_args(&args).unwrap(),
-            Options {
-                data_dir: Some(PathBuf::from("/a")),
-                bin_dir: Some(PathBuf::from("/b")),
-            }
-        );
-        assert!(parse_args(&[OsString::from("--data-dir")]).is_err());
-        assert!(parse_args(&[OsString::from("--bogus"), OsString::from("x")]).is_err());
-        let unknown = parse_args(&[OsString::from("--bogus")]).unwrap_err();
-        assert!(unknown.contains("unknown argument --bogus"), "{unknown}");
-    }
-
-    #[test]
-    fn trailing_slash_and_missing_dir_on_path_match() {
-        let root = tempfile::tempdir().unwrap();
-        let target = root.path().join(".local/bin");
-        let with_slash = OsString::from(format!("{}/", target.display()));
-        assert!(dir_on_path(&target, Some(&with_slash)));
-        assert!(!dir_on_path(&target, Some(OsStr::new("/usr/bin"))));
-        #[cfg(unix)]
-        {
-            let real_home = root.path().join("real-home");
-            let link_home = root.path().join("link-home");
-            fs::create_dir_all(&real_home).unwrap();
-            std::os::unix::fs::symlink(&real_home, &link_home).unwrap();
-            assert!(dir_on_path(
-                &link_home.join(".local/bin"),
-                Some(real_home.join(".local/bin").as_os_str()),
-            ));
-        }
-    }
-
-    #[test]
-    fn host_registry_resolves_data_checkout_root_case_insensitively() {
-        let root = tempfile::tempdir().unwrap();
-        let config_dir = root.path().join("xdg/plangraph");
-        fs::create_dir_all(&config_dir).unwrap();
-        let data = root.path().join("custom-data");
-        make_exec(&data.join("router/bin/handoff-check"));
-        make_exec(&data.join("router/bin/resume-digest"));
-        make_exec(&data.join("router/bin/fleet-name"));
-        let code_root = root.path().join("code-repo");
-        let decisions_root = root.path().join("decisions-repo");
-        fs::create_dir_all(&code_root).unwrap();
-        fs::create_dir_all(&decisions_root).unwrap();
-        fs::write(
-            config_dir.join("hosts.json"),
-            serde_json::json!({
-                "version": 1,
-                "self": "workstation",
-                "hosts": [{
-                    "id": "workstation",
-                    "aliases": ["workst"],
-                    "repos": {
-                        "decisions": {"root": decisions_root},
-                        "plangraph": {"root": code_root},
-                        "private-data": {"root": data}
-                    }
-                }]
-            })
-            .to_string(),
-        )
-        .unwrap();
-        let bin = root.path().join(".local/bin");
-        let env = Env {
-            path: Some(OsString::from(bin.as_os_str())),
-            home: Some(root.path().to_path_buf()),
-            xdg_config_home: Some(root.path().join("xdg")),
-            pg_data_dir: None,
-            host_name: Some("WORKST".into()),
-        };
-        assert_eq!(
-            data_dir_from_hosts_json(Some(root.path()), Some(&root.path().join("xdg")), None),
-            Some(("private-data".to_string(), data.clone()))
-        );
-        let (code, lines) = sync(&Options::default(), &env);
-        assert_eq!(code, 0, "{lines:?}");
-        let (muse, links) = lines.split_first().expect("Muse availability line");
-        assert_eq!(
-            muse,
-            "WARN muse: missing from PATH and the user installation directory"
-        );
-        assert_eq!(links.len(), FLEET_TOOLS.len(), "{lines:?}");
-        assert!(links.iter().all(|l| l.starts_with("LINKED ")), "{lines:?}");
-    }
-}
+#[path = "host_sync_tests.rs"]
+mod tests;

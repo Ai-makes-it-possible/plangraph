@@ -214,7 +214,8 @@ receipt gates.
 `python3 -m plangraph.fleet_sync host-sync`) verifies that `handoff-check`,
 `resume-digest`, and `fleet-name` resolve as executable files on `PATH`.
 When every tool already resolves on `PATH`, `host-sync` prints `OK <tool>: ...`
-and performs no filesystem writes.
+and performs no filesystem writes. The [released `handoff-check`](#handoff-check)
+is the one exception.
 
 When any tool is missing from `PATH`, `host-sync` resolves the target bin
 directory (`--bin-dir` or `$HOME/.local/bin`) and checks that it appears on
@@ -229,6 +230,37 @@ or still does not resolve on `PATH`.
 The Rust host-sync command and release installer look for Muse Code in the
 service PATH and then the user's `~/.local/bin`, including `muse.cmd` on Windows.
 A missing installation prints `WARN muse`.
+
+### handoff-check
+
+`handoff-check` is a release binary of this repository (`deploy/manifest.toml`,
+all hosts) and needs no data checkout. Once `$HOME/.local/bin/handoff-check` is
+installed, `host-sync` makes the name on `PATH` run it: it replaces an earlier
+link into `router/bin/handoff-check` and prints `FAIL handoff-check: ...` for any
+other program that hides it. Without an installed release it links the data
+checkout's copy as above. The context guard's `ready` step runs it by name.
+
+`handoff-check CARD [--log | --check-card-json]` checks the card of the
+`fleet-handoff` skill:
+
+- Form: at most 40 lines, the header line, the 8 headings in order, and the
+  shape of each Done and In flight line. A Done stamp lies within 180 days
+  before the card, or at most 1 hour after it.
+- In flight: every live direct child run or session of the card's session is
+  listed, and no listed one has ended. Runs come from the spawner's run records,
+  sessions from the launch records and `claude agents --json` with the daemon
+  roster. A child on another registered host is asked over SSH
+  (`pg-spawnd agents-view --json --local`); a host that cannot be asked, a row
+  without a known state, and an absent child while a source of rows failed there
+  are printed as `coverage unknown:` and do not refuse the card. A `pid:` entry
+  is checked on Linux only and is unknown elsewhere.
+- `--log` appends each new Done line once to `FLEET_WORKLOG`, else
+  `$XDG_STATE_HOME/fleet/worklog.jsonl`; an unreadable line refuses the write.
+- `--check-card-json` prints the form reasons as a JSON array for a watchdog
+  and writes nothing.
+
+Exit 0 is a good card, 1 prints one reason per line without card contents, 2 is
+a wrong call.
 
 ## Keeper lazy-import review disposition
 
