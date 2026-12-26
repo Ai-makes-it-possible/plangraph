@@ -211,7 +211,8 @@ impl Runner {
         &self.steps
     }
 
-    fn terminal(&self) -> Option<Outcome> {
+    /// Report a terminal outcome from the saved prefix without opening another step.
+    pub fn terminal(&self) -> Option<Outcome> {
         if let Some(row) = self.steps.rows.last() {
             if let Some(reason) =
                 failure(&row.step).filter(|reason| reason.starts_with("gate timed out:"))

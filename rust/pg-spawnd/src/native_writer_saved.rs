@@ -6,6 +6,31 @@ use pg_worker_core::{
 };
 
 impl Host {
+    /// Reuse the exact registered detached checkout after an interrupted reservation.
+    pub(super) fn verify_reserved_checkout(&self, base: &str) -> Result<(), String> {
+        let cwd = self.cwd.canonicalize().map_err(|error| error.to_string())?;
+        if cwd != self.cwd {
+            return Err("saved batch worktree is not its canonical checkout".into());
+        }
+        let worktree = format!("worktree {}", cwd.display());
+        let head = format!("HEAD {base}");
+        let registered = output(self.command("git").current_dir(&self.repo).args([
+            "worktree",
+            "list",
+            "--porcelain",
+            "-z",
+        ]))?;
+        if !registered.split("\0\0").any(|entry| {
+            let mut fields = entry.split('\0');
+            fields.next() == Some(worktree.as_str())
+                && fields.next() == Some(head.as_str())
+                && fields.any(|field| field == "detached")
+        }) {
+            return Err("saved batch worktree no longer matches its detached reservation".into());
+        }
+        Ok(())
+    }
+
     /// Commit staged, tracked and new work with the admitted roster after the staged gates pass.
     pub(super) fn save_writer_changes(&self, items: &[String]) -> Result<(), String> {
         if self
@@ -61,7 +86,8 @@ impl Host {
         if self.head()? != base {
             return Err("worktree moved before branch reservation".into());
         }
-        let expected = admission.detail.reserved_head.as_deref();
+        let intended = admission.detail.reserved_head.clone();
+        let expected = intended.as_deref();
         if expected.is_none() {
             self.prepare_hooks()?;
             self.fast_checks(&base)?;
@@ -70,11 +96,18 @@ impl Host {
             target: true,
             policy: writer_publish::is_managed_repository(&self.repo),
         })?;
+        let branch = admission.detail.branch.clone();
         pg_worker_core::fast_check_stamp::reserve_lane(
             &self.cwd,
             &base,
-            &admission.detail.branch,
+            &branch,
             expected,
+            || {
+                admission.detail.reserved_head = Some(base.clone());
+                admission.common.attempt += 1;
+                admission.common.time = chrono::Utc::now();
+                chain_record::write(&self.state, &admission).map_err(|error| error.to_string())
+            },
             |args| {
                 let mut git = self.command("git");
                 self.apply_cargo_target(&mut git)?;
@@ -84,14 +117,7 @@ impl Host {
                         .env(pg_worker_core::cargo_lease_wait::BOUND_ENV, "0"),
                 )
             },
-        )?;
-        if expected.is_none() {
-            admission.detail.reserved_head = Some(base);
-            admission.common.attempt += 1;
-            admission.common.time = chrono::Utc::now();
-            chain_record::write(&self.state, &admission).map_err(|error| error.to_string())?;
-        }
-        Ok(())
+        )
     }
 }
 

@@ -211,13 +211,22 @@ pub(crate) fn read_record(state: &Path, run_id: &Value) -> Result<Value, ToolErr
         .filter(|id| valid_run_id(id))
         .ok_or_else(|| ToolError::Value("unknown run id".into()))?;
     let record = read_local_record(state, id)?;
-    if (record["run_kind"] == "native-codex" || record["placed_checkout"].is_string())
-        && record["overflow_remote"] == true
-        && (record["status"] == "running" || record["ended"].is_null())
+    if has_remote_receipt(&record)
+        && (record["status"] == "running"
+            || record["ended"].is_null()
+            || record["receipt_outstanding"] == true)
     {
         return crate::placement::owner_control(state, &record, "result");
     }
     Ok(record)
+}
+
+/// Runs whose full result is fetched by the overflow adapter.
+pub(crate) fn has_remote_receipt(record: &Value) -> bool {
+    record["overflow_remote"] == true
+        && (record["run_kind"] == "native-codex"
+            || matches!(record["role"].as_str(), Some("review" | "check"))
+            || record["placed_checkout"].is_string())
 }
 
 /// Refresh a local record without contacting the owner of a remote receipt.

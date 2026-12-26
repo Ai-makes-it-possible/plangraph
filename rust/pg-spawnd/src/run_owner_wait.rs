@@ -49,12 +49,15 @@ impl<'a> Pass<'a> {
         let record = records::read_local_record(self.state, id)?;
         let projected = view.project(record.clone());
         if let Ok(directory) = run_dir(self.state, id) {
-            super::polling::settle(
+            return Ok(super::polling::settle(
                 self.state,
                 &directory.join("record.json"),
                 &record,
-                &projected,
-            );
+                projected,
+                self.budget
+                    .saturating_sub(self.began.elapsed())
+                    .min(QUERY_BUDGET),
+            ));
         }
         Ok(projected)
     }
@@ -171,6 +174,7 @@ fn spawn_pending(row: &Value) -> bool {
             && !settled(row)
             && (row["status"] == "running"
                 || row["run_kind"] == "native-codex"
+                || row["receipt_outstanding"] == true
                 || row.get("ended").is_some()
                 || row["status"] == "unknown")
 }

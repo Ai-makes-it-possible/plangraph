@@ -236,11 +236,15 @@ fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
         String::from_utf8_lossy(&result.stderr).contains("fixture_refused"),
         "{result:?}"
     );
+    let after_refusal = launch();
+    assert!(!after_refusal.status.success(), "{after_refusal:?}");
+    assert!(String::from_utf8_lossy(&after_refusal.stderr).contains("fixture_refused"));
     let calls = fs::read_to_string(repo.join("fixture-keeper-calls")).unwrap();
     let keys: Vec<_> = calls.lines().collect();
-    assert_eq!(keys.len(), 2);
+    assert_eq!(keys.len(), 3);
     assert_eq!(keys[0].len(), 64);
     assert_eq!(keys[0], keys[1]);
+    assert_ne!(keys[1], keys[2]);
     assert!(fixture.rows().is_empty());
     assert!(!repo.join("provider-called").exists());
     assert!(!fixture.request().with_file_name("worktree").exists());

@@ -50,15 +50,15 @@ pub(crate) fn admit(
     let (receipt, admitted) = with_admission(
         state,
         &batch,
-        || {
+        |released| {
             let admitted = check(state, &args).map_err(message)?;
             if admitted["card"]["item_keys"] != json!(items) {
                 return Err("launcher roster changed during claim admission".into());
             }
-            let receipt = start(state, &admitted["card"], &batch, &run, &items)?;
+            let receipt = start(state, &admitted["card"], &batch, &run, &items, released)?;
             Ok((receipt, admitted))
         },
-        |saved| bind(saved, &args["card"], &items),
+        |saved| replayable(state, saved, &args["card"], &items),
     )?;
     let mut result = admitted.unwrap_or(args);
     let card = result.get_mut("card").expect("batch card");
@@ -95,25 +95,79 @@ pub(super) fn bind(
 fn with_admission<T>(
     state: &Path,
     batch: &str,
-    start: impl FnOnce() -> Result<(Receipt<Admission>, T), String>,
-    verify: impl FnOnce(&Receipt<Admission>) -> Result<(), String>,
+    start: impl FnOnce(Option<&str>) -> Result<(Receipt<Admission>, T), String>,
+    verify: impl FnOnce(&Receipt<Admission>) -> Result<bool, String>,
 ) -> Result<(Receipt<Admission>, Option<T>), String> {
     let dir = state.join("run-lifecycle/batch-admission-locks");
     ensure_private_dir(&dir).map_err(|error| error.to_string())?;
     let digest = Sha256::digest(batch.as_bytes());
     let _lock = lockfile::lock_for(&dir.join(format!("{digest:x}.lock")), CLAIM_LIMIT)
         .map_err(|error| format!("batch admission lock: {error}"))?;
-    if let Some(receipt) = existing(state, batch)? {
-        verify(&receipt)?;
-        return Ok((receipt, None));
-    }
-    let (receipt, result) = start()?;
+    let history = existing(state, batch)?;
+    let last_release = match history.active {
+        Some(receipt) => {
+            if verify(&receipt)? {
+                return Ok((receipt, None));
+            }
+            Some(receipt.common.writer_run_id)
+        }
+        None => history.released.map(|receipt| receipt.common.writer_run_id),
+    };
+    let (receipt, result) = start(last_release.as_deref())?;
     Ok((receipt, Some(result)))
 }
 
-/// Find the authoritative admission in a run directory, including one without a launch reply.
-fn existing(state: &Path, batch: &str) -> Result<Option<Receipt<Admission>>, String> {
-    let mut found = None;
+/// Check epochs when a retry found a claim but the previous launcher saved no run.
+fn replayable(
+    state: &Path,
+    receipt: &Receipt<Admission>,
+    card: &Value,
+    items: &[String],
+) -> Result<bool, String> {
+    use pg_spawnd::record_file::{read_json, ReadError};
+    bind(receipt, card, items)?;
+    let run = &receipt.common.writer_run_id;
+    let path = pg_worker_core::run::record::run_dir(state, run)
+        .map_err(|error| error.to_string())?
+        .join("record.json");
+    match read_json(&path) {
+        Ok(_) => return Ok(true),
+        Err(ReadError::Invalid) => return Err(format!("invalid admission run record for {run}")),
+        Err(ReadError::Missing) => {}
+    }
+    let service = services(
+        receipt.common.repository.clone(),
+        &receipt.common.batch_id,
+        receipt.detail.base_commit.clone(),
+        run,
+        state.into(),
+    );
+    let grants = Services::admitted_grants(receipt, items)?;
+    match service.confirm(items, &receipt.detail.claimant, &grants) {
+        Ok(()) => Ok(true),
+        Err(error) if error.starts_with("Keeper claim on ") => {
+            super::claim_watch::abort(
+                state,
+                run,
+                card,
+                items,
+                "unregistered launcher claim expired",
+            )?;
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[derive(Default)]
+struct Admissions {
+    active: Option<Receipt<Admission>>,
+    released: Option<Receipt<Admission>>,
+}
+
+/// Find the active admission and the latest released launch in this batch's history.
+fn existing(state: &Path, batch: &str) -> Result<Admissions, String> {
+    let mut history = Admissions::default();
     for path in crate::records::run_record_paths(state) {
         let Some(run) = path
             .parent()
@@ -123,14 +177,50 @@ fn existing(state: &Path, batch: &str) -> Result<Option<Receipt<Admission>>, Str
         else {
             continue;
         };
-        let Ok(Some(receipt)) = chain_record::read::<Admission>(state, run) else {
+        let Some(receipt) = chain_record::read::<Admission>(state, run)
+            .map_err(|error| format!("batch admission for {run} is unreadable: {error}"))?
+        else {
             continue;
         };
-        if receipt.common.batch_id == batch && found.replace(receipt).is_some() {
+        if receipt.common.batch_id != batch
+            || !chain_record::owned(state, run, false)
+                .contains_key(<Admission as chain_record::Step>::FILE)
+        {
+            continue;
+        }
+        if receipt.common.state == "released" {
+            if history.released.as_ref().is_none_or(|old| {
+                (old.common.time, &old.common.writer_run_id)
+                    < (receipt.common.time, &receipt.common.writer_run_id)
+            }) {
+                history.released = Some(receipt);
+            }
+        } else if history.active.replace(receipt).is_some() {
             return Err("multiple admissions found for one batch_id".into());
         }
     }
-    Ok(found)
+    Ok(history)
+}
+
+/// Replay a named launch under Python's registration lock before testing available places.
+pub(crate) fn saved_run(
+    state: &Path,
+    card: &Value,
+    prompt: &str,
+) -> Result<Option<String>, String> {
+    let Some(batch) = card["batch_id"]
+        .as_str()
+        .filter(|_| card["batch_steps"].is_object())
+    else {
+        return Ok(None);
+    };
+    let Some(receipt) = existing(state, batch)?.active else {
+        return Ok(None);
+    };
+    let keys = pg_worker_core::writer_batch_input::card_keys(card, None)?;
+    let items = pg_spawnd::lane_guard::launch_keys(prompt, &keys)?;
+    bind(&receipt, card, &items)?;
+    Ok(Some(receipt.common.writer_run_id))
 }
 
 /// Resolve the launcher bindings and write the Keeper epochs before any writer is opened.
@@ -140,6 +230,7 @@ fn start(
     batch: &str,
     run: &str,
     items: &[String],
+    last_release: Option<&str>,
 ) -> Result<Receipt<Admission>, String> {
     let pins = &card["batch_steps"];
     let text = |value: &Value| {
@@ -176,7 +267,16 @@ fn start(
         .map(|registry| registry.self_host().id.clone())
         .or_else(|| std::env::var("PLANGRAPH_HOST_NAME").ok())
         .unwrap_or_else(pg_spawnd::session::local_hostname);
-    let keeper_batch = format!("{repo}/{host}/{batch}");
+    let mut keeper_batch = format!("{repo}/{host}/{batch}");
+    if let Some(released) = last_release {
+        keeper_batch = format!("released:{released}:{keeper_batch}");
+    }
+    let attempts = state
+        .join("run-lifecycle/batch-admission-locks")
+        .join(format!(
+            "{:x}.attempt",
+            Sha256::digest(keeper_batch.as_bytes())
+        ));
     let service = services(repo.clone(), &keeper_batch, base.clone(), run, repository);
     let presented =
         pg_spawnd::lane_claim::presented(&card["claim_epochs"]).map_err(|error| error.message)?;
@@ -189,7 +289,7 @@ fn start(
         return Err("the authenticated Keeper login differs from the launch claimant".into());
     }
     let grants = if own {
-        retry_claim(&service, items)?
+        retry_claim(&service, items, &attempts)?
     } else {
         if presented.len() != items.len() {
             return Err("claim epoch handoff differs from the batch roster".into());
@@ -242,12 +342,11 @@ fn start(
         chain_record::write(state, &receipt).map_err(|error| error.to_string())?;
         Ok(receipt)
     })();
-    if result.is_err() && own {
-        for grant in &grants {
-            if let Err(error) = service.release(grant) {
-                eprintln!("batch claim release alarm: {}: {error}", grant.key);
-            }
-        }
+    if result.is_err()
+        && own
+        && chain_record::read::<Admission>(state, run).is_ok_and(|row| row.is_none())
+    {
+        service.retire_claim(&attempts, &grants)?;
     }
     result
 }
@@ -270,19 +369,22 @@ pub(super) fn services(
         claim_path: PathBuf::new(),
         ci: PathBuf::new(),
         train: PathBuf::new(),
-        adoption: None,
     }
 }
 
 /// Retry a timed-out Keeper request with its original request key within the launch budget.
-fn retry_claim(service: &Services, items: &[String]) -> Result<Vec<Grant>, String> {
+fn retry_claim(
+    service: &Services,
+    items: &[String],
+    attempts: &Path,
+) -> Result<Vec<Grant>, String> {
     let start = Instant::now();
     loop {
         let remaining = CLAIM_LIMIT.saturating_sub(start.elapsed());
         if remaining < Duration::from_secs(1) {
             return Err("Keeper claim timed out after ten minutes".into());
         }
-        let result = service.claim_new(items, false, remaining.as_secs().min(45));
+        let result = service.claim_new(items, attempts, remaining.as_secs().min(45));
         let timed_out = result
             .as_ref()
             .is_err_and(|error| error.contains("timed out") || error.contains("curl_exit=28"));
@@ -307,6 +409,68 @@ mod tests {
     };
 
     #[test]
+    /// Probe failure, sandbox refusal and a lost writer place all precede a claim.
+    fn placed_launch_refusals_reach_requeue_without_claiming() {
+        let overflow = include_str!("../../../src/plangraph/spawner/overflow.py");
+        let launch = overflow.split_once("async def native_spawn(").unwrap().1;
+        let register = launch.find("def register():").unwrap();
+        let registration = launch.find("await asyncio.to_thread(register)").unwrap();
+        let claim = launch.find("_launch_claim=True").unwrap();
+        let probe_refusal = launch.find("if probe.returncode:").unwrap();
+        let sandbox_refusal = launch
+            .find("return self.save_refusal(SpawnRefused(reason)")
+            .unwrap();
+        let place_refusal = launch.find("raise WriterPlaceUnavailable").unwrap();
+        let start = launch.find("binary, 'native-writer'").unwrap();
+        assert!(
+            probe_refusal < claim
+                && sandbox_refusal < claim
+                && place_refusal < claim
+                && register < claim
+                && claim < registration
+                && registration < start
+        );
+        assert!(launch[register..claim].contains("with inbox_lock("));
+        assert!(launch[claim..start].contains("self._save(record)"));
+        assert!(launch[start..].contains("'abort-admission'"));
+        let queue = overflow
+            .split_once("def native_queue_card(")
+            .unwrap()
+            .1
+            .split_once("async def native_spawn(")
+            .unwrap()
+            .0;
+        assert!(queue.contains("return lane_admit(service, card,"));
+        assert!(!queue.contains("_launch_claim"));
+        let dispatch = include_str!("../../../src/plangraph/spawner/seat_spawn.py");
+        let requeue = dispatch
+            .split_once("except WriterPlaceUnavailable as exc:")
+            .unwrap()
+            .1;
+        let readmit = requeue
+            .find("self.admit_spawn, options, card=card")
+            .unwrap();
+        assert!(readmit < requeue.find("if queued :=").unwrap());
+    }
+
+    #[test]
+    /// A broken admission blocks the caller before another claim can be requested.
+    fn unreadable_admission_names_the_run() {
+        let state = tempfile::tempdir().unwrap();
+        let chain = state.path().join("runs/run-unreadable/chain");
+        std::fs::create_dir_all(&chain).unwrap();
+        std::fs::write(chain.join("admission.json"), "{").unwrap();
+        let refusal = with_admission::<()>(
+            state.path(),
+            "pick-fixture",
+            |_| panic!("unreadable admission allowed another claim"),
+            |_| Ok(true),
+        )
+        .unwrap_err();
+        assert!(refusal.contains("run-unreadable"), "{refusal}");
+    }
+
+    #[test]
     /// Two callers share one claim, and a retry can return the run once it is registered.
     fn two_batch_callers_share_the_saved_launch() {
         let state = tempfile::tempdir().unwrap();
@@ -318,7 +482,8 @@ mod tests {
                 with_admission(
                     state.path(),
                     "pick-fixture",
-                    || {
+                    |released| {
+                        assert!(released.is_none());
                         calls.fetch_add(1, Ordering::Relaxed);
                         let row = Receipt {
                             common: Common {
@@ -347,7 +512,7 @@ mod tests {
                         chain_record::write(state.path(), &row).unwrap();
                         Ok((row, ()))
                     },
-                    |_| Ok(()),
+                    |_| Ok(true),
                 )
                 .unwrap()
                 .0
@@ -361,16 +526,39 @@ mod tests {
         assert_eq!(calls.load(Ordering::Relaxed), 1);
 
         let run = &receipt.common.writer_run_id;
-        let request = json!({"state": state.path(), "card": {"admission_run_id": run}});
-        assert_eq!(
-            crate::native_writer_policy::decision(&request, "admission-run-id").unwrap(),
-            json!(run)
-        );
+        let request = json!({"state": state.path(), "prompt": "Fixture\n\nPlan item: demo:ONE",
+            "card": {"batch_id": "pick-fixture", "push_ref": receipt.detail.branch,
+                "batch_steps": {"repo": receipt.common.repository, "base": receipt.detail.base_commit}}});
         let replay = || crate::native_writer_policy::decision(&request, "admission-record");
         assert_eq!(replay().unwrap(), Value::Null);
         let record = json!({"run_id": run, "status": "running", "run_kind": "native-codex"});
         let directory = pg_worker_core::run::record::run_dir(state.path(), run).unwrap();
         std::fs::write(directory.join("record.json"), record.to_string()).unwrap();
         assert_eq!(replay().unwrap(), record);
+        let mut released = receipt;
+        released.common.state = "released".into();
+        released.common.reason = Some("fixture release".into());
+        released.common.attempt += 1;
+        chain_record::write(state.path(), &released).unwrap();
+        assert_eq!(replay().unwrap(), Value::Null);
+        let (replacement, ()) = with_admission(
+            state.path(),
+            "pick-fixture",
+            |previous| {
+                assert_eq!(previous, Some(released.common.writer_run_id.as_str()));
+                let mut next = released.clone();
+                next.common.writer_run_id = "run-replacement".into();
+                next.common.state = "admitted".into();
+                next.common.reason = None;
+                next.common.attempt = 1;
+                next.detail.epochs.insert("demo:ONE".into(), 8);
+                chain_record::write(state.path(), &next).unwrap();
+                Ok((next, ()))
+            },
+            |_| panic!("a released admission was reused"),
+        )
+        .map(|(row, started)| (row, started.unwrap()))
+        .unwrap();
+        assert_eq!(replacement.detail.epochs["demo:ONE"], 8);
     }
 }

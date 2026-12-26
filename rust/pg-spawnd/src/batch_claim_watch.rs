@@ -3,8 +3,8 @@ use super::{batch_services::Services, launch_claim};
 use pg_worker_core::{
     lockfile,
     run::{
-        chain_record::{self, Admission, LandingQueue, Receipt},
-        record::valid_run_id,
+        chain_record::{self, Admission, Landing, LandingQueue, Receipt, Step},
+        record::{run_dir, valid_run_id},
         record_io::ensure_private_dir,
     },
 };
@@ -27,10 +27,17 @@ pub(crate) struct ClaimWatch {
 impl ClaimWatch {
     /// One daemon maintains leases for admissions in this local run state.
     pub(crate) fn start(state: &Path) -> Option<Self> {
-        std::env::var_os("PG_URL")?;
+        if std::env::var_os("PG_URL").is_none() {
+            eprintln!("batch claim watch unavailable: PG_URL unset");
+            return None;
+        }
         let directory = state.join("run-lifecycle");
-        ensure_private_dir(&directory).ok()?;
-        let guard = lockfile::try_lock(&directory.join("batch-claim-watch.lock")).ok()??;
+        ensure_private_dir(&directory)
+            .map_err(|error| eprintln!("batch claim watch unavailable: {error}"))
+            .ok()?;
+        let guard = lockfile::try_lock(&directory.join("batch-claim-watch.lock"))
+            .map_err(|error| eprintln!("batch claim watch unavailable: {error}"))
+            .ok()??;
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
         let state = state.to_owned();
@@ -49,7 +56,16 @@ impl ClaimWatch {
                     else {
                         continue;
                     };
-                    if let Err(error) = maintain(&state, run, &path) {
+                    let services = |admission: &Receipt<Admission>| {
+                        launch_claim::services(
+                            admission.common.repository.clone(),
+                            &admission.common.batch_id,
+                            admission.detail.base_commit.clone(),
+                            run,
+                            state.clone(),
+                        )
+                    };
+                    if let Err(error) = maintain(&state, run, &path, chrono::Utc::now(), services) {
                         eprintln!("batch claim alarm for {run}: {error}");
                     }
                 }
@@ -74,83 +90,453 @@ impl Drop for ClaimWatch {
     }
 }
 
-/// Release only on an authoritative landing disposition or an ended run without work.
+/// Compare the saved landing/queue roster with the admitted writer.
+fn same_batch<T>(receipt: &Receipt<T>, admission: &Receipt<Admission>) -> bool {
+    receipt.common.batch_id == admission.common.batch_id
+        && receipt.common.writer_run_id == admission.common.writer_run_id
+        && receipt.common.items == admission.common.items
+        && receipt.common.repository == admission.common.repository
+}
+
+const INTERRUPTION_EXPIRED: &str = "interrupted writer did not resume within six hours";
+
+enum WriterState {
+    RegisteringFailed,
+    Active,
+    Ended,
+    Interrupted(chrono::DateTime<chrono::Utc>),
+}
+
+/// Decide from durable status and the last step time whether to keep renewing this claim.
 fn release_reason(
-    row: &Value,
+    writer: WriterState,
     admission: &Receipt<Admission>,
-    landing: Option<&Receipt<LandingQueue>>,
+    landing: Option<&Receipt<Landing>>,
+    queue: Option<&Receipt<LandingQueue>>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Option<&'static str> {
-    if let Some(landing) = landing.filter(|landing| {
-        landing.common.batch_id == admission.common.batch_id
-            && landing.common.items == admission.common.items
-            && landing.common.repository == admission.common.repository
-    }) {
-        match landing.common.state.as_str() {
+    if let Some(queue) = queue.filter(|queue| same_batch(queue, admission)) {
+        match queue.common.state.as_str() {
             "merged" => return Some("landing merged"),
             "refused" => return Some("landing refused"),
             _ => {}
         }
     }
-    let work = row["final_head"]
-        .as_str()
-        .is_some_and(|head| !head.is_empty() && head != admission.detail.base_commit);
-    (crate::run_owner_client::settled(row) && !work).then_some("writer ended without a head")
+    if landing.is_some_and(|landing| same_batch(landing, admission)) {
+        return None;
+    }
+    match writer {
+        WriterState::RegisteringFailed => Some("writer registration did not finish"),
+        WriterState::Active => None,
+        WriterState::Ended => Some("writer ended before landing handoff"),
+        WriterState::Interrupted(last_saved) => {
+            (now - last_saved >= chrono::TimeDelta::hours(6)).then_some(INTERRUPTION_EXPIRED)
+        }
+    }
+}
+
+/// The last completed step or activation starts the interrupted run's grace period.
+fn last_saved_step(
+    journal: &Value,
+    record: &Value,
+    admitted: chrono::DateTime<chrono::Utc>,
+) -> chrono::DateTime<chrono::Utc> {
+    let step = journal["rows"]
+        .as_array()
+        .and_then(|rows| rows.last()?["stage"]["ended_at_ms"].as_i64())
+        .and_then(chrono::DateTime::from_timestamp_millis);
+    let started = record["started"]
+        .as_f64()
+        .and_then(|time| chrono::DateTime::from_timestamp_millis((time * 1_000.0) as i64));
+    [Some(admitted), step, started]
+        .into_iter()
+        .flatten()
+        .max()
+        .unwrap_or(admitted)
+}
+
+/// Read a decision that reached its last durable batch step before the supervisor disappeared.
+fn saved_decision(path: &Path, journal: Value, admission: &Receipt<Admission>) -> Option<()> {
+    use pg_spawnd::step_runner::{Inputs, Runner};
+    let request =
+        pg_spawnd::record_file::read_json(&path.with_file_name("native-request.json")).ok()?;
+    let inputs = Inputs {
+        repo: admission.common.repository.clone(),
+        batch_key: request["card"]["batch_steps"]["batch_key"].as_str()?.into(),
+        items: admission
+            .common
+            .items
+            .iter()
+            .map(|item| item.key.clone())
+            .collect(),
+        base: admission.detail.base_commit.clone(),
+        brief: path.with_file_name("batch-brief.md").to_str()?.into(),
+    };
+    let steps = serde_json::from_value(journal).ok()?;
+    let limits =
+        pg_spawnd::batch_steps_cli::review_limits(crate::round_progress::MAX_ROUNDS).ok()?;
+    Runner::resume(inputs, limits, steps)
+        .ok()?
+        .terminal()
+        .map(|_| ())
+}
+
+/// Distinguish a saved terminal decision from the supervisor disappearing mid-step.
+fn writer_state(path: &Path, row: Option<&Value>, admission: &Receipt<Admission>) -> WriterState {
+    let Some(row) = row else {
+        return WriterState::RegisteringFailed;
+    };
+    let interrupted = row["reason"] == "orphaned"
+        || row["status"] == "orphaned"
+        || row["status"] == "running"
+            && (crate::records::supervisor_gone(row)
+                || row["pid"].is_null() && row["supervisor_pid"].is_null());
+    if interrupted {
+        let journal = pg_spawnd::record_file::read_json(&path.with_file_name("batch-steps.json"))
+            .unwrap_or_default();
+        let last_saved = last_saved_step(&journal, row, admission.common.time);
+        if saved_decision(path, journal, admission).is_some() {
+            return WriterState::Ended;
+        }
+        return WriterState::Interrupted(last_saved);
+    }
+    if crate::run_owner_client::settled(row)
+        || (row["ended"].is_number()
+            && matches!(row["status"].as_str(), Some("finished" | "blocked")))
+    {
+        return WriterState::Ended;
+    }
+    WriterState::Active
+}
+
+/// Only locally authored admissions can control Keeper epochs on this machine.
+fn local_admission(state: &Path, run: &str) -> Result<Option<Receipt<Admission>>, String> {
+    let admission =
+        chain_record::read::<Admission>(state, run).map_err(|error| error.to_string())?;
+    Ok(admission.filter(|row| {
+        row.common.state == "admitted"
+            && chain_record::owned(state, run, false).contains_key(Admission::FILE)
+    }))
 }
 
 /// Reconcile one admission using the same authenticated principal as the launcher.
-fn maintain(state: &Path, run: &str, path: &Path) -> Result<(), String> {
-    let Some(mut admission) =
-        chain_record::read::<Admission>(state, run).map_err(|error| error.to_string())?
-    else {
+fn maintain(
+    state: &Path,
+    run: &str,
+    path: &Path,
+    now: chrono::DateTime<chrono::Utc>,
+    services: impl FnOnce(&Receipt<Admission>) -> Services,
+) -> Result<(), String> {
+    if local_admission(state, run)?.is_none() {
+        return Ok(());
+    }
+    let record = pg_spawnd::record_file::read_json(path);
+    // The launch keeps this lock from the claim through registration. A missing record
+    // after it is dropped means the request could not be registered.
+    let _registration = if matches!(record, Err(pg_spawnd::record_file::ReadError::Missing)) {
+        let Some(lock) = lockfile::try_lock(&state.join("native-writer-admission.lock"))
+            .map_err(|error| error.to_string())?
+        else {
+            return Ok(());
+        };
+        Some(lock)
+    } else {
+        None
+    };
+    let Some(_guard) = maintenance_lock(state, run)? else {
         return Ok(());
     };
-    if admission.common.state != "admitted" {
+    let Some(admission) = local_admission(state, run)? else {
+        return Ok(());
+    };
+    let record = match pg_spawnd::record_file::read_json(path) {
+        Ok(record) => Some(record),
+        Err(pg_spawnd::record_file::ReadError::Missing) if _registration.is_some() => None,
+        Err(pg_spawnd::record_file::ReadError::Missing) => return Ok(()),
+        Err(pg_spawnd::record_file::ReadError::Invalid) => {
+            return Err("writer record unreadable".into())
+        }
+    };
+    if let Some(record) = &record {
+        let placed = record["host"].as_str().unwrap_or_default();
+        let same_host = admission.detail.computer == placed
+            || crate::worker_liveness::registry().is_ok_and(|registry| {
+                registry
+                    .resolve(placed)
+                    .is_some_and(|entry| entry.id == admission.detail.computer)
+            });
+        if pg_worker_core::run::review_signal::is_origin_copy(record) || !same_host {
+            return Ok(());
+        }
+    }
+    let service = services(&admission);
+    let queue =
+        chain_record::read::<LandingQueue>(state, run).map_err(|error| error.to_string())?;
+    let landing = chain_record::read::<Landing>(state, run).map_err(|error| error.to_string())?;
+    let writer = writer_state(path, record.as_ref(), &admission);
+    if let Some(reason) = release_reason(writer, &admission, landing.as_ref(), queue.as_ref(), now)
+    {
+        release(state, admission, &service, reason, now)?;
+        if reason == INTERRUPTION_EXPIRED {
+            eprintln!("batch claim alarm for {run}: {reason}");
+        }
         return Ok(());
     }
-    let record = crate::records::read_record_file(path)
-        .map_err(|error| error.into_error_data().message.into_owned())?;
-    let placed = record["host"].as_str().unwrap_or_default();
-    let same_host = admission.detail.computer == placed
-        || crate::worker_liveness::registry().is_ok_and(|registry| {
-            registry
-                .resolve(placed)
-                .is_some_and(|entry| entry.id == admission.detail.computer)
-        });
-    if pg_worker_core::run::review_signal::is_origin_copy(&record) || !same_host {
+    let (items, grants) = authorised_grants(&admission, &service)?;
+    service.verify(&items, &grants)
+}
+
+/// Fence release against a concurrent abort or maintenance pass.
+fn maintenance_lock(state: &Path, run: &str) -> Result<Option<lockfile::LockGuard>, String> {
+    let directory = run_dir(state, run).map_err(|error| error.to_string())?;
+    lockfile::try_lock(&directory.join("batch-claim-maintenance.lock"))
+        .map_err(|error| error.to_string())
+}
+
+/// A subprocess creation failure ends an admission even before maintenance sees the run.
+pub(crate) fn abort(
+    state: &Path,
+    run: &str,
+    card: &Value,
+    items: &[String],
+    reason: &str,
+) -> Result<(), String> {
+    if local_admission(state, run)?.is_none() {
         return Ok(());
     }
-    let repo = record["repo"].as_str().ok_or("writer repository missing")?;
+    let directory = run_dir(state, run).map_err(|error| error.to_string())?;
+    let _guard = lockfile::lock_for(
+        &directory.join("batch-claim-maintenance.lock"),
+        Duration::from_secs(10),
+    )
+    .map_err(|error| error.to_string())?;
+    let Some(admission) = local_admission(state, run)? else {
+        return Ok(());
+    };
+    launch_claim::bind(&admission, card, items)?;
     let service = launch_claim::services(
         admission.common.repository.clone(),
         &admission.common.batch_id,
         admission.detail.base_commit.clone(),
         run,
-        repo.into(),
+        state.into(),
     );
+    release(state, admission, &service, reason, chrono::Utc::now())
+}
+
+/// Verify that the serving Keeper login owns the recorded epochs.
+fn authorised_grants(
+    admission: &Receipt<Admission>,
+    service: &Services,
+) -> Result<(Vec<String>, Vec<super::batch_services::Grant>), String> {
     let items: Vec<_> = admission
         .common
         .items
         .iter()
         .map(|item| item.key.clone())
         .collect();
-    let grants = Services::admitted_grants(&admission, &items)?;
+    let grants = Services::admitted_grants(admission, &items)?;
     if service.principal()? != admission.detail.claimant {
         return Err(format!(
             "serving Keeper login does not match claimant {}",
             admission.detail.claimant
         ));
     }
-    let landing =
-        chain_record::read::<LandingQueue>(state, run).map_err(|error| error.to_string())?;
-    if let Some(reason) = release_reason(&record, &admission, landing.as_ref()) {
-        for grant in &grants {
-            service.release(grant)?;
-        }
-        admission.common.state = "released".into();
-        admission.common.reason = Some(reason.into());
-        admission.common.time = chrono::Utc::now();
-        admission.common.attempt += 1;
-        return chain_record::write(state, &admission).map_err(|error| error.to_string());
+    Ok((items, grants))
+}
+
+/// Release the recorded epochs and persist the terminal disposition before another pass.
+fn release(
+    state: &Path,
+    mut admission: Receipt<Admission>,
+    service: &Services,
+    reason: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(), String> {
+    let (_, grants) = authorised_grants(&admission, service)?;
+    for grant in &grants {
+        service.release(grant)?;
     }
-    service.verify(&items, &grants)
+    admission.common.state = "released".into();
+    admission.common.reason = Some(reason.into());
+    admission.common.time = now;
+    admission.common.attempt += 1;
+    chain_record::write(state, &admission).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    /// Run maintenance twice after a terminal disposition and count the actual Keeper requests.
+    fn maintain_renews_resumable_runs_and_releases_ended_runs_once() {
+        let now = chrono::Utc::now();
+        for (case, status, head, handoff, queue, interrupted, release) in [
+            ("live", "running", false, false, None, false, false),
+            (
+                "merged",
+                "completed",
+                true,
+                true,
+                Some("merged"),
+                false,
+                true,
+            ),
+            (
+                "refused",
+                "failed",
+                true,
+                true,
+                Some("refused"),
+                false,
+                true,
+            ),
+            ("handed-over", "completed", true, true, None, false, false),
+            ("finished", "completed", true, false, None, false, true),
+            ("failed", "failed", true, false, None, false, true),
+            ("blocked", "failed", false, false, None, false, true),
+            (
+                "repair-rounds-used-up",
+                "failed",
+                true,
+                false,
+                None,
+                false,
+                true,
+            ),
+            ("interrupted", "orphaned", false, false, None, true, false),
+            ("expired", "orphaned", false, false, None, true, true),
+            ("registration-failed", "", false, false, None, false, true),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let state = root.path();
+            let run = "run-fixture";
+            let dir = run_dir(state, run).unwrap();
+            let path = dir.join("record.json");
+            let base = "1".repeat(40);
+            let started = now - chrono::TimeDelta::hours(7);
+            let admission = Receipt {
+                common: chain_record::Common {
+                    schema: 1,
+                    batch_id: "fixture".into(),
+                    writer_run_id: run.into(),
+                    repository: "demo/repo".into(),
+                    time: started,
+                    attempt: 1,
+                    items: vec![chain_record::Item {
+                        key: "demo:ONE".into(),
+                        revision: "r1".into(),
+                    }],
+                    state: "admitted".into(),
+                    reason: None,
+                },
+                detail: Admission {
+                    claimant: "fixture".into(),
+                    epochs: [("demo:ONE".into(), 7)].into(),
+                    computer: "fixture".into(),
+                    branch: "refs/heads/lane/fixture".into(),
+                    base_commit: base.clone(),
+                    reserved_head: None,
+                },
+            };
+            chain_record::write(state, &admission).unwrap();
+            if !status.is_empty() {
+                fs::write(&path, json!({"run_id":run, "status":status, "host":"fixture",
+                    "started":started.timestamp(), "reason":case, "pid": (status == "running").then_some(std::process::id()),
+                    "ended": (status != "running").then_some(now.timestamp()),
+                    "final_head":if head { "2".repeat(40) } else { base.clone() },
+                }).to_string()).unwrap();
+            }
+            if interrupted {
+                let step = if case == "expired" {
+                    now - chrono::TimeDelta::hours(6)
+                } else {
+                    now - chrono::TimeDelta::seconds(31)
+                };
+                fs::write(
+                    dir.join("batch-steps.json"),
+                    json!({"rows":[{"stage":{"ended_at_ms":step.timestamp_millis()}}]}).to_string(),
+                )
+                .unwrap();
+                fs::create_dir(dir.join("worktree")).unwrap();
+                fs::write(dir.join("worktree/uncommitted"), "writer edit").unwrap();
+            }
+            let merged = queue == Some("merged");
+            let landing = Landing {
+                number: 7,
+                reviewed_head: "2".repeat(40),
+                merge_run_id: merged.then(|| "run-merge".into()),
+                merge_commit: merged.then(|| "3".repeat(40)),
+                merge_time: merged.then_some(now),
+                since: started,
+            };
+            if handoff {
+                let mut common = admission.common.clone();
+                common.state = "handed over".into();
+                chain_record::write(
+                    state,
+                    &Receipt {
+                        common,
+                        detail: landing.clone(),
+                    },
+                )
+                .unwrap();
+            }
+            if let Some(queue) = queue {
+                let mut common = admission.common.clone();
+                common.state = queue.into();
+                common.reason = (queue == "refused").then_some("fixture refusal".into());
+                chain_record::write(
+                    state,
+                    &Receipt {
+                        common,
+                        detail: LandingQueue { landing },
+                    },
+                )
+                .unwrap();
+            }
+            pg_worker_core::executable_test_support::write_private_executable(state.join("pg"),
+                "#!/bin/sh\nprintf '%s\\n' \"$1\" >> calls\ncase \"$1\" in\nwhoami) printf '%s\\n' '{\"name\":\"fixture\"}';;\nrelease) test \"$PG_EPOCH\" = 7 && printf '%s\\n' '{}';;\nheartbeat-batch) printf '%s\\n' '{\"results\":[{\"key\":\"demo:ONE\",\"epoch\":7,\"lease_until\":\"2099-01-01T00:00:00Z\"}]}';;\n*) exit 99;;\nesac\n");
+            let service = |_: &Receipt<Admission>| {
+                let mut service = launch_claim::services(
+                    "demo/repo".into(),
+                    "fixture",
+                    base.clone(),
+                    run,
+                    state.into(),
+                );
+                service.tool_path = format!("{}:/usr/bin:/bin", state.display());
+                service
+            };
+            let _registration = status.is_empty().then(|| {
+                lockfile::try_lock(&state.join("native-writer-admission.lock"))
+                    .unwrap()
+                    .unwrap()
+            });
+            if _registration.is_some() {
+                maintain(state, run, &path, now, service).unwrap();
+                assert!(!state.join("calls").exists());
+            }
+            drop(_registration);
+            maintain(state, run, &path, now, service).unwrap();
+            maintain(state, run, &path, now, service).unwrap();
+            let saved = chain_record::read::<Admission>(state, run)
+                .unwrap()
+                .unwrap();
+            let calls = fs::read_to_string(state.join("calls")).unwrap();
+            if release {
+                assert_eq!(saved.common.state, "released", "{case}");
+                assert_eq!(calls, "whoami\nrelease\n", "{case}");
+            } else {
+                assert_eq!(saved, admission, "{case}");
+                assert_eq!(
+                    calls, "whoami\nheartbeat-batch\nwhoami\nheartbeat-batch\n",
+                    "{case}"
+                );
+            }
+        }
+    }
 }

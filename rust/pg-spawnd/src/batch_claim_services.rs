@@ -14,6 +14,7 @@ impl Services {
 
     /// Verify the live holder and epoch for every admitted item without renewing the lease.
     pub(in super::super) fn confirm(
+        &self,
         items: &[String],
         claimant: &str,
         grants: &[Grant],
@@ -21,9 +22,13 @@ impl Services {
         if items.len() != grants.len() {
             return Err("claim roster length differs".into());
         }
-        let read = pg_spawnd::lane_keeper::login().ok_or("PG_URL is required to confirm claims")?;
         items.iter().zip(grants).try_for_each(|(key, grant)| {
-            let row = read(pg_spawnd::lane_claim::Verb::Show(key))?;
+            let mut show = self.keeper("show");
+            show.arg(key);
+            let (code, row) = invoke(show, 15, None, "show live claim")?;
+            if code != 0 || row["key"] != *key {
+                return Err(format!("Keeper did not return the live claim on {key}"));
+            }
             live_grant(Some(&row), key, claimant, grant)?;
             Ok(())
         })

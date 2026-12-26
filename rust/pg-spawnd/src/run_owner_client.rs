@@ -47,6 +47,8 @@ struct Snapshot {
     hosts: BTreeMap<String, Owner>,
     #[serde(default)]
     error: Option<String>,
+    #[serde(default)]
+    imports_tracked: bool,
 }
 
 #[derive(Default)]
@@ -68,8 +70,8 @@ impl Snapshot {
 }
 
 impl Owner {
-    /// Validate the cursor envelope, then skip individual rows with unusable metadata.
-    fn apply(&mut self, page: &Value, mut skipped: impl FnMut(u64)) -> Option<bool> {
+    /// Verify that a page is contiguous before any file import or metadata update.
+    fn checked_page<'a>(&self, page: &'a Value) -> Option<(&'a [Value], u64, bool)> {
         let rows = page["rows"].as_array()?;
         let more = page["more"].as_bool()?;
         let next = self.cursor.checked_add(rows.len() as u64)?;
@@ -83,6 +85,12 @@ impl Owner {
         {
             return None;
         }
+        Some((rows, next, more))
+    }
+
+    /// Apply a contiguous page, skipping individual rows with unusable metadata.
+    fn apply(&mut self, page: &Value, mut skipped: impl FnMut(u64)) -> Option<bool> {
+        let (rows, next, more) = self.checked_page(page)?;
         for row in rows.iter().filter(|row| !is_origin_copy(row)) {
             let Some(id) = row["run_id"].as_str().filter(|id| valid_run_id(id)) else {
                 skipped(row["seq"].as_u64().expect("validated sequence"));

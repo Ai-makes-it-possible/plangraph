@@ -92,6 +92,8 @@ If placement runs out of writer places, the capacity queue publishes
 `reason=no_writer_place` and `queue_position`. The supervisor rechecks admission
 for up to 24 hours and records the admitted run ID as `child_run_id`. Health
 reports flag live occupancy above the last recorded capacity.
+If a competing launch takes the final place, the queued writer returns to
+placement before the target makes its Keeper claim.
 
 Review seat admission refuses a saved route plan whose limit evidence is older than six hours
 (`seat_evidence_stale`); see [evidence age](spawner-leg-state.md#evidence-age).

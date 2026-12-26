@@ -24,6 +24,8 @@ use std::{
 
 const INTERVAL: Duration = Duration::from_secs(5);
 const FRESH_SECONDS: i64 = 45;
+const DAEMON_PROJECTION: &str = "owner-projection.json";
+const READER_PROJECTION: &str = "owner-reader-projection.json";
 
 pub(crate) struct Poller {
     stop: Arc<AtomicBool>,
@@ -34,21 +36,31 @@ impl Poller {
     /// Hold the projection owner's lock for the lifetime of the serving daemon.
     pub(crate) fn start(state: &Path) -> Option<Self> {
         let directory = configured(state)?;
-        let guard = lock(&directory)
-            .map_err(|error| eprintln!("owner projection alarm: {error}"))
-            .ok()??;
         let state = state.to_path_buf();
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
         let thread = thread::spawn(move || {
-            let _guard = guard;
-            let mut initial = true;
-            while !stopping.load(Ordering::Acquire) {
-                let view = collect(&state, &directory, QUERY_BUDGET, true);
-                if initial && !view.current.is_empty() {
-                    settle_mirrors(&state, &view);
-                    initial = false;
+            let _guard = loop {
+                if stopping.load(Ordering::Acquire) {
+                    return;
                 }
+                match lock(&directory) {
+                    Ok(Some(guard)) => break guard,
+                    Ok(None) => thread::park_timeout(Duration::from_millis(100)),
+                    Err(error) => {
+                        eprintln!("owner projection alarm: {error}");
+                        thread::park_timeout(INTERVAL);
+                    }
+                }
+            };
+            while !stopping.load(Ordering::Acquire) {
+                let started = Instant::now();
+                let view = collect(&state, &directory, QUERY_BUDGET, true);
+                settle_mirrors(
+                    &state,
+                    &view,
+                    QUERY_BUDGET.saturating_sub(started.elapsed()),
+                );
                 thread::park_timeout(INTERVAL);
             }
         });
@@ -70,7 +82,7 @@ impl Drop for Poller {
 }
 
 impl View {
-    /// Serving states read the daemon's projection. A standalone CLI can advance its own cursor.
+    /// Serving states read the daemon's projection. A standalone CLI advances its own cursor.
     pub(crate) fn refresh(state: &Path, budget: Duration) -> Self {
         let Some(directory) = configured(state) else {
             return Self::default();
@@ -87,7 +99,10 @@ impl View {
                 }
             }
         }
-        Self::from_snapshot(load(&directory))
+        let daemon = directory.join(DAEMON_PROJECTION);
+        let reader = directory.join(READER_PROJECTION);
+        let projection = if daemon.is_file() { daemon } else { reader };
+        Self::from_snapshot(load(&projection))
     }
 
     /// An empty successful page is evidence that the host reached its current watermark.
@@ -137,8 +152,8 @@ fn lock(dir: &Path) -> Result<Option<LockGuard>, pg_worker_core::lockfile::LockE
 }
 
 /// Read the last published cursor set, surfacing a malformed projection as an alarm.
-fn load(dir: &Path) -> Snapshot {
-    Snapshot::load(&dir.join("owner-projection.json")).unwrap_or_else(|error| Snapshot {
+fn load(path: &Path) -> Snapshot {
+    Snapshot::load(path).unwrap_or_else(|error| Snapshot {
         error: Some(format!("owner projection unreadable: {error}")),
         ..Snapshot::default()
     })
@@ -146,7 +161,17 @@ fn load(dir: &Path) -> Snapshot {
 
 /// Pull ordered pages and publish progress even when the next page misses this tick's deadline.
 fn collect(state: &Path, directory: &Path, budget: Duration, daemon: bool) -> View {
-    let mut snapshot = load(directory);
+    let path = directory.join(if daemon {
+        DAEMON_PROJECTION
+    } else {
+        READER_PROJECTION
+    });
+    let mut snapshot = load(&path);
+    if daemon && !snapshot.imports_tracked {
+        // Cursors from before daemon and reader ownership were separated may have skipped files.
+        snapshot.hosts.clear();
+        snapshot.imports_tracked = true;
+    }
     let started = Instant::now();
     let mut rejected = BTreeSet::new();
     let mut changed = false;
@@ -179,7 +204,6 @@ fn collect(state: &Path, directory: &Path, budget: Duration, daemon: bool) -> Vi
                 false
             }
         };
-        let path = directory.join("owner-projection.json");
         let published = (|| {
             let _guard = lock_for(
                 &directory.join("owner-projection.lock"),
@@ -198,19 +222,26 @@ fn collect(state: &Path, directory: &Path, budget: Duration, daemon: bool) -> Vi
             break;
         }
     }
-    let view = View::from_snapshot(snapshot);
-    if daemon && changed && !view.current.is_empty() {
-        settle_mirrors(state, &view);
-    }
-    view
+    View::from_snapshot(snapshot)
 }
 
 /// Settle local copies against the observations verified by this poll.
-fn settle_mirrors(state: &Path, view: &View) {
+fn settle_mirrors(state: &Path, view: &View, budget: Duration) {
+    let started = Instant::now();
     for path in records::run_record_paths(state) {
+        let remaining = budget.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            break;
+        }
         if let Ok(record) = records::read_record_file(&path) {
             if is_origin_copy(&record) {
-                settle(state, &path, &record, &view.project(record.clone()));
+                settle(
+                    state,
+                    &path,
+                    &record,
+                    view.project(record.clone()),
+                    remaining,
+                );
             }
         }
     }
@@ -260,20 +291,29 @@ fn apply(
             continue;
         }
         let old = owner.cursor;
+        let imported = if daemon && owner.checked_page(page).is_some() {
+            import_chain(state, host, page)
+        } else {
+            Ok(())
+        };
+        if let Err(error) = imported {
+            eprintln!("owner projection alarm: {host} chain import: {error}");
+            rejected.insert(host.clone());
+            owner.current_at = None;
+            continue;
+        }
         let pending = owner.apply(page, |seq| {
             eprintln!("owner projection alarm: {host} malformed lifecycle row {seq} skipped");
         });
         let was_current = owner.current_at.is_some();
-        owner.current_at = (pending == Some(false)).then_some(now);
         match pending {
             Some(pending) => {
+                owner.current_at = (!pending).then_some(now);
                 more |= pending;
                 changed |= old != owner.cursor || !was_current && !pending;
-                if daemon {
-                    import_chain(state, host, page);
-                }
             }
             None => {
+                owner.current_at = None;
                 rejected.insert(host.clone());
                 if daemon {
                     eprintln!(
@@ -287,7 +327,7 @@ fn apply(
 }
 
 /// Accept writer files from the receipt's bound owner and queue files from the configured controller.
-fn import_chain(state: &Path, host: &str, page: &Value) {
+fn import_chain(state: &Path, host: &str, page: &Value) -> Result<(), String> {
     use pg_worker_core::run::{
         chain_record,
         record::{run_dir, valid_run_id},
@@ -302,8 +342,12 @@ fn import_chain(state: &Path, host: &str, page: &Value) {
         let Ok(dir) = run_dir(state, run) else {
             continue;
         };
-        let Ok(local) = records::read_record_file(&dir.join("record.json")) else {
-            continue;
+        let local = match pg_spawnd::record_file::read_json(&dir.join("record.json")) {
+            Ok(local) => local,
+            Err(pg_spawnd::record_file::ReadError::Missing) => continue,
+            Err(pg_spawnd::record_file::ReadError::Invalid) => {
+                return Err(format!("{run}: unreadable local run record"));
+            }
         };
         let controller = is_origin_copy(row);
         let authorised = if controller {
@@ -319,12 +363,12 @@ fn import_chain(state: &Path, host: &str, page: &Value) {
         };
         if authorised {
             for (file, data) in files {
-                if let Err(error) = chain_record::import(state, run, host, file, data, controller) {
-                    eprintln!("owner projection alarm: {host} chain record {run}: {error}");
-                }
+                chain_record::import(state, run, host, file, data, controller)
+                    .map_err(|error| format!("{run} {file}: {error}"))?;
             }
         }
     }
+    Ok(())
 }
 
 /// Queue and outcome evidence comes from the unique configured orchestration computer.
@@ -343,20 +387,79 @@ fn is_controller(host: &str) -> bool {
     })
 }
 
-/// Settle a mirror only when a fresh, bound observation supplies a terminal outcome.
-pub(super) fn settle(state: &Path, path: &Path, before: &Value, after: &Value) {
-    if is_origin_copy(before)
-        && after != before
-        && after["owner_freshness"] == "current"
-        && settled(after)
-    {
-        if let Err(error) = lifecycle::publish_recovered(state, path, before, after) {
+/// Publish a remote end only with its terminal receipt, using the ordinary result transport.
+pub(super) fn settle(
+    state: &Path,
+    path: &Path,
+    before: &Value,
+    mut after: Value,
+    budget: Duration,
+) -> Value {
+    if !is_origin_copy(before) || after["owner_freshness"] != "current" || !settled(&after) {
+        return after;
+    }
+    let publish = |prior, next| {
+        if let Err(error) = lifecycle::publish_recovered(state, path, prior, next) {
             eprintln!(
                 "owner projection alarm: could not settle {}: {error}",
                 before["run_id"]
             );
+            return false;
+        }
+        true
+    };
+    if !records::has_remote_receipt(before) {
+        if after != *before {
+            publish(before, &after);
+        }
+        return after;
+    }
+    if settled(before)
+        && ["status", "started", "ended", "exit_code"]
+            .iter()
+            .all(|key| before[*key] == after[*key])
+        && (before["receipt_complete"] == true || before["owner_freshness"].is_null())
+    {
+        return before.clone();
+    }
+    let observed = after.clone();
+    let fields = after
+        .as_object_mut()
+        .expect("owner projection is an object");
+    fields.remove("ended");
+    fields.remove("receipt_complete");
+    fields.insert("receipt_outstanding".into(), json!(true));
+    if after != *before && !publish(before, &after) || budget.is_zero() {
+        return after;
+    }
+    let Ok(mut receipt) =
+        crate::placement::owner_control_with_budget(state, &after, "result", budget)
+    else {
+        return after;
+    };
+    if !settled(&receipt)
+        || !super::same_generation(&receipt, &observed)
+        || ["host", "role", "status", "started", "ended", "exit_code"]
+            .iter()
+            .any(|key| receipt[*key] != observed[*key])
+        || !receipt["remote_query_error"].is_null()
+    {
+        return after;
+    }
+    let Ok(saved) = records::read_record_file(path) else {
+        return after;
+    };
+    // The result adapter can save the full receipt and synchronize its review seat itself.
+    if saved == after || saved == receipt {
+        let fields = receipt.as_object_mut().expect("owner receipt is an object");
+        fields.remove("receipt_outstanding");
+        fields.insert("owner_freshness".into(), json!("current"));
+        fields.insert("receipt_complete".into(), json!(true));
+        if publish(&saved, &receipt) {
+            return receipt;
         }
     }
+    saved
 }
 
 #[cfg(all(test, unix))]

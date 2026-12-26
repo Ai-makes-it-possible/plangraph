@@ -105,7 +105,12 @@ pub(super) fn writer_attempt(
         record["final_head"] = json!(head);
         let committed = last_turn_head != head;
         last_turn_head.clone_from(&head);
-        if !committed {
+        let refusal = if recheck {
+            None
+        } else {
+            driver.commit_refusal().map_err(|error| (6, error))?
+        };
+        if !committed && refusal.is_none() {
             if let Some(inputs) = super::blocked::reply(driver, record, &session, &base, &head)
                 .map_err(|error| (7, format!("verify blocked reply: {error}")))?
             {
@@ -115,14 +120,15 @@ pub(super) fn writer_attempt(
                 return Err((7, "blocked_no_diff".into()));
             }
         }
-        if continue_batch(driver, record, &session, committed)? {
+        if refusal.is_none() && continue_batch(driver, record, &session, committed)? {
             continue;
         }
         record.as_object_mut().unwrap().remove("unreported_items");
         // A first check can use commits already on the worktree at the start of the turn.
         // Fix turns need a different head, unless review admission requested a base retry.
         let needs_check = base_retries > 0 || checked_head.as_deref() != Some(head.as_str());
-        let mut has_commits = needs_check
+        let mut has_commits = refusal.is_none()
+            && needs_check
             && driver
                 .has_commits_beyond(&base, &head)
                 .map_err(|e| (7, e))?;
@@ -166,7 +172,14 @@ pub(super) fn writer_attempt(
             }
             base_retries = 0;
             driver.save(record).map_err(|e| (6, e))?;
-            resume(driver, record, &session, &format!("No commit yet (HEAD is still {head}): continue with the items of your brief and the failures or findings above, commit your work and end your turn; keep this session."))?;
+            let mut prompt = format!("No commit yet (HEAD is still {head}): continue with the items of your brief and the failures or findings above, commit your work and end your turn; keep this session.");
+            if let Some(refusal) = refusal {
+                prompt.push_str(&format!(
+                    "\n{}",
+                    prompt_text::quote("COMMIT REFUSAL", &refusal)
+                ));
+            }
+            resume(driver, record, &session, &prompt)?;
             continue;
         }
         idle = 0;

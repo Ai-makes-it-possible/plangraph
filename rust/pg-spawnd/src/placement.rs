@@ -391,6 +391,16 @@ fn native_call(state: &Path, argv: &[String], timeout: Duration) -> Result<Value
 }
 /// The Python owner already handles target-host refresh and proven cancellation.
 pub(crate) fn owner_control(state: &Path, record: &Value, verb: &str) -> Result<Value, ToolError> {
+    owner_control_with_budget(state, record, verb, Duration::from_secs(30))
+}
+
+/// Fetch through the overflow adapter within the caller's remaining budget.
+pub(crate) fn owner_control_with_budget(
+    state: &Path,
+    record: &Value,
+    verb: &str,
+    budget: Duration,
+) -> Result<Value, ToolError> {
     if !["result", "cancel"].contains(&verb) {
         return Err(parameter("invalid run control verb"));
     }
@@ -398,7 +408,7 @@ pub(crate) fn owner_control(state: &Path, record: &Value, verb: &str) -> Result<
         .as_str()
         .filter(|id| pg_worker_core::run::record::valid_run_id(id))
         .ok_or_else(|| parameter("invalid run id"))?;
-    let result = native_call(state, &[verb.into(), id.into()], Duration::from_secs(30))?;
+    let result = native_call(state, &[verb.into(), id.into()], budget)?;
     if result["run_id"] != id || result["run_kind"] != record["run_kind"] {
         return Err(ToolError::Internal(
             "spawn owner returned a different run".into(),

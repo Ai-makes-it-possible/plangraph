@@ -43,7 +43,7 @@ fn transient_accept_errors_are_retryable() {
     )));
 }
 
-/// Rejected socket paths and absent state cannot start the claim watcher or create state.
+/// Valid startup creates private state. Rejected socket paths still leave state alone.
 #[cfg(target_os = "linux")]
 #[test]
 fn startup_checks_paths_before_creating_state() {
@@ -68,9 +68,6 @@ fn startup_checks_paths_before_creating_state() {
     pg_worker_core::run::record_io::create_private_dir(&root).unwrap();
     let state = root.join("state");
     let cfg = || super::SupervisorCfg::new(pg_worker_core::run::supervise::Config::default());
-    super::prepare_supervisor(&state, false, cfg()).unwrap();
-    assert!(!state.exists());
-
     let nested = state.join("spawnd.sock");
     assert_eq!(
         super::run(Some(nested.to_str().unwrap().into()), state.clone(), cfg()).unwrap_err(),
@@ -78,7 +75,6 @@ fn startup_checks_paths_before_creating_state() {
     );
     assert!(!state.exists());
 
-    std::fs::create_dir(&state).unwrap();
     let socket = root.join("spawnd.sock");
     std::fs::write(&socket, b"keep me").unwrap();
     assert_eq!(
@@ -93,7 +89,18 @@ fn startup_checks_paths_before_creating_state() {
         "refusing non-socket file at socket path"
     );
     assert!(link.is_symlink());
-    assert!(state.read_dir().unwrap().next().is_none());
+    assert!(!state.exists());
+
+    let (mut recovery, _, rss) = super::prepare_supervisor(&state, cfg()).unwrap();
+    assert!(state.is_dir());
+    assert!(recovery.owns_reconciliation());
+    super::start_background(&state, &mut recovery, rss);
+    let watcher = state.join("run-lifecycle/batch-claim-watch.lock");
+    assert!(watcher.is_file());
+    assert!(pg_worker_core::lockfile::try_lock(&watcher)
+        .unwrap()
+        .is_none());
+    drop(recovery);
 
     // An invalid recovery inventory must leave even the socket parent absent.
     std::fs::write(state.join("runs"), b"broken").unwrap();
@@ -147,7 +154,7 @@ fn windows_run_binds_slots_when_reconcile_is_on() {
     }
     let state = tempfile::tempdir().unwrap();
     let cfg = super::SupervisorCfg::new(pg_worker_core::run::supervise::Config::default());
-    let (guard, supervisor, _rss) = super::prepare_supervisor(state.path(), true, cfg).unwrap();
+    let (guard, supervisor, _rss) = super::prepare_supervisor(state.path(), cfg).unwrap();
     assert!(guard.owns_reconciliation());
     let run = pg_worker_core::run::record::new_run_id();
     supervisor.claim_run(&run).unwrap();
@@ -185,7 +192,7 @@ fn startup_reconciles_reused_supervisor_pids_and_saved_exits() {
         .unwrap();
     }
     let cfg = super::SupervisorCfg::new(pg_worker_core::run::supervise::Config::default());
-    let _daemon = super::prepare_supervisor(state.path(), true, cfg).unwrap();
+    let _daemon = super::prepare_supervisor(state.path(), cfg).unwrap();
     for (id, _, code, status) in fixtures {
         let path = state.path().join("runs").join(id).join("record.json");
         let row = pg_spawnd::record_file::read_json(&path).unwrap();

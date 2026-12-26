@@ -52,6 +52,10 @@ pub(crate) trait Driver {
         Ok(())
     }
     fn execute(&mut self, session: Option<&str>, prompt: &str) -> Result<String, String>;
+    /// Read the commit hook's refusal from the turn just completed.
+    fn commit_refusal(&self) -> Result<Option<String>, String> {
+        Ok(None)
+    }
     /// Read the commit hook's Python policy refusal for the turn just completed.
     fn language_refusal(&self) -> Result<Option<String>, String> {
         Ok(None)

@@ -75,6 +75,9 @@ case "$1" in
         printf '%s\n' "$3" > "$FIXTURE_CURSOR"
         cat "$FIXTURE_RESPONSE"
         ;;
+    result)
+        cat "$FIXTURE_RECEIPTS/$2"
+        ;;
     spawn)
         if test -n "${FIXTURE_REVIEW_GROUP:-}"; then
             for flag in "$@"; do
@@ -117,6 +120,7 @@ esac
             .env("PATH", "/usr/bin:/bin")
             .env("PG_SPAWND_ADAPTER", self.root.path().join("adapter"))
             .env("FIXTURE_RESPONSE", &self.response)
+            .env("FIXTURE_RECEIPTS", self.root.path().join("receipts"))
             .env("FIXTURE_CURSOR", self.root.path().join("cursor.json"))
             .env("FIXTURE_PUBLISHER", self.root.path().join("publisher"))
             .env("PLANGRAPH_SPAWN_STATE", &self.state);
@@ -126,6 +130,17 @@ esac
     /// Replay only the owner page associated with the given input cursor.
     fn page(&self, cursor: u64) {
         let page = lifecycle::page(&self.owner, cursor).unwrap();
+        let receipts = self.root.path().join("receipts");
+        fs::create_dir_all(&receipts).unwrap();
+        for row in page["rows"].as_array().unwrap() {
+            let id = row["run_id"].as_str().unwrap();
+            let path = self.owner.join("runs").join(id).join("record.json");
+            let mut receipt: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            receipt["host"] = json!("owner-fixture");
+            receipt["origin_receipt"] = json!(true);
+            receipt["overflow_remote"] = json!(true);
+            fs::write(receipts.join(id), receipt.to_string()).unwrap();
+        }
         self.respond(page);
     }
 

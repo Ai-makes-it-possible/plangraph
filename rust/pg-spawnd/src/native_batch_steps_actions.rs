@@ -120,7 +120,11 @@ impl Actions {
         let sample = disk_free(&mut self.host)?;
         self.require_disk(sample)?;
         let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
-        self.host.prepare_at(Some(base))?;
+        if self.record["base_admitted"] == true && self.host.cwd.is_dir() {
+            self.host.verify_reserved_checkout(base)?;
+        } else {
+            self.host.prepare_at(Some(base))?;
+        }
         // Worktree creation can consume disk after admission, exactly as in the native driver.
         let sample = disk_free(&mut self.host)?;
         self.require_disk(sample)?;
@@ -556,6 +560,13 @@ pub(in crate::native_writer_host) mod tests {
         tools: &Path,
         base: &str,
     ) -> Services {
+        let claim_path = run.join("batch-steps-claim.json");
+        fs::write(
+            &claim_path,
+            json!({"status":"held","grants": ITEMS.map(|key| json!({"key":key,"epoch":7}))})
+                .to_string(),
+        )
+        .unwrap();
         Services {
             repo: "demo/repo".into(),
             batch: "fixture".into(),
@@ -563,17 +574,9 @@ pub(in crate::native_writer_host) mod tests {
             run_id: "run-fixture".into(),
             repo_dir: root.into(),
             tool_path: format!("{}:/usr/bin:/bin", tools.display()),
-            claim_path: run.join("batch-steps-claim.json"),
+            claim_path,
             ci: tools.join("ci"),
             train: tools.join("train"),
-            adoption: Some(
-                ITEMS
-                    .map(|key| super::super::batch_services::Grant {
-                        key: key.into(),
-                        epoch: 7,
-                    })
-                    .to_vec(),
-            ),
         }
     }
 

@@ -98,6 +98,7 @@ pub fn reserve_lane(
     head: &str,
     target: &str,
     expected: Option<&str>,
+    save_intent: impl FnOnce() -> Result<(), String>,
     mut run: impl FnMut(&[&str]) -> Result<String, String>,
 ) -> Result<(), String> {
     let target = lane_ref(repo, target)?;
@@ -105,15 +106,17 @@ pub fn reserve_lane(
     let designated = receipt_ref_for(&target);
     let endpoint = push_endpoint(&mut run)?;
     let before = RemoteRefs::read(&endpoint, &target, Some(&designated), &mut run)?;
-    if let Some(expected) = expected {
-        return if expected == head && before.tip == head && before.receipt == receipt {
-            Ok(())
-        } else {
-            Err(format!("branch reservation lost: {target}"))
-        };
+    if expected == Some(head) && before.tip == head && before.receipt == receipt {
+        return Ok(());
+    }
+    if expected.is_some_and(|expected| expected != head) {
+        return Err(format!("branch reservation lost: {target}"));
     }
     if !before.tip.is_empty() || !before.receipt.is_empty() {
         return Err(format!("branch already reserved: {target}"));
+    }
+    if expected.is_none() {
+        save_intent()?;
     }
     let lease = format!("--force-with-lease={target}:");
     let update = format!("{head}:{target}");

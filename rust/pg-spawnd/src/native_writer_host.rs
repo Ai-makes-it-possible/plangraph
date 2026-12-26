@@ -638,12 +638,15 @@ impl Driver for Host {
         crate::gitconfig_guard::turn::guard(&self.cwd, || {
             #[cfg(test)]
             if let Some(argv) = test_seam::turn() {
+                session::clear_hook_refusals(self)?;
                 return run_turn_stand_in(self, &argv, session_id);
             }
-            let result = session::execute(self, session_id, prompt);
-            session::check_commit_refusal(self, result.is_ok())?;
-            result
+            session::execute(self, session_id, prompt)
         })
+    }
+    /// Attach a refused commit to the next turn without replacing the harness outcome.
+    fn commit_refusal(&self) -> Result<Option<String>, String> {
+        session::commit_refusal(self)
     }
     fn language_refusal(&self) -> Result<Option<String>, String> {
         session::language_refusal(self)
@@ -867,8 +870,12 @@ mod launch_claim;
 #[cfg(target_os = "linux")]
 pub(crate) use launch_claim::admit as admit_batch_launch_claim;
 #[cfg(target_os = "linux")]
+pub(crate) use launch_claim::saved_run as saved_batch_launch;
+#[cfg(target_os = "linux")]
 #[path = "batch_claim_watch.rs"]
 mod claim_watch;
+#[cfg(target_os = "linux")]
+pub(crate) use claim_watch::abort as abort_batch_launch;
 #[cfg(target_os = "linux")]
 pub(crate) use claim_watch::ClaimWatch;
 #[cfg(target_os = "linux")]

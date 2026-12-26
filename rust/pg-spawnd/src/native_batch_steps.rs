@@ -280,11 +280,6 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         host.save(&record)?;
         drop(admission);
     }
-    let adoption = request
-        .get("batch_claims")
-        .map(|value| serde_json::from_value(value.clone()))
-        .transpose()
-        .map_err(|_| "invalid adopted batch epochs")?;
     let services = Services {
         repo: repo.clone(),
         batch: args.batch_key.clone(),
@@ -299,7 +294,6 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         }),
         ci: args.ci_class_command.clone(),
         train: args.train_join_command.clone(),
-        adoption,
     };
     let actions = Actions::new(host, record, services, args, format!("lane/{branch}"));
     Ok((

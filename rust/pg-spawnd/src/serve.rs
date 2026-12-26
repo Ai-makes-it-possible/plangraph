@@ -107,6 +107,7 @@ fn slot_bind_cfg(
 }
 
 /// Treat missing state as empty and reject paths that cannot be read as directories.
+#[cfg(unix)]
 fn state_exists(state: &std::path::Path) -> Result<bool, String> {
     match std::fs::metadata(state) {
         Ok(meta) if meta.is_dir() => Ok(true),
@@ -125,7 +126,6 @@ fn state_exists(state: &std::path::Path) -> Result<bool, String> {
 /// Recover ownership before opening the endpoint, sharing the MCP admission fence.
 fn prepare_supervisor(
     state: &std::path::Path,
-    has_state: bool,
     mut cfg: SupervisorCfg,
 ) -> Result<
     (
@@ -135,14 +135,12 @@ fn prepare_supervisor(
     ),
     String,
 > {
+    pg_worker_core::run::record_io::ensure_private_dir(state)
+        .map_err(|error| format!("cannot create state directory {}: {error}", state.display()))?;
     cfg.run.state_dir = state.into();
     let rss = Arc::new(rss::Watch::from_env(state)?);
-    let recovery = if has_state {
-        pg_worker_core::run::lifecycle::recover(state).map_err(|error| error.to_string())?;
-        crate::reconcile_serve::configured(state, rss.clone())?
-    } else {
-        crate::reconcile_serve::Guard::new(rss.clone())
-    };
+    pg_worker_core::run::lifecycle::recover(state).map_err(|error| error.to_string())?;
+    let recovery = crate::reconcile_serve::configured(state, rss.clone())?;
     cfg.slot_bind = daemon_slot_binding(state, recovery.owns_reconciliation())?;
     let supervisor = Arc::new(Supervisor::new(cfg).map_err(|e| e.to_string())?);
     Ok((recovery, supervisor, rss))
@@ -151,13 +149,10 @@ fn prepare_supervisor(
 /// Launch daemon maintenance after the endpoint has been bound.
 fn start_background(
     state: &std::path::Path,
-    has_state: bool,
     recovery: &mut crate::reconcile_serve::Guard,
     rss: Arc<rss::Watch>,
 ) {
-    if has_state {
-        recovery.start_watchers(state);
-    }
+    recovery.start_watchers(state);
     crate::round_replan_ports::start(state.into(), rss);
 }
 
@@ -178,9 +173,9 @@ pub(crate) fn run(
     }
     crate::transport_unix::check_socket_path(&path)?;
     let runtime = runtime()?;
-    let (mut recovery, supervisor, rss) = prepare_supervisor(&state, has_state, cfg)?;
+    let (mut recovery, supervisor, rss) = prepare_supervisor(&state, cfg)?;
     let listener = crate::transport_unix::bind_listener(&path)?;
-    start_background(&state, has_state, &mut recovery, rss.clone());
+    start_background(&state, &mut recovery, rss.clone());
     runtime.block_on(serve_unix(listener, state, supervisor, host, rss))
 }
 
@@ -233,15 +228,14 @@ pub(crate) fn run(
     if socket.is_some() {
         return Err("--socket is unsupported; use the per-user pg-spawnd pipe".into());
     }
-    let has_state = state_exists(&state)?;
     let name = crate::transport_windows::pipe_name()?;
     crate::transport_windows::check_pipe_path(&name)?;
     let host = cfg.run.host.clone();
     let runtime = runtime()?;
-    let (mut recovery, supervisor, rss) = prepare_supervisor(&state, has_state, cfg)?;
+    let (mut recovery, supervisor, rss) = prepare_supervisor(&state, cfg)?;
     runtime.block_on(async move {
         let server = crate::transport_windows::create_pipe_server(&name, true)?;
-        start_background(&state, has_state, &mut recovery, rss.clone());
+        start_background(&state, &mut recovery, rss.clone());
         serve_windows(server, &name, state, supervisor, host, rss).await
     })
 }

@@ -149,10 +149,26 @@ pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
                 json!(60)
             }
         }
-        "admission-run-id" => json!(request["card"]["admission_run_id"]
-            .as_str()
-            .map_or_else(pg_worker_core::run::record::new_run_id, str::to_owned)),
+        #[cfg(target_os = "linux")]
+        "abort-admission" => {
+            if let Some(run) = request["card"]["admission_run_id"].as_str() {
+                let state = Path::new(request["state"].as_str().ok_or("missing admission state")?);
+                let card = &request["card"];
+                let keys = pg_worker_core::writer_batch_input::card_keys(card, None)?;
+                crate::native_writer_host::abort_batch_launch(
+                    state,
+                    run,
+                    card,
+                    &keys,
+                    "native worker launch failed",
+                )?;
+            }
+            request["record"].clone()
+        }
+        #[cfg(not(target_os = "linux"))]
+        "abort-admission" => request["record"].clone(),
         "admission-record" => admission_record(request)?,
+        "prepare-launch" => prepare_launch(request)?,
         "occupancy" => occupancy(request),
         "places" => json!(writer_places(
             &request["profile"],
@@ -276,18 +292,59 @@ pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
     })
 }
 
+/// Write the supervisor's private request using the identity and roster returned by admission.
+fn prepare_launch(request: &Value) -> Result<Value, String> {
+    use pg_worker_core::run::{
+        record::{new_run_id, run_dir},
+        record_io::atomic_write_private,
+    };
+
+    let state = Path::new(request["state"].as_str().ok_or("missing admission state")?);
+    let card = &request["card"];
+    let run = card["admission_run_id"]
+        .as_str()
+        .map_or_else(new_run_id, str::to_owned);
+    let directory = run_dir(state, &run).map_err(|error| error.to_string())?;
+    let mut record = request["record"].clone();
+    let fields = record.as_object_mut().ok_or("missing launch record")?;
+    fields.insert("run_id".into(), json!(run));
+    fields.insert(
+        "item_keys".into(),
+        card.get("item_keys").cloned().unwrap_or_else(|| json!([])),
+    );
+    let mut saved = json!({
+        "record": record,
+        "card": card,
+        "prompt": request["prompt"],
+        "record_path": directory.join("record.json"),
+    });
+    if !request["cargo_build"].is_null() {
+        saved["cargo_build"] = request["cargo_build"].clone();
+    }
+    let data = serde_json::to_vec(&saved).map_err(|error| error.to_string())?;
+    atomic_write_private(&directory.join("native-request.json"), &data)
+        .map_err(|error| error.to_string())?;
+    Ok(saved["record"].take())
+}
+
 /// Under the registration lock, return the saved run for an admission that already launched.
+#[cfg(target_os = "linux")]
 fn admission_record(request: &Value) -> Result<Value, String> {
     use pg_worker_core::run::{
         record::run_dir,
         record_file::{read_json, ReadError},
     };
 
-    let Some(id) = request["card"]["admission_run_id"].as_str() else {
+    let state = Path::new(request["state"].as_str().ok_or("missing admission state")?);
+    let Some(id) = crate::native_writer_host::saved_batch_launch(
+        state,
+        &request["card"],
+        request["prompt"].as_str().ok_or("missing batch prompt")?,
+    )?
+    else {
         return Ok(Value::Null);
     };
-    let state = Path::new(request["state"].as_str().ok_or("missing admission state")?);
-    let path = run_dir(state, id)
+    let path = run_dir(state, &id)
         .map_err(|error| error.to_string())?
         .join("record.json");
     match read_json(&path) {
@@ -295,6 +352,12 @@ fn admission_record(request: &Value) -> Result<Value, String> {
         Err(ReadError::Missing) => Ok(Value::Null),
         _ => Err("invalid admission run record".into()),
     }
+}
+
+/// Platforms without native batch claims have no saved batch registration.
+#[cfg(not(target_os = "linux"))]
+fn admission_record(_: &Value) -> Result<Value, String> {
+    Ok(Value::Null)
 }
 
 /// JSON bridge for the Python dispatch boundary.
@@ -322,6 +385,37 @@ pub(crate) fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_request_uses_the_admitted_run_and_roster() {
+        let state = tempfile::tempdir().unwrap();
+        for card in [
+            json!({"admission_run_id":"run-claimed", "item_keys":["demo:ONE", "demo:TWO"]}),
+            json!({"item_keys":["demo:LEGACY"]}),
+        ] {
+            let input = json!({
+                "state":state.path(), "card":card, "prompt":"work",
+                "record":{"item_keys":["demo:OLD"], "status":"running"},
+                "cargo_build":{"target":"fixture"},
+            });
+            let record = decision(&input, "prepare-launch").unwrap();
+            let run = record["run_id"].as_str().unwrap();
+            if let Some(claimed) = card["admission_run_id"].as_str() {
+                assert_eq!(run, claimed);
+            } else {
+                assert!(pg_worker_core::run::record::valid_run_id(run));
+            }
+            assert_eq!(record["item_keys"], card["item_keys"]);
+            let directory = state.path().join("runs").join(run);
+            let saved =
+                pg_spawnd::record_file::read_json(&directory.join("native-request.json")).unwrap();
+            assert_eq!(saved["record"], record);
+            assert_eq!(saved["record_path"], json!(directory.join("record.json")));
+            for key in ["card", "prompt", "cargo_build"] {
+                assert_eq!(saved[key], input[key]);
+            }
+        }
+    }
 
     #[test]
     fn writer_places_support_one_writer_per_four_cores_and_six_gib() {

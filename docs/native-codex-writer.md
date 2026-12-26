@@ -118,6 +118,10 @@ process still references the target; without that evidence the target stays for 
 and leaves items open continues in the same session with the remaining keys, with
 up to six continuation turns. A turn with no commit beyond the base runs no gate.
 After two no-commit resumes the run ends exit 7 `no_commit`.
+The writer clears the commit hook receipt at each turn's start. When the last
+commit was refused, a completed turn resumes in the same session with the
+commit prompt and the hook's reason. Harness usage limits retain their own exit
+status. The batch runner saves remaining edits through the staged gates.
 
 Put commands intended for the orchestrator in fenced shell blocks in the status
 file. Supply concrete arguments or a named configuration file. The native worker

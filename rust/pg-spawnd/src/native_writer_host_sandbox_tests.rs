@@ -60,6 +60,38 @@ pub(super) fn fixture_host(dir: &tempfile::TempDir) -> (Host, PathBuf, PathBuf) 
     (host, repo, worktree)
 }
 
+#[test]
+/// A turn starts with an empty hook receipt and can end successfully after a last refusal.
+fn commit_refusal_belongs_to_the_turn_that_wrote_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut host, _, _) = fixture_host(&dir);
+    fs::create_dir(host.record_path.parent().unwrap()).unwrap();
+    let refusal = host.record_path.with_file_name("commit-refusal.json");
+    fs::write(&refusal, r#""earlier turn or foreign fixture""#).unwrap();
+    let turn = dir.path().join("turn");
+    pg_worker_core::executable_test_support::write_private_executable(&turn,
+        "#!/bin/sh\ntest ! -e \"$1\" || exit 99\nprintf '%s\\n' '\"refused staged gate\"' > \"$1\"\nprintf 'SESSION: same-session\\n'\n");
+    let _turn = super::test_seam::install(
+        Some(vec![
+            turn.to_str().unwrap().into(),
+            refusal.to_str().unwrap().into(),
+        ]),
+        None,
+    );
+    assert_eq!(
+        Driver::execute(&mut host, None, "fixture").unwrap(),
+        "same-session"
+    );
+    assert_eq!(
+        host.commit_refusal().unwrap().as_deref(),
+        Some("refused staged gate")
+    );
+    assert_eq!(
+        Driver::execute(&mut host, Some("same-session"), "commit your work").unwrap(),
+        "same-session"
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 /// The run launches a helper with a loader dependency from the selected Python's LIBDIR.

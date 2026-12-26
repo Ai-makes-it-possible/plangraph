@@ -1,6 +1,8 @@
 # Batch step providers
 
-For a placed launch, the launcher claims the ordered items under its authenticated Keeper principal or verifies a claimant and epoch handoff. Timeouts replay the same request key for up to ten minutes. A repeated batch ID on the chosen computer returns the existing run. The `claim` step verifies `chain/admission.json` and the current epochs before work. The serving daemon renews the admitted epochs while a writer, review or pull request is active. It releases the epochs on a merged or refused landing record or an ended run without a head. The daemon uses the same Keeper principal and stores only the claimant name in the admission. Earlier standalone checkpoints retain their original claim format.
+The placed launcher checks its sandbox and writer capacity before claiming the ordered items under its authenticated Keeper principal or verifying a claimant and epoch handoff. A repeated batch ID replays its active admission. Each claim attempt is numbered on disk before the request. Timeouts with an unknown outcome replay that key for up to ten minutes. A confirmed refusal or release lets the next launch use a fresh key, and an unreadable admission names the run and refuses the launch.
+
+The `claim` step verifies `chain/admission.json` and the current epochs before work. The serving daemon releases the admission on a merged or refused landing queue receipt, a launch that could not register, or a writer decision that ended before handing over. It renews claims through a landing handoff and for six hours after the last saved step of an interrupted run. An interruption that expires raises a single alarm naming the run. The daemon uses the same Keeper principal and saves the released disposition. Earlier standalone checkpoints retain their original held-claim format.
 
 The CI classifier receives one JSON object on stdin with `repo`, `head` and `pr`. It must echo that tuple and supply `classification` (`green` or `red`), `run` and `attempt` for the authoritative completed test attempt. The command has a 30-minute bound.
 
@@ -8,7 +10,7 @@ The train provider receives `repo`, `batch_key`, `head`, `pr`, `run` and `attemp
 
 Use audited, absolute provider executables pinned by the admitted card. The command consumes their receipts. Provider deployment and feeder rollout are separate work.
 
-The worktree step checks the 5 GB native writer floor before and after creation. It reserves the lane at the admitted base on the forge with an absence lease and the base's green receipt. Only a fresh branch creation or the branch head in this run's saved admission permits the writer to start.
+The worktree step checks the 5 GB native writer floor before and after creation. It records the intended head before reserving the lane on the forge with an absence lease and the base's green receipt. After interruption it verifies the registered detached worktree and reuses the reservation when the forge still advertises the intended head and its receipt.
 Reservation reads Git's porcelain report to confirm creation. Routine lane publication pushes the accepted head and receipt atomically.
 
 A Keeper claim collision at launch reports the held item, the claimant and the epoch, with `run not known yet` when the Keeper claim is the only evidence of the winner.

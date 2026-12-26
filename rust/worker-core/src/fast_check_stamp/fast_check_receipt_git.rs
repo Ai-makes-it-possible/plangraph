@@ -31,12 +31,19 @@ fn two_hosts_racing_the_same_lane_get_one_new_ref() {
             let base = &base;
             let barrier = &barrier;
             scope.spawn(move || {
-                reserve_lane(root, base, branch, None, |args| {
-                    if args.contains(&"push") {
-                        barrier.wait();
-                    }
-                    git(root, args).map_err(|error| error.to_string())
-                })
+                reserve_lane(
+                    root,
+                    base,
+                    branch,
+                    None,
+                    || Ok(()),
+                    |args| {
+                        if args.contains(&"push") {
+                            barrier.wait();
+                        }
+                        git(root, args).map_err(|error| error.to_string())
+                    },
+                )
             })
         });
         contenders.map(|result| result.join().unwrap())
@@ -45,6 +52,61 @@ fn two_hosts_racing_the_same_lane_get_one_new_ref() {
     assert_ne!(one.is_ok(), two.is_ok(), "{one:?} {two:?}");
     assert!(one.err().or_else(|| two.err()).unwrap().contains(branch));
     assert_eq!(git(&forge, &["rev-parse", branch]).unwrap(), base);
+}
+
+#[test]
+/// Persist intent before the real push and recover when its acknowledgement is lost.
+fn a_lost_reservation_reply_can_resume_only_the_intended_head() {
+    let (dir, head) = repo();
+    let root = dir.path();
+    let remote = tempfile::tempdir().unwrap();
+    git(remote.path(), &["init", "-q", "--bare"]).unwrap();
+    git(
+        root,
+        &["remote", "add", "origin", remote.path().to_str().unwrap()],
+    )
+    .unwrap();
+    publish(root, &head, &[check("fmt", 0)]).unwrap();
+    let lane = "refs/heads/lane/x";
+    let intent = root.join("intent");
+    let run = |args: &[&str]| git(root, args).map_err(|error| error.to_string());
+    let error = reserve_lane(
+        root,
+        &head,
+        lane,
+        None,
+        || std::fs::write(&intent, &head).map_err(|error| error.to_string()),
+        |args| {
+            if args.contains(&"push") {
+                assert_eq!(std::fs::read_to_string(&intent).unwrap(), head);
+                run(args)?;
+                return Err("lost push reply".into());
+            }
+            run(args)
+        },
+    )
+    .unwrap_err();
+    assert!(error.contains("lost push reply"), "{error}");
+    let saved = std::fs::read_to_string(intent).unwrap();
+    reserve_lane(
+        root,
+        &head,
+        lane,
+        Some(&saved),
+        || panic!("already saved"),
+        run,
+    )
+    .unwrap();
+    git(remote.path(), &["update-ref", lane, &tip(root, &head)]).unwrap();
+    assert!(reserve_lane(
+        root,
+        &head,
+        lane,
+        Some(&saved),
+        || panic!("already saved"),
+        run
+    )
+    .is_err());
 }
 
 #[test]

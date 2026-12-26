@@ -66,14 +66,18 @@ empty one, records the host's current watermark. Top-level adapter failures
 carry their reported reason in PS and the daemon log.
 Installed queries and MCP read this projection while the daemon owns it.
 An immediate result can show `unknown` until the daemon publishes a valid page.
-A standalone query can advance the cursor within its own 15-second ceiling.
+A standalone query uses its own cursor within a 15-second ceiling. The daemon
+waits for any current standalone reader to release the polling lock.
 Origin receipts remain quarantined while awaiting valid owner evidence.
-A terminal owner row settles the local receipt. Its saved end survives an
-outage, and a later legacy round can replace it with a newer owner start.
+A terminal owner row can carry a receipt outstanding status. The result reader and
+daemon fetch the full owner receipt before saving its end, including review output,
+served family and fetch instructions. Its saved end survives an outage, and a
+later legacy round can replace it with a newer owner start.
 Dispatcher cancellations keep priority. Wait and active PS recognize legacy exits.
 The daemon also imports chain files from the bound writer host and retains
-locally written queue and outcome files. A changed chain receipt advances the
-owner journal even if the run status is unchanged.
+locally written queue and outcome files. A failed import keeps the daemon at the
+same page for the next poll. A changed chain receipt advances the owner journal
+even if the run status is unchanged.
 
 Before a configured RSS replacement, the daemon checks local ownership records
 with admission closed. Any unsettled or unreadable record defers the restart.
