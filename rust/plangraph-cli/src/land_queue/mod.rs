@@ -280,6 +280,11 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
         println!("run {} {} {}", row["run"], row["outcome"], row["reason"]);
     }
     println!("unreadable: {}", record["unreadable"]);
+    if ctx.unread.is_empty() {
+        crate::runner::queue::refresh_due(home, env, &mut gh).unwrap_or_else(|error| {
+            eprintln!("land-queue: pool refresh: {}", public(&error, home));
+        });
+    }
     Ok(0)
 }
 
