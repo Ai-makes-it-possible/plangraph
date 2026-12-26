@@ -159,8 +159,8 @@ views. The launcher reports the compatibility reason on stderr. The native
 YAML verbs require a compatible shared library.
 
 `add-dep` and `remove-dep` use the selected profile's URL, credential and
-timeout directly. [Single dependency edits](BATCH.md#change-a-single-dependency)
-shows the required decision flag. The Keeper checks the role of the credential.
+timeout directly. The Keeper checks the role of the credential. Pass the decision
+as `--decision D-ID` or `--decision=D-ID`. [Single dependency edits](BATCH.md#change-a-single-dependency)
 
 ### Router evidence
 

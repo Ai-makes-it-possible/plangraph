@@ -1,13 +1,10 @@
 //! Run both the existing dependency check and the Keeper's live-lease watchdog.
-use crate::{
-    feeder::{Env, SlowKeeper, Transport},
-    site::config::{expand, SiteConfig},
-};
+use crate::feeder::{Env, SlowKeeper, Transport};
 use pg_worker_core::{
     bus_receipt::receipt_id, host_command::capture_with_environment,
     run::record_io::atomic_write_private,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use std::{collections::BTreeSet, fs, path::Path, process::Command, time::Duration};
@@ -15,13 +12,14 @@ use std::{collections::BTreeSet, fs, path::Path, process::Command, time::Duratio
 #[derive(Deserialize)]
 struct Digest {
     idle_claims: Vec<Idle>,
+    next_after: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct Idle {
     key: String,
-    epoch: i64,
-    holder: String,
+    epoch: Option<i64>,
+    holder: Option<String>,
     last_work: Option<i64>,
     idle_hours: Option<f64>,
     action: String,
@@ -53,21 +51,56 @@ pub(super) fn run(args: &[String]) -> i32 {
         eprintln!("claim watchdog: critical-path check failed");
     }
     let env: Env = std::env::vars().collect();
-    let live = (SlowKeeper {
-        env: &env,
-        max_time_secs: 60,
-    })
-    .call("claim_watchdog", Some(json!({"shadow":shadow})))
-    .and_then(|reply| serde_json::from_value(reply).map_err(|_| "invalid live-lease digest".into()))
-    .and_then(|digest| publish(config, digest));
+    let live = scan(config, &env, shadow);
     if let Err(error) = &live {
         eprintln!("claim watchdog: live-lease check failed: {error}");
     }
     i32::from(!critical || live.is_err())
 }
 
+/// Page through bounded observations, publishing each result before requesting more work.
+fn scan(config: &Path, env: &Env, shadow: bool) -> Result<(), String> {
+    let keeper = SlowKeeper {
+        env,
+        max_time_secs: 60,
+    };
+    let mut after = String::new();
+    let mut failed = false;
+    loop {
+        let mut body = json!({"shadow":shadow});
+        if !after.is_empty() {
+            body["after"] = json!(after);
+        }
+        let digest: Digest = serde_json::from_value(keeper.call("claim_watchdog", Some(body))?)
+            .map_err(|_| "invalid live-lease digest")?;
+        if let Err(error) = publish(config, env, &digest) {
+            eprintln!("claim watchdog: {error}");
+            failed = true;
+        }
+        failed |= digest.idle_claims.iter().any(|row| {
+            matches!(
+                row.action.as_str(),
+                "work_unreadable" | "hold_unreadable" | "check_failed"
+            )
+        });
+        let Some(next) = digest.next_after else { break };
+        if next <= after {
+            return Err("claim watchdog cursor did not advance".into());
+        }
+        after = next;
+    }
+    if failed {
+        Err("one or more claim observations or deliveries failed".into())
+    } else {
+        Ok(())
+    }
+}
+
+#[derive(Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+struct Delivery(String, i64, i64, String, #[serde(default)] bool);
+
 /// Render shadow actions regardless of delivery. Persist each recipient's successful dispatch.
-fn publish(config: &Path, digest: Digest) -> Result<(), String> {
+fn publish(config: &Path, env: &Env, digest: &Digest) -> Result<(), String> {
     println!(
         "{}",
         json!({"claim_watchdog":"scan","idle_claims":digest.idle_claims.len()})
@@ -85,16 +118,10 @@ fn publish(config: &Path, digest: Digest) -> Result<(), String> {
     let home = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
         .ok_or("HOME is unset")?;
-    let site = SiteConfig::load(&home)?;
-    let bus = site
-        .paths
-        .fleet_msg
-        .as_ref()
-        .map(|path| expand(&home, path))
-        .unwrap_or_else(|| expand(&home, &site.paths.checkout).join("tools/fleet-msg"));
+    let bus = crate::fleet_client::path(&home, env)?;
     let state = config.with_file_name("claim-watchdog.json");
     let _lock = crate::atomic::try_lock(&state).map_err(|_| "claim watchdog delivery is busy")?;
-    let mut delivered: BTreeSet<(String, i64, i64, String)> = match fs::read(&state) {
+    let mut delivered: BTreeSet<Delivery> = match fs::read(&state) {
         Ok(bytes) => {
             serde_json::from_slice(&bytes).map_err(|_| "invalid claim watchdog delivery state")?
         }
@@ -106,18 +133,40 @@ fn publish(config: &Path, digest: Digest) -> Result<(), String> {
         let observed = row.last_work.ok_or("missing claim work timestamp")?;
         let last_work =
             chrono::DateTime::from_timestamp(observed, 0).ok_or("invalid claim work timestamp")?;
-        let text = format!(
-            "{} epoch {} has renewed without work since {}",
-            row.key,
-            row.epoch,
-            last_work.to_rfc3339()
-        );
-        for recipient in BTreeSet::from(["routing", row.holder.as_str()]) {
-            let entry = (row.key.clone(), row.epoch, observed, recipient.to_owned());
+        let epoch = row.epoch.ok_or("missing claim epoch")?;
+        let holder = row.holder.as_deref().ok_or("missing claim holder")?;
+        let released = row.action == "released";
+        let (kind, text) = if released {
+            (
+                "claim_watchdog_release",
+                format!(
+                    "{} epoch {epoch} was released after {:.2}h idle despite renewal",
+                    row.key,
+                    row.idle_hours.ok_or("missing claim idle hours")?
+                ),
+            )
+        } else {
+            (
+                "claim_watchdog",
+                format!(
+                    "{} epoch {epoch} has renewed without work since {}",
+                    row.key,
+                    last_work.to_rfc3339()
+                ),
+            )
+        };
+        for recipient in BTreeSet::from(["routing", holder]) {
+            let entry = Delivery(
+                row.key.clone(),
+                epoch,
+                observed,
+                recipient.to_owned(),
+                released,
+            );
             if delivered.contains(&entry) {
                 continue;
             }
-            let identity = serde_json::to_vec(&("claim_watchdog", &entry))
+            let identity = serde_json::to_vec(&(kind, (&row.key, epoch, observed, recipient)))
                 .map_err(|_| "invalid claim alert identity")?;
             let digest = format!("{:x}", Sha256::digest(identity));
             let result = capture_with_environment(
@@ -141,7 +190,7 @@ fn publish(config: &Path, digest: Digest) -> Result<(), String> {
                 refused.push(format!("{} to {recipient}", row.key));
                 continue;
             }
-            delivered.retain(|(key, _, _, name)| key != &row.key || name != recipient);
+            delivered.retain(|old| old.0 != row.key || old.3 != recipient || old.4 != released);
             delivered.insert(entry);
             let bytes = serde_json::to_vec(&delivered)
                 .map_err(|_| "cannot encode claim watchdog delivery")?;

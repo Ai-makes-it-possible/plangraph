@@ -7,6 +7,8 @@ use serde_json::{json, Value};
 const START: i64 = 1_800_000_000;
 const KEY: &str = "demo:LAMPS";
 
+mod episodes;
+
 /// Set the fixture's clock without altering timers or elapsed time on the host.
 fn clock<'py>(py: &'py Python, fixture: &Fixture<'py>) -> Object<'py> {
     let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
@@ -49,6 +51,25 @@ fn claim_activity_heartbeat_batch_reports_renewed_idle_claims_through_normal_ver
     assert_eq!(renewed["results"][0]["epoch"], *epoch);
     assert_eq!(renewed["results"][1]["error"], "not_found");
     assert!(renewed["results"][1].get("idle_hours").is_none());
+    super::super::claim_activity::install_text(&py).unwrap();
+    let rendered = py
+        .module("plangraph.keeper.fmt")
+        .unwrap()
+        .method(
+            "result_text",
+            &[
+                &py.text("heartbeat_batch").unwrap(),
+                &py.json(&renewed).unwrap(),
+            ],
+        )
+        .unwrap();
+    let rendered = py.decode(&rendered).unwrap();
+    let (idle, refused) = rendered.split_once('\n').unwrap();
+    assert!(idle.ends_with(" idle 3.00h"), "{rendered}");
+    assert!(
+        refused.starts_with("demo:UNKNOWN refused not_found:") && !refused.contains(" idle "),
+        "{rendered}"
+    );
 
     fixture
         .call(
@@ -132,6 +153,14 @@ fn watchdog_fixture<'py>(py: &'py Python, fixture: &Fixture<'py>) -> Object<'py>
         &["commit", "-q", "--allow-empty", "-m", "Base"],
         START - 1,
     );
+    let track = repo.join("track");
+    std::fs::create_dir(&track).unwrap();
+    git(&track, &["init", "-q", "-b", "main"], START - 1);
+    git(
+        &track,
+        &["commit", "-q", "--allow-empty", "-m", "Track base"],
+        START - 1,
+    );
     let context = fixture.store.attr("ctx").unwrap();
     let adapter = py
         .module("plangraph.keeper.evidence_git")
@@ -142,7 +171,10 @@ fn watchdog_fixture<'py>(py: &'py Python, fixture: &Fixture<'py>) -> Object<'py>
         .set(
             "git",
             &adapter
-                .call(&[&py.json(&json!({"demo":repo})).unwrap()], &[])
+                .call(
+                    &[&py.json(&json!({"demo":repo,"demo/fixture":track})).unwrap()],
+                    &[],
+                )
                 .unwrap(),
         )
         .unwrap();
@@ -195,6 +227,7 @@ fn claim_activity_watchdog_uses_current_epoch_and_commits_one_release_incident()
         .unwrap();
     let epoch = &claim["epoch"];
     let decisions = watchdog_fixture(&py, &fixture);
+    fixture.sql("UPDATE items SET track='fixture' WHERE key='demo:LAMPS'");
     fixture
         .call("set_priority", "router", &[json!(KEY), json!(10)])
         .unwrap();
@@ -218,14 +251,27 @@ fn claim_activity_watchdog_uses_current_epoch_and_commits_one_release_incident()
         .unwrap_err()
         .starts_with("forbidden:"));
 
-    let repo = fixture.root.path();
+    let repo = fixture.root.path().join("track");
+    let unrelated = fixture.root.path().join("message");
+    std::fs::write(&unrelated, "x".repeat(1_100_000)).unwrap();
     git(
-        repo,
+        &repo,
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-F",
+            unrelated.to_str().unwrap(),
+        ],
+        START + 10_800,
+    );
+    git(
+        &repo,
         &["switch", "-q", "-c", "another-lane"],
         START + 10_800,
     );
     git(
-        repo,
+        &repo,
         &[
             "commit",
             "-q",
@@ -233,9 +279,9 @@ fn claim_activity_watchdog_uses_current_epoch_and_commits_one_release_incident()
             "-m",
             "Work\n\nPlan-Item: demo:LAMPS",
         ],
-        START + 10_800,
+        START + 10_900,
     );
-    git(repo, &["switch", "-q", "main"], START + 10_800);
+    git(&repo, &["switch", "-q", "main"], START + 10_800);
     assert_eq!(
         watchdog(&py, &fixture, "router", false).unwrap()["idle_claims"],
         json!([])
@@ -246,14 +292,39 @@ fn claim_activity_watchdog_uses_current_epoch_and_commits_one_release_incident()
         .unwrap()
         .to_rfc3339();
     let hold =
-        format!("| D-1 | demo | HOLD idle-claim {KEY} {epoch} {expiry} | routing | review |");
+        format!("| D-1 | demo | `HOLD idle-claim {KEY} {epoch} {expiry}` | routing | review |");
     decisions
         .set("return_value", &py.json(&json!({"D-1":[hold]})).unwrap())
         .unwrap();
     let held = watchdog(&py, &fixture, "router", false).unwrap();
     assert_eq!(held["idle_claims"][0]["action"], "held");
     assert_eq!(fixture.show(KEY)["state"], "claimed");
-    decisions.set("return_value", &py.dict().unwrap()).unwrap();
+    let malformed =
+        format!("| D-1 | demo | HOLD idle-claim {KEY} old {expiry} | routing | review |");
+    decisions
+        .set(
+            "return_value",
+            &py.json(&json!({"D-1":[malformed]})).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        watchdog(&py, &fixture, "router", false).unwrap()["idle_claims"][0]["action"],
+        "hold_unreadable"
+    );
+    let expired = chrono::DateTime::from_timestamp(START + 8 * 3600, 0)
+        .unwrap()
+        .to_rfc3339();
+    let expired =
+        format!("| D-1 | demo | HOLD idle-claim {KEY} {epoch} {expired} | routing | review |");
+    let other_epoch =
+        format!("| D-2 | demo | HOLD idle-claim {KEY} 0 {expiry} | routing | review |");
+    decisions
+        .set(
+            "return_value",
+            &py.json(&json!({"D-1":[expired],"D-2":[other_epoch]}))
+                .unwrap(),
+        )
+        .unwrap();
     let shadow = watchdog(&py, &fixture, "router", true).unwrap();
     assert_eq!(shadow["idle_claims"][0]["action"], "would_release");
     assert_eq!(shadow["idle_claims"][0]["alert"], false);
@@ -285,7 +356,8 @@ fn claim_activity_watchdog_uses_current_epoch_and_commits_one_release_incident()
         .call(&[], &[("side_effect", &failure)])
         .unwrap();
     fixture.store.set("_record_claim_train", &failing).unwrap();
-    assert!(watchdog(&py, &fixture, "router", false).is_err());
+    let failed = watchdog(&py, &fixture, "router", false).unwrap();
+    assert_eq!(failed["idle_claims"][0]["action"], "check_failed");
     assert_eq!(fixture.show(KEY)["state"], "claimed");
     assert_eq!(fixture.text_of("SELECT CAST(COUNT(*) AS TEXT) FROM events WHERE key='demo:LAMPS' AND type='incident_appended'"), "0");
     fixture.store.set("_record_claim_train", &original).unwrap();
@@ -293,6 +365,22 @@ fn claim_activity_watchdog_uses_current_epoch_and_commits_one_release_incident()
     let released = watchdog(&py, &fixture, "router", false).unwrap();
     assert_eq!(released["idle_claims"][0]["action"], "released");
     assert_eq!(fixture.show(KEY)["state"], "open");
+    let payload: Value = serde_json::from_str(
+        &fixture.text_of("SELECT payload FROM events WHERE key='demo:LAMPS' AND type='released'"),
+    )
+    .unwrap();
+    let track_base = std::process::Command::new("git")
+        .current_dir(&repo)
+        .args(["rev-parse", "main"])
+        .output()
+        .unwrap();
+    assert!(track_base.status.success());
+    assert_eq!(
+        payload["bases"]["demo/fixture"],
+        String::from_utf8(track_base.stdout).unwrap().trim()
+    );
+    assert_eq!(payload["base"], payload["bases"]["demo"]);
+    assert_ne!(payload["base"], payload["bases"]["demo/fixture"]);
     assert_eq!(fixture.text_of("SELECT CAST(COUNT(*) AS TEXT) FROM events WHERE key='demo:LAMPS' AND type='incident_appended'"), "1");
     assert_eq!(
         watchdog(&py, &fixture, "router", false).unwrap()["idle_claims"],

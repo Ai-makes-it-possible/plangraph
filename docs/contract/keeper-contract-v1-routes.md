@@ -28,6 +28,8 @@ Any role. `200 {name, role, projects[], family|null}` [WhoAmI]. The native daemo
 adds `project_rights` and `legacy_read_mode` for ordinary L1, worker and reader
 identities. The legacy report lists each project's sorted rights and provenance.
 `route_policy` means each route retains its existing visibility checks.
+If the identity or rights lookup loses its database connection, the route returns
+`503 unavailable`.
 
 ### `GET /v1/write_context`
 Active writer run token. Query `key=K` defaults to the item bound to the token.
@@ -249,8 +251,22 @@ Errors: `400 bad_state` (not claimed), `403`.
 
 ### `POST /v1/heartbeat`
 Claimant, delegate, or the item's writer run token. `{key, epoch}`.
-`200 {key, epoch, lease_until}` [Claim]; the lease only grows. `400 bad_state`
+`200 {key, epoch, lease_until[, idle_hours]}` [Heartbeat]. The lease only grows. `400 bad_state`
 unless `claimed`.
+
+### `POST /v1/heartbeat_batch`
+Claimant, delegate, or the item's writer run token. `{claims: [{key, epoch}]}`
+returns `200 {results: [...]}` in request order. Each successful row uses
+[Heartbeat]. A refused row contains `{key, error, msg}`.
+The native Keeper includes `idle_hours` on successful renewals after two hours
+without observed work in the current claim window.
+
+### `POST /v1/claim_watchdog`
+Native Keeper only. A router sends `{shadow?, after?}` [ClaimWatchdogRequest]
+and receives `200 {idle_claims, next_after?}` [ClaimWatchdogPage]. Pass
+`next_after` back as `after` to scan the next page. The configured routing
+principal is required for enabled effects. `shadow: true` suppresses alerts
+and releases. An incomplete claim observation is reported in its own row.
 
 ### `POST /v1/release`
 Claimant or router. `{key, epoch}`. `200 {key}` [KeyOnly]; the item is `open`.

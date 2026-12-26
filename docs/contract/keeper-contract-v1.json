@@ -31,7 +31,7 @@
     {"method": "POST", "path": "/v1/set_priority", "roles": ["router"], "request": "SetPriority", "response": "Priority"},
     {"method": "POST", "path": "/v1/claim", "roles": ["l1", "worker"], "request": "ClaimBody", "response": "Claim"},
     {"method": "POST", "path": "/v1/delegate", "roles": ["claimant"], "request": "DelegateBody", "response": "Delegate"},
-    {"method": "POST", "path": "/v1/heartbeat", "roles": ["claimant", "delegate", "run_token_writer"], "request": "Fenced", "response": "Claim"},
+    {"method": "POST", "path": "/v1/heartbeat", "roles": ["claimant", "delegate", "run_token_writer"], "request": "Fenced", "response": "Heartbeat"},
     {"method": "POST", "path": "/v1/release", "roles": ["claimant", "router"], "request": "Fenced", "response": "KeyOnly"},
     {"method": "POST", "path": "/v1/add_evidence", "roles": ["claimant", "delegate", "run_token_writer", "project_l1_merged_open_deploy", "project_worker_merged_open_deploy"], "request": "AddEvidence", "response": "Evidence"},
     {"method": "POST", "path": "/v1/add_evidence_router", "roles": ["router"], "request": "AddEvidenceRouter", "response": "Evidence"},
@@ -57,7 +57,8 @@
     {"method": "GET", "path": "/v1/undeployed", "roles": ["router", "system", "l1", "worker", "reviewer"], "response": "Undeployed", "query": ["project", "host", "unit"]},
     {"method": "POST", "path": "/v1/part_review_context", "roles": ["spawner"], "request": "KeyOnly", "response": "PartReviewContext", "note": "configured dispatcher; own project only"},
     {"method": "POST", "path": "/v1/part_review_reconcile", "roles": ["spawner"], "request": "PartReviewRequest", "response": "PartReviewReceipt", "note": "configured dispatcher; own project only"},
-    {"method": "POST", "path": "/v1/part_review_receipts", "roles": ["router", "spawner", "system"], "request": "PartReviewWindow", "response": "PartReviewCoverage", "note": "requires configured reconciliation and all-project access"}
+    {"method": "POST", "path": "/v1/part_review_receipts", "roles": ["router", "spawner", "system"], "request": "PartReviewWindow", "response": "PartReviewCoverage", "note": "requires configured reconciliation and all-project access"},
+    {"method": "POST", "path": "/v1/claim_watchdog", "roles": ["router"], "request": "ClaimWatchdogRequest", "response": "ClaimWatchdogPage", "note": "enabled effects require the configured routing principal"}
   ],
   "$defs": {
     "DeploymentState": {"type": "object", "properties": {"version": {"const": 1}, "disposition": {"enum": ["unknown", "nothing_to_deploy", "pending", "deployed"]}, "landing": {"type": "array"}, "duties": {"type": "array"}, "reason": {"type": ["string", "null"]}, "close_seq": {"type": "integer"}}, "required": ["version", "disposition", "landing", "duties"]},
@@ -142,6 +143,16 @@
     "EditResult": {"type": "object", "properties": {"key": {"type": "string"}, "spec_notices": {"type": "array", "items": {"$ref": "#/$defs/SpecNotice"}}}, "required": ["key"]},
     "KeyOnly": {"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"]},
     "Claim": {"type": "object", "properties": {"key": {"type": "string"}, "epoch": {"type": "integer"}, "lease_until": {"type": "string"}}, "required": ["key", "epoch", "lease_until"]},
+    "Heartbeat": {"type": "object", "properties": {"key": {"type": "string"}, "epoch": {"type": "integer"}, "lease_until": {"type": "string"}, "idle_hours": {"type": "number", "minimum": 2}}, "required": ["key", "epoch", "lease_until"]},
+    "ClaimWatchdogRequest": {"type": "object", "properties": {"shadow": {"type": "boolean"}, "after": {"type": "string"}}, "additionalProperties": false},
+    "ClaimWatchdogPage": {"type": "object", "required": ["idle_claims"], "properties": {
+      "next_after": {"type": "string"},
+      "idle_claims": {"type": "array", "items": {"type": "object", "required": ["key", "action", "alert"], "properties": {
+        "key": {"type": "string"}, "epoch": {"type": "integer"}, "holder": {"type": "string"},
+        "action": {"enum": ["idle", "held", "would_release", "released", "work_unreadable", "hold_unreadable", "check_failed"]}, "alert": {"type": "boolean"},
+        "last_work": {"type": ["integer", "null"]}, "idle_hours": {"type": ["number", "null"], "minimum": 2}
+      }}}
+    }},
     "Delegate": {"type": "object", "properties": {"key": {"type": "string"}, "delegate": {"type": "string"}}, "required": ["key", "delegate"]},
     "Priority": {"type": "object", "properties": {"key": {"type": "string"}, "priority": {"type": "integer"}}, "required": ["key", "priority"]},
     "Evidence": {"type": "object", "properties": {"key": {"type": "string"}, "kind": {"type": "string"}, "verified": {"type": "boolean"}, "detail": {"type": ["string", "null"]}, "ref": {"type": "object"}}, "required": ["key", "kind", "verified", "ref"]},

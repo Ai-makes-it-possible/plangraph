@@ -19,6 +19,9 @@ use std::{
 };
 
 const VERB: &str = "claim_watchdog";
+const CLAIM_BUDGET: Duration = Duration::from_secs(8);
+const PAGE_BUDGET: Duration = Duration::from_secs(40);
+const PAGE_SIZE: libc::c_long = 250;
 static WATCH: MethodDef = method(c"native_claim_watchdog", watch);
 
 #[derive(Default, Deserialize)]
@@ -34,6 +37,8 @@ struct Policy {
 struct Request {
     #[serde(default)]
     shadow: bool,
+    #[serde(default)]
+    after: String,
 }
 
 /// Register a controller-only operation through the existing Store audit transport.
@@ -70,7 +75,13 @@ unsafe extern "C" fn watch(policy: Raw, args: Raw) -> Raw {
         let settings: Policy = policy.decode_json()?;
         let request: Request = match args.tuple_at(2)?.decode_json() {
             Ok(request) => request,
-            Err(_) => return refused(py, "validation", "expected only an optional boolean shadow"),
+            Err(_) => {
+                return refused(
+                    py,
+                    "validation",
+                    "expected optional boolean shadow and string after",
+                )
+            }
         };
         if store
             .attr("_require_role")?
@@ -92,28 +103,30 @@ unsafe extern "C" fn watch(policy: Raw, args: Raw) -> Raw {
             py,
             &store,
             &principal,
+            &request.after,
             settings.alerts && trusted && !request.shadow,
             settings.release && trusted && !request.shadow,
         )?;
-        py.json(&json!({"idle_claims": report})).map(Some)
+        py.json(&report).map(Some)
     })
 }
 
-/// Scan one bounded pass. A failed ref or decision observation leaves the claim held.
-fn evaluate<'py>(
-    py: &'py Python,
-    store: &Object<'py>,
-    principal: &Object<'py>,
+/// Give each candidate a full I/O budget and resume on the first unvisited key in the next page.
+fn evaluate(
+    py: &Python,
+    store: &Object<'_>,
+    principal: &Object<'_>,
+    after: &str,
     alert: bool,
     apply: bool,
-) -> Result<Vec<Value>> {
-    let now = current_time(py, store)?.1;
-    let deadline = Instant::now() + Duration::from_secs(8);
+) -> Result<Value> {
+    let deadline = Instant::now() + PAGE_BUDGET;
     let rows = query(
         py,
         store,
-        "SELECT key FROM items WHERE state='claimed' AND lease_until IS NOT NULL ORDER BY key",
-        &[],
+        "SELECT key FROM items WHERE state='claimed' AND lease_until IS NOT NULL AND key>?
+         ORDER BY key LIMIT ?",
+        &[&py.text(after)?, &py.int(PAGE_SIZE + 1)?],
     )?
     .method("fetchall", &[])?;
     let count: libc::c_long = py
@@ -121,56 +134,98 @@ fn evaluate<'py>(
         .method("len", &[&rows])?
         .decode_json()?;
     let mut report = Vec::new();
+    let mut after = after.to_owned();
     for index in 0..count {
+        if index == PAGE_SIZE
+            || (index > 0 && deadline.saturating_duration_since(Instant::now()) < CLAIM_BUDGET)
+        {
+            return Ok(json!({"idle_claims":report,"next_after":after}));
+        }
         let key = rows
             .method("__getitem__", &[&py.int(index)?])?
             .method("__getitem__", &[&py.int(0)?])?;
-        let item = store.method("_get_or_refuse", &[&key])?;
-        let claim: Claim = item.decode_json()?;
-        let Some(facts) = activity(py, store, &claim, now)? else {
-            if claim.live(now) {
-                report.push(
-                    json!({"key":claim.key,"holder":claim.claimed_by,"epoch":claim.epoch,
-                    "last_work":null,"idle_hours":null,"alert":false,"action":"work_unreadable"}),
-                );
+        after = py.decode(&key)?;
+        match check_claim(py, store, principal, &key, alert, apply) {
+            Ok(Some(row)) => report.push(row),
+            Ok(None) => {}
+            Err(_) => {
+                py.clear_exception();
+                report.push(json!({"key":after,"action":"check_failed","alert":false}));
             }
-            continue;
-        };
-        let Some(idle) = facts.idle(now).filter(|_| claim.live(now)) else {
-            continue;
-        };
-        let mut row = json!({"key":claim.key,"holder":claim.claimed_by,"epoch":claim.epoch,
-            "last_work":facts.last_work,"idle_hours":idle as f64 / 3600.0,"alert":false});
-        let scanned = refs::observe(py, store, &claim, facts.acquired, now, deadline);
-        let Ok(scanned) = scanned else {
-            row["action"] = json!("work_unreadable");
-            report.push(row);
-            continue;
-        };
-        let mut decided = None;
-        if transaction(py, store, || {
-            if store
-                .attr("_check_principal")?
-                .call_preserving_error(&[principal], || Ok(()))?
-                .is_none()
-            {
-                return Ok(None);
-            }
-            decided = settle(
-                py, store, principal, &claim, facts, &scanned, &mut row, alert, apply,
-            )?;
-            Ok(Some(()))
-        })?
-        .is_none()
-        {
-            return Err("claim watchdog transaction refused".into());
-        }
-        if let Some(action) = decided {
-            row["action"] = json!(action);
-            report.push(row);
         }
     }
-    Ok(report)
+    Ok(json!({"idle_claims":report}))
+}
+
+/// Observe external work and decisions without using the Store outside the request lock.
+fn check_claim<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    principal: &Object<'py>,
+    key: &Object<'py>,
+    alert: bool,
+    apply: bool,
+) -> Result<Option<Value>> {
+    let now = current_time(py, store)?.1;
+    let item = store.method("_get_or_refuse", &[key])?;
+    let claim: Claim = item.decode_json()?;
+    if !claim.live(now) {
+        return Ok(None);
+    }
+    let mut row = json!({"key":claim.key,"holder":claim.claimed_by,"epoch":claim.epoch,
+        "last_work":null,"idle_hours":null,"alert":false});
+    let Some(facts) = activity(py, store, &claim)? else {
+        row["action"] = json!("work_unreadable");
+        return Ok(Some(row));
+    };
+    let Some(idle) = facts.idle(now) else {
+        return Ok(None);
+    };
+    row["last_work"] = json!(facts.last_work);
+    row["idle_hours"] = json!(idle as f64 / 3600.);
+    let git = store.method("_adapter", &[&py.text("git")?])?;
+    let decisions = (idle >= RELEASE_SECONDS && claim.high_priority())
+        .then(|| store.method("_adapter", &[&py.text("decisions")?]))
+        .transpose()?;
+    let unlocked = py
+        .module("plangraph.keeper.timing")?
+        .method("outside_request_lock", &[])?;
+    let scanned = py.with(&unlocked, |_| {
+        refs::observe(
+            py,
+            &git,
+            &item,
+            &claim,
+            facts.acquired,
+            Instant::now() + CLAIM_BUDGET,
+            || decisions.as_ref().map(|adapter| held(py, adapter, &claim)),
+        )
+    });
+    let Ok(scanned) = scanned else {
+        row["action"] = json!("work_unreadable");
+        return Ok(Some(row));
+    };
+    let mut decided = None;
+    if transaction(py, store, || {
+        if store
+            .attr("_check_principal")?
+            .call_preserving_error(&[principal], || Ok(()))?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        decided = settle(py, store, principal, &claim, facts, &scanned, apply)?;
+        Ok(Some(()))
+    })?
+    .is_none()
+    {
+        return Err("claim watchdog transaction refused".into());
+    }
+    Ok(decided.map(|action| {
+        row["action"] = json!(action);
+        row["alert"] = json!(alert && action != "work_unreadable");
+        row
+    }))
 }
 
 /// Keep the watchdog's clock and the incident's timestamp on the Store's clock.
@@ -181,8 +236,7 @@ fn current_time<'py>(py: &'py Python, store: &Object<'py>) -> Result<(Object<'py
     Ok((now, seconds))
 }
 
-/// Recheck claim activity, refs and holds in the same transaction as an idle release.
-#[allow(clippy::too_many_arguments)]
+/// Recheck the observed claim and its ledger after reacquiring the lock, before any write.
 fn settle<'py>(
     py: &'py Python,
     store: &Object<'py>,
@@ -190,8 +244,6 @@ fn settle<'py>(
     seen: &Claim,
     facts: Activity,
     scanned: &refs::Observation,
-    row: &mut Value,
-    alert: bool,
     apply: bool,
 ) -> Result<Option<&'static str>> {
     let key = py.text(&seen.key)?;
@@ -200,13 +252,14 @@ fn settle<'py>(
     let (now, clock) = current_time(py, store)?;
     if claim.epoch != seen.epoch
         || claim.claimed_by != seen.claimed_by
+        || claim.delegate != seen.delegate
+        || claim.project != seen.project
+        || claim.track != seen.track
+        || claim.priority != seen.priority
         || !claim.live(clock)
-        || activity(py, store, &claim, clock)? != Some(facts)
+        || activity(py, store, &claim)? != Some(facts)
     {
         return Ok(None);
-    }
-    if !refs::still_pinned(py, store, &claim, scanned).unwrap_or(false) {
-        return Ok(Some("work_unreadable"));
     }
     let epoch = py.text(&claim.epoch.to_string())?;
     let mut new_work = false;
@@ -228,26 +281,27 @@ fn settle<'py>(
     let Some(idle) = facts.idle(clock) else {
         return Ok(None);
     };
-    row["alert"] = json!(alert);
     if idle < RELEASE_SECONDS || !claim.high_priority() {
         return Ok(Some("idle"));
     }
-    match refs::bounded(py, scanned.deadline, || held(py, store, &claim, clock)) {
-        Ok(true) => return Ok(Some("held")),
-        Err(_) => return Ok(Some("hold_unreadable")),
-        Ok(false) if !apply => return Ok(Some("would_release")),
-        Ok(false) => {}
-    }
-    if !refs::still_pinned(py, store, &claim, scanned).unwrap_or(false) {
-        return Ok(Some("work_unreadable"));
+    match &scanned.hold {
+        Some(Ok(Some(expiry))) if *expiry > clock => return Ok(Some("held")),
+        Some(Ok(_)) if !apply => return Ok(Some("would_release")),
+        Some(Ok(_)) => {}
+        Some(Err(_)) => return Ok(Some("hold_unreadable")),
+        None => return Ok(Some("idle")),
     }
     let reason = format!(
         "Claim epoch {} released after {:.2}h idle despite renewal",
         claim.epoch,
         idle as f64 / 3600.
     );
-    let payload =
-        json!({"reason":reason,"base":scanned.base(),"bases":{(&claim.project):scanned.base()}});
+    let git = store.method("_adapter", &[&py.text("git")?])?;
+    if !scanned.still_pinned(py, &git, &item, &claim) {
+        return Ok(Some("work_unreadable"));
+    }
+    let bases = scanned.bases();
+    let payload = json!({"reason":reason,"base":bases[&claim.project],"bases":bases});
     store.method("_assert_unlocked", &[&item])?;
     store.method(
         "_append",
@@ -271,9 +325,8 @@ fn settle<'py>(
     Ok(Some("released"))
 }
 
-/// Inspect active exact holds from the protected decisions adapter. Any read failure fences release.
-fn held(py: &Python, store: &Object<'_>, claim: &Claim, now: i64) -> Result<bool> {
-    let adapter = store.method("_adapter", &[&py.text("decisions")?])?;
+/// Read the latest valid expiry. A malformed hold naming this claim fences release.
+fn held(py: &Python, adapter: &Object<'_>, claim: &Claim) -> Result<Option<i64>> {
     if !adapter.attr_or_none("_from_origin")?.truth()? {
         return Err("protected decision log is unavailable".into());
     }
@@ -288,28 +341,40 @@ fn held(py: &Python, store: &Object<'_>, claim: &Claim, now: i64) -> Result<bool
     let retired: BTreeMap<String, String> =
         module.method("superseded_map", &[&rows])?.decode_json()?;
     let rows: BTreeMap<String, Vec<String>> = rows.decode_json()?;
+    let mut latest = None;
     for (id, lines) in rows {
         if retired.contains_key(&id) {
             continue;
         }
-        let mut matched = false;
         for line in &lines {
             let cell = py.decode(&module.method("_decision_cell", &[&py.text(line)?])?)?;
-            let parts: Vec<_> = cell.split_whitespace().collect();
-            if let ["HOLD", "idle-claim", key, epoch, until] = parts.as_slice() {
-                if *key != claim.key || epoch.parse::<i64>().ok() != Some(claim.epoch) {
-                    continue;
-                }
-                let until = seconds(until).ok_or("invalid claim hold expiry")?;
-                matched |= until > now;
+            let parts: Vec<_> = cell
+                .trim()
+                .trim_matches(['`', '*', '_'])
+                .split_whitespace()
+                .map(|part| part.trim_matches(['`', '*']))
+                .collect();
+            let ["HOLD", "idle-claim", key, tail @ ..] = parts.as_slice() else {
+                continue;
+            };
+            if *key != claim.key {
+                continue;
             }
-        }
-        if matched {
+            let [epoch, until] = tail else {
+                return Err("invalid claim hold syntax".into());
+            };
+            let epoch = epoch
+                .parse::<i64>()
+                .map_err(|_| "invalid claim hold epoch")?;
+            if epoch != claim.epoch {
+                continue;
+            }
+            let until = seconds(until).ok_or("invalid claim hold expiry")?;
             if lines.len() != 1 {
                 return Err("ambiguous claim hold decision".into());
             }
-            return Ok(true);
+            latest = latest.max(Some(until));
         }
     }
-    Ok(false)
+    Ok(latest)
 }

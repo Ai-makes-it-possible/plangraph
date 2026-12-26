@@ -5,6 +5,7 @@ use serde::{de::IgnoredAny, Deserialize};
 use serde_json::json;
 
 pub(super) const ID: &str = "keeper.fleet-projection";
+const SNAPSHOT_CAP: u64 = 256 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct Snapshot {
@@ -25,7 +26,7 @@ fn snapshot(ctx: &Context<'_>) -> Result<(String, Snapshot, i64), String> {
     let unreadable = || format!("Keeper snapshot {name} is unreadable");
     let bytes = ctx
         .probe
-        .read_file(&path)
+        .read_file_bounded(&path, SNAPSHOT_CAP)
         .map_err(|_| unreadable())?
         .ok_or_else(unreadable)?;
     let snapshot: Snapshot = serde_json::from_slice(&bytes).map_err(|_| unreadable())?;

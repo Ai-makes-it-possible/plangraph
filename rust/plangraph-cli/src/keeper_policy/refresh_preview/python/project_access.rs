@@ -2,7 +2,6 @@
 use super::{
     batch::{invoke, keywords, method},
     delivery::refused,
-    deployment::query,
     MethodDef, Object, Python, Raw, Result,
 };
 use serde_json::{json, Value};
@@ -76,7 +75,10 @@ unsafe extern "C" fn whoami(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         let mut identity: Value = reply.decode_json()?;
         let store = args.tuple_at(0)?;
         let mut projects = BTreeMap::<String, BTreeSet<&str>>::new();
-        for project in project_column(py, &store, "SELECT DISTINCT project FROM items", &[])? {
+        let Some(project_names) = project_names(py, &store)? else {
+            return Ok(None);
+        };
+        for project in project_names {
             projects.entry(project).or_default().insert("read");
         }
         let memberships: Vec<String> = serde_json::from_value(identity["projects"].clone())
@@ -93,12 +95,17 @@ unsafe extern "C" fn whoami(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         }
         if role == "l1" {
             let name = principal.attr("name")?;
-            for project in project_column(
-                py,
-                &store,
-                "SELECT project FROM apply_grants WHERE principal=?",
-                &[&name],
-            )? {
+            let Some(grants) = store
+                .attr("_grant_projects")?
+                .call_preserving_error(&[&name], || Ok(()))?
+            else {
+                return Ok(None);
+            };
+            let grants: Vec<String> = py
+                .module("builtins")?
+                .method("sorted", &[&grants])?
+                .decode_json()?;
+            for project in grants {
                 projects
                     .entry(project)
                     .or_default()
@@ -115,13 +122,20 @@ unsafe extern "C" fn whoami(original: Raw, args: Raw, kwargs: Raw) -> Raw {
 }
 
 /// Read one project column through the same Store connection as the request.
-fn project_column<'py>(
-    py: &'py Python,
-    store: &Object<'py>,
-    sql: &str,
-    params: &[&Object<'py>],
-) -> Result<Vec<String>> {
-    let rows = query(py, store, sql, params)?.method("fetchall", &[])?;
+fn project_names(py: &Python, store: &Object<'_>) -> Result<Option<Vec<String>>> {
+    let Some(cursor) = store.attr("conn")?.attr("execute")?.call_preserving_error(
+        &[&py.text("SELECT DISTINCT project FROM items")?],
+        || Ok(()),
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(rows) = cursor
+        .attr("fetchall")?
+        .call_preserving_error(&[], || Ok(()))?
+    else {
+        return Ok(None);
+    };
     let count = py
         .module("builtins")?
         .method("len", &[&rows])?
@@ -131,7 +145,8 @@ fn project_column<'py>(
             let row = rows.method("__getitem__", &[&py.int(i)?])?;
             py.decode(&row.method("__getitem__", &[&py.int(0)?])?)
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()
+        .map(Some)
 }
 
 /// Render the optional extension, using the old formatter for the identity line.
@@ -224,8 +239,8 @@ fn scope_refusal<'py>(
         return original.forward_preserving_error(args, || Ok(()));
     };
     let principal = args.tuple_at(0)?;
-    if !roles.contains(&py.decode(&principal.attr("role")?)?.as_str()) || !ordinary(py, &principal)?
-    {
+    let role = py.decode(&principal.attr("role")?)?;
+    if !roles.contains(&role.as_str()) || !ordinary(py, &principal)? {
         return original.forward_preserving_error(args, || Ok(()));
     }
     let project = args.tuple_at(1)?;
@@ -235,11 +250,13 @@ fn scope_refusal<'py>(
     let (kind, error, trace) = py.take_exception()?;
     let expected = py.module("plangraph.keeper.errors")?.attr("Refused")?;
     if kind.value == expected.value && py.decode(&error.attr("code")?)? == "forbidden" {
-        return refused(
-            py,
-            "forbidden",
-            &format!("missing {right} for project {}", py.decode(&project)?),
-        );
+        let project = py.decode(&project)?;
+        let message = if role == "worker" && right == "define_edit" {
+            format!("missing project membership for {project}")
+        } else {
+            format!("missing {right} for project {project}")
+        };
+        return refused(py, "forbidden", &message);
     }
     let transfer = |object: Object<'_>| {
         let raw = object.value;

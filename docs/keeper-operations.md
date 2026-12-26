@@ -925,7 +925,7 @@ The exit status is 1 when a source or a whole renewal call failed.
 `plangraph-claim-heartbeat@.timer` (one instance per profile) runs it every 45 minutes with
 `~/.config/plangraph/claim-heartbeat/PROFILE.env`, which sets `PG_URL`, `PG_TOKEN_FILE` and
 `PLANGRAPH_CLAIM_HEARTBEAT_CONFIG`. Writer sessions are read from the host the unit
-runs on. The separate [renewed-claim watchdog](keeper/crit-path-stall.md#renewed-claims) reports idle epochs in shadow mode by default. No heartbeat instance is enabled by host sync.
+runs on. The separate [renewed-claim watchdog](keeper/crit-path-stall.md#renewed-claims) follows bounded scan pages and reports idle epochs in shadow mode by default. No heartbeat instance is enabled by host sync.
 
 ## A stopped Keeper
 

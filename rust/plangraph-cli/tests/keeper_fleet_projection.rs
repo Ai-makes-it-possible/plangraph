@@ -32,9 +32,19 @@ fn projection_outage_deduplicates_recovers_and_keeps_unreadable_distinct() {
 
     for second in [1, 2, 3] {
         let generated = format!("2026-01-01T00:00:0{second}Z");
+        let description = if second == 1 {
+            "a".repeat(9 * 1024 * 1024)
+        } else {
+            String::new()
+        };
         fs::write(
             &snapshot,
-            json!({"generated":generated,"items":[],"fleet_error":"projection_failed"}).to_string(),
+            json!({
+                "generated": generated,
+                "items": [{"description": description}],
+                "fleet_error": "projection_failed"
+            })
+            .to_string(),
         )
         .unwrap();
         assert!(run().contains("blind=0"));

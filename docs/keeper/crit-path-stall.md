@@ -28,21 +28,25 @@ uses its existing `PG_URL` and `PG_TOKEN_FILE` with a router credential. The
 native Keeper handles `POST /v1/claim_watchdog` through its authenticated writer.
 `--shadow` forces a readout of the decisions and suppresses sends and releases.
 
-The watchdog reports renewed, live claims after two hours from acquisition or
-the most recent work in that epoch. The work record uses attributed evidence,
-incidents, definition updates, spawner runs and verified `Plan-Item` trailers on
-the registered repository's lane refs. A renewal updates the lease and records
-its epoch in the same transaction. The watchdog reports incomplete lane reads
-and holds the claim while a required observation is unavailable.
+The watchdog reports live claims renewed in the current work window after two
+hours without work. A claim acquisition, an epoch change or a return from review
+starts a new window. Work includes attributed evidence, incidents, definition
+updates, spawner runs and verified `Plan-Item` trailers on lane refs in the
+project and its configured track repository. A writer run token's work counts
+for its bound item and epoch. Each renewal records the lease and observation in
+one transaction. The command follows the Keeper's continuation cursor across
+bounded pages and exits with an error if any claim observation is incomplete.
 
 Keeper's private config accepts an optional `claim_watchdog` object with
 `alerts`, `release`, and `routing_principal`. Both switches default to false.
 When alerts are enabled, the named router's pass delivers one message per idle
-episode to routing and the holder. At six hours, release is eligible for
-priorities 9 and 10. In shadow mode the digest reports `would_release`.
+episode to routing and the holder. With alerts on, a release sends a separate
+message to the same recipients. At six hours, release is eligible for priorities
+9 and 10. In shadow mode the digest reports `would_release`.
 
 A protected decision can hold an exact epoch with the cell
-`HOLD idle-claim PROJECT:KEY EPOCH UTC-EXPIRY`. The release transaction checks
-the live claim, recent work, pinned refs and dated hold, then records the
-incident and release together. Alert dispatch uses stable message IDs and
+`HOLD idle-claim PROJECT:KEY EPOCH UTC-EXPIRY`. A malformed hold naming the claim
+leaves its eligibility unreadable. The release rechecks the live claim and
+repository refs after the external reads, then records the incident and release
+together with the ordinary release's project and track floors. Dispatch uses stable message IDs and
 remembers successful dispatches in `claim-watchdog.json` beside the config.

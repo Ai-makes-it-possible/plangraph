@@ -24,11 +24,19 @@ pub(in crate::site) fn dependency(
         println!("{}", usage());
         return Some(Ok(0));
     }
-    let [key, dep, flag, decision] = rest else {
-        return Some(Err(usage()));
+    let operands: Vec<_> = rest
+        .iter()
+        .map(String::as_str)
+        .filter(|arg| *arg != "--json")
+        .collect();
+    let (key, dep, decision) = match operands.as_slice() {
+        [key, dep, "--decision", decision] => (*key, *dep, *decision),
+        [key, dep, flag] if flag.starts_with("--decision=") => {
+            (*key, *dep, &flag["--decision=".len()..])
+        }
+        _ => return Some(Err(usage())),
     };
-    if flag != "--decision"
-        || !decision_id(decision)
+    if !decision_id(decision)
         || [key, dep]
             .iter()
             .any(|name| name.is_empty() || name.starts_with('-'))

@@ -115,7 +115,8 @@ hint.
 
 Use `plangraph keeper --as router add-dep KEY DEP --decision D-ID` to add
 an edge, or `remove-dep` with the same arguments to remove it. Each sends one
-`apply_ops` operation with the decision ID as `batch_ref`. Keeper checks graph
+`apply_ops` operation with the decision ID as `batch_ref`. The CLI also accepts
+`--decision=D-ID` and a trailing `--json`. Keeper checks graph
 validity and permissions in the same transaction as the edit. A changed edge
 records the router actor and `decision_id` in its `item_defined` event. File
 batches keep their original source reference.

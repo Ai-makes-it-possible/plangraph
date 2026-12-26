@@ -62,6 +62,54 @@ fn project_access_reports_legacy_rights_without_granting_direct_edit() {
         .unwrap_err();
     assert_eq!(denied, "forbidden: missing define_edit for project else");
     assert_eq!(fixture.show("else:OTHER")["title"], "Lamp");
+
+    super::super::project_access::install_text(&py).unwrap();
+    for (name, home, rights) in [
+        ("worker", "else", json!(["claim", "read"])),
+        ("reader", "demo", json!(["read"])),
+    ] {
+        fixture.sql(&format!(
+            "INSERT INTO principals(name,role,projects,active)
+            VALUES('{name}','{name}','[\"{home}\"]',1)"
+        ));
+        let who = fixture.call("whoami", name, &[]).unwrap();
+        assert_eq!(
+            who["project_rights"],
+            json!([
+                {"project":"demo","rights":["read"],"provenance":"legacy"},
+                {"project":"else","rights":if name == "worker" { rights } else { json!(["read"]) },"provenance":"legacy"}
+            ])
+        );
+        let rendered = py
+            .module("plangraph.keeper.fmt")
+            .unwrap()
+            .method("whoami_text", &[&py.json(&who).unwrap()])
+            .unwrap();
+        let rendered = py.decode(&rendered).unwrap();
+        assert!(rendered.starts_with(&format!("{name} | role {name} | projects {home}")));
+        assert!(rendered.ends_with(if name == "worker" {
+            "\ndemo: read\nelse: claim, read"
+        } else {
+            "\ndemo: read\nelse: read"
+        }));
+    }
+    fixture.sql("UPDATE items SET state='claimed', claimed_by='worker' WHERE key='demo:LAMPS'");
+    let denied = fixture
+        .call(
+            "edit_definition",
+            "worker",
+            &[json!("demo:LAMPS"), json!({"depends_on":["demo:GOAL"]})],
+        )
+        .unwrap_err();
+    assert_eq!(denied, "forbidden: missing project membership for demo");
+    fixture
+        .store
+        .set("_grant_projects", &super::fixture::lost_call(&py))
+        .unwrap();
+    assert_eq!(
+        fixture.call("whoami", "lead", &[]).unwrap_err(),
+        "ConnectionLost: statement"
+    );
 }
 
 /// Intake cannot enter ordinary item creation, including a mixed definition batch.

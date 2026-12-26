@@ -6,27 +6,47 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     process::Command,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 pub(super) struct Observation {
-    pin: Pin,
-    pub(super) deadline: Instant,
-    pub commits: BTreeSet<String>,
-}
-
-#[derive(PartialEq, Eq)]
-struct Pin {
-    repo: PathBuf,
-    tips: BTreeMap<String, String>,
-    base: String,
+    pins: Pins,
+    pub(super) commits: BTreeSet<String>,
+    pub(super) hold: Option<Result<Option<i64>>>,
 }
 
 impl Observation {
-    /// The current release floor observed with the lane refs.
-    pub(super) fn base(&self) -> &str {
-        &self.pin.base
+    /// The same release floors used by the ordinary Keeper release verb.
+    pub(super) fn bases(&self) -> &BTreeMap<String, String> {
+        &self.pins.bases
     }
+
+    /// Check only the local refs again at the release boundary, with a short lock budget.
+    pub(super) fn still_pinned(
+        &self,
+        py: &Python,
+        git: &Object<'_>,
+        item: &Object<'_>,
+        claim: &Claim,
+    ) -> bool {
+        bounded(py, Instant::now() + Duration::from_millis(250), || {
+            pin(py, git, item, claim)
+        })
+        .is_ok_and(|current| current == self.pins)
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct Pins {
+    repos: Vec<RepoPin>,
+    bases: BTreeMap<String, String>,
+}
+
+#[derive(PartialEq, Eq)]
+struct RepoPin {
+    path: PathBuf,
+    refs: BTreeMap<String, String>,
+    base: String,
 }
 
 /// Tighten the existing Keeper Git and decisions adapters to this pass's remaining I/O budget.
@@ -47,79 +67,86 @@ pub(super) fn bounded<T>(
     py.with(&scope, |_| read())
 }
 
-/// Resolve the project's existing repository adapter and read all its lane refs.
-fn pin(py: &Python, store: &Object<'_>, claim: &Claim) -> Result<Pin> {
-    let git = store.method("_adapter", &[&py.text("git")?])?;
-    let repo: Option<String> = git
-        .method("repo_path", &[&py.text(&claim.project)?])?
-        .decode_json()?;
-    let repo = repo.ok_or("the claim has no registered repository")?;
+/// Resolve the ordinary release floors and pin every configured claim repository.
+fn pin(py: &Python, git: &Object<'_>, item: &Object<'_>, claim: &Claim) -> Result<Pins> {
+    let floor = py.module("plangraph.keeper.evidence_floor")?;
+    let bases: BTreeMap<String, String> =
+        floor.method("record_bases", &[item, git])?.decode_json()?;
+    if !bases.contains_key(&claim.project) || !bases.values().all(|sha| is_commit_id(sha)) {
+        return Err("claim release base is unreadable".into());
+    }
     let sources = py.module("plangraph.keeper.context_sources")?;
-    let found = sources.method(
-        "_refs",
-        &[
-            &git,
-            &py.text(&repo)?,
-            &py.module("builtins")?.attr("True")?,
-        ],
-    )?;
-    if !found.truth()? {
-        return Err("lane refs could not be verified".into());
+    let fresh = py.module("builtins")?.attr("True")?;
+    let mut repos = Vec::new();
+    for (project, base) in &bases {
+        let repo: Option<String> = git
+            .method("repo_path", &[&py.text(project)?])?
+            .decode_json()?;
+        let repo = repo.ok_or("a claim repository is no longer registered")?;
+        let found = sources.method("_refs", &[git, &py.text(&repo)?, &fresh])?;
+        if !found.truth()? {
+            return Err("lane refs could not be verified".into());
+        }
+        let names: Vec<String> = found.tuple_at(0)?.decode_json()?;
+        let tips: BTreeMap<String, String> = found.tuple_at(2)?.decode_json()?;
+        if tips.is_empty()
+            || tips.len() != names.len()
+            || !tips.values().all(|sha| is_commit_id(sha))
+        {
+            return Err("lane ref observation is incomplete".into());
+        }
+        repos.push(RepoPin {
+            path: repo.into(),
+            refs: tips,
+            base: base.clone(),
+        });
     }
-    let names: Vec<String> = found.tuple_at(0)?.decode_json()?;
-    let tips: BTreeMap<String, String> = found.tuple_at(2)?.decode_json()?;
-    if tips.is_empty() || tips.len() != names.len() || !tips.values().all(|sha| is_commit_id(sha)) {
-        return Err("lane ref observation is incomplete".into());
-    }
-    let base: Option<String> = store
-        .method("_ref_head", &[&py.text(&claim.project)?])?
-        .decode_json()?;
-    let base = base
-        .filter(|sha| is_commit_id(sha))
-        .ok_or("claim release base is unreadable")?;
-    Ok(Pin {
-        repo: PathBuf::from(repo),
-        tips,
-        base,
-    })
+    Ok(Pins { repos, bases })
 }
 
-/// Read all reachable lane commits in the current claim's interval from immutable object IDs.
+/// Scan immutable tips, check the decision if needed, then verify that the lane tips stayed pinned.
 pub(super) fn observe(
     py: &Python,
-    store: &Object<'_>,
+    git: &Object<'_>,
+    item: &Object<'_>,
     claim: &Claim,
     acquired: i64,
-    now: i64,
     deadline: Instant,
+    read_hold: impl FnOnce() -> Option<Result<Option<i64>>>,
 ) -> Result<Observation> {
-    let pin = bounded(py, deadline, || pin(py, store, claim))?;
-    let commits =
-        py.native(|| work_at(&pin.repo, &pin.tips, &claim.key, acquired, now, deadline))?;
-    Ok(Observation {
-        pin,
-        deadline,
-        commits,
+    bounded(py, deadline, || {
+        let pinned = pin(py, git, item, claim)?;
+        let commits = py.native(|| {
+            let mut commits = BTreeSet::new();
+            for repo in &pinned.repos {
+                let tips = repo
+                    .refs
+                    .values()
+                    .map(String::as_str)
+                    .chain(std::iter::once(repo.base.as_str()))
+                    .collect();
+                commits.extend(work_at(&repo.path, &tips, &claim.key, acquired, deadline)?);
+            }
+            Ok::<_, String>(commits)
+        })?;
+        let hold = read_hold();
+        if pin(py, git, item, claim)? != pinned {
+            return Err("claim lane refs changed during observation".into());
+        }
+        Ok(Observation {
+            pins: pinned,
+            commits,
+            hold,
+        })
     })
-}
-
-/// Re-read the complete set of lane tips and the release base inside the release fence.
-pub(super) fn still_pinned(
-    py: &Python,
-    store: &Object<'_>,
-    claim: &Claim,
-    scan: &Observation,
-) -> Result<bool> {
-    Ok(bounded(py, scan.deadline, || pin(py, store, claim))? == scan.pin)
 }
 
 /// Refuse a shallow history, an unreadable commit or a truncated Git reply.
 fn work_at(
     repo: &Path,
-    tips: &BTreeMap<String, String>,
+    tips: &BTreeSet<&str>,
     key: &str,
     acquired: i64,
-    now: i64,
     deadline: Instant,
 ) -> Result<BTreeSet<String>> {
     let capture = |args: &[&str]| {
@@ -142,14 +169,17 @@ fn work_at(
         return Err("lane history is shallow".into());
     }
     let since = format!("--since-as-filter=@{acquired}");
+    let grep = format!("--grep={key}");
     let mut args = vec![
         "--no-replace-objects",
         "log",
         "-z",
         "--format=%H%x00%ct%x00%B",
         since.as_str(),
+        "--fixed-strings",
+        grep.as_str(),
     ];
-    args.extend(tips.values().map(String::as_str).collect::<BTreeSet<_>>());
+    args.extend(tips.iter().copied());
     args.push("--");
     let stream = capture(&args)?;
     let mut commits = BTreeSet::new();
@@ -169,7 +199,7 @@ fn work_at(
         if !is_commit_id(sha) {
             return Err("invalid lane commit identity".into());
         }
-        if (acquired..=now).contains(&stamp)
+        if stamp >= acquired
             && trailer_values(message, "Plan-Item")
                 .iter()
                 .any(|value| value == key)

@@ -64,7 +64,37 @@ fn dep_audit_router_remove_dep_records_decision_id() {
         .unwrap();
     assert_eq!(edit_count(), after);
     fixture
-        .call("apply_ops", "router", &[add, json!("notes/D-123.yml")])
+        .call(
+            "apply_ops",
+            "router",
+            &[add.clone(), json!("notes/D-123.yml")],
+        )
+        .unwrap();
+    assert!(event(&fixture).get("decision_id").is_none());
+    fixture
+        .call(
+            "apply_ops",
+            "router",
+            &[
+                json!([
+                    {"op":"remove_dep","key":"demo:GOAL","dep":"demo:LAMPS"},
+                    {"op":"add_dep","key":"demo:OTHER-GOAL","dep":"demo:GOAL"}
+                ]),
+                json!("D-126"),
+            ],
+        )
+        .unwrap();
+    assert!(event(&fixture).get("decision_id").is_none());
+    fixture
+        .call("apply_ops", "router", &[add, json!("D-127")])
+        .unwrap();
+    assert_eq!(event(&fixture)["decision_id"], "D-127");
+    fixture
+        .call(
+            "edit_definition",
+            "router",
+            &[json!("demo:GOAL"), json!({"depends_on":[]})],
+        )
         .unwrap();
     assert!(event(&fixture).get("decision_id").is_none());
     fixture

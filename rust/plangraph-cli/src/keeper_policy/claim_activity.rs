@@ -9,16 +9,19 @@ pub(super) const RELEASE_SECONDS: i64 = 6 * 3600;
 pub(super) struct Claim {
     pub key: String,
     pub project: String,
+    pub track: Option<String>,
     pub state: String,
     pub epoch: i64,
-    pub claimed_by: String,
+    pub claimed_by: Option<String>,
     pub delegate: Option<String>,
-    pub lease_until: String,
+    pub lease_until: Option<String>,
     pub priority: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Activity {
+    pub episode_seq: i64,
+    pub work_seq: i64,
     pub acquired: i64,
     pub last_work: i64,
     pub renewed: bool,
@@ -34,7 +37,13 @@ pub(super) fn seconds(value: &str) -> Option<i64> {
 impl Claim {
     /// A watchdog can act only on a still-live claim of the observed epoch.
     pub(super) fn live(&self, now: i64) -> bool {
-        self.state == "claimed" && seconds(&self.lease_until).is_some_and(|until| until > now)
+        self.state == "claimed"
+            && self.claimed_by.is_some()
+            && self
+                .lease_until
+                .as_deref()
+                .and_then(seconds)
+                .is_some_and(|until| until > now)
     }
 
     /// Release is confined to stored priorities nine and ten.

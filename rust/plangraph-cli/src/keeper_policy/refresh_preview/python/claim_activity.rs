@@ -6,7 +6,7 @@ use super::{
     deployment::query,
     MethodDef, Object, Python, Raw, Result,
 };
-use crate::keeper_policy::claim_activity::{seconds, Activity, Claim, ALERT_SECONDS};
+use crate::keeper_policy::claim_activity::{seconds, Activity, Claim};
 use serde_json::{json, Value};
 
 static RENEW: MethodDef = method(c"native_claim_renewal", renew);
@@ -15,7 +15,7 @@ const RENEWAL: &str = "claim_watchdog_renewal";
 const COMMIT: &str = "claim_watchdog_commit";
 
 enum Log<'a> {
-    Renewal,
+    Renewal(Option<i64>),
     Commit(&'a str),
 }
 
@@ -46,13 +46,26 @@ unsafe extern "C" fn renew(original: Raw, args: Raw) -> Raw {
         let now = args.tuple_at(4)?;
         let iso: String = store.method("_iso", &[&now])?.decode_json()?;
         let mut value: Value = reply.decode_json()?;
-        claim.lease_until = value["lease_until"]
-            .as_str()
-            .ok_or("renewal has no lease deadline")?
-            .into();
-        audit(py, &store, &principal, &claim, Log::Renewal, &now)?;
+        claim.lease_until = Some(
+            value["lease_until"]
+                .as_str()
+                .ok_or("renewal has no lease deadline")?
+                .to_owned(),
+        );
+        let started = episode(py, &store, &claim)?;
+        audit(
+            py,
+            &store,
+            &principal,
+            &claim,
+            Log::Renewal(started.as_ref().map(|e| e.seq)),
+            &now,
+        )?;
         if let Some(now) = seconds(&iso) {
-            let facts = activity(py, &store, &claim, now)?;
+            let facts = match started {
+                Some(started) => activity_in(py, &store, &claim, started)?,
+                None => None,
+            };
             if let Some(idle) = facts
                 .and_then(|facts| facts.idle(now))
                 .filter(|_| claim.live(now))
@@ -96,60 +109,124 @@ unsafe extern "C" fn heartbeat_text(original: Raw, args: Raw) -> Raw {
     })
 }
 
-/// Read the latest claim and its qualifying ledger observations on this connection.
-fn activity<'py>(
-    py: &'py Python,
-    store: &Object<'py>,
-    claim: &Claim,
-    now: i64,
-) -> Result<Option<Activity>> {
+struct Episode {
+    seq: i64,
+    stamp: String,
+}
+
+/// Find the current work window without counting time before a review return or epoch change.
+fn episode(py: &Python, store: &Object<'_>, claim: &Claim) -> Result<Option<Episode>> {
     let key = py.text(&claim.key)?;
-    let started = query(py, store,
-        "SELECT seq,ts,payload FROM events WHERE key=? AND type='claimed' ORDER BY seq DESC LIMIT 1",
-        &[&key])?.method("fetchone", &[])?;
-    if !started.truth()? {
-        return Ok(None);
+    let cursor = query(
+        py,
+        store,
+        "SELECT seq,ts,type,payload FROM events WHERE key=? AND
+        seq >= (SELECT MAX(seq) FROM events WHERE key=?
+                AND type IN ('claimed','item_reopened','legacy_state_set'))
+        AND type IN ('claimed','item_reopened','legacy_state_set','item_defined',
+                     'changes_requested','review_withdrawn') ORDER BY seq DESC",
+        &[&key, &key],
+    )?;
+    let mut reset = None;
+    loop {
+        let row = cursor.method("fetchone", &[])?;
+        if !row.truth()? {
+            return Ok(None);
+        }
+        let cell = |i| row.method("__getitem__", &[&py.int(i)?]);
+        let kind = py.decode(&cell(2)?)?;
+        let payload: Value = serde_json::from_str(&py.decode(&cell(3)?)?)
+            .map_err(|_| "invalid Keeper claim event")?;
+        let seq = cell(0)?.decode_json()?;
+        let stamp = py.decode(&cell(1)?)?;
+        match kind.as_str() {
+            "claimed" | "item_reopened" | "legacy_state_set" => {
+                if payload["claimed_by"].as_str() != claim.claimed_by.as_deref()
+                    || (kind == "legacy_state_set" && payload["state"] != "claimed")
+                {
+                    return Ok(None);
+                }
+                return Ok(match reset {
+                    Some(window) => Some(window),
+                    None if payload["epoch"] == claim.epoch => Some(Episode { seq, stamp }),
+                    None => None,
+                });
+            }
+            "item_defined" if reset.is_none() && payload.get("new_epoch").is_some() => {
+                if payload["new_epoch"] != claim.epoch {
+                    return Ok(None);
+                }
+                reset = Some(Episode { seq, stamp });
+            }
+            "changes_requested" | "review_withdrawn" if reset.is_none() => {
+                if payload["epoch"] != claim.epoch || payload["state"] == "open" {
+                    return Ok(None);
+                }
+                reset = Some(Episode { seq, stamp });
+            }
+            _ => {}
+        }
     }
-    let cell = |i| started.method("__getitem__", &[&py.int(i)?]);
-    let payload: Value =
-        serde_json::from_str(&py.decode(&cell(2)?)?).map_err(|_| "invalid Keeper claim event")?;
-    if payload["epoch"] != claim.epoch || payload["claimed_by"] != claim.claimed_by {
-        return Ok(None);
+}
+
+/// Read qualifying work and renewal observations for the current work window.
+fn activity(py: &Python, store: &Object<'_>, claim: &Claim) -> Result<Option<Activity>> {
+    match episode(py, store, claim)? {
+        Some(started) => activity_in(py, store, claim, started),
+        None => Ok(None),
     }
-    let stamp = cell(1)?;
-    let Some(acquired) = seconds(&py.decode(&stamp)?) else {
+}
+
+/// Accept historical work from a writer run bound to this item and epoch.
+fn activity_in(
+    py: &Python,
+    store: &Object<'_>,
+    claim: &Claim,
+    started: Episode,
+) -> Result<Option<Activity>> {
+    let Some(acquired) = seconds(&started.stamp) else {
         return Ok(None);
     };
-    if now.saturating_sub(acquired) < ALERT_SECONDS {
-        return Ok(Some(Activity {
-            acquired,
-            last_work: acquired,
-            renewed: false,
-        }));
-    }
-    let holder = py.text(&claim.claimed_by)?;
+    let key = py.text(&claim.key)?;
+    let seq = py.json(&started.seq)?;
+    let epoch_number = py.json(&claim.epoch)?;
+    let holder = py.json(&claim.claimed_by)?;
     let delegate = py.json(&claim.delegate)?;
-    let event = scalar(py, store, "SELECT MAX(ts) FROM events WHERE key=? AND seq>? AND
-        ((actor IN (?,?) AND type IN ('evidence_added','incident_appended','item_defined','submitted'))
-         OR (role='spawner' AND type='run_recorded'))",
-        &[&key, &cell(0)?, &holder, &delegate])?;
+    let work = query(
+        py,
+        store,
+        "SELECT MAX(e.ts), COALESCE(MAX(e.seq),0) FROM events e
+        WHERE e.key=? AND e.seq>? AND
+        ((e.type IN ('evidence_added','incident_appended','item_defined','submitted') AND
+          (e.actor IN (?,?) OR (e.role='worker' AND EXISTS (
+             SELECT 1 FROM run_tokens t WHERE t.key=e.key AND t.epoch=? AND t.role='writer'
+               AND e.actor='run:' || t.run_id AND t.created_at<=e.ts))))
+         OR (e.role='spawner' AND e.type='run_recorded'))",
+        &[&key, &seq, &holder, &delegate, &epoch_number],
+    )?
+    .method("fetchone", &[])?;
+    let event: Option<String> = work.method("__getitem__", &[&py.int(0)?])?.decode_json()?;
+    let work_seq = work.method("__getitem__", &[&py.int(1)?])?.decode_json()?;
     let epoch = py.text(&claim.epoch.to_string())?;
+    let stamp = py.text(&started.stamp)?;
     let seen_commit = scalar(
         py,
         store,
-        "SELECT MAX(ts) FROM audit_log WHERE key=? AND action=? AND ok=1 AND code=?",
-        &[&key, &py.text(COMMIT)?, &epoch],
+        "SELECT MAX(ts) FROM audit_log WHERE key=? AND action=? AND ok=1 AND code=? AND ts>=?",
+        &[&key, &py.text(COMMIT)?, &epoch, &stamp],
     )?;
     let renewed = scalar(
         py,
         store,
-        "SELECT MAX(ts) FROM audit_log WHERE key=? AND ok=1 AND ts>=? AND
-         ((action=? AND msg=?) OR (action='heartbeat' AND ts>? AND actor IN (?,?)))",
+        "SELECT MAX(ts) FROM audit_log WHERE key=? AND ok=1 AND
+        ((action=? AND msg=? AND (code=? OR (code='' AND ts>?))) OR
+         (action='heartbeat' AND ts>? AND actor IN (?,?)))",
         &[
             &key,
-            &stamp,
             &py.text(RENEWAL)?,
             &epoch,
+            &py.text(&started.seq.to_string())?,
+            &stamp,
             &stamp,
             &holder,
             &delegate,
@@ -162,6 +239,8 @@ fn activity<'py>(
             seconds(&stamp).map(|seen| last.max(seen))
         });
     Ok(last_work.map(|last_work| Activity {
+        episode_seq: started.seq,
+        work_seq,
         acquired,
         last_work,
         renewed: renewed.is_some(),
@@ -191,8 +270,12 @@ fn audit<'py>(
     now: &Object<'py>,
 ) -> Result<()> {
     let epoch = claim.epoch.to_string();
+    let episode;
     let (action, code, message) = match observation {
-        Log::Renewal => (RENEWAL, "", epoch.as_str()),
+        Log::Renewal(seq) => {
+            episode = seq.map(|seq| seq.to_string()).unwrap_or_default();
+            (RENEWAL, episode.as_str(), epoch.as_str())
+        }
         Log::Commit(sha) => (COMMIT, epoch.as_str(), sha),
     };
     store

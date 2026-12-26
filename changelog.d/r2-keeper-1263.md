@@ -1,1 +1,2 @@
 - Keeper shows legacy project rights, names existing scope refusals, and records decision IDs on standalone dependency edits. The claim watchdog reports renewed idle leases with opt-in alerts and release. Oversight reports fleet projection failures from published Keeper snapshots.
+- Idle claim checks follow review returns and new epochs, count work on track repositories, and keep each scan page bounded. Oversight reads larger fleet snapshots.
