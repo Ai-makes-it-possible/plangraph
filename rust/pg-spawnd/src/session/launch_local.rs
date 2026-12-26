@@ -6,8 +6,9 @@ use super::{
     policy::Admission,
     process, remote,
     request::{Request, ResumeIdentity},
-    resume_contract, role_of, settings, storage,
+    resume_contract, settings, storage,
 };
+use pg_session_resume::agent::claude_fleet_disallowed_tools;
 use serde_json::json;
 use std::{
     borrow::Cow,
@@ -171,11 +172,7 @@ pub(super) fn local(
         }
     };
     let compact = &settings.compact;
-    let deny = if role_of(&name) == "routing" {
-        "Artifact,SendFeedback,Workflow,ReportFindings"
-    } else {
-        "Artifact,SendFeedback,Workflow,ReportFindings,AskUserQuestion"
-    };
+    let deny = claude_fleet_disallowed_tools(&name);
     let mut argv = vec!["claude", "--bg"];
     if let Some(resume) = resume {
         argv.extend(["--resume", resume.id.as_str()]);
@@ -359,7 +356,12 @@ pub(super) fn local(
         request,
         paths,
         admission,
-        (&mcp, &settings.path),
+        storage::ClaudeLaunchSettings {
+            mcp: &mcp,
+            path: &settings.path,
+            disallowed_tools: deny,
+            append_system_prompt: style,
+        },
         &name,
         seq,
         (&lifecycle, Some(&sid)),

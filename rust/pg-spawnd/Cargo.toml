@@ -63,6 +63,7 @@ windows-sys = { version = "0.61", features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 fancy-regex = "0.16"
+pg-session-resume = { path = "../pg-session-resume" }
 
 [[test]]
 name = "fleet_launch_parity"

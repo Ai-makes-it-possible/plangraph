@@ -10,24 +10,41 @@ pub struct Lock {
     _file: File, // held for its lifetime: closing it releases the kernel lock
 }
 
+pub enum LockError {
+    Busy,
+    Io,
+}
+
 impl Lock {
-    /// None when another live process holds the lock.
+    /// The tick's legacy lock entry point.
     pub fn acquire(path: &Path) -> Option<Lock> {
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path)
-            .ok()?;
+        Self::try_acquire(path).ok()
+    }
+
+    /// Acquire a stable lock and distinguish contention from I/O failure.
+    pub fn try_acquire(path: &Path) -> Result<Lock, LockError> {
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .mode(0o600);
+        }
+        let mut file = options.open(path).map_err(|_| LockError::Io)?;
+        if !file.metadata().map_err(|_| LockError::Io)?.is_file() {
+            return Err(LockError::Io);
+        }
         match file.try_lock() {
             Ok(()) => {}
-            Err(TryLockError::WouldBlock) | Err(TryLockError::Error(_)) => return None,
+            Err(TryLockError::WouldBlock) => return Err(LockError::Busy),
+            Err(TryLockError::Error(_)) => return Err(LockError::Io),
         }
         // For humans only; the lock is the kernel's, not this text.
         let _ = file
             .set_len(0)
             .and_then(|_| write!(file, "{}", std::process::id()));
-        Some(Lock { _file: file })
+        Ok(Lock { _file: file })
     }
 }

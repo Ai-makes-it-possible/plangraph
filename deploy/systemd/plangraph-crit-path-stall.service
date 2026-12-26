@@ -1,5 +1,5 @@
 [Unit]
-Description=Critical-path keeper inactivity alerts
+Description=Keeper critical-path and renewed-claim inactivity checks
 After=plangraph-keeper.service
 
 [Service]
@@ -7,5 +7,5 @@ Type=oneshot
 WorkingDirectory=%h/code/plangraph
 Environment=PYTHONPATH=%h/code/plangraph/src
 EnvironmentFile=%h/.config/plangraph/crit-path-stall.env
-ExecStart=/usr/bin/python3 -m plangraph.keeper.crit_path_stall --config %h/.local/share/plangraph/keeper.json
+ExecStart=%h/.local/bin/plangraph keeper-policy claim-watchdog --config %h/.local/share/plangraph/keeper.json
 TimeoutStartSec=5min

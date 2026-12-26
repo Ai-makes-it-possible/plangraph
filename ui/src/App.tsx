@@ -27,6 +27,7 @@ import { Shell, type Crumb } from "@/shell/Shell"
 import { UserMenu } from "@/shell/UserMenu"
 
 // Each page loads its own script, so that the browser loads only what the opened page needs.
+const DecisionsPage = lazyPage(() => import("@/pages/DecisionsPage").then((m) => m.DecisionsPage))
 const HistoryPage = lazyPage(() => import("@/pages/HistoryPage").then((m) => m.HistoryPage))
 const NowPage = lazyPage(() => import("@/pages/NowPage").then((m) => m.NowPage))
 const ProjectList = lazyPage(() => import("@/pages/ProjectList").then((m) => m.ProjectList))
@@ -37,8 +38,11 @@ const QuestionView = lazyPage(() => import("@/pages/QuestionView").then((m) => m
 const TelemetryPage = lazyPage(() => import("@/pages/TelemetryPage").then((m) => m.TelemetryPage))
 const SettingsPage = lazyPage(() => import("@/pages/SettingsPage").then((m) => m.SettingsPage))
 
-/** Projects › project › group › phase › item; every part but the last is a link. */
+/** The current page or its breadcrumb trail, with links to parent views. */
 function pathOf(route: Route, groups: GroupsFile, items: Item[]): Crumb[] {
+  if (route.page === "decisions") return route.id === null
+    ? [{ label: "Decisions" }]
+    : [{ label: "Decisions", route: { ...route, id: null } }, { label: route.id }]
   if (route.page === "now") return [{ label: "Now" }]
   if (route.page === "pulls") return [{ label: "Pull requests" }]
   if (route.page === "telemetry") return [{ label: "Telemetry" }]
@@ -230,7 +234,8 @@ function Page({ route, address, picked, data, plan, groups, owner, answers, ques
       {unread}
       <div className="min-h-0 flex-1 overflow-auto">
         {route.page === "project" ? (
-          <ProjectPage key={route.project} address={address} picked={picked} items={plan.items} groups={groups} route={route} answers={owner.state ? savedKeys(owner.state) : undefined} />
+          <ProjectPage key={route.project} address={address} picked={picked} items={plan.items} groups={groups}
+            deployment={plan.deploymentProgress.get(route.project)} route={route} answers={owner.state ? savedKeys(owner.state) : undefined} />
         ) : route.page === "questions" ? (
           route.key === null && route.history ? (
             <HistoryPage items={plan.items} groups={groups} owner={owner} now={now} view={pastView} cameFrom={cameFrom} />
@@ -239,10 +244,12 @@ function Page({ route, address, picked, data, plan, groups, owner, answers, ques
           ) : (
             <OneQuestion itemKey={route.key} questions={questions!} {...{ plan, groups, owner, answers, now }} />
           )
+        ) : route.page === "decisions" ? (
+          <DecisionsPage plan={plan} groups={groups} route={route} />
         ) : route.page === "item" ? (
           !plan.items.some((i) => i.key === route.key) && <Note>There is no item {route.key} in the plan.</Note>
         ) : (
-          <ProjectList items={plan.items} groups={groups} owner={owner} />
+          <ProjectList items={plan.items} groups={groups} owner={owner} deployment={plan.deploymentProgress} />
         )}
       </div>
     </>

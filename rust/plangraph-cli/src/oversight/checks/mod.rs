@@ -33,6 +33,7 @@ mod feeder_schedule_tests;
 pub(super) mod feeder_shadow;
 #[cfg(test)]
 mod feeder_tests;
+mod fleet_projection;
 pub(super) mod friction;
 mod host_fleet_share;
 mod host_load;
@@ -70,6 +71,7 @@ pub(super) mod units;
 #[cfg(test)]
 mod units_tests;
 mod waiting;
+mod wsl_interop;
 pub(super) use alpha::ID as ALPHA_ID;
 pub(super) use host_load::ID as HOST_LOAD_ID;
 
@@ -98,6 +100,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     "quota.runway",
     "keeper.health",
     keeper_routes::ID,
+    fleet_projection::ID,
     "oversight.stale",
     "oversight.unit",
     units::keeper_runner::ID,
@@ -115,6 +118,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     memory::ID,
     host_load::ID,
     host_fleet_share::ID,
+    wsl_interop::ID,
     ci_variables::ID,
     alpha::ID,
     retirement::ID,
@@ -179,6 +183,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         memory::ID => memory::evaluate(ctx),
         host_load::ID => host_load::evaluate(ctx),
         host_fleet_share::ID => host_fleet_share::evaluate(ctx),
+        wsl_interop::ID => wsl_interop::evaluate(ctx),
         ci_variables::ID => ci_variables::evaluate(ctx),
         alpha::ID => alpha::evaluate(ctx),
         retirement::ID => retirement::evaluate(ctx),
@@ -203,6 +208,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         ci_waiting::ID => ci_waiting::evaluate(ctx),
         "keeper.health" => keeper::evaluate(ctx),
         keeper_routes::ID => keeper_routes::evaluate(ctx),
+        fleet_projection::ID => fleet_projection::evaluate(ctx),
         "quota.runway" => quota::evaluate(ctx),
         "session.silent" | "session.expected" | "session.ctx" => sessions::evaluate(ctx),
         "bus.unanswered" | "bus.spool" => bus::evaluate(ctx),

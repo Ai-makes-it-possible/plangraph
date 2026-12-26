@@ -152,7 +152,8 @@ exited ends there. The program is `PLANGRAPH_LIFECYCLE_PUBLISHER`, else `pg-spaw
 
 Two readers of a tick still read every record: the landing backlog (`plangraph land-train waiting`,
 used when `landing_backlog_max` is set), and the listing that adopts a start whose receipt is
-unreadable.
+unreadable. The `writers_unreadable` refusal names the failed writer record or listing program in
+`unreadable_source`, alongside the read error or subprocess status.
 
 ## Configuration and facts
 
@@ -190,8 +191,10 @@ comes from `PLANGRAPH_HOST_NAME` or the host registry.
 On WSL, Windows free physical memory above its floor caps `MemAvailable`. The
 15-second probe prefers PowerShell in `PATH` and falls back to the stock
 executable under `/mnt/c/Windows/System32`. Either executable uses the newest
-listening socket in `/run/WSL` when `WSL_INTEROP` is absent. A failed probe emits `windows_ram_live_probe` and uses
-WSL memory above its normal floor. Fresh cached Windows RAM stays visible in readback.
+listening socket in `/run/WSL` when `WSL_INTEROP` is absent. A failed probe emits
+`windows_ram_live_probe` and uses WSL memory above its normal floor. Fresh cached Windows RAM
+stays visible in readback. When `.exe` fails with an exec format error, check
+[`wsl-interop`](setup-components.md#wsl-executable-interop) on that computer.
 
 Live hosts admit by free RAM above `ram_floor_bytes`, divided by
 `ram_per_run_bytes` to measure `slots_by_ram`. The host profile's

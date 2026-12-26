@@ -1,0 +1,2 @@
+["plangraph keeper-policy claim-watchdog"]
+documentation = "docs/keeper/crit-path-stall.md#renewed-claims"
