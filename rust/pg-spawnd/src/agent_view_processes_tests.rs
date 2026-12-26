@@ -245,6 +245,38 @@ fn no_text_of_a_command_line_is_copied() {
     }
 }
 
+/// Process folders use the same personal-name rule as mounts.
+#[test]
+fn a_users_name_is_omitted_at_every_depth() {
+    use super::named;
+
+    let home = Path::new("/fixture/accounts/example-user");
+    for folder in [
+        "/fixture/accounts/example-user",
+        "/fixture/accounts/example-user/build/deep/example-user",
+        "/work/deep/example-user",
+        "/run/media/other-user/deep/other-user",
+        "/fixture/media/other-user/deep/other-user",
+    ] {
+        assert_eq!(named(Path::new(folder), home), None, "{folder}");
+    }
+    assert_eq!(
+        named(
+            Path::new("/fixture/accounts/example-user/build/deep/output"),
+            home
+        )
+        .as_deref(),
+        Some("output")
+    );
+    let computer = Computer::new();
+    computer.process(51, 1, 100, &["claude"], "home/trees/deep/home");
+    computer.process(52, 1, 100, &["codex"], "home/trees/deep/output");
+    let rows = computer.rows();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["folder"], Value::Null);
+    assert_eq!(rows[1]["folder"], "output");
+}
+
 #[test]
 fn the_item_comes_from_the_brief_on_the_input_or_else_from_the_branch() {
     let computer = Computer::new();

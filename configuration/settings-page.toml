@@ -1,8 +1,6 @@
 # The one list of the page Settings (WEB-NEXT-SETTINGS): each setting once, with its words and with
 # the running service that reports it. `plangraph settings-export` reads it at every publication.
-# A key the list does not name is shown as hidden. A test fails when a key of a listed repository
-# file is missing here, and when a configuration, policy or limits file is neither listed nor
-# excluded. See docs/settings-page.md.
+# Unlisted keys are hidden. Tests cover repository keys and source files. See docs/settings-page.md.
 schema = 1
 feeder_stale_seconds = 600
 # A computer's place counts are its last answer; the agent list ages its rows at the same limit.
@@ -45,12 +43,12 @@ format = "toml"
 hosts = "every computer that runs the feeder"
 projects = "all"
 setting = [
-  { key = "max_writers.*", subject = "Places and limits", name = "Writers the feeder runs at once on {1}", hosts = "{1}", running = { feeder = "/limits/configured_writer_cap", host = "{1}" } },
+  { key = "max_writers.*", subject = "Places and limits", name = "Writers the feeder runs at once on {1}", hosts = "{1}", running = { feeder = "/limits/configured_writer_cap", host = "{1}" }, edit = { min = 0, max = 9007199254740991 } },
   { key = "live_host", subject = "Places and limits", name = "The one computer that may start writers", running = { feeder = "/limits/live_host" } },
   { key = "host_aliases.*", subject = "Places and limits", name = "Former name {1} stands for" },
-  { key = "batch_max_items", subject = "Places and limits", name = "Items one writer takes at most" },
-  { key = "landing_backlog_max", subject = "Places and limits", name = "Waiting landings from which no writer starts", running = { feeder = "/limits/landing_backlog/limit" } },
-  { key = "open_pr_bound", subject = "Places and limits", name = "Open pull requests from which only started items are taken", running = { feeder = "/limits/open_pull_requests/bound" } },
+  { key = "batch_max_items", subject = "Places and limits", name = "Items one writer takes at most", running = { feeder = "/limits/batch_max_items" }, edit = { min = 1, max = 20 } },
+  { key = "landing_backlog_max", subject = "Places and limits", name = "Waiting landings from which no writer starts", running = { feeder = "/limits/landing_backlog/limit" }, edit = { min = 0, max = 9007199254740991 } },
+  { key = "open_pr_bound", subject = "Places and limits", name = "Open pull requests from which only started items are taken", running = { feeder = "/limits/open_pull_requests/bound" }, edit = { min = 0, max = 9007199254740991 } },
   { key = "token_budget_per_hour", subject = "Places and limits", name = "Tokens per hour from which no writer starts", default = "not set", running = { feeder = "/limits/token_budget_per_hour" } },
   { key = "estimate_tokens", subject = "Places and limits", name = "Tokens one writer run is counted with" },
   { key = "quota_floor_percent", subject = "Places and limits", name = "Model quota below which no writer starts, percent", running = { feeder = "/limits/provider_quota_floor_percent" } },
@@ -422,6 +420,7 @@ setting = [
   { key = "PLANGRAPH_STATE", subject = "Page", name = "State file of the publisher", hidden = true },
   { key = "PLANGRAPH_WEB_GROUPS", subject = "Page", name = "File of groups and names", hidden = true },
   { key = "PLANGRAPH_WEB_READERS", subject = "Page", name = "File that gives readers access to selected projects", presence_only = true, running = { env = "PLANGRAPH_WEB_READERS" } },
+  { key = "PLANGRAPH_WEB_SETTINGS_WRITE", subject = "Page", name = "Publisher proposes requested settings changes", running = { env = "PLANGRAPH_WEB_SETTINGS_WRITE" } },
   { key = "PLANGRAPH_REPO", subject = "Page", name = "Repository whose checks are read", hidden = true },
   { key = "PLANGRAPH_GH_TOKEN_FILE", subject = "Page", name = "Token file for the check reading", hidden = true },
   { key = "PLANGRAPH_ALERT_CMD", subject = "Page", name = "Command of the publication alarm", hidden = true },

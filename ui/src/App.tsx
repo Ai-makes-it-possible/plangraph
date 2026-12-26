@@ -4,6 +4,7 @@ import type { Failure, Loaded } from "@/data/load"
 import type { Item, PlanFile } from "@/data/plan"
 import { chosenWords, reminding, savedKeys } from "@/data/owner"
 import { UNREADABLE } from "@/lib/format"
+import { Locale, supportedLocale } from "@/lib/locale"
 import { useData, type Data } from "@/data/useData"
 import { useNewerQuestions } from "@/data/useNewerQuestions"
 import { useAnswers, type Answers } from "@/data/useAnswers"
@@ -136,6 +137,7 @@ export function App() {
     if (item) redirect(jumpTo(item, groups, { page: "projects" }))
   }, [oldKey, plan, data.groups])
   return (
+    <Locale value={supportedLocale(owner.state?.profile?.language ?? null)}>
     <Colours value={colours}>
     <Shell
       route={route}
@@ -165,6 +167,7 @@ export function App() {
       </div>
     </Shell>
     </Colours>
+    </Locale>
   )
 }
 
@@ -201,7 +204,7 @@ function Page({ route, address, picked, data, plan, groups, owner, answers, ques
   if (route.page === "settings") {
     return (
       <div className="min-h-0 flex-1 overflow-auto">
-        <SettingsPage />
+        <SettingsPage owner={owner} />
       </div>
     )
   }

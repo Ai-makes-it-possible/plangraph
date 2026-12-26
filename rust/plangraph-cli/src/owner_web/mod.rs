@@ -9,6 +9,7 @@ pub(crate) mod progress;
 mod requests;
 mod rights;
 mod serve;
+pub(crate) mod settings;
 mod store;
 
 pub use config::Config;

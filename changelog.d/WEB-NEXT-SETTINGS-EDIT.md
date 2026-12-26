@@ -1,0 +1,2 @@
+- Let the owner request edits to feeder settings, keep Now findings within reader grants, add a profile language for dates and numbers, and keep personal folder names out of agent rows.
+- Read Telemetry using the collector's repository setting and explain when the hourly store has readings for other repositories only.

@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test"
 import { item, plan } from "./support/fixtures.ts"
 import { Stub } from "./support/owner.ts"
 import { extra, items } from "./support/questions.ts"
-import { expect, test } from "./support/test.ts"
+import { expect, noSidewaysOverflow, test } from "./support/test.ts"
 
 const SIGN_OUT = "https://auth.example.invalid/logout"
 
@@ -73,6 +73,24 @@ test("a profile gives the shown name and the colours, also after a reload", asyn
   await expect.poll(() => colour(page)).toBe(light)
   await save(page, "system")
   await expect.poll(() => colour(page)).toBe(dark)
+})
+
+test("a saved profile language formats the date on Now", async ({ app, page }) => {
+  if (page.viewportSize()?.width === 1440) await page.setViewportSize({ width: 1400, height: 900 })
+  const since = 1893588000
+  app.files["project-progress.json"] = {
+    findings: [{ project: "harbour", cause: "No writer session", since }],
+    unread: [],
+  }
+  await app.open("#/settings")
+  await page.getByLabel("Profile language for dates and numbers").fill("de-DE")
+  await page.getByRole("button", { name: "Save language" }).click()
+  await expect(page.getByRole("status").filter({ hasText: "Language saved" })).toBeVisible()
+  expect(service.profile?.language).toBe("de-DE")
+  await page.getByRole("link", { name: "Now", exact: true }).filter({ visible: true }).click()
+  const localized = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }).format(since * 1000)
+  await expect(page.getByRole("region", { name: "Project progress" }).locator("time")).toHaveText(`${localized} UTC`)
+  await noSidewaysOverflow(page)
 })
 
 test("a reader sees their projects and keeps their order", async ({ app, page }) => {

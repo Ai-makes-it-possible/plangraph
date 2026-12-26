@@ -9,9 +9,10 @@ legacy tools for reading existing train artifacts. Continue to use
 (rust/plangraph-cli/src/land: `registrar`, `train`, `build`, `git`, `cli`). No model turn is involved.
 
 Local Windows replay reads the candidate with `pg-spawnd windows-ci-commands` and replays both Windows Cargo jobs
-when present, including the spawner job's `plangraph-cli` setup. It refuses empty legs, malformed steps and Cargo
-arguments that require quoting in the remote PowerShell script. Affected Rust planning treats the docs-only patterns
-and Rust input registry as inputs of the CLI, worker core, policy binary and standalone worker.
+when present, including the spawner job's `plangraph-cli` setup. It refuses empty legs, malformed steps and Cargo arguments
+that require quoting in remote PowerShell. Affected Rust planning includes the docs-only patterns and Rust input registry
+for the CLI, worker core, policy binary and standalone worker. The CLI's GitHub client also uses a caller-scoped token
+and deadline for [settings proposals](settings-page.md#edit-a-setting).
 
 - **Registrar rules** (`registrar.rs`): every observed head is pinned under `land/seen/<pr>/<head>`, a READY head also
   under `land/ready/<pr>/<head>`. A pull request whose base ref is another open pull request's head branch is its child:

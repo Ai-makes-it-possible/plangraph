@@ -7,6 +7,7 @@ import { projectName, type GroupsFile } from "@/data/groups"
 import type { Loaded } from "@/data/load"
 import type { PlanFile } from "@/data/plan"
 import { duration, plural, secondsSince } from "@/lib/format"
+import { useFormats } from "@/lib/locale"
 import { hrefOf } from "@/lib/route"
 import { useNow } from "@/lib/useNow"
 import { waitsForOwner } from "@/model/counts"
@@ -18,6 +19,7 @@ import { Note } from "@/shell/Note"
 import { NowTrees } from "./NowTrees"
 import { OwnerMark } from "./OwnerMark"
 import { ProjectMark } from "./ProjectMark"
+import { ProjectProgress } from "./ProjectProgress"
 
 /** Join current cards and their published resource history by computer name. */
 export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agents: Loaded<AgentsFile> | undefined; groups: GroupsFile }) {
@@ -39,6 +41,7 @@ export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agent
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-3 p-3 sm:p-4">
       <h1 className="sr-only">Now</h1>
+      <ProjectProgress />
       {file ? (
         <p className="text-xs text-muted-foreground">
           {failure && `${failure} This is the older list inside the plan. `}
@@ -125,6 +128,7 @@ function Host({ card, age, contact, groups, history, historyDisks }: {
   card: HostCard; age: number | null; contact: number | null; groups: GroupsFile;
   history: HostHistory | undefined; historyDisks: readonly { name: string }[];
 }) {
+  const { number } = useFormats()
   return (
     <section data-testid="host-card" className="min-w-0 rounded-xl border bg-card">
       <header className="flex flex-col gap-1 px-3 py-2 not-last:border-b">
@@ -132,7 +136,7 @@ function Host({ card, age, contact, groups, history, historyDisks }: {
           <h2 className="min-w-0 flex-1 truncate text-base font-bold">{card.host}</h2>
           {card.readable ? (
             // With a source unread, the number is only of what was read.
-            <Badge variant="outline">{plural(card.runs.length, "run") + (card.partial ? " read" : "")}</Badge>
+            <Badge variant="outline">{number(card.runs.length)} {card.runs.length === 1 ? "run" : "runs"}{card.partial ? " read" : ""}</Badge>
           ) : (
             <Badge variant="destructive">not read</Badge>
           )}

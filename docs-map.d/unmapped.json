@@ -577,7 +577,6 @@
   "rust/plangraph-cli/src/feeder/quota.rs",
   "rust/plangraph-cli/src/feeder/quota/tests.rs",
   "rust/plangraph-cli/src/feeder/receipts.rs",
-  "rust/plangraph-cli/src/feeder/runtime.rs",
   "rust/plangraph-cli/src/feeder/scope.rs",
   "rust/plangraph-cli/src/feeder/selection.rs",
   "rust/plangraph-cli/src/feeder/sources.rs",

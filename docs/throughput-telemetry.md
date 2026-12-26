@@ -210,8 +210,8 @@ makes the merged and live item totals null for the affected period. The
 receipt, including items already closed.
 
 ## Plan page
-The [Telemetry page](specs/WEB-TELEMETRY-PAGE.md) reads the existing landing database and optional native spawner records. The publisher takes `PLANGRAPH_LANDING_DB`, `PLANGRAPH_THROUGHPUT_PROJECT` and optional `PLANGRAPH_THROUGHPUT_RUNS` from the collector account's `~/.config/plangraph/throughput.env`. The project defaults to `plangraph` and the database uses the same XDG data path as the collector unless overridden. Job minutes cover the full intervals recorded by the weekly collector. Charts distinguish a collector with no recorded hours from an empty selected span.
+The [Telemetry page](specs/WEB-TELEMETRY-PAGE.md) reads the existing landing database and optional native spawner records. The publisher takes `PLANGRAPH_LANDING_DB`, `PLANGRAPH_THROUGHPUT_REPO`, `PLANGRAPH_THROUGHPUT_PROJECT` and optional `PLANGRAPH_THROUGHPUT_RUNS` from the collector account's `~/.config/plangraph/throughput.env`. The repository defaults to the publisher's repository, the project defaults to `plangraph`, and the database uses the same XDG data path as the collector unless overridden. Job minutes cover the full intervals recorded by the weekly collector. Charts distinguish an hourly store with no readings, one with readings for other repositories only, and an empty selected span.
 
-If any of those three variables still appears in the render environment, the publisher logs one line per variable with its name and the collector environment file where it belongs.
+If any of those variables appears in the render environment, the publisher logs one line per variable with its name and the collector environment file where it belongs.
 
 Each chart names a source that is not set, empty, unreadable or out of date. When the collector itself has stored no state for 3 hours, the chart names the collector's last record.

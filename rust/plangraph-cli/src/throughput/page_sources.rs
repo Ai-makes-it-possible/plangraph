@@ -2,6 +2,26 @@
 use super::*;
 use crate::throughput::sources;
 
+/// Explain an empty hourly store or a repository with no readings, regardless of the chart span.
+pub(super) fn hourly_empty_reason(db: &Connection, repo: &str) -> Option<&'static str> {
+    if !table_exists(db, "throughput_hourly").ok()? {
+        return Some(COLLECTOR_INACTIVE);
+    }
+    let (has_repo, has_readings): (bool, bool) = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM throughput_hourly WHERE repo=?1),
+                    EXISTS(SELECT 1 FROM throughput_hourly)",
+            [repo],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .ok()?;
+    match (has_repo, has_readings) {
+        (true, _) => None,
+        (false, true) => Some("The store has no readings for this repository."),
+        (false, false) => Some(COLLECTOR_INACTIVE),
+    }
+}
+
 impl Charts {
     /// Name a source that stops every chart of the landing database.
     pub(super) fn name_source(&mut self, reason: &str) {

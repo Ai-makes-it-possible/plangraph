@@ -62,7 +62,7 @@ On this host, in this order:
 
 Request to the owner of the login proxy, for the vhost of the page (`plan.example.invalid` here):
 - Send exactly `GET /next/api/state`, `GET /next/api/history`, `POST /next/api/answer`, `POST /next/api/order`,
-  `POST /next/api/undo`, `POST /next/api/later`, `POST /next/api/more` and `POST /next/api/profile` to the sidecar
+  `POST /next/api/undo`, `POST /next/api/later`, `POST /next/api/more`, `POST /next/api/profile` and `POST /next/api/setting` to the sidecar
   (`https://keeper.example.invalid:8788`, the mutual TLS client of step PG-PROXY-VHOST), after the login check
   with second factor. Keep the request's `Host`.
 - Remove any `Remote-User` the browser sends before the login check; set it only from the login check.
@@ -78,7 +78,7 @@ function is not switched on yet and keeps the text of the reader; answers are sa
 
 Live checks after the step. The routes are `GET /next/api/state`, `GET /next/api/history`,
 `POST /next/api/answer`, `POST /next/api/order`, `POST /next/api/undo`, `POST /next/api/later`,
-`POST /next/api/more` and `POST /next/api/profile`. Each of the writes, the `POST` ones, must be refused:
+`POST /next/api/more`, `POST /next/api/profile` and `POST /next/api/setting`. Each of the writes, the `POST` ones, must be refused:
 1. without a login;
 2. with another login than `owner_login`. A reader can save its own `profile` by naming its login in
    `Plangraph-Login`;

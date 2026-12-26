@@ -26,19 +26,21 @@ Batch ui-16 item B and docs/throughput-telemetry.md. Installed collector schedul
 | Keeper context | pg-telemetry::report_client | Reads current PostgreSQL events, gives event counts and weekly seat evidence, which cannot supply missing per-day PRs, proof of rounds or CI minutes. |
 
 ## State and ownership
-One 300 KB projection uses the existing telemetry stores with fixed metric labels, UTC time data and numeric results. Project labels require current published plan membership and the private-word mask. Model values must match the shipped catalog and pass the current private-word and credential masks before aggregation. Load and writer rows use the computer names in the published agent inventory. Disks use numbered labels within a computer. A missing collector or a collector without observations has its own chart status.
+One 300 KB projection uses the existing telemetry stores with fixed metric labels, UTC time data and numeric results. Project labels require current published plan membership and the private-word mask. Model values must match the shipped catalog and pass the current private-word and credential masks before aggregation. Load and writer rows use the computer names in the published agent inventory. Disks use numbered labels within a computer.
 
 ## Missing sources
 Every chart can carry a `reason`: its source is not set, empty, unreadable or older than its limit (`last record of DATE`). The page shows it in place of an empty chart and its table, or beside data that is old. Load and writer charts take it from the agent samples, old after `agents_stale_seconds` of configuration/settings-page.toml. The other charts take it from the states the collector stores (docs/throughput-telemetry.md).
 
+Empty throughput charts distinguish an empty hourly store, a store with hourly readings for other repositories only, and a span with no readings for the selected repository. The message includes no repository names.
+
 ## Call paths
-live_page/web_telemetry.rs puts telemetry.json beside plan.json. App lazily opens the page at #/telemetry. Each chart carries its own age and coverage, offers a table and downloads the selected data as CSV.
+`live_page/web_telemetry.rs` takes the repository for throughput charts from `PLANGRAPH_THROUGHPUT_REPO` in the collector environment file, falling back to the publisher's repository if unset. It puts `telemetry.json` beside `plan.json`. App lazily opens the page at `#/telemetry`. Each chart carries its own age and coverage, offers a table and downloads the selected data as CSV.
 
 ## Reuse
 The throughput ledger and native writer records own measurements. The CI week stays a week. The resource history store is shared with Now. Partial observations are labeled and missing values remain gaps.
 
 ## Tests
-throughput/page_tests.rs checks a hand-counted daily fixture, sparse and empty observations, weekly CI intervals and masking at projection. ui/tests/telemetry.spec.ts exercises data, gaps, empty data, chart table and CSV at both widths. UI-FLOW-SCALE bounds the lazy visit.
+`throughput/page_tests.rs` checks a hand-counted daily fixture, sparse and empty observations, repository-specific empty text, weekly CI intervals and masking at projection. `live_page/web_telemetry_release_tests.rs` checks collector repository selection and the publisher fallback. `ui/tests/telemetry.spec.ts` exercises data, gaps, empty data, chart table and CSV at both widths. UI-FLOW-SCALE bounds the lazy visit.
 
 ## Non-goals
 Polling GitHub or a database from the browser, per-day estimates from weekly values, and publication of raw source records.

@@ -60,6 +60,16 @@ fn five_disks_give_five_rows_and_the_watched_one_is_marked() {
     );
 }
 
+/// A mount whose basename repeats the current account gets the same label as its home.
+#[test]
+fn a_disk_name_also_masks_a_deep_account_name() {
+    let mounts =
+        "/dev/sda /work/deep/example-user ext4 rw 0 0\n/dev/sdb /work/deep/output ext4 rw 0 0\n";
+    let found = rows(mounts, &[], |_| Ok(size(10, 0, 10)));
+    assert_eq!(found[0]["name"], "home");
+    assert_eq!(found[1]["name"], "/work/deep/output");
+}
+
 #[test]
 fn temporary_system_and_repeated_mounts_are_left_out() {
     let mounts = "rootfs /init rootfs rw 0 0

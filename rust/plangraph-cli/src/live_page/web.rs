@@ -7,6 +7,8 @@ use super::{
     web_release::{self, Files},
     web_source, web_stamp, web_telemetry, Config,
 };
+#[path = "web_settings.rs"]
+mod web_settings;
 use serde::{de::IgnoredAny, Deserialize};
 use std::{
     collections::BTreeMap,
@@ -16,6 +18,8 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
+pub(super) use web_settings::sync_settings;
+use web_settings::{publish_settings, settings_write_enabled};
 
 /// The element of the rendered page that holds the plan it was rendered from.
 const SNAPSHOT: &str = r#"<script type="application/json" id="snapshot-data">"#;
@@ -171,7 +175,14 @@ fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Res
         }
     }
     let mut faults = data(cfg, web, &html, &mut files)?;
-    if let Some(path) = &web.readers {
+    if !web.old && settings_write_enabled(&web.env) && files.contains_key("settings.json") {
+        publish_settings(cfg, web, &mut files, &mut faults);
+    }
+    if !web.old && web.env.contains_key("PG_TOKEN_FILE") {
+        let progress = cfg.state.with_file_name("project-no-progress.json");
+        crate::owner_web::progress::publish(&progress, &web.env, &mut files);
+    }
+    if let Some(path) = web.readers.as_ref().filter(|_| !web.old) {
         faults.extend(web_readers::add(path, &mut files).map(str::to_owned));
     }
     let faults = faults.join("; ");
@@ -180,10 +191,6 @@ fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Res
     } else {
         let message = format!("plangraph web release: {faults}");
         alerts.raise("data", &faults, &message);
-    }
-    if !web.old && web.env.contains_key("PG_TOKEN_FILE") {
-        let progress = cfg.state.with_file_name("project-no-progress.json");
-        crate::owner_web::progress::publish(&progress, &web.env, &mut files);
     }
     let site = cfg.out.join("site");
     if let Some(warning) = web_release::publish(&site, &web.npm.sha, &files, &|_| Ok(()))? {

@@ -54,28 +54,35 @@ struct Mount {
     all: Vec<PathBuf>,
 }
 
-/// The name of a mount in a home or on a removable medium: its last folder. Where that would
-/// be a user's name, the place alone names it.
-fn personal(point: &Path) -> Option<String> {
+/// A path's private place and whether its last component is the account name.
+pub(super) fn personal(point: &Path, home: &Path) -> Option<(&'static str, bool)> {
     let last = point.file_name()?;
-    let places = [
-        ("/home", "home"),
-        ("/Users", "home"),
-        ("/run/media", "media"),
-        ("/media", "media"),
-    ];
-    for (root, place) in places {
-        if let Ok(below) = point.strip_prefix(root) {
-            let user = below.iter().next()?;
-            let own = below.iter().count() == 1 || last == user;
-            return Some(if own {
-                place.to_owned()
-            } else {
-                last.to_string_lossy().into_owned()
-            });
-        }
+    let home_name = home.file_name();
+    let mut accounts = point
+        .iter()
+        .zip(point.iter().skip(1))
+        .filter_map(|(parent, user)| {
+            let place = match parent.to_str()? {
+                "home" | "Users" => "home",
+                "media" => "media",
+                _ => return None,
+            };
+            Some((place, user))
+        })
+        .peekable();
+    let place = accounts.peek().map(|(place, _)| *place);
+    if let Some((place, _)) = accounts.find(|(_, user)| *user == last) {
+        return Some((place, true));
     }
-    Some(last.to_string_lossy().into_owned())
+    if home_name == Some(last) || (point.starts_with("/root") && last == "root") {
+        return Some((place.unwrap_or("home"), true));
+    }
+    place
+        .or_else(|| {
+            (point.starts_with("/root") || point.iter().any(|part| home_name == Some(part)))
+                .then_some("home")
+        })
+        .map(|place| (place, false))
 }
 
 /// The octal escapes of the mount table, as `\040` for a space.
@@ -95,7 +102,7 @@ fn plain(word: &str) -> String {
 }
 
 /// The disk that one line of the mount table mounts, if it is one.
-fn mount(line: &str) -> Option<Mount> {
+fn mount(line: &str, home: &Path) -> Option<Mount> {
     let mut words = line.split_ascii_whitespace();
     let (source, point) = (plain(words.next()?), plain(words.next()?));
     let (kind, options) = (words.next()?, words.next()?);
@@ -110,13 +117,10 @@ fn mount(line: &str) -> Option<Mount> {
     if !data || system {
         return None;
     }
-    // A mount below a home or a removable medium holds a user's name in its path.
-    let below_a_user = ["/home", "/Users", "/root", "/media", "/run/media"]
-        .iter()
-        .any(|root| point.starts_with(root) && point != Path::new(root));
-    let name = match source.get(..2) {
-        Some(letter) if drive && letter.ends_with(':') => letter.to_owned(),
-        _ if below_a_user => personal(&point)?,
+    let name = match (source.get(..2), personal(&point, home)) {
+        (Some(letter), _) if drive && letter.ends_with(':') => letter.to_owned(),
+        (_, Some((place, true))) => place.to_owned(),
+        (_, Some((_, false))) => point.file_name()?.to_string_lossy().into_owned(),
         _ => point.to_string_lossy().into_owned(),
     };
     Some(Mount {
@@ -129,9 +133,9 @@ fn mount(line: &str) -> Option<Mount> {
 
 /// The disks of a mount table, each once, at its shortest mount point, under names that
 /// tell them apart.
-fn mounts(table: &str) -> Vec<Mount> {
+fn mounts(table: &str, home: &Path) -> Vec<Mount> {
     let mut found: Vec<Mount> = Vec::new();
-    for new in table.lines().filter_map(mount) {
+    for new in table.lines().filter_map(|line| mount(line, home)) {
         match found.iter_mut().find(|old| old.source == new.source) {
             Some(old) => {
                 let mut all = std::mem::take(&mut old.all);
@@ -163,7 +167,14 @@ pub(super) fn read(
     until: Instant,
     sizes: Sizes,
 ) -> Vec<Value> {
-    read_early(table, watched, until, sizes, &|_| {})
+    read_early(
+        table,
+        Path::new("/fixture/accounts/example-user"),
+        watched,
+        until,
+        sizes,
+        &|_| {},
+    )
 }
 
 /// One row per disk of `table`. `watched` gives the folders that admission writes to; it is
@@ -171,12 +182,13 @@ pub(super) fn read(
 /// A disk that does not answer by `until` keeps its row and says why.
 fn read_early(
     table: &str,
+    home: &Path,
     watched: impl FnOnce() -> Vec<PathBuf> + Send,
     until: Instant,
     sizes: Sizes,
     early: &dyn Fn(&[Value]),
 ) -> Vec<Value> {
-    let found = mounts(table);
+    let found = mounts(table, home);
     let holder = |folder: &PathBuf| {
         found
             .iter()
@@ -264,6 +276,7 @@ pub(super) fn section(from: &Sources, early: &Early) -> Value {
     let folders = || watched(from);
     part(&read_early(
         &table,
+        &from.home,
         folders,
         from.until,
         Arc::new(statvfs),

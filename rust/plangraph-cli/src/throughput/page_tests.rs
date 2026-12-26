@@ -2,7 +2,7 @@ use super::*;
 use crate::throughput::database::SCHEMA;
 use serde_json::json;
 
-/// Missing and unpopulated collectors differ from a date range with no observations.
+/// Empty stores, readings for another repository and empty spans need distinct chart messages.
 #[test]
 fn telemetry_distinguishes_an_inactive_collector_from_an_empty_span() {
     let home = tempfile::tempdir().unwrap();
@@ -19,15 +19,20 @@ fn telemetry_distinguishes_an_inactive_collector_from_an_empty_span() {
         )
     };
     let inactive = "The collector is not running on the controller.";
+    let other_repo = "The store has no readings for this repository.";
     assert_eq!(read().items.missing, inactive);
     let db = Connection::open(path).unwrap();
     db.execute_batch(SCHEMA).unwrap();
+    assert_eq!(read().items.missing, inactive);
     db.execute(
         "INSERT INTO throughput_hourly VALUES ('other',86400,90000,2,3)",
         [],
     )
     .unwrap();
-    assert_eq!(read().items.missing, inactive);
+    for chart in read().into_list() {
+        assert!(chart.series.is_empty());
+        assert_eq!(chart.missing, other_repo);
+    }
     db.execute(
         "INSERT INTO throughput_hourly VALUES ('demo',86400,90000,2,3)",
         [],
@@ -35,6 +40,7 @@ fn telemetry_distinguishes_an_inactive_collector_from_an_empty_span() {
     .unwrap();
     let items = read().items;
     assert_ne!(items.missing, inactive);
+    assert_ne!(items.missing, other_repo);
     assert!(items.series.is_empty());
 }
 

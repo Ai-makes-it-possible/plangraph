@@ -52,7 +52,7 @@ The page shows the signed-in login. With `sign_out_url` set, "Change user" leads
 sign-out address with the page as `rd`, so that the next login comes back to it. The service keeps no password.
 
 A profile per login holds a shown name (at most 64 characters, empty for the login), the colours
-(`system`, `light`, `dark`) and, for a reader, the order of their projects; the owner's order stays the saved
+(`system`, `light`, `dark`), a language for dates and numbers and, for a reader, the order of their projects. The owner's order stays the saved
 order. It is a chain of rows of trace `owner-profile` under the login, to `owner-log`, which no receiver reads.
 Whoever reads the keeper can read it: the owner and the owner's agents. No web login reads another's, and a
 profile takes no other field.
@@ -67,6 +67,16 @@ The published files are served outside the service. The publisher writes files o
 (`deploy/README.md`), but a web server must choose them by the signed-in name and refuse everything else
 (`docs/specs/WEB-LOGIN-AND-USER-PROFILES.md`, "Hand-over"). Until it does, let no reader through to the page.
 
+## Settings requests
+
+The owner's `POST /next/api/setting` takes `{request_id, key, value, before, replaces}`. The key is the
+setting ID in `settings.json`. An integer requests an edit of the shown source value `before`, and a null
+value takes back the request named by `replaces`. The route requires `Plangraph-Login` to match the owner.
+The owner's state includes `editable_settings` with per-key bounds and `settings` with current wish revisions.
+An `owner-setting` message to `owner-log` has the setting ID as its key and records the login, time,
+proposed value and previous source value. The publisher opens the repository proposal using that event
+number. [Settings editor](settings-page.md#edit-a-setting)
+
 ## Paths
 
 | Request below `/next/api/` | Body | Success |
@@ -78,7 +88,7 @@ The published files are served outside the service. The publisher writes files o
 | `GET history` | | `{items: {key: {answered: {at, by}, cancelled: {at, by}}}}` from the keeper's change log, read at most once in 30 seconds, an answer of the keeper entry by entry up to 64 MiB and then on after the last whole entry, with `read_at`, the time of that reading, `loading: true` until the log was once read to its end and `failed: true` when the last one did not succeed and what it gives is from before; the owner's login only |
 | `POST order` | `{request_id, order, replaces}` | `{saved: true, value: [project], …}` |
 | `POST undo` | `{request_id, replaces}` | as for the order |
-| `POST profile` | `{request_id, name, colours, order, replaces}`; `order` is empty for the owner | `{saved: true, value: {name, colours, order}, …}` |
+| `POST profile` | `{request_id, name, colours, order, replaces}` and optional `language`; `order` is empty for the owner | `{saved: true, value: {name, colours, order}, …}` with `language` when stored |
 
 The service takes one write at a time, so a repeat waits for the request it repeats; run one service per keeper.
 
@@ -126,7 +136,7 @@ Rows of the keeper table `messages`, bodies of version 1.
 | reminder | `owner-later` | item key | `owner-log` | `v, kind, login, at, source, day, replaces` |
 | request for information | `owner-more` | item key | as for an answer | `v, kind, login, at, source, words, replaces, epoch, question_sha256` |
 | order | `owner-order` | empty | `owner-log` | `v, kind, login, at, source, order, replaces, previous`, and `undo_of` for an undo |
-| profile | `owner-profile` | the login | `owner-log` | `v, kind, login, at, source, name, colours, order, replaces` |
+| profile | `owner-profile` | the login | `owner-log` | `v, kind, login, at, source, name, colours, order, replaces`, with optional `language` and a `language_chosen` marker when the request supplies it |
 
 A row is the owner's only when `posted_by` and `from` are both `owner-web`, and it counts only when the body
 has exactly these fields. It takes effect only when `replaces` is the number of the row in effect before it,
@@ -274,4 +284,6 @@ reads the feeder's newest shadow decision from its local state by default.
 Set `PLANGRAPH_FEEDER_SHADOW` to a fresh copy from the feeder host when the
 publisher runs elsewhere. A missing or stale shadow decision is shown as
 unread. The publisher keeps its project history in `project-no-progress.json`
-beside `PLANGRAPH_STATE` and renders its findings into the current release.
+beside `PLANGRAPH_STATE` and publishes the findings in `project-progress.json`.
+The shared interface shell holds no finding. Each reader's copy contains only findings and
+project-scoped source failures within that login's grant. The owner sees full source diagnostics.

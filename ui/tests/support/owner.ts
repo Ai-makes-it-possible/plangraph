@@ -88,7 +88,7 @@ export class Stub {
   /** Who is signed in: none of these is named unless a test sets it. */
   signOut?: string
   reader?: string[]
-  profile?: { name: string; colours: string; order: string[]; seq: number }
+  profile?: { name: string; colours: string; language?: string; order: string[]; seq: number }
   order: { order: string[]; login: string | null; at: string | null; seq: number } = { order: START_ORDER, login: null, at: null, seq: 0 }
   answers: Record<string, StoredAnswer> = {}
   /** Reminders and requests for information by item key; neither is an answer. */
@@ -289,7 +289,7 @@ export class Stub {
       if (!owner) return reply(say("not_allowed"))
     }
     // An answer names the hash of a lift list only when one was on the page.
-    const fields = Object.keys(body).filter((name) => path !== "answer" || name !== "lift_shown")
+    const fields = Object.keys(body).filter((name) => (path !== "answer" || name !== "lift_shown") && (path !== "profile" || name !== "language"))
     if (type !== "application/json" || String(fields.sort()) !== String(FIELDS[path]) || !UUID.test(String(body.request_id))) {
       this.wrong.push(`${path} ${type} ${text}`)
       return reply(say("bad_request"))
@@ -345,7 +345,8 @@ export class Stub {
       const held = this.profile?.seq ?? 0
       if (body.replaces !== held) return [409, { saved: false, reason: "another value is in effect", value: this.profile ?? null, seq: held }]
       const seq = ++this.seq
-      const value = { name: String(body.name), colours: String(body.colours), order: body.order as string[] }
+      const language = typeof body.language === "string" ? body.language : this.profile?.language
+      const value = { name: String(body.name), colours: String(body.colours), order: body.order as string[], ...(language !== undefined && { language }) }
       this.profile = { ...value, seq }
       return [200, { saved: true, value, login, at: AT, seq, to: null, delivery: "unconfirmed" }]
     }

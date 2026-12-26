@@ -1,7 +1,28 @@
 # The page Settings
 
 The page `#/settings` shows which settings are in force. Its heading is available while
-the data loads or when `settings.json` is unavailable. The page changes nothing.
+the data loads or when `settings.json` is unavailable. The owner's login can request edits to the feeder limits.
+The profile language field controls date and number formatting for the signed-in login.
+
+## Edit a setting
+
+Save a new integer for batch size, the landing backlog, the open pull request bound or an existing
+per-computer writer limit. The catalogue's `edit` field declares each permitted range. The owner service
+checks the value with the feeder's policy admission rules and keeps the request with the login and time.
+The editor requires the proxy to forward `Plangraph-Login`. Readers and settings without an edit field
+cannot use it.
+
+The page says **Saved** when the Keeper has the request and **Waiting** with a link when the publisher
+finds its pull request. A fresh running-service report of the requested value is the only confirmation
+of **In force**. A refusal names its reason. Undo takes back an open request, closes its open pull request
+or proposes the previous value if the pull request has merged.
+
+The existing publisher reconciles requests when `PLANGRAPH_WEB_SETTINGS_WRITE=1`. The same operation
+is available through `plangraph live-page publish-settings` with the publisher's environment. It uses
+the publisher's Keeper read profile and the forge login from its configured token file. The forge login
+needs permission to create branches and open and close pull requests in the configured repository.
+One Keeper event identifies one proposal. The publisher verifies the patch contains the requested
+source line and leaves review and landing to the normal repository process.
 
 ## settings.json
 
@@ -54,7 +75,7 @@ A running value comes only from a report of a running service:
 
 | Report | Settings |
 | --- | --- |
-| the feeder's newest tick with `limits`, from its event log or the shadow record of the scheduled dry tick, no older than `feeder_stale_seconds` | writer limits, start gates, the computer's feeder setting |
+| the feeder's newest tick with `limits`, from its event log or the shadow record of the scheduled dry tick, no older than `feeder_stale_seconds` | batch size, writer limits, start gates, the computer's feeder setting |
 | the published agent list | writer places per computer, models writing and reviewing now |
 | `systemctl --user show` | timer spans and service time limits |
 | the publisher's environment | the publication's own settings |

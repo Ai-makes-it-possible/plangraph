@@ -61,6 +61,22 @@ pub(crate) fn deadline() -> Option<Instant> {
 
 pub fn command(program: &str, args: &[&str]) -> Result<String, String> {
     let output = run(program, args)?;
+    stdout(program, output)
+}
+
+/// Run the existing GitHub CLI client with a token supplied by this caller alone.
+pub(crate) fn authenticated_api(token: &str, args: &[&str]) -> Result<Value, String> {
+    let mut gh = Command::new("gh");
+    gh.arg("api")
+        .args(args)
+        .env_remove("GITHUB_TOKEN")
+        .env("GH_TOKEN", token);
+    let response = stdout("gh", execute(gh, "gh")?)?;
+    serde_json::from_str(&response).map_err(|_| "the forge returned unreadable JSON".into())
+}
+
+/// Keep command output and credentials out of failure messages.
+fn stdout(program: &str, output: Output) -> Result<String, String> {
     if !output.status.success() {
         return Err(format!("{program} request failed (details suppressed)"));
     }
@@ -71,6 +87,11 @@ pub fn command(program: &str, args: &[&str]) -> Result<String, String> {
 fn run(program: &str, args: &[&str]) -> Result<Output, String> {
     let mut command = Command::new(program);
     command.args(args);
+    execute(command, program)
+}
+
+/// Apply the caller's deadline to its command.
+fn execute(mut command: Command, program: &str) -> Result<Output, String> {
     match DEADLINE.get() {
         None => command.output(),
         Some(deadline) => {

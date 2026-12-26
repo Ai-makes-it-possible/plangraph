@@ -3,10 +3,13 @@ mod sources;
 
 use crate::feeder::no_progress::{record, Alarm};
 use crate::feeder::Env;
-use serde_json::Value;
-use std::{collections::BTreeMap, fmt::Write as _, path::Path};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
-const ROOT: &str = r#"<div id="root">"#;
+pub(crate) const FILE: &str = "project-progress.json";
 
 /// Sample the existing page inputs and update the private no-progress record.
 pub(crate) fn publish(state: &Path, env: &Env, files: &mut BTreeMap<String, Vec<u8>>) {
@@ -23,6 +26,7 @@ pub(crate) fn publish(state: &Path, env: &Env, files: &mut BTreeMap<String, Vec<
         readings,
         inventory_readable,
         mut unread,
+        unread_projects,
     } = sources::read(env, plan.as_ref(), groups.as_ref(), agents.as_ref(), now);
     // Only a readable plan and group list can show that a project has left the page.
     let alarms = if inventory_readable {
@@ -33,56 +37,25 @@ pub(crate) fn publish(state: &Path, env: &Env, files: &mut BTreeMap<String, Vec<
     } else {
         Vec::new()
     };
-    if let Some(index) = files.get_mut("index.html") {
-        if let Some(revised) = embed(index, &alarms, unread.iter().map(String::as_str)) {
-            *index = revised;
-        }
-    }
+    write_data(files, &alarms, &unread, &unread_projects);
 }
 
-/// Render one accessible list and attach it to the shell's existing Now navigation state.
-fn embed<'a>(
-    index: &[u8],
+/// Publish the findings and their reading failures without editing the shared HTML.
+fn write_data(
+    files: &mut BTreeMap<String, Vec<u8>>,
     alarms: &[Alarm],
-    unread: impl Iterator<Item = &'a str>,
-) -> Option<Vec<u8>> {
-    let mut entries = String::new();
-    for alarm in alarms {
-        let since = chrono::DateTime::from_timestamp(alarm.since, 0)?.to_rfc3339();
-        let _ = write!(
-            entries,
-            "<li data-finding=\"no_progress\"><strong>{}</strong> — {}. Idle since <time datetime=\"{since}\">{since}</time>.</li>",
-            escape(&alarm.project),
-            alarm.cause.words()
-        );
-    }
-    for source in unread {
-        let _ = write!(entries, "<li>{} could not be read.</li>", escape(source));
-    }
-    if entries.is_empty() {
-        return None;
-    }
-    let page = std::str::from_utf8(index).ok()?;
-    let section = format!(
-        r##"<style>
-#project-progress {{ display: none; }}
-body:has(a[href="#/now"][aria-current="page"]) {{ display: flex; flex-direction: column; height: 100dvh; }}
-body:has(a[href="#/now"][aria-current="page"]) #root {{ flex: 1; min-height: 0; }}
-body:has(a[href="#/now"][aria-current="page"]) #root > div {{ height: 100%; }}
-body:has(a[href="#/now"][aria-current="page"]) #project-progress {{ display: block; padding: .5rem 1rem; border-bottom: 1px solid currentColor; max-height: 25dvh; overflow: auto; }}
-</style><section id="project-progress" aria-label="Project progress"><ul>{entries}</ul></section>{ROOT}"##
-    );
-    page.contains(ROOT)
-        .then(|| page.replacen(ROOT, &section, 1).into_bytes())
-}
-
-/// Escape every character that can alter the surrounding HTML.
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
+    unread: &BTreeSet<String>,
+    unread_projects: &BTreeSet<(String, &'static str)>,
+) {
+    let findings: Vec<Value> = alarms.iter().map(|alarm| {
+        json!({"project": alarm.project, "since": alarm.since, "cause": alarm.cause.words()})
+    }).collect();
+    let unread_projects: Vec<Value> = unread_projects
+        .iter()
+        .map(|(project, source)| json!({"project": project, "source": source}))
+        .collect();
+    let data = json!({"findings": findings, "unread": unread_projects, "sources": unread});
+    files.insert(FILE.into(), data.to_string().into_bytes());
 }
 
 #[cfg(test)]

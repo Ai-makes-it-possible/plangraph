@@ -34,13 +34,14 @@ fn release_contains_resource_history_from_home_with_the_published_computer_name(
     );
 }
 
-/// Collector settings override stale render settings and supply chart input and scope.
+/// Collector settings select the repository for hourly, merge and writer data, with a publisher fallback.
 #[test]
 fn telemetry_reads_the_database_project_and_runs_from_the_collector_environment() {
     let mut site = Fixture::new();
     site.write("scrub-words", "");
     for key in [
         "PLANGRAPH_LANDING_DB",
+        "PLANGRAPH_THROUGHPUT_REPO",
         "PLANGRAPH_THROUGHPUT_PROJECT",
         "PLANGRAPH_THROUGHPUT_RUNS",
     ] {
@@ -53,21 +54,21 @@ fn telemetry_reads_the_database_project_and_runs_from_the_collector_environment(
         CREATE TABLE throughput_landing_membership_gap(repo TEXT, landed_sha TEXT, observed_at INTEGER, reason TEXT);
     ").unwrap();
     db.execute(
-        "INSERT INTO throughput_hourly VALUES ('owner/repo', ?1, ?2, 4)",
+        "INSERT INTO throughput_hourly VALUES ('fixture/collector', ?1, ?2, 4), ('owner/repo', ?1, ?2, 8)",
         [start, start + 3600],
     )
     .unwrap();
     let landed = start + 1800;
     let envelope = json!({"landed_at":landed,"parts":[{"pr":7,"head":"one"}]});
     db.execute(
-        "INSERT INTO throughput_landing_membership VALUES ('owner/repo','a',?1,'a',?2)",
+        "INSERT INTO throughput_landing_membership VALUES ('fixture/collector','a',?1,'a',?2)",
         rusqlite::params![landed, envelope.to_string()],
     )
     .unwrap();
     site.write("run records/one/record.json", &json!({"run_id":"one","run_kind":"native-codex","role":"implement","final_head":"one",
         "review":{"verdict":"ACCEPT","head":"one"},"started":start,"review_rounds":3,"host":"fixture-node"}).to_string());
     site.write("home/.config/plangraph/throughput.env", &format!(
-        "PLANGRAPH_LANDING_DB=\"{}\"\nPLANGRAPH_THROUGHPUT_PROJECT=fixture\nPLANGRAPH_THROUGHPUT_RUNS=\"{}\"\n",
+        "PLANGRAPH_LANDING_DB=\"{}\"\nPLANGRAPH_THROUGHPUT_REPO=fixture/collector\nPLANGRAPH_THROUGHPUT_PROJECT=fixture\nPLANGRAPH_THROUGHPUT_RUNS=\"{}\"\n",
         site.path("collector db").display(), site.path("run records").display()));
     site.write(
         "home/.local/state/plangraph/agents-view.json",
@@ -78,15 +79,22 @@ fn telemetry_reads_the_database_project_and_runs_from_the_collector_environment(
     assert!(data(&site.cfg, &site.web(), &html, &mut files)
         .unwrap()
         .is_empty());
-    let telemetry: Value = serde_json::from_slice(&files["telemetry.json"]).unwrap();
+    let output = std::str::from_utf8(&files["telemetry.json"]).unwrap();
+    assert!(!output.contains("fixture/collector"));
+    assert!(!output.contains("owner/repo"));
+    let telemetry: Value = serde_json::from_str(output).unwrap();
     let items = &telemetry["charts"][2]["series"][0];
     assert_eq!(items["project"], "fixture", "{telemetry}");
     assert_eq!(items["values"][0]["value"], 4.0);
+    assert_eq!(
+        telemetry["charts"][0]["series"][0]["values"][0]["value"],
+        1.0
+    );
     let rounds = &telemetry["charts"][4]["series"][0];
     assert_eq!(rounds["computer"], "fixture-node", "{telemetry}");
     assert_eq!(rounds["values"][0]["value"], 3.0);
 
-    // Both an absent and an empty collector file leave the database and project at their defaults.
+    // An absent or empty collector file uses the default database, project and publisher repository.
     let default_db = site.path("home/.local/share/plangraph/landing-telemetry.sqlite3");
     fs::create_dir_all(default_db.parent().unwrap()).unwrap();
     fs::write(&default_db, fs::read(site.path("collector db")).unwrap()).unwrap();
@@ -105,7 +113,7 @@ fn telemetry_reads_the_database_project_and_runs_from_the_collector_environment(
         assert_eq!(telemetry["charts"][2]["series"][0]["project"], "plangraph");
         assert_eq!(
             telemetry["charts"][2]["series"][0]["values"][0]["value"],
-            4.0
+            8.0
         );
     }
 }

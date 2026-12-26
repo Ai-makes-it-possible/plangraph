@@ -28,7 +28,7 @@ No new state. The records of the spawner stay the owner of its runs (`rust/pg-sp
 
 ## Privacy
 
-A row holds program, model, item key, start, the last name of the folder, and a name. A command line is read and never copied: model and item key pass a fixed shape. A home folder has no name. A session name is taken only when a person or a peer gave it, or when it is derived from a folder that may be named. The item comes from a key in the arguments or in a brief that is the standard input, else from the branch.
+A row holds program, model, item key, start, the last name of the folder, and a name. A command line is read and never copied: model and item key pass a fixed shape. The mount-name rule suppresses the account name at any folder depth. A session name is taken only when a person or a peer gave it, or when it is derived from a folder that may be named. The item comes from a key in the arguments or in a brief that is the standard input, else from the branch.
 
 ## Tests
 

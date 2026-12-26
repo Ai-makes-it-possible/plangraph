@@ -33,7 +33,7 @@ const PROFILE_NOT_READY: &str = "profile not set up yet";
 const SEND_TIME: Duration = Duration::from_secs(1);
 /// Every path that is answered, and what it asks for. The login proxy has to pass exactly
 /// these: `deploy/keeper-proxy/README.md` asks its owner for them.
-const ROUTES: [(&str, Action); 8] = [
+const ROUTES: [(&str, Action); 9] = [
     ("/next/api/state", Action::State),
     ("/next/api/history", Action::History),
     ("/next/api/answer", Action::Answer),
@@ -42,6 +42,7 @@ const ROUTES: [(&str, Action); 8] = [
     ("/next/api/later", Action::Later),
     ("/next/api/more", Action::More),
     ("/next/api/profile", Action::Profile),
+    (super::settings::ROUTE, Action::Setting),
 ];
 
 /// A read is a GET, a write a POST.
@@ -290,6 +291,8 @@ fn admit(
             }
         } else if action == Action::Profile {
             return Err((403, PROFILE_NOT_READY));
+        } else if action == Action::Setting {
+            return Err((403, "settings edits are not set up yet"));
         }
         if one(headers, ORIGIN) != Some(config.origin.as_str()) {
             return Err((403, "the origin is not the page's"));

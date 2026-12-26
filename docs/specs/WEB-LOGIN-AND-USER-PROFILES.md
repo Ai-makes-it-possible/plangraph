@@ -26,7 +26,7 @@ reader gets only the projects given to them.
 - E3 A profile is a chain of keeper messages of trace `owner-profile` under the key of the login, to
   `owner-log`, as the project order: `name` (shown name, at most 64 characters, empty for the login),
   `colours` (`system`, `light`, `dark`), `order` (projects, for a reader only; the owner's order stays the
-  saved order). No second store. The language of the item's text is not built: the page has one language.
+  saved order). An optional language in that profile formats dates and numbers. Page text stays English.
 - E3 Who sees a profile (decided by the driver on the review of this batch): it stays in the keeper's messages.
   The principals that read the keeper are the owner's own agents, which read the owner's answers there already;
   a web reader never reaches the keeper, and the service gives each login its own profile only. A profile
@@ -61,11 +61,11 @@ reader gets only the projects given to them.
   stored under their own login and are shown to it only.
 - E1 The state names `sign_out`; the page adds its own address as `rd`, so that the login comes back.
 - E4 The colours of the profile are set on the page by switching its `prefers-color-scheme` rules.
-- E5 The publisher reads `[readers]` of the file that `PLANGRAPH_WEB_READERS` names (the same
-  `owner-web.toml`, or a copy of its table) and writes, in each release, `readers/<login>/plan.json` and
-  `readers/<login>/groups.json` with only the fields the page reads and only the reader's projects: no
-  fleet, agents, decision texts, pull requests or graph export, and no key of another project in
-  `depends_on`. A file that cannot be read or is not valid gives no reader files and an alert.
+- E5 The publisher reads `[readers]` of the file that `PLANGRAPH_WEB_READERS` names and writes
+  `plan.json`, `groups.json` and `project-progress.json` under `readers/<login>/` for the granted projects.
+  It drops other projects' dependency keys and keeps fleet, agents, decision texts, pull requests
+  and graph export in the owner release. An unreadable or invalid readers file gives no reader files
+  and an alert.
   A state read that changes a tab's project grants or reader status clears its plan data and learned
   questions, then fetches the files again for the current grants.
 
@@ -99,7 +99,7 @@ map $http_remote_user $plan_reader {
     default     "";
     "~^guest$"  "guest";    # one line per reader: the login is the folder
 }
-location ~ ^/(plan|groups|agents|pull-requests|kg-export)\.json$ {
+location ~ ^/(plan|groups|agents|pull-requests|kg-export|project-progress)\.json$ {
     root /srv/plan/site/current;
     add_header Cache-Control "no-store" always;
     if ($plan_access = "")       { return 403; }
@@ -117,7 +117,8 @@ location = /plan-cdn.html   { if ($plan_access != "owner") { return 403; } root 
 `/plan`, `/plan/` and the old start page (`PLANGRAPH_WEB_MAIN=old`) hold the whole plan and are denied in
 the same way to all but the owner. Live check: as the owner and as a reader, saving the profile on the page
 (`POST /next/api/profile`) returns 200; as a reader, `plan.json` holds only the given projects and
-`readers/<other>/plan.json` is not found. Confirm the owner gets `settings.json`, `resource-history.json`
+`readers/<other>/plan.json` is not found. Check the reader's `project-progress.json` and Now page against
+the grant, with a finding outside it visible to the owner. Confirm the owner gets `settings.json`, `resource-history.json`
 and `telemetry.json` and a reader gets HTTP 403 for all three. A login without rights or with a letter
 in a different case is refused every data file.
 

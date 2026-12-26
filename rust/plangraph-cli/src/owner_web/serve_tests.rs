@@ -33,7 +33,7 @@ fn missing_login_header_keeps_only_the_main_owner_writes() {
             }
             assert_eq!(
                 admit(&config, &Method::POST, path, &headers).is_ok(),
-                login == "owner" && action != Action::Profile,
+                login == "owner" && !matches!(action, Action::Profile | Action::Setting),
                 "{login} {path}"
             );
         }
@@ -58,6 +58,11 @@ fn missing_login_header_keeps_only_the_main_owner_writes() {
     }
     headers.insert(LOGIN_HEADER, "owner".parse().unwrap());
     assert!(admit(&config, &Method::POST, "/next/api/answer", &headers).is_ok());
+    assert!(admit(&config, &Method::POST, "/next/api/setting", &headers).is_ok());
+    let mut reader = headers.clone();
+    reader.insert("remote-user", "guest".parse().unwrap());
+    reader.insert(LOGIN_HEADER, "guest".parse().unwrap());
+    assert!(admit(&config, &Method::POST, "/next/api/setting", &reader).is_err());
     headers.append(LOGIN_HEADER, "owner".parse().unwrap());
     assert!(admit(&config, &Method::POST, "/next/api/answer", &headers).is_err());
 }

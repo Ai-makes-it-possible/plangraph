@@ -1,6 +1,7 @@
 //! Feeder policy, host readings and the host-level admission floors.
 use super::*;
 use pg_worker_core::usage_evidence;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -116,20 +117,7 @@ pub fn refusals(f: &HostFacts, p: &Policy, quota_stale: Option<&str>) -> Vec<Str
     if f.kill_switch {
         reasons.push("kill_switch".into());
     }
-    if !p.quota_floor_percent.is_finite()
-        || !(0.0..100.0).contains(&p.quota_floor_percent)
-        || !(0.0..=100.0).contains(&p.cpu_pressure_max_percent)
-        || p.facts_max_age_seconds < 0
-        || !(0..=usage_evidence::MAX_AGE_SECONDS).contains(&p.quota_max_age_seconds)
-        || !(0..=usage_evidence::MAX_AGE_SECONDS).contains(&p.quota_facts_max_age_seconds)
-        || p.ram_per_run_bytes == 0
-        || p.disk_floor_bytes == 0
-        || p.estimate_tokens == 0
-        || !(1..=MAX_BATCH_ITEMS).contains(&p.batch_max_items)
-        || !(1..=50).contains(&p.barren_window_runs)
-        || !(1..=p.barren_window_runs).contains(&p.barren_pause_runs)
-        || !(1..=50).contains(&p.barren_family_pause_runs)
-    {
+    if !p.valid_limits() {
         reasons.push("invalid_policy".into());
     }
     if f.observed_at > f.now || f.now.saturating_sub(f.observed_at) > p.facts_max_age_seconds {
@@ -192,6 +180,39 @@ pub fn refusals(f: &HostFacts, p: &Policy, quota_stale: Option<&str>) -> Vec<Str
         reasons.push("provider_quota".into());
     }
     reasons
+}
+
+impl Policy {
+    /// Parse the policy used by both the feeder and the settings publisher.
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
+        let policy: Self = toml::from_str(text).map_err(|_| "invalid policy")?;
+        let mut models = BTreeSet::new();
+        if !policy.writer_models.iter().all(|entry| {
+            !entry.model.trim().is_empty()
+                && !entry.quota_provider.trim().is_empty()
+                && (0.0..100.0).contains(&entry.remaining_floor_percent)
+                && models.insert(&entry.model)
+        }) {
+            return Err("invalid writer model order".into());
+        }
+        Ok(policy)
+    }
+
+    /// Numeric limits that feeder admission requires before it can start work.
+    pub(crate) fn valid_limits(&self) -> bool {
+        (0.0..100.0).contains(&self.quota_floor_percent)
+            && (0.0..=100.0).contains(&self.cpu_pressure_max_percent)
+            && self.facts_max_age_seconds >= 0
+            && (0..=usage_evidence::MAX_AGE_SECONDS).contains(&self.quota_max_age_seconds)
+            && (0..=usage_evidence::MAX_AGE_SECONDS).contains(&self.quota_facts_max_age_seconds)
+            && self.ram_per_run_bytes != 0
+            && self.disk_floor_bytes != 0
+            && self.estimate_tokens != 0
+            && (1..=MAX_BATCH_ITEMS).contains(&self.batch_max_items)
+            && (1..=50).contains(&self.barren_window_runs)
+            && (1..=self.barren_window_runs).contains(&self.barren_pause_runs)
+            && (1..=50).contains(&self.barren_family_pause_runs)
+    }
 }
 
 /// The writer cap the policy lists for `host`: the entry under exactly the name that came in,

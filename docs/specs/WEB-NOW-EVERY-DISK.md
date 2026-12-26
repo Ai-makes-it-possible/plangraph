@@ -24,7 +24,7 @@ The measurement child of `agent_view_measure.rs` reads the disks beside its four
 
 ## Reuse
 
-The measurement process and its time limit; the drive lookup of `work_drive`.
+The measurement process and its time limit, the drive lookup of `work_drive`, and the account-name rule shared by disks and agent processes.
 
 ## Decisions
 

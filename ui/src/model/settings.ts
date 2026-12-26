@@ -1,5 +1,5 @@
-import type { Setting } from "@/data/settings"
-import { duration, secondsSince } from "@/lib/format"
+import type { Setting, SettingChange, SettingWish } from "@/data/settings"
+import { duration, instant, secondsSince } from "@/lib/format"
 
 /** The subjects the owner asks about first; others follow by name. */
 const ORDER = ["Places and limits", "Models", "Time spans", "Who may write", "Computers", "Builds", "Page", "Routes", "Not in the list"]
@@ -45,4 +45,17 @@ export function stateOf(setting: Setting, now: number): string {
   const age = secondsSince(setting.answeredAt, now)
   const answered = age === null ? "Never answered." : `Last answer ${duration(age)} ago.`
   return `Unknown: ${setting.reason ?? "no report"}. ${answered}`
+}
+
+/** Only a fresh running-service report can confirm this wish. */
+export function wishState(setting: Setting, wish: SettingWish, change: SettingChange | undefined): string {
+  if (wish.unreadable) return "The saved edit could not be read."
+  if (change?.state === "unknown") return `Unknown: ${change.reason ?? "the proposal could not be read"}`
+  if (change?.state === "refused") return `Refused: ${change.reason ?? "the proposal was refused"}`
+  if (change?.state === "undone") return "Undone"
+  const value = change?.target ?? wish.value
+  if (value !== null && setting.running === String(value) && instant(setting.answeredAt) >= instant(wish.at)) {
+    return "In force"
+  }
+  return change?.state === "waiting" ? "Waiting" : "Saved"
 }
