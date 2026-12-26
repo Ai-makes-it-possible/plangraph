@@ -25,9 +25,9 @@ well-known include files that match its system protoc and repeat the check.
 Temporal builds use the SDK's vendored descriptor compiler. Verify the worker
 build during the Dell push-gate probe with its normal shared Cargo target.
 
-Standalone `plangraph-cli` and `pg-spawnd` builds both preserve JSON object
-order when serializing part-credit generations. The outbox checks those
-bytes against the producer's stored digests before replay.
+Standalone `plangraph-cli` and `pg-spawnd` builds preserve JSON object order in part-credit generations so the outbox can check stored digests before replay.
+`plangraph-cli` enables gzip decoding in `ureq` for snapshot reads and uses `flate2`
+to encode [Keeper snapshot responses](keeper-snapshot-staleness.md).
 
 Build `pg-disk-hygiene` with `cd rust && cargo build -p pg-worker-core --bin
 pg-disk-hygiene --bin pg-process-cwds --release`, using the environment's shared `CARGO_TARGET_DIR`.

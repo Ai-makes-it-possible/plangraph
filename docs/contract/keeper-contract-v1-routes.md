@@ -117,9 +117,9 @@ selected item total and the returned count.
 is absent when `blocks` leaves out `items`. A deployment row change is served on
 the next read, although `head_seq` stays the same without an event.
 
-`max_age` (whole seconds, 1 to 600) lets the Keeper answer at once from a kept
-generation whose reader started at most that long ago. See
-[snapshot staleness](../keeper-snapshot-staleness.md).
+`max_age` (whole seconds, 1 to 600) accepts a kept generation whose reader started at most that long ago.
+Successful replies vary on `Accept-Encoding` and use `Content-Encoding: gzip` when allowed. Errors are plain.
+See [snapshot staleness and HTTP compression](../keeper-snapshot-staleness.md#http-compression).
 
 Blank or unknown arguments are ignored. Repeating a nonblank known argument,
 combining `open` and `closed`, providing an invalid selector, or combining
