@@ -960,7 +960,8 @@ in one warning. Host-sync continues its normal checks.
 ## Writer PostgreSQL test readiness
 
 The worker-only fixture uses PostgreSQL 16 server tools and the test checkout's
-Python and psycopg. In the Plangraph checkout, run
+Python and psycopg. CI stages the CLI for the owner-web fixture with
+`web-save-proof`. In the Plangraph checkout, run
 `plangraph host-sync --install-env writer-test-postgres` as the writer account
 after the site package provisioner installs the tools. The manifest then
 activates `plangraph-writer-test-postgres.service`.

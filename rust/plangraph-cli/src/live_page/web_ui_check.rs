@@ -17,7 +17,12 @@ use std::{
     time::Duration,
 };
 
-const USAGE: &str = "usage: plangraph ci ui-check [install|browser|test] [--shard I/N]";
+#[path = "web_ui_fit.rs"]
+mod fit;
+#[path = "web_ui_kept.rs"]
+mod save;
+
+const USAGE: &str = "usage: plangraph ci ui-check [install|browser|test|fit|kept] [--shard I/N]";
 /// The host permits user namespaces to this path only.
 const BWRAP: &str = "/usr/bin/bwrap";
 const PROBE_LIMIT: Duration = Duration::from_secs(60);
@@ -58,6 +63,8 @@ pub(super) enum Step {
     Install,
     Browser,
     Test,
+    Kept,
+    Fit,
 }
 
 /// Which steps to run, and which slice of the browser tests.
@@ -115,6 +122,8 @@ pub(super) fn request(args: &[String]) -> Result<Request, String> {
         ["install"] => vec![Step::Install],
         ["browser"] => vec![Step::Browser],
         ["test"] => vec![Step::Test],
+        ["kept"] if shard.is_none() => vec![Step::Kept],
+        ["fit"] if shard.is_none() => vec![Step::Fit],
         _ => return Err(USAGE.into()),
     };
     Ok(Request { steps, shard })
@@ -163,7 +172,7 @@ fn made(path: PathBuf) -> Result<PathBuf, String> {
 fn copy_head(repo: &Path, tree: &Path) -> Result<(), String> {
     match fs::remove_dir_all(tree) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            return Err(format!("cannot remove the last copy ({})", error.kind()))
+            return Err(format!("cannot remove the last copy ({})", error.kind()));
         }
         _ => {}
     }
@@ -197,7 +206,7 @@ pub(super) fn check(request: &Request, place: &Place) -> Result<(), String> {
         return Err("no copy of the interface here: run the install step first".into());
     }
     let browsers = made(place.browsers.clone())?;
-    let sha = git(&tree, &["rev-parse", "--short", "HEAD"]).map_err(|error| error.to_string())?;
+    let sha = git(&tree, &["rev-parse", "HEAD"]).map_err(|error| error.to_string())?;
     let mut jail = Jail {
         bwrap: &place.bwrap,
         tool: &tool,
@@ -205,7 +214,7 @@ pub(super) fn check(request: &Request, place: &Place) -> Result<(), String> {
         home: made(work.join("home"))?,
         packages: made(work.join("packages"))?,
         path: &place.path,
-        sha: &sha,
+        sha: &sha[..10],
         extra: Extra::default(),
     };
     jail.probe(PROBE_LIMIT).map_err(reason)?;
@@ -218,9 +227,19 @@ pub(super) fn check(request: &Request, place: &Place) -> Result<(), String> {
                 in_jail(&jail, true, node, &[PLAYWRIGHT, "install", "chromium"])?;
             }
             Step::Test => tests(&mut jail, &work, request.shard)?,
+            Step::Kept => save::kept(&mut jail, &tree)?,
+            Step::Fit => fit::check(&mut jail)?,
         }
     }
     Ok(())
+}
+
+/// Resolve a CI input folder before binding it into the jail.
+fn proof_dir(name: &str) -> Result<PathBuf, String> {
+    env::var_os(name)
+        .and_then(|value| fs::canonicalize(value).ok())
+        .filter(|path| path.is_dir())
+        .ok_or_else(|| format!("{name} must name a readable folder"))
 }
 
 /// The sentence of a jail that cannot be made.

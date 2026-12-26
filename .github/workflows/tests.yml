@@ -1018,13 +1018,16 @@ jobs:
     # committed local assets, so the job never needs network access to a CDN.
   browser:
     name: 'UI tests in headless Chromium'
-    needs: select
+    needs: [select, web-tools]
     if: needs.select.outputs.browser == 'true'
     runs-on: ubuntu-24.04
     # Sum of the step timeouts (every step running to its own limit): checkout 3 + Python 3
-    # + pip 5 + browser cache restore 3 + package list 4 + apt cache restore 3 + deps 17 + apt cache
-    # save 3 + Chromium 8 + browser cache save 3 + browser tests 10 + screenshots 3 = 65.
-    timeout-minutes: 65
+    # + pip 5 + browser cache restore 3 + package list 4 + apt cache restore 3 + deps 17
+    # + apt cache save 3 + Chromium 8 + browser cache save 3 + tests 10 + download 1
+    # + viewport probe 1 + screenshot upload 2 = 66. Download and probe share a 58-second deadline.
+    timeout-minutes: 66
+    env:
+      PAGE_VARIANT: legacy
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 3
@@ -1148,9 +1151,60 @@ jobs:
         uses: ./.github/actions/bounded-step
         with:
           seconds: 585
-          command: python -m pytest -q tests/browser -m browser
+          command: |
+            python -m pytest -q tests/browser -m browser
+            echo "PAGE_PROBE_STARTED=$EPOCHSECONDS" >> "$GITHUB_ENV"
+      - &web-tools-download
+        name: Download prebuilt web checks
+        uses: actions/download-artifact@v4
+        timeout-minutes: 1
+        with:
+          name: web-tools
+          path: ${{ runner.temp }}/web-tools
+      - &web-page-probe
+        name: Check the opened project at desktop, tablet and phone sizes
+        if: env.PAGE_VARIANT == 'legacy' || matrix.shard == 1
+        timeout-minutes: 1
+        uses: ./.github/actions/bounded-step
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+        with:
+          seconds: 55
+          command: |
+            deadline=$(("${PAGE_PROBE_STARTED:-$EPOCHSECONDS}" + 58))
+            if [ "$PAGE_VARIANT" = legacy ]; then
+              tar -xf "$RUNNER_TEMP/web-tools/bin.tar" -C "$RUNNER_TEMP/web-tools"
+            fi
+            fixture=$(mktemp -d "$RUNNER_TEMP/page-fit.XXXXXX")
+            jq -n '{
+              items: [range(0; 6) as $n |
+                {project:"example", key:"example:ITEM-\($n)", id:"ITEM-\($n)", title:"Item \($n)",
+                 phase:"Phase \($n % 3)", track:"Phase \($n % 3)", state:"open", depends_on:[]}],
+              questions:[]
+            }' > "$fixture/plan.json"
+            jq -n '{
+              schema:1, groups:[range(0; 3) as $n | {id:"g\($n)", name:"Group \($n)", order:$n}],
+              phases:[range(0; 3) as $n | {project:"example", phase:"Phase \($n)", group:"g\($n)"}],
+              items:[], projects:[]
+            }' > "$fixture/groups.json"
+            if [ "$PAGE_VARIANT" = legacy ]; then
+              left=$((deadline - EPOCHSECONDS))
+              if [ "$left" -le 0 ]; then echo "Browser probe budget spent preparing the fixture"; exit 1; fi
+              timeout -k 1s "$left" python -m plangraph.render --snapshot "$fixture/plan.json" --out "$fixture/plan.html" --cdn
+              args=(--page "$fixture/plan.html")
+            else
+              PLANGRAPH_UI_FIXTURE="$fixture" "$PLANGRAPH_UI_CHECK" ci ui-check fit
+              exit
+            fi
+            for size in 1600x1000 1024x768 390x844; do
+              echo "Checking $PAGE_VARIANT project fit at $size"
+              left=$((deadline - EPOCHSECONDS))
+              if [ "$left" -le 0 ]; then echo "Browser probe budget spent before $size"; exit 1; fi
+              "$RUNNER_TEMP/web-tools/pg-page-check" "${args[@]}" --no-sandbox --timeout-s "$((left < 15 ? left : 15))" \
+                --width "${size%x*}" --height "${size#*x}"
+            done
       - name: Upload screenshots
-        timeout-minutes: 3
+        timeout-minutes: 2
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -2292,12 +2346,68 @@ jobs:
         if: needs.select.outputs.affected != 'true'
         run: cargo test --manifest-path rust/spikes/temporal-spike/Cargo.toml --test replay
 
+  # One build supplies both browser jobs. The save proof's executable uses the same CLI as the jail.
+  web-tools:
+    name: Build the web check executables
+    needs: select
+    if: needs.select.outputs.browser == 'true' || needs.select.outputs.ui == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_DEV_STRIP: debuginfo
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 3
+        with: {persist-credentials: false}
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 3
+        with: *ci-policy-toolchain
+      - name: Restore Rust cache
+        timeout-minutes: 5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: *cache-key-rust-dev
+          restore-keys: rust-deps-nodebug-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+        uses: actions/cache/restore@v4
+      - name: Stage the browser checker and save test
+        timeout-minutes: 20
+        env:
+          CHECK_UI: ${{ needs.select.outputs.ui }}
+        run: |
+          stage=$(mktemp -d "$RUNNER_TEMP/web-bins.XXXXXX")
+          target="${CARGO_TARGET_DIR:-rust/target}/debug"
+          cargo build --locked --manifest-path rust/Cargo.toml -p pg-page-check --bin pg-page-check
+          cp "$target/pg-page-check" "$stage/"
+          if [ "$CHECK_UI" = true ]; then
+            cargo test --locked --manifest-path rust/Cargo.toml -p pg-page-check \
+              --lib --no-run --message-format=json > "$RUNNER_TEMP/page-check-build.json"
+            probe=$(jq -rs 'map(select(.reason == "compiler-artifact" and .target.name == "pg_page_check" and .executable != null)) | if length == 1 then .[0].executable else error("expected one pg-page-check test executable") end' "$RUNNER_TEMP/page-check-build.json")
+            cp "$probe" "$stage/page-check-tests"
+            cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli \
+              --features web-save-proof --test owner_web --no-run --message-format=json > "$RUNNER_TEMP/owner-web-build.json"
+            proof=$(jq -rs 'map(select(.reason == "compiler-artifact" and .target.name == "owner_web" and .executable != null)) | if length == 1 then .[0].executable else error("expected one owner_web executable") end' "$RUNNER_TEMP/owner-web-build.json")
+            cp "$proof" "$stage/owner_web"
+            cp "$target/plangraph" "$stage/"
+          fi
+          tar -cf "$RUNNER_TEMP/bin.tar" -C "$stage" .
+      - uses: actions/upload-artifact@v4
+        timeout-minutes: 1
+        with:
+          name: web-tools
+          path: ${{ runner.temp }}/bin.tar
+          if-no-files-found: error
+          retention-days: 1
+
   # The interface's type check, unit tests, build and browser tests. npm and the code of its
   # packages run only in the build jail (plangraph ci ui-check); there is no other way here.
   # The steps of the job browser bring the browser's system packages, cache and download retry.
   ui:
     name: 'Interface checks in the npm jail (shard ${{ matrix.shard }} of 2)'
-    needs: select
+    needs: [select, web-tools]
     if: needs.select.outputs.ui == 'true'
     runs-on: ubuntu-24.04
     strategy:
@@ -2305,8 +2415,7 @@ jobs:
       matrix:
         shard: [1, 2]
     env:
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_DEV_STRIP: debuginfo
+      PAGE_VARIANT: react
       # The lock file names the Chromium of ui/, so the browser cache is keyed on it.
       PLAYWRIGHT_PIN: ui/package-lock.json
     timeout-minutes: 35
@@ -2319,22 +2428,7 @@ jobs:
       - uses: actions/setup-node@v4
         timeout-minutes: 3
         with: {node-version: "22"}
-      - uses: ./.github/actions/setup-rust
-        timeout-minutes: 3
-        with: *ci-policy-toolchain
-      - name: Restore Rust cache
-        timeout-minutes: 5
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            rust/target
-          key: *cache-key-rust-dev
-          restore-keys: rust-deps-nodebug-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
-      - name: Build the jail command
-        timeout-minutes: 20
-        run: cargo build --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph
+      - *web-tools-download
       - *rust-userns-hosted
       - name: Install bubblewrap for the jail
         timeout-minutes: *host-apt-minutes
@@ -2346,9 +2440,12 @@ jobs:
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          check=$(realpath "${CARGO_TARGET_DIR:-rust/target}/debug/plangraph")
+          tar -xf "$RUNNER_TEMP/web-tools/bin.tar" -C "$RUNNER_TEMP/web-tools"
+          check="$RUNNER_TEMP/web-tools/plangraph"
           {
             echo "PLANGRAPH_UI_CHECK=$check"
+            echo "PLANGRAPH_UI_TOOLS=$RUNNER_TEMP/web-tools"
+            echo "PLANGRAPH_UI_PYTHON=$pythonLocation"
             echo "PLANGRAPH_UI_WORK=$RUNNER_TEMP/ui-check"
             echo "PLANGRAPH_UI_BROWSERS=$HOME/.cache/ms-playwright"
             echo "CHROMIUM_INSTALL=$check ci ui-check browser"
@@ -2372,11 +2469,29 @@ jobs:
         with:
           seconds: 660
           command: '"$PLANGRAPH_UI_CHECK" ci ui-check test --shard ${{ matrix.shard }}/2'
+      - *web-page-probe
+      - name: Verify that the viewport probe rejects an off-screen project
+        if: matrix.shard == 1
+        timeout-minutes: 1
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: 55
+          command: |
+            "$PLANGRAPH_UI_TOOLS/page-check-tests" --exact next::tests::react_probe_fails_if_an_opened_project_is_outside --ignored |
+              tee "$RUNNER_TEMP/page-check-tests.log"
+            grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/page-check-tests.log"
+      - name: Save an answer through the browser and Keeper
+        if: matrix.shard == 1
+        timeout-minutes: 5
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: 285
+          command: '"$PLANGRAPH_UI_CHECK" ci ui-check kept'
 
   ci-gate:
     name: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) && 'ci-pr-description' || github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs.select.result != 'success' && needs.select.outputs.base == '' && 'ci-dispatch-refused' || 'ci-gate' }}
     runs-on: ubuntu-24.04
-    needs: [select, scrub, file-size, new-code-lang, changelog-docs, helper, pytest, postgres-fixtures, postgres-fixtures-build, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser, ui]
+    needs: [select, scrub, file-size, new-code-lang, changelog-docs, helper, pytest, postgres-fixtures, postgres-fixtures-build, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, web-tools, browser, ui]
     if: ${{ always() }}
     permissions:
       actions: read

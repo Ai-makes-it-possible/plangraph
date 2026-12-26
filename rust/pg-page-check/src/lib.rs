@@ -3,6 +3,8 @@
 #[cfg(unix)]
 mod devtools;
 #[cfg(unix)]
+pub mod next;
+#[cfg(unix)]
 mod probe;
 #[cfg(unix)]
 mod server;
@@ -107,11 +109,12 @@ pub fn browser(explicit: Option<PathBuf>) -> io::Result<PathBuf> {
     if let Some(path) = explicit.or_else(|| env::var_os("PLANGRAPH_BROWSER").map(PathBuf::from)) {
         return Ok(path);
     }
-    let cache = env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default()
-        .join(".cache/ms-playwright");
-    fs::read_dir(cache)
+    let cache = playwright_cache(
+        env::var_os("PLAYWRIGHT_BROWSERS_PATH").map(PathBuf::from),
+        env::var_os("HOME").map(PathBuf::from),
+    );
+    cache
+        .and_then(|path| fs::read_dir(path).ok())
         .into_iter()
         .flatten()
         .flatten()
@@ -137,6 +140,16 @@ pub fn browser(explicit: Option<PathBuf>) -> io::Result<PathBuf> {
             Error::other(
                 "Chromium headless shell is required. Use --browser PATH or PLANGRAPH_BROWSER.",
             )
+        })
+}
+
+/// Resolve the Playwright cache override or the user's standard cache directory.
+fn playwright_cache(configured: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    configured
+        .filter(|path| !path.as_os_str().is_empty())
+        .or_else(|| {
+            home.filter(|path| !path.as_os_str().is_empty())
+                .map(|path| path.join(".cache/ms-playwright"))
         })
 }
 
@@ -195,23 +208,7 @@ pub fn check_with_options(
 
     let mut server = server::Server::bind()?;
     let mut command = Command::new(browser);
-    command.args([
-        "--headless",
-        "--disable-gpu",
-        "--disable-background-networking",
-    ]);
-    if options.no_sandbox {
-        command.arg("--no-sandbox");
-    }
-    command
-        .arg(format!("--window-size={width},{height}"))
-        .arg(format!(
-            "--user-data-dir={}",
-            scratch.path().join("profile").display()
-        ))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    configure_browser(&mut command, scratch.path(), width, height, options);
     let mut browser = devtools::Browser::launch(&mut command)
         .map_err(|error| Error::other(format!("run Chromium {}: {error}", browser.display())))?;
     let timeout = options.timeout.unwrap_or(Duration::from_secs(60));
@@ -230,6 +227,34 @@ pub fn check_with_options(
     )
 }
 
+/// Apply the same Chromium isolation and dimensions to both page probes.
+#[cfg(unix)]
+fn configure_browser(
+    command: &mut Command,
+    scratch: &Path,
+    width: u32,
+    height: u32,
+    options: &Options,
+) {
+    command.args([
+        "--headless",
+        "--disable-gpu",
+        "--disable-background-networking",
+    ]);
+    if options.no_sandbox {
+        command.arg("--no-sandbox");
+    }
+    command
+        .arg(format!("--window-size={width},{height}"))
+        .arg(format!(
+            "--user-data-dir={}",
+            scratch.join("profile").display()
+        ))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+}
+
 /// The probe requires Chromium's Unix descriptor-based DevTools pipe.
 #[cfg(not(unix))]
 pub fn check_with_options(
@@ -243,4 +268,25 @@ pub fn check_with_options(
         io::ErrorKind::Unsupported,
         "the Chromium page probe requires Unix",
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Missing or empty HOME leaves no default browser cache to try.
+    #[test]
+    fn playwright_cache_requires_an_override_or_nonempty_home() {
+        for home in [None, Some(PathBuf::new())] {
+            assert_eq!(playwright_cache(None, home.clone()), None);
+            assert_eq!(
+                playwright_cache(Some(PathBuf::from("configured-cache")), home),
+                Some(PathBuf::from("configured-cache"))
+            );
+        }
+        assert_eq!(
+            playwright_cache(Some(PathBuf::new()), Some(PathBuf::from("fixture-home"))),
+            Some(PathBuf::from("fixture-home/.cache/ms-playwright"))
+        );
+    }
 }

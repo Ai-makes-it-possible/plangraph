@@ -15,10 +15,12 @@ static SKILL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^skills/(?:.+\.md|[^/]+/evals/evals\.json)\z").unwrap());
 /// The files outside ui/ that run the interface's checks: what its job is made of, and what its
 /// tests read. A test searches ui/ for paths that lead out of it.
-pub(super) const UI_FILES: [&str; 6] = [
+pub(super) const UI_FILES: [&str; 8] = [
     ".github/workflows/tests.yml",
     "rust/plangraph-cli/src/live_page/web_jail.rs",
     "rust/plangraph-cli/src/live_page/web_ui_check.rs",
+    "rust/plangraph-cli/src/live_page/web_ui_fit.rs",
+    "rust/plangraph-cli/src/live_page/web_ui_kept.rs",
     "rust/plangraph-cli/tests/owner_web/replies.json",
     "src/plangraph/web/agents_schema.json",
     "tools/new_code_allowlist.txt",
@@ -26,7 +28,33 @@ pub(super) const UI_FILES: [&str; 6] = [
 
 /// Whether a change of this path runs the interface's checks.
 fn reaches_ui(path: &str) -> bool {
-    path.starts_with("ui/") || UI_FILES.contains(&path)
+    [
+        "ui/",
+        "rust/pg-page-check/",
+        "rust/plangraph-cli/src/owner_web/",
+        "rust/plangraph-cli/tests/owner_web/",
+        "rust/worker-core/src/test_postgres",
+        "src/plangraph/keeper/",
+        "src/plangraph/fleet_bus/",
+        "src/plangraph/inbox/",
+    ]
+    .iter()
+    .any(|prefix| path.starts_with(prefix))
+        || UI_FILES.contains(&path)
+        || matches!(
+            path,
+            "rust/plangraph-cli/Cargo.toml"
+                | "rust/plangraph-cli/tests/owner_web.rs"
+                | "rust/test_support/keeper_postgres.rs"
+                | "rust/test_support/python.rs"
+                | "rust/test_support/cargo_manifest.rs"
+                | "deploy/keeper-proxy/nginx.conf"
+                | "src/plangraph/__init__.py"
+                | "src/plangraph/_loaded_identity.py"
+                | "src/plangraph/views.py"
+                | "src/plangraph/views_graph.py"
+                | "tools/pgtest.py"
+        )
 }
 
 /// Whether the path is a source of the planner page, a browser test or pytest's configuration.
@@ -36,6 +64,7 @@ fn page_source(path: &str) -> bool {
         "tests/browser/",
         "vendor/",
         "rust/plangraph-cli/src/live_page",
+        "rust/pg-page-check/",
     ]
     .iter()
     .any(|prefix| path.starts_with(prefix))
