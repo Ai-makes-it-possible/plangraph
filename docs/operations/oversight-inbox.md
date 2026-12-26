@@ -88,6 +88,12 @@ reading that saw it. It is answered by `ANSWER:` on the line or on an indented l
 A question that is unanswered for an hour is reported with its file and line. With no state file
 configured the check stays blind and names that.
 
+## Queue runner offer
+
+The `ci.variables` finding for `CI_QUEUE_LINUX_POOL` gives the age of an expired
+offer. A missing offer from a configured publisher has an unknown age. Check
+the [publisher settings](ci-runners.md#merge-queue-canary-and-pool).
+
 ## Why a computer is loaded
 
 The scheduled oversight run reads load counters from every work host of the registry each five

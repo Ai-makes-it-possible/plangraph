@@ -362,39 +362,7 @@ fn verdict_error(verdict: Verdict, code: i32) -> String {
 
 #[path = "fast_check_fleet_load.rs"]
 pub mod load;
+pub use load::registry_capacity;
 #[cfg(test)]
 #[path = "fast_check_fleet_tests.rs"]
 mod tests;
-
-/// Read the capacity of configured fleet hosts with one shared deadline.
-pub fn registry_capacity(
-    registry: &HostRegistry,
-) -> Result<Vec<(String, Option<HostProbe>)>, String> {
-    let local = registry.self_host();
-    let hosts: Vec<_> = registry
-        .hosts
-        .iter()
-        .filter(|host| !host.inventory_only())
-        .collect();
-    if hosts.is_empty() {
-        return Err("registry has no work hosts to sample".into());
-    }
-    let cutoff = Instant::now() + PROBE_TIMEOUT;
-    Ok(std::thread::scope(|scope| {
-        let reads: Vec<_> = hosts
-            .iter()
-            .map(|host| {
-                candidate(host, local, String::new(), None)
-                    .map(|route| scope.spawn(move || probe_capacity(&route, cutoff)))
-            })
-            .collect();
-        hosts
-            .iter()
-            .zip(reads)
-            .map(|(host, task)| {
-                let sample = task.and_then(|task| task.join().ok().flatten());
-                (host.id.clone(), sample)
-            })
-            .collect()
-    }))
-}

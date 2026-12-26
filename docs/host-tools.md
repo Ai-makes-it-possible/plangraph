@@ -599,13 +599,13 @@ the response supplies an applied version. The quota hold check reads
 `quota-pause` from the configured spawner state directory.
 Repository checks use `PG_REPO` or `~/code/plangraph` independently of the service directory.
 
-The keeper host's `ci.variables` check reads the GitHub Actions repository
-variable names for the checkout's `origin` every 30 minutes. The oversight
-inbox gets one finding for each missing variable among `LAND_CREATOR_ID`,
-`CI_SELF_HOSTED`, and `CI_SELF_HOSTED_WIN`. The check reports a blind finding
-if the probe cannot resolve `origin` or list its variables. Run
-`plangraph oversight run --check ci.variables` from the
-repository to refresh the check. Variable values are excluded from the observation.
+The keeper host's `ci.variables` check reads the GitHub Actions repository variables for the
+checkout's `origin` every 30 minutes. It reports each missing variable among `LAND_CREATOR_ID`,
+`CI_SELF_HOSTED`, and `CI_SELF_HOSTED_WIN`. It reports a blind finding if it cannot read the
+origin or list its variables. With `CI_SELF_HOSTED=1`, it reports the age of an expired queue
+pool offer or a missing offer when a publisher is configured. The observation records presence
+and age. Run `plangraph oversight run --check ci.variables` from the repository to refresh the
+check.
 
 To link a fix, copy the finding's `evidence.signature` from the JSON inbox into
 the open keeper item's description or note on a line beginning

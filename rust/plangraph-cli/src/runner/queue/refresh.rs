@@ -1,5 +1,5 @@
 //! Corroborate canary jobs with the runner inventory, then publish the short-lived pool.
-use super::load::{self, LoadReading, LoadRejection};
+use super::load::{self, LoadReading, LoadRejection, Sampling};
 use super::{pool_label, Admitted, Gh, Github, Pool, Value, POOL_VARIABLE, TTL};
 use crate::ci_watch::github::command;
 use serde::Serialize;
@@ -15,15 +15,23 @@ const INVENTORY: &str = "actions/runners?per_page=100";
 
 pub(super) trait PoolWriter: Github {
     /// Read the current load of the computers backing these authenticated labels; `None` without a host list.
-    fn load_readings(&mut self, labels: &[&str]) -> Option<BTreeMap<String, LoadReading>>;
+    fn load_readings(
+        &mut self,
+        labels: &[&str],
+        sampling: &mut Sampling,
+    ) -> Option<BTreeMap<String, LoadReading>>;
     fn label(&mut self, id: u64, label: &str, add: bool) -> Result<(), String>;
     fn publish(&mut self, pool: &Pool) -> Result<(), String>;
 }
 
 impl PoolWriter for Gh {
     /// Sample the runner computers through the landing host's fleet registry.
-    fn load_readings(&mut self, labels: &[&str]) -> Option<BTreeMap<String, LoadReading>> {
-        load::read(labels)
+    fn load_readings(
+        &mut self,
+        labels: &[&str],
+        sampling: &mut Sampling,
+    ) -> Option<BTreeMap<String, LoadReading>> {
+        load::read(labels, sampling)
     }
 
     /// Change just the shared label, preserving the per-runner canary label.
@@ -111,6 +119,7 @@ pub(super) fn refresh(
     shared: &str,
     labels: &BTreeMap<String, String>,
     runs: &[u64],
+    sampling: &mut Sampling,
     now: impl FnOnce() -> i64,
 ) -> Result<Observation, String> {
     if !pool_label(shared)
@@ -146,7 +155,7 @@ pub(super) fn refresh(
         .collect();
     let labels: Vec<_> = qualified.iter().map(|p| p.label.as_str()).collect();
     let observed_at = now();
-    let load = api.load_readings(&labels);
+    let load = api.load_readings(&labels, sampling);
     let mut eligible = Vec::new();
     let mut excluded = Vec::new();
     for proof in qualified {
