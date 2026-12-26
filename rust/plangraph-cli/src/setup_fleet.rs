@@ -114,8 +114,7 @@ pub(super) fn run(
         }
         SetupKind::Package { .. }
         | SetupKind::SitePresence { .. }
-        | SetupKind::Directory { .. }
-        | SetupKind::FleetSeries => Vec::new(),
+        | SetupKind::Directory { .. } => Vec::new(),
     }
 }
 

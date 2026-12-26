@@ -1,6 +1,6 @@
 //! Typed requirements and applicability for components of the installed setup command.
 use super::{on_roles, Manifest, ALL, ROLES};
-use pg_worker_core::hosts::{HostEntry, Os, Role};
+use pg_worker_core::hosts::{HostEntry, Os};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -39,7 +39,6 @@ pub enum SetupKind {
     Directory {
         setting: String,
     },
-    FleetSeries,
     UserScopesContinue {},
     OpencodeMcpOff {},
     /// Operator input that needs root: earlyoom has to avoid the Keeper.
@@ -87,8 +86,6 @@ impl SetupComponent {
         self.selector.platform == host.os
             && (self.selector.hosts.contains(&host.id)
                 || on_roles(&self.selector.roles, roles)
-                || (matches!(self.kind, SetupKind::FleetSeries)
-                    && host.roles.contains(&Role::Implement))
                 || matches!(&self.kind, SetupKind::Directory { setting }
                     if host.env.contains_key(setting)))
     }
@@ -118,9 +115,7 @@ pub(super) fn validate(entries: &[SetupComponent]) -> Result<(), String> {
         if !entry.selector.valid() {
             return Err(format!("setup component {name}: invalid selector"));
         }
-        if !entry.kind.valid()
-            || (matches!(entry.kind, SetupKind::FleetSeries) && name != "pg-fleet-series")
-        {
+        if !entry.kind.valid() {
             return Err(format!("setup component {name}: invalid requirements"));
         }
     }
@@ -170,7 +165,6 @@ impl SetupKind {
                 !requirements.is_empty() && distinct(requirements)
             }
             Self::Directory { setting } => setting == DIR_SETTING,
-            Self::FleetSeries => true,
             Self::UserScopesContinue {} | Self::OpencodeMcpOff {} | Self::EarlyoomAvoid {} => true,
             Self::UnitMemory { unit, limit } => service_unit(unit) && memory_size(limit),
             Self::UserUnits { family, replaces } => {

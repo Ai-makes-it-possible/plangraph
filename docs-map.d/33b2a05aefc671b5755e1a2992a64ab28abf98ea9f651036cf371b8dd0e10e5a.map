@@ -1,1 +1,1 @@
-deploy/systemd/pg-fleet-series.service -> deploy/systemd/README.md, docs/setup-components.md
+deploy/systemd/pg-fleet-series.service -> deploy/systemd/README.md

@@ -12,8 +12,8 @@ binary target Cargo lists for the `rust/` workspace is named there. Coverage nam
 file name in two directories needs two entries (`dir = "<subdir>"` outside `deploy/systemd`, `dir = "."` for
 `deploy/` itself).
 
-The manifest lists the fleet setup components, including the fleet series timer.
-The loader validates the components together with the units,
+The same file lists the fleet setup components (`[[setup_component]]`): packages, site
+inputs and folders that a host needs. The loader validates them together with the units,
 so an invalid component refuses the whole manifest. See
 [fleet setup components](../../docs/setup-components.md).
 

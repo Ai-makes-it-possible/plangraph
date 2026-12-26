@@ -13,6 +13,9 @@ mismatched identity refuses fleet setup before any changes. Deployment roles
 come from `PG_HOST_ROLES`, the local `host-roles` file, or the self entry's
 deployment-role setting, in that order.
 
+Host-sync installs [role-scoped user units](../deploy/systemd/README.md) from
+the deployment manifest during release rollout.
+
 Before registering the host, use `plangraph setup apply --component bootstrap-files`
 to install the default files. The same selector works with `setup check`.
 The explicit tool and CI installers can still be selected by name.
@@ -27,7 +30,6 @@ sync include it; it prints no row where there is nothing to name.
 | `linux-packages` | Registered Linux hosts, including Linux under WSL | Checks the installed package state and the required executables on `PATH`. Apply requests the missing packages in one bounded, noninteractive apt transaction with the caller's privileges and checks the result. A busy package manager or failed transaction is retryable. |
 | `land-app` | `coding-vm` | Checks for `land_app.issuer` and a nonempty, owner-only regular file selected by `land_app.key_file` or its existing default. Setup inspects the key file's metadata. The operator provides both inputs. |
 | `keeper-dump-folder` | Hosts with the `keeper` deployment role or the `PG_KEEPER_BACKUP_DIR` setting on their registry entry | Checks that the configured folder is an owner-only directory on the intended drive. Apply creates a missing final directory with mode 0700. |
-| `pg-fleet-series` | Linux hosts with the `implement` run role or the `worker` or `wsl` deployment role | Apply installs the release's sampler and enables its one-minute user timer. A repeat apply skips installation and activation when the executable and loaded units are current and the timer is enabled and active. Check names the local host with unit drift and each registered worker whose latest history reading is missing, unreadable, unreachable, or expired. |
 | `user-scope-oom` | `keeper`, `worker`, `wsl` | The drop-in `scope.d/10-oom-continue.conf` for all user scopes sets `OOMPolicy=continue`, so one process killed for memory does not stop its scope. |
 | `opencode-mcp-off` | `keeper`, `worker`, `wsl` | Every entry under `mcp` in `opencode.json` and `config.json` has `enabled` false. |
 | `opencode-memory` | `keeper`, `worker`, `wsl` | A lasting `MemoryHigh` and `MemoryMax` drop-in on the opencode service, 3584M each, with `OOMScoreAdjust=500`. |

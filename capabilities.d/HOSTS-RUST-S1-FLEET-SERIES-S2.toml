@@ -1,8 +1,2 @@
 ["pg-fleet-series sample"]
 documentation = "docs/host-tools.md#fleet-series-history-rust-core"
-
-["plangraph setup check --component pg-fleet-series"]
-documentation = "docs/setup-components.md"
-
-["plangraph setup apply --component pg-fleet-series"]
-documentation = "docs/setup-components.md"

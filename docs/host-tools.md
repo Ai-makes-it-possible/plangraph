@@ -424,7 +424,9 @@ seek to that bounded tail. Oversized new samples leave history intact.
 Lost sessions require adjacent reachable samples with an increasing OOM counter.
 Terminal runs get a host-specific `oom_kill_delta` when both ends are covered.
 The same observations feed the [placement request](feeder-decision-evidence.md#placement-report).
-Installation and freshness checks use [fleet setup](setup-components.md).
+Host-sync installs the timer on hosts with the `worker` or `wsl` deployment role.
+Check that `systemctl --user is-active pg-fleet-series.timer` succeeds and that
+the newest row in this host's history is reachable and at most 120 seconds old.
 
 Each host has a fixed timer delay of up to ten seconds to spread peer reads.
 The collector reports a damaged or locked history and still publishes the
