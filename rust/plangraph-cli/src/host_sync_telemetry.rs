@@ -12,12 +12,18 @@ pub(crate) const REPO: &str = "PLANGRAPH_THROUGHPUT_REPO";
 pub(crate) const WEEKLY_ENV: &str = ".config/plangraph/five-numbers.env";
 const QUOTA_SOURCE: &str = "QUOTA_SNAPSHOT_DB";
 const QUOTA_EXPORT: &str = "PLANGRAPH_THROUGHPUT_QUOTA";
+pub(in crate::host_sync) const FILE_IO_FAILURE: &str = "unreadable-or-unwritable";
 type Row = (&'static str, &'static str, i32);
 
 /// Locate the configured checkout repository through its origin.
-fn origin(checkout: &Path) -> io::Result<String> {
-    let remote = super::super::release::git(checkout, &["remote", "get-url", "origin"])?;
-    crate::ci_watch::github::repository(&remote).map_err(io::Error::other)
+pub(super) fn origin(checkout: &Path) -> io::Result<String> {
+    let mut git = std::process::Command::new("git");
+    pg_worker_core::host_command::isolate_git(&mut git);
+    git.current_dir(checkout)
+        .args(["remote", "get-url", "origin"]);
+    let remote = pg_worker_core::host_command::output(&mut git, std::time::Duration::from_secs(2))?;
+    crate::ci_watch::github::repository(String::from_utf8_lossy(&remote).trim())
+        .map_err(io::Error::other)
 }
 
 /// Read one simple named assignment while retaining its byte position for a verified repair.
@@ -288,10 +294,35 @@ fn file_rows(name: &'static str, result: io::Result<()>, rows: Vec<Row>) -> Vec<
                     "duplicate-setting"
                 }
                 io::ErrorKind::InvalidData => "invalid-encoding",
-                _ => "unreadable-or-unwritable",
+                _ => FILE_IO_FAILURE,
             };
             vec![(name, status, 2)]
         }
+    }
+}
+
+/// The collector and weekly units can run when the optional quota source is unavailable.
+pub(super) fn required_for_units(name: &str, _status: &str) -> bool {
+    !matches!(name, QUOTA_SOURCE | QUOTA_EXPORT)
+}
+
+/// Put setting names in the error received by deployment callers that capture stderr.
+pub(in crate::host_sync) fn require_settings(
+    rows: &[Row],
+    required: impl Fn(&str, &str) -> bool,
+) -> io::Result<()> {
+    let failures: Vec<_> = rows
+        .iter()
+        .filter(|(name, status, code)| *code != 0 && required(name, status))
+        .map(|(name, status, _)| format!("{name} {status}"))
+        .collect();
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "telemetry settings: {}",
+            failures.join(", ")
+        )))
     }
 }
 

@@ -132,7 +132,10 @@ pub(super) fn missing(
                     || optional.get(name) == Some(&true)
                     || (usable(&path)
                         && (name != "throughput.env"
-                            || !matches!(entry.name.as_str(), "pg-throughput" | "pg-five-numbers")
+                            || !matches!(
+                                entry.name.as_str(),
+                                "pg-throughput" | "pg-throughput-ready" | "pg-five-numbers"
+                            )
                             || crate::host_sync::unit_env::telemetry::repository_configured(&path)))
             })
         })
@@ -162,4 +165,38 @@ fn resolve(home: &Path, name: &str) -> PathBuf {
 /// Require a readable file and avoid opening a directory or special file.
 fn usable(path: &Path) -> bool {
     path.is_file() && fs::File::open(path).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Readiness can use a generated collector file, but an existing one must name a repository.
+    #[test]
+    fn readiness_requires_a_configured_or_generated_repository() {
+        let manifest = crate::deploy_manifest::Manifest::parse(include_str!(
+            "../../../../deploy/manifest.toml"
+        ))
+        .unwrap();
+        let entry = manifest
+            .unit
+            .iter()
+            .find(|unit| unit.name == "pg-throughput-ready")
+            .unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join(".config/plangraph");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(config.join("plangraph.env"), "").unwrap();
+        fs::write(
+            config.join("throughput.env"),
+            "# missing repository
+",
+        )
+        .unwrap();
+        assert_eq!(
+            missing(entry, home.path(), &BTreeMap::new(), &[]),
+            ["throughput.env"]
+        );
+        assert!(missing(entry, home.path(), &BTreeMap::new(), &["throughput.env"]).is_empty());
+    }
 }

@@ -88,13 +88,29 @@ fn telemetry_gap_schema_accepts_previous_release_insert() {
     let db = Connection::open_in_memory().unwrap();
     db.execute_batch("CREATE TABLE landing(repo,landed_sha,parts,PRIMARY KEY(repo,landed_sha))")
         .unwrap();
+    db.execute_batch(
+        "CREATE TABLE throughput_landing_membership_gap(
+             repo,landed_sha,observed_at,reason,attempted,PRIMARY KEY(repo,landed_sha));
+         INSERT INTO throughput_landing_membership_gap VALUES(
+             'Example/Fixture','staged-sha',0,'queue_association_unavailable',42);",
+    )
+    .unwrap();
     store(&db, REPO, &[], &[]).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT attempted FROM throughput_landing_lookup_attempt",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        42
+    );
     db.execute(
         "INSERT INTO throughput_landing_membership_gap VALUES(?1,?2,?3,?4)",
         params![REPO, "old-sha", 1, "queue_association_unavailable"],
     )
     .unwrap();
-    assert_eq!(pending(&db, REPO).unwrap(), ["old-sha"]);
+    assert_eq!(pending(&db, REPO).unwrap(), ["old-sha", "staged-sha"]);
 }
 
 /// A mixed-case recorded train must never acquire a single-part forge envelope.

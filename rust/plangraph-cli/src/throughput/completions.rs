@@ -80,6 +80,7 @@ pub(super) fn store(db: &Connection, repo: &str, releases: &[Release]) -> rusqli
             observed_at INTEGER NOT NULL, PRIMARY KEY(repo,item,epoch,landed_sha,observed_at)
         );",
     )?;
+    super::repository_move::index_keys(db, "throughput_live_receipt")?;
     let mut insert =
         db.prepare("INSERT OR IGNORE INTO throughput_live_receipt VALUES(?1,?2,?3,?4,?5)")?;
     for row in releases {

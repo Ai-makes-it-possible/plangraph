@@ -4,7 +4,9 @@ use super::{
 };
 use chrono::Utc;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{fs, io, path::Path, time::Duration};
+
+const JOURNAL_MAX_AGE: Duration = Duration::from_secs(3600);
 
 /// Run the installed collector against the selected repository and its current source data.
 pub(super) fn run(
@@ -18,8 +20,20 @@ pub(super) fn run(
 ) -> Result<Value, String> {
     // A candidate may arm this timer before its rollout has passed readback.
     let journal = crate::host_sync::release::state_path(home).join("rollout-restore.json");
-    if journal.try_exists().map_err(|error| error.to_string())? {
-        return Ok(json!({"deferred":"release rollback journal is active"}));
+    match fs::metadata(&journal) {
+        Ok(metadata) => {
+            if metadata
+                .modified()
+                .map_err(|error| error.to_string())?
+                .elapsed()
+                .is_ok_and(|age| age >= JOURNAL_MAX_AGE)
+            {
+                return Err("release rollback journal remains active after one hour".into());
+            }
+            return Ok(json!({"deferred":"release rollback journal is active"}));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
     }
     if !crate::host_sync::unit_env::telemetry::collector_repository_current(home, env, repo)? {
         return Err("collector repository settings changed before this tick".into());

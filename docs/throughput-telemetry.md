@@ -72,14 +72,14 @@ export before import. Setup reports an unavailable database and retains operator
 
 When the forge confirms that the configured repository redirects to the checkout
 origin, setup updates the repository setting and records the former name. The tick
-rechecks the redirect, saves a SQLite copy beside the store, and moves the former
-repository keys in one transaction. GitHub repository lookups ignore ASCII case
-and retain the spelling of existing keys. The move includes all spellings of the
-former name and keeps existing destination rows when keys collide. Moved membership
-envelopes receive the new identity and a matching digest. The backup beside each
-store holds its most recent pre-move snapshot. The tick logs the backup and counts
-before continuing collection. An unverified origin mismatch leaves the repository
-setting as entered.
+rechecks the redirect, saves a distinct SQLite backup for each move, and moves
+former keys in one transaction. Indexed collector keys match GitHub names without
+regard to ASCII case. Existing keys keep their stored spelling on updates, and
+collection consolidates older duplicate keys and recomputes daily totals. A move
+keeps destination rows on collision and updates moved membership envelopes and
+digests. The tick logs the backup path and counts. A rollback journal a tick
+finds still present after an hour causes a reported failure. An unverified
+origin mismatch leaves the repository setting as entered.
 
 ## Sources and their states
 
@@ -110,6 +110,9 @@ counts such an hour as zero items until then. Writer records that are out of dat
 still give their rows.
 
 ## Time to merge
+
+An untyped GraphQL error is a bad answer. If it prevents a retry batch from being
+read, the collector gives individual lookups separate time within the retry window.
 
 The pull request lookup that proves a queue landing also returns when the pull
 request was opened, marked ready for review and merged. A pull request that was

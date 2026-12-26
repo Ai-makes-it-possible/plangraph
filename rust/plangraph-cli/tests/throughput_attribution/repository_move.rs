@@ -1,5 +1,4 @@
 use super::fixture::{Queue, PROJECT, REPO};
-
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{fs, process::Command};
@@ -63,7 +62,8 @@ fn telemetry_repository_rename_repairs_settings_and_moves_rows_once() {
         "INSERT INTO landing VALUES ('Former/Repo','old','moved','[{}]','2026-11-21T11:40:00Z','2026-11-21T11:45:00Z'),
              ('FORMER/Repo','duplicate','loses','[]',NULL,NULL),
              ('fixture/repo','duplicate','kept','[]',NULL,NULL),
-             ('unrelated/repo','other','untouched','[]',NULL,NULL);
+             ('unrelated/repo','other','untouched','[]',NULL,NULL),
+             ('earlier/repo','duplicate','earlier','[]',NULL,NULL);
          CREATE TABLE weekly_five_numbers(repo TEXT,week_until TEXT,report TEXT,PRIMARY KEY(repo,week_until));
          INSERT INTO weekly_five_numbers VALUES ('Former/Repo','2026-11-23','{}');",
     ).unwrap();
@@ -112,6 +112,7 @@ fn telemetry_repository_rename_repairs_settings_and_moves_rows_once() {
     assert!(!refused.status.success(), "{refused:?}");
     assert!(String::from_utf8_lossy(&refused.stdout)
         .contains("origin-mismatch-without-verified-redirect"));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("PLANGRAPH_THROUGHPUT_REPO"));
     assert!(fs::read_to_string(&file).unwrap().starts_with(&original));
     fs::write(&forge, correct_forge).unwrap();
     let repaired = install("throughput");
@@ -129,6 +130,7 @@ fn telemetry_repository_rename_repairs_settings_and_moves_rows_once() {
     let weekly = config.join("five-numbers.env");
     let evidence = fs::read_to_string(&weekly).unwrap();
     assert!(evidence.contains("PLANGRAPH_WEEKLY_EVIDENCE_DIR="));
+    fs::remove_file(quota.join("storage.sqlite")).unwrap();
     let repeated = install("five-numbers");
     assert!(repeated.status.success(), "{repeated:?}");
     assert_eq!(fs::read_to_string(file).unwrap(), settings);
@@ -155,27 +157,60 @@ fn telemetry_repository_rename_repairs_settings_and_moves_rows_once() {
             .all(|name| config.join(name).is_file()));
     }
 
-    let tick = || {
+    let tick = |repo| {
         serde_json::from_slice::<Value>(&run(queue
             .cli()
-            .env("PLANGRAPH_THROUGHPUT_FORMER_REPO", " , former/repo ")
-            .args(["tick", CURRENT, PROJECT, "main", "keeper.json"])))
+            .env(
+                "PLANGRAPH_THROUGHPUT_FORMER_REPO",
+                " , former/repo , earlier/repo ",
+            )
+            .args(["tick", repo, PROJECT, "main", "keeper.json"])))
         .unwrap()
     };
     let state = scope.join(".local/state/plangraph");
     fs::create_dir_all(&state).unwrap();
     let journal = state.join("rollout-restore.json");
     fs::write(&journal, "{}").unwrap();
-    assert_eq!(tick()["deferred"], "release rollback journal is active");
+    assert_eq!(
+        tick(CURRENT)["deferred"],
+        "release rollback journal is active"
+    );
     assert_eq!(
         count("SELECT count(*) FROM landing WHERE repo COLLATE NOCASE='former/repo'"),
         2
     );
+    fs::File::open(&journal)
+        .unwrap()
+        .set_times(
+            fs::FileTimes::new()
+                .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200)),
+        )
+        .unwrap();
+    let stale = queue
+        .cli()
+        .args(["tick", CURRENT, PROJECT, "main", "keeper.json"])
+        .output()
+        .unwrap();
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("journal remains active"));
     fs::remove_file(&journal).unwrap();
-    let moved = tick();
+    let stale_settings = queue
+        .cli()
+        .env("PLANGRAPH_THROUGHPUT_REPO", former)
+        .env("PLANGRAPH_THROUGHPUT_FORMER_REPO", "earlier/repo")
+        .args(["tick", former, PROJECT, "main", "keeper.json"])
+        .output()
+        .unwrap();
+    assert!(!stale_settings.status.success());
+    assert!(String::from_utf8_lossy(&stale_settings.stderr).contains("settings changed"));
+    let moved = tick(CURRENT);
     assert_eq!(
         moved["repository_moves"][0]["tables"]["landing"],
         json!({"moved":1,"collisions":1})
+    );
+    assert_ne!(
+        moved["repository_moves"][0]["backup"],
+        moved["repository_moves"][1]["backup"]
     );
     let backup =
         rusqlite::Connection::open(moved["repository_moves"][0]["backup"].as_str().unwrap())
@@ -215,7 +250,12 @@ fn telemetry_repository_rename_repairs_settings_and_moves_rows_once() {
         count("SELECT count(*) FROM landing WHERE repo='unrelated/repo' OR train='kept'"),
         2
     );
-    assert!(tick().get("repository_moves").is_none());
+    assert!(tick(REPO).get("repository_moves").is_none());
+    assert_eq!(count("SELECT count(*) FROM throughput_pr_time"), 2);
+    assert_eq!(
+        count("SELECT count(*) FROM throughput_hourly WHERE repo='Fixture/Repo' AND bucket=(SELECT MIN(bucket) FROM throughput_hourly)"),
+        1
+    );
     assert_eq!(
         count("SELECT count(*) FROM landing WHERE repo COLLATE NOCASE='fixture/repo'"),
         2
@@ -316,6 +356,8 @@ fn telemetry_collect_queries_retries_before_arrivals() {
         String::from_utf8(result.stdout).unwrap().trim().to_owned()
     };
     let tree = git(&["rev-parse", "HEAD^{tree}"]);
+    let missing = "ffffffffffffffffffffffffffffffffffffffff";
+    db.execute("INSERT INTO throughput_landing_membership_gap VALUES (?1,?2,-1,'queue_association_unavailable')", rusqlite::params![REPO, missing]).unwrap();
     let mut pending = Vec::new();
     for index in 0..25 {
         let sha = git(&[
@@ -341,6 +383,16 @@ fn telemetry_collect_queries_retries_before_arrivals() {
     let first = requests.lines().next().unwrap();
     assert!(pending.iter().all(|sha| first.contains(sha)));
     assert!(!first.contains(&queue.merge));
+    assert!(!requests.contains(missing));
+    assert!(
+        db.query_row(
+            "SELECT attempted FROM throughput_landing_lookup_attempt WHERE landed_sha=?1",
+            [missing],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap()
+            > 0
+    );
     assert!(requests
         .lines()
         .skip(1)

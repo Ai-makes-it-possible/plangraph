@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, ops::Range, path::Path, time::Duration};
 
 const USAGE: &str = "five-numbers REPO EVIDENCE_DIR [UNTIL_MONDAY_UTC]";
 const LANDED: &str =
-    "SELECT COUNT(*) FROM throughput_item_landing WHERE repo COLLATE NOCASE=?1 AND landed>=?2 AND landed<?3";
+    "SELECT COUNT(DISTINCT item) FROM throughput_item_landing WHERE repo COLLATE NOCASE=?1 AND landed>=?2 AND landed<?3";
 #[path = "weekly_ci.rs"]
 mod ci;
 
@@ -137,7 +137,7 @@ fn report(
     let args = params![repo, window.start, window.end];
     let covered: u64 = db
         .query_row(
-            "SELECT COUNT(*) FROM throughput_hourly WHERE repo COLLATE NOCASE=?1 AND bucket>=?2 AND bucket<?3
+            "SELECT COUNT(DISTINCT bucket) FROM throughput_hourly WHERE repo COLLATE NOCASE=?1 AND bucket>=?2 AND bucket<?3
          AND bucket%3600=0 AND through>=bucket+3600",
             args,
             |row| row.get(0),
@@ -208,18 +208,24 @@ fn publish(
     report: &Value,
 ) -> Result<(), String> {
     let document = serde_json::to_string_pretty(report).map_err(|e| e.to_string())?;
-    db.execute_batch(
+    let tx = db
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS weekly_five_numbers (
         repo TEXT NOT NULL, week_until TEXT NOT NULL, report TEXT NOT NULL,
         PRIMARY KEY(repo,week_until));",
     )
     .map_err(|e| e.to_string())?;
-    db.execute(
+    super::repository_move::index_keys(&tx, "weekly_five_numbers")
+        .map_err(|error| error.to_string())?;
+    tx.execute(
         "INSERT INTO weekly_five_numbers VALUES (?1,?2,?3)
-        ON CONFLICT(repo,week_until) DO UPDATE SET report=excluded.report",
+        ON CONFLICT DO UPDATE SET report=excluded.report",
         params![repo, end.to_string(), document],
     )
     .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|error| error.to_string())?;
     let path = evidence.join(repo).join(format!("{end}.json"));
     pg_worker_core::run::record_io::atomic_write_private(&path, format!("{document}\n").as_bytes())
         .map_err(|e| format!("cannot write weekly evidence: {e}"))

@@ -244,6 +244,13 @@ pub(super) fn store(
 ) -> rusqlite::Result<()> {
     db.execute_batch(SCHEMA)?;
     attempts::ensure_schema(db)?;
+    for table in [
+        "throughput_landing_membership",
+        "throughput_landing_membership_gap",
+        "throughput_pr_time",
+    ] {
+        super::repository_move::index_keys(db, table)?;
+    }
     let mut legacy = db.prepare(
         "SELECT EXISTS(SELECT 1 FROM landing WHERE repo COLLATE NOCASE=?1 AND landed_sha=?2
         AND json_array_length(parts)>1)",
@@ -253,9 +260,11 @@ pub(super) fn store(
     let mut prior = db.prepare(
         "SELECT envelope,digest FROM throughput_landing_membership WHERE repo COLLATE NOCASE=?1 AND landed_sha=?2",
     )?;
-    let mut gap = db.prepare("INSERT INTO throughput_landing_membership_gap VALUES(?1,?2,?3,?4)
-        ON CONFLICT(repo,landed_sha) DO UPDATE SET observed_at=excluded.observed_at,reason=excluded.reason
-        WHERE throughput_landing_membership_gap.reason!='membership_conflict'")?;
+    let mut gap = db.prepare(
+        "INSERT INTO throughput_landing_membership_gap VALUES(?1,?2,?3,?4)
+        ON CONFLICT DO UPDATE SET observed_at=excluded.observed_at,reason=excluded.reason
+        WHERE throughput_landing_membership_gap.reason!='membership_conflict'",
+    )?;
     let mut clear = db.prepare(
         "DELETE FROM throughput_landing_membership_gap
         WHERE repo COLLATE NOCASE=?1 AND landed_sha=?2 AND reason!='membership_conflict'",
@@ -343,7 +352,8 @@ pub(super) fn within(
             "WITH gaps AS (
             SELECT g.landed_sha,COALESCE(m.landed_at,g.observed_at) AS observed_at,g.reason
             FROM throughput_landing_membership_gap g
-            LEFT JOIN throughput_landing_membership m USING(repo,landed_sha)
+            LEFT JOIN throughput_landing_membership m
+              ON m.repo COLLATE NOCASE=g.repo AND m.landed_sha=g.landed_sha
             WHERE g.repo COLLATE NOCASE=?1
         )
         SELECT g.landed_sha,g.observed_at,g.reason FROM gaps g

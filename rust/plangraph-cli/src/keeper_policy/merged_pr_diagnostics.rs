@@ -34,19 +34,26 @@ impl Failure {
 
     /// Interpret the structured forge response before considering command diagnostics.
     pub(super) fn response(stdout: &[u8], stderr: &[u8]) -> Self {
-        if let Ok(value) = serde_json::from_slice::<Value>(stdout) {
-            if let Some(failure) =
-                graphql_error(&value).filter(|failure| *failure != Self::BadAnswer)
-            {
-                return failure;
-            }
+        let structured = serde_json::from_slice::<Value>(stdout)
+            .ok()
+            .as_ref()
+            .and_then(graphql_error);
+        if let Some(failure @ (Self::Access | Self::Timeout)) = structured {
+            return failure;
         }
         let stderr = String::from_utf8_lossy(stderr).to_ascii_lowercase();
         if stderr.contains("timed out") || stderr.contains("timeout") {
-            Self::Timeout
-        } else {
-            // A failed transport with no GraphQL answer is not a batch-specific data error.
+            return Self::Timeout;
+        }
+        let http_status = stderr.match_indices("http ").any(|(index, _)| {
+            stderr.as_bytes()[index + 5..].get(..3).is_some_and(|code| {
+                matches!(code[0], b'4' | b'5') && code.iter().all(u8::is_ascii_digit)
+            })
+        });
+        if http_status {
             Self::Access
+        } else {
+            structured.unwrap_or(Self::Access)
         }
     }
 
@@ -65,7 +72,7 @@ impl Failure {
 fn graphql_error(response: &Value) -> Option<Failure> {
     let status = &response["status"];
     let code = status.as_u64().or_else(|| status.as_str()?.parse().ok());
-    if code.is_some_and(|status| status == 429 || status >= 500) {
+    if code.is_some_and(|status| (400..600).contains(&status)) {
         return Some(Failure::Access);
     }
     let errors = response.get("errors")?;
@@ -169,7 +176,7 @@ pub(super) fn read_batches(
     let mut answers = BTreeMap::new();
     let mut requests = 0;
     let mut failures = BTreeSet::new();
-    for batch in shas.chunks(size) {
+    for (index, batch) in shas.chunks(size).enumerate() {
         let now = Instant::now();
         if now >= deadline {
             failures.insert(Failure::Timeout);
@@ -181,7 +188,14 @@ pub(super) fn read_batches(
             continue;
         }
         requests += 1;
-        let limit = if size != super::QUERY_LIMIT {
+        let limit = if size == 1 && shas.len() > 1 {
+            let remaining = deadline.saturating_duration_since(now);
+            now + remaining
+                .div_f64((shas.len() - index) as f64)
+                .max(Duration::from_secs(1))
+                .min(remaining)
+                .min(BATCH_LIMIT)
+        } else if size != super::QUERY_LIMIT {
             deadline.min(now + BATCH_LIMIT)
         } else {
             deadline
@@ -254,7 +268,7 @@ mod tests {
             r#"#!/bin/sh
 body=$(cat)
 case "$body" in
-  *"c1: object"*) printf 'malformed' ;;
+  *"c1: object"*) printf '{"errors":[{"message":"Something went wrong"}]}'; exit 1 ;;
   *aaaa*) sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
   *bbbb*) sha=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ;;
 esac
@@ -275,6 +289,36 @@ printf '{"data":{"repository":{"nameWithOwner":"Fixture/Repo","defaultBranchRef"
         );
         assert_eq!(rows.keys().map(String::as_str).collect::<Vec<_>>(), shas);
         assert_eq!(failures, BTreeSet::from(["bad_answer"]));
+    }
+
+    /// A hanging singleton leaves time to retrieve the next pending association.
+    #[test]
+    fn telemetry_forge_recovery_gives_each_commit_time() {
+        let temp = tempfile::tempdir().unwrap();
+        let gh = temp.path().join("gh");
+        pg_worker_core::executable_test_support::write_executable(
+            &gh,
+            r#"#!/bin/sh
+case "$(cat)" in
+  *"c1: object"*) printf '{"errors":[{"message":"invalid batch"}]}'; exit 1 ;;
+  *aaaa*) sleep 9 ;;
+  *bbbb*) printf '{"data":{"repository":{"nameWithOwner":"fixture/repo","defaultBranchRef":{"name":"main"},"c0":{"oid":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","associatedPullRequests":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}' ;;
+esac
+"#,
+        );
+        let shas = [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        ];
+        let (rows, failures) = telemetry_associations(
+            &gh,
+            "fixture/repo",
+            &shas,
+            2,
+            Instant::now() + Duration::from_secs(4),
+        );
+        assert!(rows.contains_key(shas[1]));
+        assert_eq!(failures, BTreeSet::from(["bad_answer", "time_limit"]));
     }
 
     /// Enforce the per-batch cap even when the surrounding tick has more time left.

@@ -24,6 +24,7 @@ pub(super) enum MergeActivity {
     Quiet,
     Unknown,
     Unavailable,
+    CoverageUnreadable,
 }
 
 /// Read stored states and verify that there was coverage and no missing or observed merge.
@@ -48,7 +49,18 @@ pub(super) fn source_states(
             ))
         })?
         .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
-    let mut forge_healthy = false;
+    let activity = if rows
+        .get("forge_lookup")
+        .is_some_and(|(state, _, checked)| state == "ok" && super::fresh_timestamp(*checked, now))
+    {
+        match merge_activity(db, repo, now) {
+            Ok(activity) => activity,
+            Err(error) if sqlite_busy(&error) => return Err(error),
+            Err(_) => MergeActivity::CoverageUnreadable,
+        }
+    } else {
+        MergeActivity::Unavailable
+    };
     let names: BTreeSet<_> = SOURCES
         .iter()
         .copied()
@@ -60,9 +72,7 @@ pub(super) fn source_states(
             None => (Some("has no stored source state"), None),
             Some((state, last, checked)) => {
                 let reason = match State::named(state) {
-                    Some(State::Ok | State::Empty)
-                        if *checked < 0 || now.saturating_sub(*checked) > COLLECTOR_LIMIT =>
-                    {
+                    Some(State::Ok | State::Empty) if !super::fresh_timestamp(*checked, now) => {
                         Some("has an old or invalid collector reading")
                     }
                     Some(State::Ok | State::Empty) => None,
@@ -70,9 +80,6 @@ pub(super) fn source_states(
                     Some(State::Unreadable) | None => Some("is unreadable"),
                     Some(State::Stale) => Some("is stale"),
                 };
-                if name == "forge_lookup" {
-                    forge_healthy = state == "ok" && reason.is_none();
-                }
                 (
                     reason,
                     last.or((name == "forge_lookup" && state == "ok").then_some(*checked)),
@@ -81,19 +88,30 @@ pub(super) fn source_states(
         };
         reading.record(&subject, name, reason, last);
     }
-    if !forge_healthy {
-        return Ok(MergeActivity::Unavailable);
-    }
+    Ok(activity)
+}
+
+/// Classify evidence only as far as the collector has published completed hours.
+fn merge_activity(db: &Connection, repo: &str, now: i64) -> rusqlite::Result<MergeActivity> {
+    let cutoff: Option<i64> = db.query_row(
+        "SELECT MAX(through) FROM throughput_hourly
+         WHERE repo COLLATE NOCASE=?1 AND through<=?2 AND through=bucket+3600",
+        params![repo, now],
+        |row| row.get(0),
+    )?;
+    let Some(cutoff) = cutoff.filter(|cutoff| *cutoff > now - COLLECTOR_LIMIT) else {
+        return Ok(MergeActivity::Unknown);
+    };
     let (covered, active): (bool, bool) = db.query_row(
         "SELECT (SELECT count(DISTINCT bucket) FROM throughput_hourly
          WHERE repo COLLATE NOCASE=?1 AND through>?2 AND through<=?3 AND through=bucket+3600)=3,
          EXISTS(SELECT 1 FROM throughput_landing_membership
-         WHERE repo COLLATE NOCASE=?1 AND landed_at > ?2 AND landed_at <= ?3)
+         WHERE repo COLLATE NOCASE=?1 AND landed_at > ?2 AND landed_at < ?3)
          OR EXISTS(SELECT 1 FROM throughput_landing_membership_gap
-         WHERE repo COLLATE NOCASE=?1 AND observed_at > ?2 AND observed_at <= ?3 AND reason!='no_merged_pr')",
-        params![repo, now - COLLECTOR_LIMIT, now],
+         WHERE repo COLLATE NOCASE=?1 AND observed_at > ?2 AND observed_at < ?3 AND reason!='no_merged_pr')",
+        params![repo, now - COLLECTOR_LIMIT, cutoff],
         |row| Ok((row.get(0)?, row.get(1)?)),
-    ).or_else(|error| if sqlite_busy(&error) { Err(error) } else { Ok((false, false)) })?;
+    )?;
     let landing_exists: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='landing' AND type='table')",
         [],
@@ -101,9 +119,11 @@ pub(super) fn source_states(
     )?;
     let legacy_active = landing_exists
         && db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM landing WHERE repo COLLATE NOCASE=?1
-         AND unixepoch(landed_at)>?2 AND unixepoch(landed_at)<=?3)",
-            params![repo, now - COLLECTOR_LIMIT, now],
+            "SELECT EXISTS(SELECT 1 FROM landing l WHERE l.repo COLLATE NOCASE=?1
+             AND unixepoch(l.landed_at)>?2 AND unixepoch(l.landed_at)<?3
+             AND EXISTS(SELECT 1 FROM throughput_hourly h WHERE h.repo COLLATE NOCASE=?1
+                  AND unixepoch(l.landed_at)>=h.bucket AND unixepoch(l.landed_at)<h.through))",
+            params![repo, now - COLLECTOR_LIMIT, cutoff],
             |row| row.get(0),
         )?;
     Ok(match (covered, active || legacy_active) {
@@ -164,6 +184,61 @@ pub(super) fn sources(
     )?;
     db.busy_timeout(Duration::from_millis(150))?;
     let snapshot = db.transaction()?;
-    let repo = throughput::repository_move::published_repo(&snapshot, &collector, repo);
+    let repo = throughput::repository_move::published_repo(&snapshot, &collector, repo)?;
     source_states(&snapshot, repo, ctx.now, reading).map_err(StoreError::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The next hour's lander row becomes activity only when the collector reaches that hour.
+    #[test]
+    fn telemetry_lander_activity_stops_at_collected_hours() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE throughput_hourly(repo,bucket,through);
+             CREATE TABLE throughput_landing_membership(repo,landed_at);
+             CREATE TABLE throughput_landing_membership_gap(repo,observed_at,reason);
+             CREATE TABLE landing(repo,landed_at);
+             INSERT INTO throughput_hourly VALUES ('Fixture/Repo',0,3600),
+                ('Fixture/Repo',3600,7200),('Fixture/Repo',7200,10800);
+             INSERT INTO landing VALUES('fixture/repo',datetime(11400,'unixepoch'));",
+        )
+        .unwrap();
+        assert_eq!(
+            merge_activity(&db, "fixture/repo", 12600).unwrap(),
+            MergeActivity::Quiet
+        );
+        assert_eq!(
+            merge_activity(&db, "fixture/repo", 14700).unwrap(),
+            MergeActivity::Unknown
+        );
+        db.execute_batch("INSERT INTO throughput_hourly VALUES ('Fixture/Repo',10800,14400)")
+            .unwrap();
+        assert_eq!(
+            merge_activity(&db, "fixture/repo", 14700).unwrap(),
+            MergeActivity::Busy
+        );
+        db.execute_batch("ALTER TABLE landing RENAME COLUMN landed_at TO invalid")
+            .unwrap();
+        db.execute_batch(
+            "CREATE TABLE throughput_source(repo,name,state,last,checked);
+             INSERT INTO throughput_source VALUES('Fixture/Repo','forge_lookup','ok',14700,14700);",
+        )
+        .unwrap();
+        let mut reading = Reading::default();
+        assert_eq!(
+            source_states(&db, "fixture/repo", 14700, &mut reading).unwrap(),
+            MergeActivity::CoverageUnreadable
+        );
+        assert!(reading
+            .healthy
+            .iter()
+            .any(|subject| subject == "source.forge_lookup"));
+        assert!(reading
+            .signals
+            .iter()
+            .all(|signal| signal.subject != "source.forge_lookup"));
+    }
 }

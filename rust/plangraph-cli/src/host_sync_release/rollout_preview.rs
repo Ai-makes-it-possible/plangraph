@@ -136,14 +136,28 @@ impl Cycle<'_> {
             "PLAN projections",
             "refresh generated host registry projections if configured",
         );
+        let release = ReleaseStamp::from_revision(&config.repo, &self.sha)
+            .map_err(|error| error.to_string())?;
+        let generated = super::super::publication::telemetry_settings(
+            &config.repo,
+            &release,
+            self.home,
+            crate::setup::Mode::DryRun,
+            None,
+        )
+        .map_err(|error| error.to_string())?;
+        for name in &generated {
+            self.trace("PLAN refresh-settings", format!("prepare {name}"));
+        }
         if candidate {
             self.trace(
                 "PLAN install-units",
                 "candidate planning and hook verification require staged artifacts",
             );
         } else {
-            for action in preview_units(&config.repo, &self.sha, self.home, &config.units)
-                .map_err(|error| error.to_string())?
+            for action in
+                preview_units(&config.repo, &release, self.home, &config.units, &generated)
+                    .map_err(|error| error.to_string())?
             {
                 self.trace("PLAN install-units", action);
             }
@@ -262,21 +276,13 @@ pub(super) fn remote_tip(repo: &Path) -> Result<String, String> {
 /// Report the pinned candidate's file changes and manager actions without applying them.
 fn preview_units(
     repo: &Path,
-    head: &str,
+    release: &ReleaseStamp,
     home: &Path,
     explicit: &[String],
+    generated: &[&str],
 ) -> io::Result<Vec<String>> {
-    let release = ReleaseStamp::from_revision(repo, head)?;
-    let generated = super::super::publication::telemetry_settings(
-        repo,
-        &release,
-        home,
-        crate::setup::Mode::DryRun,
-        None,
-    )?;
-    let plan = unit_plan::prepare_with_settings(
-        repo, &release, home, explicit, &RealSys, None, &generated,
-    )?;
+    let plan =
+        unit_plan::prepare_with_settings(repo, release, home, explicit, &RealSys, None, generated)?;
     let mut actions = Vec::new();
     for path in &plan.retired {
         actions.push(format!("disarm and remove retired {}", path.display()));

@@ -111,7 +111,10 @@ fn assignment_separator(text: &str) -> &'static str {
 fn throughput_settings_lock(home: &Path) -> io::Result<fs::File> {
     let state = home.join(".local/state/plangraph");
     pg_worker_core::run::record_io::ensure_private_dir(&state)?;
-    crate::atomic::lock(&state.join("throughput-settings"))
+    crate::atomic::lock_for(
+        &state.join("throughput-settings"),
+        std::time::Duration::from_secs(40),
+    )
 }
 
 /// Create the environment used by the throughput units and the web publisher, or add the run
@@ -124,9 +127,7 @@ fn install_throughput(home: &Path, env_file: &Path) -> io::Result<()> {
         return add_missing(env_file, RUNS, &runs);
     }
     let repo = home.join("code/plangraph");
-    let origin = super::release::git(&repo, &["remote", "get-url", "origin"])
-        .map_err(|_| io::Error::other(format!("cannot read origin for {}", repo.display())))?;
-    let repo_id = crate::ci_watch::github::repository(&origin).map_err(io::Error::other)?;
+    let repo_id = telemetry::origin(&repo)?;
     let mut contents = assignment("PLANGRAPH_THROUGHPUT_REPO", Path::new(&repo_id))?;
     contents.push_str(&format!(
         "PLANGRAPH_THROUGHPUT_PROJECT={}\n",
@@ -205,12 +206,7 @@ pub(crate) fn install(family: &str, home: &Path, args: &[OsString]) -> io::Resul
             for (setting, status, _) in &rows {
                 println!("telemetry {setting} {status}");
             }
-            if rows.iter().any(|(_, _, code)| *code != 0) {
-                return Err(io::Error::other(
-                    "required telemetry settings are unavailable",
-                ));
-            }
-            Ok(())
+            telemetry::require_settings(&rows, telemetry::required_for_units)
         }
         ("throughput", []) => install_throughput(home, &home.join(crate::throughput::ENV_FILE)),
         ("quota-alarms", []) => quota::install(home, &config.join("quota-alarms.env")),

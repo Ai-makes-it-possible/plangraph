@@ -9,7 +9,7 @@ pub(in crate::throughput) fn pending(db: &Connection, repo: &str) -> Result<Vec<
     }
     let tracked = table_exists(db, "throughput_landing_lookup_attempt").map_err(database_error)?;
     let (join, order) = if tracked {
-        ("LEFT JOIN throughput_landing_lookup_attempt a ON a.repo COLLATE NOCASE=g.repo AND a.landed_sha=g.landed_sha", "a.attempted,")
+        ("LEFT JOIN throughput_landing_lookup_attempt a ON a.repo COLLATE NOCASE=g.repo AND a.landed_sha=g.landed_sha", "MIN(a.attempted),")
     } else {
         ("", "")
     };
@@ -18,7 +18,7 @@ pub(in crate::throughput) fn pending(db: &Connection, repo: &str) -> Result<Vec<
         &format!(
             "SELECT g.landed_sha FROM throughput_landing_membership_gap g {join}
          WHERE g.repo COLLATE NOCASE=?1 AND g.reason='queue_association_unavailable'
-         ORDER BY {order} g.observed_at, g.landed_sha LIMIT 100"
+         GROUP BY g.landed_sha ORDER BY {order} MIN(g.observed_at), g.landed_sha LIMIT 100"
         ),
         repo,
     )?;
@@ -42,7 +42,7 @@ pub(super) fn ensure_schema(db: &Connection) -> rusqlite::Result<()> {
             SELECT repo,landed_sha,attempted FROM throughput_landing_membership_gap WHERE attempted IS NOT NULL;
             ALTER TABLE throughput_landing_membership_gap DROP COLUMN attempted;")?;
     }
-    Ok(())
+    super::super::repository_move::index_keys(db, "throughput_landing_lookup_attempt").map(|_| ())
 }
 
 /// Record selected gaps even when their Git objects could not be read.

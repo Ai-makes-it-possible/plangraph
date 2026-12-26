@@ -27,7 +27,9 @@ CREATE TABLE IF NOT EXISTS throughput_ready_transition(
     repo TEXT NOT NULL, item TEXT NOT NULL, observed_at INTEGER NOT NULL,
     previous_at INTEGER NOT NULL, lower_at INTEGER NOT NULL, became_ready INTEGER NOT NULL,
     PRIMARY KEY(repo,item,observed_at)
-)";
+);
+CREATE INDEX IF NOT EXISTS throughput_readiness_latest
+    ON throughput_readiness(repo COLLATE NOCASE,project,observed_at DESC)";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 enum Status {
@@ -132,7 +134,7 @@ fn save(
     tx.execute_batch(SCHEMA).map_err(database_error)?;
     let prior = tx
         .query_row(
-            "SELECT started_at, observed_at, event_cursor, census FROM throughput_readiness
+            "SELECT started_at, observed_at, event_cursor, census, repo FROM throughput_readiness
          WHERE repo COLLATE NOCASE=?1 AND project=?2 ORDER BY observed_at DESC LIMIT 1",
             params![repo, project],
             |row| {
@@ -141,22 +143,25 @@ fn save(
                     row.get(1)?,
                     row.get(2)?,
                     row.get::<_, Option<String>>(3)?,
+                    row.get::<_, String>(4)?,
                 ))
             },
         )
         .optional()
         .map_err(database_error)?;
+    let repo = prior.as_ref().map_or(repo, |(_, _, _, _, name)| name);
     let prior = prior
-        .map(|(started, observed, cursor, raw)| {
+        .as_ref()
+        .map(|(started, observed, cursor, raw, _)| {
             let census = raw
                 .as_deref()
                 .map(serde_json::from_str)
                 .transpose()
                 .map_err(|_| "invalid stored readiness census")?;
             Ok::<_, String>(Observation {
-                started,
-                observed,
-                cursor,
+                started: *started,
+                observed: *observed,
+                cursor: *cursor,
                 census,
             })
         })
@@ -254,6 +259,7 @@ pub(super) fn observe(
     let _lock = crate::atomic::lock(&db.0.with_extension("ready"))
         .map_err(|_| "cannot lock readiness sampling")?;
     let mut connection = db.open(OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    connection.execute_batch(SCHEMA).map_err(database_error)?;
     let mut seq = cursor(&connection, repo, project, snapshot)?;
     let client = Client::new(env)?;
     let started = Utc::now().timestamp();
@@ -352,7 +358,7 @@ pub(super) fn report(db: &Connection, repo: &str) -> Result<Value, String> {
                 "WITH matched AS (
                 SELECT l.landed, t.lower_at, t.observed_at,
                        ROW_NUMBER() OVER (PARTITION BY l.item ORDER BY t.observed_at) AS episode
-                FROM throughput_item_landing l JOIN throughput_ready_transition t USING(repo,item)
+                FROM throughput_item_landing l JOIN throughput_ready_transition t ON t.repo COLLATE NOCASE=l.repo AND t.item=l.item
                 WHERE l.repo COLLATE NOCASE=?1 AND t.became_ready AND t.observed_at <= l.landed
              ) SELECT landed,lower_at,observed_at FROM matched WHERE episode=1",
             )

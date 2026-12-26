@@ -6,6 +6,7 @@ use super::{
 };
 use crate::deploy_manifest::{
     report,
+    setup::SetupComponent,
     stamp::{committed_blob, ArtifactRecord, UnitRecords},
     Manifest, MANIFEST_PATH,
 };
@@ -130,9 +131,16 @@ pub(super) fn telemetry_settings(
     }
     let body = committed_blob(repo, &release.head, MANIFEST_PATH)?
         .ok_or_else(|| io::Error::other("release manifest missing"))?;
-    let manifest = Manifest::parse(std::str::from_utf8(&body).map_err(io::Error::other)?)
-        .map_err(io::Error::other)?;
-    let Some(component) = manifest.setup_component(telemetry::COMPONENT) else {
+    let body = std::str::from_utf8(&body).map_err(io::Error::other)?;
+    let component = if mode == Mode::DryRun {
+        preview_telemetry_component(body)?
+    } else {
+        Manifest::parse(body)
+            .map_err(io::Error::other)?
+            .setup_component(telemetry::COMPONENT)
+            .cloned()
+    };
+    let Some(component) = component else {
         return Ok(Vec::new());
     };
     let config = report::config(home);
@@ -165,7 +173,7 @@ pub(super) fn telemetry_settings(
         Ok(())
     })?;
     let mut generated = Vec::new();
-    for (name, status, _) in settings {
+    for &(name, status, _) in &settings {
         if mode == Mode::Apply {
             println!("telemetry {name} {status}");
         } else if status == "would-add" {
@@ -176,5 +184,43 @@ pub(super) fn telemetry_settings(
             }
         }
     }
+    if mode == Mode::Apply {
+        telemetry::require_settings(&settings, |_, status| status == telemetry::FILE_IO_FAILURE)?;
+    }
     Ok(generated)
+}
+
+/// Decode only telemetry settings when the candidate may own a newer manifest schema.
+fn preview_telemetry_component(body: &str) -> io::Result<Option<SetupComponent>> {
+    let manifest: toml::Value = toml::from_str(body).map_err(io::Error::other)?;
+    manifest
+        .get("setup_component")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|row| row.get("name").and_then(toml::Value::as_str) == Some(telemetry::COMPONENT))
+        .map(|row| row.clone().try_into().map_err(io::Error::other))
+        .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Telemetry preview can read its setup selector without decoding candidate-only unit fields.
+    #[test]
+    fn telemetry_preview_reads_the_candidate_selector() {
+        let manifest = r#"
+[[unit]]
+candidate_only_field = true
+
+[[setup_component]]
+name = "telemetry"
+selector = { platform = "linux", roles = ["keeper"] }
+[setup_component.kind]
+type = "telemetry"
+"#;
+        let component = preview_telemetry_component(manifest).unwrap().unwrap();
+        assert!(component.applies_on(Os::Linux, None, &["keeper".into()].into_iter().collect()));
+    }
 }

@@ -143,8 +143,11 @@ pub(super) fn store(
             checked INTEGER NOT NULL, PRIMARY KEY(repo,name)
         );",
     )?;
-    let mut insert =
-        db.prepare("INSERT OR REPLACE INTO throughput_source VALUES(?1,?2,?3,?4,?5)")?;
+    super::repository_move::index_keys(db, "throughput_source")?;
+    let mut insert = db.prepare(
+        "INSERT INTO throughput_source VALUES(?1,?2,?3,?4,?5)
+         ON CONFLICT DO UPDATE SET state=excluded.state,last=excluded.last,checked=excluded.checked",
+    )?;
     for source in sources {
         insert.execute(params![
             repo,
@@ -167,7 +170,7 @@ pub(super) fn reason(
 ) -> Option<String> {
     let (state, last, checked) = db
         .query_row(
-            "SELECT state,last,checked FROM throughput_source WHERE repo COLLATE NOCASE=?1 AND name=?2",
+            "SELECT state,last,checked FROM throughput_source WHERE repo COLLATE NOCASE=?1 AND name=?2 ORDER BY checked DESC, repo LIMIT 1",
             [repo, name],
             |row| {
                 Ok((
@@ -179,7 +182,7 @@ pub(super) fn reason(
         )
         .optional()
         .ok()??;
-    if now.saturating_sub(checked) > COLLECTOR_LIMIT {
+    if checked > now || now.saturating_sub(checked) > COLLECTOR_LIMIT {
         return date(checked).map(|day| format!("Collector: last record of {day}."));
     }
     sentence(label, State::named(&state)?, last)

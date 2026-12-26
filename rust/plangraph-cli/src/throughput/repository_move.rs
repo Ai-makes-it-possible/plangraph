@@ -24,13 +24,65 @@ fn tables(db: &Connection) -> rusqlite::Result<Vec<(String, Vec<String>)>> {
     names
         .map(|name| {
             let name = name?;
-            let mut keys = db.prepare(
-            "SELECT name FROM pragma_table_info(?1) WHERE pk > 0 AND name != 'repo' ORDER BY pk",
-        )?;
-            let columns = keys.query_map([&name], |row| row.get::<_, String>(0))?;
-            Ok((name, columns.collect::<rusqlite::Result<_>>()?))
+            let keys = other_keys(db, &name)?;
+            Ok((name, keys))
         })
         .collect()
+}
+
+/// Retain the non-repository columns of a logical primary key.
+fn other_keys(db: &Connection, table: &str) -> rusqlite::Result<Vec<String>> {
+    let mut keys = db.prepare(
+        "SELECT name FROM pragma_table_info(?1) WHERE pk > 0 AND name != 'repo' ORDER BY pk",
+    )?;
+    let rows = keys.query_map([table], |row| row.get::<_, String>(0))?;
+    rows.collect()
+}
+
+/// Enforce GitHub identity for collector-owned keys while retaining the surviving spelling.
+/// Call inside the writer transaction, after creating the table and before preparing upserts.
+pub(in crate::throughput) fn index_keys(db: &Connection, table: &str) -> rusqlite::Result<bool> {
+    let index = format!("{table}_github_key");
+    let exists: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name=?1)",
+        [&index],
+        |row| row.get(0),
+    )?;
+    if exists {
+        return Ok(false);
+    }
+
+    // Preserve immutable evidence, known coverage, and the freshest stored diagnostics.
+    let order = match table {
+        "throughput_source" => "checked DESC, rowid DESC",
+        "throughput_hourly" => "through DESC, rowid DESC",
+        "throughput_item_landing" => "landed, rowid",
+        "throughput_landing_lookup_attempt" => "attempted DESC, rowid DESC",
+        "throughput_landing_membership_gap" => {
+            "(reason='membership_conflict') DESC, observed_at DESC, rowid DESC"
+        }
+        "throughput_landing_membership" | "throughput_pr_time" | "throughput_quota_sample" => {
+            "rowid"
+        }
+        _ => "rowid DESC",
+    };
+    let columns = other_keys(db, table)?
+        .iter()
+        .map(|key| format!(",{}", identifier(key)))
+        .collect::<String>();
+    let table = identifier(table);
+    let index = identifier(&index);
+    db.execute_batch(&format!(
+        "DELETE FROM {table} WHERE rowid IN (
+            SELECT rowid FROM (
+                SELECT rowid, row_number() OVER (
+                    PARTITION BY repo COLLATE NOCASE{columns} ORDER BY {order}
+                ) AS duplicate FROM {table}
+            ) WHERE duplicate > 1
+        );
+        CREATE UNIQUE INDEX {index} ON {table}(repo COLLATE NOCASE{columns});"
+    ))?;
+    Ok(true)
 }
 
 /// Move only keys supported by a fresh forge redirect, before the tick reads its watermark.
@@ -87,21 +139,17 @@ pub(super) fn run(db: &Db, old: &str, new: &str) -> Result<Value, String> {
         .as_file()
         .sync_all()
         .map_err(|error| format!("cannot sync telemetry backup: {error}"))?;
-    let mut backup_name =
-        db.0.file_name()
-            .ok_or("database file name is missing")?
-            .to_owned();
-    backup_name.push(".before-repository-move.sqlite3");
-    let backup_path = parent.join(backup_name);
-    backup
-        .persist(&backup_path)
+    let (_, backup_path) = backup
+        .keep()
         .map_err(|error| format!("cannot keep telemetry backup: {error}"))?;
     #[cfg(unix)]
     std::fs::File::open(parent)
         .and_then(|dir| dir.sync_all())
         .map_err(|error| format!("cannot sync telemetry backup directory: {error}"))?;
     let mut counts = Map::new();
+    let lower = new.to_ascii_lowercase();
     for (table, quoted, keys) in pending {
+        let new = if table == "landing" { &lower } else { new };
         let equal = keys
             .iter()
             .map(|key| {
@@ -154,17 +202,21 @@ pub(crate) fn former_names(names: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Follow a publisher's former repository name once its collector watermark has moved.
-pub(crate) fn published_repo<'a>(db: &Connection, env: &'a super::Env, repo: &'a str) -> &'a str {
+pub(crate) fn published_repo<'a>(
+    db: &Connection,
+    env: &'a super::Env,
+    repo: &'a str,
+) -> rusqlite::Result<&'a str> {
     if let Some(new) = env.get("PLANGRAPH_THROUGHPUT_REPO") {
         if env
             .get(FORMER)
             .is_some_and(|names| former_names(names).any(|name| same_repository(name, repo)))
-            && Db::observed_through(db, new).is_ok_and(|through| through.is_some())
+            && Db::observed_through(db, new)?.is_some()
         {
-            return new;
+            return Ok(new);
         }
     }
-    repo
+    Ok(repo)
 }
 
 /// Keep envelope identity and digest consistent with the new key; the backup retains the originals.

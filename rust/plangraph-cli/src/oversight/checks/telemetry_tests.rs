@@ -19,7 +19,6 @@ fn published(at: Option<i64>) -> Publication {
         .collect();
     serde_json::from_value(json!({"charts":rows})).unwrap()
 }
-
 /// Check healthy, empty, and old charts, including a weekly point and a quiet merge interval.
 #[test]
 fn telemetry_chart_alarms_follow_freshness_and_quiet_hours() {
@@ -36,7 +35,6 @@ fn telemetry_chart_alarms_follow_freshness_and_quiet_hours() {
         assert_eq!(reading.healthy.len() + count + withheld, CHARTS.len());
     }
 }
-
 /// Verify that a missing or unreadable publication remains distinguishable.
 #[test]
 fn telemetry_publication_requires_a_readable_file() {
@@ -48,7 +46,6 @@ fn telemetry_publication_requires_a_readable_file() {
     std::fs::write(&path, r#"{"charts":[]}"#).unwrap();
     assert!(publication(&path).unwrap().0.is_some());
 }
-
 /// Name each failing source once, then clear its same finding after one healthy reading.
 #[test]
 fn telemetry_source_findings_keep_identity_and_clear() {
@@ -148,13 +145,14 @@ impl Fixture {
             "CREATE TABLE throughput_source(repo,name,state,last,checked,PRIMARY KEY(repo,name));
              CREATE TABLE throughput_hourly(repo,bucket,through);
              CREATE TABLE throughput_landing_membership(repo,landed_at);
-             CREATE TABLE throughput_landing_membership_gap(repo,observed_at,reason);",
+             CREATE TABLE throughput_landing_membership_gap(repo,observed_at,reason);
+             CREATE TABLE landing(repo,landed_at);",
         )
         .unwrap();
         for name in SOURCES {
             db.execute(
                 "INSERT INTO throughput_source VALUES('Fixture/Repo',?1,'ok',?2,?2)",
-                params![name, now + 1],
+                params![name, now],
             )
             .unwrap();
         }
@@ -227,20 +225,20 @@ impl Fixture {
         .unwrap()
     }
 }
-
 /// The registered check signals a publication older than the limit and clears it on refresh.
 #[test]
 fn telemetry_dispatch_signals_old_publication() {
     let fixture = Fixture::new(NOW);
-    fixture.publish(Some(NOW), NOW - COLLECTOR_LIMIT - 1);
-    let read = fixture.read(true);
-    assert!(read.complete);
-    assert_eq!(read.signals.len(), 1);
-    assert_eq!(read.signals[0].subject, "publication");
-    fixture.publish(Some(NOW), NOW + 1);
+    for stamp in [NOW - COLLECTOR_LIMIT - 1, NOW + 3600] {
+        fixture.publish(Some(NOW), stamp);
+        let read = fixture.read(true);
+        assert!(read.complete);
+        assert_eq!(read.signals.len(), 1);
+        assert_eq!(read.signals[0].subject, "publication");
+    }
+    fixture.publish(Some(NOW), NOW);
     assert!(super::super::known_absences(ID, &fixture.read(true).data).contains(&"publication"));
 }
-
 /// An unreadable source schema is reported even when publication and charts are healthy.
 #[test]
 fn telemetry_evaluate_reports_unreadable_store() {
@@ -257,29 +255,29 @@ fn telemetry_evaluate_reports_unreadable_store() {
         |signal| signal.evidence["reason"] == "has an unreadable or unconfigured source store"
     ));
 }
-
-/// Even an otherwise healthy source goes stale when the collector stops reading it.
+/// A collector timestamp must be recent and already elapsed.
 #[test]
 fn telemetry_evaluate_signals_old_source_reading() {
     let fixture = Fixture::new(NOW);
     fixture.publish(Some(NOW), NOW);
-    fixture
-        .db
-        .execute(
-            "UPDATE throughput_source SET state='empty',checked=?1 WHERE name='quota'",
-            [NOW - COLLECTOR_LIMIT - 1],
-        )
-        .unwrap();
-    let read = fixture.read(false);
-    assert!(read.complete);
-    assert_eq!(read.signals.len(), 1);
-    assert_eq!(read.signals[0].subject, "source.quota");
-    assert_eq!(
-        read.signals[0].evidence["reason"],
-        "has an old or invalid collector reading"
-    );
+    for checked in [NOW - COLLECTOR_LIMIT - 1, NOW + 3600] {
+        fixture
+            .db
+            .execute(
+                "UPDATE throughput_source SET checked=?1 WHERE name='quota'",
+                [checked],
+            )
+            .unwrap();
+        let read = fixture.read(false);
+        assert!(read.complete);
+        assert_eq!(read.signals.len(), 1);
+        assert_eq!(read.signals[0].subject, "source.quota");
+        assert_eq!(
+            read.signals[0].evidence["reason"],
+            "has an old or invalid collector reading"
+        );
+    }
 }
-
 /// At 13:20 a 10:10 merge lies outside the chart freshness and quiet windows.
 #[test]
 fn telemetry_evaluate_uses_exact_merge_window() {
@@ -309,7 +307,7 @@ fn telemetry_evaluate_uses_exact_merge_window() {
         .db
         .execute(
             "UPDATE throughput_landing_membership SET landed_at=?1",
-            [now - 60],
+            [NOW - 60],
         )
         .unwrap();
     assert!(fixture
@@ -318,7 +316,6 @@ fn telemetry_evaluate_uses_exact_merge_window() {
         .iter()
         .any(|signal| signal.subject == "chart.merged"));
 }
-
 /// At :02 the newest complete bucket may still be absent without evidence of a merge.
 #[test]
 fn telemetry_evaluate_withholds_missing_hour_before_collector_tick() {
@@ -337,7 +334,6 @@ fn telemetry_evaluate_withholds_missing_hour_before_collector_tick() {
     fixture.publish(None, now);
     assert!(fixture.read(false).signals.is_empty());
 }
-
 /// Preserve a longstanding chart finding through a quiet reading and clear it on fresh data.
 #[test]
 fn telemetry_evaluate_quiet_keeps_open_chart_until_fresh() {
@@ -385,7 +381,6 @@ fn telemetry_evaluate_quiet_keeps_open_chart_until_fresh() {
     );
     assert!(!inbox.list("overseer", now)[0].is_open());
 }
-
 /// A concurrent SQLite writer defers the source reading without creating five findings.
 #[test]
 fn telemetry_evaluate_defers_contended_source_store() {

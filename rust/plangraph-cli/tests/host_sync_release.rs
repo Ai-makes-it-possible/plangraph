@@ -67,7 +67,7 @@ fn release_install_fixture(candidate: bool) {
     fs::create_dir_all(repo.join("deploy")).unwrap();
     git(&["init", "-q"]);
     fs::write(repo.join("rust/test.rs"), "// before\n").unwrap();
-    fs::write(repo.join("deploy/manifest.toml"), "# fixture manifest\n").unwrap();
+    fs::write(repo.join("deploy/manifest.toml"), telemetry::COMPONENT).unwrap();
     git(&["add", "rust", "deploy"]);
     git(&[
         "-c",
@@ -492,7 +492,7 @@ done
         receipt["binaries"]["pg-keeper-backup"]
     );
 
-    // The keeper role alone selects the backup, and a stale one fails the readback.
+    telemetry::configure_origin(home, &repo, git);
     role.set("keeper");
     fs::remove_file(&backup).unwrap();
     let output = run(&[]);
@@ -597,7 +597,7 @@ fn a_host_binaries_mark_of_the_wrong_type_fails_the_install_before_any_build() {
     fs::create_dir_all(repo.join("deploy")).unwrap();
     git(&["init", "-q"]);
     fs::write(repo.join("rust/test.rs"), "// x\n").unwrap();
-    fs::write(repo.join("deploy/manifest.toml"), "# fixture manifest\n").unwrap();
+    fs::write(repo.join("deploy/manifest.toml"), telemetry::COMPONENT).unwrap();
     git(&["add", "rust", "deploy"]);
     git(&["commit", "-qm", "x"]);
     fs::create_dir_all(&tools).unwrap();

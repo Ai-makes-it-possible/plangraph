@@ -41,9 +41,11 @@ Urgent transitions notify the configured recipient roles through
 finding remains readable from the inbox.
 
 The `telemetry.freshness` check withholds new merge-chart findings during quiet
-coverage or while a recent hour is waiting for the collector. An open chart
-finding clears when the chart records a fresh observation. SQLite lock
-contention defers source evaluation for that reading.
+coverage or while a recent hour is waiting for the collector. A recorded
+landing only counts as activity once its hour has been collected. Future
+publication or source times are invalid. A chart finding clears on a fresh
+observation. SQLite lock contention defers that reading. If coverage is unreadable,
+chart and source freshness are assessed from the evidence that was read.
 
 ## Sessions waiting
 

@@ -29,14 +29,7 @@ pub(super) fn verify(
     git: impl Fn(&[&str]) -> String,
     run: impl Fn(&[&str]) -> Output,
 ) {
-    git(&[
-        "remote",
-        "add",
-        "origin",
-        "https://github.com/fixture/repo.git",
-    ]);
-    fs::create_dir(home.join("code")).unwrap();
-    std::os::unix::fs::symlink(repo, home.join("code/plangraph")).unwrap();
+    configure_origin(home, repo, git);
     pg_worker_core::executable_test_support::write_executable(
         tools.join("gh"),
         r#"#!/bin/sh
@@ -82,4 +75,25 @@ printf '%s\n' '{"data":{"repository":{"nameWithOwner":"Fixture/Repo"}}}'
     let unchanged = run(&[]);
     assert!(unchanged.status.success(), "{unchanged:?}");
     assert_eq!(fs::read(&settings).unwrap(), [0xff]);
+
+    fs::write(&settings, old).unwrap();
+    fs::remove_file(&weekly).unwrap();
+    fs::create_dir(&weekly).unwrap();
+    let refused = run(&[]);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stderr)
+        .contains("five-numbers.env unreadable-or-unwritable"));
+    assert_eq!(fs::read_to_string(settings).unwrap(), old);
+}
+
+/// Give the release fixture a checkout from which telemetry can discover repository defaults.
+pub(super) fn configure_origin(home: &Path, repo: &Path, git: impl Fn(&[&str]) -> String) {
+    git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/fixture/repo.git",
+    ]);
+    fs::create_dir(home.join("code")).unwrap();
+    std::os::unix::fs::symlink(repo, home.join("code/plangraph")).unwrap();
 }

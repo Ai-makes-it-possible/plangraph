@@ -181,6 +181,11 @@ fn last_point(chart: &Chart, now: i64) -> Option<i64> {
     )
 }
 
+/// Accept collector timestamps within the elapsed freshness window.
+fn fresh_timestamp(at: i64, now: i64) -> bool {
+    (0..=now).contains(&at) && now - at <= COLLECTOR_LIMIT
+}
+
 /// Judge each published chart independently even when the underlying source store is unavailable.
 fn charts(reading: &mut Reading, published: &Publication, now: i64, quiet: bool) {
     for &(id, label, limit, merge_driven) in CHARTS {
@@ -239,7 +244,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let publication_read = published.is_ok();
     match published {
         Ok((last, published)) => {
-            let stale = last.is_none_or(|last| ctx.now.saturating_sub(last) > COLLECTOR_LIMIT);
+            let stale = !last.is_some_and(|last| fresh_timestamp(last, ctx.now));
             reading.record(
                 PUBLICATION,
                 "Published telemetry.json",
@@ -263,7 +268,9 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     Ok(Observation {
         signals: reading.signals,
         data: json!({"healthy":reading.healthy, "last_seen":reading.last_seen}),
-        complete: publication_read && source.is_ok() && !reading.withheld,
+        complete: publication_read
+            && source.is_ok_and(|activity| activity != MergeActivity::CoverageUnreadable)
+            && !reading.withheld,
         blind: None,
     })
 }

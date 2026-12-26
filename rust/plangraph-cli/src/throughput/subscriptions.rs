@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS throughput_quota_sample (
     publication_first_ns INTEGER, publication_last_ns INTEGER, conflicted INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(repo,provider,account,window,reset_ns,observed_ns,source_kind,source_id,schema_version)
 );
-CREATE INDEX IF NOT EXISTS throughput_quota_sample_time ON throughput_quota_sample(repo,observed_ns);";
+CREATE INDEX IF NOT EXISTS throughput_quota_sample_github_time ON throughput_quota_sample(repo COLLATE NOCASE,observed_ns);";
 
 /// Retain original samples within the collector window. Repeat imports preserve first evidence.
 pub(super) fn store(
@@ -128,6 +128,7 @@ pub(super) fn store(
     rows: &[Value],
 ) -> rusqlite::Result<()> {
     db.execute_batch(SCHEMA)?;
+    super::repository_move::index_keys(db, "throughput_quota_sample")?;
     let mut insert = db.prepare("INSERT INTO throughput_quota_sample
         (repo,provider,account,window,observed_ns,reset_ns,remaining_percent,exhausted,
             source_kind,source_id,schema_version,publication_first_ns,publication_last_ns)

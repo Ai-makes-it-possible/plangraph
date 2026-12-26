@@ -148,27 +148,22 @@ impl Db {
     /// Return the latest collected cutoff, including when the collector has yet to write.
     pub fn through(&self, repo: &str) -> Result<Option<i64>, String> {
         Self::observed_through(&self.open(OpenFlags::SQLITE_OPEN_READ_ONLY)?, repo)
+            .map_err(database_error)
     }
 
     /// Read the collector cutoff from an already-open snapshot.
     pub(super) fn observed_through(
         connection: &Connection,
         repo: &str,
-    ) -> Result<Option<i64>, String> {
-        let exists = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='throughput_hourly')",
-            [], |row| row.get::<_, bool>(0),
-        ).map_err(database_error)?;
-        if !exists {
+    ) -> rusqlite::Result<Option<i64>> {
+        if !table_exists(connection, "throughput_hourly")? {
             return Ok(None);
         }
-        connection
-            .query_row(
-                "SELECT MAX(through) FROM throughput_hourly WHERE repo COLLATE NOCASE=?1",
-                [repo],
-                |row| row.get(0),
-            )
-            .map_err(database_error)
+        connection.query_row(
+            "SELECT MAX(through) FROM throughput_hourly WHERE repo COLLATE NOCASE=?1",
+            [repo],
+            |row| row.get(0),
+        )
     }
 
     /// The landings the lander recorded for `repo`, oldest first: landed SHA, landing time and the number of
@@ -230,6 +225,19 @@ impl Db {
             .map_err(database_error)?;
         check_landing_schema(&transaction)?;
         transaction.execute_batch(SCHEMA).map_err(database_error)?;
+        let rebuild_daily = super::repository_move::index_keys(&transaction, "throughput_hourly")
+            .map_err(database_error)?;
+        for table in [
+            "throughput_items_gap",
+            "throughput_daily",
+            "throughput_item_landing",
+            "throughput_writer_hourly",
+            "throughput_quota_window",
+            "throughput_train_join",
+            "throughput_accept_part",
+        ] {
+            super::repository_move::index_keys(&transaction, table).map_err(database_error)?;
+        }
         Self::migrate_legacy(&transaction).map_err(database_error)?;
         Self::write_hours(&transaction, repo, end, hours, inputs, items.known)
             .map_err(database_error)?;
@@ -243,19 +251,37 @@ impl Db {
         super::completions::store(&transaction, repo, live).map_err(database_error)?;
         Self::write_arrivals(&transaction, repo, arrivals, trains, inputs)
             .map_err(database_error)?;
-        transaction
-            .execute(
-                "INSERT INTO throughput_daily
-            SELECT repo,date(bucket,'unixepoch'),SUM(through-bucket),SUM(commits),SUM(items_closed)
-            FROM throughput_hourly WHERE repo COLLATE NOCASE=?1
-            AND bucket BETWEEN (?2/86400)*86400 AND ((?3/86400)+1)*86400-1
-            GROUP BY repo,date(bucket,'unixepoch')
-            ON CONFLICT(repo,day) DO UPDATE SET observed_seconds=excluded.observed_seconds,
-            commits=excluded.commits,items_closed=excluded.items_closed",
-                params![repo, earliest, end - 1],
-            )
-            .map_err(database_error)?;
+        Self::roll_up_days(
+            &transaction,
+            (!rebuild_daily).then_some((repo, earliest, end - 1)),
+        )
+        .map_err(database_error)?;
         transaction.commit().map_err(database_error)
+    }
+
+    /// Refresh daily totals from the repaired hourly identity keys.
+    fn roll_up_days(db: &Connection, window: Option<(&str, &i64, i64)>) -> rusqlite::Result<()> {
+        let whole_history = "TRUE";
+        let one_repo =
+            "repo COLLATE NOCASE=?1 AND bucket BETWEEN (?2/86400)*86400 AND ((?3/86400)+1)*86400-1";
+        let filter = if window.is_some() {
+            one_repo
+        } else {
+            whole_history
+        };
+        let sql = format!(
+            "INSERT INTO throughput_daily
+             SELECT MIN(repo),date(bucket,'unixepoch'),SUM(through-bucket),SUM(commits),SUM(items_closed)
+             FROM throughput_hourly WHERE {filter} GROUP BY repo COLLATE NOCASE,date(bucket,'unixepoch')
+             ON CONFLICT DO UPDATE SET observed_seconds=excluded.observed_seconds,
+                 commits=excluded.commits,items_closed=excluded.items_closed"
+        );
+        if let Some((repo, start, end)) = window {
+            db.execute(&sql, params![repo, start, end])?;
+        } else {
+            db.execute(&sql, [])?;
+        }
+        Ok(())
     }
 
     /// Carry the samples of the first collector (one acceptance per landing, one percentage per provider) into
@@ -287,6 +313,7 @@ impl Db {
         Ok(())
     }
 
+    /// Upsert landed items and attributed acceptances against their logical repository keys.
     fn write_arrivals(
         connection: &Connection,
         repo: &str,
@@ -294,13 +321,15 @@ impl Db {
         trains: &[Arrival],
         inputs: &Inputs,
     ) -> rusqlite::Result<()> {
-        let mut landing = connection.prepare("INSERT INTO throughput_item_landing VALUES(?1,?2,?3)
-            ON CONFLICT(repo,item) DO UPDATE SET landed=MIN(throughput_item_landing.landed,excluded.landed)")?;
+        let mut landing = connection.prepare(
+            "INSERT INTO throughput_item_landing VALUES(?1,?2,?3)
+            ON CONFLICT DO UPDATE SET landed=MIN(throughput_item_landing.landed,excluded.landed)",
+        )?;
         // A commit that arrives on its own never replaces the row of the train that carried its part.
         let mut arrival_row = connection.prepare(
             "INSERT INTO throughput_accept_part(repo,head,sha,landed,seconds,model,tokens,commits)
             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
-            ON CONFLICT(repo,head) DO UPDATE SET sha=excluded.sha,landed=excluded.landed,
+            ON CONFLICT DO UPDATE SET sha=excluded.sha,landed=excluded.landed,
             seconds=excluded.seconds,model=excluded.model,tokens=excluded.tokens,commits=excluded.commits,legacy=0
             WHERE throughput_accept_part.legacy=1 OR
               (throughput_accept_part.sha=excluded.sha AND throughput_accept_part.landed=excluded.landed)",
@@ -308,7 +337,7 @@ impl Db {
         let mut train_row = connection.prepare(
             "INSERT INTO throughput_accept_part(repo,head,sha,landed,seconds,model,tokens,commits)
             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
-            ON CONFLICT(repo,head) DO UPDATE SET sha=excluded.sha,landed=excluded.landed,
+            ON CONFLICT DO UPDATE SET sha=excluded.sha,landed=excluded.landed,
             seconds=excluded.seconds,model=excluded.model,tokens=excluded.tokens,commits=excluded.commits,legacy=0",
         )?;
         // Verified part rows replace the legacy sample of the same landing: it counted that landing once.

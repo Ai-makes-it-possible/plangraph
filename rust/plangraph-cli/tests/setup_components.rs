@@ -344,3 +344,22 @@ fn telemetry_setup_keeps_successful_rows_on_invalid_encoding() {
     row(&rows, "telemetry five-numbers.env invalid-encoding");
     assert_eq!(fs::read(weekly).unwrap(), [0xff]);
 }
+
+/// With no usable origin or stored repository, setup only prepares the weekly settings.
+#[test]
+fn telemetry_setup_withholds_unusable_collector_file() {
+    let fixture = telemetry_fixture();
+    let collector = fixture.home.join(".config/plangraph/throughput.env");
+    fs::remove_file(&collector).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        fixture.bin.join("git"),
+        "#!/bin/sh\nexit 1\n",
+    );
+    let rows = fixture.run(&["apply", "--component", "telemetry"], None, 1);
+    row(
+        &rows,
+        "telemetry PLANGRAPH_THROUGHPUT_REPO checkout-origin-unavailable",
+    );
+    row(&rows, "telemetry PLANGRAPH_WEEKLY_EVIDENCE_DIR added");
+    assert!(!collector.exists());
+}
