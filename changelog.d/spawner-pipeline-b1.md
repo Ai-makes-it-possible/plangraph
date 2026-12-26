@@ -1,1 +1,1 @@
-- Native writer commit hooks and trailer checks use the lane's admitted item roster, including card-only assignments. Writer admission refuses an empty roster, defaults to main and accepts medium effort. Terminal runs record their observed head locally.
+- Native writer commit hooks and trailer checks use the lane's admitted item roster, including card-only assignments. Writer admission refuses an empty roster, defaults to main and accepts medium effort. Native records distinguish the verified pipeline stage from the process result and retain the last observed head locally.

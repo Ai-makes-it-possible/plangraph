@@ -80,7 +80,14 @@ Git's unmerged index. Review requires a committed head containing both source-pi
 A card may name `effort` `medium` or `high` directly. `xhigh` requires
 `effort_decision: "D-<n>"`. Invalid settings refuse before Codex starts. The manifest
 and ledger record the effort used. The feeder supplies the card's effort under
-D-7758. Terminal collection records the observed head locally. [Feeder model and effort](writer-feeder.md#writer-model-and-effort)
+D-7758. [Feeder model and effort](writer-feeder.md#writer-model-and-effort)
+
+The run record's `pipeline_progress` names the furthest verified stage and its
+candidate `head`, from `admitted` and `writing` through `committed`,
+`gates_passed`, `reviewed` and `pushed`. `gates_passed` refers to the pre-review
+gates. Review deferral can leave the process `completed` at `gates_passed`, and
+an accepted run without a push target can end at `reviewed`. Terminal collection
+also records the last observed head locally.
 
 The worker leases a private Cargo target
 for the run. Before every writer turn it ensures that directory exists on the

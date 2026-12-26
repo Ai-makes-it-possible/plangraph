@@ -44,6 +44,7 @@ struct Fake {
     defer_review_on: Option<usize>,
     fail_first_review: bool,
     pushed: Vec<String>,
+    no_push_target: bool,
     push_failures: usize,
     push_error: Option<&'static str>,
     /// The step, `turn` or `gates`, whose Cargo lease wait uses up its bound.
@@ -271,6 +272,9 @@ impl Driver for Fake {
         }
     }
     fn push(&mut self, head: &str) -> Result<Option<String>, String> {
+        if self.no_push_target {
+            return Ok(None);
+        }
         self.pushed.push(head.into());
         if self.pushed.len() <= self.push_failures {
             return Err(self

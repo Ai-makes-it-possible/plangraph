@@ -1,5 +1,73 @@
 use super::*;
 
+/// Terminal process status and the stage reached by the candidate are independent facts.
+#[test]
+fn native_writer_reports_the_stage_with_evidence() {
+    for (mut driver, stage) in [
+        (
+            Fake {
+                stale: true,
+                ..fake()
+            },
+            None,
+        ),
+        (
+            Fake {
+                lease_spent_at: "turn",
+                ..fake()
+            },
+            Some("admitted"),
+        ),
+        (
+            Fake {
+                uncommitted_turns: 10,
+                ..fake()
+            },
+            Some("writing"),
+        ),
+        (
+            Fake {
+                gates: false,
+                ..fake()
+            },
+            Some("committed"),
+        ),
+        (
+            Fake {
+                defer_review_on: Some(1),
+                ..fake()
+            },
+            Some("gates_passed"),
+        ),
+        (
+            Fake {
+                push_error: Some("cargo push preflight: cache lease held"),
+                push_failures: 1,
+                ..fake()
+            },
+            Some("reviewed"),
+        ),
+        (
+            Fake {
+                no_push_target: true,
+                ..fake()
+            },
+            Some("reviewed"),
+        ),
+        (fake(), Some("pushed")),
+    ] {
+        let record = run(&mut driver, json!({"item_key":"demo:ITEM"}), "brief");
+        assert_eq!(
+            record["pipeline_progress"]["stage"].as_str(),
+            stage,
+            "{record}"
+        );
+        if stage.is_some() {
+            assert_eq!(record["pipeline_progress"]["head"], record["final_head"]);
+        }
+    }
+}
+
 /// Acceptance releases the writer slot and keeps the exact session and checkout for a fix.
 #[test]
 fn accepted_batch_releases_capacity_and_preserves_its_resume_identity() {

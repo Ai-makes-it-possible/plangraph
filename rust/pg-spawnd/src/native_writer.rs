@@ -521,6 +521,9 @@ fn lifecycle(
     // Worktree creation can consume disk after placement admitted this host.
     admit_disk(driver)?;
     record["base_admitted"] = json!(true);
+    if let Some(base) = record["base_sha"].as_str().map(str::to_owned) {
+        stage::reached(record, stage::Reached::Admitted, &base);
+    }
     driver.save(record).map_err(|e| (6, e))?;
     if saved_session.is_none() {
         driver.prepare_hooks().map_err(|error| (5, error))?;
@@ -643,6 +646,9 @@ fn quota_stop(
     }
     match driver.push(&head) {
         Ok(target) => {
+            if target.is_some() {
+                stage::reached(record, stage::Reached::Pushed, &head);
+            }
             record["pushed"] = json!(target);
             Err(failure)
         }
@@ -784,6 +790,7 @@ fn review_round(
         format!("weak_verdict: no review run returned a verdict on {head}: {last}"),
     ))
 }
+/// Run the pre-review gates and bind their success to the unchanged candidate.
 fn final_gates(
     driver: &mut impl Driver,
     record: &mut Value,
@@ -796,6 +803,7 @@ fn final_gates(
     if driver.head().map_err(|e| (7, e))? != head {
         return Err((7, "HEAD changed during final gates".into()));
     }
+    stage::reached(record, stage::Reached::GatesPassed, head);
     Ok(())
 }
 #[cfg(test)]
