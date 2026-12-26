@@ -14,13 +14,26 @@ import { indexItems } from "@/model/details"
 import { jumpTo } from "@/model/jump"
 import { hostCards, meters, type HostCard, type Meter, type Run } from "@/model/now"
 import { trees } from "@/model/nowTree"
+import type { BatchesFile } from "@/model/nowBatches"
 import { Note } from "@/shell/Note"
 import { NowTrees } from "./NowTrees"
+import { BatchList } from "./NowBatches"
 import { OwnerMark } from "./OwnerMark"
 import { ProjectMark } from "./ProjectMark"
 
 /** Join current cards and their published resource history by computer name. */
-export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agents: Loaded<AgentsFile> | undefined; groups: GroupsFile }) {
+export function NowPage({ batches, ...props }: { plan: PlanFile | null; agents: Loaded<AgentsFile> | undefined; groups: GroupsFile; batches?: Loaded<BatchesFile> }) {
+  return (
+    <div className="mx-auto flex max-w-6xl flex-col gap-3 p-3 sm:p-4">
+      <h1 className="sr-only">Now</h1>
+      <BatchList batches={batches} />
+      <AgentCards {...props} />
+    </div>
+  )
+}
+
+/** Keep the existing agent and computer panels visible below the batch list. */
+function AgentCards({ plan, agents, groups }: { plan: PlanFile | null; agents: Loaded<AgentsFile> | undefined; groups: GroupsFile }) {
   const now = useNow()
   const history = useResourceHistory()
   // Without agents.json the older list inside the plan is all there is.
@@ -37,8 +50,7 @@ export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agent
     return name ? [[name, row] as const] : []
   }))
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-3 p-3 sm:p-4">
-      <h1 className="sr-only">Now</h1>
+    <>
       {file ? (
         <p className="text-xs text-muted-foreground">
           {failure && `${failure} This is the older list inside the plan. `}
@@ -69,7 +81,7 @@ export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agent
           />
         ))}
       </div>
-    </div>
+    </>
   )
 }
 

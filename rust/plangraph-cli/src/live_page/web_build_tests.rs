@@ -14,6 +14,7 @@ fn a_link_in_the_build_output_is_never_served() {
         site.release(),
         [
             "assets/index-main.js",
+            "batches.json",
             "index.html",
             "plan.json",
             "telemetry.json"
@@ -212,6 +213,7 @@ fn a_file_of_another_kind_refuses_the_build_by_its_name() {
             site.release(),
             [
                 "assets/index-main.js",
+                "batches.json",
                 "index.html",
                 "plan.json",
                 "telemetry.json"

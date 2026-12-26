@@ -1,7 +1,8 @@
 //! Compose the served folder from the rendered page, the built interface and the data files.
 
+use super::web_alerts::Alerts;
 use super::{
-    publish,
+    publish, web_batches,
     web_build::{self, Npm},
     web_deployment, web_history, web_readers,
     web_release::{self, Files},
@@ -68,39 +69,6 @@ impl Web {
     }
 }
 
-/// Alerts already delivered, so that each fault is reported once and again after it ends.
-struct Alerts<'a> {
-    path: PathBuf,
-    sent: BTreeMap<String, String>,
-    send: &'a dyn Fn(&str) -> bool,
-}
-
-impl Alerts<'_> {
-    /// Log every time; deliver when `key` is new for this kind, and retry until delivered.
-    fn raise(&mut self, kind: &str, key: &str, message: &str) {
-        eprintln!("live-page: warning: {message}");
-        if self.sent.get(kind).is_none_or(|sent| sent != key) && (self.send)(message) {
-            self.sent.insert(kind.into(), key.into());
-            self.save();
-        }
-    }
-
-    fn clear(&mut self, kind: &str) {
-        if self.sent.remove(kind).is_some() {
-            self.save();
-        }
-    }
-
-    fn save(&self) {
-        let saved = serde_json::to_vec(&self.sent)
-            .map_err(io::Error::other)
-            .and_then(|bytes| crate::atomic::write(&self.path, &bytes));
-        if let Err(error) = saved {
-            eprintln!("live-page: cannot record the alert ({})", error.kind());
-        }
-    }
-}
-
 /// Withdraw what a lost word list leaves behind, before any step that can stop a publication.
 pub(super) fn withdraw(out: &Path, env: &BTreeMap<String, String>) -> io::Result<()> {
     if crate::settings_page::words(env).is_some() || !out.join("site").exists() {
@@ -115,15 +83,7 @@ pub(super) fn publish(cfg: &Config, web: &Web, page: &Path, alert: &dyn Fn(&str)
     let path = cfg.state.with_file_name("web-alerts.json");
     // Beside the site, so that two state folders cannot write it at once.
     let lock = crate::atomic::lock_for(&cfg.out.join("web-release"), LOCK_WAIT);
-    let sent = fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    let mut alerts = Alerts {
-        path,
-        sent,
-        send: alert,
-    };
+    let mut alerts = Alerts::load(path, alert);
     match lock.and_then(|_held| release(cfg, web, page, &mut alerts)) {
         Ok(code) => code,
         Err(error) => {
@@ -183,6 +143,25 @@ fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Res
     } else {
         let message = format!("plangraph web release: {faults}");
         alerts.raise("data", &faults, &message);
+    }
+    if !web.old {
+        web_batches::publish(
+            &mut files,
+            &web.env,
+            &cfg.repo,
+            chrono::Utc::now().timestamp(),
+            |id, owner, message| {
+                alerts.once(id, "delivered", || match super::deliver_incident_to_target(
+                    &web.env, owner, message, true,
+                ) {
+                    Ok(()) => true,
+                    Err(reason) => {
+                        eprintln!("live-page: {message} {reason}");
+                        false
+                    }
+                });
+            },
+        );
     }
     if !web.old && web.env.contains_key("PG_TOKEN_FILE") {
         let progress = cfg.state.with_file_name("project-no-progress.json");

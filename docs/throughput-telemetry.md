@@ -16,6 +16,9 @@ The CLI library can also read the distinct landed item keys from the latest
 complete 24-hour window. It uses a single read-only transaction and requires
 contiguous hourly coverage with a cutoff at most two hours old.
 
+The live page uses a separate [batch projection](specs/ONE-PIPELINE-BATCH-PAGE.md)
+from writer-run chain records. These records supply the per-batch steps shown on Now.
+
 Run collection from the repository whose main history is being measured. Use
 the same forge repository identity as the lander and a keeper snapshot covering
 the measurement period. To load the two baseline days through the reported

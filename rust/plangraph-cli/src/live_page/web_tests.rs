@@ -196,6 +196,7 @@ fn the_release_holds_the_interface_and_the_named_data_and_nothing_invented() {
         [
             "agents.json",
             "assets/index-main.js",
+            "batches.json",
             "groups.json",
             "index.html",
             "kg-export.json",
@@ -273,6 +274,7 @@ fn the_old_page_is_the_way_back_and_forth() {
                 site.release(),
                 [
                     "assets/index-main.js",
+                    "batches.json",
                     "index.html",
                     "plan.json",
                     "telemetry.json"

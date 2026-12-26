@@ -119,7 +119,11 @@ const WAITS: Record<string, string> = {
 }
 
 const words = (code: string) => code.replaceAll("_", " ")
-export const reasonWords = (code: string | null) => (code === null ? "No reason is given." : (REASONS[code] ?? `Reason: ${code}`))
+/** Use existing reason labels; a chain reason already in words can stand on its own. */
+export const reasonWords = (code: string | null, verbatim = false) => {
+  if (code === null) return "No reason is given."
+  return Object.hasOwn(REASONS, code) ? REASONS[code]! : verbatim ? code : `Reason: ${code}`
+}
 export const stateWords = (state: string) => {
   const text = words(state)
   return text.charAt(0).toUpperCase() + text.slice(1)
