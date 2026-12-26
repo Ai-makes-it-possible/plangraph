@@ -165,6 +165,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         super::lift::install(py, &raw.decode_json()?)?;
         super::request_rss::install(py)?;
         super::decision_reads::install(py)?;
+        super::batch_graph::install(py)?;
         super::pr_list::install(py)?;
         let settings: Value = settings.decode_json()?;
         if let Some(path) = settings["ready_file"].as_str() {

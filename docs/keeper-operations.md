@@ -300,6 +300,21 @@ these refusals and exit 2. Other validation failures still refuse atomically;
 `kp check` prints `CANCELLED-GATE-DEP <gate> -> <dependency>` for gates and goals,
 including frozen ones. JSON exposes `cancelled_gate_deps`; `--strict` exits 1.
 
+### Batch graph reads
+
+The native Keeper can read the item graph from a committed snapshot while
+the HTTP request lock is free. It checks the snapshot position in the write
+transaction. When the position changes, it compares the stored item values
+and dependency pairs in SQL and reloads only the affected item keys. If the
+position is unavailable, it reads the graph under the lock. The batch
+refreshes affected item and dependency rows as writes occur. A savepoint
+rollback invalidates the rows changed by that operation so the next operation
+reads their restored state. The final validation still runs before commit.
+
+The `request_timing` line for `apply_ops` includes `changes` and
+`whole_item_reads`. The read count includes a discarded snapshot and any
+other whole item reads during that request.
+
 ### Claude Code review witnesses
 
 Install the Rust `pg-seat-evidence` binary alongside the keeper. Attach evidence
