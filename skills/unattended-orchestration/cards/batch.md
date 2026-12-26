@@ -10,8 +10,9 @@ R-batch-03: Use the batch-writer gates.
   (why: check the candidate before accepting it; source: skills/batch-writer/SKILL.md)
 R-batch-04: Follow the [batch-writer repair limit](../../batch-writer/SKILL.md#when-all-items-are-committed).
   (why: the coordinator owns the repair limit; source: skills/batch-writer/SKILL.md)
-R-batch-05: Use `plangraph land-train review-queued` for counted split review and `plangraph review` for ordinary review.
-  (why: counted review needs a joined receipt; source: rust/plangraph-cli/src/land/review_retry.rs)
+R-batch-05: Use `plangraph review` for the review of a new head.
+  `plangraph land-train review-queued` only repeats the counted review of an accepted, queued head whose review stopped counting.
+  (why: the repeat needs the ticket of a queued head; source: rust/plangraph-cli/src/land/review_retry.rs)
 R-batch-06: Use the review skill's exact-head verdict format.
   (why: bind review evidence to the head it covers; source: skills/review/SKILL.md)
 R-batch-07: Admit runs only with at least 5 GB free on `/` on every host; stop running writers at 2 GB free, with no percentage threshold.

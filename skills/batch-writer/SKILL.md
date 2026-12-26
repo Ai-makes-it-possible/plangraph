@@ -65,7 +65,7 @@ Isolated seats use the launcher's open and done lesson extracts without fetching
 10. On REQUEST_CHANGES: fix every confirmed HIGH and MED finding together or refute it
     with evidence, following "Fix round". Stop after three repair rounds and report unresolved
     findings to the overseer, both in the writer's REVIEW_CMD loop and in coordinated repair.
-    Otherwise repeat step 7 within ROUND_CAP. The `batch-steps` loop can reach 8 reviews (7 fixes), and admission can refuse sooner.
+    Otherwise repeat step 7 within ROUND_CAP. The `batch-steps` loop and the native driver can reach 8 reviews (7 fixes), and admission can refuse sooner.
     After ACCEPT make no further commit.
 
 ## Review policy
