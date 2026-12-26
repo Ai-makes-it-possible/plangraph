@@ -62,10 +62,10 @@ On this host, in this order:
 
 Request to the owner of the login proxy, for the vhost of the page (`plan.example.invalid` here):
 - Send exactly `GET /next/api/state`, `GET /next/api/history`, `POST /next/api/answer`, `POST /next/api/order`,
-  `POST /next/api/undo`, `POST /next/api/later`, `POST /next/api/more`, `POST /next/api/profile` and
-  `POST /next/api/setting` to the sidecar
+  `POST /next/api/undo`, `POST /next/api/later`, `POST /next/api/more` and `POST /next/api/profile` to the sidecar
   (`https://keeper.example.invalid:8788`, the mutual TLS client of step PG-PROXY-VHOST), after the login check
   with second factor. Keep the request's `Host`.
+- Do not forward yet: `POST /next/api/setting` until its owner approves it.
 - Remove any `Remote-User` the browser sends before the login check; set it only from the login check.
 - Pass the request's `Plangraph-Login` header on unchanged. The page names there the login it made a write
   for, and also sends it on state reads before it knows the login. The state flag `login_header`

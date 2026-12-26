@@ -69,7 +69,8 @@ The published files are served outside the service. The publisher writes files o
 
 ## Settings requests
 
-The owner's `POST /next/api/setting` takes `{request_id, key, value, before, replaces}`. The key is the
+The owner sends settings requests to `POST /next/api/setting`.
+The request body takes `{request_id, key, value, before, replaces}`, where the key is the
 setting ID in `settings.json`. An integer requests an edit of the shown source value `before`, and a null
 value takes back the request named by `replaces`. The route requires `Plangraph-Login` to match the owner.
 The owner's state includes `editable_settings` with per-key bounds and `settings` with current wish revisions.
