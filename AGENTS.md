@@ -55,8 +55,9 @@ Follow the batch skills above for branch ownership and the GitHub merge queue.
 - Every model may read every repository for reviews and writing unless the owner excludes one (D-7790).
   Put no secret, credential or real account data in a prompt.
 - Use the [review policy](skills/batch-writer/SKILL.md#review-policy) for pull requests, including integration.
-  The attended session's landing chain accepts one independent reader unless more are required,
-  while the counted split join requires two independent families per scope.
+  The attended session's landing chain accepts one independent reader (a reader from a different
+  model family than every writer of the commits it reads, D-7827) unless more are required.
+  The counted split join requires two independent families per scope.
   The attended chain counts GPT and Claude votes on each other's commits on a mixed head,
   while the counted split path excludes every writer family of the range.
 - D-7757 extends D-7658. Land a planned addition to a guarded list without asking the owner when its plan item predates

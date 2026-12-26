@@ -2,3 +2,4 @@
 - Feeder cards request the catalog's GPT writer at medium effort for clear work or high effort for a high review tier or open spec points. The highest effort in a batch governs the launch. At the configured quota floor the feeder refuses the start and records `provider_quota`.
 - Put chain batches under one orchestrating session and one writer policy, with ordered review and repair, and close items from live proof on every target computer.
 - Document which repair and review rules the coordinator applies and which the native driver enforces. Preserve witnessed review, checkpoint packaging checks and the Keeper brief fields.
+- Define independent landing review, clarify launch effort and repair limits, and keep Keeper brief fields compact.

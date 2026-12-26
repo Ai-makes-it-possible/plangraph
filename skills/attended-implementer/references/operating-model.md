@@ -137,7 +137,7 @@ The attended session owns admission to the GitHub merge queue. Coordinators retu
 and blockers. Review and check independent pull requests in parallel. Once a pull request has
 the required review and checks, queue it. GitHub merges it automatically when the required
 queue checks are green. The plan item is the approval (D-7658): a head naming a prior plan item lands
-with the independent coverage specified in AGENTS.md on exactly this head, no HIGH, no unresolved blocking verdict and green CI. Each
+with [independent coverage under AGENTS.md](../../../AGENTS.md#branches-and-landing) on exactly this head, no HIGH, no unresolved blocking verdict and green CI. Each
 HIGH and MED is repaired or refuted with evidence, then the next vote on the new exact head decides; D-7733 may accept one MED after the last repair round,
 its recovery condition recorded. A verdict refused for a reason other than findings (test gaming) blocks.
 Follow AGENTS.md for planned additions to guarded lists. For guarded paths and removed tests

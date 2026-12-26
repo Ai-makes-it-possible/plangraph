@@ -14,8 +14,8 @@ Follow the item standard when the evidence changes the scope or acceptance crite
 
 Start each item with the [batch item fields](../phase-batch-orchestration/SKILL.md#form-the-batch)
 under line-start `Why:` (Serves, Chain) and `How:` (Takes in, Gives, Reuses, Replaces, Proof).
-Keep those fields within the first 240 characters of each section, since Keeper's
-`brief_description` passes on only those excerpts. Put expanded detail later.
+Keep those fields as short as possible within the 240 characters per section that
+`brief_description` keeps. Put details in the linked spec or the proof field.
 
 For a new cause, judge the work's complexity as the item author and record it in the item's
 `Size:` field alongside the estimate and risk tags. Draft the appropriate spec before defining
