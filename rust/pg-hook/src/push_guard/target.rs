@@ -4,8 +4,8 @@ use super::{expands, Git};
 use pg_worker_core::git::git;
 use std::path::Path;
 
-/// Branch families whose pushes need the hook.
-const PROTECTED: &[&str] = &["land/", "batch/", "lane/", "train/", "codex/batch-"];
+/// Branch families subject to additional dry-run screening.
+const SCREEN_DRY_RUN: &[&str] = &["land/", "batch/", "lane/", "train/", "codex/batch-"];
 
 /// The parts of one `git push` argument list.
 #[derive(Default)]
@@ -15,6 +15,7 @@ pub(super) struct Push<'a> {
     pub dry_run: bool,
     every: bool,
     tags: bool,
+    unscoped: bool,
     repository: Option<&'a str>,
     refspecs: Vec<&'a str>,
 }
@@ -38,6 +39,8 @@ impl<'a> Push<'a> {
                 let cluster = &word[1..];
                 let flags = cluster.split('o').next().unwrap_or_default();
                 push.dry_run |= flags.contains('n');
+                push.unscoped |=
+                    cluster.contains('o') || flags.bytes().any(|b| !b"nqvu".contains(&b));
                 if cluster.ends_with('o') && flags.len() + 1 == cluster.len() {
                     words.next();
                 }
@@ -47,6 +50,16 @@ impl<'a> Push<'a> {
         push.repository = positionals.next().or(push.repository);
         push.refspecs = positionals.collect();
         push
+    }
+
+    /// Whether this push can update additional refs or request a forced update.
+    pub(super) fn unscoped(&self) -> bool {
+        self.unscoped || self.every || self.tags
+    }
+
+    /// The refspec operands, after option arguments and the repository.
+    pub(super) fn refspecs(&self) -> &[&str] {
+        &self.refspecs
     }
 
     /// Read one long option. Git takes any unambiguous beginning of a name and stops on an
@@ -67,17 +80,31 @@ impl<'a> Push<'a> {
             self.tags = false;
         } else if is("--repo") {
             self.repository = value.or_else(|| words.next());
-        } else if value.is_none()
-            && [
-                "--push-option",
-                "--receive-pack",
-                "--exec",
-                "--recurse-submodules",
-            ]
-            .into_iter()
-            .any(is)
+            self.unscoped = true;
+        } else if ![
+            "--atomic",
+            "--porcelain",
+            "--progress",
+            "--quiet",
+            "--set-upstream",
+            "--verbose",
+        ]
+        .into_iter()
+        .any(|option| option == name)
         {
-            words.next();
+            self.unscoped = true;
+            if value.is_none()
+                && [
+                    "--push-option",
+                    "--receive-pack",
+                    "--exec",
+                    "--recurse-submodules",
+                ]
+                .into_iter()
+                .any(is)
+            {
+                words.next();
+            }
         }
     }
 }
@@ -98,7 +125,7 @@ pub(super) fn is_command(name: &str) -> bool {
 }
 
 /// Whether the remote mirrors every ref, in any of Git's spellings of true.
-fn mirrors(command: &Git, remote: &str) -> bool {
+pub(super) fn mirrors(command: &Git, remote: &str) -> bool {
     let key = format!("remote.{remote}.mirror");
     let folded = key.to_ascii_lowercase();
     if let Some((_, value)) = command.inline.iter().rev().find(|(k, _)| *k == folded) {
@@ -111,7 +138,7 @@ fn mirrors(command: &Git, remote: &str) -> bool {
 }
 
 /// Every value of a repeatable setting.
-fn settings(command: &Git, key: &str) -> Vec<String> {
+pub(super) fn settings(command: &Git, key: &str) -> Vec<String> {
     let stored = command
         .cwd
         .as_deref()
@@ -126,7 +153,7 @@ fn settings(command: &Git, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether the configured hook folder is no folder at all.
+/// Whether an explicitly configured hook folder lacks the pre-push hook.
 pub(super) fn hooks_disabled(command: &Git) -> bool {
     let Some(cwd) = command.cwd.as_deref() else {
         return false;
@@ -136,10 +163,10 @@ pub(super) fn hooks_disabled(command: &Git) -> bool {
     };
     let root = git(cwd, &["rev-parse", "--show-toplevel"]).ok();
     let base = root.as_deref().map_or(cwd, Path::new);
-    value.is_empty() || !base.join(&value).is_dir()
+    value.is_empty() || !base.join(&value).join("pre-push").is_file()
 }
 
-/// Whether every branch this push would update is known and unprotected.
+/// Whether every branch this dry run would name is outside the screened families.
 pub(super) fn unprotected(push: &Push<'_>, command: &Git) -> bool {
     if command.fed || push.every {
         return false;
@@ -156,15 +183,18 @@ pub(super) fn unprotected(push: &Push<'_>, command: &Git) -> bool {
         branches.iter().all(|branch| {
             let name = branch.strip_prefix("refs/").unwrap_or(branch);
             let name = name.strip_prefix("heads/").unwrap_or(name);
-            !PROTECTED.iter().any(|family| name.starts_with(family))
+            !SCREEN_DRY_RUN.iter().any(|family| name.starts_with(family))
         })
     })
 }
 
 /// The checked-out branch, `None` when detached or unreadable.
-fn current(command: &Git) -> Option<String> {
+pub(super) fn current(command: &Git) -> Option<String> {
     let cwd = command.cwd.as_deref()?;
-    git(cwd, &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok()
+    git(cwd, &["symbolic-ref", "--quiet", "HEAD"])
+        .ok()?
+        .strip_prefix("refs/heads/")
+        .map(str::to_owned)
 }
 
 /// The remote names of explicit refspecs, `None` when one cannot be read.
@@ -190,12 +220,18 @@ fn destinations(refspecs: &[&str], command: &Git) -> Option<Vec<String>> {
 }
 
 /// The remote a push goes to.
-fn remote(push: &Push<'_>, command: &Git, branch: Option<&str>) -> String {
+pub(super) fn remote(push: &Push<'_>, command: &Git, branch: Option<&str>) -> String {
     push.repository
         .map(str::to_owned)
         .or_else(|| setting(command, &format!("branch.{}.pushRemote", branch?)))
         .or_else(|| setting(command, "remote.pushDefault"))
         .or_else(|| setting(command, &format!("branch.{}.remote", branch?)))
+        .or_else(|| {
+            let remotes = git(command.cwd.as_deref()?, &["remote"]).ok()?;
+            let mut names = remotes.lines();
+            let only = names.next()?;
+            names.next().is_none().then(|| only.to_owned())
+        })
         .unwrap_or_else(|| "origin".into())
 }
 

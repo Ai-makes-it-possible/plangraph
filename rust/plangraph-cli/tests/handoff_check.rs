@@ -285,3 +285,23 @@ fn the_skill_card_block_carries_the_same_headings() {
         .collect();
     assert_eq!(headings, plangraph_cli::handoff_check::HEADINGS);
 }
+
+/// Both card-check modes refuse a bypass line without live routing authority.
+#[test]
+fn handoff_check_refuses_card_bypasses_without_a_live_grant() {
+    let fx = Fixture::new();
+    let form = card(DONE, "- none");
+    let line = "- push --no-verify";
+    let form = form.replace("## Traps\n- none", &format!("## Traps\n{line}"));
+    let number = form.lines().position(|text| text == line).unwrap() + 1;
+    let path = fx.write("card.md", &form);
+    let path = path.to_str().unwrap();
+    let (code, out, _) = fx.run(&[path]);
+    assert_eq!(code, 1);
+    assert!(out.contains(&format!("line {number}: gate bypass refused (rule 3.55)")));
+    let (code, out, _) = fx.run(&[path, "--check-card-json"]);
+    let reasons: Vec<String> = serde_json::from_str(&out).unwrap();
+    assert_eq!(code, 1);
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    assert!(reasons[0].starts_with(&format!("line {number}: gate bypass refused (rule 3.55)")));
+}

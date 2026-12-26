@@ -11,6 +11,7 @@ use tempfile::TempDir;
 
 const TEST_PATH: &str = "tests/test_fixture.py";
 const BASE_TESTS: &str = "def test_keep():\n    assert True\n";
+const PART_TESTS: &str = "def test_part():\n    assert True\n";
 const WRITER: &str = "Writer: gpt-6.2-sol fixture";
 const REMOVAL: &str = "test removal without Test-Removal trailer";
 
@@ -49,12 +50,15 @@ impl Fixture {
     fn merge(&self, test_file_conflict: bool) {
         self.git(&["checkout", "-qb", "part"]);
         self.write("conflict.txt", "part\n");
-        self.write(TEST_PATH, "def test_part():\n    assert True\n");
+        self.write(TEST_PATH, PART_TESTS);
         self.commit(&format!("part\n\n{WRITER}\nTest-Removal: D-1"));
         self.git(&["checkout", "-q", "main"]);
         self.write("conflict.txt", "main\n");
         if test_file_conflict {
-            self.write(TEST_PATH, "def test_keep():\n    assert 1 == 1\n");
+            self.write(
+                TEST_PATH,
+                "def test_keep():\n    assert 1 == 1\n\ndef test_main():\n    assert True\n",
+            );
         }
         self.commit(&format!("main side\n\n{WRITER}"));
         let out = git_test_support::command(self.dir.path())
@@ -153,6 +157,7 @@ fn non_merge_test_removal_keeps_the_same_trailer_requirement() {
     assert!(out.status.success(), "{out:?}");
 }
 
+/// A side-branch sync owns a deletion of a landing-base test.
 #[test]
 fn side_branch_sync_checks_deletions_of_tests_from_the_landing_base() {
     for delete_base_test in [false, true] {

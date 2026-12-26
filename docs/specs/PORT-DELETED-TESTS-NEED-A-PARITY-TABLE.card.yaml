@@ -29,9 +29,9 @@ cards:
       # B3 new python_test_removal_refuses_missing_rust_test_or_case
       # B4 new python_test_removal_refuses_unreachable_without_reason
       - rust/pg-policy/tests/python_ports.rs
-      - rust/pg-spawnd/Cargo.toml
-      - rust/Cargo.lock
       # X1 new resolution_requires_parity_for_the_tests_it_drops
+      - rust/pg-policy/tests/python_test_parity.rs
+      - rust/pg-policy/tests/python_test_parity/fixture.rs
       - rust/pg-spawnd/tests/ci_resolution_test_removal.rs
       - docs/ci-gate.md
       - docs/test-parity/history/pr-1606.tsv
@@ -47,8 +47,8 @@ cards:
     smoke_checks:
       - "git diff --check"
       - "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test python_ports -- --list # E1 B1 B2 B3 B4"
-      - "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test ci_resolution_test_removal -- --list # X1"
-    check_cmd: "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test python_ports && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test ci_resolution_test_removal"
+      - "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test python_test_parity -- --list # X1"
+    check_cmd: "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test python_ports --test python_test_parity && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test ci_resolution_test_removal"
     heldout_check: null
     window_class: 128k
     risk_tags: [public-contract]

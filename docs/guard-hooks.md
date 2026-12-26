@@ -29,11 +29,13 @@ settings. Verify the effective entries on each deployed host.
 
 ## Pushes that skip their hook (rule 3.55)
 
-The Bash guard refuses a push that skips the pre-push hook and may update a
-`land/`, `batch/`, `lane/`, `train/` or `codex/batch-` branch: `--no-verify` and
-its abbreviations, and a `core.hooksPath` override by option, environment or an
-earlier `git config` in the same command. A dry run (`-n`, `--dry-run`) of those
-branches is refused too, with its own message.
+The Bash guard refuses `--no-verify` and its Git abbreviations on every ref,
+including topic branches and tags, unless rule 3.55 covers the exact branch
+update. A `core.hooksPath` override by option, environment or an earlier
+`git config` in the same command also triggers refusal. Ordinary pushes run
+their Git hooks. Dry runs (`-n`, `--dry-run`) without hook suppression still
+screen `land/`, `batch/`, `lane/`, `train/` and `codex/batch-` destinations with
+a separate message.
 
 A repository named by `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE` or
 `GIT_COMMON_DIR` is not read, so a push there counts as skipping the hook. A
@@ -43,9 +45,27 @@ refspec without a destination is also checked against `remote.<name>.push` and,
 under `push.default=upstream`, the branch's upstream; it is refused when the
 directory cannot be read.
 
-Pushes with their hook and bypasses to other branches pass. There is no accept
-path for a routing grant yet: the grant row grammar is not defined in this
-repository. A `core.hooksPath` changed by an earlier tool call to a folder
-without a `pre-push` hook is not detected. Scripts that a shell reads from
-standard input, `find -exec` and `--config-env` values for push settings are not
-read either.
+The shared lookup reads `router/docs/decisions-log.md` at the configured data
+checkout's `origin/main` after comparing it with the remote's live `main`.
+Install `/etc/plangraph/push-grant.toml` with `schema_version = 1`, `remote_url`,
+and `project`. Set the absolute checkout path with `data_repo` or the host's
+existing `PG_DATA_DIR` or `PLANGRAPH_DATA_REPO` setting. The file and its parent
+directories require root ownership and no group or world write access.
+
+Rows are newest first. An issuing `One push grant (rule 3.55, D-…)` row binds
+one full branch ref, one owner session, and one qualified lane item. The guard
+uses an installation-owned `/etc/plangraph/push-guard-sessions.toml` to bind the
+tool event's `session_id` to its Git workspace and lane item. Use
+`schema_version = 1` and `[[sessions]]` records with `session_id`, `cwd`, `item`,
+and `expires_unix`. Set `owner` when routing names the numbered seat instead of
+the tool session ID. The guard requires one unexpired binding and a single
+resolved branch destination. A newer positive GO ends the grant when it names the exact ref,
+lane item, grant D-id, or PR explicitly bound by the grant. A GO whose scope
+cannot be distinguished from the lane also ends the grant. Missing, stale,
+or unreadable authority refuses. Force, deletion, bulk, mixed-ref and dynamic
+pushes have no grant scope.
+
+[`handoff-check`](fleet-sync.md#handoff-check) uses the same lookup when a card
+line names a grant D-id. Scripts read from standard input, `find -exec`, and
+`--config-env` values for push destinations are outside the command scanner's
+coverage.

@@ -154,7 +154,7 @@ fn a_bypass_without_a_refspec_follows_the_current_branch() {
         "git push --no-verify --rep=origin",
     ] {
         assert_refused(protected.path(), command);
-        assert_allowed(topic.path(), command);
+        assert_refused(topic.path(), command);
     }
     let path = protected.path().to_str().unwrap();
     assert_refused(topic.path(), &format!("git -C {path} push --no-verify"));
@@ -168,21 +168,16 @@ fn a_bypass_without_a_refspec_follows_the_current_branch() {
 }
 
 #[test]
-fn ordinary_pushes_and_topic_refs_are_unchanged() {
+fn ordinary_pushes_and_topic_dry_runs_are_unchanged() {
     let repo = repository("topic");
     for command in [
         "git push origin land/train-x",
         "git push origin HEAD:batch/x",
         "git push \"$REMOTE\" lane/x",
-        "git push --no-verify origin feature/x",
-        "git push --no-verify origin HEAD:topic",
         "git push origin codex/batch-x",
         "git push --dry-run origin feature/x",
-        "GIT_CONFIG_GLOBAL=/dev/null git push --no-verify origin feature/x",
         "git --git-dir=/tmp/other log land/x",
         "git -C \"$REPO\" status",
-        "git push --no-verify --ta origin",
-        "git push --no-verify origin tag land/x",
         "git push -o ci.skip origin land/x",
         "echo git push --no-verify origin land/x",
         "git commit -n -m 'git push --no-verify origin land/x'",
@@ -190,6 +185,23 @@ fn ordinary_pushes_and_topic_refs_are_unchanged() {
         "git push origin land/x 2>&1",
     ] {
         assert_allowed(repo.path(), command);
+    }
+}
+
+/// Hook suppression needs a grant even without a lane prefix.
+#[test]
+fn hook_suppression_without_a_grant_is_refused_for_every_ref() {
+    let repo = repository("topic");
+    for command in [
+        "git push --no-verify origin feature/x",
+        "git push --no-verify origin HEAD:topic",
+        "GIT_CONFIG_GLOBAL=/dev/null git push --no-verify origin feature/x",
+        "git -c core.hooksPath=/dev/null push origin topic",
+        "git push --no-verify --tags origin",
+        "git push --no-verify origin tag topic",
+        "git push --no-verify origin HEAD:refs/tags/topic",
+    ] {
+        assert_refused(repo.path(), command);
     }
 }
 
@@ -212,7 +224,7 @@ fn a_bypass_follows_the_configured_destinations() {
     );
     assert_refused(repo.path(), "git push --no-verify origin topic");
     assert_refused(repo.path(), "git push --no-verify origin HEAD");
-    assert_allowed(repo.path(), "git push --no-verify origin topic:topic");
+    assert_refused(repo.path(), "git push --no-verify origin topic:topic");
 
     let repo = repository("topic");
     git(

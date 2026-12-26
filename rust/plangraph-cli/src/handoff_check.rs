@@ -15,6 +15,8 @@ use std::{
 
 #[path = "handoff_check/children.rs"]
 mod children;
+#[path = "handoff_check/gates.rs"]
+mod gates;
 #[path = "handoff_check/worklog.rs"]
 mod worklog;
 
@@ -172,6 +174,7 @@ pub(crate) fn check_card(text: &str) -> (Vec<String>, Option<Card>) {
         done,
         in_flight,
     });
+    reasons.extend(gates::refusals(text, header.map(|(_, session, _)| session)));
     (reasons, card)
 }
 

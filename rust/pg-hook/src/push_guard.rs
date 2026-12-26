@@ -1,13 +1,16 @@
-//! Refuse a push that switches off the pre-push hook on a protected branch (rule 3.55).
+//! Require a scoped rule 3.55 grant for pushes that skip the pre-push hook.
 
+mod eligible;
 mod target;
 
 use crate::{
+    push_grant::{self, Scope},
     shell_argv::{shell_scripts, shell_time_modes, ShellTiming},
     shell_walk::{self, relative_directory, Call},
     shell_words::base,
 };
 use std::path::{Path, PathBuf};
+use target::Push;
 
 /// Shells, `eval` and aliases are followed this many levels.
 const DEPTH: u8 = 3;
@@ -22,16 +25,26 @@ const LAUNCHERS: &[&str] = &[
     "chrt",
 ];
 
-const REFUSAL: &str = "bash-guard: DENIED (rule 3.55) - this push skips the pre-push hook, or its repository cannot be read, and may update a land/, batch/, lane/, train/ or codex/batch- branch. Run the push with its hook, or ask routing for a rule 3.55 grant.";
+const REFUSAL: &str = "bash-guard: DENIED (rule 3.55) - this push skips the pre-push hook or its repository cannot be read. Run the push with its hook, or ask routing for a rule 3.55 grant.";
 const DRY_RUN: &str = "bash-guard: DENIED (rule 3.55) - dry-run screening: this dry run may name a land/, batch/, lane/, train/ or codex/batch- branch. Ask routing for a rule 3.55 grant.";
 
 /// The refusal for one Bash hook payload, `None` to let it through.
 pub fn refusal(payload: &[u8]) -> Option<String> {
+    refusal_with(payload, &push_grant::lookup)
+}
+
+type Lookup<'a> = dyn Fn(&str, Scope<'_>) -> Option<String> + 'a;
+
+/// Apply the Bash policy with a routing lookup for the trusted session.
+fn refusal_with(payload: &[u8], lookup: &Lookup<'_>) -> Option<String> {
     let value: serde_json::Value = serde_json::from_slice(payload).ok()?;
     if value["tool_name"] != "Bash" {
         return None;
     }
     let command = value["tool_input"]["command"].as_str()?;
+    let owner = value["session_id"].as_str();
+    // Earlier commands and dynamic shell words can change Git configuration or refspecs.
+    let grant = owner.filter(|owner| !owner.is_empty() && literal_git(command));
     let lower = command.to_ascii_lowercase();
     let mut scan = Scan {
         mentions: lower.contains("no-veri")
@@ -40,13 +53,24 @@ pub fn refusal(payload: &[u8]) -> Option<String> {
         overridden: false,
         moved: false,
         around: Git::default(),
+        owner: grant,
+        lookup,
     };
     let cwd = value["cwd"].as_str().map(Path::new);
     scan.script(command, cwd, 0, ShellTiming::Bash)
 }
 
+/// A grant can cover one literal Git command whose effective operands can be inspected.
+fn literal_git(command: &str) -> bool {
+    let command = command.trim();
+    command.split_ascii_whitespace().next() == Some("git")
+        && command
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b" \t-_./:=+@%'\"".contains(&b))
+}
+
 /// What the whole input and its earlier commands established for later ones.
-struct Scan {
+struct Scan<'a> {
     /// The text names an override, so a word the shell expands may carry it.
     mentions: bool,
     /// An earlier command changed the hook setting or where Git reads it.
@@ -55,6 +79,8 @@ struct Scan {
     moved: bool,
     /// What the command that started the current script established for it.
     around: Git,
+    owner: Option<&'a str>,
+    lookup: &'a Lookup<'a>,
 }
 
 /// How one Git invocation was started.
@@ -86,7 +112,7 @@ fn expands(word: &str) -> bool {
     word.contains(['$', '`'])
 }
 
-impl Scan {
+impl Scan<'_> {
     /// Inspect every command of one script.
     fn script(
         &mut self,
@@ -214,11 +240,15 @@ impl Scan {
                     git.inline
                         .push((key.to_ascii_lowercase(), value.to_owned()));
                 }
-                "--config-env" => git.overridden |= names_hook_setting(next),
+                "--config-env" => {
+                    git.overridden |= names_hook_setting(next);
+                    git.fed = true;
+                }
                 "--git-dir" | "--work-tree" => git.moved = true,
-                "--namespace" => {}
+                "--namespace" => git.fed = true,
                 other => {
                     taken = 1;
+                    git.fed = true;
                     if let Some(value) = other.strip_prefix("--config-env=") {
                         git.overridden |= names_hook_setting(value);
                     } else if other.starts_with("--git-dir=") || other.starts_with("--work-tree=") {
@@ -244,12 +274,13 @@ impl Scan {
     }
 
     /// Expand a configured or command-line alias.
-    fn alias(&mut self, name: &str, rest: &[String], git: Git, depth: u8) -> Option<String> {
+    fn alias(&mut self, name: &str, rest: &[String], mut git: Git, depth: u8) -> Option<String> {
         let Some(value) = target::setting(&git, &format!("alias.{name}")) else {
             // An alias of a repository that cannot be read may be any push.
             let unread = git.cwd.is_none() && !expands(name) && !target::is_command(name);
             return unread.then(|| REFUSAL.to_owned());
         };
+        git.fed = true;
         let rest = rest.iter().map(String::as_str);
         if let Some(script) = value.strip_prefix('!') {
             let tail = shlex::try_join(rest).ok()?;
@@ -267,20 +298,26 @@ impl Scan {
         self.git(&words, git, depth + 1)
     }
 
-    /// Refuse a push that skips its hook, or a dry run, unless every destination is shown to be
-    /// unprotected.
+    /// Require a grant for hook suppression on every ref and screen protected dry runs.
     fn push(&self, args: &[String], git: &Git) -> Option<String> {
-        let push = target::Push::read(args);
+        let push = Push::read(args);
         let hidden = self.mentions && args.iter().any(|arg| expands(arg));
-        let skipped = push.no_verify
-            || git.overridden
-            || self.overridden
-            || hidden
-            || target::hooks_disabled(git);
-        if !(skipped || push.dry_run) || (!hidden && target::unprotected(&push, git)) {
-            return None;
+        let altered = git.overridden || self.overridden || hidden;
+        if push.no_verify || altered || target::hooks_disabled(git) {
+            let granted = push.no_verify
+                && !altered
+                && self.owner.is_some_and(|owner| {
+                    eligible::scope(&push, git).is_some_and(|(reference, workspace)| {
+                        let scope = Scope::Push {
+                            reference: &reference,
+                            workspace: &workspace,
+                        };
+                        (self.lookup)(owner, scope).as_deref() == Some(&reference)
+                    })
+                });
+            return (!granted).then(|| REFUSAL.to_owned());
         }
-        Some(if skipped { REFUSAL } else { DRY_RUN }.to_owned())
+        (push.dry_run && !target::unprotected(&push, git)).then(|| DRY_RUN.to_owned())
     }
 }
 
@@ -316,3 +353,6 @@ fn writes_hook_setting(args: &[String]) -> bool {
         || begins("--unset-all")
         || (at + 1 < args.len() && !has(&["--get", "--get-all", "get"]))
 }
+
+#[cfg(test)]
+mod tests;

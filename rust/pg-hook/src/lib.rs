@@ -1,6 +1,7 @@
 mod bash_input;
 pub mod controller;
 pub mod pre_push;
+pub mod push_grant;
 pub mod push_guard;
 pub mod shell_argv;
 pub mod shell_directory;

@@ -1,0 +1,2 @@
+["rule 3.55 push grant lookup"]
+documentation = "docs/guard-hooks.md#pushes-that-skip-their-hook-rule-355"

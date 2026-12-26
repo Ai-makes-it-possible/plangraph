@@ -14,7 +14,9 @@ still required. The header and each row hold eight tab-separated, unquoted field
   comment inside it. Both are checked at the deleting commit and at the head.
 - A case whose input cannot reach the new code takes `UNREACHABLE`, `-`, `-`.
 - The row is added by the commit that removes the case and stays in the head
-  unchanged. A merge owns only what its resolution removes.
+  unchanged. A merge owns only what its resolution removes. The merge-resolution
+  fixtures in `pg-policy` check both parents for conflicted files. A side branch
+  syncing with main owes a row for a landing-base test it drops during the sync.
 - Cases are read from the source: literal lists and tuples, module constants
   bound once to one, `pytest.param` and stacked decorators. Where cases cannot be
   listed (computed values, parametrized fixtures, `pytest_generate_tests`), their

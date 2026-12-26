@@ -234,7 +234,7 @@ A missing installation prints `WARN muse`.
 ### handoff-check
 
 `handoff-check` is a release binary of this repository (`deploy/manifest.toml`,
-all hosts) and needs no data checkout. Once `$HOME/.local/bin/handoff-check` is
+all hosts). Once `$HOME/.local/bin/handoff-check` is
 installed, `host-sync` makes the name on `PATH` run it: it replaces an earlier
 link into `router/bin/handoff-check` and prints `FAIL handoff-check: ...` for any
 other program that hides it. Without an installed release it links the data
@@ -246,6 +246,10 @@ checkout's copy as above. The context guard's `ready` step runs it by name.
 - Form: at most 40 lines, the header line, the 8 headings in order, and the
   shape of each Done and In flight line. A Done stamp lies within 180 days
   before the card, or at most 1 hour after it.
+- Gate instructions: A `push --no-verify` instruction requires a grant D-id on
+  the same line. The Bash guard's [rule 3.55 lookup](guard-hooks.md#pushes-that-skip-their-hook-rule-355)
+  checks that grant against the session in the card header. A refusal gives the
+  card's line number. Force and other gate overrides are refused.
 - In flight: every live direct child run or session of the card's session is
   listed, and no listed one has ended. Runs come from the spawner's run records,
   sessions from the launch records and `claude agents --json` with the daemon

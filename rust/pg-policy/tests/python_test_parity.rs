@@ -213,17 +213,87 @@ fn a_clean_merge_keeps_the_original_deletion_and_a_resolution_owns_its_own() {
     assert_eq!(fx.check(&head), Vec::<String>::new());
 
     fx.write(PY, "def helper():\n    pass\n");
-    fx.git(&["add", "-A"]);
-    let tree = fx.git(&["write-tree"]);
-    let resolution = fx.git(&[
-        "commit-tree",
-        &tree,
-        "-p",
-        "HEAD^1",
-        "-p",
-        "HEAD^2",
-        "-m",
-        "resolve",
-    ]);
+    let resolution = fx.merge_commit("HEAD^1", "HEAD^2");
     fx.refuses(&resolution, &[&resolution, "test_keep[-]", "no parity row"]);
+}
+
+/// A clean merge attributes the missing row to the original deletion.
+#[test]
+fn clean_merge_reports_missing_parity_on_the_original_deletion() {
+    let mut fx = Fixture::new(PLAIN);
+    fx.write("other.txt", "base\n");
+    fx.base = fx.commit("add an independently edited file");
+    fx.git(&["checkout", "-qb", "part"]);
+    fx.write(PY, KEPT);
+    fx.write("other.txt", "part\n");
+    let deletion = fx.commit("part deletes a test without a row");
+    fx.git(&["checkout", "-q", "main"]);
+    fx.write("other.txt", "main\n");
+    let main = fx.commit("main edits the same non-test file");
+    fx.write("other.txt", "resolved\n");
+    fx.write(PY, "def test_keep():\n    assert 1 == 1\n");
+    let head = fx.merge_commit(&main, &deletion);
+    assert_missing_parity(&fx, &head, &deletion, "test_gone");
+}
+
+/// A conflicted merge owns the tests it drops from either parent.
+#[test]
+fn resolution_requires_parity_for_the_tests_it_drops() {
+    let part_test = "def test_part():\n    assert True\n";
+    let main_tests = "def test_keep():\n    assert 1 == 1\n\ndef test_main():\n    assert True\n";
+    for (dropped, resolved) in [
+        ("test_main", format!("{KEPT}\n{part_test}")),
+        ("test_part", main_tests.to_owned()),
+    ] {
+        let fx = Fixture::new(KEPT);
+        fx.git(&["checkout", "-qb", "part"]);
+        fx.write(PY, part_test);
+        let part = fx.commit("part edits the test file");
+        fx.git(&["checkout", "-q", "main"]);
+        fx.write(PY, main_tests);
+        let main = fx.commit("main edits the same test file");
+        fx.write(PY, &resolved);
+        let resolution = fx.merge_commit(&main, &part);
+        assert_missing_parity(&fx, &resolution, &resolution, dropped);
+        fx.table(&[row(dropped, "-")]);
+        let resolution_with_row = fx.merge_commit(&main, &part);
+        assert!(fx.check(&resolution_with_row).is_empty());
+    }
+}
+
+/// A side-branch sync owes a row only for a dropped landing-base test.
+#[test]
+fn side_branch_sync_requires_parity_for_a_landing_base_deletion() {
+    for drops_base_test in [false, true] {
+        let mut fx = Fixture::new(KEPT);
+        fx.git(&["checkout", "-qb", "part"]);
+        fx.write(PY, PLAIN);
+        fx.commit("part adds a test");
+        fx.git(&["checkout", "-q", "main"]);
+        fx.write("other.txt", "main\n");
+        fx.base = fx.commit("main advances");
+        fx.git(&["checkout", "-q", "part"]);
+        fx.git(&["merge", "--no-commit", "--no-ff", "main"]);
+        if drops_base_test {
+            fx.git(&["rm", "-q", PY]);
+        } else {
+            fx.write(PY, KEPT);
+        }
+        let sync = fx.commit("sync part with main");
+        fx.git(&["checkout", "-q", "main"]);
+        fx.git(&["merge", "--no-ff", "-m", "integrate part", "part"]);
+        let head = fx.git(&["rev-parse", "HEAD"]);
+        if drops_base_test {
+            assert_missing_parity(&fx, &head, &sync, "test_keep");
+        } else {
+            assert!(fx.check(&head).is_empty());
+        }
+    }
+}
+
+/// Assert that the native validator identifies exactly the commit and missing case.
+fn assert_missing_parity(fx: &Fixture, head: &str, commit: &str, test: &str) {
+    assert_eq!(fx.check(head), [format!(
+        "FAIL {commit}: {PY}::{test}[-]: deleted Python test case has no parity row in docs/test-parity/<ITEM>.tsv"
+    )]);
 }

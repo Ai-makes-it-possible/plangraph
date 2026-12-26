@@ -106,6 +106,22 @@ impl Fixture {
         self.git(&["rev-parse", "HEAD"])
     }
 
+    /// Write the chosen resolution as a commit with the given parents.
+    pub fn merge_commit(&self, first: &str, second: &str) -> String {
+        self.git(&["add", "-A"]);
+        let tree = self.git(&["write-tree"]);
+        self.git(&[
+            "commit-tree",
+            &tree,
+            "-p",
+            first,
+            "-p",
+            second,
+            "-m",
+            "resolve",
+        ])
+    }
+
     pub fn check(&self, head: &str) -> Vec<String> {
         pg_policy::check_test_parity(self.dir.path(), &self.base, head).unwrap()
     }

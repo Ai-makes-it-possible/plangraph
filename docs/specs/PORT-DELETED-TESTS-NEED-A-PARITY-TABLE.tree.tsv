@@ -6,9 +6,9 @@ rust/pg-policy/src/python_ports/test_removal/cases.rs	write	350	Inventory Python
 rust/pg-policy/src/python_ports/test_removal/table.rs	write	220	Decode committed TSV rows and validate identity and dispositions	new
 rust/pg-policy/src/python_ports/test_removal/rust_tests.rs	write	180	Check existing Rust tests and case markers using syntax and source spans	new
 rust/pg-policy/tests/python_ports.rs	write	145	E1 new python_test_removal_accepts_complete_parity_table / B1 new python_test_removal_refuses_missing_parity_row / B2 new python_test_removal_requires_every_parametrized_case / B3 new python_test_removal_refuses_missing_rust_test_or_case / B4 new python_test_removal_refuses_unreachable_without_reason	changed
-rust/pg-spawnd/Cargo.toml	write	1	Add the pg-policy dev dependency	changed
-rust/Cargo.lock	write	1	Record the dev dependency edge	changed
-rust/pg-spawnd/tests/ci_resolution_test_removal.rs	write	100	X1 new resolution_requires_parity_for_the_tests_it_drops	changed
+rust/pg-policy/tests/python_test_parity.rs	write	100	X1 native parity assertions for merge resolution and side sync	changed
+rust/pg-policy/tests/python_test_parity/fixture.rs	write	10	Build a merge commit with a chosen resolution	changed
+rust/pg-spawnd/tests/ci_resolution_test_removal.rs	write	40	Trailer assertions for side sync	changed
 docs/ci-gate.md	write	35	Port gate contract, table format, activation and historical audit provenance	changed
 docs/test-parity/history/pr-1606.tsv	write	325	Historical offline merge-gate case inventory and observed gaps	new
 docs/test-parity/history/pr-1604.tsv	write	30	Historical Keeper messages case inventory	new
