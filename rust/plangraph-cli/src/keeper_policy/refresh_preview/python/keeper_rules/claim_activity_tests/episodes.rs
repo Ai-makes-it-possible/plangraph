@@ -1,4 +1,7 @@
-use super::{clock, watchdog, watchdog_fixture, Fixture, KEY, START};
+use super::{
+    boundaries::release_candidate, clock, watchdog, watchdog_fixture, watchdog_request, Fixture,
+    KEY, START,
+};
 use crate::keeper_policy::refresh_preview::daemon::test_support::{
     interpreter_for, start_daemon_without_serving,
 };
@@ -7,6 +10,38 @@ use crate::keeper_policy::refresh_preview::python::{
     MethodDef, Raw,
 };
 use serde_json::json;
+
+/// A release-only policy opens the claim and creates no notice to send.
+#[test]
+fn claim_activity_watchdog_releases_without_alerts() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "claim_activity_watchdog_releases_without_alerts",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::unbound(&py);
+    watchdog_fixture(&py, &fixture, false);
+    release_candidate(&py, &fixture);
+    let digest = watchdog(&py, &fixture, "router", false).unwrap();
+    assert_eq!(digest["idle_claims"][0]["action"], "released");
+    assert_eq!(digest["idle_claims"][0]["alert"], false);
+    assert_eq!(fixture.show(KEY)["state"], "open");
+    let pending = watchdog_request(
+        &py,
+        &fixture,
+        "router",
+        &json!({"delivery":{"pending_after":0}}),
+    )
+    .unwrap();
+    assert_eq!(pending["pending"], json!([]));
+    assert_eq!(
+        fixture.text_of(
+            "SELECT CAST(COUNT(*) AS TEXT) FROM audit_log WHERE action='claim_watchdog_notice'"
+        ),
+        "0"
+    );
+}
 
 /// Reproduce lifecycle transitions on the ledger with their production event shapes.
 #[test]
@@ -18,7 +53,7 @@ fn claim_activity_review_returns_reopen_edits_and_bound_runs_reset_idle() {
         return;
     };
     let fixture = Fixture::unbound(&py);
-    watchdog_fixture(&py, &fixture);
+    watchdog_fixture(&py, &fixture, true);
     let clock = clock(&py, &fixture);
     let advance = |hours| {
         clock
@@ -151,7 +186,7 @@ fn claim_activity_release_rechecks_work_and_epoch_after_the_scan() {
         return;
     };
     let fixture = Fixture::unbound(&py);
-    let decisions = watchdog_fixture(&py, &fixture);
+    let decisions = watchdog_fixture(&py, &fixture, true);
     let clock = clock(&py, &fixture);
     let claim = fixture
         .call("claim", "lead", &[json!(KEY), json!(86_400)])
@@ -210,7 +245,7 @@ fn claim_activity_watchdog_reports_a_committed_release_and_a_later_failure() {
     };
     let fixture = Fixture::unbound(&py);
     let clock = clock(&py, &fixture);
-    watchdog_fixture(&py, &fixture);
+    watchdog_fixture(&py, &fixture, true);
     create_second_lane(&fixture);
     for key in [KEY, "demo:SECOND"] {
         let claim = fixture

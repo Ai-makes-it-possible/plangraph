@@ -262,11 +262,11 @@ The native Keeper includes `idle_hours` on successful renewals after two hours
 without observed work in the current claim window.
 
 ### `POST /v1/claim_watchdog`
-Native Keeper only. A router sends `{shadow?, after?}` [ClaimWatchdogRequest]
-and receives `200 {idle_claims, next_after?}` [ClaimWatchdogPage]. Pass
-`next_after` back as `after` to scan the next page. The configured routing
-principal is required for enabled effects. `shadow: true` suppresses alerts
-and releases. An incomplete claim observation is reported in its own row.
+Native Keeper only. `{shadow?, after?}` [ClaimWatchdogRequest] returns `200 {idle_claims, next_after?}` [ClaimWatchdogPage].
+Pass `next_after` as `after` to continue. Shadow suppresses alerts and releases. Incomplete observations get their own rows.
+Enabled effects require the configured routing principal. Delivery requests use the default scan options.
+`{delivery: {pending_after: id}}` returns `200 {pending: [{id, notice}]}` [ClaimWatchdogPending]. Start at `0` and advance to the last returned ID.
+Once both recipients accept, `{delivery: {accepted: id}}` records an idempotent acknowledgement and returns `200 {accepted: id}` [ClaimWatchdogAccepted].
 
 ### `POST /v1/release`
 Claimant or router. `{key, epoch}`. `200 {key}` [KeyOnly]; the item is `open`.

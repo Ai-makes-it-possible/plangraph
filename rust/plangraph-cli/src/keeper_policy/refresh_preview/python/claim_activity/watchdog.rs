@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 const VERB: &str = "claim_watchdog";
 const CLAIM_BUDGET: Duration = Duration::from_secs(8);
+const HOLD_RECHECK_BUDGET: Duration = Duration::from_millis(250);
 const PAGE_BUDGET: Duration = Duration::from_secs(40);
 const PAGE_SIZE: libc::c_long = 250;
 static WATCH: MethodDef = method(c"native_claim_watchdog", watch);
@@ -29,6 +30,12 @@ struct Policy {
     alerts: bool,
     release: bool,
     routing_principal: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+struct Effects {
+    alerts: bool,
+    release: bool,
 }
 
 #[derive(Deserialize)]
@@ -103,17 +110,7 @@ unsafe extern "C" fn watch(policy: Raw, args: Raw) -> Raw {
             if request.shadow || !request.after.is_empty() {
                 return refused(py, "validation", "delivery cannot be combined with a scan");
             }
-            if trusted {
-                return notices::handle(py, &store, &principal, delivery);
-            }
-            if matches!(delivery, notices::Request::PendingAfter(_)) {
-                return py.json(&json!({"pending":[]})).map(Some);
-            }
-            return refused(
-                py,
-                "forbidden",
-                "delivery requires the configured routing principal",
-            );
+            return notices::handle(py, &store, &principal, delivery, trusted, settings.alerts);
         }
         let report = evaluate(
             py,
@@ -152,6 +149,10 @@ pub(in crate::keeper_policy::refresh_preview::python) fn evaluate(
         .decode_json()?;
     let mut report = Vec::new();
     let mut after = after.to_owned();
+    let effects = Effects {
+        alerts: alert,
+        release: apply,
+    };
     for index in 0..count {
         if index == PAGE_SIZE
             || (index > 0 && deadline.saturating_duration_since(Instant::now()) < CLAIM_BUDGET)
@@ -162,7 +163,7 @@ pub(in crate::keeper_policy::refresh_preview::python) fn evaluate(
             .method("__getitem__", &[&py.int(index)?])?
             .method("__getitem__", &[&py.int(0)?])?;
         after = py.decode(&key)?;
-        match check_claim(py, store, principal, &key, alert, apply) {
+        match check_claim(py, store, principal, &key, effects) {
             Ok(Some(row)) => report.push(row),
             Ok(None) => {}
             Err(_) => {
@@ -180,8 +181,7 @@ fn check_claim<'py>(
     store: &Object<'py>,
     principal: &Object<'py>,
     key: &Object<'py>,
-    alert: bool,
-    apply: bool,
+    effects: Effects,
 ) -> Result<Option<Value>> {
     let now = current_time(py, store)?.1;
     let item = store.method("_get_or_refuse", &[key])?;
@@ -235,7 +235,7 @@ fn check_claim<'py>(
         {
             return Ok(None);
         }
-        decided = settle(py, store, principal, &claim, facts, &scanned, apply)?;
+        decided = settle(py, store, principal, &claim, facts, &scanned, effects)?;
         Ok(Some(()))
     })?
     .is_none()
@@ -244,7 +244,7 @@ fn check_claim<'py>(
     }
     Ok(decided.map(|action| {
         row["action"] = json!(action);
-        row["alert"] = json!(alert && action != "work_unreadable");
+        row["alert"] = json!(effects.alerts && action != "work_unreadable");
         row
     }))
 }
@@ -265,7 +265,7 @@ fn settle<'py>(
     seen: &Claim,
     facts: Activity,
     scanned: &refs::Observation,
-    apply: bool,
+    effects: Effects,
 ) -> Result<Option<&'static str>> {
     let key = py.text(&seen.key)?;
     let item = store.method("_get_or_refuse", &[&key])?;
@@ -307,13 +307,13 @@ fn settle<'py>(
     }
     match &scanned.hold {
         Some(Ok(Some(expiry))) if *expiry > clock => return Ok(Some("held")),
-        Some(Ok(_)) if !apply => return Ok(Some("would_release")),
+        Some(Ok(_)) if !effects.release => return Ok(Some("would_release")),
         Some(Ok(_)) => {}
         Some(Err(_)) => return Ok(Some("hold_unreadable")),
         None => return Ok(Some("idle")),
     }
     let decisions = store.method("_adapter", &[&py.text("decisions")?])?;
-    match refs::bounded(py, Instant::now() + CLAIM_BUDGET, || {
+    match refs::bounded(py, Instant::now() + HOLD_RECHECK_BUDGET, || {
         hold::expiry(py, &decisions, &claim)
     }) {
         Ok(Some(expiry)) if expiry > clock => return Ok(Some("held")),
@@ -350,7 +350,9 @@ fn settle<'py>(
         "_release_claim",
         &[principal, &item, &py.json(&payload)?, &now],
     )?;
-    notices::record_release(py, store, principal, &now, &claim, facts.last_work, idle)?;
+    if effects.alerts {
+        notices::record_release(py, store, principal, &now, &claim, facts.last_work, idle)?;
+    }
     let none = py.module("builtins")?.attr("None")?;
     store.method(
         "_record_claim_train",

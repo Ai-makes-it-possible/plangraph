@@ -58,7 +58,7 @@
     {"method": "POST", "path": "/v1/part_review_context", "roles": ["spawner"], "request": "KeyOnly", "response": "PartReviewContext", "note": "configured dispatcher; own project only"},
     {"method": "POST", "path": "/v1/part_review_reconcile", "roles": ["spawner"], "request": "PartReviewRequest", "response": "PartReviewReceipt", "note": "configured dispatcher; own project only"},
     {"method": "POST", "path": "/v1/part_review_receipts", "roles": ["router", "spawner", "system"], "request": "PartReviewWindow", "response": "PartReviewCoverage", "note": "requires configured reconciliation and all-project access"},
-    {"method": "POST", "path": "/v1/claim_watchdog", "roles": ["router"], "request": "ClaimWatchdogRequest", "response": "ClaimWatchdogPage", "note": "enabled effects require the configured routing principal"}
+    {"method": "POST", "path": "/v1/claim_watchdog", "roles": ["router"], "request": "ClaimWatchdogRequest", "response": "ClaimWatchdogResponse", "note": "enabled effects require the configured routing principal"}
   ],
   "$defs": {
     "DeploymentState": {"type": "object", "properties": {"version": {"const": 1}, "disposition": {"enum": ["unknown", "nothing_to_deploy", "pending", "deployed"]}, "landing": {"type": "array"}, "duties": {"type": "array"}, "reason": {"type": ["string", "null"]}, "close_seq": {"type": "integer"}}, "required": ["version", "disposition", "landing", "duties"]},
@@ -144,15 +144,41 @@
     "KeyOnly": {"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"]},
     "Claim": {"type": "object", "properties": {"key": {"type": "string"}, "epoch": {"type": "integer"}, "lease_until": {"type": "string"}}, "required": ["key", "epoch", "lease_until"]},
     "Heartbeat": {"type": "object", "properties": {"key": {"type": "string"}, "epoch": {"type": "integer"}, "lease_until": {"type": "string"}, "idle_hours": {"type": "number", "minimum": 2}}, "required": ["key", "epoch", "lease_until"]},
-    "ClaimWatchdogRequest": {"type": "object", "properties": {"shadow": {"type": "boolean"}, "after": {"type": "string"}}, "additionalProperties": false},
+    "ClaimWatchdogRequest": {"type": "object", "properties": {
+      "shadow": {"type": "boolean"}, "after": {"type": "string"},
+      "delivery": {"oneOf": [
+        {"type": "null"},
+        {"type": "object", "properties": {"pending_after": {"type": "integer", "minimum": 0}}, "required": ["pending_after"], "additionalProperties": false},
+        {"type": "object", "properties": {"accepted": {"type": "integer", "minimum": 1}}, "required": ["accepted"], "additionalProperties": false}
+      ]}
+    }, "additionalProperties": false,
+      "if": {"required": ["delivery"], "properties": {"delivery": {"type": "object"}}},
+      "then": {"properties": {"shadow": {"const": false}, "after": {"const": ""}}}
+    },
+    "ClaimWatchdogResponse": {"oneOf": [
+      {"$ref": "#/$defs/ClaimWatchdogPage"},
+      {"$ref": "#/$defs/ClaimWatchdogPending"},
+      {"$ref": "#/$defs/ClaimWatchdogAccepted"}
+    ]},
     "ClaimWatchdogPage": {"type": "object", "required": ["idle_claims"], "properties": {
       "next_after": {"type": "string"},
-      "idle_claims": {"type": "array", "items": {"type": "object", "required": ["key", "action", "alert"], "properties": {
-        "key": {"type": "string"}, "epoch": {"type": "integer"}, "holder": {"type": "string"},
-        "action": {"enum": ["idle", "held", "would_release", "released", "work_unreadable", "hold_unreadable", "check_failed"]}, "alert": {"type": "boolean"},
-        "last_work": {"type": ["integer", "null"]}, "idle_hours": {"type": ["number", "null"], "minimum": 2}
+      "idle_claims": {"type": "array", "items": {"$ref": "#/$defs/ClaimWatchdogRow"}}
+    }},
+    "ClaimWatchdogRow": {"type": "object", "required": ["key", "action", "alert"], "properties": {
+      "key": {"type": "string"}, "epoch": {"type": "integer"}, "holder": {"type": ["string", "null"]},
+      "action": {"enum": ["idle", "held", "would_release", "released", "work_unreadable", "hold_unreadable", "check_failed"]}, "alert": {"type": "boolean"},
+      "last_work": {"type": ["integer", "null"]}, "idle_hours": {"type": ["number", "null"], "minimum": 2}
+    }},
+    "ClaimWatchdogPending": {"type": "object", "required": ["pending"], "properties": {
+      "pending": {"type": "array", "maxItems": 50, "items": {"type": "object", "required": ["id", "notice"], "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "notice": {"$ref": "#/$defs/ClaimWatchdogRow", "required": ["epoch", "holder", "last_work", "idle_hours"], "properties": {
+          "action": {"const": "released"}, "alert": {"const": true}, "holder": {"type": "string"},
+          "last_work": {"type": "integer"}, "idle_hours": {"type": "number", "minimum": 6}
+        }}
       }}}
     }},
+    "ClaimWatchdogAccepted": {"type": "object", "required": ["accepted"], "properties": {"accepted": {"type": "integer", "minimum": 1}}},
     "Delegate": {"type": "object", "properties": {"key": {"type": "string"}, "delegate": {"type": "string"}}, "required": ["key", "delegate"]},
     "Priority": {"type": "object", "properties": {"key": {"type": "string"}, "priority": {"type": "integer"}}, "required": ["key", "priority"]},
     "Evidence": {"type": "object", "properties": {"key": {"type": "string"}, "kind": {"type": "string"}, "verified": {"type": "boolean"}, "detail": {"type": ["string", "null"]}, "ref": {"type": "object"}}, "required": ["key", "kind", "verified", "ref"]},

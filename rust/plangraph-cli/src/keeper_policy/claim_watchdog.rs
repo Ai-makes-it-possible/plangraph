@@ -1,13 +1,22 @@
 //! Run both the existing dependency check and the Keeper's live-lease watchdog.
 use crate::feeder::{Env, SlowKeeper, Transport};
 use pg_worker_core::{
-    bus_receipt::receipt_id, host_command::capture_with_environment,
+    bus_receipt::receipt_id, host_command::capture_with_environment_until,
     run::record_io::atomic_write_private,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
-use std::{collections::BTreeSet, fs, path::Path, process::Command, time::Duration};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::Path,
+    process::Command,
+    time::{Duration, Instant},
+};
+
+const PENDING_BUDGET: Duration = Duration::from_secs(20);
+const SEND_TIMEOUT: Duration = Duration::from_secs(8);
 
 #[derive(Deserialize)]
 struct Digest {
@@ -73,7 +82,7 @@ pub(super) fn run(args: &[String]) -> i32 {
     i32::from(!critical || live.is_err())
 }
 
-/// Retry pending notices first, then page through observations and deliver each page's alerts.
+/// Retry pending notices within a shared budget and deliver alerts as each scan page arrives.
 pub(super) fn scan(
     keeper: &impl Transport,
     config: &Path,
@@ -82,9 +91,22 @@ pub(super) fn scan(
 ) -> Result<(), String> {
     let mut after = String::new();
     let mut pending_after = 0;
+    let mut pending_budget = PENDING_BUDGET;
+    let mut retry_pending = || {
+        let start = Instant::now();
+        let result = drain_pending(
+            keeper,
+            config,
+            env,
+            &mut pending_after,
+            start + pending_budget,
+        );
+        pending_budget = pending_budget.saturating_sub(start.elapsed());
+        delivery_failed(result)
+    };
     let mut failed = false;
     if !shadow {
-        failed |= delivery_failed(drain_pending(keeper, config, env, &mut pending_after));
+        failed |= retry_pending();
     }
     loop {
         let mut body = json!({"shadow":shadow});
@@ -98,9 +120,9 @@ pub(super) fn scan(
             if digest
                 .idle_claims
                 .iter()
-                .any(|row| row.action == "released")
+                .any(|row| row.alert && row.action == "released")
             {
-                failed |= delivery_failed(drain_pending(keeper, config, env, &mut pending_after));
+                failed |= retry_pending();
             }
             failed |= delivery_failed(deliver(
                 config,
@@ -109,6 +131,7 @@ pub(super) fn scan(
                     .idle_claims
                     .iter()
                     .filter(|row| row.alert && row.action != "released"),
+                None,
             ));
         }
         failed |= digest.idle_claims.iter().any(|row| {
@@ -130,18 +153,20 @@ pub(super) fn scan(
     }
 }
 
-/// Advance the cursor even on a refusal so later notices can still be sent this run.
+/// Advance past refusals while reserving time for claim observations.
 fn drain_pending(
     keeper: &impl Transport,
     config: &Path,
     env: &Env,
     after: &mut i64,
+    end: Instant,
 ) -> Result<(), String> {
     let mut failed = false;
-    loop {
-        let reply = keeper.call(
+    'pages: while Instant::now() < end {
+        let reply = keeper.call_before(
             "claim_watchdog",
             Some(json!({"delivery":{"pending_after":*after}})),
+            Some(end),
         )?;
         let page: Pending =
             serde_json::from_value(reply).map_err(|_| "invalid pending claim notices")?;
@@ -149,15 +174,22 @@ fn drain_pending(
             break;
         }
         for Notice { id, notice } in page.pending {
-            if id <= *after || notice.action != "released" {
+            if Instant::now() >= end {
+                break 'pages;
+            }
+            if id <= *after || !notice.alert || notice.action != "released" {
                 return Err("invalid pending claim notice identity".into());
             }
             *after = id;
-            if delivery_failed(deliver(config, env, std::iter::once(&notice))) {
+            if delivery_failed(deliver(config, env, std::iter::once(&notice), Some(end))) {
                 failed = true;
                 continue;
             }
-            let result = keeper.call("claim_watchdog", Some(json!({"delivery":{"accepted":id}})));
+            let result = keeper.call_before(
+                "claim_watchdog",
+                Some(json!({"delivery":{"accepted":id}})),
+                Some(end),
+            );
             failed |= delivery_failed(result.and_then(|reply| {
                 if reply["accepted"] == id {
                     Ok(())
@@ -166,6 +198,9 @@ fn drain_pending(
                 }
             }));
         }
+    }
+    if Instant::now() >= end {
+        eprintln!("claim watchdog: pending delivery budget exhausted");
     }
     if failed {
         Err("pending claim notices remain for the next run".into())
@@ -202,11 +237,12 @@ fn render(digest: &Digest) {
     }
 }
 
-/// Send idle alerts or pending notices and persist each recipient's successful dispatch.
+/// Send each alert within its recipient timeout and persist each successful dispatch.
 fn deliver<'a>(
     config: &Path,
     env: &Env,
     rows: impl Iterator<Item = &'a Idle>,
+    deadline: Option<Instant>,
 ) -> Result<(), String> {
     let mut rows = rows.peekable();
     if rows.peek().is_none() {
@@ -266,7 +302,8 @@ fn deliver<'a>(
             let identity = serde_json::to_vec(&(kind, (&row.key, epoch, observed, recipient)))
                 .map_err(|_| "invalid claim alert identity")?;
             let digest = format!("{:x}", Sha256::digest(identity));
-            let result = capture_with_environment(
+            let latest = Instant::now() + SEND_TIMEOUT;
+            let result = capture_with_environment_until(
                 Command::new(&bus).args([
                     "send",
                     "--msg-id",
@@ -275,7 +312,7 @@ fn deliver<'a>(
                     recipient,
                     &text,
                 ]),
-                Duration::from_secs(8),
+                deadline.map_or(latest, |end| end.min(latest)),
             );
             let accepted = result.ok().is_some_and(|output| {
                 let text = String::from_utf8_lossy(&output.stdout);

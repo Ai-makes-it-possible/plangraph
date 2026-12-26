@@ -23,6 +23,7 @@ fn scheduled_claim_watchdog_delivers_one_message_per_recipient() {
         root.join("curl"),
         r#"#!/bin/sh
 case "$*" in */v1/claim_watchdog*) ;; *) exit 2;; esac
+case "$*" in *'"delivery":'*) [ "$4" -le 20 ] || exit 2;; esac
 case "$*" in
     *'"pending_after":0'*) reply=$(cat "$FIXTURE_PENDING" 2>/dev/null) || reply='{"pending":[]}';;
     *'"pending_after":'*) reply='{"pending":[]}';;
@@ -94,6 +95,10 @@ printf '%s\n200\napplication/json\n%s' "$reply" "${#reply}"
     assert!(first.contains("-- fixture-writer demo:LAMPS"));
     set_reply(1_800_000_000, true, "released");
     run(true);
+    assert!(
+        !pending.exists(),
+        "Keeper did not receive the acknowledgement"
+    );
     run(true);
     let release = fs::read_to_string(&deliveries).unwrap();
     assert_eq!(release.lines().count(), 4);

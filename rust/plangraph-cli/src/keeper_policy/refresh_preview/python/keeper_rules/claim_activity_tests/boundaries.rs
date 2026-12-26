@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use std::{cell::Cell, fs, time::Instant};
 
 /// Set up an idle, renewed claim that would otherwise be released on this pass.
-fn release_candidate(py: &Python, fixture: &Fixture<'_>) -> Value {
+pub(super) fn release_candidate(py: &Python, fixture: &Fixture<'_>) -> Value {
     let clock = clock(py, fixture);
     let claim = fixture
         .call("claim", "lead", &[json!(KEY), json!(86_400)])
@@ -34,6 +34,19 @@ fn release_candidate(py: &Python, fixture: &Fixture<'_>) -> Value {
 }
 
 static LATE_HOLD: MethodDef = method(c"fixture_late_claim_hold", late_hold);
+static READ_LATE_HOLD: MethodDef = method(c"fixture_read_late_hold", read_late_hold);
+
+/// Read the late hold only if Keeper has tightened the locked I/O budget.
+unsafe extern "C" fn read_late_hold(payload: Raw, args: Raw) -> Raw {
+    invoke(payload, args, |py, rows, _| {
+        let timing = py.module("plangraph.keeper.timing")?;
+        let limit: f64 = timing.method("io_timeout", &[&py.int(8)?])?.decode_json()?;
+        if limit > 0.25 {
+            return Err("late hold exceeded its I/O budget".into());
+        }
+        Ok(Some(rows))
+    })
+}
 
 /// Publish the hold after observation, when the principal is rechecked in the transaction.
 unsafe extern "C" fn late_hold(payload: Raw, args: Raw) -> Raw {
@@ -44,7 +57,7 @@ unsafe extern "C" fn late_hold(payload: Raw, args: Raw) -> Raw {
         if result.is_some() && payload.tuple_at(1)?.attr("in_transaction")?.truth()? {
             payload
                 .tuple_at(2)?
-                .set("return_value", &payload.tuple_at(3)?)?;
+                .set("side_effect", &payload.tuple_at(3)?)?;
         }
         Ok(result)
     })
@@ -60,15 +73,16 @@ fn claim_activity_watchdog_rechecks_a_late_hold_inside_the_transaction() {
         return;
     };
     let fixture = Fixture::unbound(&py);
-    let decisions = watchdog_fixture(&py, &fixture);
+    let decisions = watchdog_fixture(&py, &fixture, true);
     let epoch = release_candidate(&py, &fixture);
     let hold = format!(
         "| D-1 | demo | HOLD idle-claim {KEY} {epoch} 2027-03-01T00:00:00Z | routing | review |"
     );
     let rows = py.json(&json!({"D-1":[hold]})).unwrap();
+    let read = py.scoped_callable(&READ_LATE_HOLD, &rows).unwrap();
     let original = fixture.store.attr("_check_principal").unwrap();
     let payload = py
-        .arguments(&[&original, &fixture.conn, &decisions, &rows])
+        .arguments(&[&original, &fixture.conn, &decisions, &read])
         .unwrap();
     let callback = py.scoped_callable(&LATE_HOLD, &payload).unwrap();
     fixture.store.set("_check_principal", &callback).unwrap();
@@ -87,7 +101,7 @@ fn claim_activity_watchdog_visits_each_claim_across_size_and_budget_pages() {
         return;
     };
     let fixture = Fixture::unbound(&py);
-    watchdog_fixture(&py, &fixture);
+    watchdog_fixture(&py, &fixture, true);
     clock(&py, &fixture);
     let expected: Vec<_> = (0..252).map(|n| format!("demo:PAGE-{n:03}")).collect();
     // Missing activity histories report each visited key without starting Git.
@@ -190,7 +204,7 @@ fn claim_activity_watchdog_lets_another_keeper_request_finish_during_observation
         return;
     };
     let fixture = Fixture::unbound(&py);
-    let decisions = watchdog_fixture(&py, &fixture);
+    let decisions = watchdog_fixture(&py, &fixture, true);
     release_candidate(&py, &fixture);
     let timing = py.module("plangraph.keeper.timing").unwrap();
     let lock = timing.method("KeeperLock", &[]).unwrap();
@@ -309,7 +323,7 @@ printf '%s\n' 'sent aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa seq=1'
         return;
     };
     let fixture = Fixture::unbound(&py);
-    watchdog_fixture(&py, &fixture);
+    watchdog_fixture(&py, &fixture, true);
     release_candidate(&py, &fixture);
     let config = fixture.root.path().join("keeper.json");
     let keeper = Keeper {
@@ -369,6 +383,17 @@ printf '%s\n' 'sent aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa seq=1'
     assert_eq!(pending()["pending"], json!([]));
     let recovered = fs::read_to_string(root.join("sent")).unwrap();
     assert_eq!(recovered.lines().count(), 4, "{recovered}");
+    run().unwrap();
+    assert_eq!(fs::read_to_string(root.join("sent")).unwrap(), recovered);
+
+    release_candidate(&py, &fixture);
+    keeper.drop_release_reply.set(true);
+    assert!(run().is_err());
+    assert_eq!(pending()["pending"].as_array().unwrap().len(), 1);
+    clock(&py, &fixture)
+        .set("return_value", &py.json(&(START + 32 * 3600)).unwrap())
+        .unwrap();
+    assert_eq!(pending()["pending"], json!([]));
     run().unwrap();
     assert_eq!(fs::read_to_string(root.join("sent")).unwrap(), recovered);
 }

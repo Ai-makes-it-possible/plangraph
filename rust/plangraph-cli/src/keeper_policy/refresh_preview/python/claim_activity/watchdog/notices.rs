@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 const ACTION: &str = "claim_watchdog_notice";
 const PENDING_KEY: &str = "claim_watchdog_notice";
 const ACCEPTED_PREFIX: &str = "claim_watchdog_notice/";
+const RETRY_SECONDS: i64 = 24 * 3600;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,20 +46,27 @@ pub(super) fn record_release<'py>(
         .map(drop)
 }
 
-/// List notices independently of claim state, or acknowledge one accepted by all recipients.
+/// List unexpired notices with alerts enabled, or acknowledge one accepted by all recipients.
 pub(super) fn handle<'py>(
     py: &'py Python,
     store: &Object<'py>,
     principal: &Object<'py>,
     request: Request,
+    trusted: bool,
+    alerts: bool,
 ) -> Result<Option<Object<'py>>> {
     match request {
         Request::PendingAfter(after) if after >= 0 => {
+            if !trusted || !alerts {
+                return py.json(&json!({"pending":[]})).map(Some);
+            }
+            let (_, clock) = super::current_time(py, store)?;
+            let cutoff = store.method("_iso", &[&py.json(&(clock - RETRY_SECONDS))?])?;
             let cursor = query(
                 py,
                 store,
                 "SELECT p.id,p.msg FROM audit_log p
-                 WHERE p.key=? AND p.action=? AND p.id>?
+                 WHERE p.key=? AND p.action=? AND p.id>? AND p.ts>?
                    AND NOT EXISTS (SELECT 1 FROM audit_log a
                        WHERE a.key=(? || CAST(p.id AS TEXT)) AND a.action=p.action)
                  ORDER BY p.id LIMIT 50",
@@ -66,6 +74,7 @@ pub(super) fn handle<'py>(
                     &py.text(PENDING_KEY)?,
                     &py.text(ACTION)?,
                     &py.json(&after)?,
+                    &cutoff,
                     &py.text(ACCEPTED_PREFIX)?,
                 ],
             )?;
@@ -84,6 +93,13 @@ pub(super) fn handle<'py>(
             py.json(&json!({"pending":pending})).map(Some)
         }
         Request::Accepted(id) if id > 0 => {
+            if !trusted {
+                return refused(
+                    py,
+                    "forbidden",
+                    "delivery requires the configured routing principal",
+                );
+            }
             let accepted = py.text(&format!("{ACCEPTED_PREFIX}{id}"))?;
             let action = py.text(ACTION)?;
             if transaction(py, store, || {

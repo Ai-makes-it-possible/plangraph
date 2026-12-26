@@ -140,7 +140,7 @@ fn keeper_handler<'py>(py: &'py Python, fixture: &Fixture<'py>) -> Object<'py> {
 }
 
 /// Supply deterministic local refs and a protected decision read for the daemon bindings.
-fn watchdog_fixture<'py>(py: &'py Python, fixture: &Fixture<'py>) -> Object<'py> {
+fn watchdog_fixture<'py>(py: &'py Python, fixture: &Fixture<'py>, alerts: bool) -> Object<'py> {
     let config = py
         .module("types")
         .unwrap()
@@ -150,7 +150,7 @@ fn watchdog_fixture<'py>(py: &'py Python, fixture: &Fixture<'py>) -> Object<'py>
         .set(
             "_data",
             &py.json(&json!({
-                "claim_watchdog":{"alerts":true,"release":true,"routing_principal":"router"}
+                "claim_watchdog":{"alerts":alerts,"release":true,"routing_principal":"router"}
             }))
             .unwrap(),
         )
@@ -243,7 +243,7 @@ fn claim_activity_watchdog_uses_current_epoch_and_commits_one_release_incident()
         .call("claim", "lead", &[json!(KEY), json!(36_000)])
         .unwrap();
     let epoch = &claim["epoch"];
-    let decisions = watchdog_fixture(&py, &fixture);
+    let decisions = watchdog_fixture(&py, &fixture, true);
     fixture.sql("UPDATE items SET track='fixture' WHERE key='demo:LAMPS'");
     fixture
         .call("set_priority", "router", &[json!(KEY), json!(10)])
