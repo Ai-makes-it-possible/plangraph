@@ -145,3 +145,42 @@ export function chained(ids: string[], phases: number, each = 1) {
   }
   return { "plan.json": plan(items), "groups.json": table }
 }
+
+/** A group of two linked unfinished phases and so many finished ones that, opened, they reach below the view. */
+export function manyFinished() {
+  const done = Array.from({ length: 20 }, (_, i) => `F${i}`)
+  const items = [
+    item("harbour", "U-1", "open", "U"),
+    item("harbour", "V-1", "open", "V", ["U-1"]),
+    item("harbour", "NEXT-1", "open", "NEXT", ["U-1"]),
+    ...done.map((phase) => item("harbour", `${phase}-1`, "done", phase)),
+  ]
+  const phases = [...["U", "V", ...done].map((phase) => ({ project: "harbour", phase, group: "g" })), { project: "harbour", phase: "NEXT", group: "h" }]
+  return {
+    "plan.json": plan(items),
+    "groups.json": { schema: 1, groups: [{ id: "g", name: "G" }, { id: "h", name: "H" }], phases },
+  }
+}
+
+/** A group far taller than the view once it is open, and group `h` below it: the fourth of three columns. */
+export function tallAbove() {
+  const many = Array.from({ length: 36 }, (_, i) => `F${i}`)
+  const groups = ["g", "a", "b", "h", "c", "d", "e"]
+  const places: [string, string][] = [
+    ...many.map((phase): [string, string] => [phase, "g"]),
+    ["NEXT", "h"],
+    ["LAST", "h"],
+    ...["a", "b", "c", "d", "e"].map((id): [string, string] => [id.toUpperCase(), id]),
+  ]
+  // A link in each of the two groups, so that their layout takes the worker.
+  const after: Record<string, string> = { F1: "F0-1", LAST: "NEXT-1" }
+  const items = places.map(([phase]) => item("harbour", `${phase}-1`, "open", phase, after[phase] ? [after[phase]] : []))
+  return {
+    "plan.json": plan([...items, item("harbour", "NEXT-2", "open", "NEXT")]),
+    "groups.json": {
+      schema: 1,
+      groups: groups.map((id, order) => ({ id, name: id.toUpperCase(), order })),
+      phases: places.map(([phase, group]) => ({ project: "harbour", phase, group })),
+    },
+  }
+}
