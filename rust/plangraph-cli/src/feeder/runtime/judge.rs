@@ -11,6 +11,8 @@ pub(in crate::feeder) struct Observed {
     pub(super) stale_quota: Option<String>,
     pub(super) windows: Vec<Value>,
     pub(super) accounts: BTreeMap<String, quota::AccountQuota>,
+    pub(super) writer_quota_rows: Option<Value>,
+    supplied_quota: Option<f64>,
 }
 
 /// Sample this computer, then add its drives, its writers in `runs` and the quota observation.
@@ -42,6 +44,8 @@ pub(in crate::feeder) fn observe(
         outcome,
         windows,
         accounts,
+        writer_quota_rows,
+        supplied_quota,
     } = sources::facts(
         env,
         &o.repo,
@@ -66,6 +70,8 @@ pub(in crate::feeder) fn observe(
         stale_quota,
         windows,
         accounts,
+        writer_quota_rows,
+        supplied_quota,
     })
 }
 
@@ -130,6 +136,7 @@ pub(in crate::feeder) struct Judged {
     pub(super) best_fresh: Option<f64>,
     pub(super) booked_until: Option<f64>,
     pub(super) booking_error: Option<String>,
+    pub(super) native_quota: writer_order::Quota,
     /// Every fresh account is booked, so no quota observation counts.
     pub(super) all_fresh_booked: bool,
     pub(super) placement: Value,
@@ -182,6 +189,34 @@ pub(in crate::feeder) fn judge(
         .as_ref()
         .ok()
         .and_then(|limits| limits.native_until);
+    let native_quota = if booked_until.is_some() || all_fresh_booked {
+        writer_order::Quota::Ceiling
+    } else {
+        let reading = writer_order::headroom(accounts.iter().filter_map(|(name, account)| {
+            (!bookings
+                .as_ref()
+                .is_ok_and(|limits| limits.accounts.contains_key(name)))
+            .then_some(account)
+        }));
+        if bookings.is_err() {
+            writer_order::Quota::Unknown
+        } else if matches!(reading, writer_order::Quota::Fresh(_)) {
+            reading
+        } else if let Some(percent) = observed
+            .supplied_quota
+            .filter(|q| (0.0..=100.0).contains(q))
+        {
+            writer_order::Quota::Fresh(percent)
+        } else if observed
+            .stale_quota
+            .as_deref()
+            .is_some_and(|why| why.contains("outside its freshness window"))
+        {
+            writer_order::Quota::Stale
+        } else {
+            reading
+        }
+    };
     facts.quota_remaining_percent = if all_fresh_booked {
         None
     } else {
@@ -314,6 +349,7 @@ pub(in crate::feeder) fn judge(
         best_fresh,
         booked_until,
         booking_error: bookings.err(),
+        native_quota,
         all_fresh_booked,
         placement,
     })

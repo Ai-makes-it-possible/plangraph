@@ -560,7 +560,7 @@ rollout, build the entry point with
 The manual installer publishes
 every binary a workspace crate marks in `[package.metadata.plangraph]`
 (`host-binaries`; `optional-host-binaries` for the keeper backup): today
-`pg-spawnd`, `pg-disk-hygiene`, `pg-worktree-sweep`, `plangraph`, `turn-budget-hook`, `pg-telemetry` and `pg-ctx`,
+`pg-spawnd`, `pg-disk-hygiene`, `pg-worktree-sweep`, `plangraph`, `fleet-msg`, `turn-budget-hook`, `pg-telemetry` and `pg-ctx`,
 and a new crate ships by marking itself. It writes them to
 `~/.local/bin` and records the installed Rust tree in
 `${XDG_STATE_HOME:-$HOME/.local/state}/plangraph/release-built-tree`.

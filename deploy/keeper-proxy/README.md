@@ -56,39 +56,60 @@ On this host, in this order:
    `OWNER_WEB_SOCKET_DIR` set when `socket` is not in the default folder; then
    `docker exec plangraph-keeper-proxy ls -l /run/owner-web` shows the socket. `nginx.conf` is mounted as a single
    file, so a sidecar that already runs takes a changed one only when it is created again; do the same after every
-   later change of the file.
+   later change of the file. The example keeps the forwarding line for `Plangraph-Login`. The owner
+   applies that change to the running sidecar in a separate step. The owner’s existing writes can
+   save before that step.
 
 Request to the owner of the login proxy, for the vhost of the page (`plan.example.invalid` here):
 - Send exactly `GET /next/api/state`, `GET /next/api/history`, `POST /next/api/answer`, `POST /next/api/order`,
-  `POST /next/api/undo`, `POST /next/api/later` and `POST /next/api/more` to the sidecar
+  `POST /next/api/undo`, `POST /next/api/later`, `POST /next/api/more` and `POST /next/api/profile` to the sidecar
   (`https://keeper.example.invalid:8788`, the mutual TLS client of step PG-PROXY-VHOST), after the login check
   with second factor. Keep the request's `Host`.
 - Remove any `Remote-User` the browser sends before the login check; set it only from the login check.
+- Pass the request's `Plangraph-Login` header on unchanged. The page names there the login it made a write
+  for, and also sends it on state reads before it knows the login. The state flag `login_header`
+  reports whether it arrived. A present write header must name exactly the authenticated
+  `Remote-User`.
 - Answer 404 for every other path below `/next/api/`.
 - On the vhost of the keeper's address, answer 404 for every path below `/next/api/`.
 
-Until the login proxy passes `history`, `later` and `more`, it answers them 404. The page then says that the
+Until the login proxy passes `history`, `later`, `more` and `profile`, it answers them 404. The page then says that the
 function is not switched on yet and keeps the text of the reader; answers are saved as before.
 
 Live checks after the step. The routes are `GET /next/api/state`, `GET /next/api/history`,
-`POST /next/api/answer`, `POST /next/api/order`, `POST /next/api/undo`, `POST /next/api/later` and
-`POST /next/api/more`. Each of the writes, the `POST` ones, must be refused:
+`POST /next/api/answer`, `POST /next/api/order`, `POST /next/api/undo`, `POST /next/api/later`,
+`POST /next/api/more` and `POST /next/api/profile`. Each of the writes, the `POST` ones, must be refused:
 1. without a login;
-2. with another login than `owner_login`;
+2. with another login than `owner_login`. A reader can save its own `profile` by naming its login in
+   `Plangraph-Login`;
 3. with a header `Remote-User` sent by the browser, without a login;
 4. by the keeper's address;
 5. by the clear-text port of the static page;
 6. with a foreign `Origin`;
 7. by a signed-in guest who sends a `Remote-User` header with the owner's name themselves. The guest is answered
-   as the guest: `GET /next/api/state` names the guest with `can_write: false`, and the write gets 403.
+   as the guest: `GET /next/api/state` names the guest with `can_write: false`, and the write gets 403;
+8. check both stages of header forwarding:
+   - Before the running sidecar forwards the header, state says `login_header: false` even when the
+     browser sends it. Owner answer, order, undo, later and more requests that pass the existing
+     checks save. Owner and reader profile requests get 403 with `profile not set up yet`. Other
+     writes by a reader or any other non-owner login get 403 with `not allowed`. The page hides
+     the profile editor and the reader save buttons.
+   - After forwarding, state says `login_header: true` with any supplied value. Send a write with
+     another login, an empty value, a repeated header or an unreadable value and verify 403 with
+     `not allowed` whenever that header reaches the service. Also send a write without the header
+     and verify the same missing-header results as before. With one matching header, check the
+     owner’s writes and a reader’s profile.
+     The next state read enables the corresponding controls on the open page.
 
 Evidence that nothing was written is the keeper's raw message list, the same before and after:
-`GET /v1/messages?trace_id=owner-answer` and the same with `owner-order`, `owner-later` and `owner-more` (past
+`GET /v1/messages?trace_id=owner-answer` and the same with `owner-order`, `owner-later`, `owner-more` and
+`owner-profile` (past
 1000 rows go on with `since=`). `plangraph owner answers` shows only the answers in effect and is no such evidence.
 
-The last check shows that the routes answer, through the proxy and as the owner: `GET /next/api/state` returns
+The successful checks show that the routes answer, through the proxy and as the owner: `GET /next/api/state` returns
 200 with `can_write: true`, and `GET /next/api/history` returns 200. A sidecar with the old `nginx.conf` answers
-404 there, and it refuses the writes above just the same. On one real question as the owner, send a reminder
+404 on routes it does not pass. On one real question as the owner, send a reminder
 (`POST /next/api/later`) and take it back, and ask for more information (`POST /next/api/more`) and take that
-back; each returns 200. Then save one real answer as the owner and have its receiver run `plangraph owner answers --take SEQ`. When
+back; each returns 200. Save the profile once on the page (`POST /next/api/profile`); it returns 200, also after
+a change of user, under the other name. Then save one real answer as the owner and have its receiver run `plangraph owner answers --take SEQ`. When
 a request fails and the service's journal says `closed a peer that is not the proxy`, `proxy_uid` is wrong.

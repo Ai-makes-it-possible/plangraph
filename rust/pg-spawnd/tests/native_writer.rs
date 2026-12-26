@@ -10,6 +10,8 @@ mod binary;
 mod card_fixture;
 #[path = "native_writer_fixture/codex.rs"]
 mod codex_fixture;
+#[path = "native_writer_fixture/records.rs"]
+mod records_fixture;
 #[path = "native_writer_fixture/slices.rs"]
 mod slices_fixture;
 #[path = "native_writer_fixture/wait.rs"]
@@ -720,7 +722,6 @@ async def check():
         assert final['manifest']['worktree'] == final['cwd'], final
         if marker == 'reject marker':
             assert final['exit_code'] == 3 and final['review']['verdict'] == 'REQUEST_CHANGES', final
-            assert final['round_stop'] == 'no_progress' and final['review_rounds'] == 3, final
             assert final['resumes'] == 2 and final['session_id'] == 'fixture-session', final
             messages = final['steer_messages']
             assert len(messages) == 1 and messages[0]['message'] == 'drop the fixture scope', messages
@@ -816,26 +817,12 @@ else:
     if slices == Some(false) {
         slices_fixture::verify_file_keeper(&dir);
     }
-    let mut completed = Vec::new();
-    for entry in fs::read_dir(dir.join("state/runs")).unwrap() {
-        let path = entry.unwrap().path().join("ledger.jsonl");
-        if !path.exists() {
-            continue;
-        }
-        let ledger = fs::read_to_string(path).unwrap();
-        let row: serde_json::Value = serde_json::from_str(ledger.lines().next().unwrap()).unwrap();
-        if row["exit_code"] == 0 {
-            // One counted CLI execution per completed run logs 1,234.
-            assert_eq!(row["tokens"], 1234);
-            assert_eq!(row["review_rounds"], 1);
-            assert!(row["wall_minutes"].as_f64().unwrap() > 0.0);
-            completed.push(row["changed_lines"].as_u64().unwrap());
-        }
+    if slices.is_none() && !systemd_path {
+        records_fixture::verify_reject_stop(&dir.join("state"));
     }
     // The plain, local-only-base and missing-marker runs commit writer.txt and
     // writer-path, one line each; the kill-marker relaunch also keeps the killed
     // attempt's partial.txt.
-    completed.sort_unstable();
     let expected: &[u64] = if slices.is_some() {
         &[2, 2]
     } else if systemd_path {
@@ -843,6 +830,6 @@ else:
     } else {
         &[2, 2, 2, 3]
     };
-    assert_eq!(completed, expected);
+    records_fixture::verify_completed_rows(&dir.join("state"), expected);
     fixture.close().unwrap();
 }

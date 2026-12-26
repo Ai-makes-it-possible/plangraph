@@ -73,6 +73,8 @@ fn throughput_environment_feeds_the_service_tick_on_a_fixture() {
     output(
         Command::new(env!("CARGO_BIN_EXE_host-sync"))
             .env("HOME", &home)
+            .env_remove("PLANGRAPH_SPAWN_STATE")
+            .env_remove("XDG_STATE_HOME")
             .args(["--install-env", "throughput"]),
     );
     let env = fs::read_to_string(home.join(".config/plangraph/throughput.env")).unwrap();
@@ -87,6 +89,10 @@ fn throughput_environment_feeds_the_service_tick_on_a_fixture() {
             ("PLANGRAPH_THROUGHPUT_REPO", "fixture/repository"),
             ("PLANGRAPH_THROUGHPUT_PROJECT", "plangraph"),
             ("PLANGRAPH_THROUGHPUT_SNAPSHOT", snapshot.to_str().unwrap()),
+            (
+                "PLANGRAPH_THROUGHPUT_RUNS",
+                home.join(".local/state/plangraph/runs").to_str().unwrap()
+            ),
         ])
     );
 
@@ -111,6 +117,11 @@ fn throughput_environment_feeds_the_service_tick_on_a_fixture() {
             .env("HOME", &home)
             .env_remove("XDG_DATA_HOME")
             .env_remove("PLANGRAPH_LANDING_DB")
+            // No writer has run here yet: the named folder does not exist.
+            .env(
+                "PLANGRAPH_THROUGHPUT_RUNS",
+                values["PLANGRAPH_THROUGHPUT_RUNS"],
+            )
             .env("PLANGRAPH_THROUGHPUT_START", stamp(-3))
             .args(args.map(|arg| {
                 arg.strip_prefix("${")
@@ -128,4 +139,64 @@ fn throughput_environment_feeds_the_service_tick_on_a_fixture() {
         "SELECT SUM(commits), SUM(items_closed) FROM throughput_hourly WHERE repo = 'fixture/repository'",
         [], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?))).unwrap();
     assert_eq!(counts, (1, 1));
+}
+
+/// Run the setup step for a home folder, with the state folder chosen by the home alone.
+fn install(home: &Path) -> String {
+    output(
+        Command::new(env!("CARGO_BIN_EXE_host-sync"))
+            .env("HOME", home)
+            .env_remove("PLANGRAPH_SPAWN_STATE")
+            .env_remove("XDG_STATE_HOME")
+            .args(["--install-env", "throughput"]),
+    )
+}
+
+#[test]
+fn an_existing_settings_file_gets_only_the_missing_run_folder() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let config = home.join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    let file = config.join("throughput.env");
+    let runs = home.join(".local/state/plangraph/runs");
+    let added = format!("PLANGRAPH_THROUGHPUT_RUNS=\"{}\"\n", runs.display());
+    let own =
+        "# my own note\nPLANGRAPH_THROUGHPUT_REPO=someone/else\n\n  # keep = this\nEXTRA='a b'";
+    for (before, expected) in [
+        (own.to_owned(), format!("{own}\n{added}")),
+        (format!("{own}\n"), format!("{own}\n{added}")),
+        // A line that continues into the next one does not swallow the new name.
+        ("A=b \\\n".to_owned(), format!("A=b \\\n\n{added}")),
+        (String::new(), added.clone()),
+    ] {
+        fs::write(&file, &before).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+        install(home);
+        assert_eq!(fs::read_to_string(&file).unwrap(), expected);
+        assert_eq!(fs::metadata(&file).unwrap().mode() & 0o777, 0o640);
+        let written = fs::metadata(&file).unwrap().ino();
+        assert!(install(home).starts_with("SAME "));
+        assert_eq!(fs::read_to_string(&file).unwrap(), expected);
+        assert_eq!(fs::metadata(&file).unwrap().ino(), written);
+        assert_eq!(fs::read_dir(&config).unwrap().count(), 1);
+    }
+    for set in [
+        "PLANGRAPH_THROUGHPUT_RUNS=\n",
+        "PLANGRAPH_THROUGHPUT_RUNS=\"\"\n",
+        "export PLANGRAPH_THROUGHPUT_RUNS=/elsewhere\n",
+        "  PLANGRAPH_THROUGHPUT_RUNS = /elsewhere\n",
+    ] {
+        fs::write(&file, set).unwrap();
+        assert!(install(home).starts_with("SAME "), "{set}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), set);
+    }
+    // A commented-out name is not set.
+    fs::write(&file, "#PLANGRAPH_THROUGHPUT_RUNS=/old\n").unwrap();
+    install(home);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        format!("#PLANGRAPH_THROUGHPUT_RUNS=/old\n{added}")
+    );
 }

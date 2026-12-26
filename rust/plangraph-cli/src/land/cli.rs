@@ -4,7 +4,7 @@ use super::git::POLICY_VERSION;
 use super::main_gh;
 use super::main_state::State;
 use super::resolve::{self, Adopted, Append, Outcome, Refusal};
-use super::train::{check_freeze, require_open_main, BuildOpen, Freeze, Manifest, PartIn};
+use super::train::{check_freeze, require_main_to_build, BuildOpen, Freeze, Manifest, PartIn};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -117,8 +117,7 @@ fn build_train_inner(
     sources: Option<&[Manifest]>,
     extend: bool,
 ) -> Result<(Vec<String>, Option<build::BuildResult>), String> {
-    require_open_main(main)
-        .map_err(|word| format!("{word}: no train is built while main is not green"))?;
+    require_main_to_build(main)?;
     require_base_is_tip(tip, &b.base)?;
     if b.open.policy_version != POLICY_VERSION || b.open.base != b.base || b.open.build != b.name {
         return Err("the build record does not match this build".into());

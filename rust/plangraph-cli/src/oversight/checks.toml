@@ -551,3 +551,14 @@ dedup = "merge.open-overdue:<host>:<subject>"
 to = ["overseer", "orchestrator"]
 clear_after = 1
 limit = 7200
+
+[[check]]
+id = "sessions.waiting"
+signal = "open work without a working session, or an unanswered question"
+algorithm = "threshold"
+period = 600
+hosts = ["keeper"]
+dedup = "sessions.waiting:<host>:<subject>"
+to = ["overseer"]
+urgent = 2
+clear_after = 1

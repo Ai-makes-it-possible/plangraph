@@ -3,7 +3,12 @@ use crate::errors::{RefusalKind, ToolError};
 use pg_spawnd::{lane_guard, record_file};
 use pg_worker_core::run::{record::run_dir, review_signal::is_origin_copy};
 use serde_json::Value;
-use std::path::Path;
+use std::{
+    io::{Seek, Write},
+    path::Path,
+    process::Command,
+    time::Duration,
+};
 
 /// Check run scope before placement and again while the target registers the run.
 pub(crate) fn check(state: &Path, card: &Value, keys: &[String]) -> Result<(), ToolError> {
@@ -79,6 +84,41 @@ pub(crate) fn check_card(state: &Path, card: &Value) -> Result<(), ToolError> {
         .map_err(crate::placement::parameter)?;
     let keys = lane_guard::launch_keys("", &extra).map_err(crate::placement::parameter)?;
     check(state, card, &keys)
+}
+
+/// Ask the shared batch gate to verify the reconciled roster before the target saves its run.
+pub(crate) fn owner_incident_receipt(card: &Value) -> Result<Value, String> {
+    const UNAVAILABLE: &str = "batch_size: owner_incident admission unavailable";
+    if card["lane_admitted"] != true {
+        return Err("batch_size: owner_incident requires an admitted roster".into());
+    }
+    let repo = card["repo"].as_str().ok_or(UNAVAILABLE)?;
+    let mut input = tempfile::tempfile().map_err(|_| UNAVAILABLE)?;
+    writeln!(input, "{card}").map_err(|_| UNAVAILABLE)?;
+    input.rewind().map_err(|_| UNAVAILABLE)?;
+    let mut command = Command::new("plangraph");
+    command
+        .args(["batch", "admit", "--record-owner-incident", "--repo", repo])
+        .stdin(input);
+    let output = pg_worker_core::host_command::capture_with_environment(
+        &mut command,
+        Duration::from_secs(25),
+    )
+    .map_err(|_| UNAVAILABLE)?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let reason = stderr.lines().find(|line| line.starts_with("batch_size:"));
+        return Err(pg_worker_core::redact::redact(
+            reason.unwrap_or(UNAVAILABLE),
+        ));
+    }
+    let receipt: Value = serde_json::from_slice(&output.stdout).map_err(|_| UNAVAILABLE)?;
+    if receipt["batch_exception"] != card["batch_exception"]
+        || receipt["batch_exception_count"] != 1
+    {
+        return Err(UNAVAILABLE.into());
+    }
+    Ok(receipt)
 }
 
 #[cfg(test)]

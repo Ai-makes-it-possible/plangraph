@@ -308,6 +308,8 @@ disk hygiene can reclaim an abandoned run directory after its lease is idle.
 Reproduce speed measurements with `bash tools/measure-test-speed.sh both HEAD`;
 the fixed runner.py sample does not modify files, and the full run uses a 6 GiB
 systemd user scope. Use `affected` or `full` to measure each separately.
+Under `set -o pipefail`, a shell check reads a list as `grep -q PATTERN <<<"$list"`: with a pipe, `grep` closes it at
+the first hit and the check can fail although the line is there.
 
 Rust review record assertions run on every platform; keeper-backed assertions run only on Unix because the keeper imports POSIX `fcntl`.
 Rust review tests also execute keeper evidence and planner routing code. Changes to `src/plangraph/keeper/errors.py`, `src/plangraph/planner/routing.py`, `src/plangraph/planner/measured_down.py`, `src/plangraph/planner/provider_stop.py` and `src/plangraph/routing_support/liveness.py` select Rust CI through the Rust input registry. `rust/pg-spawnd/tests/witness_job_identity.rs` reads the registered contract file `src/plangraph/config/prompt_transport_v1.json`. `rust/plangraph-cli/src/runner/config.rs` tests parse `docs/operations/ci-runners.example.toml`, and `rust/plangraph-cli/tests/site_config.rs` parses the example in `docs/site-config.md`. Both files are registered. `rust/pg-spawnd/tests/ci_step_timeout.rs` reads the registered action `.github/actions/bounded-step/action.yml`. `rust/pg-spawnd/src/role_header.rs` embeds the registered header table `src/plangraph/config/role_headers.json`, and `rust/pg-spawnd/src/round_progress_tests.rs` reads the round setting in the registered `src/plangraph/settings.py`.

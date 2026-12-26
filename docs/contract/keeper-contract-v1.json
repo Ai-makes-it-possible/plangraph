@@ -18,7 +18,7 @@
     {"method": "GET", "path": "/v1/percent", "roles": "any", "response": "Percent", "query": ["fmt", "project", "by"]},
     {"method": "GET", "path": "/v1/alerts", "roles": "any", "response": "Alerts", "query": ["fmt", "project"], "text_default": true},
     {"method": "GET", "path": "/v1/digest", "roles": ["router"], "response": "Digest", "query": ["fmt"]},
-    {"method": "GET", "path": "/v1/snapshot", "roles": "any", "response": "Snapshot", "filtered_response": "FilteredSnapshot", "query": ["fmt", "open", "closed", "since", "fields", "blocks"]},
+    {"method": "GET", "path": "/v1/snapshot", "roles": "any", "response": "Snapshot", "filtered_response": "FilteredSnapshot", "query": ["fmt", "open", "closed", "since", "fields", "blocks", "max_age"]},
     {"method": "GET", "path": "/v1/aliases", "roles": "any", "response": "Aliases", "query": ["fmt"], "text_default": true},
     {"method": "GET", "path": "/v1/needs_you", "roles": "any", "response": "NeedsYou", "query": ["fmt", "project"]},
     {"method": "GET", "path": "/v1/answers", "roles": "any", "response": "Answers", "query": ["fmt", "project"]},

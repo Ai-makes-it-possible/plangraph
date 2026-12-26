@@ -223,6 +223,9 @@ that cannot be noted in the memory is pushed at most once an hour.
 The state directory is `~/.local/state/plangraph-revive` (`REVIVE_STATE`): `off`, `ignore`
 (session names not counted), `sessions.json` and `revive.log`.
 
+The pass finds the transcript of a session with `context_usage::newest_transcript`
+(`docs/rust-hooks.md`), which the agent inventory uses for its sign of life too.
+
 ## Messages the successor must see
 
 `plangraph resume-digest --role <role>` ends with `== Carried messages`: what other sessions sent to

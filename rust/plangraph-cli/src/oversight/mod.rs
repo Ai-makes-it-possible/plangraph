@@ -6,11 +6,13 @@ mod collect;
 mod config;
 mod finding;
 mod inbox;
+mod outbox;
 mod probe;
 mod release;
 mod runner;
 mod schedule;
 mod send;
+mod writers;
 
 #[cfg(test)]
 mod collect_tests;
@@ -29,7 +31,7 @@ use finding::Finding;
 use inbox::Store;
 use pg_worker_core::hosts::HostRegistry;
 use probe::SystemProbe;
-use runner::{record_unrecorded, run_checks, runner_line, Runtime};
+use runner::{run_checks, runner_line, Runtime};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -45,7 +47,7 @@ pub(crate) use release::installed_live;
 pub(crate) use release::live_page_alarm;
 pub(crate) use release::{release_failure, release_recovered, release_reprobe, ReprobeObservation};
 
-const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json [--coverage]] [--open] [--actionable] | ack ID --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check";
+const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json [--coverage]] [--open] [--actionable] | ack ID --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check | writers";
 
 /// Runs the oversight command with the CLI's effective environment.
 pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> i32 {
@@ -100,8 +102,11 @@ fn command(
             // receipt.
             if forced != Some(checks::HOST_LOAD_ID) {
                 let spool = send::spool_dir(|name| env.get(name).map(String::as_str), home);
-                if let Some(failed) = send::delivery(&store, home, &spool, &report.urgent, end)? {
-                    record_unrecorded(&store, &runtime, clock.now(), &failed)?;
+                let (now, mut log) = (clock.now(), |line: &str| eprintln!("{line}"));
+                let sent =
+                    send::delivery(&store, &runtime, now, &spool, &report.urgent, end, &mut log)?;
+                if let Some(failed) = sent {
+                    send::record_unrecorded(&store, &runtime, clock.now(), &failed)?;
                 }
             }
             println!(
@@ -256,6 +261,7 @@ fn command(
                 );
             }
         }
+        "writers" if args.is_empty() => writers::print(home, env)?,
         "ack" => {
             let (id, args) = args.split_first().ok_or(USAGE)?;
             let flags = options(args, &["--item", "--lesson", "--fix", "--role"], &[])?;

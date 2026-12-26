@@ -2,7 +2,8 @@ use super::*;
 use std::{fmt, path::Path};
 
 pub(super) use super::launch_text::spawn_card;
-use super::launch_text::{batch_brief, batch_card, status_path};
+use super::launch_text::{launch_text, status_path, Place};
+use super::writer_order::Writer;
 
 #[derive(Debug)]
 pub enum ClaimError {
@@ -38,101 +39,9 @@ fn stopped(reason: String, error: bool) -> Value {
 fn failed(reason: String) -> Value {
     json!({"decision":"refused","reason":reason,"error":true})
 }
-/// Claim every member of `batch` in order, then keep the claims that hold their files against
-/// every other claimed item. Only claims this host holds count as its own batch: a member
-/// another host holds is a rival like any other item. A refused claim or a yielded reservation
-/// excludes that item from future picks and releases this batch before recomputing it.
-/// Infrastructure failures release every claim of this batch. The items dropped on the way,
-/// with their reasons, go to `dropped` even when the batch fails.
-fn claim_batch(
-    batch: &[Task],
-    launch: &mut impl Launch,
-    dropped: &mut Vec<Value>,
-) -> Result<Vec<(Task, u64)>, Value> {
-    let mut claimed: Vec<(Task, u64)> = Vec::new();
-    for item in batch {
-        // The switch and the limits are read again before each claim.
-        if let Some((reason, fault)) = launch.start_hold() {
-            let failures = release_held(&claimed, launch, dropped);
-            let error = fault || !failures.is_empty();
-            return Err(stopped(with_failures(reason, &failures), error));
-        }
-        match launch.claim(&item.key) {
-            Ok(epoch) => claimed.push((item.clone(), epoch)),
-            Err(ClaimError::Refused(reason)) => {
-                dropped.push(json!({"item_key":item.key,"reason":reason}));
-                // The highest-priority item is out: the caller picks again from the rest.
-                if claimed.is_empty() && item.key == batch[0].key {
-                    return Ok(Vec::new());
-                }
-            }
-            Err(e) => {
-                let failures = release_held(&claimed, launch, dropped);
-                return Err(failed(with_failures(e.to_string(), &failures)));
-            }
-        }
-    }
-    // Claims this host still holds or has not checked yet: a member that yielded is released
-    // and no longer a batch mate for the checks after it.
-    let mut own: Vec<String> = claimed.iter().map(|(t, _)| t.key.clone()).collect();
-    let mut held: Vec<(Task, u64)> = Vec::new();
-    for (at, (item, epoch)) in claimed.iter().enumerate() {
-        match launch.rival(&item.key, &item.files, &own) {
-            Ok(None) => held.push((item.clone(), *epoch)),
-            Ok(Some(rival)) => {
-                let reason = match launch.release_pending(&item.key, *epoch, own.len() as u32) {
-                    Ok(()) => format!("files_reserved_by:{rival}"),
-                    Err(e) => format!("files_reserved_by:{rival}; release failed: {e}; claim left to keeper lease"),
-                };
-                own.retain(|key| *key != item.key);
-                dropped.push(json!({"item_key":item.key,"reason":reason}));
-            }
-            Err(e) => {
-                // Release what is still claimed: the held members and this one with the
-                // unchecked rest. A yielded member was released already.
-                let mut pending = held.clone();
-                pending.extend(claimed[at..].iter().cloned());
-                let failures = release_held(&pending, launch, dropped);
-                return Err(failed(with_failures(
-                    format!("reservation check failed: {e}"),
-                    &failures,
-                )));
-            }
-        }
-    }
-    // A dropped member may have been the only link between two other members. Start a fresh
-    // selection from the next ready inventory so every launched batch is connected.
-    if held.len() != batch.len() {
-        release_held(&held, launch, dropped);
-        return Ok(Vec::new());
-    }
-    Ok(held)
-}
-/// Release each claim by its own epoch; the failures, as (key, error), stay held until expiry.
-fn release_held(
-    held: &[(Task, u64)],
-    launch: &mut impl Launch,
-    skipped: &mut Vec<Value>,
-) -> Vec<(String, String)> {
-    held.iter()
-        .enumerate()
-        .filter_map(|(at, (item, epoch))| {
-            launch
-                .release_pending(&item.key, *epoch, (held.len() - at) as u32)
-                .err()
-                .map(|e| {
-                    skipped
-                        .push(json!({"item_key":item.key,"reason":format!("release failed: {e}; claim left to keeper lease")}));
-                    (item.key.clone(), e)
-                })
-        })
-        .collect()
-}
-fn with_failures(reason: String, failures: &[(String, String)]) -> String {
-    failures.iter().fold(reason, |reason, (key, error)| {
-        format!("{reason}; release of {key} failed: {error}")
-    })
-}
+mod claims;
+use claims::{claim_batch, release_held, with_failures};
+
 /// Run a bounded tick, continuing past item claim refusals and reporting drive faults on the tick.
 #[allow(clippy::too_many_arguments)]
 pub fn tick(
@@ -146,6 +55,27 @@ pub fn tick(
     dry: bool,
     launch: &mut impl Launch,
 ) -> Value {
+    tick_with_writer(
+        ready, runs, facts, policy, rules, repo, reviews, dry, launch, None,
+    )
+}
+
+/// Execute a tick using the same model and leg for its decisions and its launches.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn tick_with_writer(
+    ready: &Value,
+    runs: &[Run],
+    facts: &HostFacts,
+    policy: &Policy,
+    rules: &str,
+    repo: &str,
+    reviews: &str,
+    dry: bool,
+    launch: &mut impl Launch,
+    writer: Option<&Writer>,
+) -> Value {
+    let native = Writer::native();
+    let writer = writer.unwrap_or(&native);
     let (mut ready, mut skipped) = match prepare_ready(ready) {
         Ok(v) => v,
         Err(e) => return json!({"decision":"refused","reason":e,"error":true,"refusals":[]}),
@@ -215,9 +145,20 @@ pub fn tick(
         }
         let (items, mut row) = if dry {
             let status = status_path(&batch, 0, reviews);
-            let card = batch_card(&batch, repo, reviews, &status, policy, &facts.host);
-            let row = json!({"decision":"would_spawn","host":facts.host,"leg":WRITER_LEG,"reason":"eligible",
-                "brief":batch_brief(&batch, rules, &status, &card),"card":card});
+            let (card, brief) = launch_text(
+                &batch,
+                &Place {
+                    repo,
+                    reviews,
+                    status: &status,
+                    host: &facts.host,
+                },
+                policy,
+                rules,
+                writer,
+            );
+            let row = json!({"decision":"would_spawn","host":facts.host,"leg":writer.leg,
+                "reason":"eligible","card":card,"brief":brief});
             (batch, row)
         } else {
             let mut dropped = Vec::new();
@@ -302,8 +243,18 @@ pub fn tick(
                 let reason = with_failures(reason, &failures);
                 break json!({"decision":"refused","item_key":items[0].key,"reason":reason,"refusals":[reason],"error":error});
             }
-            let card = batch_card(&items, repo, reviews, &status, policy, &facts.host);
-            let brief = batch_brief(&items, rules, &status, &card);
+            let (card, brief) = launch_text(
+                &items,
+                &Place {
+                    repo,
+                    reviews,
+                    status: &status,
+                    host: &facts.host,
+                },
+                policy,
+                rules,
+                writer,
+            );
             let answer = launch.start_with_ownership(&card, &brief, &claims);
             let written = answer.as_ref().map_err(|(error, _)| error.as_str());
             let unwritten = launch.record_result(&status, written);

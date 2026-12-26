@@ -36,15 +36,17 @@ pub(super) struct Signal {
     pub severity: Severity,
     pub summary: String,
     pub evidence: serde_json::Value,
-    /// Push this urgent line again once a day while the finding is open.
+    /// Push this urgent line again, daily or hourly, while the finding is open.
     pub remind: Option<Remind>,
 }
 
-/// Whether a repeated line carries its cause; the first full one after a partial one goes at once.
+/// How a line repeats: daily with or without its cause (the first full one after a partial one goes
+/// at once), or every hour.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Remind {
     Full,
     Partial,
+    Hourly,
 }
 
 /// The last repeated line of one opening of a finding that was handed over.
@@ -55,6 +57,7 @@ pub(super) struct Told {
 }
 
 const REMIND_SECONDS: i64 = 86_400;
+const HOURLY_SECONDS: i64 = 3600;
 /// How long healthy samples leave a finding open whose line has no receipt.
 const HELD_SECONDS: i64 = 86_400;
 const RECOVERED: &str = "recovered: ";
@@ -139,6 +142,9 @@ pub(super) struct Finding {
     /// A sending run took up an urgent line that no run has recorded as handed over.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) owed: bool,
+    /// When the line that still waits became due; one older than a day is only counted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) owed_since: Option<i64>,
     /// What `told` becomes once the line of the last pass has been handed over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) unsent: Option<Told>,
@@ -185,6 +191,7 @@ impl Finding {
             probe: None,
             told: None,
             owed: false,
+            owed_since: None,
             unsent: None,
         }
     }
@@ -203,18 +210,31 @@ impl Finding {
             self.told = None;
         }
         let partial = remind == Some(Remind::Partial);
+        let every = match remind {
+            Some(Remind::Hourly) => HOURLY_SECONDS,
+            _ => REMIND_SECONDS,
+        };
         let due = remind.is_some()
             && self.ack.is_none()
             && self.told.is_none_or(|told| {
-                now.saturating_sub(told.at) >= REMIND_SECONDS || told.partial && !partial
+                now.saturating_sub(told.at) >= every || told.partial && !partial
             });
         let again = opened || previous != Severity::Urgent || due || self.still_due();
         let push = self.severity == Severity::Urgent && again;
+        if push && (opened || !self.still_due()) {
+            self.owed_since = Some(now);
+        }
         self.unsent = (push && remind.is_some()).then(|| Told {
             at: now,
             partial: partial && self.told.is_none_or(|told| told.partial),
         });
         push
+    }
+
+    /// Since when the line waits for a send; a finding from before this was kept says when it
+    /// opened.
+    pub(super) fn waiting_since(&self) -> i64 {
+        self.owed_since.unwrap_or(self.opened_at)
     }
 
     /// Whether a line of this finding still waits for its receipt.

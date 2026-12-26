@@ -15,6 +15,8 @@ mod build;
 mod jail;
 #[path = "web_data_tests.rs"]
 mod switch;
+#[path = "web_telemetry_release_tests.rs"]
+mod telemetry_release;
 
 const PAGE: &str =
     r#"<html><div id="root"></div><script src="./assets/index-@@.js"></script></html>"#;
@@ -197,6 +199,7 @@ fn the_release_holds_the_interface_and_the_named_data_and_nothing_invented() {
             "kg-export.json",
             "plan.json",
             "pull-requests.json",
+            "telemetry.json",
         ]
     );
     assert_eq!(
@@ -266,7 +269,12 @@ fn the_old_page_is_the_way_back_and_forth() {
         if main == "new" {
             assert_eq!(
                 site.release(),
-                ["assets/index-main.js", "index.html", "plan.json"]
+                [
+                    "assets/index-main.js",
+                    "index.html",
+                    "plan.json",
+                    "telemetry.json"
+                ]
             );
             continue;
         }
