@@ -471,7 +471,8 @@ to `placement/decisions.jsonl` in spawner state. `--log FILE` copies the receipt
 A journal write error prints a warning and returns the committed choice.
 The session launcher and registered seat launcher use the same chooser.
 The seat adapter preserves public repository, checkout, role and per-leg
-restrictions. It checks live placement again after each queue wake.
+restrictions. Registered worker seats read writer capacity in the live probe.
+The seat adapter checks live placement again after each queue wake.
 A forwarded session checks its own resources and local readiness.
 Live choices and refresh requests honor maintenance and worker liveness holds.
 The probe measures free RAM, CPU and I/O pressure separately, running native
@@ -479,7 +480,8 @@ writers, and free bytes on the selected worktree and Cargo volumes. Existing
 session checkouts use the filesystem that contains their working directory.
 Seat and session probes use the caller's registry and any pinned checkout.
 For an unnamed remote seat, the probe previews the destination's
-`host work-disk` selection. The destination checks work disk during admission
+`host work-disk` selection and reports the chosen drive's free bytes and
+effective floor. Placement compares free space above the floor. The destination checks work disk during admission
 when the probe cannot identify a volume or confirm a policy shortfall.
 The CPU gate uses one-minute load per core and checks CPU pressure when
 available. Host I/O pressure of 40 percent triggers a disk-busy refusal. A

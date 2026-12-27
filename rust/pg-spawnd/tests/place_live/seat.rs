@@ -34,6 +34,111 @@ fn choose_with_command(fleet: &Fleet, mut command: Command, request: &Value) -> 
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+/// A fitted native seat invokes the live chooser even if the compatibility chooser refuses.
+#[test]
+fn seat_spawn_skips_compatibility_chooser() {
+    admit_live_seat("decide");
+}
+
+/// A worker's native seat never needs the compatibility limit subprocess.
+#[test]
+fn seat_spawn_skips_compatibility_limit_on_workers() {
+    admit_live_seat("limit");
+}
+
+/// Invoke the Python seat entry point with the real Rust chooser and one fit local worker.
+fn admit_live_seat(refuse: &str) {
+    let fleet = Fleet::new(&[]);
+    fleet.host("origin", 0.0, 0, 0, Some(80 << 30));
+    update_probe(&fleet, "origin", |probe| {
+        probe["writer_places"] = json!(1);
+        probe["writers_running"] = json!(0);
+    });
+    let root = fleet.root.path();
+    pg_worker_core::executable_test_support::write_executable(
+        root.join("pg-spawnd"),
+        r#"#!/bin/sh
+if [ "$1" = probe ]; then exec cat "$FIXTURE_FLEET/origin.json"; fi
+if [ "$1 $2" = "native-writer-policy limit" ] && [ "$REFUSE" = limit ]; then exit 2; fi
+exec "$FIXTURE_FLEET/real-spawnd" "$@"
+"#,
+    );
+    std::os::unix::fs::symlink(spawnd_env::spawnd_binary(), root.join("real-spawnd")).unwrap();
+    let mut command = super::test_python::command();
+    super::test_python::copy_command_env(&fleet.command(&[]), &mut command);
+    let output = command
+        .env("REFUSE", refuse)
+        .current_dir(root)
+        .args([
+            "-c",
+            r#"
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from plangraph.spawner import host_ready, overflow, seat_spawn
+service = SimpleNamespace(state=Path.cwd(), runner=SimpleNamespace(default_cwd=None))
+def decide(*args, **kwargs):
+    if os.environ['REFUSE'] == 'decide':
+        raise AssertionError('compatibility chooser called')
+    return overflow.Decision(None, 'compatibility choice')
+
+with (patch.object(overflow, 'decide', decide),
+      patch.object(host_ready, 'local_disk_admission', return_value=(None, None)),
+      patch.object(seat_spawn, 'resources', return_value=(0, 30000))):
+    options = {'role': 'implement'}
+    assert seat_spawn.admit(service, options, card={'run_kind': 'native-codex'}) is None
+    placement = options['_placement']
+    assert placement['host'] == 'origin' and placement['free_mb'] == 30000, placement
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+/// The seat probe measures the work filesystem and names the floor of its selected drive.
+#[test]
+fn probe_measures_seat_work_root_and_confirms_shortfall() {
+    let fleet = Fleet::new(&[]);
+    let root = fleet.root.path();
+    let mount = root.join("drive");
+    let work = pg_worker_core::work_disks::worktree_root(&mount);
+    fs::create_dir_all(&work).unwrap();
+    // Simulate the mount boundary without mounting as root. The probe still reads statvfs.
+    pg_worker_core::executable_test_support::write_executable(
+        root.join("mountpoint"),
+        "#!/bin/sh\n[ \"$3\" = \"$FIXTURE_FLEET/drive\" ] || exit 32\n",
+    );
+    let space = pg_worker_core::disk_runtime::disk_space(&mount).unwrap();
+    let probe = |floor: u64| {
+        choice(
+            fleet
+                .command(&["probe", "--json", "--seat-work-root", "--host-id", "origin"])
+                .env("PLANGRAPH_WORKTREE_MOUNTS", &mount)
+                .env(
+                    "PLANGRAPH_WORKTREE_DRIVE_POLICY",
+                    format!("ordered:{floor}"),
+                )
+                .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT")
+                .env_remove("PLANGRAPH_WORKTREE_MOUNT_SELECTION"),
+        )
+    };
+    let floor = (space.free >> 30) / 2;
+    let measured = probe(floor);
+    assert_eq!(measured["work_drive"], json!(work));
+    assert_eq!(measured["work_floor_bytes"], floor << 30);
+    let free = measured["work_free_bytes"].as_u64().unwrap();
+    assert!(free.abs_diff(space.free) < 64 << 20);
+    assert!(measured["work_disk_refusal"].is_null(), "{measured}");
+    let refused = probe((space.total >> 30) + 1);
+    assert!(refused["work_free_bytes"].is_null(), "{refused}");
+    assert!(refused["work_disk_refusal"]
+        .as_str()
+        .unwrap()
+        .starts_with("work disk: disk_low: no work mount"));
+}
+
 #[test]
 fn seat_target_recheck_is_marked_in_the_journal() {
     let fleet = Fleet::new(&[]);
@@ -209,6 +314,25 @@ fn seat_chooser_respects_dispatch_refusal_on_retry() {
         null, false, {}, true, [1024, 1024]]);
     assert_eq!(choose(&fleet, &request)[1]["host"], "first");
     request[3][4]["first"]["dispatch_refusal"] = json!("confirmed launch refusal");
+    assert_eq!(choose(&fleet, &request)[1]["host"], "second");
+}
+
+/// With equal memory and CPU, select the worker with more free space above its floor.
+#[test]
+fn seat_chooser_ranks_work_disk_headroom() {
+    let fleet = Fleet::new(&["first", "second"]);
+    fleet.host("first", 0.0, 0, 0, Some(80 << 30));
+    fleet.host("second", 0.0, 0, 0, Some(70 << 30));
+    let request = json!(["review", "origin", "local unavailable",
+        [null, 30000, {}, false, {"first":{},"second":{}}, {}, null],
+        null, true, {}, true, [1024, 1024]]);
+    assert_eq!(choose(&fleet, &request)[1]["host"], "first");
+    update_probe(&fleet, "first", |probe| {
+        probe["work_floor_bytes"] = json!(30_u64 << 30)
+    });
+    update_probe(&fleet, "second", |probe| {
+        probe["work_floor_bytes"] = json!(10_u64 << 30)
+    });
     assert_eq!(choose(&fleet, &request)[1]["host"], "second");
 }
 

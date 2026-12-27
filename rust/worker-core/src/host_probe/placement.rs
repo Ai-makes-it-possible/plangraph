@@ -86,9 +86,10 @@ impl HostProbe {
         match work_disks::preview_worktree_disk(lookup, |mount| {
             work_disks::mounted_space_before(mount, Some(deadline), None)
         }) {
-            Ok(Some((root, space))) => {
-                self.work_drive = Some(root.to_string_lossy().into_owned());
-                self.work_free_bytes = Some(space.free);
+            Ok(Some(disk)) => {
+                self.work_drive = Some(disk.root.to_string_lossy().into_owned());
+                self.work_free_bytes = Some(disk.space.free);
+                self.work_floor_bytes = Some(disk.required_free);
             }
             Err(error) if error.kind() == std::io::ErrorKind::StorageFull => {
                 self.work_disk_refusal = Some(format!("work disk: {error}"));

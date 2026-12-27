@@ -273,9 +273,8 @@ def admit(service, options, *, card=None, preview=False):
     development_last_resort = overflow.local_development_refused(registry, role)
     remote_first = orchestration_only or development_last_resort
     state = getattr(service, 'state', None)
-    live_registry = role is not None and state is not None and config.get('registry', config == {'hosts': {}, 'public_repos': []}) and os.path.lexists(registry_path := overflow.config_dir() / 'hosts.json')
     local_host = overflow.host_config(registry, local)
-    places = overflow.live_native_writers(dict(profile=(local_writer_profile := dict(overflow.native_writer_profile(registry, local), orchestration_only=orchestration_only)), card=card, places=overflow.local_writer_places(local_writer_profile)), 'limit') if native else None
+    places = overflow.live_native_writers(dict(profile=(local_writer_profile := dict(overflow.native_writer_profile(registry, local), orchestration_only=orchestration_only)), card=card, places=overflow.local_writer_places(local_writer_profile)), 'limit') if (not (live_registry := role is not None and state is not None and config.get('registry', config == {'hosts': {}, 'public_repos': []}) and os.path.lexists(registry_path := overflow.config_dir() / 'hosts.json')) or orchestration_only) and native else None
     remote_required = native and orchestration_only and places == 0
     placed = bool(local) and os.environ.get('PLANGRAPH_PLACED_HOST') == local
     local_repository_review = (role == 'review' and (card or {}).get('repository_review_required') is True
@@ -450,20 +449,7 @@ def admit(service, options, *, card=None, preview=False):
         while True:
             if queued is not None and _queue_status(service, queued) != 'queued':
                 return service.result(queued['run_id'])
-            decision = overflow.decide(memory, role_mb, floor, rows, public,
-                                       remote_first=remote_first, local_refusal=health,
-                                       host_order=tuple(config.get('hosts', {})), compare_local=compare_local,
-                                       local_fallback=local_host.get('placement_fallback', False) or
-                                       (native and orchestration_only),
-                                       last_resort=(development_last_resort or
-                                                    (orchestration_only and explicit_cwd and role == 'implement'))
-                                       and not local_repository_review,
-                                       remote_required=remote_required, leg=selected_leg)
-            if orchestration_only and explicit_cwd and decision.host is None and not public:
-                decision = overflow.Decision(None, decision.reason + '; explicit cwd cannot be placed: repository is not public')
-            placement = dict(host=decision.host or (None if remote_required else local), reason=decision.reason,
-                             free_mb=rows[decision.host]['mem_available_mb'] if decision.host else memory)
-            decision, placement, capacity_wait, compare_local = json.loads(overflow.subprocess.check_output([__import__('plangraph.fleet_snapshot', fromlist=['*'])._projection_binary(), 'place', '--live', '--seat', str(state), registry_path], timeout=30, input=json.dumps([role, local, health, [disk, memory, config, orchestration_only and explicit_cwd and not public, rows if public and not pinned_cwd else {}, held, selected_leg], str(selected or repo) if named else None, preview, card, remote_first, [role_mb, floor]]).encode()), object_hook=lambda v: overflow.Decision(**v) if len(v) == 2 else v) if live_registry else (decision, placement, native and overflow.NO_WRITER_PLACE in [health, *(row.get('refusal') for row in rows.values() if public)], compare_local)
+            decision, placement, capacity_wait, compare_local = json.loads(overflow.subprocess.check_output([__import__('plangraph.fleet_snapshot', fromlist=['*'])._projection_binary(), 'place', '--live', '--seat', str(state), registry_path], timeout=30, input=json.dumps([role, local, health, [disk, memory, config, orchestration_only and explicit_cwd and not public, rows if public and not pinned_cwd else {}, held, selected_leg], str(selected or repo) if named else None, preview, card, remote_first, [role_mb, floor]]).encode()), object_hook=lambda v: overflow.Decision(**v) if len(v) == 2 else v) if live_registry else (decision := overflow.Decision(None, decision.reason + '; explicit cwd cannot be placed: repository is not public') if (decision := overflow.decide(memory, role_mb, floor, rows, public, remote_first=remote_first, local_refusal=health, host_order=tuple(config.get('hosts', {})), compare_local=compare_local, local_fallback=local_host.get('placement_fallback', False) or (native and orchestration_only), last_resort=(development_last_resort or (orchestration_only and explicit_cwd and role == 'implement')) and not local_repository_review, remote_required=remote_required, leg=selected_leg)).host is None and orchestration_only and explicit_cwd and not public else decision, dict(host=decision.host or (None if remote_required else local), reason=decision.reason, free_mb=rows[decision.host]['mem_available_mb'] if decision.host else memory), native and overflow.NO_WRITER_PLACE in [health, *(row.get('refusal') for row in rows.values() if public)], compare_local)
             if preview:
                 return dict(placement, overflow_remote=True) if decision.host else placement
             if (live_registry and local is not None and placement['host'] == local) or (not live_registry and (compare_local or (native and queued is not None and not remote_first))
