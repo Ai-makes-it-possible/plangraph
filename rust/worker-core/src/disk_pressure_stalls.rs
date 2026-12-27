@@ -42,6 +42,10 @@ impl Stops {
                     })
                     .map(|(id, _)| id.clone()),
             );
+            // A gap can reset every legacy clock while the alarm is still latched.
+            if self.alerted_ids.is_empty() {
+                self.alerted_ids.extend(self.since.keys().cloned());
+            }
         }
         let continuous = self.boot == boot
             && self
@@ -175,6 +179,22 @@ mod tests {
         assert!(stops.alerted);
         assert!(!stops.pending());
         assert!(stops.observe(1640, "boot".into(), vec![]));
+        assert!(!stops.alerted);
+    }
+
+    /// A legacy latch can outlive the clocks that identified its triggering builds.
+    #[test]
+    fn legacy_stop_alarm_survives_reset_clocks() {
+        let mut stops: Stops = serde_json::from_value(serde_json::json!({
+            "boot": "boot", "last_at": 800, "since": {"process": 800},
+            "alerted": true, "pending": []
+        }))
+        .unwrap();
+        for at in (820..=1420).step_by(20) {
+            assert!(!stops.observe(at, "boot".into(), vec!["process".into()]));
+            assert!(!stops.pending());
+        }
+        assert!(stops.observe(1440, "boot".into(), vec![]));
         assert!(!stops.alerted);
     }
 

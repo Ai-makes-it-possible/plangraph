@@ -274,7 +274,9 @@ list, including nested paths, is replaced atomically in the private
 Host-sync writes its separate complete cache report to `host-sync-reap.json`
 in the same directory. The journal's `report_only` and the receipt's
 `dry_run` describe the hand-writer gate. Host-sync can still remove
-verified terminal-run caches and report the bytes they freed.
+verified terminal-run caches and report the bytes they freed. Unreadable or
+malformed hand-writer settings stop the cache pass before reclamation or receipt
+publication.
 Set `PLANGRAPH_HAND_WRITER_APPLY=1` in the environment file to enable
 deletion on that host. Report-only mode leaves the proposed hand-writer paths
 in place.

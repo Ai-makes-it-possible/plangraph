@@ -22,12 +22,12 @@ pub struct Policy {
 }
 
 struct ProtectedGlob {
-    roots: [PathBuf; 2],
+    roots: BTreeSet<PathBuf>,
     suffix: GlobMatcher,
 }
 
 impl ProtectedGlob {
-    /// Match the glob relative to either spelling of its literal prefix.
+    /// Match the glob relative to any spelling of its literal prefix.
     fn matches(&self, path: &Path) -> bool {
         self.roots.iter().any(|root| {
             path.strip_prefix(root)
@@ -97,17 +97,18 @@ impl Policy {
                     .build()
                     .map_err(|_| io::Error::other("invalid protected project glob"))?
                     .compile_matcher();
-                // A parked output can leave the literal prefix temporarily absent.
-                let resolved = prefix
-                    .canonicalize()
-                    .ok()
-                    .or_else(|| crate::workspace_launch::resolved(&prefix).ok())
-                    .map(|path| git_worktree_path(&path))
-                    .unwrap_or_else(|| prefix.clone());
-                policy.globs.push(ProtectedGlob {
-                    roots: [prefix, resolved],
-                    suffix,
-                });
+                // Resolve checkout aliases while retaining the path before each lower
+                // symlink. A parked output's old name may be absent or redirected.
+                let mut roots: BTreeSet<_> = prefix
+                    .ancestors()
+                    .filter_map(|ancestor| {
+                        let resolved = ancestor.canonicalize().ok()?;
+                        let tail = prefix.strip_prefix(ancestor).ok()?;
+                        Some(git_worktree_path(&resolved.join(tail)))
+                    })
+                    .collect();
+                roots.insert(prefix);
+                policy.globs.push(ProtectedGlob { roots, suffix });
             } else if !entry.is_empty()
                 && entry
                     .bytes()

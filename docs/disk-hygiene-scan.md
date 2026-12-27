@@ -17,11 +17,10 @@ A build target is a pool slot, a per-run target, a hand-writer `rust/target` or
 `node_modules`, a folder named `target` or a recognized Cargo target. The hand-writer
 output uses the age and per-device pressure rules in [the reaper guide](pg-reap.md#scheduled-hand-writer-cleanup).
 It is eligible for deletion only when the host sets `PLANGRAPH_HAND_WRITER_APPLY=1`.
-Generic maintenance skips checkouts in known hand-writer roots. With unreadable
-or malformed hand-writer settings, the pass still samples environment roots,
-reports the settings error, and skips hand-writer output while reclaiming
-independently verified caches. Both initial removal and recovery check the whole
-checkout after parking, using the same process evidence as the scheduled reaper.
+Generic maintenance skips checkouts in known hand-writer roots. Unreadable or
+malformed hand-writer settings stop the pass before discovery, reclamation or
+publication of a deletion preview receipt. Both initial removal and recovery check
+the whole checkout after parking, using the same process evidence as the scheduled reaper.
 A recovery preview checks the same checkout for live references.
 A configured process helper must
 certify that evidence, subject to the documented session-helper exceptions.

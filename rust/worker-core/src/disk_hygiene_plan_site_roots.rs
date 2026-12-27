@@ -9,10 +9,10 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-/// Validate and sample writer roots, inspecting rebuildable output when settings permit.
+/// Validate and sample writer roots and inspect their rebuildable output.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn hand_writer_targets(
-    (roots, clean_writers): (&[PathBuf], bool),
+    roots: &[PathBuf],
     unavailable_mounts: &[PathBuf],
     policy: &Policy,
     report: &mut HygieneReport,
@@ -36,9 +36,6 @@ pub(super) fn hand_writer_targets(
             continue;
         }
         sampled.push(root.clone());
-        if !clean_writers {
-            continue;
-        }
         let Ok(entries) = fs::read_dir(root) else {
             report.keep_boundary(root.clone(), "root_unavailable");
             continue;

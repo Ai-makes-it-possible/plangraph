@@ -136,7 +136,7 @@ fn recovery_keeps_a_descendant_protected_after_rename() {
     let config = PathBuf::from(std::env::var_os(CHILD).unwrap()).join("plangraph");
     fs::create_dir(&config).unwrap();
     let policy = config.join("protected-projects.json");
-    for use_alias in [false, true] {
+    for (use_alias, replaced) in [(false, false), (true, false), (true, true)] {
         let (temp, clone, target, id) = fixture();
         let interrupted = std::panic::catch_unwind(|| {
             let _ = reclaim(
@@ -152,6 +152,11 @@ fn recovery_keeps_a_descendant_protected_after_rename() {
         assert!(interrupted.is_err());
         let (_, parked) = pending(&clone).unwrap().unwrap();
         assert!(!target.exists());
+        if replaced {
+            let replacement = temp.path().join("replacement");
+            fs::create_dir(&replacement).unwrap();
+            symlink(replacement, &target).unwrap();
+        }
         let configured = if use_alias {
             let alias = temp.path().join("alias");
             symlink(&clone, &alias).unwrap();

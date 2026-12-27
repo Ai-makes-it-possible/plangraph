@@ -56,7 +56,7 @@ impl Layout<'_> {
             (&[], &[]),
             self.shared.first().map(PathBuf::as_path),
             None,
-            (&[], true),
+            &[],
         )
     }
 
@@ -75,7 +75,7 @@ impl Layout<'_> {
         ),
         legacy_primary: Option<&Path>,
         state: Option<&Path>,
-        (hand_writer_roots, clean_writers): (&[PathBuf], bool),
+        hand_writer_roots: &[PathBuf],
     ) -> io::Result<Vec<Candidate>> {
         let clock = budget.clock;
         let tick = clock();
@@ -103,7 +103,7 @@ impl Layout<'_> {
             .filter(|mount| crate::disk_pressure::validate_work_mount(mount).is_err())
             .collect();
         let writer_roots = site_roots::hand_writer_targets(
-            (hand_writer_roots, clean_writers),
+            hand_writer_roots,
             &unavailable_mounts,
             &policy,
             report,

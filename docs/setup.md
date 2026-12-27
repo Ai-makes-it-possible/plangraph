@@ -27,8 +27,8 @@ the resource settings. It exits with the admission reason when placement is
 refused. The command reads the hand-writer roots from the environment or
 `$HOME/.config/plangraph/hand-writer-reaper.env`, the same file as the installed
 units, even when `XDG_CONFIG_HOME` is set.
-If the settings file is invalid, build placement uses the environment and
-reports the file error.
+If the settings file is unreadable or malformed, the command reports the error
+before emitting Cargo settings.
 
 The selected user home is HOME, with USERPROFILE as a fallback. The env-file path
 is PLANGRAPH_ENV_FILE or `<home>/.config/plangraph/plangraph.env`.

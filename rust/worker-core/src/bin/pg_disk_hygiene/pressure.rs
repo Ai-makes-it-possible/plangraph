@@ -15,8 +15,12 @@ use std::{
 /// Measure known work filesystems and request hygiene whenever they need space.
 pub(super) fn tick() -> io::Result<()> {
     let state = cleanup_policy::site_state()?;
-    let limits = disk_pressure::Limits::configured()?;
-    let roots = [PathBuf::from("/"), state.clone()];
+    tick_with_limits(&state, disk_pressure::Limits::configured()?)
+}
+
+/// Sample and reconcile pressure using thresholds measured in bytes.
+pub(super) fn tick_with_limits(state: &Path, limits: disk_pressure::Limits) -> io::Result<()> {
+    let roots = [PathBuf::from("/"), state.to_path_buf()];
     let env_roots = ["HOME", "PG_REPO", "PG_WORKTREES"]
         .into_iter()
         .filter_map(env::var_os)
@@ -37,9 +41,9 @@ pub(super) fn tick() -> io::Result<()> {
         .into_iter()
         .map(|row| (row.mount, row.device))
         .collect();
-    let (writer_roots, settings_error) = automatic_reap::hand_writer_roots_for_pass();
+    let (writer_roots, settings_error) = automatic_reap::hand_writer_roots_for_sampling();
     let result = tick_with(
-        &state,
+        state,
         roots.into_iter().chain(env_roots),
         verified,
         work_mounts,
@@ -49,7 +53,7 @@ pub(super) fn tick() -> io::Result<()> {
         request_cleanup,
         |roots| {
             let enabled = env::var_os("PG_DISK_PAUSE_BUILDS").is_some_and(|value| value == "1");
-            disk_pressure::control_builds(&state, &roots, enabled)
+            disk_pressure::control_builds(state, &roots, enabled)
         },
     );
     if let Some(error) = settings_error {

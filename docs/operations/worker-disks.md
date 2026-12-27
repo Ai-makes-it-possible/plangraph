@@ -130,8 +130,8 @@ sample retires device IDs that disappeared after a mount was reconfigured.
 If hand-writer settings are unreadable or invalid, the sampler still records
 explicitly configured writer roots and other known devices, keeps holds for
 unsampled devices, and reconciles build pauses from that snapshot. A held device
-still requests cleanup. The hygiene pass skips hand-writer output, and both
-commands report the settings error.
+still requests cleanup. The hygiene pass stops before discovery, and both commands
+report the settings error.
 
 The hold closes native and child Cargo placement and requests
 `pg-disk-hygiene.service` immediately. Hygiene raises the cleanup floor on
@@ -164,7 +164,9 @@ restarts the observation clock for unreported stops, allowing three missed
 20-second ticks plus the one-second accuracy window. A reported alarm stays
 active across gaps while any build that triggered it remains stopped. When those
 builds clear, the sampler writes one recovery line to the journal. Other builds
-can trigger a later alarm on their own observation clocks.
+can trigger a later alarm on their own observation clocks. If a legacy snapshot
+holds an alarm with reset clocks, the sampler carries it for the stopped identities
+in that snapshot until they clear.
 The pressure CLI smoke test uses a disposable Cargo process and a local
 cleanup-command fixture to exercise hold, opt-in and opt-out through
 `pg-disk-hygiene --sample-pressure`.

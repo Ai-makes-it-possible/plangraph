@@ -183,7 +183,7 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
             first.path(),
             &first.path().join("units"),
             vec![],
-            (&writers, true),
+            &writers,
             &Budget::new(Instant::now(), &Instant::now),
             Duration::ZERO,
             |_| {

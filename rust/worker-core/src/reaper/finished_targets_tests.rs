@@ -110,15 +110,26 @@ fn finished_run_targets_reap_only_verified_inactive_caches() {
     );
 }
 
-/// The release log and receipt preserve settings faults and independently reclaimed bytes.
+/// Host-sync reports the writer mode and declines all reclamation on a settings fault.
 #[test]
 fn host_sync_reports_the_hand_writer_mode() {
     const CASE: &str = "PG_TEST_FINISHED_TARGETS_MODE";
     if let Some(case) = std::env::var_os(CASE) {
         let state = crate::cleanup_policy::site_state().unwrap();
+        let receipt = state.join("host-sync-reap.json");
+        if case == "invalid" {
+            let previous = fs::read(&receipt).unwrap();
+            let error = reap_finished_targets().unwrap_err();
+            assert!(error
+                .to_string()
+                .contains("hand-writer settings unavailable"));
+            assert_eq!(fs::read(receipt).unwrap(), previous);
+            assert!(state.join("runs/run-00000001/worktree/target").is_dir());
+            return;
+        }
         let report = reap_finished_targets().unwrap();
         let persisted: serde_json::Value =
-            serde_json::from_slice(&fs::read(state.join("host-sync-reap.json")).unwrap()).unwrap();
+            serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
         let report_only = case == "report";
         assert_eq!(report.dry_run, report_only, "{report:?}");
         assert_eq!(persisted["report"]["dry_run"], report_only);
@@ -126,16 +137,6 @@ fn host_sync_reports_the_hand_writer_mode() {
             crate::automatic_reap::hand_writer_summary(&report)["report_only"],
             report_only
         );
-        if case == "invalid" {
-            let error = report.error.as_deref().unwrap();
-            assert!(
-                error.contains("hand-writer settings unavailable"),
-                "{report:?}"
-            );
-            assert_eq!(persisted["report"]["error"], error);
-            assert!(report.freed_bytes > 0, "{report:?}");
-            assert!(!state.join("runs/run-00000001/worktree/target").exists());
-        }
         return;
     }
 

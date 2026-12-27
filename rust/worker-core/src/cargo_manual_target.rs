@@ -14,18 +14,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Take the host's writer placement when the current directory is in a configured writer clone.
+/// Read writer settings before deciding whether the current directory requires writer placement.
 pub(crate) fn hand_writer_target(
     home: &Path,
     effective: &BTreeMap<String, String>,
     sample: impl FnOnce(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<Placement>> {
-    let site = hand_writer_environment(home).inspect_err(|error| eprintln!("{error}"));
-    let lookup = |key: &str| {
-        site.as_ref()
-            .map_or_else(|_| env::var_os(key), |site| site(key))
-            .or_else(|| effective.get(key).map(OsString::from))
-    };
+    let site = hand_writer_environment(home)?;
+    let lookup = |key: &str| site(key).or_else(|| effective.get(key).map(OsString::from));
     let roots = hand_writer_roots_with(&lookup);
     if roots.is_empty() {
         return Ok(None);

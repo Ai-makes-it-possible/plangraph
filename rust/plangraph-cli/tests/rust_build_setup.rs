@@ -85,6 +85,44 @@ fn rust_build_env_refuses_unavailable_hand_writer_drive() {
     );
 }
 
+/// Losing the only writer-root source cannot turn a refused build into an ordinary build.
+#[cfg(target_os = "linux")]
+#[test]
+fn rust_build_env_refuses_unreadable_hand_writer_settings() {
+    use std::fs;
+
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/plangraph");
+    let root = home.path().join("writers");
+    let checkout = root.join("writer/rust");
+    fs::create_dir_all(&config).unwrap();
+    fs::create_dir_all(&checkout).unwrap();
+    let settings = config.join("hand-writer-reaper.env");
+    let contents = format!("PLANGRAPH_HAND_WRITER_ROOTS={}\n", root.display());
+    fs::write(&settings, &contents).unwrap();
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+    cli.args(["rust-build", "env"])
+        .current_dir(checkout)
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join("config"))
+        .env("PLANGRAPH_SPAWN_STATE", home.path().join("state"))
+        .env("PLANGRAPH_BUILD_MOUNTS", home.path().join("missing-drive"))
+        .env_remove("PLANGRAPH_HAND_WRITER_ROOTS")
+        .env_remove("PLANGRAPH_ENV_FILE");
+
+    let refused = cli.output().unwrap();
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("disk_low"));
+    fs::write(settings, [contents.as_bytes(), b"\xff"].concat()).unwrap();
+
+    let unreadable = cli.output().unwrap();
+    assert_eq!(unreadable.status.code(), Some(2), "{unreadable:?}");
+    assert!(unreadable.stdout.is_empty(), "{unreadable:?}");
+    assert!(
+        String::from_utf8_lossy(&unreadable.stderr).contains("hand-writer settings unavailable")
+    );
+}
+
 /// A shell loads the service's writer roots and uses a shared target outside its checkout.
 #[cfg(target_os = "linux")]
 #[test]

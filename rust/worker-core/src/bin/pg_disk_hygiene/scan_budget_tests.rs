@@ -80,7 +80,7 @@ impl Fixture {
             self.tmp.path(),
             &self.tmp.path().join("units"),
             vec![],
-            (&[], true),
+            &[],
             budget,
             Duration::ZERO,
             inventory,

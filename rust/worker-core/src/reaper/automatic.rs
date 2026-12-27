@@ -23,8 +23,8 @@ pub use hand_writer_report::{hand_writer_summary, AutomaticDetails};
 mod tests;
 
 pub use hand_writer::{
-    hand_writer_apply, hand_writer_roots, hand_writer_roots_for_pass, overlaps_hand_writer_root,
-    reap_hand_writers, validate_hand_writer_root,
+    hand_writer_apply, hand_writer_roots, hand_writer_roots_for_sampling,
+    overlaps_hand_writer_root, reap_hand_writers, validate_hand_writer_root,
 };
 pub(crate) use hand_writer::{
     hand_writer_environment, hand_writer_roots_with, OUTPUT, OUTPUT_HELD,

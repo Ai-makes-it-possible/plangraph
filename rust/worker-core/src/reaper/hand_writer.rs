@@ -82,8 +82,8 @@ pub fn hand_writer_roots() -> io::Result<Vec<PathBuf>> {
     Ok(hand_writer_roots_with(&lookup))
 }
 
-/// Retain explicit roots for sampling and protection when writer cleanup loses its settings.
-pub fn hand_writer_roots_for_pass() -> (Vec<PathBuf>, Option<io::Error>) {
+/// Retain explicit roots for pressure sampling when the settings file cannot be read.
+pub fn hand_writer_roots_for_sampling() -> (Vec<PathBuf>, Option<io::Error>) {
     match hand_writer_roots() {
         Ok(roots) => (roots, None),
         Err(error) => (hand_writer_roots_with(&|key| env::var_os(key)), Some(error)),

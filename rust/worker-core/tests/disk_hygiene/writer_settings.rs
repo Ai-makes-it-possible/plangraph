@@ -1,0 +1,103 @@
+use super::*;
+
+/// Write the service settings file and provide complete process evidence for the CLI.
+fn invalid_settings(home: &Path, writers: &Path) -> (PathBuf, PathBuf) {
+    let config = home.join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    let settings = config.join("hand-writer-reaper.env");
+    fs::write(
+        &settings,
+        [
+            b"PLANGRAPH_HAND_WRITER_ROOTS=".as_slice(),
+            writers.as_os_str().as_encoded_bytes(),
+            b"\n\xff",
+        ]
+        .concat(),
+    )
+    .unwrap();
+    let inventory = serde_json::json!({
+        "version": 1, "cwds": [home.as_os_str().as_encoded_bytes()],
+        "open_paths": [], "cargo_targets": [], "own_processes_complete": true
+    });
+    let reader = pg_worker_core::executable_test_support::write_script(
+        home,
+        "reader",
+        &format!("#!/bin/sh\nprintf '%s' '{inventory}'\n"),
+    );
+    (settings, reader)
+}
+
+/// Check the settings error through the report emitted by the real process.
+fn settings_failure(output: &std::process::Output) -> serde_json::Value {
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report = support::printed_report(output);
+    assert!(report["error"]
+        .as_str()
+        .unwrap()
+        .contains("hand-writer settings unavailable"));
+    report
+}
+
+/// Only a successful preview can release a subsequent applying pass.
+#[test]
+fn invalid_writer_settings_do_not_release_deletion() {
+    let (tmp, repo, roots) = fixture();
+    let home = tmp.path();
+    let target = aged_rust_target(&roots.join("clean"), 8192);
+    let (settings, reader) = invalid_settings(home, &home.join("writers"));
+    let state = home.join("state");
+    let receipt = state.join("disk-hygiene-delete-preview.json");
+    let mut apply = pressure_cli(home, &repo, &roots, &reader, "state", "--apply");
+    fs::remove_file(&receipt).unwrap();
+
+    let failed = run_pressure_cli(home, &repo, &roots, &reader, "state", "--dry-run");
+    settings_failure(&failed);
+    assert!(!receipt.exists(), "a failed preview released deletion");
+
+    fs::remove_file(settings).unwrap();
+    let report = support::successful_report(&support::capture(&mut apply));
+    assert_eq!(report["dry_run"], true, "{report:?}");
+    assert!(target.is_dir(), "{report:?}");
+    assert!(receipt.is_file(), "{report:?}");
+}
+
+/// A configured writer checkout passed as --repo cannot become ordinary output on error.
+#[test]
+fn invalid_writer_settings_do_not_reclaim_the_repo_target() {
+    let (tmp, repo, roots) = fixture();
+    let home = tmp.path();
+    let writers = home.join("writers");
+    let clone = writers.join("clone");
+    let target = support::idle_writer_target(&repo, &clone);
+    let (_, reader) = invalid_settings(home, &writers);
+
+    let applied = run_pressure_cli(home, &clone, &roots, &reader, "state", "--apply");
+    let report = settings_failure(&applied);
+    assert!(target.is_dir(), "{report:?}");
+    assert_eq!(report["freed_bytes"], 0, "{report:?}");
+}
+
+/// A settings error fences reclamation even when writer roots and opt-in are in the environment.
+#[test]
+fn invalid_writer_settings_keep_writer_output_and_ordinary_caches() {
+    let (tmp, repo, roots) = fixture();
+    let home = tmp.path();
+    let writers = home.join("writers");
+    let writer = support::idle_writer_target(&repo, &writers.join("clone"));
+    let ordinary = aged_rust_target(&roots.join("clean"), 8192);
+    let (settings, reader) = invalid_settings(home, &writers);
+    fs::write(settings, "invalid\n").unwrap();
+
+    let mut command = pressure_cli(home, &repo, &roots, &reader, "state", "--apply");
+    command
+        .env("PLANGRAPH_HAND_WRITER_ROOTS", &writers)
+        .env("PLANGRAPH_HAND_WRITER_APPLY", "1");
+    let report = settings_failure(&support::capture(&mut command));
+    assert!(writer.is_dir(), "{report:?}");
+    assert!(ordinary.is_dir(), "{report:?}");
+    assert_eq!(report["freed_bytes"], 0, "{report:?}");
+    assert!(
+        report["stage_durations"].as_object().unwrap().is_empty(),
+        "{report:?}"
+    );
+}
