@@ -1,6 +1,6 @@
 //! Registry object availability; no writer or publication policy.
 use crate::{hosts::RepoEntry, lockfile};
-use std::io::{self, Read, Seek, Write};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -21,13 +21,6 @@ pub enum ResolveError {
     BundleTooLarge,
     #[error("workspace_verify")]
     Verify(&'static str),
-}
-
-/// Recognize the branch namespace and identifier written by the placement transport.
-pub fn is_placement_branch(reference: &str) -> bool {
-    reference
-        .strip_prefix("refs/heads/plangraph-placement/")
-        .is_some_and(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 /// Run repository Git from the supplied root without inherited Git controls.
@@ -52,40 +45,6 @@ pub fn git_command(root: &Path) -> Command {
             .env("GIT_CONFIG_GLOBAL", root.join("absent-config"));
     }
     cmd
-}
-
-/// Check the full SHA-1 object names used by the writer and prompt records.
-pub(crate) fn is_hex_sha(sha: &str) -> bool {
-    sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-/// Resolve a commit within both the Git probe limit and the caller's work cutoff.
-pub(crate) fn resolve_commit_sha_before(
-    repo: &Path,
-    rev: &str,
-    work: Option<Instant>,
-) -> io::Result<String> {
-    let rev = rev.trim();
-    if rev.is_empty() {
-        return Err(io::Error::other("missing revision"));
-    }
-    let out = crate::host_command::output_before(
-        git_command(repo).args([
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            &format!("{rev}^{{commit}}"),
-        ]),
-        Duration::from_secs(5),
-        work,
-    )?;
-    let sha = std::str::from_utf8(&out)
-        .map_err(io::Error::other)?
-        .trim()
-        .to_ascii_lowercase();
-    is_hex_sha(&sha)
-        .then_some(sha)
-        .ok_or_else(|| io::Error::other("invalid commit SHA"))
 }
 
 /// Capture Git stdout without a pipe reader that could outlive a timed-out child.

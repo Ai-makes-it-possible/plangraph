@@ -144,22 +144,32 @@ fn startup_abort_reaps_child_when_admission_lock_times_out() {
     assert!(!path.with_file_name("batch-brief.md").exists());
 }
 
-/// An exhausted caller budget must refuse before checking lanes or writing a claim.
+/// Missing, invalid or exhausted caller budgets refuse before checking lanes or writing a claim.
 #[test]
 fn registration_rejects_an_elapsed_caller_deadline() {
     let state = tempfile::tempdir().unwrap();
-    let request = json!({
+    let mut request = json!({
         "record":{"run_id":"run-expired"},
         "prompt":"Plan item: demo:ONE",
         "card":{"batch_steps":{}},
-        "admission_until":1,
     });
-    let args = serde_json::from_value(request.clone()).unwrap();
-    let error = register(state.path(), &request, &args, |_, _, _| {
-        panic!("expired admission reached the lane guard")
-    })
-    .unwrap_err();
-    assert_eq!(error, ADMISSION_TIMEOUT);
+    let far_future = Duration::from_nanos(monotonic_nanos().unwrap()).as_secs_f64() + 190.0;
+    for cutoff in [
+        None,
+        Some(json!("unreadable")),
+        Some(json!(0)),
+        Some(json!(far_future)),
+    ] {
+        if let Some(cutoff) = cutoff {
+            request["admission_until"] = cutoff;
+        }
+        let args = serde_json::from_value(request.clone()).unwrap();
+        let error = register(state.path(), &request, &args, |_, _, _| {
+            panic!("invalid admission reached the lane guard")
+        })
+        .unwrap_err();
+        assert_eq!(error, ADMISSION_TIMEOUT);
+    }
     assert_eq!(fs::read_dir(state.path()).unwrap().count(), 0);
 }
 
@@ -229,6 +239,8 @@ fn timed_out_registration_returns_the_claim_when_keeper_answers() {
     const FIXTURE: &str = "PG_REGISTRATION_TIMEOUT_FIXTURE";
     let Some(state) = env::var_os(FIXTURE) else {
         let state = tempfile::tempdir().unwrap();
+        let token = state.path().join("token");
+        fs::write(&token, "fixture-token").unwrap();
         let paths = env::join_paths(
             std::iter::once(state.path().to_owned())
                 .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
@@ -237,6 +249,7 @@ fn timed_out_registration_returns_the_claim_when_keeper_answers() {
         write_private_executable(
             state.path().join("pg"),
             r#"#!/bin/sh
+cd "${0%/*}" || exit 90
 case "$1" in
 whoami) printf '%s' '{"name":"fixture"}';;
 claim-batch)
@@ -255,16 +268,32 @@ release)
 esac
 "#,
         );
+        write_private_executable(
+            state.path().join("curl"),
+            r#"#!/bin/sh
+for arg do target=$arg; done
+case "$target" in
+*/snapshot) printf '%s' '{"items":[{"key":"demo:ONE","state":"claimed","claimed_by":"fixture","epoch":7,"lease_until":"2099-01-01T00:00:00Z","updated_at":"r1"}]}';;
+*) exit 99;;
+esac
+"#,
+        );
         let test = format!(
             "{module}::timed_out_registration_returns_the_claim_when_keeper_answers",
             module = module_path!().split_once("::").unwrap().1
         );
-        let output = Command::new(env::current_exe().unwrap())
+        let mut command = Command::new(env::current_exe().unwrap());
+        command
             .args(["--exact", &test])
             .env(FIXTURE, state.path())
             .env("PATH", paths)
-            .env_remove(crate::adapter::BATCH_ADAPTER_UNTIL)
-            .output()
+            .env("PG_URL", "http://127.0.0.1")
+            .env("PG_TOKEN_FILE", token)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let output = pg_worker_core::executable_test_support::spawn(&mut command)
+            .unwrap()
+            .wait_with_output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         assert!(state.path().join("verified").is_file(), "{output:?}");
@@ -290,6 +319,11 @@ esac
         "card":{"repo":repo, "push_ref":"refs/heads/lane/fixture",
             "batch_steps":{"repo":"example/repo","base":base,"origin":origin}}
     });
+    let admit = |_: &Path, args: &super::super::Args, _: Instant| {
+        let mut args = args.clone();
+        args.get_mut("card").unwrap()["item_keys"] = json!(["demo:ONE"]);
+        Ok(args)
+    };
     let args = serde_json::from_value(request.clone()).unwrap();
     let now = Instant::now();
     let deadline = super::super::AdmissionDeadline {
@@ -297,25 +331,14 @@ esac
         // Keeper replay and release need their own margin when the test runner is busy.
         end: now + Duration::from_secs(65),
     };
-    let error = register_before(
-        state,
-        &request,
-        &args,
-        |_, args, _| {
-            let mut args = args.clone();
-            args.get_mut("card").unwrap()["item_keys"] = json!(["demo:ONE"]);
-            Ok(args)
-        },
-        deadline,
-        None,
-    )
-    .unwrap_err();
+    let error = register_before(state, &request, &args, admit, deadline, None).unwrap_err();
     assert!(error.contains("timed out"), "{error}");
-    assert!(repo.join("request").is_file());
-    assert!(!repo.join("held").exists());
+    assert!(state.join("request").is_file());
+    assert!(!state.join("held").exists());
     let directory = run_dir(state, "run-timeout").unwrap();
     assert!(!directory.join("pending-batch-claim.json").exists());
     assert!(!directory.join("record.json").exists());
     assert!(Instant::now() < deadline.end);
+
     fs::write(state.join("verified"), []).unwrap();
 }

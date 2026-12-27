@@ -4,6 +4,14 @@ use super::*;
 /// Duplicate publication preserves one atomic receipt, while stale and invalid writes fail closed.
 fn admission_attempts_bind_the_same_run_and_ordered_items() {
     let state = tempfile::tempdir().unwrap();
+    let lifecycle = state.path().join("run-lifecycle");
+    let record = state.path().join("runs/run-fixture/record.json");
+    super::super::lifecycle::publish(
+        state.path(),
+        &record,
+        &serde_json::json!({"run_id":"run-fixture", "status":"running"}),
+    )
+    .unwrap();
     let common = Common {
         schema: SCHEMA,
         batch_id: "pick-fixture".into(),
@@ -29,8 +37,21 @@ fn admission_attempts_bind_the_same_run_and_ordered_items() {
         reserved_head: None,
     };
     let mut receipt = Receipt { common, detail };
+    fs::write(lifecycle.join("published"), b"unreadable").unwrap();
+    assert!(write(state.path(), &receipt).is_err());
+    assert_eq!(
+        read::<Admission>(state.path(), "run-fixture")
+            .unwrap()
+            .unwrap(),
+        receipt
+    );
+    fs::write(lifecycle.join("published"), b"1").unwrap();
     write(state.path(), &receipt).unwrap();
     write(state.path(), &receipt).unwrap();
+    assert_eq!(
+        super::super::lifecycle::page(state.path(), 1).unwrap()["next_cursor"],
+        2
+    );
     assert_eq!(
         read::<Admission>(state.path(), "run-fixture")
             .unwrap()

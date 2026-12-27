@@ -1,6 +1,4 @@
 //! Target-host lane checks and native writer registration.
-#[path = "lane_admit_forward.rs"]
-mod forward;
 #[path = "native_writer_registration.rs"]
 mod registration;
 use crate::{
@@ -12,7 +10,7 @@ use pg_worker_core::test_postgres::{
 };
 pub(crate) use registration::awaiting_supervisor;
 #[cfg(target_os = "linux")]
-pub(crate) use registration::{check_starter, supervisor_cutoff, ABANDONED, SUPERVISOR_LOG};
+pub(crate) use registration::{check_starter, check_supervisor_cutoff, ABANDONED, SUPERVISOR_LOG};
 use serde_json::Value;
 use std::{
     io::{Read, Write},
@@ -22,6 +20,53 @@ use std::{
 
 const USAGE: &str = "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin)";
 pub(crate) const NO_WRITER_PLACE: &str = "no_writer_place:";
+
+/// Keep batch admission on the invoking computer, including on mixed-version fleets.
+pub(crate) fn check_batch_placement(
+    card: &Value,
+    local: Option<&str>,
+    target: Option<&str>,
+    dispatching: bool,
+) -> Result<(), String> {
+    if card.get("batch_steps").is_none() {
+        return Ok(());
+    }
+    // Main's remote dispatcher sets both fields. Local review placement sets only the host.
+    if let Some(placed) = std::env::var("PLANGRAPH_PLACED_HOST")
+        .ok()
+        .filter(|placed| !placed.is_empty())
+        .filter(|_| {
+            std::env::var_os("PLANGRAPH_PLACEMENT_REASON").is_some_and(|reason| !reason.is_empty())
+        })
+    {
+        return Err(format!(
+            "batch card arrived by remote dispatch on {placed}. Please start it on {placed}"
+        ));
+    }
+    let local = local.unwrap_or("the calling computer");
+    for target in [target, card["host"].as_str()].into_iter().flatten() {
+        let local_pin = !dispatching
+            && (target == local
+                || crate::worker_liveness::registry().is_ok_and(|registry| {
+                    registry
+                        .resolve(local)
+                        .zip(registry.resolve(target))
+                        .is_some_and(|(local, target)| local.id == target.id)
+                }));
+        if !local_pin {
+            return Err(format!(
+                "batch card called on {local} is assigned to {target}. Please start it on {target}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Supply the local adapter's full admission window to registration fixtures.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn test_registration_cutoff() -> f64 {
+    std::time::Duration::from_nanos(registration::monotonic_nanos().unwrap()).as_secs_f64() + 180.0
+}
 
 /// Only a Linux batch writer without supplied epochs claims at registration.
 pub(crate) fn claims_at_launch(card: &Value, writer_os: &str) -> bool {
@@ -57,8 +102,7 @@ pub(crate) fn refusal_reason(message: &str) -> Option<&'static str> {
     })
 }
 
-/// Admit the launch on stdin against `--state`; print the card to register, which carries the
-/// admitted `item_keys` and the mark that they were admitted. Only this verb sets the mark.
+/// Admit a launch on stdin.
 pub(crate) fn execute(
     args: &[String],
     input: impl Read,
@@ -84,9 +128,6 @@ fn execute_with(
         return Err("lane-admit input too large".into());
     }
     let request: Value = serde_json::from_str(&text).map_err(|_| "lane-admit input is not JSON")?;
-    if args == ["--forward"] {
-        return forward::execute(&request, out);
-    }
     let [flag, state] = args else {
         return Err(USAGE.into());
     };
@@ -102,6 +143,14 @@ fn execute_with(
     if !args["prompt"].is_string() || !args["card"].is_object() {
         return Err("lane-admit input needs a string prompt and an object card".into());
     }
+    let placement = &request["placement"];
+    let host = std::env::var("PLANGRAPH_HOST_NAME").ok();
+    let local = placement["local"].as_str().or(host.as_deref());
+    let destination = placement["target"].as_str();
+    check_batch_placement(&args["card"], local, destination, destination.is_some())?;
+    if placement.is_object() {
+        return writeln!(out, "{}", args["card"]).map_err(|error| error.to_string());
+    }
     // The options no host state decides are refused before any run record is read.
     crate::native_writer_host::check_launch_card(&args["card"])?;
     let result = if let Some(launch) = launch {
@@ -116,14 +165,14 @@ fn execute_with(
         let card = args.get_mut("card").unwrap().as_object_mut().unwrap();
         card.remove("admission_run_id");
         card.remove("lane_admitted");
-        let mut launch = launch
+        let mut registration = launch
             .as_object()
             .ok_or("invalid launch registration")?
             .clone();
-        launch.extend(args.clone());
+        registration.extend(args.clone());
         registration::register(
             &state,
-            &Value::Object(launch),
+            &Value::Object(registration),
             &args,
             |state, args, deadline| admit(state, args, Some(deadline)),
         )?

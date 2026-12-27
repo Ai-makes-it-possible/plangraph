@@ -31,33 +31,29 @@ the existing Python registration under the host lock. A Linux writer card with
 probe. A replay returns the existing run. A fresh registration checks lanes
 and acquires the claim under the batch lock, then counts places and publishes
 the private supervisor request and run record under the host lock.
-The detached caller shares its 180-second admission window with the registration.
-Git and Keeper calls stop early enough to replay and return a late grant. The
-final SSH hop carries the remaining seconds, a target uptime sample, and a run ID.
-Programs that read `PG_SPAWND_BATCH_ADAPTER_UNTIL` on the target require
-`boot-id:uptime-seconds:remaining-seconds` and refuse unreadable values, while
-programs without this admission step ignore the variable and admit as usual.
-The target checks its boot identity and counts the time spent opening the final
-SSH channel against the budget. If the reply is lost, the origin returns the run ID
-and obtains the start time from the target with the run's state.
+Batch-step cards start on the computer that receives the operator's start. If
+placement or a pin names another computer, admission saves a terminal refusal
+and tells the caller to start there. The receiving adapter also refuses cards
+that carry the destination and placement reason set by older SSH dispatchers.
+
+The detached caller shares its 180-second admission window with registration.
+Local registration requires `launch.admission_until` in seconds on the host's
+`CLOCK_MONOTONIC` clock, within the next 180 seconds. A capacity wait that ends
+with local admission starts a new work window. Git and Keeper calls stop early
+enough to return a late grant using the original registration deadline.
 The private request carries the state selected by `--state`.
 After publication, the receipt identifies the durable run while the supervisor
 prepares the checkout.
 When a direct spawn's positive wait expires, it returns the latest record of the admitted run.
 
-Named feeder picks travel on the card as `chain_pick`, `pick_digest` and
-`pick_sender_host`. The receiving computer requires the forwarded authorization,
-one item, and the exact placement branch and pinned step configuration. A pick
-that carries its own claim epochs is refused. Before taking either admission lock or claiming, the
-launcher resolves the base ref under its work deadline. The placed launcher
-checks that commit against the Keeper admission and uses the new run ID when
-it writes `chain/pick.json` before publishing the run. A replay compares the
-saved pick, authorization, checkout and pinned commit to the incoming values.
-A new placement branch at the same commit can recover the existing registration. The
-supplied brief stays bound to the pick digest. When the
-runner renders the writer's instructions, it uses the run owner's status file.
-The feeder settles a lost start reply from the owner's lifecycle page. The
-starter's PID records registration ownership until the supervisor takes over.
+The local feeder puts `chain_pick` and `pick_digest` on a named batch card.
+The launcher checks the sealed local dispatch, one-item roster, exact step configuration
+and brief before taking a claim. It refuses supplied claim epochs. The local launcher
+matches the pinned commit and selected revision to the Keeper admission and writes
+`chain/pick.json` under the run ID before publishing the run.
+The supervisor renders instructions with the local run's status file. The feeder
+settles a lost start reply from the local run journal. The starter's PID records
+registration ownership until the supervisor takes over.
 The first receipt includes the session recipient and wait command. Its branches,
 paths and commit identities remain exact while credentials are masked.
 The `lane-admit` verb receives batch registration in a `launch` object. The
@@ -77,4 +73,4 @@ startup cancellation keeps its terminal receipt and stops further startup writes
 A change to a run's chain records advances the run list cursor even when the
 run projection is unchanged.
 
-A queued native batch checks ownership and records its roster before waiting for capacity. The supervisor must claim ownership before the stored monotonic work cutoff for the current boot. Rollback stops and reaps a child that failed to take ownership even if the admission lock remains busy. A running launch reply uses `base_admitted: true` to say the Rust supervisor owns the base check, while the saved run tracks actual base admission and execution.
+A queued native batch checks ownership and records its roster before waiting for capacity. The journal checks the stored monotonic work cutoff for the current boot before publishing supervisor ownership. Rollback stops and reaps a child that failed to take ownership even if the admission lock remains busy. A running launch reply uses `base_admitted: true` to say the Rust supervisor owns the base check, while the saved run tracks actual base admission and execution. Claim maintenance checks the current owner under the supervisor lock before releasing epochs for an ended run.

@@ -1,10 +1,9 @@
-The feeder keeps one revision-bound trial pick. A named dispatch counts toward the hourly limit, and the placed launcher verifies that revision and records the pick and its start authorization before publishing the writer run.
+The feeder keeps one revision-bound trial pick. A named dispatch counts toward the hourly limit, and the local launcher verifies that revision and records the pick and its start authorization before publishing the writer run.
 Pick recovery permits one retry after an owner-recorded unstarted run and completes an interrupted withdrawal before retrying an unsent dispatch. Headings inside list items leave open specification questions visible to the admission check.
 A trial pick can retry after Keeper returns its claim and the selected inputs still agree. The feeder saves definitive launch refusals before checking the owner pages.
 The launcher checks a trial pick's Keeper inputs before and after claiming. Admission accepts exactly one item when the batch steps match the stored pick, including when related items are ready. The feeder records one launch result per dispatch across settlement retries.
-A forwarded pick can recover its registration through a new placement branch at the authorized commit. Expired or settled local picks stop blocking unrelated forwarded dispatches.
-The forwarding computer verifies the stored dispatch. The receiving computer checks the sender, dispatch ID and exact placement branch against the carried pick. The launcher resolves the base within its deadline before locks and claims and uses the saved values for replay.
-The native supervisor renders a picked writer's report path from the receiving run directory.
-The trial launch uses native batch registration and counts the writer as started once its supervisor takes ownership. Partial forwarded pick cards and picks carrying their own claim epochs are refused.
-Trial proposal slots go to eligible items. Named dispatches log the automatic-start setting, book before the send boundary, and unwind interrupted preparations. Owner recovery checks all pages within the feeder deadline. A verified unstarted supervisor releases its token estimate.
+The native supervisor renders a picked writer's report path from the local run directory.
+The trial launch uses native batch registration and counts the writer as started once its supervisor takes ownership. Partial pick cards and picks carrying their own claim epochs are refused.
+Trial proposal slots go to eligible items. Named dispatches log the automatic-start setting, book before the send boundary, and unwind interrupted preparations. Recovery checks local journal pages within the feeder deadline. A verified unstarted supervisor releases its token estimate.
 The feeder rechecks the stop file after sealing a named dispatch and withdraws the stored attempt after a seal error that leaves a receipt. A changed writer route supersedes the waiting pick in the same tick.
+The start requires a pick from the local feeder store. A batch assigned to another computer is refused before SSH or claim. A repeat start of a pick that already started is refused.

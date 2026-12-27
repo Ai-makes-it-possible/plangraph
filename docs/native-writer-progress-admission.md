@@ -11,16 +11,16 @@ native-spawner implement runs with an item identity.
 Native Codex lane admission derives the writer roster from the launch card and
 brief. If both lack an item, it refuses the launch even when the spawning process
 has `PLANGRAPH_SPAWN_ITEM` set.
-A placed batch that takes its own claim records its revision from the live Keeper snapshot's
+A local batch that takes its own claim records its revision from the live Keeper snapshot's
 `updated_at` after verifying the claimant, epoch and lease in that snapshot.
 The admission records the epochs the launcher acquired and reserves time to return
-them before its caller's deadline. Cards with a nonempty map of positive `claim_epochs`
+them before its caller's deadline. A foreign placement refuses before acquiring a claim. Cards with a nonempty map of positive `claim_epochs`
 use the existing lane guard and retain responsibility for their leases.
 
 A named [feeder pick](writer-feeder.md#starting-a-trial-pick) carries the pick
-receipt and its digest through placement. The owner validates the digest, brief,
-roster and batch steps and resolves the checkout ref before taking an admission
-lock. It refuses a stale pick before calling Keeper to claim
+receipt and its digest to the local launcher. The launcher matches the receipt to
+the sealed dispatch in the feeder store and checks the digest, brief, roster and
+batch steps before taking an admission lock. It refuses a stale pick before calling Keeper to claim
 the item. Keeper advances `updated_at` on a claim, so the owner compares the
 selected inputs across the claim and verifies any intervening events. An edit
 during the claim returns the launcher's epoch and names the item. Native registration writes the run's
@@ -195,10 +195,12 @@ Lane checks bound Git branch reads to ten seconds per command or the remaining r
 For a batch launch, lane and Keeper admission precede the locked host capacity check and journaled start. The native writer
 supervisor (manual resume included) and the fleet launch claim every key; the
 Keeper's compare-and-set lets one of two starts win, on one host or two. The refusal
-names the item, claiming login, epoch and lease. A concurrent batch claim without a run receipt says `run not known yet`. A key
-the Keeper cannot claim (not open, unfinished dependencies, unknown) starts
-unclaimed; any other refusal or an unreadable answer refuses, override or not. A
-request that curl ends before it has read its header counts as unanswered as well.
+names the item, claiming login, epoch and lease. A concurrent batch claim without a run receipt says `run not known yet`.
+An ordinary writer may start unclaimed when the Keeper cannot claim a key (not
+open, unfinished dependencies, unknown). Batch admission refuses that start and returns
+any grants the launcher already took. Any other refusal or an unreadable answer
+refuses, override or not. A request that curl ends before it reads the header
+counts as unanswered as well.
 
 For a named feeder retry after an unstarted run, the placed host checks the
 selected Keeper inputs against the open item before that host claims it again.

@@ -109,7 +109,7 @@ with inbox_lock(pathlib.Path(sys.argv[1]) / 'native-writer-admission'):
         admission.stdin.take().unwrap(),
         "{}",
         json!({"card":{"repo":repo.path(),"push_ref":"refs/heads/lane/locked","batch_steps":batch},
-            "prompt":"Plan item: demo:ONE","launch":{"record":{"run_id":"run-locked"},"places":0}})
+            "prompt":"Plan item: demo:ONE","launch":{"record":{"run_id":"run-locked"},"places":0,"admission_until":super::local_cutoff(180.0)}})
     )
     .unwrap();
     std::thread::sleep(Duration::from_millis(300));
@@ -191,7 +191,7 @@ fn batch_registration_times_out_a_hanging_git_read() {
         "{}",
         json!({"card":{"repo":repo.path(),"batch_steps":{}},"prompt":"Plan item: demo:ONE",
         "launch":{"record":{"run_id":"run-timeout"},"places":1,
-            "admission_until":pg_worker_core::run::finalize::now()+65.0}})
+            "admission_until":super::local_cutoff(65.0)}})
     )
     .unwrap();
     std::io::Seek::rewind(&mut input).unwrap();
@@ -210,222 +210,6 @@ fn batch_registration_times_out_a_hanging_git_read() {
     assert!(!output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("writer admission timed out"));
     assert!(!state.path().join("runs/run-timeout/record.json").exists());
-}
-
-/// Forwarded registration counts connection time and never uses the dispatcher's wall clock.
-#[test]
-fn forwarded_batch_uses_the_target_monotonic_budget() {
-    use pg_worker_core::executable_test_support::write_script;
-    use std::os::unix::ffi::OsStringExt;
-    for (skew, slow, budget, starts) in [
-        (-70, false, Some("90"), true),
-        (70, false, Some("90"), true),
-        (-70, true, Some("56"), false),
-        (70, true, Some("56"), false),
-        (0, false, None, false),
-        (0, false, Some("invalid"), false),
-        (0, false, Some("-1"), false),
-        (0, false, Some("181"), false),
-    ] {
-        let state = tempfile::tempdir().unwrap();
-        let state = state.path();
-        let repo = pg_worker_core::git_test_support::main_checkout();
-        let batch = keeper_batch(state, repo.path());
-        let wall = pg_worker_core::run::finalize::now() + f64::from(skew);
-        let target = json!({"card":{"repo":repo.path(),"batch_steps":batch,
-            "push_ref":"refs/heads/lane/skew"},"prompt":"Plan item: demo:SKEW",
-            "launch":{"start":true,"starter_pid":314159,"places":1,"admission_until":wall+65.0,
-            "record":{"run_id":"run-forwarded","run_kind":"native-codex","role":"implement",
-                "status":"running","repo":repo.path(),"started":wall}}});
-        write_script(
-            state,
-            "ssh",
-            r#"#!/bin/sh
-case "$7" in cat\ *) exec sh -c "$7";; esac
-test "$FIXTURE_SLOW" = 0 || sleep 2
-touch "$PG_TOKEN_FILE.connected"
-exec sh -c "$7"
-"#,
-        );
-        write_script(
-            state,
-            "fixture-launch",
-            r#"#!/bin/sh
-printf 'BEGIN\n'
-sed "s/\"starter_pid\":314159/\"starter_pid\":$$/" "$FIXTURE_TARGET" > "$PG_TOKEN_FILE.launch"
-if "$FIXTURE_SPAWND" lane-admit --state "$FIXTURE_STATE" < "$PG_TOKEN_FILE.launch" > "$PG_TOKEN_FILE.reply" 2>"$PG_TOKEN_FILE.refusal"; then
-    printf '{"run_id":"run-forwarded","status":"running"}\n'
-else
-    printf '{"run_id":"run-forwarded","status":"refused"}\n'
-fi
-printf 'END\n'
-"#,
-        );
-        std::fs::write(state.join("request"), target.to_string()).unwrap();
-        let mut request = json!({"alias":"fixture",
-            "command":format!("PG_SPAWND_BATCH_RUN_ID=run-forwarded PG_SPAWND_BATCH_ADAPTER_UNTIL={} fixture-launch",budget.unwrap_or("")),
-            "step":{"env":{"PG_SPAWND_BATCH_RUN_ID":"run-forwarded"},"receipt":{"begin":"BEGIN","end":"END"}}});
-        if let Some(budget) = budget {
-            request["step"]["env"]["PG_SPAWND_BATCH_ADAPTER_UNTIL"] = json!(budget);
-        }
-        let mut command = Command::new(binary::spawnd());
-        local_lane_environment(&mut command);
-        keeper_environment(&mut command, state, "demo:SKEW");
-        let mut child = command
-            .args(["lane-admit", "--forward"])
-            .env("FIXTURE_SPAWND", binary::spawnd())
-            .env("FIXTURE_STATE", state)
-            .env("FIXTURE_TARGET", state.join("request"))
-            .env("FIXTURE_SLOW", if slow { "1" } else { "0" })
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(request.to_string().as_bytes())
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let output = String::from_utf8(output.stdout).unwrap();
-        let reply: Value = serde_json::from_str(output.lines().nth(1).unwrap()).unwrap();
-        let path = state.join("runs/run-forwarded/record.json");
-        assert_eq!(
-            path.exists(),
-            starts,
-            "skew={skew}, budget={budget:?}: {reply}"
-        );
-        if starts {
-            let row = pg_spawnd::record_file::read_json(&path).unwrap();
-            assert_eq!(row["started"], target["launch"]["record"]["started"]);
-            assert_ne!(
-                row["registration_starter_pid"], row["supervisor_pid"],
-                "{row}"
-            );
-        } else {
-            assert_eq!(reply["status"], "refused", "{reply}");
-            assert!(!state.join("token.claimed").exists());
-            if slow {
-                assert!(state.join("token.connected").is_file());
-                assert!(std::fs::read_to_string(state.join("token.refusal"))
-                    .unwrap()
-                    .contains("writer admission timed out"));
-            }
-        }
-    }
-    // A forwarded identity or budget must never fall back to the local default.
-    let state = tempfile::tempdir().unwrap();
-    let repo = pg_worker_core::git_test_support::main_checkout();
-    let batch = keeper_batch(state.path(), repo.path());
-    for (forwarded_id, budget) in [
-        (true, None),
-        (true, Some(std::ffi::OsString::from_vec(vec![0xff]))),
-        (false, Some("90".into())),
-        (false, Some("broken".into())),
-    ] {
-        let result = super::lane_request_with(
-            state.path(),
-            json!({"card":{"repo":repo.path(),"batch_steps":batch,"push_ref":"refs/heads/lane/skew"},
-                "prompt":"Plan item: demo:SKEW","launch":{"start":true,"starter_pid":std::process::id(),
-                    "record":{"run_id":"run-forwarded","run_kind":"native-codex","role":"implement",
-                        "status":"running","repo":repo.path()},"places":1}}),
-            |command| {
-                keeper_environment(command, state.path(), "demo:SKEW");
-                command.env_remove("PG_SPAWND_BATCH_RUN_ID");
-                if forwarded_id {
-                    command.env("PG_SPAWND_BATCH_RUN_ID", "run-forwarded");
-                }
-                if let Some(budget) = budget {
-                    command.env("PG_SPAWND_BATCH_ADAPTER_UNTIL", budget);
-                } else {
-                    command.env_remove("PG_SPAWND_BATCH_ADAPTER_UNTIL");
-                }
-            },
-        );
-        assert_eq!(result.unwrap_err(), "writer admission timed out");
-        assert!(!state.path().join("runs").exists());
-        assert!(!state.path().join("token.claimed").exists());
-    }
-}
-
-/// Run the forwarding verb with a scripted clock probe and detect any writer launch.
-fn probe_forwarded_budget(budget: &str, probe: &str) -> (Value, bool, Duration) {
-    let state = tempfile::tempdir().unwrap();
-    pg_worker_core::executable_test_support::write_script(
-        state.path(),
-        "ssh",
-        &format!("#!/bin/sh\ncase \"$7\" in\ncat\\ *) touch \"$PG_TOKEN_FILE.probed\"; {probe};;\n*) touch \"$PG_TOKEN_FILE.launched\";;\nesac\n"),
-    );
-    let request = json!({"alias":"fixture",
-        "command":format!("PG_SPAWND_BATCH_ADAPTER_UNTIL={budget} fixture-launch"),
-        "step":{"env":{"PG_SPAWND_BATCH_RUN_ID":"run-forwarded","PG_SPAWND_BATCH_ADAPTER_UNTIL":budget},
-            "receipt":{"begin":"BEGIN","end":"END"}}});
-    let mut input = tempfile::tempfile().unwrap();
-    write!(input, "{request}").unwrap();
-    std::io::Seek::rewind(&mut input).unwrap();
-    let mut command = Command::new(binary::spawnd());
-    keeper_environment(&mut command, state.path(), "demo:SKEW");
-    let started = std::time::Instant::now();
-    let output = pg_worker_core::host_command::capture_with_stdin(
-        command.args(["lane-admit", "--forward"]).stdin(input),
-        started + Duration::from_secs(10),
-    )
-    .unwrap();
-    let elapsed = started.elapsed();
-    assert!(output.status.success(), "{output:?}");
-    assert!(!state.path().join("token.launched").exists());
-    let text = String::from_utf8(output.stdout).unwrap();
-    let receipt = text
-        .strip_prefix("BEGIN\n")
-        .unwrap()
-        .strip_suffix("\nEND\n")
-        .unwrap();
-    (
-        serde_json::from_str(receipt).unwrap(),
-        state.path().join("token.probed").exists(),
-        elapsed,
-    )
-}
-
-/// A refused probe or unreadable answer leaves plenty of admission time but sends no launch.
-#[test]
-fn forward_reports_probe_failure_with_time_left() {
-    for (probe, reason) in [
-        ("exit 255", "remote_admission_probe_failed"),
-        ("printf 'broken\\n'", "remote_admission_probe_unreadable"),
-    ] {
-        let (receipt, probed, _) = probe_forwarded_budget("90", probe);
-        assert!(probed);
-        assert_eq!(receipt["status"], "failed", "{receipt}");
-        assert_eq!(receipt["reason"], reason);
-        assert!(receipt["receipt_outstanding"].is_null());
-    }
-}
-
-/// An exhausted admission cutoff sends neither a probe nor a writer launch.
-#[test]
-fn forward_reports_an_exhausted_admission_budget() {
-    let (receipt, probed, _) = probe_forwarded_budget("0", "exit 255");
-    assert!(!probed);
-    assert_eq!(receipt["status"], "refused");
-    assert_eq!(receipt["reason"], "base_admission_timeout");
-}
-
-/// With a 12-second input, the receipt reserves leave 2 seconds for the SSH probe.
-#[test]
-fn forward_bounds_a_hanging_probe_by_the_remaining_budget() {
-    let (receipt, probed, elapsed) = probe_forwarded_budget("12", "exec sleep 30");
-    assert!(probed, "the hanging probe must start");
-    assert!(
-        elapsed < Duration::from_millis(3500),
-        "probe exceeded the remaining budget and tolerance: {elapsed:?}"
-    );
-    assert_eq!(receipt["run_id"], "run-forwarded");
-    assert_eq!(receipt["status"], "refused");
-    assert_eq!(receipt["reason"], "base_admission_timeout");
 }
 
 /// Standalone lane checks bound the branch lookup without an admission deadline.
@@ -472,7 +256,7 @@ fn start_true_hands_off_or_returns_the_stored_rollback() {
         let request = json!({
             "card":{"repo":repo.path(),"push_ref":format!("refs/heads/lane/{}", item.split_once(':').unwrap().1),"batch_steps":batch},
             "prompt":format!("Plan item: {item}"),
-            "launch":{"start":true,"starter_pid":std::process::id(),"places":3,
+            "launch":{"start":true,"starter_pid":std::process::id(),"places":3,"admission_until":super::local_cutoff(180.0),
                 "profile":{"project_writer_places":{"demo":1}},
                 "record":{"run_id":id,"run_kind":"native-codex","role":"implement",
                     "status":"running","repo":repo.path(),"started":pg_worker_core::run::finalize::now()}},
@@ -682,8 +466,6 @@ with patch.object(base_fresh, 'ADMISSION_TIMEOUT', 20), \
         .env("PLANGRAPH_HOST_NAME", "fixture-host")
         .env("HOME", state)
         .env("XDG_CONFIG_HOME", state.join("config"))
-        .env_remove("PG_SPAWND_BATCH_ADAPTER_UNTIL")
-        .env_remove("PG_SPAWND_BATCH_RUN_ID")
         .current_dir(repo.path());
     if wait {
         spawn.arg("--wait=12");
@@ -853,7 +635,7 @@ printf '%s' '{"batch_exception":{"reason":"owner_incident","decision_id":"D-9"},
             state.path(),
             json!({"prompt":prompt,"card":{"repo":repo.path(),"batch_exception":exception,"lane_admitted":marker,
                 "push_ref":"refs/heads/lane/incident","batch_steps":batch},
-            "launch":{"places":1,"record":{"run_id":run,"run_kind":"native-codex","role":"implement","status":"running"}}}),
+            "launch":{"places":1,"admission_until":super::local_cutoff(180.0),"record":{"run_id":run,"run_kind":"native-codex","role":"implement","status":"running"}}}),
             |command| {
                 keeper_environment(command, state.path(), "demo:INCIDENT");
             },
@@ -884,7 +666,7 @@ fn owner_incident_timeout_leaves_no_writer_or_claim() {
         state,
         json!({"prompt":"Plan item: demo:INCIDENT","card":{"repo":repo.path(),
             "batch_exception":{"reason":"owner_incident","decision_id":"D-9"},"batch_steps":batch,
-            "push_ref":"refs/heads/lane/incident"},"launch":{"places":1,"admission_until":pg_worker_core::run::finalize::now()+63.0,
+            "push_ref":"refs/heads/lane/incident"},"launch":{"places":1,"admission_until":super::local_cutoff(63.0),
             "record":{"run_id":"run-incident","run_kind":"native-codex","role":"implement","status":"running"}}}),
         |command| keeper_environment(command, state, "demo:INCIDENT"),
     )

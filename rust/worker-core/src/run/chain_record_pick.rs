@@ -1,10 +1,20 @@
-//! Stable feeder pick identity and placed-run authorization.
+//! Stable feeder pick identity and local start authorization.
 
 use super::{nonblank, validate, Item, Pick, Receipt};
-use crate::workspace_resolver::resolve_commit_sha_before;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{io, path::Path, time::Instant};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
+
+pub const PICK_NOT_STORED: &str = "This pick is not stored on this computer.";
+pub const PICK_REASON: &str = "eligible batch selected by the feeder";
+
+/// Locate the feeder's private store, shared by selection and launch admission.
+pub fn feeder_pick_state(home: &Path) -> PathBuf {
+    home.join(".local/state/plangraph/feeder")
+}
 
 impl Pick {
     /// Fingerprint the Keeper inputs to selection and the brief across claim and return.
@@ -57,7 +67,7 @@ impl Pick {
 impl Receipt<Pick> {
     /// Read a named pick and verify its card pins without opening the checkout.
     pub fn from_batch_card(card: &Value) -> Result<Option<Self>, String> {
-        if ["chain_pick", "pick_digest", "pick_sender_host"]
+        if ["chain_pick", "pick_digest"]
             .into_iter()
             .all(|field| card.get(field).is_none())
         {
@@ -94,9 +104,6 @@ impl Receipt<Pick> {
         if card["pick_digest"] != self.pick_digest() {
             return Err("pick digest differs from chain_pick".into());
         }
-        if !card["pick_sender_host"].as_str().is_some_and(nonblank) {
-            return Err("missing pick sender host".into());
-        }
         if !card["claim_epochs"].is_null()
             && !card["claim_epochs"]
                 .as_object()
@@ -118,27 +125,40 @@ impl Receipt<Pick> {
         {
             return Err("pick batch steps differ from the saved pick".into());
         }
-        steps["base"].as_str().ok_or("missing pick batch base")?;
-        card["base_ref"].as_str().ok_or("missing pick base ref")?;
+        if !steps["base"].is_string() || card["base_ref"] != steps["base"] {
+            return Err("pick base ref differs from the pinned commit".into());
+        }
         card["repo"].as_str().ok_or("missing pick checkout")?;
         Ok(())
     }
 
-    /// Resolve the incoming checkout ref and return the commit it proves for this launch.
-    pub fn resolve_batch_base(card: &Value, work: Option<Instant>) -> Result<String, String> {
-        let reference = card["base_ref"].as_str().ok_or("missing pick base ref")?;
-        let repo = card["repo"].as_str().ok_or("missing pick checkout")?;
-        let resolved =
-            resolve_commit_sha_before(Path::new(repo), reference, work).map_err(|error| {
-                format!("cannot resolve pick base ref in the launch checkout: {error}")
-            })?;
-        if card["batch_steps"]["base"] != resolved {
-            return Err("pick base ref resolves to a different commit".into());
+    /// Require this computer's sealed authorization for a checked pick card.
+    pub fn check_local_dispatch(&self, home: &Path) -> Result<(), String> {
+        let key = &self.common.batch_id;
+        let state = feeder_pick_state(home);
+        let saved = super::read::<Pick>(&state, key)
+            .map_err(|_| "pick receipt unreadable")?
+            .ok_or(PICK_NOT_STORED)?;
+        if saved.common.state != "dispatching" || *self != saved.for_run(key) {
+            return Err("launch card differs from the stored trial pick".into());
         }
-        Ok(resolved)
+        if crate::host_launch::feeder_off(home) {
+            return Err("kill_switch".into());
+        }
+        Ok(())
     }
 
-    /// Identify the immutable pick across the feeder and the placed launcher's receipts.
+    /// Project the feeder's current authorization into the writer run's receipt.
+    pub fn for_run(&self, run: &str) -> Self {
+        let mut receipt = self.clone();
+        receipt.common.writer_run_id = run.into();
+        receipt.common.attempt = 1;
+        receipt.common.state = "picked".into();
+        receipt.common.reason = Some(PICK_REASON.into());
+        receipt
+    }
+
+    /// Identify the immutable pick across the feeder and the local writer's receipts.
     pub fn pick_digest(&self) -> String {
         let pins = json!([
             self.common.schema,
@@ -163,7 +183,7 @@ impl Receipt<Pick> {
         format!("{:x}", digest.finalize())
     }
 
-    /// Validate the sender's authorization and bind the immutable pick to its placed run.
+    /// Validate the start authorization and bind the immutable pick to its writer run.
     pub fn authorize(&self, run: &str) -> io::Result<Self> {
         validate(self, &self.common.batch_id)?;
         if self.common.state != "picked"

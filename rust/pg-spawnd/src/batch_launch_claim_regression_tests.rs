@@ -61,7 +61,6 @@ esac
         .env("PLANGRAPH_HOST_NAME", "fixture-worker")
         .env("PG_URL", "http://127.0.0.1")
         .env("PG_TOKEN_FILE", path.join("token"))
-        .env_remove(crate::adapter::BATCH_ADAPTER_UNTIL)
         .env_remove("PLANGRAPH_BUILD_MOUNTS")
         .output()
         .unwrap();
@@ -101,6 +100,7 @@ fn card(repo: &Path) -> Value {
 /// Register through the same native lane-admit request the adapter sends.
 fn register(state: &Path, card: &Value, prompt: &str, run: &str) -> Result<Value, String> {
     let request = json!({"card":card,"prompt":prompt,"launch":{"places":4,
+        "admission_until":crate::lane_admit::test_registration_cutoff(),
         "record":{"run_id":run,"status":"running","run_kind":"native-codex","host":"fixture-worker",
             "repo":card["repo"],"role":"implement","started":chrono::Utc::now().timestamp()}}});
     let mut response = Vec::new();

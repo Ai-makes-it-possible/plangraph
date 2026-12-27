@@ -30,6 +30,12 @@ fn local_lane_environment(command: &mut Command) -> &mut Command {
         .env_remove("PG_TOKEN_FILE")
 }
 
+#[cfg(target_os = "linux")]
+#[path = "common/admission_cutoff.rs"]
+mod admission_cutoff;
+#[cfg(target_os = "linux")]
+use admission_cutoff::local_cutoff;
+
 /// The verb as the Python launch boundary calls it: JSON on stdin, the card to register on stdout.
 fn lane_admit(state: &Path, prompt: &str, card: Value) -> Result<Value, String> {
     lane_admit_with(state, prompt, card, |_| {})

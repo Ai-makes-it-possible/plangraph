@@ -2,7 +2,7 @@
 use super::{receipts, selection::Prerequisites, specs};
 use chrono::{DateTime, Duration, Utc};
 use pg_worker_core::run::{
-    chain_record::{self, Common, Item, Pick, Receipt},
+    chain_record::{self, Common, Item, Pick, Receipt, PICK_NOT_STORED, PICK_REASON as REASON},
     record::{new_run_id, run_dir, valid_run_id},
     record_file::{self, ReadError},
 };
@@ -15,27 +15,10 @@ const CURRENT: &str = "waiting-pick";
 const INPUT: &str = "pick-input.json";
 const ANSWER: &str = "pick-run.json";
 const CURSOR: &str = "pick-admission-cursor.json";
-const REASON: &str = "eligible batch selected by the feeder";
 pub(super) const INELIGIBLE_PROPOSAL: &str = "trial_pick_ineligible";
 pub(super) const PREPARING_DISPATCH: &str = "preparing_dispatch";
 pub(super) const REFUSAL_PENDING_OWNER: &str = "refused_pending_owner";
 pub(super) const WITHDRAWING_DISPATCH: &str = "withdrawing_dispatch";
-
-/// Locate the feeder's private state for trial selection and spawn admission.
-pub(super) fn state_path(home: &Path) -> std::path::PathBuf {
-    home.join(".local/state/plangraph/feeder")
-}
-
-/// Identify an unsettled local pick whose authorization window has not ended.
-pub(super) fn has_current_pick(state: &Path) -> Result<bool, String> {
-    let Some(saved) = current(state)? else {
-        return Ok(false);
-    };
-    let settled = saved.answer(state)?.is_some();
-    Ok(!settled
-        && Utc::now() < saved.receipt.detail.expires
-        && !matches!(saved.receipt.common.state.as_str(), "expired" | "refused"))
-}
 
 pub(super) enum PickFailure {
     Unsent(String),
@@ -53,7 +36,7 @@ pub(super) struct PickAdmission {
 #[derive(Deserialize, Serialize)]
 pub(super) struct OwnerScan {
     attempt: u64,
-    pub cursor: Value,
+    pub cursor: u64,
     pub found: Option<PickAdmission>,
 }
 
@@ -76,7 +59,7 @@ fn read_error(e: ReadError) -> &'static str {
 }
 
 fn file(state: &Path, id: &str, name: &str) -> Result<std::path::PathBuf, String> {
-    Ok(run_dir(state, id).map_err(|_| "unknown_pick")?.join(name))
+    Ok(run_dir(state, id).map_err(|_| PICK_NOT_STORED)?.join(name))
 }
 
 fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
@@ -455,12 +438,7 @@ impl Saved {
     }
 
     pub(super) fn record_for_run(&self, run: &str) -> Receipt<Pick> {
-        let mut receipt = self.receipt.clone();
-        receipt.common.writer_run_id = run.into();
-        receipt.common.attempt = 1;
-        receipt.common.state = "picked".into();
-        receipt.common.reason = Some(REASON.into());
-        receipt
+        self.receipt.for_run(run)
     }
 
     pub(super) fn answer(&self, state: &Path) -> Result<Option<Value>, String> {
@@ -491,19 +469,19 @@ impl Saved {
     /// Resume only a scan that saved evidence and cursor together for this attempt.
     pub(super) fn owner_scan(&self, state: &Path) -> Result<OwnerScan, String> {
         let attempt = self.receipt.common.attempt;
+        // Fleet cursors from older receipts restart at the beginning of the local journal.
         match record_file::read_json(&file(state, self.id(), CURSOR)?) {
-            Ok(row) if row["attempt"] == attempt => {
+            Ok(row) if row["attempt"] == attempt && !row["cursor"].is_object() => {
                 if row.get("found").is_none() {
                     return Err("pick admission cursor unreadable".into());
                 }
                 serde_json::from_value::<OwnerScan>(row)
                     .ok()
-                    .filter(|scan| scan.cursor.is_object())
                     .ok_or_else(|| "pick admission cursor unreadable".into())
             }
             Ok(_) | Err(ReadError::Missing) => Ok(OwnerScan {
                 attempt,
-                cursor: json!({}),
+                cursor: 0,
                 found: None,
             }),
             Err(ReadError::Invalid) => Err("pick admission cursor unreadable".into()),

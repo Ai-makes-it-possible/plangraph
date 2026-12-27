@@ -697,15 +697,12 @@ def remote_spawn(name, host, card, prompt, options, *, automatic=False, checkout
         raise RemoteRefusal(refusal)
     alias = host['ssh']
     checkout = target_checkout(host, card)
-    batch = card.get('run_kind') == 'native-codex' and isinstance(card.get('batch_steps'), dict) and card.get('claim_epochs') in (None, {}) and (host.get('wsl_distro') or host_config(registry_caps(), name).get('os') == 'linux')
     def ssh(command, *, binary=False, steps=None, plan=None, **kwargs):
         """Run a script on the host's login shell, or a step plan where no shell exists (WSL)."""
         encoding = {} if binary else {'text': True, 'encoding': 'utf-8', 'errors': 'replace'}
         remote, body = invocation(host, command, steps, **(plan or {}))
         if body is not None:
             kwargs['input'] = body if binary else body.decode('utf-8')
-        if batch and steps and ('receipt' in steps[0] or (plan or {}).get('keep_going')):
-            return subprocess.run([__import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'lane-admit', '--forward'], input=json.dumps(dict(alias=alias, command=remote, body=kwargs.get('input'), step=steps[0])), capture_output=True, **encoding)
         return subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5',
                                '--', alias, remote], capture_output=True,
                               timeout=165, **encoding, **kwargs)
@@ -820,7 +817,6 @@ def remote_spawn(name, host, card, prompt, options, *, automatic=False, checkout
             env['PLANGRAPH_REVIEW_BUNDLE_INPUT'] = json.dumps(dict(
                 bundle_proof, directory=directory, repo=checkout,
                 base=diff['base'], head=diff['head']))
-        if batch: env.update(PG_SPAWND_BATCH_RUN_ID='run-' + nonce, PG_SPAWND_BATCH_ADAPTER_UNTIL=str(ADMISSION_TIMEOUT - (time.monotonic() - started if (started := ADMISSION_STARTED.get()) is not None else 0)))
         assignments = ' '.join(f'{key}={q(value)}' for key, value in env.items())
         commands.append('{ ' + assignments + ' ' + spawn
                         + "; rc=$?; printf '\n%s\n' " + q(end) + ' ; exit "$rc"; }')
@@ -886,7 +882,7 @@ def native_repo(card):
     return Path(repo).resolve()
 
 
-def lane_admit(service, card, prompt):
+def lane_admit(service, card, prompt, **placement):
     """Admit the launch against this host's run records; return the card to register.
 
     The one door of the lane guard: every native launch that runs here (MCP, CLI, a forwarded
@@ -895,7 +891,7 @@ def lane_admit(service, card, prompt):
     from plangraph.fleet_snapshot import _projection_binary
     from plangraph.routing_errors import SpawnRefused
     done = subprocess.run([_projection_binary(), 'lane-admit', '--state', str(service.state)],
-                          input=json.dumps(dict(prompt=prompt, card=card)).encode(),
+                          input=json.dumps(dict(prompt=prompt, card=card, **placement)).encode(),
                           capture_output=True, timeout=60)
     if done.returncode:
         raise SpawnRefused(done.stderr.decode(errors='replace').strip() or 'lane admission failed')
@@ -986,8 +982,7 @@ async def native_spawn(self, card, options):
     if controller:
         profile = dict(profile, orchestration_only=True)
     places = local_writer_places(profile)
-    if batch:
-        launched = await asyncio.to_thread(subprocess.run, [binary, 'lane-admit', '--state', str(self.state)], input=json.dumps(dict(card=card, prompt=options.get('prompt', ''), launch=dict(record=record, profile=profile, places=places, cargo_build=CARGO_BUILD.get(), start=True, starter_pid=os.getpid(), wait_seconds=options.get('wait_seconds'), admission_until=time.time() + ADMISSION_TIMEOUT - (time.monotonic() - (time.monotonic() if options.get('_writer_queue') else ADMISSION_STARTED.get() or time.monotonic()))))), capture_output=True, text=True, encoding='utf-8', errors='replace', env=cargo_child_env(os.environ))
+    if batch and (launched := await asyncio.to_thread(subprocess.run, [binary, 'lane-admit', '--state', str(self.state)], input=json.dumps(dict(card=card, prompt=options.get('prompt', ''), launch=dict(record=record, profile=profile, places=places, cargo_build=CARGO_BUILD.get(), start=True, starter_pid=os.getpid(), wait_seconds=options.get('wait_seconds'), admission_until=ADMISSION_TIMEOUT + (time.monotonic() if options.get('_writer_queue') else ADMISSION_STARTED.get() or time.monotonic())))), capture_output=True, text=True, encoding='utf-8', errors='replace', env=cargo_child_env(os.environ))):
         if launched.returncode: raise (WriterPlaceUnavailable if launched.returncode == 3 else SpawnRefused)(launched.stderr.strip())
         return record if (record := json.loads(launched.stdout)['registration'][0]) and options.get('wait_seconds') is not None else await self.wait(record['run_id'])
     # The target's run records are authoritative. Readiness is only a placement hint.
@@ -1088,7 +1083,7 @@ def main(argv=None):
             card = json.loads(Path(args.card).read_text())
         except (OSError, ValueError):
             card = None  # Local CLI owns malformed input diagnostics.
-        if (card or {}).get('run_kind') == 'native-codex':
+        if (card or {}).get('run_kind') == 'native-codex' or 'batch_steps' in (card or {}):
             return cli.main([*local, Path(args.prompt).read_text(), *options])
         from .prompt_input import resolve_cwd
         cwd = resolve_cwd(args.cwd, card)

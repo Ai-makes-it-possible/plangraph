@@ -91,6 +91,14 @@ fn refuses_pick(feeder: &Feeder, id: &str, reason: &str) {
     assert!(!feeder.at("claims").exists(), "{row}");
 }
 
+#[test]
+fn a_pick_missing_from_this_computer_is_refused() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    fs::remove_file(feeder.at(&pick_path(&id))).unwrap();
+    refuses_pick(&feeder, &id, "This pick is not stored on this computer.");
+}
+
 fn pick_path(id: &str) -> String {
     format!("{STATE}/runs/{id}/chain/pick.json")
 }
@@ -218,7 +226,11 @@ fn a_secret_item_is_never_picked() {
 #[test]
 fn explicit_pick_refusals_name_the_gate() {
     let feeder = trial_feeder();
-    refuses_pick(&feeder, "run-unknown", "unknown_pick");
+    refuses_pick(
+        &feeder,
+        "run-unknown",
+        "This pick is not stored on this computer.",
+    );
     for (tag, reason) in [
         ("secrets", "touches_secrets"),
         ("auth", "touches_access"),

@@ -1,4 +1,4 @@
-//! Recover a pick's admission from the existing run-owner lifecycle feed.
+//! Recover a pick's admission from the local spawner lifecycle journal.
 use super::*;
 use crate::feeder::{
     picks::{PickAdmission, Saved},
@@ -12,7 +12,7 @@ use pg_worker_core::run::{
 };
 
 impl<T: Transport> Adapters<'_, T> {
-    /// Confirm a local reply against the same owner receipts used across the fleet.
+    /// Confirm a local reply against the local owner receipts.
     pub(in crate::feeder) fn local_pick_admission(
         &self,
         state: &Path,
@@ -38,50 +38,44 @@ impl<T: Transport> Adapters<'_, T> {
         admission(&row, pick)
     }
 
-    /// Scan every owner before accepting a match, within the remaining feeder deadline.
+    /// Scan the local journal before accepting a match, within the feeder deadline.
     pub(in crate::feeder) fn recover_pick(
         &self,
+        state: &Path,
         pick: &Saved,
     ) -> Result<Option<PickAdmission>, String> {
         let cap = Instant::now() + Duration::from_secs(30);
         let end = source_deadline().map_or(cap, |hard| hard.min(cap));
         let mut scan = pick.owner_scan(&self.state)?;
         loop {
-            let mut cmd = python(self.env, &self.repo);
-            cmd.args(["-m", "plangraph.spawner.cli", "runs", "--changed-since"])
+            let mut cmd = Command::new("pg-spawnd");
+            cmd.envs(self.env)
+                .env("PLANGRAPH_SPAWN_STATE", state)
+                .args(["runs", "--changed-since"])
                 .arg(scan.cursor.to_string());
             let page =
                 output_before(&mut cmd, Some(end)).map_err(|_| "pick_admission_unavailable")?;
-            let hosts = page["hosts"]
-                .as_object()
+            let rows = page["rows"]
+                .as_array()
                 .ok_or("pick_admission_unavailable")?;
-            for host in std::iter::once(&page["local"]).chain(hosts.values()) {
-                if host.get("error").is_some() {
-                    return Err("pick_admission_unavailable".into());
-                }
-                for row in host["rows"].as_array().into_iter().flatten() {
-                    if let Some(result) = admission(row, pick)? {
-                        if scan.found.as_ref().is_some_and(|old| old != &result) {
-                            return Err("pick_admission_conflict".into());
-                        }
-                        scan.found = Some(result);
+            for row in rows {
+                if let Some(result) = admission(row, pick)? {
+                    if scan.found.as_ref().is_some_and(|old| old != &result) {
+                        return Err("pick_admission_conflict".into());
                     }
+                    scan.found = Some(result);
                 }
             }
             if Instant::now() >= end {
                 return Err("pick_admission_unavailable".into());
             }
-            if !std::iter::once(&page["local"])
-                .chain(hosts.values())
-                .any(|page| page["more"] == true)
-            {
+            if page["more"] == false {
                 return Ok(scan.found);
             }
-            let next = &page["next_cursor"];
-            if !next.is_object() || next == &scan.cursor {
-                return Err("pick_admission_unavailable".into());
-            }
-            scan.cursor = next.clone();
+            scan.cursor = page["next_cursor"]
+                .as_u64()
+                .filter(|next| *next > scan.cursor)
+                .ok_or("pick_admission_unavailable")?;
             pick.save_owner_scan(&self.state, &scan)?;
         }
     }

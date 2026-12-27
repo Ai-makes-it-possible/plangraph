@@ -59,6 +59,10 @@ metadata. Process and host measurements come from the owning observation.
 ## Owner projection
 
 A replay receipt can point to a native run that only its target has recorded. A wait binds that continuation to the parent receipt’s target and uses the same owner projection.
+When the final launch reply is lost, `ps` shows the relay's send time until the
+origin receives the target's run record. Owner projection accepts the target's
+start time even if its clock is behind the relay's. A failed clock probe leaves
+the dispatcher free to try the next host or settle the request locally.
 
 The serving daemon advances each host's cursor in
 `run-lifecycle/owner-projection.json`. A contiguous page can contain malformed
@@ -71,8 +75,7 @@ An immediate result can show `unknown` until the daemon publishes a valid page.
 A standalone query uses its own cursor within a 15-second ceiling. The daemon
 waits for the polling lock, then leaves 5 seconds between rounds with an open
 run and 25 seconds when its records and projection are idle. An in-process
-wait for an unsettled run wakes the daemon poller immediately. Concurrent waits
-can share a continuation binding within their own wait budgets.
+wait for an unsettled run wakes the daemon poller immediately.
 Origin receipts remain quarantined while awaiting valid owner evidence.
 For native writers and explicitly bound overflow receipts, the result reader
 and daemon fetch the full receipt before saving its end, including review
@@ -88,12 +91,11 @@ same page for the next poll. A changed chain receipt advances the owner journal
 even if the run status is unchanged.
 For a native writer, the owner page exposes `supervisor_started` once the
 supervisor has published its PID. Pick recovery uses that evidence with the
-owner's `pick.json` and admission receipts to settle a lost launch response.
+local owner's `pick.json` and admission receipts to settle a lost launch response.
 A terminal row with an end time and no supervisor start can identify an
 unstarted dispatch. The next pick authorization records that run's ID in
 `previous_unstarted_run`. The pick receipt binds the batch-step configuration
-and a digest of the selected Keeper inputs. For forwarded picks, admission
-resolves the placed ref to the pinned batch commit in the receiving checkout.
+and a digest of the selected Keeper inputs.
 The retry verifies the saved Keeper inputs
 after the claim was returned using a digest that excludes claim state.
 

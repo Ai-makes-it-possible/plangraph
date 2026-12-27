@@ -9,7 +9,10 @@ use crate::feeder::{
     },
     places, start_record, TICK_DEADLINE_SECS, TICK_LAUNCH_SECS,
 };
-use pg_worker_core::{host_launch::feeder_off, run::chain_record::SUPERVISOR_START_FAILED};
+use pg_worker_core::{
+    host_launch::feeder_off,
+    run::chain_record::{PICK_NOT_STORED, SUPERVISOR_START_FAILED},
+};
 use serde_json::{json, Value};
 use std::{
     path::Path,
@@ -51,10 +54,10 @@ fn start(
     };
     let _deadline = deadlines.install();
     if !pg_worker_core::run::record::valid_run_id(id) || !state.is_dir() {
-        return Err("unknown_pick".into());
+        return Err(PICK_NOT_STORED.into());
     }
     let _guard = picks::lock(state)?;
-    let mut pick = Saved::read(state, id)?.ok_or("unknown_pick")?;
+    let mut pick = Saved::read(state, id)?.ok_or(PICK_NOT_STORED)?;
     if matches!(pick.receipt.common.state.as_str(), "expired" | "refused") {
         return Err(pick
             .receipt
@@ -77,14 +80,14 @@ fn start(
     if let Some(answer) = pick.answer(state)? {
         if answer["owner_receipt_pending"] == true {
             let found = adapter
-                .recover_pick(&pick)?
+                .recover_pick(&spawner, &pick)?
                 .ok_or("pick_admission_pending")?;
             if answer["run_id"] != found.run {
                 return Err("pick_admission_conflict".into());
             }
             return settle(state, &mut pick, found, (o.clock)());
         }
-        return Ok(answer);
+        return Err("This pick has already started.".into());
     }
     if matches!(
         pick.receipt.common.state.as_str(),
@@ -93,11 +96,11 @@ fn start(
         pick.withdraw_unsent(state, (o.clock)())?;
     }
     if pick.receipt.common.state == REFUSAL_PENDING_OWNER {
-        return settle_refusal(state, &adapter, &mut pick, o.clock);
+        return settle_refusal(state, &spawner, &adapter, &mut pick, o.clock);
     }
     if pick.receipt.common.state == "dispatching" {
-        // An absent answer cannot make it safe to ask another computer to start.
-        return match adapter.recover_pick(&pick)? {
+        // A missing reply cannot authorize a second dispatch.
+        return match adapter.recover_pick(&spawner, &pick)? {
             Some(found) => settle(state, &mut pick, found, (o.clock)()),
             None => Err("pick_launch_outcome_unknown".into()),
         };
@@ -139,11 +142,6 @@ fn start(
         .map_err(|_| "start_giver_unavailable")?;
     let giver = giver["name"].as_str().ok_or("start_giver_unavailable")?;
     let mut card = adapter.pick_card(&pick)?;
-    let sender = judged["host"]
-        .as_str()
-        .filter(|host| !host.trim().is_empty())
-        .ok_or("pick_sender_host_unavailable")?;
-    card["pick_sender_host"] = json!(sender);
     check_source()?;
     let at = (o.clock)();
     let status = pick.status_path()?.to_owned();
@@ -172,7 +170,7 @@ fn start(
         }
         Err(PickFailure::Refused(reason)) => {
             pick.remember_refusal(state, &reason)?;
-            return settle_refusal(state, &adapter, &mut pick, o.clock);
+            return settle_refusal(state, &spawner, &adapter, &mut pick, o.clock);
         }
         Err(PickFailure::Uncertain) => return Err("pick_launch_outcome_unknown".into()),
     };
@@ -190,7 +188,7 @@ fn start(
     let found = match found {
         Some(found) => found,
         None => adapter
-            .recover_pick(&pick)?
+            .recover_pick(&spawner, &pick)?
             .ok_or("pick_admission_pending")?,
     };
     if run.is_some_and(|run| found.run != run) {
@@ -202,6 +200,7 @@ fn start(
 /// Reconcile a saved refusal, recording the result before moving the receipt out of recovery.
 fn settle_refusal(
     state: &Path,
+    spawner: &Path,
     adapter: &Adapters<'_, Keeper<'_>>,
     pick: &mut Saved,
     clock: fn() -> i64,
@@ -212,7 +211,7 @@ fn settle_refusal(
         .reason
         .clone()
         .ok_or("pick_state_invalid")?;
-    match adapter.recover_pick(pick) {
+    match adapter.recover_pick(spawner, pick) {
         Ok(Some(found)) => return settle(state, pick, found, clock()),
         Ok(None) => {
             start_record::result(state, clock(), pick.status_path()?, Err(&reason))?;

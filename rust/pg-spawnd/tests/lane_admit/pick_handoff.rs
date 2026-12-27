@@ -1,460 +1,348 @@
-//! Exercise the feeder and the placed receiver with a dropped spawn response.
+//! Start a stored pick through both real commands and the native supervisor.
 use super::*;
-use crate::feeder_safety_support::Feeder;
-use pg_worker_core::executable_test_support::write_executable;
-use std::{env, path::PathBuf};
+use crate::feeder_safety_support::{Feeder, STATE};
+use pg_worker_core::run::record_file::read_json;
+use pyo3::{
+    exceptions::PySystemExit,
+    prelude::*,
+    types::{PyCFunction, PyList},
+};
+use std::{
+    env,
+    ffi::CString,
+    time::{Duration, Instant},
+};
 
-#[path = "pick_handoff_admission.rs"]
-mod admission;
-use admission::{check_origin_pick, check_placed_pick};
-
-const HOST: &str = "fixture-controller";
-const OWNER: &str = "fixture-owner";
+const HOST: &str = "fixture-owner";
 const KEY: &str = "plangraph:AAA-1";
 
-/// Use a synthetic ref with the same suffix length as a placement ref.
-fn placement_ref() -> String {
-    format!("refs/heads/plangraph-placement/{}", "a".repeat(32))
+/// Keep quota and Keeper isolated while the spawner and batch runner execute normally.
+fn local_feeder() -> Feeder {
+    let feeder = Feeder::new(HOST);
+    assert!(git_test_support::command(&feeder.at(""))
+        .args([
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/demo/project"
+        ])
+        .status()
+        .unwrap()
+        .success());
+    fs::create_dir_all(feeder.at("deploy/feeder")).unwrap();
+    feeder.write(
+        "deploy/feeder/policy.toml",
+        fs::read(feeder.at("policy.toml")).unwrap(),
+    );
+    feeder.write("deploy/feeder/house-rules.md", "fixture rules");
+    feeder.write(
+        ".config/plangraph/feeder-live.toml",
+        "live = false\nstarts_per_hour = 1\nwriters = 1\nprojects = [\"plangraph\"]\n",
+    );
+
+    let inventory = json!({"head_seq":10,"items":[{
+        "key":KEY,"state":"open","updated_at":EDITED,"epoch":6,"priority":20,
+        "note":"wish: WISH-FIXTURE"
+    }]});
+    for file in ["ready.json", "snapshot.json"] {
+        feeder.write(file, inventory.to_string());
+    }
+    let state = feeder.at(".local/state/plangraph");
+    install_keeper(&state, KEY);
+    feeder.write(".local/state/plangraph/before", inventory.to_string());
+    fs::rename(feeder.at("bin/curl"), feeder.at("bin/feeder-curl")).unwrap();
+    feeder.script(
+        "curl",
+        r#"
+for arg do
+    case "$arg" in --write-out) exec "$HOME/bin/feeder-curl" "$@" ;; esac
+done
+exec "$FIXTURE_STATE/curl" "$@"
+"#,
+    );
+    std::os::unix::fs::symlink(state.join("pg"), feeder.at("bin/pg")).unwrap();
+    std::os::unix::fs::symlink(binary::spawnd(), feeder.at("bin/pg-spawnd")).unwrap();
+    let cli = test_python::cargo_binary("plangraph").expect("build the feeder CLI");
+    std::os::unix::fs::symlink(cli, feeder.at("bin/plangraph")).unwrap();
+    fs::create_dir_all(feeder.at("spawn-config/plangraph")).unwrap();
+    feeder.write(
+        "spawn-config/plangraph/hosts.json",
+        json!({"self": HOST, "hosts": [{
+            "id":HOST, "transport":"local", "os":"linux", "roles":["implement"],
+            "writer_places":1, "caps":{"mem_floor_mb":1}, "warmup":{"ramp_mb":{"implement":1}},
+            "repos":{"plangraph":{"root":feeder.at("")}}
+        }]})
+        .to_string(),
+    );
+
+    for tool in ["cargo", "codex", "ci-provider", "train-provider"] {
+        feeder.script(tool, "exit 0\n");
+    }
+    feeder.script("ssh", "touch \"$HOME/ssh-called\"\nexit 1\n");
+    feeder.script("python3", r#"
+case "$*" in
+    *fetch_snapshot_rows*)
+        printf '[{"provider":"codex","window_key":"w","remaining_percentage":80,"created_at":%s}]' "$FIXTURE_TIME" ;;
+    *'cli spawn'*)
+        printf 'spawn\n' >> "$HOME/spawns"
+        printf '%s\n' "$@" > "$HOME/spawn.args"
+        "$PICK_TEST_BIN" --exact "$PICK_PYTHON_CASE" --nocapture > "$HOME/spawn.stdout" 2> "$HOME/spawn.stderr"
+        code=$?
+        if [ -f "$HOME/spawn-reply.json" ]; then /bin/cat "$HOME/spawn-reply.json"; fi
+        exit "$code" ;;
+    *) exec "$FIXTURE_PYTHON" "$@" ;;
+esac
+"#);
+    feeder.script("supervisor-python", r#"
+if [ "$1" = -I ]; then exec "$FIXTURE_PYTHON" "$@"; fi
+PICK_BOOTSTRAP="$2" PICK_LOG="$3" "$PICK_TEST_BIN" --exact "$PICK_PYTHON_CASE" --nocapture > "$HOME/supervisor.stdout"
+code=$?
+/bin/sed -n '/^{/p' "$HOME/supervisor.stdout"
+exit "$code"
+"#);
+    feeder
 }
 
-/// Start the public feeder or the placed launcher as a fixture-owned child process.
+/// Run the real CLI and its detached bootstrap with inline asyncio callbacks in the test sandbox.
 #[test]
-fn fixture_process() {
-    if env::var_os("PICK_FIXTURE_ADMIT").is_some() {
-        let repo = env::current_dir().unwrap();
-        std::process::exit(plangraph_cli::feeder::admit_batch(
-            &env::vars().collect(),
-            &["--repo".into(), repo.to_str().unwrap().into()],
-        ));
-    }
-    if let Some(owner) = env::var_os("PICK_FIXTURE_FORWARD") {
-        forward(Path::new(&owner));
+fn fixture_python_spawner() {
+    if env::var_os("PICK_PYTHON_CASE").is_none() {
         return;
     }
-    if env::var_os("PICK_FIXTURE_RECEIVE").is_some() {
-        let root = PathBuf::from(env::var_os("HOME").unwrap());
-        let state = root.join("owner");
-        assert_eq!(env::var("PLANGRAPH_PLACED_HOST").as_deref(), Ok(OWNER));
-        let run = env::var("PG_SPAWND_BATCH_RUN_ID").unwrap();
-        assert!(!root.join(crate::feeder_safety_support::STATE).exists());
-        let card: Value =
-            serde_json::from_slice(&fs::read(root.join("staged-card")).unwrap()).unwrap();
-        let prompt = fs::read_to_string(root.join("staged-brief")).unwrap();
-        let build = state.join("build");
-        fs::create_dir(&build).unwrap();
-        let tools = owner_path(&state);
-        let launch = json!({"card":card,"prompt":prompt,"launch":{"places":1,
-            "start":true,"starter_pid":std::process::id(),
-            "record":{"run_id":"run-originattempt","run_kind":"native-codex",
-                "status":"running","role":"implement","repo":card["repo"],
-                "base_ref":card["base_ref"],"host":OWNER,"tool_path":tools.to_str(),
-                "started":pg_worker_core::run::finalize::now()}}});
-        check_placed_pick(&state, &launch);
-        let failed = root.join("fail-supervisor").exists();
-        let directory = state.join("runs").join(&run);
-        if failed {
-            fs::create_dir_all(directory.join("writer-supervisor.lock")).unwrap();
+    let home = std::path::PathBuf::from(env::var_os("HOME").unwrap());
+    let code = Python::attach(|py| -> PyResult<i32> {
+        let sys = py.import("sys")?;
+        let asyncio = py.import("asyncio")?;
+        asyncio.setattr(
+            "to_thread",
+            PyCFunction::new_closure(py, None, None, |args, kw| {
+                let value = args.get_item(0)?.call(args.get_slice(1, args.len()), kw)?;
+                args.py()
+                    .import("asyncio")?
+                    .call_method1("sleep", (0.0, value))
+                    .map(Bound::unbind)
+            })?,
+        )?;
+        // Preserve the real tool subprocess and its exit status, with synchronous test I/O.
+        asyncio.setattr(
+            "create_subprocess_exec",
+            PyCFunction::new_closure(py, None, None, |args, kw| {
+                let py = args.py();
+                let process = py.import("subprocess")?.getattr("run")?.call((args,), kw)?;
+                let stdout = process.getattr("stdout")?.unbind();
+                let stderr = process.getattr("stderr")?.unbind();
+                process.setattr(
+                    "communicate",
+                    PyCFunction::new_closure(py, None, None, move |args, _| {
+                        args.py()
+                            .import("asyncio")?
+                            .call_method1("sleep", (0.0, (&stdout, &stderr)))
+                            .map(Bound::unbind)
+                    })?,
+                )?;
+                py.import("asyncio")?
+                    .call_method1("sleep", (0.0, process))
+                    .map(Bound::unbind)
+            })?,
+        )?;
+        let result = if let Ok(bootstrap) = env::var("PICK_BOOTSTRAP") {
+            let log = env::var("PICK_LOG").unwrap();
+            sys.setattr("argv", PyList::new(py, ["-c", log.as_str()])?)?;
+            let code = CString::new(bootstrap).unwrap();
+            match py.run(&code, None, None) {
+                Ok(()) => Ok(0),
+                Err(error) if error.is_instance_of::<PySystemExit>(py) => {
+                    error.value(py).getattr("code")?.extract()
+                }
+                Err(error) => Err(error),
+            }
+        } else {
+            sys.setattr(
+                "executable",
+                home.join("bin/supervisor-python").to_str().unwrap(),
+            )?;
+            let arguments = fs::read_to_string(home.join("spawn.args")).unwrap();
+            let output = py.import("io")?.getattr("StringIO")?.call0()?;
+            sys.setattr("stdout", &output)?;
+            let result = py
+                .import("plangraph.spawner.cli")?
+                .call_method1(
+                    "main",
+                    (PyList::new(
+                        py,
+                        arguments.lines().skip(2).collect::<Vec<_>>(),
+                    )?,),
+                )?
+                .extract();
+            fs::write(
+                home.join("spawn-reply.json"),
+                output.call_method0("getvalue")?.extract::<String>()?,
+            )
+            .unwrap();
+            result
+        };
+        let stdout = sys.getattr("stdout")?;
+        if !stdout.getattr("closed")?.extract::<bool>()? {
+            stdout.call_method0("flush")?;
         }
-        let response = lane_request_with(&state, launch, |cmd| {
-            configure_owner(cmd, &state, KEY);
-            cmd.env("PLANGRAPH_BUILD_MOUNTS", &build)
-                .env("PG_TEST_BUILD_MOUNT", &build);
-        })
-        .unwrap();
-        assert_eq!(response["registration"][1], true);
-        assert_eq!(response["registration"][0]["run_id"], run);
-        assert_eq!(response["handed_off"], !failed, "{response}");
-        wait_for_fixture_run(&directory);
-        let page = lifecycle::page(&state, 0).unwrap();
-        let rows = page["rows"].as_array().unwrap();
-        assert_ne!(rows[0]["supervisor_started"], true, "{page}");
-        assert_eq!(
-            rows.iter()
-                .any(|row| row["run_id"] == run && row["supervisor_started"] == true),
-            !failed,
-            "{page}"
-        );
-        fs::write(
-            root.join("owner-pages.json"),
-            json!({"local":{"rows":[],"more":false},
-            "hosts":{OWNER:page}})
-            .to_string(),
-        )
-        .unwrap();
-        println!("\n{}", response["registration"][0]);
-        return;
-    }
-    if let Ok(args) = env::var("PICK_FIXTURE_FEED") {
-        let args: Vec<String> = serde_json::from_str(&args).unwrap();
-        let home = env::var_os("HOME").unwrap();
-        std::process::exit(plangraph_cli::feeder::run(
-            Path::new(&home),
-            &env::vars().collect(),
-            &args,
-        ));
-    }
+        result
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
+    std::process::exit(code);
 }
 
-/// Wait for the fixture's supervisor to reach the terminal claim check before exporting owner rows.
-fn wait_for_fixture_run(directory: &Path) {
-    use std::time::{Duration, Instant};
+fn feed(feeder: &Feeder, build: &Path, args: &[&str]) -> (i32, Value) {
+    let python = test_python::command();
+    let mut command = feeder.command_for(feeder.at("bin/plangraph").as_os_str());
+    test_python::copy_command_env(&python, &mut command);
+    let state = feeder.at(".local/state/plangraph");
+    configure_owner(&mut command, &state, KEY);
+    let path = std::env::join_paths([feeder.at("bin"), "/usr/bin".into(), "/bin".into()]).unwrap();
+    let output = command
+        .args(["feed", "--once"])
+        .args(args)
+        .env("PATH", path)
+        .env("PG_FEEDER_TOKEN_FILE", feeder.at("claim-token"))
+        .env("FIXTURE_PYTHON", python.get_program())
+        .env("PICK_TEST_BIN", env::current_exe().unwrap())
+        .env(
+            "PICK_PYTHON_CASE",
+            format!(
+                "{}::fixture_python_spawner",
+                module_path!().split_once("::").unwrap().1
+            ),
+        )
+        .env("PLANGRAPH_SUPERVISOR_SCOPE", "0")
+        .env("XDG_CONFIG_HOME", feeder.at("spawn-config"))
+        .env("PLANGRAPH_SPAWN_STATE", state)
+        .env("PLANGRAPH_BUILD_MOUNTS", build)
+        .env("PG_TEST_BUILD_MOUNT", build)
+        .env(
+            "PLANGRAPH_BATCH_CI_CLASS_COMMAND",
+            feeder.at("bin/ci-provider"),
+        )
+        .env(
+            "PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND",
+            feeder.at("bin/train-provider"),
+        )
+        .env("PLANGRAPH_DISK_FLOOR_GB", "0")
+        .env("PLANGRAPH_DISK_MIN_FREE_PERCENT", "1")
+        .env("PLANGRAPH_ADMISSION_WAIT_S", "0")
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .output()
+        .unwrap();
+    let row = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
+    (output.status.code().unwrap(), row)
+}
+
+fn spawn_diagnostic(feeder: &Feeder) -> String {
+    let mut files = vec![
+        feeder.at("spawn.stdout"),
+        feeder.at("spawn.stderr"),
+        feeder.at("supervisor.stdout"),
+    ];
+    if let Ok(entries) = fs::read_dir(feeder.at(".local/state/plangraph")) {
+        files.extend(entries.flatten().map(|entry| entry.path()).filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.starts_with("supervisor-") && name.ends_with(".stderr.log")
+                })
+        }));
+    }
+    files
+        .iter()
+        .filter_map(|path| fs::read_to_string(path).ok())
+        .flat_map(|text| {
+            text.lines()
+                .rev()
+                .take(30)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn a_named_local_start_runs_the_stored_batch_steps_once() {
+    let feeder = local_feeder();
+    let build = tempfile::tempdir().unwrap();
+    let (code, trial) = feed(
+        &feeder,
+        build.path(),
+        &["--live-facts", "--dry-run", "--record-shadow"],
+    );
+    assert_eq!(code, 0, "{trial}");
+    let id = trial["waiting_pick"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{trial}"));
+    let saved = feeder.at(&format!("{STATE}/runs/{id}"));
+    let input = read_json(&saved.join("pick-input.json")).unwrap();
+    let stored = read_json(&saved.join("chain/pick.json")).unwrap();
+    assert_eq!(stored["items"], json!([{"key":KEY,"revision":EDITED}]));
+    assert!(!feeder.at("spawns").exists());
+
+    let args = ["--start-pick", id];
+    feeder.write(".config/plangraph/feeder.off", []);
+    assert_eq!(
+        feed(&feeder, build.path(), &args).1["reason"],
+        "kill_switch"
+    );
+    assert!(!feeder.at("spawns").exists());
+    fs::remove_file(feeder.at(".config/plangraph/feeder.off")).unwrap();
+
+    let (code, answer) = feed(&feeder, build.path(), &args);
+    assert_eq!(code, 0, "{answer}; {}", spawn_diagnostic(&feeder));
+    assert_eq!(answer["decision"], "started_pick");
+    assert_eq!(answer["run"]["pick_id"], id);
+    assert_eq!(answer["run"]["computer"], HOST);
+    let starts = fs::read_to_string(feeder.at(&format!("{STATE}/starts.jsonl"))).unwrap();
+    assert!(
+        starts.contains(r#""live_setting_hold":"setting_off""#),
+        "{starts}"
+    );
+    let run = answer["run"]["run_id"].as_str().unwrap();
+    let state = feeder.at(".local/state/plangraph");
+    let directory = state.join("runs").join(run);
     let deadline = Instant::now() + Duration::from_secs(25);
     loop {
-        let row =
-            pg_worker_core::run::record_file::read_json(&directory.join("record.json")).unwrap();
+        let row = read_json(&directory.join("record.json")).unwrap();
         if row["ended"].is_number() {
-            return;
+            break;
         }
         assert!(Instant::now() < deadline, "{row}");
         std::thread::sleep(Duration::from_millis(20));
     }
-}
-
-/// Invoke another stage of the transport in its own test process.
-fn fixture_child() -> Command {
-    let mut command = Command::new(env::current_exe().unwrap());
-    command
-        .args([
-            "--exact",
-            &format!(
-                "{}::fixture_process",
-                module_path!().split_once("::").unwrap().1
-            ),
-            "--nocapture",
-        ])
-        .env_remove("PICK_FIXTURE_FORWARD")
-        .env_remove("PICK_FIXTURE_RECEIVE")
-        .env_remove("PICK_FIXTURE_FEED");
-    command
-}
-
-/// Use the production forwarding adapter after the fixture selects the destination.
-fn forward(owner: &Path) {
-    use pyo3::{
-        prelude::*,
-        types::{PyDict, PyList},
-    };
-
-    let root = env::current_dir().unwrap();
-    let card: Value = serde_json::from_slice(&fs::read("staged-card").unwrap()).unwrap();
-    check_origin_pick(&root, &card);
-    let prompt = fs::read_to_string("staged-brief").unwrap();
-    let output = Python::attach(|py| -> PyResult<String> {
-        let overflow = py.import("plangraph.spawner.overflow")?;
-        let registry = overflow.call_method0("registry_caps")?;
-        let config = overflow.call_method1("placement_config", (registry,))?;
-        let host = config.get_item("hosts")?.get_item(OWNER)?;
-        host.set_item("public_repo_ids", config.get_item("public_repo_ids")?)?;
-        let card = py
-            .import("json")?
-            .call_method1("loads", (card.to_string(),))?;
-        let options = PyDict::new(py);
-        options.set_item("automatic", true)?;
-        let result = overflow.call_method(
-            "remote_spawn",
-            (OWNER, host, card, prompt, PyList::empty(py)),
-            Some(&options),
-        )?;
-        result.repr()?.extract()
-    });
+    let stored = read_json(&saved.join("chain/pick.json")).unwrap();
+    let owned = chain_record::read::<chain_record::Pick>(&state, run)
+        .unwrap()
+        .unwrap();
+    assert_eq!(owned.common.batch_id, id);
+    assert_eq!(owned.detail.start_given_by, stored["start_given_by"]);
+    assert_eq!(owned.detail.brief_digest, stored["brief_digest"]);
+    let request = read_json(&directory.join("native-request.json")).unwrap();
+    assert_eq!(request["prompt"], input["brief"]);
+    assert_eq!(request["card"]["base_ref"], input["card"]["base_ref"]);
+    let steps = read_json(&directory.join("batch-steps-inputs.json")).unwrap();
+    assert_eq!(steps["items"], json!([KEY]));
+    assert_eq!(steps["base"], input["card"]["base_ref"]);
+    assert_eq!(steps["batch_key"], id);
+    assert!(directory.join("batch-steps.json").is_file());
+    let page = lifecycle::page(&state, 0).unwrap();
     assert!(
-        owner.join("owner-pages.json").is_file(),
-        "{output:?}\n{}\n{}",
-        fs::read_to_string(owner.join("transport-log")).unwrap_or_default(),
-        fs::read_to_string(owner.join("worker-log")).unwrap_or_default()
-    );
-    fs::write(
-        "owner-pages.json",
-        fs::read(owner.join("owner-pages.json")).unwrap(),
-    )
-    .unwrap();
-}
-
-/// Keep real placement and forwarding, replacing only the SSH hop and the worker's CLI process.
-fn configure_transport(feeder: &Feeder, owner: &Path) {
-    let checkout = owner.join("checkout");
-    let origin = "https://example.invalid/demo/project";
-    for args in [
-        &["remote", "set-url", "origin", origin][..],
-        &["update-ref", "refs/remotes/origin/main", "HEAD"],
-    ] {
-        let output = git_test_support::command(&checkout)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-    }
-    let hosts = json!({"self":HOST,"hosts":[
-        {"id":HOST,"transport":"local","os":"linux",
-         "repos":{"plangraph":{"root":feeder.at("")}}},
-        {"id":OWNER,"transport":"ssh","os":"linux","remote_placement":true,
-         "roles":["implement"],"state_dir":owner.join("owner"),"repos":{"plangraph":{"root":checkout}},
-         "caps":{"mem_floor_mb":1},"warmup":{"ramp_mb":{"implement":1}}}
-    ]});
-    // Keep the spawner's placement registry separate from the feeder's sampled host policy.
-    fs::create_dir_all(feeder.at("spawn-config/plangraph")).unwrap();
-    feeder.write("spawn-config/plangraph/hosts.json", hosts.to_string());
-    feeder.script("ssh", r#"
-for remote do :; done
-printf 'ssh\n' >> "$PICK_FIXTURE_OWNER/transport-log"
-case "$remote" in
-    'mktemp -d') /bin/mktemp -d "$PICK_FIXTURE_OWNER/stage.XXXXXXXX" ;;
-    *) HOME="$PICK_FIXTURE_OWNER" PATH="$PICK_FIXTURE_OWNER/bin:/usr/bin:/bin" \
-       PLANGRAPH_SPAWN_STATE="$PICK_FIXTURE_OWNER/owner" PG_TOKEN_FILE="$PICK_FIXTURE_OWNER/owner/token" \
-       /bin/sh -c "$remote" ;;
-esac
-"#);
-    feeder.script(
-        "scp",
-        r#"
-shift
-printf 'scp\n' >> "$PICK_FIXTURE_OWNER/transport-log"
-for target do :; done
-target=${target#*:}
-for source do
-    if [ "$source" = "${source#*:}" ]; then /bin/cp -- "$source" "$target" || exit; fi
-done
-"#,
-    );
-    write_ready_script(
-        &owner.join("bin"),
-        "python3",
-        r#"#!/bin/sh
-[ "$1 $2" = '-m plangraph.spawner.cli' ] || exit 97
-previous=
-for arg do
-    case "$previous" in
-        --card) /bin/cp "${arg#@}" "$HOME/staged-card" || exit ;;
-        --prompt-file) /bin/cp "$arg" "$HOME/staged-brief" || exit ;;
-    esac
-    previous=$arg
-done
-unset PICK_FIXTURE_FORWARD
-PICK_FIXTURE_RECEIVE=1 "$PICK_FIXTURE_TEST" --exact "$PICK_FIXTURE_PATH::fixture_process" --nocapture > "$HOME/worker-log" 2>&1
-status=$?
-if [ "$status" = 0 ]; then /bin/sed -n '/^{/p' "$HOME/worker-log"; fi
-exit "$status"
-"#,
-    );
-}
-
-/// Capture the public feeder reply with an isolated checkout and transport.
-fn feed(feeder: &Feeder, owner: &Path, args: &[&str]) -> (i32, Value) {
-    let test = env::current_exe().unwrap();
-    let path = module_path!().split_once("::").unwrap().1;
-    let python = crate::test_python::command();
-    let source = python
-        .get_envs()
-        .find_map(|(key, value)| (key == "PYTHONPATH").then_some(value).flatten())
-        .unwrap();
-    let output = feeder
-        .command_for(test.as_os_str())
-        .args([
-            "--exact",
-            &format!("{path}::fixture_process"),
-            "--nocapture",
-        ])
-        .env("PICK_FIXTURE_FEED", json!(args).to_string())
-        .env("PICK_FIXTURE_OWNER", owner)
-        .env("PICK_FIXTURE_TEST", test)
-        .env("PICK_FIXTURE_PATH", path)
-        .env("PICK_FIXTURE_SOURCE", source)
-        .env(
-            "PLANGRAPH_BATCH_CI_CLASS_COMMAND",
-            owner.join("bin/ci-provider"),
-        )
-        .env(
-            "PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND",
-            owner.join("bin/train-provider"),
-        )
-        .output()
-        .unwrap();
-    let result = String::from_utf8_lossy(&output.stdout);
-    let row = serde_json::from_str(result.lines().last().unwrap())
-        .unwrap_or_else(|_| panic!("{output:?}"));
-    (output.status.code().unwrap(), row)
-}
-
-/// Lose the first answer at the transport boundary and read the real owner's lifecycle page.
-#[test]
-fn lost_reply_uses_the_pick_written_by_the_placed_launcher() {
-    for failed in [false, true] {
-        let feeder = Feeder::new(HOST);
-        let receiver = tempfile::tempdir().unwrap();
-        let owner = receiver.path();
-        assert!(git_test_support::command(&feeder.at(""))
-            .args([
-                "remote",
-                "add",
-                "origin",
-                "https://example.invalid/demo/project"
-            ])
-            .status()
+        page["rows"]
+            .as_array()
             .unwrap()
-            .success());
-        fs::create_dir_all(feeder.at("deploy/feeder")).unwrap();
-        feeder.write(
-            "deploy/feeder/policy.toml",
-            fs::read(feeder.at("policy.toml")).unwrap(),
-        );
-        feeder.write("deploy/feeder/house-rules.md", "fixture rules");
-        let inventory = json!({"head_seq":10,"items":[{"key":KEY,"state":"open",
-            "updated_at":EDITED,"epoch":6,"priority":20,"note":"wish: WISH-FIXTURE"},
-            {"key":"plangraph:AAA-2","state":"open","updated_at":EDITED,"epoch":1,
-             "priority":10,"note":"wish: WISH-FIXTURE"}]});
-        for file in ["ready.json", "snapshot.json"] {
-            feeder.write(file, inventory.to_string());
-        }
-        let clone = git_test_support::command(owner)
-            .args(["clone", "--no-local", "--quiet"])
-            .arg(feeder.at(""))
-            .arg("checkout")
-            .output()
-            .unwrap();
-        assert!(clone.status.success(), "{clone:?}");
-        fs::create_dir(owner.join("bin")).unwrap();
-        configure_transport(&feeder, owner);
-        for name in ["ci-provider", "train-provider"] {
-            write_ready_script(&owner.join("bin"), name, "#!/bin/sh\nexit 1\n");
-        }
-        write_executable(
-            owner.join("bin/curl"),
-            fs::read(feeder.at("bin/curl")).unwrap(),
-        );
-        fs::write(
-            owner.join("snapshot.json"),
-            fs::read(feeder.at("snapshot.json")).unwrap(),
-        )
-        .unwrap();
-        std::os::unix::fs::symlink(binary::spawnd(), owner.join("bin/pg-spawnd")).unwrap();
-        if failed {
-            fs::write(owner.join("fail-supervisor"), []).unwrap();
-        }
-        let state = owner.join("owner");
-        fs::create_dir(&state).unwrap();
-        install_keeper(&state, KEY);
-        std::os::unix::fs::symlink(binary::spawnd(), feeder.at("bin/pg-spawnd")).unwrap();
-        fs::write(state.join("before"), inventory.to_string()).unwrap();
-        let mut after: Value =
-            serde_json::from_slice(&fs::read(state.join("after")).unwrap()).unwrap();
-        after["items"][0]["priority"] = inventory["items"][0]["priority"].clone();
-        fs::write(state.join("after"), after.to_string()).unwrap();
-        feeder.script("python3", r#"
-case "$*" in
-    *'cli ps'*) /bin/cat "$HOME/runs.json" ;;
-    *'cli runs'*) /bin/cat "$HOME/owner-pages.json" ;;
-    *'cli spawn'*)
-        for arg do
-            if [ "$previous" = --prompt-file ]; then /bin/cp "$arg" "$HOME/staged-brief"; fi
-            case "$arg" in @*) /bin/cp "${arg#@}" "$HOME/staged-card" ;; esac
-            previous=$arg
-        done
-        printf 'spawn\n' >> "$HOME/spawns"
-        PATH="$HOME/bin:/usr/bin:/bin" PYTHONPATH="$PICK_FIXTURE_SOURCE" PYTHONDONTWRITEBYTECODE=1 \
-          XDG_CONFIG_HOME="$HOME/spawn-config" PICK_FIXTURE_FORWARD="$PICK_FIXTURE_OWNER" \
-          /usr/bin/timeout -k 2 35 "$PICK_FIXTURE_TEST" --exact "$PICK_FIXTURE_PATH::fixture_process" --nocapture > "$HOME/receiver-log" 2>&1
-        exit 1 ;;
-    *fetch_snapshot_rows*)
-        printf '[{"provider":"codex","window_key":"w","remaining_percentage":80,"created_at":%s}]' "$FIXTURE_TIME" ;;
-    *) exit 1 ;;
-esac
-"#);
-        let (_, trial) = feed(
-            &feeder,
-            owner,
-            &["--once", "--live-facts", "--dry-run", "--record-shadow"],
-        );
-        let id = trial["waiting_pick"]["id"]
-            .as_str()
-            .unwrap_or_else(|| panic!("{trial}"));
-        let args = ["--once", "--start-pick", id];
-        assert_eq!(
-            feed(&feeder, owner, &args).1["reason"],
-            "pick_launch_outcome_unknown"
-        );
-        let page: Value = serde_json::from_slice(
-            &fs::read(feeder.at("owner-pages.json")).unwrap_or_else(|_| {
-                panic!("{}", fs::read_to_string(feeder.at("receiver-log")).unwrap())
-            }),
-        )
-        .unwrap();
-        assert_eq!(
-            page["hosts"][OWNER]["rows"][0]["chain"]["pick.json"]["start_given_by"],
-            "fixture"
-        );
-        let run = page["hosts"][OWNER]["rows"][0]["run_id"].as_str().unwrap();
-        if !failed {
-            let dir = state.join("runs").join(run);
-            let read = |path: &Path| -> Value {
-                serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
-            };
-            let card = read(&owner.join("staged-card"));
-            let pins = &card["batch_steps"];
-            let inputs = read(&dir.join("batch-steps-inputs.json"));
-            assert_eq!(inputs["repo_slug"], pins["repo"]);
-            for key in ["base", "batch_key", "origin"] {
-                assert_eq!(inputs[key], pins[key], "{key}");
-            }
-            for key in ["ci_class_command", "train_join_command"] {
-                assert_eq!(inputs["files"][key], pins[key], "{key}");
-            }
-            assert_eq!(inputs["items"], card["item_keys"]);
-            let record = read(&dir.join("record.json"));
-            assert_eq!(
-                record["batch_steps_file"],
-                json!(dir.join("batch-steps.json"))
-            );
-            assert_eq!(record["repo"], json!(owner.join("checkout")));
-            assert_eq!(record["base_ref"], card["base_ref"]);
-            assert!(record["base_ref"]
-                .as_str()
-                .unwrap()
-                .starts_with("refs/heads/plangraph-placement/"));
-            let status = dir.join("reviews/status.txt");
-            assert_eq!(record["writer_status_path"], json!(status));
-            let brief = record["manifest"]["brief"].as_str().unwrap();
-            let status_line = format!("STATUS_FILE: {}", status.display());
-            assert!(brief.lines().any(|line| line == status_line), "{brief}");
-        }
-        let (code, answer) = feed(&feeder, owner, &args);
-        if failed {
-            assert_eq!(code, 2, "{answer}");
-            assert_eq!(answer["reason"], "native worker launch failed");
-            assert!(!state.join("held").exists());
-            feeder.write(".config/plangraph/feeder.off", []);
-            let (code, refused) = feed(&feeder, owner, &args);
-            assert_eq!(code, 2, "{refused}");
-            assert_eq!(refused["reason"], "kill_switch", "{refused}");
-        } else {
-            assert_eq!(code, 0, "{answer}");
-            assert_eq!(answer["run"]["run_id"], run);
-            assert_eq!(answer["run"]["computer"], OWNER);
-            assert_eq!(answer["run"]["pick_id"], id);
-            assert_eq!(feed(&feeder, owner, &args), (code, answer));
-        }
-        if !failed {
-            let second = json!({"items":[{"key":"plangraph:AAA-2","state":"open",
-                "updated_at":EDITED,"priority":20,"note":"wish: WISH-FIXTURE"}]});
-            for file in ["ready.json", "snapshot.json"] {
-                feeder.write(file, second.to_string());
-            }
-            let (_, trial) = feed(
-                &feeder,
-                owner,
-                &["--once", "--live-facts", "--dry-run", "--record-shadow"],
-            );
-            let next = trial["waiting_pick"]["id"]
-                .as_str()
-                .unwrap_or_else(|| panic!("{trial}"));
-            assert_ne!(next, id);
-            feeder.write(
-                ".config/plangraph/feeder-live.toml",
-                "live = true\ndecision = \"D-1\"\nstarts_per_hour = 1\nwriters = 1\nprojects = [\"plangraph\"]\n",
-            );
-            let (code, refused) = feed(&feeder, owner, &["--once", "--start-pick", next]);
-            assert_eq!(code, 2, "{refused}");
-            assert_eq!(refused["reason"], "starts_per_hour:1/1", "{refused}");
-        }
-        assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
-    }
+            .iter()
+            .any(|row| row["run_id"] == run && row["supervisor_started"] == true),
+        "{page}"
+    );
+
+    let (code, refused) = feed(&feeder, build.path(), &args);
+    assert_eq!(code, 2, "{refused}");
+    assert_eq!(refused["reason"], "This pick has already started.");
+    assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
+    assert_eq!(fs::read_to_string(state.join("claims")).unwrap(), "claim\n");
+    assert!(!feeder.at("ssh-called").exists());
 }

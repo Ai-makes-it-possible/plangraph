@@ -161,12 +161,16 @@ fn pick_recovery_respects_the_feeder_hard_deadline() {
     use std::time::{Duration, Instant};
 
     let root = tempfile::tempdir().unwrap();
-    let query = root.path().join("owner-query");
+    let query = root.path().join("pg-spawnd");
     pg_worker_core::executable_test_support::write_executable(
         &query,
-        b"#!/bin/sh\n/bin/sleep 3\nprintf '{\"local\":{\"rows\":[],\"more\":false},\"hosts\":{}}'\n",
+        br#"#!/bin/sh
+: > "$PLANGRAPH_SPAWN_STATE/query-started"
+/bin/sleep 3
+printf '{"rows":[],"more":false}'
+"#,
     );
-    let env = Env::from([("PLANGRAPH_PYTHON".into(), query.to_str().unwrap().into())]);
+    let env = Env::from([("PATH".into(), root.path().to_str().unwrap().into())]);
     let adapter = Adapters {
         keeper: Keeper { env: &env },
         env: &env,
@@ -184,11 +188,13 @@ fn pick_recovery_respects_the_feeder_hard_deadline() {
     .install();
     assert_eq!(
         adapter
-            .recover_pick(&fixture_pick("run-pick", 1_800_000_000))
+            .recover_pick(root.path(), &fixture_pick("run-pick", 1_800_000_000))
             .err()
             .as_deref(),
         Some("pick_admission_unavailable"),
     );
+    assert!(root.path().join("query-started").is_file());
+    assert!(now.elapsed() < Duration::from_secs(3));
 }
 
 /// Timer publication respects the same waiting-pick lock as an explicit start.
@@ -231,45 +237,4 @@ fn retry_has_its_own_authorization() {
     let receipt = saved.record_for_run("run-writer");
     assert_eq!(receipt.detail.start_given_by, "second-giver");
     assert_eq!(receipt.common.time, now(at + 2).unwrap());
-}
-
-/// Only an active pick bars a forwarded dispatch for another ID.
-#[test]
-fn current_pick_requires_live_unsettled_state() {
-    let root = tempfile::tempdir().unwrap();
-    let state = root.path();
-    let pointer = state.join(CURRENT);
-    let at = Utc::now().timestamp();
-    let write_waiting = |saved: &Saved| {
-        write_receipt(state, &saved.receipt).unwrap();
-        write_json(&file(state, saved.id(), INPUT).unwrap(), &saved.input).unwrap();
-        write_json(&pointer, &saved.id()).unwrap();
-    };
-    write_waiting(&fixture_pick("run-expired", at - 3601));
-    assert!(!has_current_pick(state).unwrap());
-
-    let terminal_holds = ["refused", "expired"].map(|terminal| {
-        let mut saved = fixture_pick(&format!("run-terminal{terminal}"), at);
-        saved.receipt.common.state = terminal.into();
-        saved.receipt.common.reason = Some("fixture terminal decision".into());
-        write_waiting(&saved);
-        assert!(saved.receipt.detail.expires > Utc::now());
-        assert!(saved.answer(state).unwrap().is_none());
-        has_current_pick(state).unwrap()
-    });
-    assert_eq!(terminal_holds, [false, false]);
-
-    let mut saved = fixture_pick("run-current", at - 1);
-    write_waiting(&saved);
-    assert!(has_current_pick(state).unwrap());
-    saved.begin(state, "fixture-giver", at, &json!({})).unwrap();
-    assert!(has_current_pick(state).unwrap());
-    saved.link(state, "run-writer", "fixture-owner").unwrap();
-    assert!(!has_current_pick(state).unwrap());
-
-    fs::write(&pointer, b"invalid json").unwrap();
-    assert_eq!(
-        has_current_pick(state).unwrap_err(),
-        "waiting pick unreadable"
-    );
 }

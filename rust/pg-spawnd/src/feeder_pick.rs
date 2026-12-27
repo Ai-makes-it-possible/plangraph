@@ -1,14 +1,16 @@
-//! Verify a named feeder pick on the placed host and publish its owner receipt.
+//! Verify a named feeder pick from the local store and publish its owner receipt.
 use pg_worker_core::run::chain_record::{self, Admission, Pick, Receipt};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{path::Path, time::Instant};
+use std::path::Path;
 
 /// Check the original pick and brief as values before its named registration can claim or replay.
 pub(crate) fn request(card: &Value, prompt: &str) -> Result<Option<Receipt<Pick>>, String> {
     let Some(pick) = Receipt::<Pick>::from_batch_card(card)? else {
         return Ok(None);
     };
+    let home = std::env::var_os("HOME").ok_or(chain_record::PICK_NOT_STORED)?;
+    pick.check_local_dispatch(Path::new(&home))?;
     let batch = &pick.common.batch_id;
     if pick.detail.brief_digest != format!("{:x}", Sha256::digest(prompt)) {
         return Err("pick brief digest differs from the launch brief".into());
@@ -16,31 +18,6 @@ pub(crate) fn request(card: &Value, prompt: &str) -> Result<Option<Receipt<Pick>
     pick.authorize(batch)
         .map(Some)
         .map_err(|error| error.to_string())
-}
-
-pub(crate) struct VerifiedPick<'a> {
-    receipt: &'a Receipt<Pick>,
-    base_commit: String,
-}
-
-impl<'a> VerifiedPick<'a> {
-    /// Resolve the named pick's base before acquiring any registration lock or claim.
-    pub(crate) fn resolve(
-        receipt: &'a Receipt<Pick>,
-        card: &Value,
-        deadline: Instant,
-    ) -> Result<Self, String> {
-        let base_commit = Receipt::<Pick>::resolve_batch_base(card, Some(deadline))?;
-        Ok(Self {
-            receipt,
-            base_commit,
-        })
-    }
-
-    /// Return the authorization bound to the verified checkout.
-    pub(crate) fn receipt(&self) -> &'a Receipt<Pick> {
-        self.receipt
-    }
 }
 
 /// Refuse reuse of a registration when the caller changed its original authorization.
@@ -60,17 +37,16 @@ pub(crate) fn check_replay(
     Ok(())
 }
 
-/// Publish the placed run's pick before the first owner lifecycle row can refer to it.
+/// Publish the local run's pick before the first owner lifecycle row can refer to it.
 pub(crate) fn publish(
     state: &Path,
     card: &Value,
     record: &Value,
-    verified: Option<&VerifiedPick<'_>>,
+    pick: Option<&Receipt<Pick>>,
 ) -> Result<(), String> {
-    let Some(verified) = verified else {
+    let Some(pick) = pick else {
         return Ok(());
     };
-    let pick = verified.receipt;
     let run = record["run_id"].as_str().ok_or("missing pick run ID")?;
     if card["admission_run_id"] != run {
         return Err("pick launch has no matching Keeper admission".into());
@@ -81,7 +57,7 @@ pub(crate) fn publish(
     if admission.common.batch_id != pick.common.batch_id
         || admission.common.repository != pick.common.repository
         || admission.common.items != pick.common.items
-        || admission.detail.base_commit != verified.base_commit
+        || card["batch_steps"]["base"] != admission.detail.base_commit
     {
         return Err("pick launch differs from its Keeper admission".into());
     }

@@ -295,12 +295,9 @@ The command makes no claims or launches and runs while the feeder is off.
 
 Spawn checks explicit writer batch cards (cards with `item_keys`) before placement. A trial
 pick requires exactly one item, even when related items are ready.
-Admission matches the card to the feeder's stored dispatch on the sender and, on the receiving
-computer, verifies the carried pick's dispatch ID, digest, roster and step pins, a distinct sender
-host, and the placement branch at the pinned commit in the receiving checkout.
-A local active pick blocks unrelated forwarded dispatches. Once that pick expires or settles,
-the receiver can admit unrelated dispatches. Unreadable local pick state refuses admission.
-Each forwarded placement branch is checked again when the launcher reuses a registration.
+Admission matches the roster and batch steps to the sealed dispatch in this computer's
+feeder store. A missing pick returns "This pick is not stored on this computer."
+A batch assigned to a different computer names that computer before SSH or any claim.
 A session running under the same account can write the feeder state itself, so the one-item
 exception must be removed before the feeder starts by itself.
 Other batch cards require five to twenty items. A card with one to four items
@@ -390,19 +387,18 @@ receipt is being sealed, the feeder withdraws the dispatch and reports `kill_swi
 An interrupted preparation can give back its own booking and retry. Once the
 spawner may have been called, the feeder requires an owner receipt. A repeat
 also completes an interrupted withdrawal of a dispatch known to be unsent. The
-spawner receives the named batch and owns placement and
-claims. Its native batch card uses the absolute provider paths from
+local spawner receives the named batch and acquires its Keeper claim. Its native batch card uses the absolute provider paths from
 `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`. These paths
 identify installed executables on the computer that runs the batch.
 
 Repeat the same command if the launch reply is lost. The feeder checks the
-run-owner lifecycle pages across the fleet and settles only after a complete
-scan without conflicting receipts. Recovery uses the remaining feeder deadline.
+local run journal and settles after a complete scan without conflicting receipts.
+A second start of a pick that already started is refused. Recovery uses the remaining feeder deadline.
 Once a dispatch is in doubt, repeating its ID checks for the existing admission.
 The feeder saves a definitive refusal before reading owner pages and reports
 that refusal while the pages are unavailable.
 It records the launch result once per dispatch before settling the pick.
-The placed launcher checks the saved Keeper inputs before and after claiming and publishes
+The local launcher checks the saved Keeper inputs before and after claiming and publishes
 `chain/pick.json` with the pick ID, original revision, start giver and time
 before publishing the run. The feeder links the run after seeing the owner's
 receipt and evidence that the supervisor took over from the starter. The

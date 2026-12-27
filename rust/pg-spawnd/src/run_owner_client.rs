@@ -129,7 +129,7 @@ impl Owner {
     }
 }
 
-/// A native round start comes from the owner and is copied verbatim into its acknowledgement.
+/// Do not replace native run metadata with an older observation.
 fn older(candidate: &Value, prior: &Value) -> bool {
     (candidate["run_kind"] == "native-codex" || prior["run_kind"] == "native-codex")
         && candidate["started"]

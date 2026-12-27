@@ -19,11 +19,6 @@ fn fake_launcher(feeder: &Feeder, reply: &str) {
     feeder.script("python3", &format!(r#"
 case "$*" in
     *'cli ps'*) /bin/cat "$HOME/runs.json" ;;
-    *'cli runs'*)
-        case "$*" in
-            *fixture_second_page*) /bin/cat "$HOME/owner-second-page.json" ;;
-            *) /bin/cat "$HOME/owner-pages.json" ;;
-        esac ;;
     *'cli spawn'*)
         [ -z "$PLANGRAPH_OVERFLOW_HOSTS" ] || exit 1
         for arg do
@@ -36,9 +31,19 @@ case "$*" in
     *) exit 1 ;;
 esac
 "#));
+    feeder.script(
+        "pg-spawnd",
+        r#"
+case "$*" in
+    'runs --changed-since 0') /bin/cat "$HOME/owner-pages.json" ;;
+    'runs --changed-since 1') /bin/cat "$HOME/owner-second-page.json" ;;
+    *) exit 1 ;;
+esac
+"#,
+    );
 }
 
-/// Project the receipt sent by the feeder onto its placed owner run.
+/// Project the receipt sent by the feeder onto its local run.
 fn owner_row(feeder: &Feeder, id: &str, run: &str, computer: &str) -> Value {
     let card: Value =
         serde_json::from_slice(&fs::read(feeder.at("card-at-spawn")).unwrap()).unwrap();
@@ -50,12 +55,10 @@ fn owner_row(feeder: &Feeder, id: &str, run: &str, computer: &str) -> Value {
 }
 
 /// Give the feeder the owner's lifecycle projection for these runs.
-fn owner_page(feeder: &Feeder, computer: &str, rows: &[Value]) {
+fn owner_page(feeder: &Feeder, rows: &[Value]) {
     feeder.write(
         "owner-pages.json",
-        json!({"local":{"rows":[],"more":false},
-        "hosts":{computer:{"rows":rows,"more":false}}})
-        .to_string(),
+        json!({"rows":rows,"more":false}).to_string(),
     );
 }
 
@@ -75,10 +78,7 @@ fn the_named_pick_sends_its_card_and_requires_the_owners_receipt() {
         &feeder,
         r#"printf '{"run_id":"run-admitted","status":"running","role":"implement","host":"fixture-writer"}'"#,
     );
-    feeder.write(
-        "owner-pages.json",
-        r#"{"local":{"rows":[],"more":false},"hosts":{}}"#,
-    );
+    feeder.write("owner-pages.json", r#"{"rows":[],"more":false}"#);
     let (code, row) = start_pick(&feeder, &id);
     assert_eq!(code, 2, "{row}");
     assert_eq!(row["reason"], "pick_admission_pending", "{row}");
@@ -120,10 +120,7 @@ fn a_named_dispatch_counts_once_toward_the_hourly_limit() {
         start_pick(&feeder, &id).1["reason"],
         "pick_launch_outcome_unknown"
     );
-    feeder.write(
-        "owner-pages.json",
-        r#"{"local":{"rows":[],"more":false},"hosts":{}}"#,
-    );
+    feeder.write("owner-pages.json", r#"{"rows":[],"more":false}"#);
     assert_eq!(
         start_pick(&feeder, &id).1["reason"],
         "pick_launch_outcome_unknown"
@@ -150,7 +147,7 @@ fn a_refusal_survives_an_owner_page_outage() {
     let (code, refusal) = start_pick(&feeder, &id);
     assert_eq!(code, 2, "{refusal}");
     assert_eq!(refusal["reason"], "fixture launch refused", "{refusal}");
-    owner_page(&feeder, HOST, &[]);
+    owner_page(&feeder, &[]);
     let (code, row) = start_pick(&feeder, &id);
     assert_eq!(code, 2, "{row}");
     assert_eq!(row, refusal);
@@ -189,14 +186,14 @@ fn check_interrupted_settlement(recorded: bool) {
         };
         assert_eq!(start_pick(&feeder, &id).1["reason"], initial_reason);
         if refused {
-            owner_page(&feeder, HOST, &[]);
+            owner_page(&feeder, &[]);
         } else {
             let mut owner = owner_row(&feeder, &id, "run-interrupted", HOST);
             owner.as_object_mut().unwrap().remove("supervisor_started");
             owner["status"] = json!("failed");
             owner["ended"] = json!(chrono::Utc::now().timestamp());
             owner["chain"]["admission.json"]["state"] = json!("released");
-            owner_page(&feeder, HOST, &[owner]);
+            owner_page(&feeder, &[owner]);
         }
 
         let journal = format!("{STATE}/starts.jsonl");
@@ -245,7 +242,7 @@ fn a_terminal_run_without_a_supervisor_allows_one_retry() {
         format!("token_budget_per_hour = 1000\nestimate_tokens = 1000\n{policy}"),
     );
     let id = pending(&feeder);
-    let computer = "fixture-remote";
+    let computer = HOST;
     let mut returned = item();
     returned["epoch"] = json!(11);
     returned["updated_at"] = json!("2026-01-01T00:02:00Z");
@@ -299,7 +296,7 @@ fn a_terminal_run_without_a_supervisor_allows_one_retry() {
         row
     };
     let first = failed("run-first");
-    owner_page(&feeder, computer, std::slice::from_ref(&first));
+    owner_page(&feeder, std::slice::from_ref(&first));
     assert_eq!(
         start_pick(&feeder, &id).1["reason"],
         "native worker launch failed"
@@ -316,7 +313,7 @@ fn a_terminal_run_without_a_supervisor_allows_one_retry() {
     );
 
     let second = failed("run-second");
-    owner_page(&feeder, computer, &[first, second]);
+    owner_page(&feeder, &[first, second]);
     for _ in 0..2 {
         assert_eq!(
             start_pick(&feeder, &id).1["reason"],
@@ -388,7 +385,7 @@ fn an_interrupted_preparation_dispatches_once() {
             feeder.write(&journal, format!("{row}\n"));
         }
         fake_launcher(&feeder, "exit 1");
-        owner_page(&feeder, HOST, &[]);
+        owner_page(&feeder, &[]);
         for _ in 0..2 {
             let (_, row) = start_pick(&feeder, &id);
             assert_eq!(row["reason"], "pick_launch_outcome_unknown", "{row}");
@@ -425,7 +422,7 @@ fn a_legacy_dispatch_with_a_missing_booking_remains_uncertain() {
     pick["state"] = json!("dispatching");
     feeder.write(&path, pick.to_string());
     fake_launcher(&feeder, "exit 1");
-    owner_page(&feeder, HOST, &[]);
+    owner_page(&feeder, &[]);
     refuses_pick(&feeder, &id, "pick_launch_outcome_unknown");
 }
 
@@ -444,14 +441,9 @@ fn conflicting_admissions_on_different_pages_do_not_settle_the_pick() {
     feeder.write(
         "owner-pages.json",
         json!({
-            "local":{"rows":[first],"more":true},"hosts":{},"next_cursor":{"fixture_second_page":1}
+            "rows":[first],"more":true,"next_cursor":1
         })
         .to_string(),
-    );
-    feeder.write(
-        "owner-second-page.json",
-        json!({"local":{"rows":[],"more":false},"hosts":{HOST:{"error":"unavailable"}}})
-            .to_string(),
     );
     assert_eq!(
         start_pick(&feeder, &id).1["reason"],
@@ -460,7 +452,7 @@ fn conflicting_admissions_on_different_pages_do_not_settle_the_pick() {
     fs::remove_file(feeder.at("owner-pages.json")).unwrap();
     feeder.write(
         "owner-second-page.json",
-        json!({"local":{"rows":[second],"more":false},"hosts":{}}).to_string(),
+        json!({"rows":[second],"more":false}).to_string(),
     );
     for _ in 0..2 {
         let (code, row) = start_pick(&feeder, &id);
@@ -524,9 +516,9 @@ fn an_interrupted_pick_withdrawal_is_completed_before_retry() {
     }
 }
 
-/// A fetched admission for the right key and the wrong revision cannot settle the pick.
+/// A local admission for the right key and the wrong revision cannot settle the pick.
 #[test]
-fn a_remote_admission_for_the_wrong_revision_conflicts() {
+fn a_local_admission_for_the_wrong_revision_conflicts() {
     let feeder = trial_feeder();
     let id = pending(&feeder);
     fake_launcher(&feeder, "exit 1");
@@ -535,10 +527,10 @@ fn a_remote_admission_for_the_wrong_revision_conflicts() {
         "pick_launch_outcome_unknown"
     );
     let run = "run-other";
-    let computer = "fixture-remote";
+    let computer = HOST;
     let mut owner = owner_row(&feeder, &id, run, computer);
     owner["chain"]["admission.json"]["items"][0]["revision"] = json!("2026-12-26T11:22:00Z");
-    owner_page(&feeder, computer, std::slice::from_ref(&owner));
+    owner_page(&feeder, std::slice::from_ref(&owner));
     let (code, row) = start_pick(&feeder, &id);
     assert_eq!(code, 2, "{row}");
     assert_eq!(row["reason"], "pick_admission_conflict", "{row}");
@@ -550,11 +542,11 @@ fn a_remote_admission_for_the_wrong_revision_conflicts() {
         .remove("supervisor_started");
     starter["registration_starter_pid"] = json!(451);
     starter["supervisor_pid"] = json!(451);
-    owner_page(&feeder, computer, &[starter]);
+    owner_page(&feeder, &[starter]);
     let (code, row) = start_pick(&feeder, &id);
     assert_eq!(code, 2, "{row}");
     assert_eq!(row["reason"], "pick_launch_outcome_unknown", "{row}");
-    owner_page(&feeder, computer, &[owner]);
+    owner_page(&feeder, &[owner]);
     let (code, row) = start_pick(&feeder, &id);
     assert_eq!(code, 0, "{row}");
     assert_eq!(row["run"]["run_id"], run, "{row}");

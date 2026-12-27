@@ -61,7 +61,9 @@ fn writer_base(record: &Value, card: &Value) -> Result<String, String> {
         return Ok(MAIN_BASE.into());
     };
     // The transport rewrites a pinned source checkout to a content-addressed placement ref.
-    let placement = pg_worker_core::workspace_resolver::is_placement_branch(base)
+    let placement = base
+        .strip_prefix("refs/heads/plangraph-placement/")
+        .is_some_and(|name| name.len() == 32 && name.bytes().all(|byte| byte.is_ascii_hexdigit()))
         && card["lane_admitted"] == true;
     if base == MAIN_BASE
         || placement
@@ -171,7 +173,6 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     let [request_path] = args.as_slice() else {
         return Err("native-writer requires a private request file".into());
     };
-    std::env::remove_var(crate::adapter::BATCH_ADAPTER_UNTIL);
     let (request, request_digest) =
         crate::native_writer_scope::read_request(Path::new(request_path))?;
     #[cfg(target_os = "linux")]

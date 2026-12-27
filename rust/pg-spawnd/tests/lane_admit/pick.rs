@@ -13,7 +13,7 @@ const PROMPT: &str = "Plan item: demo:ONE";
 const EDITED: &str = "2026-12-26T11:20:30Z";
 const CLAIMED: &str = "2026-12-26T11:21:00Z";
 
-struct Placed {
+struct LocalPick {
     state: tempfile::TempDir,
     repo: tempfile::TempDir,
     card: Value,
@@ -85,7 +85,7 @@ esac
     );
 }
 
-/// Choose the placed host's tools and Keeper login.
+/// Choose the local host's tools and Keeper login.
 fn configure_owner(cmd: &mut Command, state: &Path, item: &str) {
     let module = module_path!().split_once("::").unwrap().1;
     cmd.env("PATH", owner_path(state))
@@ -125,8 +125,8 @@ fn owner_path(state: &Path) -> std::ffi::OsString {
     std::env::join_paths([state, Path::new("/usr/bin"), Path::new("/bin")]).unwrap()
 }
 
-impl Placed {
-    /// Run the placed launcher with the same Keeper verb boundaries as a real batch claim.
+impl LocalPick {
+    /// Run the local launcher with the same Keeper verb boundaries as a real batch claim.
     fn new() -> Self {
         let state = tempfile::tempdir().unwrap();
         let repo = git_test_support::main_checkout();
@@ -149,6 +149,7 @@ impl Placed {
             "schema":1,"batch_id":BATCH,"writer_run_id":BATCH,"repository":"fixture/repo",
             "items":[{"key":ITEM,"revision":EDITED}],"time":"2026-12-26T11:20:45Z",
             "attempt":1,"state":"picked","wish":"WISH-FIXTURE","start_given_by":"fixture-coordinator",
+            "reason":chain_record::PICK_REASON,
             "card_digest":"1".repeat(64), "brief_digest":format!("{:x}",Sha256::digest(PROMPT)),
             "created":"2026-12-26T11:20:30Z","expires":"2026-12-26T12:20:30Z",
             "item_start_digest":chain_record::Pick::item_start_digest(&snapshot["items"][0])
@@ -158,89 +159,100 @@ impl Placed {
         let digest = pick.pick_digest();
         let card = json!({"repo":repo.path(),"push_ref":"refs/heads/lane/fixture","batch_id":BATCH,
             "item_keys":[ITEM],"base_ref":base,"chain_pick":pick,"pick_digest":digest,
-            "pick_sender_host":"fixture-controller","batch_steps":steps});
-        Self { state, repo, card }
+            "batch_steps":steps});
+        let launch = Self { state, repo, card };
+        launch.store(&launch.card);
+        launch
     }
 
-    /// Submit to the executable registration endpoint used by native_spawn on the receiving host.
+    fn store(&self, card: &Value) {
+        let mut receipt: chain_record::Receipt<chain_record::Pick> =
+            serde_json::from_value(card["chain_pick"].clone()).unwrap();
+        let store = chain_record::feeder_pick_state(self.state.path());
+        if let Some(previous) = chain_record::read::<chain_record::Pick>(&store, BATCH).unwrap() {
+            receipt.common.attempt = previous.common.attempt + 1;
+        }
+        receipt.common.state = "dispatching".into();
+        chain_record::write(&store, &receipt).unwrap();
+    }
+
+    /// Submit to the executable registration endpoint used by native_spawn on this computer.
     fn register(&self, run: &str, card: &Value) -> Result<Value, String> {
         self.send(self.request(run, card))
     }
 
     /// Build the registration input, with the test supplying start and starter PID if needed.
     fn request(&self, run: &str, card: &Value) -> Value {
-        json!({"card":card,"prompt":PROMPT,"launch":{"places":1,"record":{
+        json!({"card":card,"prompt":PROMPT,"launch":{"places":1,
+            "admission_until":super::local_cutoff(180.0),"record":{
             "run_id":run,"run_kind":"native-codex","status":"running","role":"implement",
             "repo":self.repo.path(),"host":"fixture-owner"}}})
     }
 
-    /// Run registration against the placed owner's state.
+    /// Run registration against the local owner's state.
     fn send(&self, request: Value) -> Result<Value, String> {
         let home = self.state.path();
         lane_request_with(home, request, |cmd| {
             configure_owner(cmd, home, ITEM);
+            cmd.env("HOME", home);
         })
     }
 }
 
-/// Resolve the transferred ref in the writer checkout before claiming its pinned commit.
+/// A carried authorization cannot substitute for the local store.
 #[test]
-fn placement_ref_must_resolve_to_the_picked_base() {
-    let launch = Placed::new();
-    let pin = launch.card["base_ref"].as_str().unwrap();
-    let placement = "refs/heads/plangraph-placement/fixture";
+fn registration_requires_the_pick_in_this_computers_store() {
+    let launch = LocalPick::new();
+    let state = launch.state.path();
+    fs::remove_file(
+        chain_record::feeder_pick_state(state)
+            .join("runs")
+            .join(BATCH)
+            .join("chain/pick.json"),
+    )
+    .unwrap();
+    assert_eq!(
+        launch.register(RUN, &launch.card).unwrap_err(),
+        "This pick is not stored on this computer."
+    );
+    assert!(!state.join("claims").exists());
+}
+
+#[test]
+fn a_pick_assigned_elsewhere_names_the_computer_before_claiming() {
+    let launch = LocalPick::new();
     let mut card = launch.card.clone();
-    card["base_ref"] = json!(placement);
-    let error = launch.register(RUN, &card).unwrap_err();
-    assert!(error.contains("cannot resolve pick base ref"), "{error}");
-    assert!(git_test_support::command(launch.repo.path())
-        .args(["commit", "--allow-empty", "-qm", "another commit"])
-        .status()
-        .unwrap()
-        .success());
-    let point_at = |commit| {
-        assert!(git_test_support::command(launch.repo.path())
-            .args(["update-ref", placement, commit])
-            .status()
-            .unwrap()
-            .success());
-    };
-    point_at("HEAD");
-    let error = launch.register(RUN, &card).unwrap_err();
-    assert!(error.contains("resolves to a different commit"), "{error}");
+    card["host"] = json!("fixture-other");
+    let refusal = launch.register(RUN, &card).unwrap_err();
+    assert_eq!(refusal,
+        "batch card called on fixture-owner is assigned to fixture-other. Please start it on fixture-other");
     assert!(!launch.state.path().join("claims").exists());
-    point_at(pin);
-    write_ready_script(
-        launch.state.path(),
-        "git",
-        r#"#!/bin/sh
-case "$*" in
-  *refs/heads/plangraph-placement/fixture*)
-    test ! -e "$FIXTURE_STATE/base-resolved" || exit 95
-    touch "$FIXTURE_STATE/base-resolved"
-    ;;
-esac
-exec /usr/bin/git "$@"
-"#,
-    );
-    let response = launch.register(RUN, &card).unwrap();
-    assert_eq!(response["registration"][1], true);
-    assert!(launch.state.path().join("base-resolved").is_file());
-    fs::remove_file(launch.state.path().join("git")).unwrap();
-    let response = launch.register("run-retry", &card).unwrap();
-    assert_eq!(response["registration"][1], false);
-    card["base_ref"] = json!(pin);
-    let error = launch.register("run-retry", &card).unwrap_err();
-    assert!(
-        error.contains("base ref differs from the saved launch"),
-        "{error}"
-    );
+}
+
+#[test]
+fn registration_refuses_a_changed_roster_or_steps_before_claiming() {
+    let launch = LocalPick::new();
+    for (field, value, reason) in [
+        ("item_keys", json!([ITEM, "demo:TWO"]), "pick roster"),
+        (
+            "batch_steps",
+            json!({"repo":"fixture/repo","batch_key":BATCH}),
+            "pick batch steps",
+        ),
+        ("base_ref", json!("refs/heads/another"), "pick base ref"),
+    ] {
+        let mut card = launch.card.clone();
+        card[field] = value;
+        let refusal = launch.register(RUN, &card).unwrap_err();
+        assert!(refusal.contains(reason), "{refusal}");
+        assert!(!launch.state.path().join("claims").exists());
+    }
 }
 
 /// The first owner lifecycle row already carries the launcher's pick and original item revision.
 #[test]
 fn registration_publishes_the_pick_on_its_owner() {
-    let launch = Placed::new();
+    let launch = LocalPick::new();
     let registration = launch.register(RUN, &launch.card).unwrap();
     assert_eq!(registration["registration"][1], true);
     let receipt = chain_record::read::<chain_record::Pick>(launch.state.path(), RUN)
@@ -268,8 +280,8 @@ fn registration_publishes_the_pick_on_its_owner() {
 
 /// The placed Keeper login owns the new claim, even if the origin card names another login.
 #[test]
-fn a_pick_uses_the_placed_hosts_keeper_login() {
-    let launch = Placed::new();
+fn a_pick_uses_the_local_keeper_login() {
+    let launch = LocalPick::new();
     let mut card = launch.card.clone();
     card["claimant"] = json!("fixture-coordinator");
     let response = launch.register(RUN, &card).unwrap();
@@ -284,7 +296,7 @@ fn a_pick_uses_the_placed_hosts_keeper_login() {
 /// An edit inside the claim window releases just the epoch obtained by that registration.
 #[test]
 fn changed_revision_after_claim_prevents_registration() {
-    let launch = Placed::new();
+    let launch = LocalPick::new();
     let home = launch.state.path();
     let mut after: Value = serde_json::from_slice(&fs::read(home.join("after")).unwrap()).unwrap();
     after["head_seq"] = json!(12);
@@ -303,7 +315,7 @@ fn changed_revision_after_claim_prevents_registration() {
 /// A different item's event can share the claim window without invalidating the pick.
 #[test]
 fn unrelated_keeper_events_preserve_the_pick() {
-    let launch = Placed::new();
+    let launch = LocalPick::new();
     let home = launch.state.path();
     let mut after: Value = serde_json::from_slice(&fs::read(home.join("after")).unwrap()).unwrap();
     after["head_seq"] = json!(12);
@@ -322,8 +334,8 @@ fn unrelated_keeper_events_preserve_the_pick() {
 
 /// A pick with a wish source can start once and retry after the unchanged claim is returned.
 #[test]
-fn a_retried_pick_keeps_its_wish_source_through_the_placed_snapshot() {
-    let launch = Placed::new();
+fn a_retried_pick_keeps_its_wish_source_through_the_local_snapshot() {
+    let launch = LocalPick::new();
     let home = launch.state.path();
     fs::create_dir_all(home.join("runs").join(RUN).join("writer-supervisor.lock")).unwrap();
     let mut request = launch.request(RUN, &launch.card);
@@ -351,6 +363,7 @@ fn a_retried_pick_keeps_its_wish_source_through_the_placed_snapshot() {
     after["items"][0]["updated_at"] = json!("2026-12-26T11:22:01Z");
     fs::write(home.join("after"), after.to_string()).unwrap();
 
+    launch.store(&card);
     let retry = "run-retry";
     assert_eq!(
         launch.register(retry, &card).unwrap()["registration"][1],
@@ -371,7 +384,7 @@ fn a_retried_pick_keeps_its_wish_source_through_the_placed_snapshot() {
 #[test]
 fn an_item_edited_before_the_claim_is_never_claimed() {
     for retry in [false, true] {
-        let mut launch = Placed::new();
+        let mut launch = LocalPick::new();
         let home = launch.state.path();
         let mut before: Value =
             serde_json::from_slice(&fs::read(home.join("before")).unwrap()).unwrap();
@@ -380,6 +393,7 @@ fn an_item_edited_before_the_claim_is_never_claimed() {
         fs::write(home.join("before"), before.to_string()).unwrap();
         if retry {
             launch.card["chain_pick"]["previous_unstarted_run"] = json!("run-unstarted");
+            launch.store(&launch.card);
         }
         let error = launch.register(RUN, &launch.card).unwrap_err();
         assert!(error.contains(ITEM), "{error}");
@@ -390,7 +404,7 @@ fn an_item_edited_before_the_claim_is_never_claimed() {
 /// Every pick field is bound to the digest before a claim or replay can be accepted.
 #[test]
 fn registration_refuses_a_mismatched_pick_digest() {
-    let launch = Placed::new();
+    let launch = LocalPick::new();
     let mut card = launch.card.clone();
     card["pick_digest"] = json!("0".repeat(64));
     let error = launch.register(RUN, &card).unwrap_err();

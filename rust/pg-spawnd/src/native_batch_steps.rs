@@ -105,27 +105,31 @@ pub(crate) fn take_supervisor(state: &Path, path: &Path) -> Result<(), String> {
     if !crate::lane_admit::awaiting_supervisor(&record) {
         return Err("writer already has a supervisor".into());
     }
+    let mut owned = record.clone();
+    pin_supervisor(&mut owned)?;
+    owned["supervisor_stderr_path"] = json!(path.with_file_name(crate::lane_admit::SUPERVISOR_LOG));
+    // The launcher observes ownership only after this last cutoff check passes.
+    let mut matched = false;
+    pg_worker_core::run::lifecycle::publish_recovered_checked(state, path, &record, &owned, || {
+        crate::lane_admit::check_supervisor_cutoff(&record).map_err(std::io::Error::other)?;
+        matched = true;
+        Ok(())
+    })
+    .map_err(|error| error.to_string())?;
+    // The journal skips the callback and the write when another outcome has already won.
+    if !matched {
+        return Err("writer no longer awaits its supervisor".into());
+    }
+    Ok(())
+}
+
+/// Pin ownership to this process and its Linux start tick.
+fn pin_supervisor(record: &mut Value) -> Result<(), String> {
     let pid = std::process::id();
     let start = pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid)
         .ok_or("cannot identify the batch supervisor")?;
-    let mut owned = record.clone();
-    owned["supervisor_pid"] = json!(pid);
-    owned["supervisor_pid_start"] = json!(start);
-    owned["supervisor_stderr_path"] = json!(path.with_file_name(crate::lane_admit::SUPERVISOR_LOG));
-    pg_worker_core::run::lifecycle::publish_recovered_before(
-        state,
-        path,
-        &record,
-        &owned,
-        crate::lane_admit::supervisor_cutoff(&record)?,
-    )
-    .map_err(|error| match error.kind() {
-        std::io::ErrorKind::TimedOut => pg_spawnd::lane_launch::ADMISSION_TIMEOUT.into(),
-        _ => error.to_string(),
-    })?;
-    if commands::read_record(path)?["supervisor_pid"] != pid {
-        return Err("writer no longer awaits its supervisor".into());
-    }
+    record["supervisor_pid"] = json!(pid);
+    record["supervisor_pid_start"] = json!(start);
     Ok(())
 }
 
@@ -295,9 +299,12 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     if record["status"] == "failed" && record["reason"] == crate::lane_admit::ABANDONED {
         return Err(crate::lane_admit::ABANDONED.into());
     }
-    if record["status"] == "running"
+    let awaiting_starter = record["status"] == "running"
         && record["registration_starter_pid"].is_u64()
-        && crate::lane_admit::awaiting_supervisor(&record)
+        && crate::lane_admit::awaiting_supervisor(&record);
+    if awaiting_starter
+        && (!record["registration_starter_start"].is_u64()
+            || crate::lane_admit::check_starter(&record).is_ok())
     {
         return Err("writer awaits its supervisor".into());
     }
@@ -309,23 +316,20 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         pg_spawnd::lane_claim::supplied(card).map_err(|refusal| refusal.message)?
     {
         let reason = "batch-steps cannot resume with caller-supplied claim epochs";
-        let released = release_supplied_epochs(&state, id, card, args, &epochs, reason)
-            .map_err(|error| format!("{reason}; could not return saved claims: {error}"))?;
-        if released {
-            // The admission release republishes the run snapshot.
-            let current = commands::read_record(&path)?;
-            if current["status"] == "running" {
-                let mut ended = current.clone();
-                record_outcome(&mut ended, 2, Some(reason));
-                pg_worker_core::run::lifecycle::publish_recovered(&state, &path, &current, &ended)
-                    .map_err(|error| {
-                        format!("{reason}; could not finalize the run record: {error}")
-                    })?;
-            }
+        let matches = matches_supplied_admission(&state, id, card, args, &epochs)
+            .map_err(|error| format!("{reason}; {error}"))?;
+        if matches && record["status"] == "running" {
+            let mut ended = record.clone();
+            record_outcome(&mut ended, 2, Some(reason));
+            pg_worker_core::run::lifecycle::publish_recovered(&state, &path, &record, &ended)
+                .map_err(|error| format!("{reason}; could not finalize the run record: {error}"))?;
         }
         return Err(reason.into());
     }
     let launched = super::launch_claim::registered(card);
+    if awaiting_starter && !launched {
+        return Err("launcher admission missing".into());
+    }
     if launched {
         let admission = chain_record::read::<Admission>(&state, id)
             .map_err(|error| error.to_string())?
@@ -358,6 +362,7 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     // re-reported. A provider that disappears mid-run then surfaces at `ci_class` or
     // `train_join`, not at admission.
     let resume = record["batch_steps_file"].is_string();
+    let stale_owner = (resume && awaiting_starter).then(|| record.clone());
     require_providers(
         [
             args.ci_class_command.as_path(),
@@ -426,6 +431,11 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     let worktree = Path::new(text(&record, "cwd")?).to_path_buf();
     record["review_dir"] = json!(directory.join("reviews"));
     pg_spawnd::lane_guard::publish_marker(&request, &mut record);
+    if let Some(previous) = stale_owner {
+        pin_supervisor(&mut record)?;
+        pg_worker_core::run::lifecycle::publish_recovered(&state, &path, &previous, &record)
+            .map_err(|error| error.to_string())?;
+    }
     let mut host = Host::from_request(&request, &record, path)?;
     host.configure(&request)?;
     if !resume && record["round_cause"].is_null() {
@@ -466,14 +476,13 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     ))
 }
 
-/// Confirm release of a matching local admission, returning its epochs if still held.
-fn release_supplied_epochs(
+/// Identify the old local admission whose run may be finalized without releasing its epochs.
+fn matches_supplied_admission(
     state: &Path,
     run: &str,
     card: &Value,
     args: &Args,
     epochs: &BTreeMap<String, u64>,
-    reason: &str,
 ) -> Result<bool, String> {
     let Some(admission) =
         chain_record::read::<Admission>(state, run).map_err(|error| error.to_string())?
@@ -489,16 +498,6 @@ fn release_supplied_epochs(
         return Err("caller-supplied epochs do not match a local admission".into());
     }
     super::launch_claim::bind(&admission, card, &args.items)?;
-    if admission.common.state != "released" {
-        let service = super::launch_claim::services(
-            admission.common.repository.clone(),
-            &admission.common.batch_id,
-            admission.detail.base_commit.clone(),
-            run,
-            args.repo.clone(),
-        );
-        super::claim_watch::release(state, admission, &service, reason, chrono::Utc::now(), None)?;
-    }
     Ok(true)
 }
 

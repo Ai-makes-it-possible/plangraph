@@ -156,6 +156,22 @@ impl<'a> Journal<'a> {
         }
         Ok(published)
     }
+
+    fn append(&self, published: u64, path: &Path, record: &Value) -> io::Result<()> {
+        if !valid_relative(path) || !record["run_id"].as_str().is_some_and(valid_run_id) {
+            return Err(invalid("invalid lifecycle record identity"));
+        }
+        let entry = Entry {
+            path: path.to_owned(),
+            record: record.clone(),
+        };
+        let seq = published
+            .checked_add(1)
+            .filter(|seq| *seq < u64::MAX)
+            .ok_or_else(|| invalid("lifecycle sequence exhausted"))?;
+        durable_write(&self.row_path(seq), &serde_json::to_vec(&entry)?)?;
+        self.complete(seq, &entry)
+    }
 }
 
 /// Recognize a native supervisor in an owner record or its lifecycle projection.
@@ -250,9 +266,9 @@ pub fn publish(state: &Path, path: &Path, record: &Value) -> io::Result<()> {
             orphaned["error"] = json!("orphaned");
         }
         orphaned["reason"] = json!("orphaned");
-        return publish_snapshot(state, path, &orphaned, None, false, None);
+        return publish_snapshot(state, path, &orphaned, None, || Ok(()));
     }
-    publish_snapshot(state, path, record, None, false, None)
+    publish_snapshot(state, path, record, None, || Ok(()))
 }
 
 /// Apply a recovered outcome only while the published snapshot still matches its evidence.
@@ -262,7 +278,7 @@ pub fn publish_recovered(
     before: &Value,
     after: &Value,
 ) -> io::Result<()> {
-    publish_snapshot(state, path, after, Some(before), false, None)
+    publish_snapshot(state, path, after, Some(before), || Ok(()))
 }
 
 /// Apply a recovered snapshot only before the monotonic cutoff, checked under the journal lock.
@@ -273,7 +289,23 @@ pub fn publish_recovered_before(
     after: &Value,
     cutoff: Instant,
 ) -> io::Result<()> {
-    publish_snapshot(state, path, after, Some(before), false, Some(cutoff))
+    publish_recovered_checked(state, path, before, after, || {
+        if Instant::now() >= cutoff {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(())
+    })
+}
+
+/// Apply a recovered snapshot after checking its deadline under the journal lock.
+pub fn publish_recovered_checked(
+    state: &Path,
+    path: &Path,
+    before: &Value,
+    after: &Value,
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    publish_snapshot(state, path, after, Some(before), check)
 }
 
 /// Wake lifecycle consumers when a chain file changed without changing the run's status.
@@ -281,8 +313,15 @@ pub(super) fn chain_changed(state: &Path, run: &str) -> io::Result<()> {
     let path = super::record::run_dir(state, run)
         .map_err(io::Error::other)?
         .join("record.json");
+    let journal = Journal::open(state)?;
+    let published = journal.recover()?;
     match super::record_file::read_json(&path) {
-        Ok(row) => publish_snapshot(state, &path, &row, Some(&row), true, None),
+        Ok(row) => {
+            let relative = path
+                .strip_prefix(state)
+                .map_err(|_| invalid("record outside state root"))?;
+            journal.append(published, relative, &row)
+        }
         Err(super::record_file::ReadError::Missing) => Ok(()),
         Err(super::record_file::ReadError::Invalid) => Err(invalid("chain run record unreadable")),
     }
@@ -374,8 +413,7 @@ fn publish_snapshot(
     path: &Path,
     record: &Value,
     expected: Option<&Value>,
-    chain_changed: bool,
-    cutoff: Option<Instant>,
+    check: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
     let relative = path
         .strip_prefix(state)
@@ -390,9 +428,7 @@ fn publish_snapshot(
     if expected.is_some() && previous.as_ref() != expected {
         return Ok(());
     }
-    if cutoff.is_some_and(|cutoff| Instant::now() >= cutoff) {
-        return Err(io::ErrorKind::TimedOut.into());
-    }
+    check()?;
     if let Some(saved) = previous {
         if settled_stop_wins(&saved, record) {
             return if saved["run_kind"] == "native-codex" {
@@ -404,20 +440,11 @@ fn publish_snapshot(
                 Ok(())
             };
         }
-        if !chain_changed && projection(&saved) == projection(record) {
+        if projection(&saved) == projection(record) {
             return atomic_write_private(path, &serde_json::to_vec_pretty(record)?);
         }
     }
-    let entry = Entry {
-        path: relative.to_owned(),
-        record: record.clone(),
-    };
-    let seq = published
-        .checked_add(1)
-        .filter(|seq| *seq < u64::MAX)
-        .ok_or_else(|| invalid("lifecycle sequence exhausted"))?;
-    durable_write(&journal.row_path(seq), &serde_json::to_vec(&entry)?)?;
-    journal.complete(seq, &entry)
+    journal.append(published, relative, record)
 }
 
 #[path = "lifecycle_page.rs"]

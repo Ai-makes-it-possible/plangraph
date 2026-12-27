@@ -7,8 +7,6 @@ use std::time::{Duration, Instant};
 
 pub(crate) struct Adapter<'a>(pub &'a Path);
 
-pub(crate) const BATCH_ADAPTER_UNTIL: &str = "PG_SPAWND_BATCH_ADAPTER_UNTIL";
-
 /// Build the configured route adapter, optionally scoping a detached spawn.
 pub(crate) fn command(scoped_spawn: bool) -> Result<Command, ToolError> {
     let (program, python_adapter): (OsString, _) =
@@ -31,7 +29,6 @@ pub(crate) fn command(scoped_spawn: bool) -> Result<Command, ToolError> {
     } else {
         Command::new(program)
     };
-    cmd.env_remove(BATCH_ADAPTER_UNTIL);
     if python_adapter {
         apply_python_source(&mut cmd);
         cmd.args(["-m", "plangraph.spawner.cli"]);
