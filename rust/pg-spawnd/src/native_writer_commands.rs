@@ -61,9 +61,7 @@ fn writer_base(record: &Value, card: &Value) -> Result<String, String> {
         return Ok(MAIN_BASE.into());
     };
     // The transport rewrites a pinned source checkout to a content-addressed placement ref.
-    let placement = base
-        .strip_prefix("refs/heads/plangraph-placement/")
-        .is_some_and(|name| name.len() == 32 && name.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    let placement = pg_worker_core::workspace_resolver::is_placement_branch(base)
         && card["lane_admitted"] == true;
     if base == MAIN_BASE
         || placement

@@ -2,9 +2,9 @@
 use pg_worker_core::run::chain_record::{self, Admission, Pick, Receipt};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::{path::Path, time::Instant};
 
-/// Check the original pick and brief before its named registration can claim or replay.
+/// Check the original pick and brief as values before its named registration can claim or replay.
 pub(crate) fn request(card: &Value, prompt: &str) -> Result<Option<Receipt<Pick>>, String> {
     let Some(pick) = Receipt::<Pick>::from_batch_card(card)? else {
         return Ok(None);
@@ -16,6 +16,26 @@ pub(crate) fn request(card: &Value, prompt: &str) -> Result<Option<Receipt<Pick>
     pick.authorize(batch)
         .map(Some)
         .map_err(|error| error.to_string())
+}
+
+pub(crate) struct VerifiedPick<'a> {
+    receipt: &'a Receipt<Pick>,
+    base_commit: String,
+}
+
+impl<'a> VerifiedPick<'a> {
+    /// Resolve the named pick's base before acquiring any registration lock or claim.
+    pub(crate) fn resolve(
+        receipt: &'a Receipt<Pick>,
+        card: &Value,
+        deadline: Instant,
+    ) -> Result<Self, String> {
+        let base_commit = Receipt::<Pick>::resolve_batch_base(card, Some(deadline))?;
+        Ok(Self {
+            receipt,
+            base_commit,
+        })
+    }
 }
 
 /// Refuse reuse of a registration when the caller changed its original authorization.
@@ -40,15 +60,12 @@ pub(crate) fn publish(
     state: &Path,
     card: &Value,
     record: &Value,
-    prompt: &Value,
+    verified: Option<&VerifiedPick<'_>>,
 ) -> Result<(), String> {
-    if card["chain_pick"].is_null() && card["pick_digest"].is_null() {
-        return Ok(());
-    }
-    let prompt = prompt.as_str().ok_or("missing pick brief")?;
-    let Some(pick) = request(card, prompt)? else {
+    let Some(verified) = verified else {
         return Ok(());
     };
+    let pick = verified.receipt;
     let run = record["run_id"].as_str().ok_or("missing pick run ID")?;
     if card["admission_run_id"] != run {
         return Err("pick launch has no matching Keeper admission".into());
@@ -59,6 +76,7 @@ pub(crate) fn publish(
     if admission.common.batch_id != pick.common.batch_id
         || admission.common.repository != pick.common.repository
         || admission.common.items != pick.common.items
+        || admission.detail.base_commit != verified.base_commit
     {
         return Err("pick launch differs from its Keeper admission".into());
     }

@@ -206,8 +206,30 @@ fn placement_ref_must_resolve_to_the_picked_base() {
     assert!(error.contains("resolves to a different commit"), "{error}");
     assert!(!launch.state.path().join("claims").exists());
     point_at(pin);
+    write_ready_script(
+        launch.state.path(),
+        "git",
+        r#"#!/bin/sh
+case "$*" in
+  *refs/heads/plangraph-placement/fixture*)
+    test ! -e "$FIXTURE_STATE/base-resolved" || exit 95
+    touch "$FIXTURE_STATE/base-resolved"
+    ;;
+esac
+exec /usr/bin/git "$@"
+"#,
+    );
     let response = launch.register(RUN, &card).unwrap();
     assert_eq!(response["registration"][1], true);
+    assert!(launch.state.path().join("base-resolved").is_file());
+    let response = launch.register("run-retry", &card).unwrap();
+    assert_eq!(response["registration"][1], false);
+    card["base_ref"] = json!(pin);
+    let error = launch.register("run-retry", &card).unwrap_err();
+    assert!(
+        error.contains("base ref differs from the saved launch"),
+        "{error}"
+    );
 }
 
 /// The first owner lifecycle row already carries the launcher's pick and original item revision.

@@ -1,7 +1,13 @@
 //! Register a native writer on the host that will start its supervisor.
-use crate::{errors::ToolError, native_writer_policy::decision_before, placement::Args};
+use crate::{
+    errors::ToolError,
+    feeder_pick::{self, VerifiedPick},
+    native_writer_policy::decision_before,
+    placement::Args,
+};
 use pg_spawnd::lane_launch::ADMISSION_TIMEOUT;
 use pg_worker_core::run::{
+    chain_record::{Pick, Receipt},
     lifecycle,
     record::run_dir,
     record_file::{read_json, ReadError},
@@ -52,8 +58,11 @@ fn register_before(
     admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
     deadline: super::AdmissionDeadline,
 ) -> Result<Value, String> {
-    let batch = cfg!(target_os = "linux") && args["card"]["batch_steps"].is_object();
-    if let Some(record) = replay(state, args, &request["record"]["run_id"])? {
+    let card = &args["card"];
+    let prompt = args["prompt"].as_str().ok_or("missing launch prompt")?;
+    let pick = feeder_pick::request(card, prompt)?;
+    let batch = cfg!(target_os = "linux") && card["batch_steps"].is_object();
+    if let Some(record) = replay(state, args, &request["record"]["run_id"], pick.as_ref())? {
         return Ok(response(record, false));
     }
     if batch && !crate::adapter::batch_launch_fits() {
@@ -63,16 +72,17 @@ fn register_before(
         .as_str()
         .ok_or("missing launch run id")?;
     let directory = run_dir(state, run).map_err(|error| error.to_string())?;
+    let verified = pick
+        .as_ref()
+        .map(|receipt| VerifiedPick::resolve(receipt, card, deadline.work))
+        .transpose()?;
+    let mut record = request["record"].clone();
+    annotate_provenance(&mut record, deadline.work);
     ensure_private_dir(state).map_err(|error| error.to_string())?;
     #[cfg(target_os = "linux")]
-    let _batch = crate::native_writer_host::lock_batch_launch(
-        state,
-        &args["card"],
-        args["prompt"].as_str().ok_or("missing launch prompt")?,
-        deadline.work,
-    )?;
+    let _batch = crate::native_writer_host::lock_batch_launch(state, card, prompt, deadline.work)?;
     // Callers for one batch hold its own lock from admission through publication or rollback.
-    if let Some(record) = replay(state, args, &json!(run))? {
+    if let Some(record) = replay(state, args, &json!(run), pick.as_ref())? {
         return Ok(response(record, false));
     }
     let mut launch_args = args.clone();
@@ -80,7 +90,7 @@ fn register_before(
     let admitted = match super::admit_card(state, &launch_args, deadline, admit) {
         Ok(admitted) => admitted,
         Err(error) => {
-            return replay(state, args, &json!(run))?
+            return replay(state, args, &json!(run), pick.as_ref())?
                 .map_or(Err(error), |record| Ok(response(record, false)))
         }
     };
@@ -94,7 +104,7 @@ fn register_before(
             pg_worker_core::lockfile::LockError::Timeout => ADMISSION_TIMEOUT.into(),
             _ => error.to_string(),
         })?;
-        if let Some(record) = replay(state, args, &json!(run))? {
+        if let Some(record) = replay(state, args, &json!(run), pick.as_ref())? {
             return Ok(response(record, false));
         }
         if Instant::now() >= deadline.work {
@@ -122,18 +132,17 @@ fn register_before(
         }
         policy["places"] = json!(limit);
         let fields = decision_before(&policy, "record", Some(deadline.work))?;
-        let mut record = request["record"].clone();
         record
             .as_object_mut()
             .ok_or("missing launch record")?
             .extend(fields.as_object().expect("writer policy fields").clone());
         record["lane_admitted"] = card["lane_admitted"].clone();
-        annotate_provenance(&mut record, deadline.work);
         annotate_creator(&mut record, card, state, run);
         if Instant::now() >= deadline.work {
             return Err(ADMISSION_TIMEOUT.into());
         }
-        save_launch(state, &directory, request, card, record).map(|record| response(record, true))
+        save_launch(state, &directory, request, card, record, verified.as_ref())
+            .map(|record| response(record, true))
     })();
     if let Err(error) = &saved {
         release(
@@ -158,19 +167,32 @@ fn response(record: Value, start: bool) -> Value {
 }
 
 /// A replay must identify a published launch, never an in-flight Keeper admission.
-fn replay(state: &Path, args: &Args, run: &Value) -> Result<Option<Value>, String> {
+fn replay(
+    state: &Path,
+    args: &Args,
+    run: &Value,
+    pick: Option<&Receipt<Pick>>,
+) -> Result<Option<Value>, String> {
     let card = &args["card"];
     let prompt = args["prompt"].as_str().ok_or("missing launch prompt")?;
-    let pick = crate::feeder_pick::request(card, prompt)?;
     #[cfg(target_os = "linux")]
     if let Some(run) = crate::native_writer_host::saved_batch_launch(state, card, prompt)? {
-        return match read_json(
-            &run_dir(state, &run)
-                .map_err(|error| error.to_string())?
-                .join("record.json"),
-        ) {
+        let directory = run_dir(state, &run).map_err(|error| error.to_string())?;
+        return match read_json(&directory.join("record.json")) {
             Ok(record) if record["run_id"] == run => {
-                crate::feeder_pick::check_replay(state, &run, pick.as_ref())?;
+                feeder_pick::check_replay(state, &run, pick)?;
+                if pick.is_some() {
+                    let saved = read_json(&directory.join("native-request.json"))
+                        .map_err(|_| "missing saved pick launch request")?;
+                    if ["repo", "base_ref"]
+                        .into_iter()
+                        .any(|key| saved["card"][key] != card[key])
+                    {
+                        return Err(
+                            "pick checkout or base ref differs from the saved launch".into()
+                        );
+                    }
+                }
                 Ok(Some(record))
             }
             Err(ReadError::Missing) => Ok(None),
@@ -199,7 +221,7 @@ fn replay(state: &Path, args: &Args, run: &Value) -> Result<Option<Value>, Strin
     {
         return Err("launch run id already exists".into());
     }
-    crate::feeder_pick::check_replay(state, run, pick.as_ref())?;
+    feeder_pick::check_replay(state, run, pick)?;
     Ok(Some(record))
 }
 
@@ -210,6 +232,7 @@ fn save_launch(
     request: &Value,
     card: &Value,
     mut record: Value,
+    pick: Option<&VerifiedPick<'_>>,
 ) -> Result<Value, String> {
     crate::records::annotate_item(&mut record, card, &mut vec![]);
     if let Some(key) = record["item_key"].as_str() {
@@ -248,7 +271,7 @@ fn save_launch(
         launch["cargo_build"] = request["cargo_build"].clone();
     }
     let private = directory.join("native-request.json");
-    crate::feeder_pick::publish(state, card, &record, &request["prompt"])?;
+    feeder_pick::publish(state, card, &record, pick)?;
     write(&private, &launch)?;
     scrub_record(&mut record);
     if let Err(error) = lifecycle::publish(state, &path, &record) {
@@ -445,7 +468,7 @@ mod tests {
             let directory = run_dir(state.path(), run).unwrap();
             let input = json!({"prompt":"work", "cargo_build":{"target":"fixture"}});
             let seed = json!({"run_id":run, "item_keys":["demo:OLD"], "status":"running"});
-            let record = save_launch(state.path(), &directory, &input, &card, seed).unwrap();
+            let record = save_launch(state.path(), &directory, &input, &card, seed, None).unwrap();
             assert_eq!(record["run_id"], run);
             assert_eq!(record["item_keys"], card["item_keys"]);
             let path = directory.join("record.json");
@@ -478,6 +501,7 @@ mod tests {
             &json!({"prompt":"work"}),
             &card,
             seed.clone(),
+            None,
         )
         .unwrap();
         for field in [

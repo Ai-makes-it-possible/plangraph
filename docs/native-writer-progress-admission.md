@@ -20,7 +20,8 @@ before its caller's deadline.
 
 A named [feeder pick](writer-feeder.md#starting-a-trial-pick) carries the pick
 receipt and its digest through placement. The owner validates the digest, brief,
-roster and batch steps. It refuses a stale pick before calling Keeper to claim
+roster and batch steps and resolves the checkout ref before taking an admission
+lock. It refuses a stale pick before calling Keeper to claim
 the item. Keeper advances `updated_at` on a claim, so the owner compares the
 selected inputs across the claim and verifies any intervening events. An edit
 during the claim returns the launcher's epoch and names the item. Native registration writes the run's

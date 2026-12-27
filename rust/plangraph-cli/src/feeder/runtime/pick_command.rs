@@ -113,6 +113,11 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
         .map_err(|_| "start_giver_unavailable")?;
     let giver = giver["name"].as_str().ok_or("start_giver_unavailable")?;
     let mut card = adapter.pick_card(&pick)?;
+    let sender = judged["host"]
+        .as_str()
+        .filter(|host| !host.trim().is_empty())
+        .ok_or("pick_sender_host_unavailable")?;
+    card["pick_sender_host"] = json!(sender);
     check_source()?;
     let at = (o.clock)();
     let status = pick.status_path()?.to_owned();

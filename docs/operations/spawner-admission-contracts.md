@@ -36,10 +36,13 @@ Direct registration has a 60-second limit. Batch registration has an 11-minute
 limit, including the existing claim retry window of up to 10 minutes and time
 for rollback. Its Git and Keeper calls share the registration deadline. The launcher waits 65 seconds for ordinary admission and abort, and 720 seconds for a registration with a `batch_steps` object. Forwarded batch launches give the SSH launch call 810 seconds. After staging or a refused host, the adapter starts a batch only when its remaining budget covers the launch and cleanup. The private request carries the registration state directory so the supervisor and step runner use the state selected by `--state`.
 
-Named feeder picks travel on the card as `chain_pick` and `pick_digest`. The
-placed launcher uses the new run ID when it writes `chain/pick.json` before
-publishing the run. A replay must match the original pick and its start
-authorization. The supplied brief stays bound to the pick digest. When the
+Named feeder picks travel on the card as `chain_pick`, `pick_digest` and
+`pick_sender_host`. Before taking either admission lock or claiming, the
+launcher resolves the base ref under its work deadline. The placed launcher
+checks that commit against the Keeper admission and uses the new run ID when
+it writes `chain/pick.json` before publishing the run. A replay compares the
+saved pick, authorization, checkout and base ref to the incoming values. The
+supplied brief stays bound to the pick digest. When the
 runner renders the writer's instructions, it uses the run owner's status file.
 The first receipt includes the session recipient and wait command. Its branches,
 paths and commit identities remain exact while credentials are masked.

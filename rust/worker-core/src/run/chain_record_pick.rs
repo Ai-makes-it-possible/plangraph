@@ -1,10 +1,10 @@
 //! Stable feeder pick identity and placed-run authorization.
 
 use super::{nonblank, validate, Item, Pick, Receipt};
-use crate::run::scrub::resolve_commit_sha;
+use crate::workspace_resolver::resolve_commit_sha_before;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{io, path::Path};
+use std::{io, path::Path, time::Instant};
 
 impl Pick {
     /// Fingerprint the Keeper inputs to selection and the brief across claim and return.
@@ -55,7 +55,7 @@ impl Pick {
 }
 
 impl Receipt<Pick> {
-    /// Read and verify a named pick carried by either side of the launch handoff.
+    /// Read a named pick and verify its card pins without opening the checkout.
     pub fn from_batch_card(card: &Value) -> Result<Option<Self>, String> {
         if card["chain_pick"].is_null() && card["pick_digest"].is_null() {
             return Ok(None);
@@ -105,15 +105,24 @@ impl Receipt<Pick> {
         {
             return Err("pick batch steps differ from the saved pick".into());
         }
-        let base = steps["base"].as_str().ok_or("missing pick batch base")?;
+        steps["base"].as_str().ok_or("missing pick batch base")?;
+        card["base_ref"].as_str().ok_or("missing pick base ref")?;
+        card["repo"].as_str().ok_or("missing pick checkout")?;
+        Ok(())
+    }
+
+    /// Resolve the incoming checkout ref and return the commit it proves for this launch.
+    pub fn resolve_batch_base(card: &Value, work: Option<Instant>) -> Result<String, String> {
         let reference = card["base_ref"].as_str().ok_or("missing pick base ref")?;
         let repo = card["repo"].as_str().ok_or("missing pick checkout")?;
-        let resolved = resolve_commit_sha(Path::new(repo), reference)
-            .ok_or("cannot resolve pick base ref in the launch checkout")?;
-        if resolved != base {
+        let resolved =
+            resolve_commit_sha_before(Path::new(repo), reference, work).map_err(|error| {
+                format!("cannot resolve pick base ref in the launch checkout: {error}")
+            })?;
+        if card["batch_steps"]["base"] != resolved {
             return Err("pick base ref resolves to a different commit".into());
         }
-        Ok(())
+        Ok(resolved)
     }
 
     /// Identify the immutable pick across the feeder and the placed launcher's receipts.

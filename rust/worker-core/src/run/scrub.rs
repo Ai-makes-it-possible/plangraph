@@ -1,6 +1,7 @@
 //! Environment-value scrubbing before pattern redaction. Provider env names read
 //! by Python from OPENCODE_CONFIG_CONTENT are deliberately not ported here.
 use crate::redact::{redact_record_field, redact_with_allowlist, REDACTED};
+use crate::workspace_resolver::{is_hex_sha, resolve_commit_sha_before};
 use regex::Regex;
 use serde_json::Value;
 use std::{
@@ -12,34 +13,9 @@ pub struct Scrubber {
     allow_shas: BTreeSet<String>,
 }
 
-fn is_hex_sha(s: &str) -> bool {
-    s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 /// Resolve a revision to its full lowercase 40-hex commit sha in `repo`.
 pub fn resolve_commit_sha(repo: &Path, rev: &str) -> Option<String> {
-    let rev = rev.trim();
-    if rev.is_empty() || !repo.is_dir() {
-        return None;
-    }
-    let out = crate::workspace_resolver::git_command(repo)
-        .args([
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            &format!("{rev}^{{commit}}"),
-        ])
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let sha = std::str::from_utf8(&out.stdout)
-        .ok()?
-        .trim()
-        .to_ascii_lowercase();
-    is_hex_sha(&sha).then_some(sha)
+    resolve_commit_sha_before(repo, rev, None).ok()
 }
 
 /// Collect lowercase 40-hex strings in `prompt` that resolve as commits in `cwd`.

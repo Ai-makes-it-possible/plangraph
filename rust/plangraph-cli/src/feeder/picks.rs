@@ -23,6 +23,14 @@ pub(super) fn state_path(home: &Path) -> std::path::PathBuf {
     home.join(".local/state/plangraph/feeder")
 }
 
+/// Identify a local trial feeder even if its current dispatch receipt is unavailable.
+pub(super) fn has_current_pick(state: &Path) -> Result<bool, String> {
+    state
+        .join(CURRENT)
+        .try_exists()
+        .map_err(|_| "waiting pick unreadable".into())
+}
+
 pub(super) enum PickFailure {
     Unsent(String),
     Refused(String),

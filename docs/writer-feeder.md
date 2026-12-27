@@ -294,10 +294,12 @@ Groups below five appear under `unbatched` and invalid metadata appears under `s
 The command makes no claims or launches and runs while the feeder is off.
 
 Spawn checks explicit writer batch cards (cards with `item_keys`) before placement. A trial
-pick requires exactly one item, even when related items are ready. The sending computer compares
-the carried pick with its stored dispatch authorization. On the marked receiving computer,
-admission checks the carried `chain_pick`, `pick_digest`, roster and `batch_steps` together.
-The transferred base ref must resolve in the receiving checkout to the pinned batch commit.
+pick requires exactly one item, even when related items are ready.
+Admission matches the card to the feeder's stored dispatch on the sender and, on the receiving
+computer, verifies the carried pick's dispatch ID, digest, roster and step pins, a distinct sender
+host, and the placement branch at the pinned commit in the receiving checkout.
+A session running under the same account can write the feeder state itself, so the one-item
+exception must be removed before the feeder starts by itself.
 Other batch cards require five to twenty items. A card with one to four items
 can carry `batch_reason: "fix-round: <reason>"` for an earlier run or
 `batch_reason: "no-related-ready-item"` when no related item is ready. The second exception

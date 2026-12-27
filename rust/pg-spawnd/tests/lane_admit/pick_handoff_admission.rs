@@ -45,11 +45,26 @@ pub(super) fn check_origin_pick(root: &Path, card: &Value) {
     }
     fs::write(&receipt_path, &stored).unwrap();
     let mut stored_other: Value = serde_json::from_slice(&stored).unwrap();
-    stored_other["items"][0]["key"] = json!("plangraph:AAA-2");
+    stored_other["start_given_by"] = json!("different-coordinator");
     fs::write(&receipt_path, stored_other.to_string()).unwrap();
-    let output = batch_admission(card, |_| {});
+    let mut marked = card.clone();
+    let placement = placement_ref();
+    let base = card["batch_steps"]["base"].as_str().unwrap();
+    assert!(
+        git_test_support::command(Path::new(card["repo"].as_str().unwrap()))
+            .args(["update-ref", &placement, base])
+            .status()
+            .unwrap()
+            .success()
+    );
+    marked["base_ref"] = json!(placement);
+    marked["pick_sender_host"] = json!(OWNER);
+    let output = batch_admission(&marked, |cmd| {
+        cmd.env("PLANGRAPH_PLACED_HOST", HOST);
+    });
     fs::write(&receipt_path, stored).unwrap();
     assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("differs from the stored trial pick"));
 }
 
 /// Both placed admission boundaries require the carried pick's roster and batch steps.
@@ -57,6 +72,61 @@ pub(super) fn check_placed_pick(state: &Path, launch: &Value) {
     let card = &launch["card"];
     let output = batch_admission(card, |_| {});
     assert!(output.status.success(), "{output:?}");
+
+    for (field, value, reason) in [
+        ("pick_sender_host", Value::Null, "missing pick sender host"),
+        ("pick_sender_host", json!(OWNER), "pick sender is this host"),
+        (
+            "base_ref",
+            card["batch_steps"]["base"].clone(),
+            "placement branch",
+        ),
+        (
+            "base_ref",
+            json!(format!("refs/heads/plangraph-placement/{}", "b".repeat(32))),
+            "cannot resolve pick placement branch",
+        ),
+    ] {
+        let mut invalid = card.clone();
+        invalid[field] = value;
+        let output = batch_admission(&invalid, |_| {});
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(reason),
+            "{output:?}"
+        );
+    }
+    let mut invalid = card.clone();
+    invalid["chain_pick"]["writer_run_id"] = json!("run-other-dispatch");
+    let output = batch_admission(&invalid, |_| {});
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("dispatch ID"),
+        "{output:?}"
+    );
+
+    let checkout = Path::new(card["repo"].as_str().unwrap());
+    let branch = card["base_ref"].as_str().unwrap();
+    let pin = card["batch_steps"]["base"].as_str().unwrap();
+    for args in [
+        &["commit", "--allow-empty", "-qm", "different commit"][..],
+        &["update-ref", branch, "HEAD"],
+    ] {
+        assert!(git_test_support::command(checkout)
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    }
+    let output = batch_admission(card, |_| {});
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr)
+        .contains("placement branch resolves to a different commit"));
+    assert!(git_test_support::command(checkout)
+        .args(["update-ref", branch, pin])
+        .status()
+        .unwrap()
+        .success());
 
     let mut no_steps = launch.clone();
     no_steps["card"]
@@ -87,4 +157,39 @@ pub(super) fn check_placed_pick(state: &Path, launch: &Value) {
         assert!(result.is_err(), "{result:?}");
     }
     assert!(!state.join("claims").exists());
+}
+
+/// A stalled base lookup refuses registration before either lock or any Keeper claim.
+#[test]
+fn hanging_pick_base_ref_refuses_before_claim_and_registration() {
+    let launch = Placed::new();
+    let state = launch.state.path();
+    write_ready_script(
+        state,
+        "git",
+        r#"#!/bin/sh
+case "$*" in
+  *fixture-hanging-ref*)
+    touch "$FIXTURE_STATE/git-started"
+    exec sleep 10
+    ;;
+esac
+exec /usr/bin/git "$@"
+"#,
+    );
+    let mut card = launch.card.clone();
+    card["base_ref"] = json!("refs/heads/fixture-hanging-ref");
+    let error = launch.register(RUN, &card).unwrap_err();
+    assert!(
+        error.contains("pick base ref") && error.contains("timed out"),
+        "{error}"
+    );
+    assert!(state.join("git-started").is_file());
+    assert!(!state.join("run-lifecycle/batch-admission-locks").exists());
+    assert!(!state.join(pg_spawnd::state::WRITER_ADMISSION_LOCK).exists());
+    assert!(!state.join("claims").exists());
+    assert!(lifecycle::page(state, 0).unwrap()["rows"]
+        .as_array()
+        .unwrap()
+        .is_empty());
 }
