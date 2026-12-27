@@ -141,12 +141,15 @@ pub(super) fn publish(
     )
 }
 
-/// Run only against the test suite's disposable Unix-socket Postgres.
+/// Run against the disposable Postgres and use the test run's CLI for GO validation.
 pub(super) fn interpreter(module: &str, name: &str) -> Option<Python> {
     interpreter_with(module, name, |child| {
         child.env_remove("PG_DSN");
         let runtime = keeper_postgres::runtime()?;
         crate::test_python::copy_command_env(&runtime, child);
+        let policy = crate::test_python::cargo_binary("plangraph")
+            .expect("build the checkout's plangraph binary for the Keeper decision ledger fixture");
+        child.env("PG_KEEPER_POLICY_BIN", std::path::absolute(policy).unwrap());
         Some(runtime)
     })
 }

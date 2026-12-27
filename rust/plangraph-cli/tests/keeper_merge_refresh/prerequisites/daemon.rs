@@ -110,7 +110,6 @@ impl Keeper {
         let preparing = Preparing(&mut admin, &schema);
         prepare(&mut *preparing.0);
         drop(preparing);
-        // The native daemon writes this file once its hooks are installed.
         let ready = (!setup.plain).then(|| dir.path().join("ready.json"));
         let mut daemon = if setup.plain {
             let mut daemon = Command::new(postgres.get_program());
@@ -130,6 +129,7 @@ impl Keeper {
             daemon
         };
         copy_command_env(&postgres, &mut daemon);
+        daemon.env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"));
         daemon.env("PLANGRAPH_ENV_FILE", dir.path().join("fixture.env"));
         if let Some(first) = &setup.path {
             let inherited = postgres
