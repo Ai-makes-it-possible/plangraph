@@ -134,6 +134,7 @@ case "$verb" in
         printf '%s\n' "$epoch" > "$HOME/held-$epoch"
         # The Keeper lists a claimed item as ready no longer.
         if [ -f "$HOME/ready-after-claim-$epoch" ]; then /bin/cp "$HOME/ready-after-claim-$epoch" "$HOME/ready.json"; fi
+        if [ -f "$HOME/snapshot-after-claim-$epoch" ]; then /bin/cp "$HOME/snapshot-after-claim-$epoch" "$HOME/snapshot.json"; fi
         printf '{"epoch":%s}' "$epoch" ;;
     release\?*)
         printf '%s\n' "$data" >> "$HOME/releases"
@@ -148,6 +149,10 @@ case "$verb" in
         IFS= read -r current < "$HOME/held-$epoch" || exit 1
         [ "$current" = "$epoch" ] || exit 1
         /bin/rm "$HOME/held-$epoch" || exit 1
+        if [ -f "$HOME/inventory-after-release-$epoch" ]; then
+            /bin/cp "$HOME/inventory-after-release-$epoch" "$HOME/ready.json"
+            /bin/cp "$HOME/inventory-after-release-$epoch" "$HOME/snapshot.json"
+        fi
         printf '{}' ;;
     feeder_backoff\?*)
         if [ -z "$data" ]; then

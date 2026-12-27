@@ -3,7 +3,7 @@ use super::{decision_for_pick, Options};
 use crate::feeder::{
     adapters::{Adapters, Env, Keeper, Transport},
     deadline::{check_source, work_deadline, Deadlines},
-    picks::{self, PickAdmission, PickFailure, Saved},
+    picks::{self, PickAdmission, PickFailure, Saved, REFUSAL_PENDING_OWNER},
     places, start_record, TICK_DEADLINE_SECS, TICK_LAUNCH_SECS,
 };
 use pg_worker_core::{host_launch::feeder_off, run::chain_record::SUPERVISOR_START_FAILED};
@@ -63,6 +63,9 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     }
     if pick.receipt.common.state == "withdrawing" {
         pick.withdraw_unsent(state, (o.clock)())?;
+    }
+    if pick.receipt.common.state == REFUSAL_PENDING_OWNER {
+        return settle_refusal(state, &adapter, &mut pick, o.clock);
     }
     if pick.receipt.common.state == "dispatching" {
         // An absent answer cannot make it safe to ask another computer to start.
@@ -137,12 +140,8 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
             return Err(reason);
         }
         Err(PickFailure::Refused(reason)) => {
-            if let Some(found) = adapter.recover_pick(&pick, None)? {
-                return settle(state, &mut pick, found, (o.clock)());
-            }
-            pick.defer(state, false, &reason)?;
-            start_record::result(state, (o.clock)(), &status, Err(&reason))?;
-            return Err(reason);
+            pick.remember_refusal(state, &reason)?;
+            return settle_refusal(state, &adapter, &mut pick, o.clock);
         }
         Err(PickFailure::Uncertain) => return Err("pick_launch_outcome_unknown".into()),
     };
@@ -169,19 +168,43 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     settle(state, &mut pick, found, (o.clock)())
 }
 
+/// A saved refusal stands during an outage. Owner evidence can still permit one retry.
+fn settle_refusal(
+    state: &Path,
+    adapter: &Adapters<'_, Keeper<'_>>,
+    pick: &mut Saved,
+    clock: fn() -> i64,
+) -> Result<Value, String> {
+    let reason = pick
+        .receipt
+        .common
+        .reason
+        .clone()
+        .ok_or("pick_state_invalid")?;
+    match adapter.recover_pick(pick, None) {
+        Ok(Some(found)) => return settle(state, pick, found, clock()),
+        Ok(None) => {
+            pick.defer(state, false, &reason)?;
+            start_record::result(state, clock(), pick.status_path()?, Err(&reason))?;
+        }
+        Err(error) if error == "pick_admission_unavailable" => (),
+        Err(error) => return Err(error),
+    }
+    Err(reason)
+}
+
 /// Link an owner-verified start or keep the outcome of an unstarted dispatch.
 fn settle(state: &Path, pick: &mut Saved, found: PickAdmission, at: i64) -> Result<Value, String> {
-    let status = pick.status_path()?;
     if !found.started {
         let reason = SUPERVISOR_START_FAILED;
-        start_record::result(state, at, status, Err(reason))?;
         pick.defer_unstarted(state, found.run, reason)?;
+        start_record::result(state, at, pick.status_path()?, Err(reason))?;
         return Err(reason.into());
     }
     start_record::result(
         state,
         at,
-        status,
+        pick.status_path()?,
         Ok(&json!({"run_id":found.run,"status":"started"})),
     )?;
     pick.link(state, &found.run, &found.computer)

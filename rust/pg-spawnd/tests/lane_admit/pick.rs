@@ -220,6 +220,44 @@ fn unrelated_keeper_events_preserve_the_pick() {
     assert_eq!(receipt.common.items[0].revision, EDITED);
 }
 
+/// The placed host accepts a returned revision only while the selected inputs still agree.
+#[test]
+fn a_retried_pick_checks_the_current_item_at_the_placed_owner() {
+    for edited in [false, true] {
+        let launch = Placed::new();
+        let home = launch.state.path();
+        let mut before: Value =
+            serde_json::from_slice(&fs::read(home.join("before")).unwrap()).unwrap();
+        let mut card = launch.card.clone();
+        let mut pick: chain_record::Receipt<chain_record::Pick> =
+            serde_json::from_value(card["chain_pick"].clone()).unwrap();
+        pick.detail.item_start_digest =
+            Some(chain_record::Pick::item_start_digest(&before["items"][0]));
+        pick.detail.previous_unstarted_run = Some("run-unstarted".into());
+        pick.common.time = "2026-12-26T11:20:55Z".parse().unwrap();
+        card["pick_digest"] = json!(pick.pick_digest());
+        card["chain_pick"] = json!(pick);
+        before["items"][0]["updated_at"] = json!("2026-12-26T11:20:50Z");
+        if edited {
+            before["items"][0]["depends_on"] = json!(["demo:DEPENDENCY"]);
+        }
+        fs::write(home.join("before"), before.to_string()).unwrap();
+
+        let result = launch.register(RUN, &card);
+        if edited {
+            let error = result.unwrap_err();
+            assert!(error.contains(ITEM), "{error}");
+            assert!(home.join("released").exists());
+        } else {
+            assert_eq!(result.unwrap()["registration"][1], true);
+            let receipt = chain_record::read::<chain_record::Admission>(home, RUN)
+                .unwrap()
+                .unwrap();
+            assert_eq!(receipt.common.items[0].revision, EDITED);
+        }
+    }
+}
+
 /// Every pick field is bound to the digest before a claim or replay can be accepted.
 #[test]
 fn registration_refuses_a_mismatched_pick_digest() {

@@ -29,6 +29,7 @@ fn retry_has_its_own_authorization() {
                 created,
                 expires: created + Duration::hours(1),
                 start_given_by: String::new(),
+                item_start_digest: None,
                 previous_unstarted_run: None,
             },
         },

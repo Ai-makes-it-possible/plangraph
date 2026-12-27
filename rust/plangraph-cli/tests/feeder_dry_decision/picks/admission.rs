@@ -134,17 +134,73 @@ fn a_named_dispatch_counts_once_toward_the_hourly_limit() {
     );
 }
 
+/// A refusal remains definitive across an owner-page outage with no admission.
+#[test]
+fn a_refusal_survives_an_owner_page_outage() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    fake_launcher(
+        &feeder,
+        r#"printf '{"run_id":"run-refused","status":"refused","reason":"fixture launch refused"}'; exit 2"#,
+    );
+    let (code, refusal) = start_pick(&feeder, &id);
+    assert_eq!(code, 2, "{refusal}");
+    assert_eq!(refusal["reason"], "fixture launch refused", "{refusal}");
+    owner_page(&feeder, HOST, &[]);
+    let (code, row) = start_pick(&feeder, &id);
+    assert_eq!(code, 2, "{row}");
+    assert_eq!(row, refusal);
+    assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
+}
+
 /// A lost reply for a terminal run without a supervisor permits just one retry.
 #[test]
 fn a_terminal_run_without_a_supervisor_allows_one_retry() {
     let feeder = trial_feeder();
     let id = pending(&feeder);
     let computer = "fixture-remote";
-    fake_launcher(&feeder, "exit 1");
+    let mut returned = item();
+    returned["epoch"] = json!(11);
+    returned["updated_at"] = json!("2026-01-01T00:02:00Z");
+    let mut claimed = returned.clone();
+    claimed["state"] = json!("claimed");
+    claimed["claimed_by"] = json!("fixture");
+    claimed["updated_at"] = json!("2026-01-01T00:01:00Z");
+    feeder.write("ready-after-claim-11", r#"{"items":[]}"#);
+    feeder.write(
+        "snapshot-after-claim-11",
+        json!({"items":[claimed]}).to_string(),
+    );
+    feeder.write(
+        "inventory-after-release-11",
+        json!({"items":[returned]}).to_string(),
+    );
+    fake_launcher(
+        &feeder,
+        r#"
+        [ -f "$HOME/return-reply" ] && exit 1
+        keeper() {
+            printf 'Authorization: Bearer %s\n' "$(/bin/cat "$PG_FEEDER_TOKEN_FILE")" |
+                curl --write-out "$(printf '\n%%{http_code}\n%%{content_type}\n%%{size_download}')" \
+                    --data "$2" "http://fixture.invalid/v1/$1?fmt=json"
+        }
+        keeper claim '{"key":"plangraph:AAA-1"}' > "$HOME/claim-reply" || exit 3
+        /bin/cp "$HOME/snapshot.json" "$HOME/claimed-at-spawn"
+        keeper release '{"key":"plangraph:AAA-1","epoch":11}' > "$HOME/return-reply" || exit 3
+        exit 1
+        "#,
+    );
     assert_eq!(
         start_pick(&feeder, &id).1["reason"],
         "pick_launch_outcome_unknown"
     );
+    let claimed_at_spawn: Value =
+        serde_json::from_slice(&fs::read(feeder.at("claimed-at-spawn")).unwrap()).unwrap();
+    assert_eq!(claimed_at_spawn["items"][0], claimed);
+    let after_return: Value =
+        serde_json::from_slice(&fs::read(feeder.at("snapshot.json")).unwrap()).unwrap();
+    assert_eq!(after_return["items"][0], returned);
+    assert!(!feeder.at("held-11").exists());
 
     let failed = |run| {
         let mut row = owner_row(&feeder, &id, run, computer);
@@ -152,6 +208,7 @@ fn a_terminal_run_without_a_supervisor_allows_one_retry() {
         row["status"] = json!("failed");
         row["ended"] = json!(chrono::Utc::now().timestamp());
         row["reason"] = json!("fixture startup diagnostic");
+        row["chain"]["admission.json"]["state"] = json!("released");
         row
     };
     let first = failed("run-first");
@@ -160,6 +217,12 @@ fn a_terminal_run_without_a_supervisor_allows_one_retry() {
         start_pick(&feeder, &id).1["reason"],
         "native worker launch failed"
     );
+    let mut edited = returned.clone();
+    edited["title"] = json!("Changed by another Keeper writer");
+    edited["updated_at"] = json!("2026-01-01T00:03:00Z");
+    inventory(&feeder, edited);
+    assert_eq!(start_pick(&feeder, &id).1["reason"], "item_changed");
+    inventory(&feeder, returned);
     assert_eq!(
         start_pick(&feeder, &id).1["reason"],
         "pick_launch_outcome_unknown"

@@ -85,12 +85,12 @@ pub(crate) use revision::{revisions, RevisionCheck};
 
 #[cfg(target_os = "linux")]
 mod revision {
-    use pg_worker_core::run::chain_record::{Item, Pick, Receipt};
+    use pg_worker_core::run::chain_record::{Pick, Receipt};
     use serde_json::Value;
     use std::time::Instant;
 
     pub(crate) struct RevisionCheck {
-        item: Item,
+        pick: Receipt<Pick>,
         before: Option<Value>,
     }
 
@@ -106,16 +106,14 @@ mod revision {
             }
             let pick: Receipt<Pick> = serde_json::from_value(card["chain_pick"].clone())
                 .map_err(|_| "invalid chain_pick on the launch card")?;
-            let [item]: [Item; 1] = pick
-                .common
-                .items
-                .try_into()
-                .map_err(|_| "pick must name one item")?;
+            let [item] = pick.common.items.as_slice() else {
+                return Err("pick must name one item".into());
+            };
             let before = own
                 .then(|| pg_spawnd::lane_keeper::claim_snapshot(deadline))
                 .transpose()
                 .map_err(|error| format!("{}: {error}", item.key))?;
-            Ok(Some(Self { item, before }))
+            Ok(Some(Self { pick, before }))
         }
     }
 
@@ -130,7 +128,8 @@ mod revision {
         let Some(check) = check else {
             return Ok(live);
         };
-        let key = &check.item.key;
+        let item = &check.pick.common.items[0];
+        let key = &item.key;
         let changed = || format!("pick revision changed for {key}");
         let [live_revision] = live.as_slice() else {
             return Err(changed());
@@ -142,7 +141,7 @@ mod revision {
                 .as_u64()
                 .and_then(|epoch| epoch.checked_add(1));
             if prior["state"] != "open"
-                || prior["updated_at"] != check.item.revision
+                || !check.pick.detail.matches_item(item, prior)
                 || next_epoch != current["epoch"].as_u64()
             {
                 return Err(changed());
@@ -158,10 +157,10 @@ mod revision {
                 verify_events(from, through, claimant, current, deadline)
                     .map_err(|error| format!("{key}: {error}"))?;
             }
-        } else if live_revision != &check.item.revision {
+        } else if live_revision != &item.revision {
             return Err(changed());
         }
-        Ok(vec![check.item.revision])
+        Ok(vec![item.revision.clone()])
     }
 
     /// Find an item in the exact committed snapshot used to check the grant.

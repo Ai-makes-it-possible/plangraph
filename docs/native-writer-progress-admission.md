@@ -198,6 +198,10 @@ the Keeper cannot claim (not open, unfinished dependencies, unknown) starts
 unclaimed; any other refusal or an unreadable answer refuses, override or not. A
 request that curl ends before it has read its header counts as unanswered as well.
 
+For a named feeder retry after an unstarted run, the placed host checks the
+selected Keeper inputs against the open item before that host claims it again.
+Claim and return can advance the revision while those inputs stay the same.
+
 - A launcher that claimed an item itself passes `claim_epochs` (key to epoch) on the
   card, or releases the claim first. Its claim is used and never released here.
 - A key added to a run by a scope addition starts on the launch parent's claim while

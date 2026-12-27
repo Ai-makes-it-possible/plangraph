@@ -249,6 +249,22 @@ fn a_list_heading_does_not_close_open_questions() {
     assert!(row["waiting_pick"].is_null(), "{row}");
 }
 
+/// The Markdown contains the only credential in this trial.
+#[test]
+fn a_secret_in_the_spec_holds_a_trial_pick() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    let planted = ["fixture", "private", "value"].join("-");
+    feeder.write(
+        "docs/specs/AAA-1.md",
+        format!("# Fixture\n\nBearer {planted}\n"),
+    );
+    refuses_pick(&feeder, &id, "touches_secrets");
+    let row = trial(&feeder);
+    assert!(row["waiting_pick"].is_null(), "{row}");
+    assert!(!row.to_string().contains(&planted), "{row}");
+}
+
 /// Only the YAML contains this credential, so the other scans cannot catch it.
 #[test]
 fn a_secret_in_the_spec_card_holds_a_trial_pick() {

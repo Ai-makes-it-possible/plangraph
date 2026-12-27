@@ -377,12 +377,15 @@ claims. Its native batch card uses the absolute provider paths from
 Repeat the same command if the launch reply is lost. The feeder checks the
 run-owner lifecycle pages for the pick's admission across the fleet. Once a
 dispatch is in doubt, repeating its ID checks for the existing admission.
+The feeder saves a definitive refusal before reading owner pages and reports
+that refusal while the pages are unavailable.
 The placed launcher verifies the Keeper revision and publishes
 `chain/pick.json` with the pick ID, original revision, start giver and time
 before publishing the run. The feeder links the run after seeing the owner's
 receipt and evidence that the supervisor started. A terminal owner run that
 never started a supervisor returns a refusal and permits one fresh authorization
-for the same pick if the Keeper revision and the live gates still agree.
+for the same pick when the Keeper status, dependencies, and launch inputs still
+agree with the original selection and the live gates pass.
 Only document headings delimit the spec's open questions section. Credentials
 in either the Markdown or YAML hold a trial pick.
 

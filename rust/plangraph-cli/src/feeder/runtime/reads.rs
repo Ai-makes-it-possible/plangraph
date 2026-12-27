@@ -72,7 +72,7 @@ pub(super) fn decision_for_pick(
             .as_array_mut()
             .expect("validated items")
             .retain(|row| pick.keys().any(|key| row["key"] == key));
-        if !pick.matches_ready(&ready) {
+        if !pick.matches_ready(&ready, &inventory) {
             return Err("item_changed".into());
         }
     }

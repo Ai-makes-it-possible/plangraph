@@ -16,6 +16,7 @@ const INPUT: &str = "pick-input.json";
 const ANSWER: &str = "pick-run.json";
 const CURSOR: &str = "pick-admission-cursor.json";
 const REASON: &str = "eligible batch selected by the feeder";
+pub(super) const REFUSAL_PENDING_OWNER: &str = "refused_pending_owner";
 
 pub(super) enum PickFailure {
     Unsent(String),
@@ -232,15 +233,20 @@ impl Saved {
         })
     }
 
-    pub(super) fn matches_ready(&self, ready: &Value) -> bool {
+    /// Require ready and the fresh snapshot to agree on each selected item's current revision.
+    pub(super) fn matches_ready(&self, ready: &Value, snapshot: &Prerequisites<'_>) -> bool {
         let Some(rows) = ready["items"].as_array() else {
             return false;
         };
         rows.len() == self.receipt.common.items.len()
             && self.receipt.common.items.iter().all(|item| {
-                rows.iter().any(|row| {
-                    row["key"] == item.key && revision(row) == Some(item.revision.as_str())
-                })
+                snapshot
+                    .member(&item.key)
+                    .and_then(revision)
+                    .is_some_and(|current| {
+                        rows.iter()
+                            .any(|row| row["key"] == item.key && revision(row) == Some(current))
+                    })
             })
     }
 
@@ -254,7 +260,7 @@ impl Saved {
         self.receipt.pick_digest()
     }
 
-    /// Apply the current owner and revision gates to the single launchable item.
+    /// Apply the current owner gates and check the saved selection against Keeper.
     pub(super) fn validate(
         &self,
         repo: &Path,
@@ -266,7 +272,9 @@ impl Saved {
         for item in &self.receipt.common.items {
             let row = snapshot.member(&item.key).ok_or("item_changed")?;
             item_hold(repo, snapshot, row)?;
-            if revision(row) != Some(&item.revision) || json!(wish(row)) != self.receipt.detail.wish
+            if revision(row).is_none()
+                || !self.receipt.detail.matches_item(item, row)
+                || json!(wish(row)) != self.receipt.detail.wish
             {
                 return Err("item_changed");
             }
@@ -331,6 +339,14 @@ impl Saved {
             self.receipt.detail.previous_unstarted_run = Some(run);
         }
         self.defer(state, retry, reason)
+    }
+
+    /// Keep the definitive refusal while checking whether the owner registered an unstarted run.
+    pub(super) fn remember_refusal(&mut self, state: &Path, reason: &str) -> Result<(), String> {
+        self.receipt.common.state = REFUSAL_PENDING_OWNER.into();
+        self.receipt.common.reason = Some(reason.into());
+        self.receipt.common.attempt += 1;
+        write_receipt(state, &self.receipt)
     }
 
     /// Return an unsent pick to waiting, or persist a definitive refusal.
@@ -469,7 +485,7 @@ pub(super) fn record(
     if let Some(mut saved) = current(state)? {
         if matches!(
             saved.receipt.common.state.as_str(),
-            "dispatching" | "withdrawing"
+            "dispatching" | "withdrawing" | REFUSAL_PENDING_OWNER
         ) && !saved.expired(at)
             && saved.answer(state)?.is_none()
         {
@@ -542,6 +558,10 @@ pub(super) fn record(
         .pin(&id, &json!(String::from_utf8_lossy(&base.stdout).trim()))
         .ok_or("pick input unavailable")?;
     let (card_digest, brief_digest) = input.digests();
+    let item_start_digest = snapshot
+        .member(&items[0].key)
+        .map(Pick::item_start_digest)
+        .ok_or("item_changed")?;
     let receipt = Receipt {
         common: Common {
             schema: chain_record::SCHEMA,
@@ -561,6 +581,7 @@ pub(super) fn record(
             created,
             expires: created + Duration::hours(1),
             start_given_by: String::new(),
+            item_start_digest: Some(item_start_digest),
             previous_unstarted_run: None,
         },
     };
