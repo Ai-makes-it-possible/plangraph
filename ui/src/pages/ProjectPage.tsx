@@ -27,7 +27,12 @@ import { Legend } from "@/shell/Legend"
 import { lazyPart, LoadAgain, Unloaded } from "@/shell/lazyPage"
 import { Note } from "@/shell/Note"
 import type { WishRow } from "@/model/wishes"
-import { ProjectWishes } from "./ProjectWishes"
+import type { ProjectWishes as WishesPanel } from "./ProjectWishes"
+
+const ProjectWishes = lazyPart<ComponentProps<typeof WishesPanel>>(
+  () => import("./ProjectWishes").then((module) => module.ProjectWishes), <Note>Loading wishes…</Note>,
+  ({ close }) => <Button onClick={close}>Close wishes</Button>,
+)
 import { ItemDetails } from "./ItemDetails"
 
 const NOTHING = "There is nothing to show for this project in the plan."
@@ -285,7 +290,7 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
   return (
     <div className="flex h-full flex-col">
       {/* On the phone an opened phase is a page of its own. */}
-      <div className={`flex flex-wrap items-center gap-2 border-b px-3 py-1 sm:px-4 ${phone && (phase || alone) ? "hidden" : ""}`}>
+      <div className={`flex flex-wrap items-center gap-2 border-b px-3 py-1 sm:px-4 ${phone && (phase || alone || wishesOpen) ? "hidden" : ""}`}>
         {tree.counts.total > 0 && (
           <>
             <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
@@ -371,7 +376,7 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
             </p>
           )}
         </div>
-        {phase && (
+        {phase && (!phone || !wishesOpen) && (
           <PhasePanel
             key={phase.name}
             phase={phase}
@@ -386,7 +391,7 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
             close={closePanel}
           />
         )}
-        {alone}
+        {(!phone || !wishesOpen) && alone}
         {wishesOpen && <ProjectWishes rows={wishes!} groups={groups} close={() => go({ wishes: false })} />}
       </div>
     </div>

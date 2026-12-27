@@ -7,7 +7,7 @@ export function NowTrees({ trees }: { trees: TreeNode[] }) {
   const count = trees.reduce((sum, node) => sum + warnings(node), 0)
   return (
     <details className="rounded-xl border bg-card">
-      <summary className="min-h-10 cursor-pointer px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
+      <summary className="disclosure min-h-10 cursor-pointer px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
         Who started whom ({trees.length}){count > 0 && <span className="ml-2 text-xs text-warn">{count} {count === 1 ? "warning" : "warnings"}</span>}
       </summary>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(21rem,100%),1fr))] items-start gap-3 border-t p-2">

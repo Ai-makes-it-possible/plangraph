@@ -19,8 +19,8 @@ export function TelemetryExport({ chart, tracks, pageRange, today }: {
   const { number } = useFormats()
   const bounds = publishedRange(chart, today)
   const range = { from: fromUtcInput(dates.from), to: fromUtcInput(dates.to) }
-  const rows = useMemo(() => open ? tracks.flatMap(({ id, label }) =>
-    trackRows(chart, chart.series[id]!, label, publishedRange(chart, today), today)) : [], [chart, tracks, today, open])
+  const rows = useMemo(() => open ? tracks.flatMap(({ id, label, exportLabel }) =>
+    trackRows(chart, chart.series[id]!, exportLabel ?? label, publishedRange(chart, today), today)) : [], [chart, tracks, today, open])
   const filtered = exportRows(rows, range)
   const error = !(range.from < range.to) ? "Enter an end after the start."
     : range.from < bounds.from || range.to > bounds.to ? "Choose a range within the publication."
@@ -38,10 +38,17 @@ export function TelemetryExport({ chart, tracks, pageRange, today }: {
     const contents = format === "csv" ? telemetryCsv(rows, chart.step, range)
       : JSON.stringify(telemetryRecords(rows, chart.step, range), null, 2)
     const link = document.createElement("a")
-    link.href = `data:${format === "csv" ? "text/csv" : "application/json"};charset=utf-8,${encodeURIComponent(contents)}`
+    const url = URL.createObjectURL(new Blob([contents], {
+      type: format === "csv" ? "text/csv;charset=utf-8" : "application/json",
+    }))
+    link.href = url
     const part = (value: string) => value.replaceAll(":", "")
     link.download = `telemetry-${chart.id}-${part(dates.from)}-${part(dates.to)}.${format}`
+    document.body.append(link)
     link.click()
+    link.remove()
+    // Chromium can begin reading after the click and dialog have finished.
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
   }
   return (
     <>
@@ -56,7 +63,7 @@ export function TelemetryExport({ chart, tracks, pageRange, today }: {
           </div>
           <p className="text-xs text-muted-foreground">
             Published {utcInput(bounds.from).replace("T", " ")} through {utcInput(bounds.to - chart.step).replace("T", " ")} UTC
-            {chart.step !== HOUR && " · one value per day"}
+            {chart.step === DAY ? " · one value per day" : chart.step === HOUR ? " · one value per hour" : " · one value per 5 minutes"}
           </p>
           <TelemetryDates {...dates} bounds={bounds} change={(change) => setDates((prior) => ({ ...prior, ...change }))} />
           <div className="flex flex-wrap items-end gap-2">
@@ -71,7 +78,7 @@ export function TelemetryExport({ chart, tracks, pageRange, today }: {
               {error ?? `${number(filtered.length)} ${filtered.length === 1 ? "row" : "rows"}`}
             </p>
           </div>
-          {!error && <ExportTable rows={filtered} step={chart.step} />}
+          {!error && <ExportTable rows={filtered} step={chart.step} unit={chart.unit} />}
         </div>}
       </dialog>
     </>
@@ -79,11 +86,11 @@ export function TelemetryExport({ chart, tracks, pageRange, today }: {
 }
 
 /** Keep missing observations distinguishable from measured zeros in the preview. */
-function ExportTable({ rows, step }: { rows: TrendRow[]; step: number }) {
+function ExportTable({ rows, step, unit }: { rows: TrendRow[]; step: number; unit: string }) {
   const { measure, number } = useFormats()
   return (
     <table className="w-full table-fixed text-left text-xs">
-      <thead><tr><th className="w-1/2">{step === HOUR ? "UTC hour" : "UTC date"}</th><th>Value</th><th>Samples</th></tr></thead>
+      <thead><tr><th className="w-1/2">{step === DAY ? "UTC date" : step === HOUR ? "UTC hour" : "UTC time"}</th><th>Value ({unit})</th><th>Samples</th></tr></thead>
       <tbody className="divide-y">
         {rows.map(({ at, until, label, value, samples }, i) => (
           <tr key={i}>

@@ -212,3 +212,28 @@
     outline-offset: -2px;
   }
 }
+
+
+:root { --metric-neutral: #5f7081; }
+[data-kind="neutral"] { --kind-ink: var(--metric-neutral); }
+@media (prefers-color-scheme: dark) {
+  :root { --metric-neutral: #a4b4c4; }
+}
+
+summary { list-style: none; align-content: center; }
+summary::-webkit-details-marker { display: none; }
+summary.disclosure {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+summary.disclosure::before {
+  content: "";
+  width: 0.45rem;
+  height: 0.45rem;
+  flex: none;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+details[open] > summary.disclosure::before { transform: rotate(45deg); }

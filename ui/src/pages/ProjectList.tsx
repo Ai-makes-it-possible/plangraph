@@ -91,9 +91,12 @@ export function ProjectList({ items, groups, owner, deployment, wishes }: {
 
   return (
     <div className={`mx-auto w-full max-w-5xl px-3 py-4 sm:px-6 sm:py-8 ${dragged ? "select-none" : ""}`}>
-      <PageTitle>Projects</PageTitle>
-      <p className="mt-1 mb-4 text-sm text-muted-foreground">{plural(active.length, "project")} with work</p>
-      <OrderBar owner={owner} edit={edit} start={() => edit.start(fullOrder(items, groups, order))} />
+      <div className="mb-3">
+        <PageTitle controls={<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <p className="text-sm text-muted-foreground">{plural(active.length, "project")} with work</p>
+          <OrderBar owner={owner} edit={edit} start={() => edit.start(fullOrder(items, groups, order))} />
+        </div>}>Projects</PageTitle>
+      </div>
       {active.length ? table(active, "Projects", movable) : <p className="text-sm text-muted-foreground">No project has open or running items.</p>}
       {rest.length > 0 && (
         <>
@@ -208,7 +211,7 @@ function Num({ label, id, title, children }: { label: string; id: string; title?
       data-label={label}
       className="text-right tabular-nums max-md:p-0 max-md:text-center max-md:text-sm max-md:whitespace-normal max-md:before:block max-md:before:text-xs max-md:before:text-muted-foreground max-md:before:content-[attr(data-label)]"
     >
-      <span data-testid={id} title={title} className={title && "cursor-help text-muted-foreground"}>
+      <span data-testid={id} title={title} className={`whitespace-nowrap ${title ? "cursor-help text-muted-foreground" : ""}`}>
         {children}
       </span>
     </TableCell>

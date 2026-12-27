@@ -1,4 +1,4 @@
-export type MetricColour = { kind?: string; computer?: number; dashed?: boolean }
+export type MetricColour = { kind?: string; project?: number; computer?: number; dashed?: boolean }
 
 /** Use the same disk palette across pages and distinguish repeats by a dashed line. */
 export const diskColour = (index: number): MetricColour => ({ kind: `disk-${index % 6}`, dashed: index >= 6 })
@@ -11,6 +11,7 @@ export function computerColours(names: readonly string[]) {
 /** Set theme-aware ink on either a drawing or its text label. */
 export const metricInk = (colour: MetricColour) => ({
   "data-kind": colour.kind,
+  "data-project-colour": colour.project,
   "data-computer-colour": colour.computer,
-  style: { color: colour.computer === undefined ? "var(--kind-ink, var(--foreground))" : "var(--computer-ink)" },
+  style: { color: colour.project !== undefined ? "var(--project)" : colour.computer === undefined ? "var(--kind-ink, var(--metric-neutral))" : "var(--computer-ink)" },
 })

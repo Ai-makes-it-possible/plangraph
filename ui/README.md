@@ -130,7 +130,10 @@ Select the last breadcrumb to read its full text when the path shortens it.
 ## Telemetry
 
 Project, computer and model filters saved in a telemetry address remain visible if their source
-becomes unavailable. Choose **All** to clear a filter from the address.
+becomes unavailable. Choose **All** to clear a filter from the address. Short resource ranges
+use the five-minute history when it covers the selection. The export names the resolution and
+keeps the recorded units. The chart displays merge times in hours and disks with known capacity
+as percentages.
 
 ## Tests
 

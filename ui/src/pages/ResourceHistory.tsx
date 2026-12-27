@@ -1,21 +1,11 @@
-import { useEffect, useState } from "react"
 import { Trend } from "@/components/Trend"
-import { loadFile, type Loaded } from "@/data/load"
-import { observedRange, readResourceHistory, type HostHistory } from "@/data/resourceHistory"
+import { observedRange, type HostHistory } from "@/data/resourceHistory"
+import { storage } from "@/lib/format"
 import { useFormats } from "@/lib/locale"
 import { diskColour, metricInk, type MetricColour } from "@/model/metricColours"
 import { meters, type HostCard, type Meter } from "@/model/now"
 
 type Metric = Meter & { colour: MetricColour; values: readonly (number | null)[]; disk?: boolean }
-
-/** Refresh the optional history each time Now opens. */
-export function useResourceHistory() {
-  const [file, setFile] = useState<Loaded<ReturnType<typeof readResourceHistory>>>()
-  useEffect(() => {
-    void loadFile("./resource-history.json", readResourceHistory).then(setFile)
-  }, [])
-  return file
-}
 
 /** Use the published host disk order to join each disk to its history and allowance. */
 export function hostMetrics(card: HostCard, history: HostHistory | undefined, number: ReturnType<typeof useFormats>["number"]) {
@@ -33,11 +23,10 @@ export function hostMetrics(card: HostCard, history: HostHistory | undefined, nu
     const values = new Map(history?.disks.map(({ index, values }) => [index, values]))
     card.disks.forEach((drive, index) => {
       const { usedGb, totalGb, name } = drive
-      const used = usedGb === null ? null : number(usedGb, Number.isInteger(usedGb) ? undefined : 1)
-      const total = totalGb === null ? null : number(totalGb, Number.isInteger(totalGb) ? undefined : 1)
-      const text = used === null ? "not read" : total === null ? `${used} GB used` : `${used} of ${total} GB`
+      const size = usedGb === null ? null : storage(totalGb === null ? [usedGb] : [usedGb, totalGb], number)
+      const text = !size ? "not read" : totalGb === null ? `${size.amounts[0]} ${size.unit} used` : `${size.amounts.join(" of ")} ${size.unit}`
       metrics.push({ label: name, text, disk: true, allowed: totalGb, share: usedGb !== null && totalGb ? Math.min(1, usedGb / totalGb) : null,
-        colour: diskColour(index), values: values.get(index) ?? [] })
+        colour: diskColour(drive.index ?? index), values: values.get(drive.index ?? index) ?? [] })
     })
   }
   return { metrics, summary }
@@ -52,7 +41,7 @@ export function ResourceHistory({ metrics }: { metrics: Metric[] }) {
       {history && <p className="text-xs text-muted-foreground">Last 24 hours</p>}
       {metrics.map(({ label, text, compact, share, allowed, values, colour, disk }) => {
         const reading = observedRange(values)
-        const value = compact?.replace("GB memory", "GB").replace("GB disk", "GB") ?? text
+        const value = compact?.replace(/([GT]B) (memory|disk)/g, "$1") ?? text
         return (
           <div key={label} data-testid={disk ? "disk" : undefined} className="grid min-h-10 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 border-b py-1 last:border-b-0">
             <div className="min-w-0">

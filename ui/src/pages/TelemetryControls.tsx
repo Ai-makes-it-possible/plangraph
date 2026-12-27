@@ -58,7 +58,7 @@ function Picker({ label, value, choices, select }: {
   label: string; value: string; choices: readonly (readonly [string, string])[]; select: (value: string) => void
 }) {
   return (
-    <label className="grid min-w-0 max-w-full gap-1 text-xs font-medium">
+    <label className="grid min-w-0 max-w-full gap-1 text-xs font-medium min-[700px]:flex min-[700px]:items-center min-[700px]:gap-2">
       {label}
       <select className={field} value={value} onChange={(event) => select(event.target.value)}>
         {choices.map(([id, name]) => <option key={id} value={id}>{name}</option>)}

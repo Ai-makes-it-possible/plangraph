@@ -16,7 +16,7 @@ The owner's choice of React and TypeScript below `ui/` (D-7467), the item text o
 
 ## State and ownership
 
-`agents.json` owns the runs and resource readings. The older plan agent list and fleet samples are fallbacks. The address keeps the agent grouping. Provider is the default with claude, codex, agy and opencode in that order. Project, Type and All count the same agents in different rows. A provider without agents shows its name alone. Counts distinguish waits, silence and old readings. Role names come from the published role field, and missing or unrecognised roles count as Not known. Open a group for agent names, models, state, running time and links to work.
+`agents.json` owns the runs and resource readings. The older plan agent list and fleet samples are fallbacks. The address keeps the agent grouping. Provider is the default with claude, codex, agy and opencode in that order. Project, Type and All count the same agents in different rows. A provider without agents shows its name in a quiet 28 px row. Icons distinguish waits, silence and old readings. A hand marks a group with work awaiting the owner, and opening the group reveals the link to the question. Role names come from the published role field, and missing or unrecognised roles count as Not known. Open a group for agent names, models, state, running time and links to work.
 
 ## Call paths
 
@@ -47,4 +47,4 @@ Written by the implementer before the code; no separate design review ran.
 
 ### Resource history
 
-Each card shows the computer name and run count before the last 24 hours of processor, memory and disk use. Each line shares the time axis and scales from zero to allowance, or to the observed maximum. Unavailable readings leave gaps. Warning counts remain visible above the closed Details section, which contains the observed minimum, median and maximum, places, machine totals and source and contact ages. The [resource history contract](WEB-NOW-RESOURCE-HISTORY.md) describes collection and retention.
+Each card shows the computer name and agent count before the last 24 hours of processor, memory and disk use. Each line shares the time axis and scales from zero to allowance, or to the observed maximum. Unavailable readings leave gaps. Warning counts remain visible above the closed Details section, which contains the observed minimum, median and maximum, places, machine totals and source and contact ages. The [resource history contract](WEB-NOW-RESOURCE-HISTORY.md) describes collection and retention.

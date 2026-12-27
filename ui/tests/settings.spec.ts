@@ -182,3 +182,30 @@ test("a failed refresh and filters preserve the pending settings request", async
   await expect.poll(() => requests.length).toBe(attempts + 1)
   for (const attempt of requests) expect(attempt).toEqual(requests[0])
 })
+
+test("same-named settings fold together and keep their exact values in details", async ({ app, page }) => {
+  const name = "Writer memory, bytes"
+  app.files["settings.json"] = {
+    settings: [
+      row("hosts.json#hosts.sample.limit", { name, value: "4000000000", in_force: "unknown", running: null }),
+      row("hosts.json#hosts.sample.other", { name, value: "8000000000", in_force: "unknown", running: null }),
+    ],
+    faults: ["Settings publication is switched off. PLANGRAPH_WEB_SETTINGS_WRITE is not set to 1."],
+  }
+  await app.open("#/settings?area=Places+and+limits")
+  await expect(page.getByText("Running value known for 0 of 2")).toBeVisible()
+  await expect(page.getByText("Settings cannot be changed on this page yet.")).toBeVisible()
+  await expect(page.getByText(/PLANGRAPH_WEB_SETTINGS_WRITE/)).toBeHidden()
+  await page.getByLabel("About changing settings").click()
+  await expect(page.getByText(/PLANGRAPH_WEB_SETTINGS_WRITE/)).toBeVisible()
+  const folded = page.getByText(`${name} (2)`, { exact: true })
+  await expect(page.getByTestId("setting").filter({ visible: true })).toHaveCount(0)
+  await folded.click()
+  const four = page.getByTestId("setting").filter({ hasText: "4 GB" })
+  await expect(four.getByRole("img", { name: "Not known" })).toHaveCount(0)
+  await four.locator("summary").click()
+  await expect(four.getByText("4000000000", { exact: true })).toBeVisible()
+  await page.getByRole("searchbox").fill(name)
+  await expect(page.getByTestId("setting").filter({ visible: true })).toHaveCount(2)
+  if (page.viewportSize()!.width < 768) await expect(page.getByRole("combobox", { name: "Area" })).toBeHidden()
+})

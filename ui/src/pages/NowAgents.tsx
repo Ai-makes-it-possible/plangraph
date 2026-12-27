@@ -1,4 +1,4 @@
-import { ChevronRight, Info } from "lucide-react"
+import { Activity, Clock, ClockAlert, Hand, Info } from "lucide-react"
 import { projectName, type GroupsFile } from "@/data/groups"
 import { useFormats } from "@/lib/locale"
 import { hrefOf } from "@/lib/route"
@@ -17,9 +17,9 @@ const MARKS: Record<AgentCount, { letter: string; tint: string; one: string; man
   coordinator: { letter: "C", tint: "text-[var(--kind-ink)] bg-muted", one: "coordinator", many: "coordinators" },
   "not known": { letter: "?", tint: "text-muted-foreground bg-muted", one: "of unknown type", many: "of unknown type" },
   running: { letter: "R", tint: "text-state-done bg-state-done/10", one: "running", many: "running" },
-  waiting: { letter: "W", tint: "border border-current text-muted-foreground", one: "wait", many: "waits" },
-  silent: { letter: "S", tint: "text-warn bg-warn/10", one: "silent", many: "silent" },
-  old: { letter: "O", tint: "text-warn bg-warn/10", one: "old", many: "old" },
+  waiting: { letter: "", tint: "border border-current text-muted-foreground", one: "wait", many: "waits" },
+  silent: { letter: "", tint: "text-warn bg-warn/10", one: "silent", many: "silent" },
+  old: { letter: "", tint: "text-warn bg-warn/10", one: "old", many: "old" },
 }
 const DISPLAY = { provider: "Provider", project: "Project", type: "Type", all: "All" }
 
@@ -27,10 +27,16 @@ function Mark({ label, count }: { label: AgentCount; count?: number }) {
   const { plural } = useFormats()
   const { letter, tint, one, many } = MARKS[label]
   return (
-    <span data-kind={label === "builder" ? "disk-0" : label === "coordinator" ? "disk-1" : undefined}
+    <span data-kind={label === "builder" ? "disk-2" : label === "coordinator" ? "disk-1" : undefined}
       className={`inline-flex shrink-0 items-center gap-1 rounded px-1 text-xs font-semibold tabular-nums ${tint}`}
       title={count === undefined ? label : plural(count, one, many)}>
-      <span aria-hidden>{letter}{count !== undefined && ` ${count}`}</span>
+      <span aria-hidden className="inline-flex items-center gap-1">
+        {label === "waiting" ? <Clock className="size-3" />
+          : label === "old" ? <ClockAlert className="size-3" />
+          : label === "silent" ? <span className="relative"><Activity className="size-3" />
+            <span className="absolute inset-x-0 top-1/2 rotate-45 border-t border-current" /></span> : letter}
+        {count}
+      </span>
       {count !== undefined && <span className="sr-only">{plural(count, one, many)}</span>}
     </span>
   )
@@ -60,11 +66,12 @@ export function NowAgents({ runs, grouping, groups }: { runs: Run[]; grouping: A
     <div aria-label="Agents" className="divide-y">
       {agentSummary(runs, grouping).map(({ name, counts, runs }) => {
         const nameText = grouping === "project" ? projectName(groups, name) : name
-        return !runs.length ? <p key={name} className="flex min-h-10 items-center px-3 text-sm text-muted-foreground">{nameText}</p> : (
+        return !runs.length ? <p key={name} className="flex h-7 items-center px-3 text-xs text-muted-foreground">{nameText}</p> : (
           <details key={`${grouping}:${name}`} data-agent-group={name}>
-            <summary className="group flex min-h-10 cursor-pointer list-none flex-wrap items-center gap-2 px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring">
-              <ChevronRight className="size-4 shrink-0 group-open:rotate-90" aria-hidden />
+            <summary className="disclosure min-h-10 cursor-pointer list-none flex-wrap items-center gap-2 px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring">
               <span className="mr-auto font-medium wrap-anywhere">{nameText}</span>
+              {runs.some(({ item }) => item && waitsForOwner(item)) &&
+                <Hand className="size-4 shrink-0 text-destructive" role="img" aria-label="An agent waits for the owner" />}
               {counts.map(({ label, count }) => <Mark key={label} {...{ label, count }} />)}
             </summary>
             <ul className="divide-y border-t bg-muted/25">
@@ -101,13 +108,16 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
             {(quiet || old) && " · "}{state && `${state} · `}{time}
           </p>
         </div>
+        <div className="flex min-w-0 items-center">
         {run.item ? (
           <a href={hrefOf(jumpTo(run.item, groups, { page: "now" }))}
-            className="inline-flex min-h-10 min-w-10 items-center gap-1 rounded px-1 underline focus-visible:outline-2 focus-visible:outline-ring">
+            className="inline-flex min-h-10 min-w-10 flex-1 items-center gap-1 rounded px-1 underline focus-visible:outline-2 focus-visible:outline-ring">
             <ProjectMark project={run.item.project} />
             <span className="min-w-0 truncate" title={run.item.title}>{run.item.id} · {run.item.title}</span>
           </a>
-        ) : run.itemText ? <p className="truncate text-muted-foreground" title={`Item ${run.itemText} (not in the plan)`}>Item {run.itemText} (not in the plan)</p> : <p className="text-muted-foreground">No item named.</p>}
+        ) : run.itemText ? <p className="truncate text-muted-foreground" title={`Item ${run.itemText} (not in the plan)`}>Item {run.itemText} (not in the plan)</p> : null}
+        {run.item && waitsForOwner(run.item) && <OwnerMark itemKey={run.item.key} compact />}
+        </div>
       </div>
       <details>
         <summary aria-label={`About ${run.name ?? run.kind}`} className="absolute top-0 right-1 flex size-10 cursor-pointer list-none items-center justify-center rounded-md text-muted-foreground hover:bg-muted">
@@ -118,7 +128,7 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
           <p>{secondLine}</p>
           {facts.length > 0 && <p>{facts.join(" · ")}</p>}
           {run.item && <p>{projectName(groups, run.item.project)} · {run.item.id} · {run.item.title}</p>}
-          {run.item && waitsForOwner(run.item) && <OwnerMark itemKey={run.item.key} />}
+          {!run.item && !run.itemText && <p>No item named.</p>}
         </div>
       </details>
     </li>

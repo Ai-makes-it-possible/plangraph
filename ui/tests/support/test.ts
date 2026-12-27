@@ -60,7 +60,7 @@ async function app(page: Page, origin: string): Promise<App> {
   page.on("pageerror", (error) => self.problems.push(`thrown: ${error.message}`))
   page.on("request", (request) => {
     const url = request.url()
-    if (!url.startsWith(origin) && !url.startsWith("data:")) self.problems.push(`outside request: ${url}`)
+    if (!url.startsWith(origin) && !url.startsWith("data:") && !url.startsWith(`blob:${origin}/`)) self.problems.push(`outside request: ${url}`)
   })
   return self
 }
@@ -114,7 +114,7 @@ export async function openAgentRows(page: Page) {
   const rows = page.locator("details[data-agent-group]")
   await rows.first().waitFor()
   for (const group of await rows.all()) {
-    if (!(await group.evaluate((node) => (node as HTMLDetailsElement).open))) await group.locator("summary").click()
+    if (!(await group.evaluate((node) => (node as HTMLDetailsElement).open))) await group.locator(":scope > summary").click()
   }
 }
 

@@ -1,18 +1,22 @@
-import { useEffect, useMemo, useState } from "react"
+import { useContext, useEffect, useMemo, useState } from "react"
+import type { AgentsFile } from "@/data/agents"
 import { projectName, type GroupsFile } from "@/data/groups"
 import { loadFile, type Loaded } from "@/data/load"
-import { readTelemetry } from "@/data/telemetry"
+import { DAY, readTelemetry } from "@/data/telemetry"
 import { useNow } from "@/lib/useNow"
 import { useFormats } from "@/lib/locale"
 import { usePageOptions } from "@/lib/usePageOptions"
 import { pageRange, SPANS, telemetryView, utcInput } from "@/model/telemetryView"
 import { Note } from "@/shell/Note"
 import { PageTitle } from "@/shell/PageTitle"
+import { diskDetails, historyRange, resourceCharts } from "@/model/telemetryResources"
+import { Colours } from "./ProjectMark"
+import { useResourceHistory } from "@/data/resourceHistory"
 import { TelemetryCard } from "./TelemetryCard"
 import { TelemetryDates, TelemetryFilters, TelemetrySpans } from "./TelemetryControls"
 
 /** Fetch the release's bounded telemetry only on entry to this route. */
-export function TelemetryPage({ groups }: { groups: GroupsFile }) {
+export function TelemetryPage({ groups, agents }: { groups: GroupsFile; agents?: AgentsFile }) {
   const [file, setFile] = useState<Loaded<ReturnType<typeof readTelemetry>>>()
   const [hidden, setHidden] = useState<Record<string, boolean>>({})
   const { options, setOptions } = usePageOptions()
@@ -28,12 +32,21 @@ export function TelemetryPage({ groups }: { groups: GroupsFile }) {
   const from = options.get("from") ?? undefined
   const to = options.get("to") ?? undefined
   const data = file?.ok ? file.data : null
+  const projects = useContext(Colours)
+  const selected = data && pageRange(data.charts, data.today, span, from, to)
+  const wantsHistory = !!(selected && (span === "1" || (span === "own" && selected.to > selected.from && selected.to - selected.from <= DAY &&
+    selected.to > data.today - DAY && selected.from < data.today + DAY)))
+  const historyFile = useResourceHistory(wantsHistory)
+  const history = historyFile?.ok ? historyFile.data : undefined
   const measured = useMemo(() => {
     if (!data) return null
-    const range = pageRange(data.charts, data.today, span, from, to)
-    const view = telemetryView(data.charts, { project, computer, model }, grouping, range, data.today)
+    const bounds = historyRange(history)
+    const range = span === "1" && bounds && bounds.to > data.today ? bounds : pageRange(data.charts, data.today, span, from, to)
+    const charts = resourceCharts(data.charts, history, range, wantsHistory && !!historyFile)
+    const view = telemetryView(charts, { project, computer, model }, grouping, range, data.today, projects,
+      (series) => diskDetails(agents, history, series))
     return { range, view }
-  }, [data, project, computer, model, grouping, span, from, to])
+  }, [data, project, computer, model, grouping, span, from, to, wantsHistory, history, historyFile, projects, agents])
 
   return (
     <div className="mx-auto grid w-full max-w-7xl gap-3 p-3 sm:p-4">
@@ -54,18 +67,18 @@ export function TelemetryPage({ groups }: { groups: GroupsFile }) {
                   {grouping !== "kind" && <h2 className="text-base font-semibold wrap-anywhere">
                     {grouping === "computer" ? name || "All computers" : name ? projectName(groups, name) : "Not per project"}
                   </h2>}
-                  <div className="grid min-w-0 items-start gap-3 min-[1100px]:grid-cols-2">
-                    {cards.map((entry) => {
+                  <div className="grid min-w-0 gap-3 min-[1100px]:grid-cols-2">
+                    {cards.filter(({ chart }) => chart.id !== "disk").concat(cards.filter(({ chart }) => chart.id === "disk")).map((entry) => {
                       const key = (id: number) => JSON.stringify([entry.chart.id, id])
                       return <TelemetryCard key={entry.chart.id} {...{ entry, now }} range={measured.range} today={data.today}
-                        shown={(id) => !hidden[key(id)]} toggle={(id) => setHidden((prior) => ({ ...prior, [key(id)]: !prior[key(id)] }))} />
+                        grouping={grouping} shown={(id) => !hidden[key(id)]} toggle={(id) => setHidden((prior) => ({ ...prior, [key(id)]: !prior[key(id)] }))} />
                     })}
                   </div>
                 </section>
               ))}
               {!!measured.view.empty.length && (
                 <details className="rounded-xl border bg-card">
-                  <summary className="min-h-10 cursor-pointer px-3 py-2 text-sm font-medium text-warn">
+                  <summary className="disclosure min-h-10 cursor-pointer px-3 py-2 text-sm font-medium text-warn">
                     {number(measured.view.empty.length)} {measured.view.empty.length === 1 ? "chart" : "charts"} without data
                   </summary>
                   <div className="divide-y border-t">

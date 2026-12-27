@@ -21,20 +21,20 @@ export function NowHost({ card, age, contact, groups, history, grouping }: {
       <div className="flex min-h-10 items-center gap-2 px-3 pt-1">
         <h2 className="min-w-0 flex-1 truncate text-base font-semibold" title={card.host}>{card.host}</h2>
         {card.readable ? (
-          <Badge variant="outline">{plural(card.runs.length, "run")}{card.partial ? " read" : ""}</Badge>
+          <Badge variant="outline">{plural(card.runs.length, "agent")}</Badge>
         ) : <Badge variant="destructive">not read</Badge>}
       </div>
       <ResourceHistory metrics={metrics} />
-      {(card.limit || card.reason || warnings > 0) && (
+      {(card.limit || card.reason || card.partial || warnings > 0) && (
         <p className="border-t px-3 py-2 text-xs font-medium text-warn wrap-anywhere">
-          {[card.limit, card.reason, card.failed[0] && `Not read: ${card.failed[0].source}. ${card.failed[0].reason}`,
-            card.failed.length > 1 && `+${number(card.failed.length - 1)} sources not read`,
+          {[card.limit, card.reason, card.partial && "Agent list incomplete.", card.failed[0] && `Not read: ${card.failed[0].source}. ${card.failed[0].reason}`,
+            card.failed.length > 1 && `and ${number(card.failed.length - 1)} more ${card.failed.length === 2 ? "source" : "sources"}`,
             unreadDisks.length > 0 && `${plural(unreadDisks.length, "disk")} not read`].filter(Boolean).join(" · ")}
         </p>
       )}
       <div className="border-t"><NowAgents runs={card.runs} {...{ grouping, groups }} /></div>
       <details className="border-t" data-testid="host-details">
-        <summary className="min-h-10 cursor-pointer px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
+        <summary className="disclosure min-h-10 cursor-pointer px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
           Details {warnings > 0 && <span className="ml-1 text-xs text-warn">{plural(warnings, "warning")}</span>}
         </summary>
         <div className="grid gap-2 border-t px-3 py-2 text-xs text-muted-foreground wrap-anywhere">
@@ -42,7 +42,7 @@ export function NowHost({ card, age, contact, groups, history, grouping }: {
             <ul className="grid gap-1" aria-label="Machine totals">
               {summary.map(({ label, text, share }) => (
                 <li key={label}>
-                  {label} · {text}
+                  {label} {text}
                   {label === "Places" && share !== null && <progress aria-label="Places used of what is allowed"
                     value={share} max={1} className="ml-2 h-2 w-20" />}
                 </li>

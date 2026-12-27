@@ -1,88 +1,107 @@
 import { useId, useRef } from "react"
 import { Info } from "lucide-react"
 import { Trend } from "@/components/Trend"
-import { utcRow, type TelemetryRange } from "@/data/telemetry"
-import { secondsSince } from "@/lib/format"
+import { DAY, type Chart, type TelemetryRange } from "@/data/telemetry"
+import { secondsSince, storage } from "@/lib/format"
 import { useFormats } from "@/lib/locale"
 import { metricInk } from "@/model/metricColours"
-import { type Measurement, type Track } from "@/model/telemetryView"
+import type { Measurement, TelemetryGroup, Track } from "@/model/telemetryView"
 import { TelemetryExport } from "./TelemetryExport"
 
+type Formats = ReturnType<typeof useFormats>
 const ink = "inline-block h-0 w-4 shrink-0 border-t-2"
 
-/** List both the colour and the name of each independently switchable series. */
-function SeriesSwitches({ tracks, shown, toggle }: { tracks: Track[]; shown: (id: number) => boolean; toggle: (id: number) => void }) {
-  return (
-    <div className="flex min-w-0 flex-wrap gap-x-2" aria-label="Series" role="group">
-      {tracks.map(({ id, label, colour }) => (
-        <button key={id} type="button" aria-pressed={shown(id)} onClick={() => toggle(id)}
-          className="inline-flex min-h-10 min-w-0 max-w-full items-center gap-1 rounded px-1 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring aria-pressed:font-medium aria-[pressed=false]:line-through">
-          <span {...metricInk(colour)} className={`${ink} border-current ${colour.dashed ? "border-dashed" : ""}`} aria-hidden />
-          <span className="min-w-0 wrap-anywhere">{label}</span>
-        </button>
-      ))}
-    </div>
-  )
+/** The newest measured row, ignoring gaps at the end. */
+const newest = (track: Track) => track.rows.findLast(({ value }) => value !== null)
+
+/** Use hours for seconds and percent for disks with known capacity. */
+function reading(value: number, chart: Chart, format: Formats["significant"], capacity?: number) {
+  return capacity ? `${format(Math.round(value / capacity * 100))} %`
+    : chart.unit === "seconds" ? `${format(value / 3600)} h` : format(value)
 }
 
-/** Compare the selected lines on one time axis, exposing exact readings with a pointer or keys. */
-function Picture({ tracks, label, span, step }: { tracks: Track[]; label: string; span: TelemetryRange; step: number }) {
-  const { measure } = useFormats()
-  const anchors = [...new Set(tracks.flatMap(({ rows }) => rows.map(({ at }) => at)))].sort((a, b) => a - b)
-  const low = Math.min(...tracks.flatMap(({ rows }) => rows.flatMap(({ value }) => value ?? [])))
-  const high = Math.max(...tracks.flatMap(({ rows }) => rows.flatMap(({ value }) => value ?? [])))
-  if (!anchors.length || !Number.isFinite(low) || !Number.isFinite(high)) return null
-  const from = Math.min(anchors[0]!, span.from)
-  const to = Math.max(anchors.at(-1)!, span.to - step, from + 1)
+/** Add used and total storage to a percentage and name partial daily sums. */
+function latestText(track: Track, chart: Chart, today: number, formats: Formats) {
+  const row = newest(track)
+  if (row?.value == null) return null
+  const value = reading(row.value, chart, formats.significant, track.capacity)
+  const size = track.capacity && storage([row.value, track.capacity], formats.number)
+  const partial = !chart.average && (chart.id === "items" || chart.id === "merged") && row.at >= today
+  return `${value}${size ? ` · ${size.amounts.join(" of ")} ${size.unit}` : ""}${partial ? " · today so far" : ""}`
+}
+
+/** Compare selected lines on a zero-based scale and expose readings with pointer or keys. */
+function Picture({ tracks, label, axis, chart }: { tracks: Track[]; label: string; axis: TelemetryRange & { shortened: boolean }; chart: Chart }) {
+  const { axisDate, axisTime, significant } = useFormats()
+  if (!tracks.length) return null
+  if (!tracks.some(({ rows }) => rows.filter(({ value }) => value !== null).length >= 2)) {
+    return <p className="text-xs text-muted-foreground">{chart.step === DAY
+      ? "One value per day. Choose 7 days for a line." : "Only one reading per series in this range."}</p>
+  }
+  const measured = tracks.flatMap(({ rows }) => rows.filter(({ value }) => value !== null))
+  const { from, to, shortened } = axis
+  const anchors = [...new Set(tracks.flatMap(({ rows }) => rows.map(({ at }) => at)))].filter((at) => at >= from && at <= to).sort((a, b) => a - b)
   const positions = anchors.map((at) => (at - from) / (to - from))
-  const lines = tracks.map(({ id, label, colour, rows }) => {
-    const byTime = new Map(rows.map(({ at, value }) => [at, value]))
+  const percent = tracks.every(({ capacity }) => !!capacity)
+  const lines = tracks.map(({ id, label, colour, rows, capacity }) => {
+    const byTime = new Map(rows.map(({ at, value }) => [at, value === null || !capacity ? value : value / capacity * 100]))
     return { label: `${id} ${label}`, colour, values: anchors.map((at) => byTime.get(at) ?? null) }
   })
+  const high = percent ? 100 : Math.max(1, ...measured.map(({ value }) => value!))
+  const format = (value: number) => percent ? `${significant(Math.round(value))} %` : reading(value, chart, significant)
+  const date = (at: number) => axisDate(at * 1000)
+  const clock = (at: number) => axisTime(at * 1000)
+  const time = (at: number) => chart.step === DAY ? date(at) : `${date(at)} ${clock(at)}`
   return (
     <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2">
       <div className="flex h-[140px] flex-col justify-between text-right text-xs tabular-nums text-muted-foreground" aria-label="Value axis">
-        <span>{measure(high)}</span><span>{measure(low)}</span>
+        <span>{format(high)}</span><span>{format(0)}</span>
       </div>
-      <Trend {...{ lines, label, positions }} range={[low, high]} height="h-[140px]"
-        read={(i) => `${utcRow(anchors[i]!, step)} UTC · ${lines.map(({ values }, j) => `${tracks[j]!.label} ${values[i] == null ? "Missing" : measure(values[i]!)}`).join(" · ")}`} />
+      <Trend {...{ lines, label, positions }} range={[0, high]} height="h-[140px]"
+        read={(i) => `${time(anchors[i]!)} UTC · ${lines.map(({ values }, j) => `${tracks[j]!.label} ${values[i] == null ? "Missing" : format(values[i]!)}`).join(" · ")}`} />
       <div className="col-start-2 flex flex-wrap justify-between gap-x-2 text-xs tabular-nums text-muted-foreground">
-        <time>{utcRow(anchors[0]!, step)}</time>
-        <time>{utcRow(anchors.at(-1)!, step)} UTC</time>
+        <span>{shortened && "since "}<time>{time(from)}</time></span>
+        <time>{time(to)}{chart.step < DAY && " UTC"}</time>
       </div>
     </div>
   )
 }
 
-/** One chart card, with separate disk pictures when multiple computers contribute. */
-export function TelemetryCard({ entry, range, today, now, shown, toggle }: {
-  entry: Measurement; range: TelemetryRange; today: number; now: number
+/** Show each latest value beside its switch, with separate disk scales per computer. */
+export function TelemetryCard({ entry, range, today, now, grouping, shown, toggle }: {
+  entry: Measurement; range: TelemetryRange; today: number; now: number; grouping: TelemetryGroup
   shown: (id: number) => boolean; toggle: (id: number) => void
 }) {
   const id = useId()
   const info = useRef<HTMLDetailsElement>(null)
-  const { duration, measure } = useFormats()
+  const formats = useFormats()
   const { chart, tracks } = entry
-  const visible = tracks.filter((track) => shown(track.id))
-  const latest = visible.flatMap(({ label, rows }) => rows.flatMap(({ at, value }) => value === null ? [] : [{ at, value, label }]))
-    .reduce<{ at: number; value: number; label: string } | undefined>((last, next) =>
-      !last || next.at > last.at ? next : last, undefined)
+  const single = tracks.length === 1 ? tracks[0] : undefined
+  const visible = single ? tracks : tracks.filter((track) => shown(track.id))
   const age = chart.through === null ? null : secondsSince(new Date(chart.through * 1000).toISOString(), now)
+  const observations = visible.flatMap(({ rows }) => rows.filter(({ value }) => value !== null).map(({ at }) => at))
+  const first = Math.min(range.to, ...observations)
+  const shortened = first - range.from > (range.to - range.from) / 4
+  const from = shortened ? first : Math.min(first, range.from)
+  const axis = { from, to: Math.max(range.to - chart.step, from + 1, ...observations), shortened }
   const pictures = new Map<string, Track[]>()
   for (const track of tracks) {
-    const key = chart.id === "disk" ? track.computer ?? "All computers" : ""
+    const computer = chart.id === "disk" ? track.computer ?? "All computers" : ""
+    const key = JSON.stringify([computer, !!track.capacity])
     const prior = pictures.get(key)
     if (prior) prior.push(track)
     else pictures.set(key, [track])
   }
+  const unit = chart.unit === "seconds" ? "" : chart.id === "disk" && tracks.every(({ capacity }) => capacity) ? "%" : chart.unit
   return (
-    <section aria-labelledby={id} className="grid min-w-0 gap-2 rounded-xl border bg-card p-3">
+    <section aria-labelledby={id} className={`grid min-w-0 content-start gap-2 rounded-xl border bg-card p-3 ${chart.id === "disk" ? "min-[1100px]:col-span-2" : ""}`}>
       <div className="flex min-w-0 items-start gap-1">
         <div className="min-w-0 flex-1">
-          <h3 id={id} className="font-semibold wrap-anywhere">{chart.title} <span className="text-xs font-normal text-muted-foreground">· {chart.unit}</span></h3>
-          {latest && <p className="flex flex-wrap items-baseline gap-x-2 text-xl font-semibold tabular-nums">{measure(latest.value)}
-            {visible.length > 1 && <span className="text-xs font-normal text-muted-foreground wrap-anywhere">{latest.label}</span>}
-          </p>}
+          <h3 id={id} className="font-semibold wrap-anywhere">{chart.title}{unit && <span className="text-xs font-normal text-muted-foreground"> · {unit}</span>}</h3>
+          {single && <>
+            <p className="text-xl font-semibold tabular-nums">{latestText(single, chart, today, formats)}</p>
+            {chart.id === "disk" && <p className="text-xs text-muted-foreground wrap-anywhere">{single.label}</p>}
+          </>}
         </div>
         <details ref={info} className="relative" onKeyDown={(event) => {
           if (event.key === "Escape" && info.current?.open) {
@@ -95,21 +114,30 @@ export function TelemetryCard({ entry, range, today, now, shown, toggle }: {
             <Info className="size-4" aria-hidden />
           </summary>
           <div className="absolute right-0 z-10 grid w-56 gap-1 rounded-xl border bg-card p-3 text-xs wrap-anywhere">
-            <p>{chart.source} · {age === null ? "Source age unknown" : `Last observation ${duration(age)} ago`}</p>
+            <p>{chart.source} · {age === null ? "Source age unknown" : `Last observation ${formats.duration(age)} ago`}</p>
             <p>{chart.missing}</p>
           </div>
         </details>
         <TelemetryExport {...{ chart, tracks: visible, pageRange: range, today }} />
       </div>
       {chart.reason && <p className="text-xs text-warn wrap-anywhere">{chart.reason}</p>}
-      {[...pictures].map(([computer, lines]) => (
-        <div key={computer} className="grid min-w-0 gap-1 border-t pt-1">
-          {computer && <p className="text-xs font-medium wrap-anywhere">{computer}</p>}
-          <SeriesSwitches tracks={lines} {...{ shown, toggle }} />
-          <Picture tracks={lines.filter(({ id }) => shown(id))} label={[chart.title, computer].filter(Boolean).join(" · ")}
-            span={range} step={chart.step} />
-        </div>
-      ))}
+      <div className={`grid min-w-0 gap-3 ${chart.id === "disk" && pictures.size > 1 ? "min-[700px]:grid-cols-2" : ""}`}>
+        {[...pictures].map(([key, lines]) => {
+          const computer = chart.id === "disk" && grouping !== "computer" ? lines[0]?.computer : null
+          return <div key={key} className="grid min-w-0 content-start gap-1 border-t pt-1">
+            {computer && <p className="text-xs font-medium wrap-anywhere">{computer}</p>}
+            {!single && <div className="flex min-w-0 flex-wrap gap-x-2" aria-label="Series" role="group">
+              {lines.map((track) => <button key={track.id} type="button" aria-pressed={shown(track.id)} onClick={() => toggle(track.id)}
+                className="inline-flex min-h-10 min-w-0 max-w-full items-center gap-1 rounded px-1 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring aria-pressed:font-medium aria-[pressed=false]:line-through">
+                <span {...metricInk(track.colour)} className={`${ink} border-current ${track.colour.dashed ? "border-dashed" : ""}`} aria-hidden />
+                <span className="min-w-0 wrap-anywhere">{track.label} <span className="tabular-nums text-muted-foreground">{latestText(track, chart, today, formats)}</span></span>
+              </button>)}
+            </div>}
+            <Picture tracks={single ? lines : lines.filter(({ id }) => shown(id))} label={[chart.title, computer].filter(Boolean).join(" · ")}
+              axis={axis} chart={chart} />
+          </div>
+        })}
+      </div>
     </section>
   )
 }

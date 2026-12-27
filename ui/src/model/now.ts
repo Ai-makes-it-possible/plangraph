@@ -1,6 +1,6 @@
 import type { Agent, AgentsFile, Amount, Disk, Resources } from "@/data/agents"
 import type { Item, HostSample } from "@/data/plan"
-import { basicNumber, bytes, plural } from "@/lib/format"
+import { storage, basicNumber, bytes, plural } from "@/lib/format"
 import type { ItemIndex } from "./details"
 
 export interface Run {
@@ -66,7 +66,12 @@ const NUMBERS = ["cores", "memory", "disk", "places", "disks"]
 
 /** `sample` is what the fleet sample says of this number; it stands in where the use is not measured. `cut` says that the measurement did not end: what is missing then was not read. */
 function meter(label: string, unit: string, { used, allowed, total }: Amount, machine: boolean, sample: string | null, cut: boolean, number: typeof basicNumber): Meter {
-  const units = (value: number) => figure(value, number)
+  const scale = unit.startsWith("GB ") && Math.max(used ?? 0, allowed ?? 0, total ?? 0) >= 1000 ? 1000 : 1
+  const units = (value: number) => {
+    const scaled = value / scale
+    return figure(scaled >= 100 ? Math.round(scaled) : scaled, number)
+  }
+  if (scale === 1000) unit = unit.replace("GB", "TB")
   const missing = cut ? "not read" : "not measured"
   const main =
     used !== null && allowed !== null
@@ -159,7 +164,8 @@ function run(agent: Agent, index: ItemIndex, old: boolean): Run {
 function disk(value: Disk, number: typeof basicNumber) {
   const { usedGb, freeGb, totalGb, reason } = value
   const known = usedGb !== null && freeGb !== null && totalGb !== null
-  const text = known ? `${figure(usedGb, number)} GB used, ${figure(freeGb, number)} GB free of ${figure(totalGb, number)} GB` : reasonWords(reason)
+  const size = known ? storage([usedGb, freeGb, totalGb], number) : null
+  const text = size ? `${size.amounts[0]} ${size.unit} used, ${size.amounts[1]} ${size.unit} free of ${size.amounts[2]} ${size.unit}` : reasonWords(reason)
   return { ...value, text }
 }
 

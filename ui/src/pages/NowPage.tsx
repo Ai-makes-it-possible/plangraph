@@ -1,5 +1,5 @@
 import { useMemo } from "react"
-import { useResourceHistory } from "./ResourceHistory"
+import { useResourceHistory } from "@/data/resourceHistory"
 import { NowHost } from "./NowHost"
 import { AgentGrouping } from "./NowAgents"
 import { PageTitle } from "@/shell/PageTitle"

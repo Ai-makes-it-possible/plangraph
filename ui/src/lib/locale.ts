@@ -13,7 +13,7 @@ export function supportedLocale(value: string | null): string | undefined {
 
 /** Format numbers and absolute timestamps for a supported profile language. */
 export function formats(locale?: string) {
-  const integer = locale && new Intl.NumberFormat(locale)
+  const integer = new Intl.NumberFormat(locale)
   const decimal = locale && new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
   const number = (value: number, digits?: number) => {
     const format = digits === 1 ? decimal : integer
@@ -32,6 +32,9 @@ export function formats(locale?: string) {
     locale,
     number,
     measure,
+    significant: new Intl.NumberFormat(locale, { maximumSignificantDigits: 3 }).format,
+    axisDate: new Intl.DateTimeFormat(locale ?? "en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format,
+    axisTime: new Intl.DateTimeFormat(locale ?? "en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" }).format,
     date,
     time: (value: string) => locale && Number.isFinite(instant(value)) ? `${date(value)} UTC` : stamp(value),
     duration: (seconds: number) => duration(seconds, number),

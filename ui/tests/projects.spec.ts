@@ -170,7 +170,8 @@ test("wishes come from the same plan and open inside their project", async ({ ap
   const added = item("plangraph", "WISH-RIBBON", "open", "BOX", [], { title: "Tie a ribbon" })
   app.files["plan.json"] = plan([...data, added, { ...gate, depends_on: [...gate.depends_on, added.key] }])
   await app.open("#/project/plangraph?wishes=1")
-  await expect(page.getByRole("button", { name: "Wishes (6)" })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole("button", { name: "Wishes (6)" })).toHaveAttribute("aria-expanded", "true")
   await expect(active.getByRole("link", { name: "Tie a ribbon" })).toBeVisible()
 })
 
@@ -186,6 +187,12 @@ test("many short wishes leave projects near the top on a phone", async ({ app, p
   await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeInViewport()
   await page.getByRole("link", { name: "28 wishes" }).click()
   await expect(page.getByRole("table", { name: "Open wishes" }).getByRole("row")).toHaveCount(wishes.length)
+  if (page.viewportSize()!.width < 640) {
+    const graph = page.getByRole("button", { name: "Show graph" })
+    await expect(graph).toBeHidden()
+    await page.getByRole("button", { name: "Close wishes" }).click()
+    await expect(graph).toBeVisible()
+  }
   await noSidewaysOverflow(page)
 })
 

@@ -215,7 +215,7 @@ function Page({ route, address, picked, data, plan, groups, owner, answers, ques
   }, [route])
   const planNote = !data.plan ? "Loading the plan…" : data.plan.ok ? null : unavailable(data.plan, "the plan", "plan.json")
   const unread = plan && plan.unreadable > 0 && <Note>{plan.unreadable} entries of plan.json could not be read and are not shown.</Note>
-  if (route.page === "telemetry") return <TelemetryPage groups={groups} />
+  if (route.page === "telemetry") return <TelemetryPage groups={groups} agents={data.agents?.ok ? data.agents.data : plan?.agentsView ?? undefined} />
   // The settings come from their own file.
   if (route.page === "settings") {
     return (

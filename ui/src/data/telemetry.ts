@@ -2,6 +2,7 @@ import { need, num, raw, str, table } from "./check"
 
 export const DAY = 86_400
 export const HOUR = 3600
+export const FIVE_MINUTES = 300
 
 export type Dimension = "project" | "computer" | "model"
 export type Filters = Record<Dimension, string>
@@ -31,6 +32,7 @@ export interface Chart {
   /** Seconds between rows: a day, or an hour. */
   step: number
   average: boolean
+  bounds?: TelemetryRange
   series: Series[]
 }
 
@@ -87,13 +89,13 @@ export function chartRows(chart: Chart, filters: Filters, start: number, today: 
   // Hourly values are published for one week, so their rows end with the newest observation.
   const { step } = chart
   const through = chart.through === null ? start - step : Math.floor(chart.through / step) * step
-  const end = step === DAY ? today : Math.min(today + DAY - step, through)
-  const begin = step === DAY ? start : Math.max(start, end - 7 * DAY)
+  const end = chart.bounds ? chart.bounds.to - step : step === DAY ? today : Math.min(today + DAY - step, through)
+  const begin = chart.bounds ? Math.max(start, chart.bounds.from) : step === DAY ? start : Math.max(start, end - 7 * DAY)
   for (const series of matches) {
     const label = series.label ?? (load ? series.computer ?? "" : "")
     const days = groups.get(label) ?? new Map<number, TrendRow>()
     for (const point of series.values) {
-      if (point.at >= today + DAY || (point.at < start && (start === today || (point.until ?? 0) <= start))) continue
+      if (point.at > end || (point.at < start && (start === today || (point.until ?? 0) <= start))) continue
       const prior = days.get(point.at)
       const weight = chart.average ? point.samples : 1
       days.set(point.at, {
@@ -121,7 +123,7 @@ export const utcDay = (seconds: number) => new Date(seconds * 1000).toISOString(
 
 /** Name the start of a row: its day, and its hour in an hourly chart. */
 export const utcRow = (seconds: number, step: number) =>
-  step === HOUR ? `${utcDay(seconds)} ${new Date(seconds * 1000).toISOString().slice(11, 16)}` : utcDay(seconds)
+  step < DAY ? `${utcDay(seconds)} ${new Date(seconds * 1000).toISOString().slice(11, 16)}` : utcDay(seconds)
 
 export interface TelemetryRange { from: number; to: number }
 
@@ -129,10 +131,13 @@ export interface TelemetryRange { from: number; to: number }
 export const exportRows = (rows: TrendRow[], range: TelemetryRange) =>
   rows.filter(({ at }) => at >= range.from && at < range.to)
 
+/** Name the UTC column at the exported resolution. */
+const timeColumn = (step: number) => step === DAY ? "day_utc" : step === HOUR ? "hour_utc" : "minute_utc"
+
 /** Share the same column names and values between CSV and JSON. */
 export function telemetryRecords(rows: TrendRow[], step = DAY, range?: TelemetryRange) {
   return (range ? exportRows(rows, range) : rows).map((row) => ({
-    [step === HOUR ? "hour_utc" : "day_utc"]: utcRow(row.at, step),
+    [timeColumn(step)]: utcRow(row.at, step),
     end_utc_exclusive: row.until === null ? null : utcDay(row.until),
     series: row.label,
     value: row.value,
@@ -144,9 +149,9 @@ export function telemetryRecords(rows: TrendRow[], step = DAY, range?: Telemetry
 export function telemetryCsv(rows: TrendRow[], step = DAY, range?: TelemetryRange) {
   const quote = (s: string) => `"${s.replaceAll('"', '""')}"`
   return [
-    `${step === HOUR ? "hour" : "day"}_utc,end_utc_exclusive,series,value,observations`,
+    `${timeColumn(step)},end_utc_exclusive,series,value,observations`,
     ...telemetryRecords(rows, step, range).map((row) => [
-      row[step === HOUR ? "hour_utc" : "day_utc"], row.end_utc_exclusive ?? "", quote(row.series), row.value ?? "", row.observations ?? "",
+      row[timeColumn(step)], row.end_utc_exclusive ?? "", quote(row.series), row.value ?? "", row.observations ?? "",
     ].join(",")),
   ].join("\r\n") + "\r\n"
 }

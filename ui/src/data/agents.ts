@@ -41,6 +41,7 @@ export interface Resources {
 }
 
 export interface Disk {
+  index?: number
   name: string
   usedGb: number | null
   freeGb: number | null
@@ -93,9 +94,9 @@ function resources(value: unknown): Resources | null {
 export function readAgents(value: unknown): AgentsFile {
   const file = need(value, "hosts")
   let unreadable = 0
-  const entries = <T>(value: unknown, read: (entry: Raw) => T | null): T[] =>
-    table(value).flatMap((entry) => {
-      const found = isRaw(entry) ? read(entry) : null
+  const entries = <T>(value: unknown, read: (entry: Raw, index: number) => T | null): T[] =>
+    table(value).flatMap((entry, index) => {
+      const found = isRaw(entry) ? read(entry, index) : null
       if (found === null) unreadable++
       return found === null ? [] : [found]
     })
@@ -116,10 +117,10 @@ export function readAgents(value: unknown): AgentsFile {
         return source ? { source, reason: str(f.reason) } : null
       }),
       disks: Array.isArray(h.disks)
-        ? entries(h.disks, (d) => {
+        ? entries(h.disks, (d, index) => {
             const name = str(d.name)
             const numbers = { usedGb: measured(d.used_gb), freeGb: measured(d.free_gb), totalGb: measured(d.total_gb) }
-            return name ? { name, ...numbers, watched: d.watched === true, reason: str(d.reason) } : null
+            return name ? { name, index, ...numbers, watched: d.watched === true, reason: str(d.reason) } : null
           })
         : null,
       agents:

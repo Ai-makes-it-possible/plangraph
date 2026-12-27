@@ -5,6 +5,7 @@ export function PageTitle({ children, controls }: { children: ReactNode; control
   return (
     <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
       <h1 className="min-w-0 text-xl font-semibold wrap-anywhere">{children}</h1>
+      {" "}
       {controls}
     </div>
   )

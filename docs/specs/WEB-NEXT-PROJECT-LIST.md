@@ -8,7 +8,7 @@
 
 ## Objective
 
-The start page of `ui/` shows the projects, their work and their open wish counts. The reader can change the project order.
+The start page of `ui/` shows the projects, their work and their open wish counts. The title row shows the count of projects with work and the control for changing their order.
 
 ## Decision sources
 

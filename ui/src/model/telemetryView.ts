@@ -10,6 +10,8 @@ export interface Track {
   id: number
   label: string
   computer: string | null
+  exportLabel?: string
+  capacity?: number
   colour: MetricColour
   rows: TrendRow[]
 }
@@ -29,6 +31,7 @@ export const fromUtcInput = (value: string) => Date.parse(`${value}Z`) / 1000
 
 /** Retention includes the last bin, whose end is the upper bound for exports. */
 export function publishedRange(chart: Chart, today: number): TelemetryRange {
+  if (chart.bounds) return chart.bounds
   const last = chart.step === DAY ? today
     : Math.min(today + DAY - HOUR, Math.floor((chart.through ?? today) / HOUR) * HOUR)
   const to = last + chart.step
@@ -47,9 +50,14 @@ export function pageRange(charts: Chart[], today: number, span: string, start?: 
   }
 }
 
-/** Keep the original series dimensions in the legend and export. */
-function seriesName(series: Series, title: string) {
-  return [...new Set([series.label, series.computer, series.project, series.model].filter(Boolean))].join(" · ") || title
+/** Give each component of a series label once. */
+function seriesName(series: Series, chart: Chart, grouping: TelemetryGroup) {
+  const label = chart.id === "merged" && !series.project ? "project not known" : series.label
+  const labels = [series.computer, ...(label?.split(" · ") ?? []), series.project, series.model]
+  const name = [...new Set(labels.filter(Boolean))].filter((part) =>
+    part !== series.computer || (chart.id !== "disk" && grouping !== "computer")).join(" · ")
+  if (name) return name
+  return chart.title
 }
 
 /** Use one row builder for chart history and export, with a bounded aligned step. */
@@ -60,7 +68,9 @@ export function trackRows(chart: Chart, series: Series, label: string, bounds: T
 }
 
 /** Place every matching original series in one card under the selected grouping. */
-export function telemetryView(charts: Chart[], filters: Filters, grouping: TelemetryGroup, range: TelemetryRange, today: number) {
+export function telemetryView(charts: Chart[], filters: Filters, grouping: TelemetryGroup, range: TelemetryRange, today: number, projects: ReadonlyMap<string, number> = new Map(),
+  disks: (series: Series) => { name?: string; capacity?: number; slot?: number } = () => ({}),
+) {
   const computers = computerColours(options(charts, "computer"))
   const sections = new Map<string, Measurement[]>()
   const empty: { chart: Chart; reason: string }[] = []
@@ -74,16 +84,21 @@ export function telemetryView(charts: Chart[], filters: Filters, grouping: Telem
       const slot = diskSlots.get(series.computer) ?? 0
       diskSlots.set(series.computer, slot + 1)
       if (unsupported.length || !(within.from < within.to) || !DIMENSIONS.every((key) => !filters[key] || series[key] === filters[key])) return
-      const label = seriesName(series, chart.title)
+      const disk = chart.id === "disk" ? disks(series) : {}
+      const label = seriesName(disk.name ? { ...series, label: disk.name } : series, chart, grouping)
       const rows = trackRows(chart, series, label, within, today)
       if (!rows.some(({ value }) => value !== null)) return
-      const colour = chart.id === "disk" ? diskColour(slot)
-        : grouping === "kind" && series.computer ? computers.get(series.computer) ?? { kind: chart.id }
-        : { kind: chart.id }
+      const projectColour = projects.get(series.project ?? "")
+      const colour = projectColour !== undefined ? { project: projectColour }
+        : chart.id === "disk" ? diskColour(disk.slot ?? slot)
+        : series.computer ? (grouping === "computer" ? { kind: chart.id } : computers.get(series.computer)) ?? { kind: "neutral" }
+        : { kind: "neutral" }
       const section = grouping === "kind" ? "" : series[grouping] ?? ""
       const tracks = cards.get(section) ?? []
       if (!cards.has(section)) cards.set(section, tracks)
-      tracks.push({ id, label, computer: series.computer, colour, rows })
+      const exportLabel = chart.id === "disk" && series.computer ? `${series.computer} · ${label}`
+        : grouping === "computer" ? seriesName(series, chart, "kind") : label
+      tracks.push({ id, label, exportLabel, computer: series.computer, colour, rows, capacity: disk.capacity })
     })
     if (!cards.size) {
       const explanation = unsupported.length

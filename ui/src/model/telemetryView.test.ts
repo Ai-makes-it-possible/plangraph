@@ -3,7 +3,7 @@ import { DAY, HOUR, readTelemetry } from "@/data/telemetry"
 import { ALL_FILTERS, pageRange, publishedRange, telemetryView, type TelemetryGroup } from "./telemetryView"
 
 const today = 100 * DAY
-const points = [{ at: today - DAY, value: 7, samples: 1 }, { at: today, value: 8, samples: 1 }]
+const points = [{ at: today - DAY, value: 7, samples: 1, until: null }, { at: today, value: 8, samples: 1, until: null }]
 const { charts } = readTelemetry({ today, charts: [
   { id: "cpu", title: "Processor", unit: "cores", source: "fixture", series: [
     { computer: "Maple", project: "paper", model: "draft", values: points },
@@ -42,4 +42,26 @@ test("published and selected ranges bound daily and hourly data independently", 
   expect(publishedRange(charts[1]!, today)).toEqual({ from: today - 7 * DAY + HOUR, to: today + HOUR })
   const view = telemetryView(charts, ALL_FILTERS, "kind", { from: today, to: today + HOUR }, today)
   expect(view.sections[0]?.[1][0]?.tracks[0]?.rows.map(({ value }) => value)).toEqual([8])
+})
+
+test("project ink is independent of grouping and unnamed merges use the neutral track", () => {
+  const chart = { ...charts[0]!, id: "merged", title: "Merged pull requests", series: [
+    { project: "paper", computer: null, model: null, label: null, values: points },
+    { project: null, computer: null, model: null, label: "Merged pull requests", values: points },
+  ] }
+  for (const grouping of ["kind", "computer", "project"] as const) {
+    const { sections } = telemetryView([chart], ALL_FILTERS, grouping, pageRange([chart], today, "7"), today, new Map([["paper", 5]]))
+    const tracks = sections.flatMap(([, cards]) => cards.flatMap(({ tracks }) => tracks))
+    expect(tracks).toMatchObject([
+      { label: "paper", colour: { project: 5 } },
+      { label: "project not known", colour: { kind: "neutral" } },
+    ])
+  }
+})
+
+test("an intraday own range excludes daily readings beginning before the selected time", () => {
+  const range = { from: today + HOUR, to: today + 2 * HOUR }
+  const view = telemetryView([charts[0]!], ALL_FILTERS, "kind", range, today)
+  expect(view.sections).toEqual([])
+  expect(view.empty).toHaveLength(1)
 })

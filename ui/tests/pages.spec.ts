@@ -21,7 +21,7 @@ test("a table given as null is a file that could not be read; null agents are sa
   const card = page.getByTestId("host-card")
   await expect(card).toContainText("Its agents could not be read.")
   await expect(card).not.toContainText("No runs in the spawner's records.")
-  await expect(card).not.toContainText("0 runs")
+  await expect(card).not.toContainText("0 agents")
   await expect(page.locator("main")).toContainText("The hosts named in plan.json could not be read.")
 })
 
@@ -32,7 +32,7 @@ test("a host with some resources keeps the other numbers of the fleet sample", a
   }
   await app.open("#/now")
   const card = page.getByTestId("host-card")
-  for (const text of ["2 of 3 places", "40 % of CPU in use", "12.0 GB free", "200.0 GB free"]) await expect(card).toContainText(text)
+  for (const text of ["2 of 3 places", "40 % of CPU in use", "12.0 GB free", "200 GB free"]) await expect(card).toContainText(text)
   await noSidewaysOverflow(page)
 })
 

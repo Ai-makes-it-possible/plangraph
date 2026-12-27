@@ -79,7 +79,7 @@ export function settingSection(id: string): string {
   const segments = path.split("/")
   const file = (segments.at(-1) ?? "").replace(/(?:\.(?:example|env|timer|service|toml|json|conf))+$/, "")
   const program = part ?? (/^(policy|config|settings)$/.test(file) ? segments.at(-2) ?? file : file)
-  const names: Record<string, string> = { "disk-hygiene": "Disk cleaning", "plangraph-render": "Page", "render": "Page", "feeder-live": "Feeder", "pg-feeder": "Feeder" }
+  const names: Record<string, string> = { "ai-registry": "AI registry", "disk-hygiene": "Disk cleaning", "plangraph-render": "Page", "render": "Page", "feeder-live": "Feeder", "pg-feeder": "Feeder" }
   const words = (names[program] ?? program).replace(/[-_]+/g, " ").trim()
   return words ? words[0]!.toUpperCase() + words.slice(1) : "Other"
 }
@@ -95,4 +95,16 @@ export function settingSections(settings: Setting[]) {
     else sections.set(name, [setting])
   }
   return sections
+}
+
+
+/** Keep repeated names together within their section, retaining all setting IDs. */
+export function settingNames(settings: Setting[]) {
+  const names = new Map<string, Setting[]>()
+  for (const setting of settings) {
+    const rows = names.get(setting.name)
+    if (rows) rows.push(setting)
+    else names.set(setting.name, [setting])
+  }
+  return names
 }

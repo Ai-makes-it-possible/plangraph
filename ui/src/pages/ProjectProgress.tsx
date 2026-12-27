@@ -42,7 +42,7 @@ export function ProjectProgress({ groups, now }: { groups: GroupsFile; now: numb
           ? `idle ${number(Math.floor(seconds / 3600))} h` : `idle ${duration(seconds)}`
         return (
           <details key={project} data-finding="no_progress" className="min-w-0 max-w-full rounded-xl border bg-card">
-            <summary className="flex min-h-10 cursor-pointer list-none flex-wrap items-center gap-2 px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring">
+            <summary className="disclosure min-h-10 cursor-pointer list-none flex-wrap items-center gap-2 px-3 text-sm focus-visible:outline-2 focus-visible:outline-ring">
               <ProjectMark project={project} /><strong>{projectName(groups, project)}</strong>
               <span className="text-xs text-warn">{idle}</span>
             </summary>
@@ -52,7 +52,7 @@ export function ProjectProgress({ groups, now }: { groups: GroupsFile; now: numb
       })}
       {unread.length > 0 && (
         <details className="min-w-0 max-w-full rounded-xl border bg-card">
-          <summary className="min-h-10 cursor-pointer px-3 py-2 text-sm text-warn focus-visible:outline-2 focus-visible:outline-ring">
+          <summary className="disclosure min-h-10 cursor-pointer px-3 py-2 text-sm text-warn focus-visible:outline-2 focus-visible:outline-ring">
             {number(unread.length)} {unread.length === 1 ? "source" : "sources"} could not be read
           </summary>
           <ul className="grid gap-1 border-t px-3 py-2 text-xs">

@@ -27,7 +27,7 @@ test("address filters can be cleared after their telemetry source fails", async 
     ],
   }
   const filters = [["Project", "harbour"], ["Computer", "node-one"], ["Model", "model-one"]] as const
-  const items = page.getByRole("region", { name: /^Items done/ }).getByRole("img")
+  const items = page.getByRole("region", { name: /^Items done/ }).getByText("4 · today so far", { exact: true })
   for (const [name, value] of filters) {
     const key = name.toLowerCase()
     await app.open(`#/telemetry?range=30&${key}=${value}`)
@@ -80,7 +80,10 @@ test("Telemetry reads on entry and gives data, gaps, missing states and CSV for 
     await expect(section.getByText(/Source fixture · Last observation/)).toBeVisible()
     await expect(section.getByText("Fixture coverage has gaps.")).toBeVisible()
     await section.getByLabel(`About ${title}`).click()
-    await expect(section.getByRole("img").locator("path")).toHaveCount(2)
+    const paths = section.getByRole("img").locator("path")
+    await expect(paths).toHaveCount(2)
+    expect(await paths.evaluateAll((lines) => lines.every((line) => getComputedStyle(line).stroke !==
+      getComputedStyle(line.closest("section")!).color))).toBe(true)
     const button = section.getByRole("button", { name: `Export ${title}` })
     await button.click()
     const dialog = page.getByRole("dialog")
@@ -98,7 +101,9 @@ test("Telemetry reads on entry and gives data, gaps, missing states and CSV for 
   }
   expect(reads).toHaveLength(1)
   await titleRow.getByRole("button", { name: "24 h" }).click()
-  await expect(page.getByRole("region", { name: /Tokens/ }).getByRole("img").locator("path")).toHaveCount(1)
+  const tokens = page.getByRole("region", { name: /Tokens/ })
+  await expect(tokens.getByRole("img")).toHaveCount(0)
+  await expect(tokens.getByText("One value per day. Choose 7 days for a line.")).toBeVisible()
   await titleRow.getByRole("button", { name: "30 days" }).click()
   await page.getByRole("combobox", { name: "Computer", exact: true }).selectOption("Fixture node")
   await page.getByRole("combobox", { name: "Project", exact: true }).selectOption("harbour")
@@ -158,7 +163,8 @@ test("Telemetry names missing sources and exports the selected hourly rows", asy
   await expect(empty.getByText("No data in this span.")).toHaveCount(0)
   const old = page.getByRole("region", { name: /Tokens/ })
   await expect(old.getByText("Writer records: last record of 2026-12-22.")).toBeVisible()
-  await expect(old.getByRole("img")).toHaveCount(1)
+  await expect(old.getByRole("img")).toHaveCount(0)
+  await expect(old.getByText("80", { exact: true })).toBeVisible()
   const hourly = page.getByRole("region", { name: /Writers at work/ })
   await hourly.getByRole("button", { name: "Export Writers at work" }).click()
   const modal = page.getByRole("dialog")
@@ -191,7 +197,10 @@ test("Telemetry names missing sources and exports the selected hourly rows", asy
   await page.getByLabel("From (UTC)").fill(plus(60))
   await page.getByLabel("To (UTC)").fill(plus(180))
   await expect(old).toHaveCount(0)
-  await expect(hourly.getByRole("img").locator("path")).toHaveCount(1)
+  await expect(hourly.getByRole("img")).toHaveCount(0)
+  await expect(hourly.getByText("1", { exact: true })).toBeVisible()
+  await page.locator("summary").filter({ hasText: "2 charts without data" }).click()
+  await expect(page.getByRole("region", { name: "Tokens", exact: true })).toBeVisible()
   await reloadOwn()
   await noSidewaysOverflow(page)
 
@@ -201,4 +210,38 @@ test("Telemetry names missing sources and exports the selected hourly rows", asy
     await expect(page.getByLabel("From (UTC)")).toHaveValue(plus(60))
     await expect(page.getByLabel("To (UTC)")).toHaveValue(plus(180))
   }
+})
+
+test("short resource ranges use and export the same five-minute readings", async ({ app, page }) => {
+  const name = "Fixture node"
+  const step = 300
+  app.files["agents.json"] = { hosts: [{ host: name, disks: [{ name: "/sample", total_gb: 1500 }] }] }
+  app.files["telemetry.json"] = { today, charts: charts.filter(([id]) => ["cpu", "memory", "disk"].includes(id)).map(([id, title, value]) => ({
+    id, title, source: "Fixture daily", unit: id === "cpu" ? "cores" : "GiB",
+    series: [{ computer: name, label: id === "disk" ? `${name} · Disk 1` : null, values: [{ at: today, value, samples: 1 }] }],
+  })) }
+  app.files["resource-history.json"] = { start: today, step, hosts: [
+    { index: 0, host: name, cpu: [3, null, 5], memory: [8, null, 9], disks: [{ index: 0, values: [1350, null, 1380] }] },
+  ] }
+  let reads = 0
+  page.on("request", (request) => { if (request.url().endsWith("/resource-history.json")) reads++ })
+  await app.open("#/telemetry")
+  const disk = page.getByRole("region", { name: /^Disk used/ })
+  await expect(disk.getByText("One value per day. Choose 7 days for a line.")).toBeVisible()
+  expect(reads).toBe(0)
+  await page.getByRole("button", { name: "24 h" }).click()
+  await expect(disk.getByText("92 % · 1.4 of 1.5 TB", { exact: true })).toBeVisible()
+  for (const title of ["Processor load", "Memory used", "Disk used"]) {
+    await expect(page.getByRole("region", { name: new RegExp(`^${title}`) }).getByRole("img").locator("path")).toHaveCount(2)
+  }
+  await disk.getByRole("button", { name: "Export Disk used" }).click()
+  const modal = page.getByRole("dialog")
+  await expect(modal.getByText(/one value per 5 minutes/)).toBeVisible()
+  await expect(modal.getByText("Fixture node · /sample", { exact: true }).first()).toBeVisible()
+  const file = page.waitForEvent("download")
+  await modal.getByRole("button", { name: "Download", exact: true }).click()
+  const csv = await readFile(await (await file).path(), "utf8")
+  expect(csv).toMatch(/^minute_utc,/)
+  expect(csv).toContain(',"Fixture node · /sample",1380,1')
+  expect(reads).toBe(1)
 })
