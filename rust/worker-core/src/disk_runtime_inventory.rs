@@ -317,6 +317,26 @@ fn scan_pid(
             }
         }
         observe(scan_maps(pid, deadline, &mut row, foreign), &unreadable)?;
+        let mut add_target = |value: &[u8]| {
+            let target = process_cargo_path(pid, Path::new(OsStr::from_bytes(value)));
+            if let Some(target) = observe(target, &unreadable)? {
+                row.cargo_targets
+                    .insert(target.into_os_string().into_encoded_bytes());
+            }
+            Ok::<_, io::Error>(())
+        };
+        if name
+            .as_ref()
+            .is_some_and(|name| matches!(name.trim(), "cargo" | "rustc"))
+        {
+            let command = observe(fs::read(pid.join("cmdline")), &unreadable)?;
+            if let Some(value) = command
+                .as_deref()
+                .and_then(crate::disk_pressure::explicit_cargo_target)
+            {
+                add_target(value)?;
+            }
+        }
         let environ = observe(fs::read(pid.join("environ")), &unreadable)?.unwrap_or_default();
         for field in environ.split(|byte| *byte == 0) {
             remaining(deadline)?;
@@ -325,11 +345,7 @@ fn scan_pid(
                 .or_else(|| field.strip_prefix(b"CARGO_BUILD_TARGET_DIR="))
                 .filter(|value| !value.is_empty())
             {
-                let target = process_cargo_path(pid, Path::new(OsStr::from_bytes(value)));
-                if let Some(target) = observe(target, &unreadable)? {
-                    row.cargo_targets
-                        .insert(target.into_os_string().into_encoded_bytes());
-                }
+                add_target(value)?;
             }
         }
         Ok(())

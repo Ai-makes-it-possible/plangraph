@@ -9,6 +9,8 @@ mod builds;
 #[cfg(target_os = "linux")]
 pub use builds::control_builds;
 #[cfg(target_os = "linux")]
+pub(crate) use builds::explicit_cargo_target;
+#[cfg(target_os = "linux")]
 #[path = "disk_pressure_stalls.rs"]
 mod stalls;
 

@@ -245,10 +245,10 @@ impl Policy {
         &self,
         original: &Path,
         parked: &Path,
-        repo: &Path,
+        repo: Option<&Path>,
         end: Option<Instant>,
     ) -> io::Result<()> {
-        self.check_until(original, Some(repo), end)?;
+        self.check_until(original, repo, end)?;
         self.check_subtree(original, parked, end)
     }
 

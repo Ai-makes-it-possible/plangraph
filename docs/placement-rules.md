@@ -428,6 +428,7 @@ After fetching origin/main, `behind_main` reports the number of commits in
 `HEAD..origin/main`; unreadable or unreachable means JSON `null`, never zero.
 SHA equality is checked separately, so divergent or ahead checkouts also fail.
 Memory, disk, doctor, keeper reach, session and capacity remain independent checks. Room for one more writer on the work and build drives is asked separately, in `writer_start.rs` ([writer feeder](writer-feeder.md)).
+Hosts can configure independent disk hygiene limits for their build output in the drive profile.
 
 For routerctl to grep (no private-repository change required), every failure is
 one stable line: `HOST-NOT-READY <host> <check> <reason>`. These lines go to stdout

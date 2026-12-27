@@ -284,10 +284,7 @@ pub fn try_pool_slots(primary: &Path) -> io::Result<Vec<PathBuf>> {
     let mut extra = Vec::new();
     for entry in fs::read_dir(&root)? {
         let entry = entry?;
-        let named = entry
-            .file_name()
-            .to_str()
-            .is_some_and(|n| n.starts_with("slot-") && !n.contains('.'));
+        let named = pool_slot_name(&entry.file_name());
         if named && entry.file_type()?.is_dir() {
             extra.push(entry.path());
         }
@@ -295,6 +292,12 @@ pub fn try_pool_slots(primary: &Path) -> io::Result<Vec<PathBuf>> {
     extra.sort();
     slots.extend(extra);
     Ok(slots)
+}
+
+/// Direct pool slots use this name grammar in discovery and parked-output recovery.
+pub(crate) fn pool_slot_name(name: &std::ffi::OsStr) -> bool {
+    name.to_str()
+        .is_some_and(|name| name.starts_with("slot-") && !name.contains('.'))
 }
 
 /// Whether `slot` is a review seat's build slot, `slot-review-<id>`: one per seat run, so its

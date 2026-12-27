@@ -367,9 +367,8 @@ fn youngest_builds(
     Ok(tasks)
 }
 
-/// Resolve Cargo's explicit destination in its process namespace before using the cwd device.
-fn cargo_path(pid: &Path) -> io::Result<PathBuf> {
-    let command = fs::read(pid.join("cmdline"))?;
+/// Read Cargo's explicit target from either spelling of the argument.
+pub(crate) fn explicit_cargo_target(command: &[u8]) -> Option<&[u8]> {
     let mut words = command.split(|&byte| byte == 0).skip(1);
     while let Some(word) = words.next() {
         if word == b"--" {
@@ -381,8 +380,17 @@ fn cargo_path(pid: &Path) -> io::Result<PathBuf> {
             word.strip_prefix(b"--target-dir=")
         };
         if let Some(target) = target.filter(|target| !target.is_empty()) {
-            return process_cargo_path(pid, Path::new(OsStr::from_bytes(target)));
+            return Some(target);
         }
+    }
+    None
+}
+
+/// Resolve Cargo's explicit destination in its process namespace before using the cwd device.
+fn cargo_path(pid: &Path) -> io::Result<PathBuf> {
+    let command = fs::read(pid.join("cmdline"))?;
+    if let Some(target) = explicit_cargo_target(&command) {
+        return process_cargo_path(pid, Path::new(OsStr::from_bytes(target)));
     }
     let env = fs::read(pid.join("environ"))?;
     for key in [b"CARGO_TARGET_DIR=".as_slice(), b"CARGO_BUILD_TARGET_DIR="] {

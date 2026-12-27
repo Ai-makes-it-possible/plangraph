@@ -57,6 +57,7 @@ impl Layout<'_> {
             self.shared.first().map(PathBuf::as_path),
             None,
             &[],
+            None,
         )
     }
 
@@ -76,6 +77,7 @@ impl Layout<'_> {
         legacy_primary: Option<&Path>,
         state: Option<&Path>,
         hand_writer_roots: &[PathBuf],
+        pressure_targets: Option<&mut crate::disk_hygiene_drive::Targets>,
     ) -> io::Result<Vec<Candidate>> {
         let clock = budget.clock;
         let tick = clock();
@@ -393,6 +395,7 @@ impl Layout<'_> {
             &mut permit,
             mounted.clone().chain(historical.iter()),
             legacy_primary,
+            pressure_targets,
         )?;
         self.nested_targets(
             review_targets.iter().chain(mounted),
@@ -536,6 +539,8 @@ impl Layout<'_> {
         Ok(None)
     }
 
+    /// Discover the same approved target roots for cap maintenance and drive pressure.
+    #[allow(clippy::too_many_arguments)]
     fn pool_candidates<'a>(
         &self,
         found: &mut Vec<Candidate>,
@@ -544,6 +549,7 @@ impl Layout<'_> {
         permit: &mut impl FnMut() -> bool,
         mounted: impl Iterator<Item = &'a PathBuf>,
         legacy_primary: Option<&Path>,
+        mut pressure_targets: Option<&mut crate::disk_hygiene_drive::Targets>,
     ) -> io::Result<()> {
         use crate::{
             cargo_pool::{pool_slot_sets, DEFAULT_POOL_SLOTS},
@@ -566,7 +572,14 @@ impl Layout<'_> {
         let sources = shared.chain(review).chain(mounted.map(|path| (path, 2)));
         let mut pools: Vec<(PathBuf, u8)> = Vec::new();
         for (path, role) in sources {
-            let path = crate::workspace_launch::resolved(path).unwrap_or(path.to_path_buf());
+            let path = crate::workspace_launch::resolved(path)
+                .ok()
+                .or_else(|| {
+                    pressure_targets
+                        .as_deref()?
+                        .pending_shared_destination(path)
+                })
+                .unwrap_or_else(|| path.to_path_buf());
             if let Some((_, stored)) = pools.iter_mut().find(|(known, _)| known == &path) {
                 *stored = (*stored).max(role);
             } else {
@@ -574,6 +587,9 @@ impl Layout<'_> {
             }
         }
         for (primary, role) in &pools {
+            if let Some(targets) = pressure_targets.as_deref_mut() {
+                targets.recover_from_pool(primary, *role != 0, *role == 1)?;
+            }
             let (mut ordinary, review) = if *role != 0 {
                 pool_slot_sets(primary, summary)
             } else {
@@ -591,8 +607,14 @@ impl Layout<'_> {
                         return Ok(());
                     }
                     let Some(root) = trusted_slot(primary, slot)? else {
+                        if let Some(targets) = pressure_targets.as_deref_mut() {
+                            targets.recover_target(slot)?;
+                        }
                         continue;
                     };
+                    if let Some(targets) = pressure_targets.as_deref_mut() {
+                        targets.add(root.clone());
+                    }
                     let cap = PoolCap(self.cap, total_limit, group.clone());
                     // A build in a target nested in this root does not use the root's own
                     // profiles.
@@ -747,6 +769,7 @@ pub struct FinalProof {
     uid: u32,
     lease: Option<ExclusiveLease>,
     walk: ArtifactWalk,
+    check_age: bool,
 }
 
 impl FinalProof {
@@ -763,7 +786,36 @@ impl FinalProof {
             uid,
             lease,
             walk: ArtifactWalk::default(),
+            check_age: true,
         })
+    }
+
+    /// Hold the existing target lease and validate all ordinary safety rules except age.
+    pub(crate) fn begin_pressure(item: Candidate) -> Result<Self, &'static str> {
+        let mut proof = Self::begin(item)?;
+        proof.check_age = false;
+        Ok(proof)
+    }
+
+    /// Return the allocated size and the bytes credited if all measured names are removed.
+    pub(crate) fn measured_output(&self) -> (u64, u64) {
+        (self.walk.bytes, self.walk.credit)
+    }
+
+    /// The measured paths below the held target, including build lock files.
+    pub(crate) fn measured_paths(&self) -> impl Iterator<Item = &Path> {
+        self.walk.paths()
+    }
+
+    /// Check for replacements since the locked ownership walk.
+    pub(crate) fn unchanged(&self, end: Instant) -> bool {
+        self.walk.unchanged(|| Instant::now() < end) == Some(true)
+    }
+
+    /// Prove that the renamed directory still contains the output that was measured.
+    pub(crate) fn unchanged_after_rename(&self, parked: &Path, end: Instant) -> bool {
+        self.walk
+            .unchanged_after_rename(&self.item.path, parked, || Instant::now() < end)
     }
 
     /// Continue until EOF or the current deadline, restarting stale observations under the lease.
@@ -777,7 +829,7 @@ impl FinalProof {
         while room() && !self.walk.complete {
             self.walk.step(
                 &self.item.path,
-                self.item.cutoff,
+                self.check_age.then_some(self.item.cutoff),
                 self.item.identity.0,
                 self.uid,
                 self.item.fixtures,
@@ -854,7 +906,7 @@ impl FinalProof {
             let policy = crate::cleanup_policy::Policy::load()?;
             if self.item.hand_writer_original.is_some() {
                 check_parked(&self.item.path)?;
-                policy.check_relocated(original, &self.item.path, &self.item.scope, end)?;
+                policy.check_relocated(original, &self.item.path, Some(&self.item.scope), end)?;
             } else {
                 policy.check_until(original, repo, end)?;
             }

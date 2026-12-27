@@ -1,7 +1,7 @@
 //! Lightweight systemd tick, separate from the potentially long reclamation pass.
-use pg_worker_core::{
-    automatic_reap, cargo_build_target, cleanup_policy, disk_pressure, disk_runtime, host_command,
-    work_disks,
+use crate::{
+    automatic_reap, cargo_build_target, cleanup_policy, disk_hygiene_drive, disk_pressure,
+    disk_runtime, host_command, work_disks,
 };
 use std::{
     collections::BTreeMap,
@@ -9,17 +9,19 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, UNIX_EPOCH},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 /// Measure known work filesystems and request hygiene whenever they need space.
-pub(super) fn tick() -> io::Result<()> {
+pub fn tick() -> io::Result<()> {
     let state = cleanup_policy::site_state()?;
     tick_with_limits(&state, disk_pressure::Limits::configured()?)
 }
 
 /// Sample and reconcile pressure using thresholds measured in bytes.
-pub(super) fn tick_with_limits(state: &Path, limits: disk_pressure::Limits) -> io::Result<()> {
+pub fn tick_with_limits(state: &Path, limits: disk_pressure::Limits) -> io::Result<()> {
+    let outer = outer_pressure();
+    let requested = std::cell::Cell::new(false);
     let roots = [PathBuf::from("/"), state.to_path_buf()];
     let env_roots = ["HOME", "PG_REPO", "PG_WORKTREES"]
         .into_iter()
@@ -50,19 +52,45 @@ pub(super) fn tick_with_limits(state: &Path, limits: disk_pressure::Limits) -> i
         writer_roots,
         complete && settings_error.is_none(),
         limits,
-        request_cleanup,
+        || {
+            requested.set(true);
+            request_cleanup()
+        },
         |roots| {
             let enabled = env::var_os("PG_DISK_PAUSE_BUILDS").is_some_and(|value| value == "1");
             disk_pressure::control_builds(state, &roots, enabled)
         },
     );
+    let outer_request = if !requested.get() && !matches!(outer, Ok(false)) {
+        request_cleanup()
+    } else {
+        Ok(())
+    };
     if let Some(error) = settings_error {
         if let Err(tick_error) = result {
             eprintln!("disk pressure: {tick_error}");
         }
         return Err(error);
     }
-    result
+    result.and(outer.map(drop)).and(outer_request)
+}
+
+/// Request the report-producing hygiene pass on outer pressure or an unreadable configured drive.
+fn outer_pressure() -> io::Result<bool> {
+    let mut needed = false;
+    let mut failure = None;
+    let end = Instant::now() + Duration::from_secs(10);
+    for drive in disk_hygiene_drive::configured()? {
+        match drive.needs_pass(end) {
+            Ok(low) => needed |= low,
+            Err(error) => {
+                let error = drive.sample_error(error);
+                eprintln!("disk pressure: {error}");
+                failure.get_or_insert(error);
+            }
+        }
+    }
+    failure.map_or(Ok(needed), Err)
 }
 
 #[derive(Clone, Copy)]
@@ -284,104 +312,5 @@ mod tests {
 }
 
 #[cfg(test)]
-mod stopped_tests {
-    use super::*;
-    use std::os::unix::process::ExitStatusExt;
-
-    /// One stopped Cargo process produces a single logical alarm and clears the latch on resume.
-    #[test]
-    fn hand_writer_pressure_records_stopped_builds() {
-        let fixture = tempfile::tempdir().unwrap();
-        let cargo = fixture.path().join("cargo");
-        pg_worker_core::executable_test_support::write_executable(
-            &cargo,
-            fs::read("/bin/sh").unwrap(),
-        );
-        let mut child = Command::new(cargo)
-            .args(["-c", "kill -STOP $$"])
-            .spawn()
-            .unwrap();
-        let pid = child.id();
-        let mut status = 0;
-        // SAFETY: waitpid receives our child's PID and a valid status pointer.
-        assert_eq!(
-            unsafe { libc::waitpid(pid as i32, &mut status, libc::WUNTRACED) },
-            pid as i32
-        );
-        assert_eq!(
-            std::process::ExitStatus::from_raw(status).stopped_signal(),
-            Some(libc::SIGSTOP)
-        );
-        let tick = || {
-            tick_with(
-                fixture.path(),
-                [fixture.path().to_path_buf()],
-                BTreeMap::new(),
-                vec![],
-                vec![],
-                true,
-                disk_pressure::Limits::new(1, 2, 3).unwrap(),
-                || Ok(()),
-                |_| Ok(()),
-            )
-            .unwrap();
-        };
-        let ledger = fixture.path().join("disk-build-pressure.json");
-        let snapshot =
-            || serde_json::from_slice::<serde_json::Value>(&fs::read(&ledger).unwrap()).unwrap();
-        let outbox = fixture.path().join("watchdog/outbox");
-        let alarms = || {
-            fs::read_dir(&outbox)
-                .into_iter()
-                .flatten()
-                .map(|row| {
-                    serde_json::from_slice::<serde_json::Value>(
-                        &fs::read(row.unwrap().path()).unwrap(),
-                    )
-                    .unwrap()
-                })
-                .collect::<Vec<_>>()
-        };
-        let during_stop = std::panic::catch_unwind(|| {
-            tick();
-            assert!(alarms().is_empty());
-            let save_old_start = |gap: u64| {
-                let mut row = snapshot();
-                let last = &mut row["stopped_builds"]["last_at"];
-                *last = (last.as_u64().unwrap() - gap).into();
-                let since = row["stopped_builds"]["since"].as_object_mut().unwrap();
-                let start = since
-                    .iter_mut()
-                    .find(|(id, _)| id.starts_with(&format!("{pid}/")))
-                    .unwrap()
-                    .1;
-                *start = (start.as_u64().unwrap() - 11 * 60).into();
-                fs::write(&ledger, serde_json::to_vec(&row).unwrap()).unwrap();
-            };
-            save_old_start(120);
-            tick();
-            assert!(alarms().is_empty());
-            save_old_start(60);
-            tick();
-            save_old_start(120);
-            tick();
-            tick();
-            let queued = alarms();
-            assert_eq!(queued.len(), 2, "one alert per recipient: {queued:?}");
-            assert!(queued
-                .iter()
-                .all(|row| row["message"] == "builds stopped for more than 10 minutes"));
-            assert_eq!(snapshot()["stopped_builds"]["alerted"], true);
-        });
-        // SAFETY: the stopped child remains ours until wait.
-        assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGCONT) }, 0);
-        child.wait().unwrap();
-        if let Err(error) = during_stop {
-            std::panic::resume_unwind(error);
-        }
-        tick();
-        tick();
-        assert_eq!(snapshot()["stopped_builds"]["alerted"], false);
-        assert_eq!(alarms().len(), 2);
-    }
-}
+#[path = "disk_pressure_tick_stopped_tests.rs"]
+mod stopped_tests;

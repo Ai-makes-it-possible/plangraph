@@ -259,6 +259,8 @@ If that name is occupied, the pass keeps the parked directory and reports its
 location. The receipt records the start of deletion before contents are
 unlinked. Recovery applies the current protection globs to each parked
 descendant at its original path. A match leaves the output intact or parked.
+The same identity-checked rename and descriptor-relative deletion primitives
+also serve the per-drive cleanup of configured Cargo targets.
 Links inside an approved tree are unlinked in place. A symlink at the output
 directory or on the way to it, a mount boundary, or foreign ownership keeps the
 output.

@@ -19,10 +19,6 @@ mod transient_units;
 #[path = "pg_disk_hygiene/copies.rs"]
 mod copies;
 
-#[cfg(target_os = "linux")]
-#[path = "pg_disk_hygiene/pressure.rs"]
-mod pressure;
-
 #[cfg(any(windows, test))]
 #[path = "pg_disk_hygiene/windows.rs"]
 mod windows_hygiene;
@@ -102,7 +98,7 @@ fn run() -> io::Result<()> {
         });
     }
     if env::args().skip(1).eq(["--sample-pressure".to_owned()]) {
-        return pressure::tick();
+        return pg_worker_core::disk_pressure_tick::tick();
     }
     let mut budget = Budget::new(Instant::now(), &Instant::now);
     let (pass_for, grace) = hygiene_watchdog::times(budget.pass_for);

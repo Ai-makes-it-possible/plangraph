@@ -225,9 +225,16 @@ mod artifact_walk {
     use crate::main_target::GitMarkers;
     use std::{collections::HashMap, os::unix::fs::MetadataExt};
 
-    type Stamp = (u64, u64, i64, i64);
+    type Stamp = (u64, u64, i64, i64, i64, i64);
     pub(crate) fn stamp(meta: &fs::Metadata) -> Stamp {
-        (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())
+        (
+            meta.dev(),
+            meta.ino(),
+            meta.ctime(),
+            meta.ctime_nsec(),
+            meta.mtime(),
+            meta.mtime_nsec(),
+        )
     }
 
     #[derive(Default)]
@@ -249,6 +256,40 @@ mod artifact_walk {
             self.seen.first().map(|(_, stamp)| *stamp)
         }
 
+        /// The paths proven to be inside the measured tree.
+        pub(crate) fn paths(&self) -> impl Iterator<Item = &Path> {
+            self.seen.iter().map(|(path, _)| path.as_path())
+        }
+
+        /// Rename changes the root ctime. Descendant identity and all mtimes must still match.
+        pub(crate) fn unchanged_after_rename(
+            &self,
+            original: &Path,
+            parked: &Path,
+            room: impl Fn() -> bool,
+        ) -> bool {
+            self.seen.iter().all(|(path, observed)| {
+                if !room() {
+                    return false;
+                }
+                let relative = path.strip_prefix(original).expect("measured below root");
+                let current = if relative.as_os_str().is_empty() {
+                    parked.to_path_buf()
+                } else {
+                    parked.join(relative)
+                };
+                fs::symlink_metadata(current).is_ok_and(|meta| {
+                    let found = stamp(&meta);
+                    if path == original {
+                        (found.0, found.1, found.4, found.5)
+                            == (observed.0, observed.1, observed.4, observed.5)
+                    } else {
+                        found == *observed
+                    }
+                })
+            })
+        }
+
         pub(crate) fn unchanged(&self, room: impl Fn() -> bool) -> Option<bool> {
             for (path, observed) in &self.seen {
                 if !room() {
@@ -265,7 +306,7 @@ mod artifact_walk {
         pub(crate) fn step(
             &mut self,
             root: &Path,
-            cutoff: SystemTime,
+            cutoff: Option<SystemTime>,
             dev: u64,
             uid: u32,
             fixtures: bool,
@@ -315,7 +356,7 @@ mod artifact_walk {
             // Test fixtures may carry mtimes far in the future; no live writer makes those.
             let future =
                 fixtures && modified > SystemTime::now() + std::time::Duration::from_secs(60);
-            if modified >= cutoff && !future {
+            if cutoff.is_some_and(|cutoff| modified >= cutoff) && !future {
                 return Err("young");
             }
             let bytes = meta.blocks().saturating_mul(512);
@@ -449,8 +490,7 @@ pub(crate) fn trusted_slot(primary: &Path, slot: &Path) -> io::Result<Option<Pat
         let root = crate::cargo_pool::pool_root(primary)?;
         let named = slot
             .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with("slot-") && !n.contains('.'));
+            .is_some_and(crate::cargo_pool::pool_slot_name);
         if slot.parent() != Some(root.as_path()) || !named {
             return Err(io::Error::other("not a direct slot of the pool"));
         }

@@ -23,6 +23,8 @@ pub(crate) use manual::hand_writer_target;
 
 pub(super) struct BuildConfig {
     host: Option<String>,
+    #[cfg(target_os = "linux")]
+    pub(super) drives: Vec<crate::host_profile::Drive>,
     pub(super) mounts: Option<OsString>,
     policy: Option<OsString>,
     managed_writer: bool,
@@ -239,6 +241,8 @@ impl BuildConfig {
             .or_else(|| (!home.is_empty()).then(|| Path::new(&home).join(".config")));
         let mut result = Self {
             host: lookup("PLANGRAPH_HOST_NAME").and_then(|value| value.into_string().ok()),
+            #[cfg(target_os = "linux")]
+            drives: Vec::new(),
             mounts: lookup(BUILD_MOUNTS).filter(|value| !value.is_empty()),
             policy: lookup(BUILD_POLICY).filter(|value| !value.is_empty()),
             managed_writer: false,
@@ -322,6 +326,10 @@ impl BuildConfig {
                 if let Some(mounts) = generated.remove(BUILD_MOUNTS) {
                     result.mounts = Some(mounts.into());
                     result.policy = generated.remove(BUILD_POLICY).map(Into::into);
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    result.drives = profile.drives;
                 }
             }
         }

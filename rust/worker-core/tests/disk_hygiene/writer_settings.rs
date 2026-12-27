@@ -101,3 +101,70 @@ fn invalid_writer_settings_keep_writer_output_and_ordinary_caches() {
         "{report:?}"
     );
 }
+
+/// A configured sparse drive with no readable backing file produces an alarm and no preview.
+#[test]
+fn unreadable_outer_volume_fails_the_hygiene_preview() {
+    let (fixture, repo, roots) = fixture();
+    let home = fixture.path();
+    let config = home.join(".config/plangraph");
+    let profiles = repo.join("configuration/hosts");
+    fs::create_dir_all(&config).unwrap();
+    fs::create_dir_all(&profiles).unwrap();
+    fs::write(
+        config.join("hosts.json"),
+        serde_json::json!({"self": "fixture", "hosts": [{
+            "id": "fixture", "repos": {"plangraph": {"root": repo}}
+        }]})
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        profiles.join("fixture.toml"),
+        r#"
+host = "fixture"
+[[drives]]
+path = "/dev/shm"
+roles = ["cache"]
+order = 1
+alarm_free_gb = 7
+cleanup_free_gb = 11
+[drives.wsl]
+vhdx = 'Q:\example\unavailable.vhdx'
+task = 'example-task'
+"#,
+    )
+    .unwrap();
+    let inventory = serde_json::json!({
+        "version": 1, "cwds": [], "open_paths": [], "cargo_targets": [],
+        "own_processes_complete": true
+    });
+    let reader = pg_worker_core::executable_test_support::write_script(
+        home,
+        "reader",
+        &format!("#!/bin/sh\nprintf '%s' '{inventory}'\n"),
+    );
+    let mut cmd = pressure_cli(home, &repo, &roots, &reader, "state", "--dry-run");
+    // The Windows-path translator points at a missing fixture regardless of the test host.
+    pg_worker_core::executable_test_support::write_script(
+        home,
+        "wslpath",
+        "#!/bin/sh\nprintf '/nonexistent-plangraph-fixture.vhdx\\n'\n",
+    );
+    let path = std::iter::once(home.to_path_buf())
+        .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))
+        .collect::<Vec<_>>();
+    cmd.env("PATH", std::env::join_paths(path).unwrap());
+    let output = support::capture(&mut cmd);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report = support::printed_report(&output);
+    assert_eq!(report["alarm"], true, "{report:?}");
+    assert!(
+        report["error"]
+            .as_str()
+            .unwrap()
+            .contains("outer free space unavailable"),
+        "{report:?}"
+    );
+    assert!(!home.join("state/disk-hygiene-delete-preview.json").exists());
+}

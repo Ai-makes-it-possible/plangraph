@@ -351,7 +351,7 @@ impl Cleanup<'_> {
                 if original == path {
                     policy.check_until(original, Some(repo), Some(self.end))?;
                 } else {
-                    policy.check_relocated(original, path, repo, Some(self.end))?;
+                    policy.check_relocated(original, path, Some(repo), Some(self.end))?;
                 }
             }
             true

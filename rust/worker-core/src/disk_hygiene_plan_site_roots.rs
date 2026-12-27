@@ -160,9 +160,9 @@ pub(super) fn hand_writer_protection(item: &Candidate, end: Instant) -> Option<&
         if automatic_reap::reject_protected(original).is_err() {
             return Some("parked_output_protected");
         }
-        return match crate::cleanup_policy::Policy::load()
-            .and_then(|policy| policy.check_relocated(original, &item.path, &item.scope, Some(end)))
-        {
+        return match crate::cleanup_policy::Policy::load().and_then(|policy| {
+            policy.check_relocated(original, &item.path, Some(&item.scope), Some(end))
+        }) {
             Ok(()) => None,
             Err(error) if error.kind() == io::ErrorKind::TimedOut => Some("run_budget"),
             Err(_) => Some("parked_output_protected"),

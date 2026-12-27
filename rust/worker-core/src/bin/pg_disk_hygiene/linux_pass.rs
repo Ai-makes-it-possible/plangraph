@@ -9,7 +9,7 @@ use options::Options;
 use pg_worker_core::{
     cargo_build_target::{BuildRoot, Sample},
     disk_hygiene::{self, Candidate, Guards, HygieneInventory, ReclaimChecks},
-    hygiene_watchdog as watchdog,
+    disk_hygiene_drive, hygiene_watchdog as watchdog,
 };
 use std::cell::{Cell, RefCell};
 
@@ -42,6 +42,8 @@ pub(super) fn execute_with(
     } = Options::parse(args)?;
     let apply = apply && release.permits_delete(state)?;
     let mut report = HygieneReport::new(started, !apply);
+    let drives = disk_hygiene_drive::configured()?;
+    let mut pressure_targets = disk_hygiene_drive::Targets::for_drives(&drives);
     let (mounted, skipped) = build;
     for row in &skipped {
         let name = row.mount.display();
@@ -82,6 +84,9 @@ pub(super) fn execute_with(
         true
     });
     let (mut scratch, mut shared, mut shm) = caches()?;
+    if let Some(targets) = &mut pressure_targets {
+        targets.include_shared(&shared, &mounted, &skipped);
+    }
     let legacy_primary = shared.first().cloned();
     let affected = mounted
         .iter()
@@ -139,6 +144,7 @@ pub(super) fn execute_with(
         legacy_primary.as_deref(),
         Some(state),
         writer_roots,
+        pressure_targets.as_mut(),
     )?;
     let cutoff = SystemTime::now() - disk_hygiene::HYGIENE_IDLE;
     for candidate in &mut candidates {
@@ -218,6 +224,19 @@ pub(super) fn execute_with(
         }
         Ok(is_protected(item, &load()?))
     };
+    if let Some(targets) = pressure_targets {
+        watchdog::stage("drive_pressure");
+        let checks = ReclaimChecks {
+            protection: &final_protection,
+            inventory: &inventory,
+            space: &free,
+        };
+        let handled = targets.reclaim(&drives, &mut report, state, budget, &checks);
+        if report.summary.error.is_some() {
+            return Ok(report);
+        }
+        candidates.retain(|item| !handled.iter().any(|root| item.path.starts_with(root)));
+    }
     let checks = ReclaimChecks {
         protection: &protection,
         inventory: &first_then_fresh,

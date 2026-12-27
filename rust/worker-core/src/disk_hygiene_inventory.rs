@@ -111,6 +111,14 @@ impl HygieneInventory {
         self.blocking_reason(scope, Path::new(""), &[]).is_some()
     }
 
+    /// Clearing active-day build output requires complete process evidence across users.
+    pub(crate) fn pressure_block(&self, scope: &Path) -> Option<&'static str> {
+        if self.own_processes_complete != Some(true) || !self.unreadable_processes.is_empty() {
+            return Some("process_inventory_unreadable");
+        }
+        self.blocking_reason(scope, Path::new(""), &[])
+    }
+
     /// A hand-writer output can be reclaimed only with complete evidence for its owner.
     pub(crate) fn hand_writer_blocking_reason(
         &self,

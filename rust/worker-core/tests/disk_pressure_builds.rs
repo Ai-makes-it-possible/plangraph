@@ -1,14 +1,12 @@
 #![cfg(target_os = "linux")]
 
-#[path = "../src/bin/pg_disk_hygiene/pressure.rs"]
-#[allow(dead_code)] // The resume fixture supplies its own byte limits to the sampler.
-mod pressure;
 #[path = "support/disk_hygiene.rs"]
 #[allow(dead_code)] // The sampler fixture needs no Git checkout.
 mod support;
 
 use pg_worker_core::{
     disk_pressure::{self, Limits},
+    disk_pressure_tick as pressure,
     disk_runtime::disk_space,
     executable_test_support, host_command,
 };
@@ -276,4 +274,17 @@ fn sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build() {
     assert!(known["held_since"].is_null(), "{known}");
     assert_eq!(sample["devices"][absent.to_string()]["held_since"], 1);
     build.wait_for_stop_state(false);
+}
+
+/// The integration harness runs the fixture without registering the sampler's unit tests.
+#[test]
+fn integration_harness_keeps_sampler_units_in_the_library() {
+    let listing = Command::new(std::env::current_exe().unwrap())
+        .arg("--list")
+        .output()
+        .unwrap();
+    assert!(listing.status.success());
+    let listing = String::from_utf8(listing.stdout).unwrap();
+    assert!(listing.contains("sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build"));
+    assert!(!listing.lines().any(|test| test.starts_with("pressure::")));
 }

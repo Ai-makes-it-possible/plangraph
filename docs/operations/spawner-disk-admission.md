@@ -9,6 +9,9 @@ web build's jail must not hold.
 A measured shortage on an eligible build drive returns `StorageFull`,
 including when refreshing a saved pin. An unavailable mount reports its
 probe error. Drives excluded by the placement rule do not trigger reclamation.
+Per-drive hygiene limits are read from the same local host profile as the
+Cargo admission settings. On WSL, the hygiene limits measure the filesystem
+holding the configured sparse disk file.
 
 Fast checks and suites use the shared compiler cache with incremental mode off.
 A leased numbered slot retains its checkout and Cargo target between runs.

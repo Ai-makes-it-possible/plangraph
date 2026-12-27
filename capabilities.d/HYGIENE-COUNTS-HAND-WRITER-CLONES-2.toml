@@ -4,5 +4,8 @@ documentation = "docs/pg-reap.md#scheduled-hand-writer-cleanup"
 ["pg-disk-hygiene stopped build alarm"]
 documentation = "docs/operations/worker-disks.md#build-pressure-sampler"
 
+["pg-disk-hygiene per-drive limits"]
+documentation = "docs/operations/worker-disks.md#per-drive-hygiene-limits"
+
 ["plangraph rust-build env"]
 documentation = "docs/setup.md#cargo-from-a-hand-writer-clone"

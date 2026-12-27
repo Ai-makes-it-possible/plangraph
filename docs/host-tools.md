@@ -158,6 +158,10 @@ filesystem or decode an explicitly configured helper response still prevents
 cleanup that needs this evidence. `PG_PROCESS_CWD_READER` can select an
 equivalent absolute path for explicit reader mode.
 
+The inventory reports explicit target arguments on running Cargo and rustc
+processes alongside both Cargo target environment variables. Per-drive
+pressure cleanup requires readable evidence from every live process.
+
 ### Temporary filesystem quota cleanup
 
 Hygiene checks the account's temporary directory and literal `/tmp`. Test layouts

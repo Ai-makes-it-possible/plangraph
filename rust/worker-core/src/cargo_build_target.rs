@@ -77,6 +77,12 @@ pub fn inventory() -> (Vec<BuildRoot>, Vec<Sample>) {
         .unwrap_or_else(|_| env::var_os(BUILD_MOUNTS));
     disks::build_inventory_with(mounts.as_deref(), &BuildMountProbe)
 }
+
+/// Read drive settings from the same local profile as Cargo admission.
+#[cfg(target_os = "linux")]
+pub(crate) fn hygiene_drives() -> io::Result<Vec<crate::host_profile::Drive>> {
+    Ok(profile::BuildConfig::local()?.drives)
+}
 pub trait MountProbe {
     fn mount_points(&self) -> io::Result<Vec<PathBuf>>;
     fn identity(&self, path: &Path) -> io::Result<(u64, u64)>;

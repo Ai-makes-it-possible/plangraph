@@ -133,6 +133,25 @@ unsampled devices, and reconciles build pauses from that snapshot. A held device
 still requests cleanup. The hygiene pass stops before discovery, and both commands
 report the settings error.
 
+### Per-drive hygiene limits
+
+Set optional `alarm_free_gb` and `cleanup_free_gb` alongside `min_free_gb` in a local
+host profile's `[[drives]]` entry. For example, a drive can set `alarm_free_gb = 17`
+and `cleanup_free_gb = 23`. These values are GiB. Each omitted key leaves its
+additional hygiene trigger disabled. The profile rejects a cleanup limit at or
+below its alarm limit when both are set.
+
+For a WSL drive, both limits read the Windows filesystem holding the profile's
+`vhdx` file. The sampler requests the hygiene service when a configured limit is
+crossed or its drive cannot be read. Hygiene reports the failed reading as an
+alarm and an error.
+
+The cleanup limit authorizes an attempt to clear idle configured Cargo output,
+including the shared target and the plan-order test target. The existing dry-run,
+host release, and apply switches govern deletion.
+
+### Build admission holds
+
 The hold closes native and child Cargo placement and requests
 `pg-disk-hygiene.service` immediately. Hygiene raises the cleanup floor on
 the held device to at least its resume line. If reading the pressure ledger

@@ -112,6 +112,9 @@ pub(crate) fn enqueue_disk_hygiene_to(
     let nanos = started.as_nanos();
     let since = started.as_secs();
     let mut identity = format!("disk-hygiene:{rule}:{nanos}:{device}:{host}");
+    if event["outer_drive"] == true {
+        identity.push_str(":outer");
+    }
     if recipient != "routing" {
         identity.push(':');
         identity.push_str(recipient);

@@ -174,6 +174,8 @@ mod hygiene_report {
     pub struct HygieneReport {
         pub summary: Report,
         pub devices: BTreeMap<u64, Device>,
+        /// Separate readings for the volumes that back opted-in profile drives.
+        pub outer_drives: Vec<Device>,
         pub kept: Vec<KeptPath>,
         pub started_at: Duration,
         pub time_to_first_removal: Option<f64>,
@@ -230,8 +232,20 @@ mod hygiene_report {
                 .as_object_mut()
                 .unwrap()
                 .append(extra.as_object_mut().unwrap());
+            if !self.outer_drives.is_empty() {
+                report["outer_drives"] = json!(self.outer_drives);
+            }
             self.add_partial(&mut report);
             Ok(report)
+        }
+
+        /// Attach the timestamp of the last outer-drive reading to its report row.
+        #[cfg(target_os = "linux")]
+        pub(crate) fn add_outer_drive(&mut self, mut row: Device) {
+            row.observed_at = SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(self.started_at.as_secs(), |time| time.as_secs());
+            self.outer_drives.push(row);
         }
 
         /// Record a device's final sample. A failed sample contributes no available bytes.

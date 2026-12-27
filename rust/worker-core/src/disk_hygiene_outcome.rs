@@ -62,17 +62,29 @@ impl HygieneReport {
     pub(crate) fn pressure_events(&mut self) -> Vec<Value> {
         let partial = self.partial();
         let mut alerts = vec![];
-        for row in self.devices.values() {
-            let Some(free) = row.end_free_bytes else {
+        for (row, outer) in self
+            .devices
+            .values()
+            .map(|row| (row, false))
+            .chain(self.outer_drives.iter().map(|row| (row, true)))
+        {
+            let Some(mut free) = row.end_free_bytes else {
                 continue;
             };
+            if outer {
+                free = free.min(row.start_free_bytes.unwrap_or(free));
+            }
             let below_cleanup = free < row.cleanup_floor_bytes;
             let below_alarm = free < row.alarm_floor_bytes;
             self.summary.alarm |= below_alarm;
-            let rule = match (below_cleanup, below_alarm, row.freed_bytes) {
-                (true, _, 0) => Some((DISK_HYGIENE_ZERO_PROGRESS, row.cleanup_floor_bytes)),
-                (_, true, 1..) => Some((DISK_HYGIENE_BELOW_ALARM, row.alarm_floor_bytes)),
-                _ => None,
+            let rule = if outer {
+                below_alarm.then_some((DISK_HYGIENE_BELOW_ALARM, row.alarm_floor_bytes))
+            } else {
+                match (below_cleanup, below_alarm, row.freed_bytes) {
+                    (true, _, 0) => Some((DISK_HYGIENE_ZERO_PROGRESS, row.cleanup_floor_bytes)),
+                    (_, true, 1..) => Some((DISK_HYGIENE_BELOW_ALARM, row.alarm_floor_bytes)),
+                    _ => None,
+                }
             };
             let mut kept: Vec<_> = self
                 .kept
@@ -100,8 +112,12 @@ impl HygieneReport {
                 }
                 kept.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
                 kept.truncate(5);
-                alerts.push(json!({"rule": rule, "device": row.device, "mount": display_path(&row.mount), "end_free_bytes": free,
-                    "floor_bytes": floor, "freed_bytes": row.freed_bytes, "observed_at": row.observed_at, "kept": kept, "process_reader": self.process_reader}));
+                let mut event = json!({"rule": rule, "device": row.device, "mount": display_path(&row.mount), "end_free_bytes": free,
+                    "floor_bytes": floor, "freed_bytes": row.freed_bytes, "observed_at": row.observed_at, "kept": kept, "process_reader": self.process_reader});
+                if outer {
+                    event["outer_drive"] = true.into();
+                }
+                alerts.push(event);
             }
         }
         alerts

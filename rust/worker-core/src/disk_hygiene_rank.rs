@@ -61,7 +61,7 @@ pub(super) fn rank_candidate(
             *left -= 1;
             row.walk.step(
                 &item.path,
-                item.cutoff,
+                Some(item.cutoff),
                 item.identity.0,
                 uid,
                 item.fixtures,

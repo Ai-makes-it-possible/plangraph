@@ -57,6 +57,19 @@ complete pass with zero progress fails.
 
 ## What is kept between passes
 
+With a per-drive cleanup limit, the pass ranks eligible Cargo target roots by
+allocated size regardless of modification time. It requires complete process
+evidence and takes the existing target and build locks. It checks for users at
+the original name and at the renamed location. A late user causes restoration
+when the original name is vacant. The next pass revisits interrupted removals
+while continuing to protect any replacement target.
+If a configured shared target is a symlink, successful cleanup provides an
+empty destination when the build has yet to create one.
+
+Each action records the folder, allocated bytes, reason, and outer-drive space
+before and after. Apply measures again after each removal. A preview reports
+projected space from the bytes it could reclaim.
+
 An apply pass writes `disk-hygiene-scan.json` in its state folder: per measured candidate the
 device, inode, modification time, bytes, whether the measurement was complete and when it was
 made; and the cursor, the last path of the other candidates it began to measure. A dry run reads

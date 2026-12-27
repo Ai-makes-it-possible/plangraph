@@ -43,7 +43,7 @@ pub(crate) fn pending(clone: &Path) -> io::Result<Option<(PathBuf, PathBuf)>> {
     {
         return Ok(None);
     }
-    let git = directory_at(&open_checkout(clone)?, Path::new(".git"))?;
+    let git = directory_at(&open_owned_directory(clone)?, Path::new(".git"))?;
     let state = directory_at(&git, Path::new(STATE))?;
     let record = load(&state)?;
     checked_directory(&state, Path::new(PARKED), record.identity)?;
@@ -102,7 +102,7 @@ fn save(state: &File, record: &Record, end: Option<Instant>) -> io::Result<()> {
 }
 
 /// Rename under two held directory descriptors without replacing anything at the destination.
-fn rename(from: &File, source: &Path, to: &File, destination: &Path) -> io::Result<()> {
+pub(crate) fn rename(from: &File, source: &Path, to: &File, destination: &Path) -> io::Result<()> {
     let source = CString::new(source.as_os_str().as_bytes())?;
     let destination = CString::new(destination.as_os_str().as_bytes())?;
     // SAFETY: descriptors and both terminated names remain valid across the call.
@@ -141,7 +141,7 @@ pub(crate) fn reclaim(
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let leaf = Path::new(relative.file_name().unwrap());
-    let checkout = open_checkout(clone)?;
+    let checkout = open_owned_directory(clone)?;
     let git = directory_at(&checkout, Path::new(".git"))?;
     if !recovery {
         record_io::ensure_private_dir(&descriptor_path(&git).join(STATE))?;
@@ -198,7 +198,7 @@ pub(crate) fn reclaim(
         crate::cleanup_policy::Policy::load()?.check_relocated(
             original,
             &descriptor_path(&output).join("."),
-            clone,
+            Some(clone),
             end,
         )?;
         in_time(end)
@@ -244,8 +244,8 @@ pub(crate) fn reclaim(
     }
 }
 
-/// Open the absolute checkout without following any component as a symbolic link.
-fn open_checkout(clone: &Path) -> io::Result<File> {
+/// Open the absolute directory without following any component as a symbolic link.
+pub(crate) fn open_owned_directory(clone: &Path) -> io::Result<File> {
     let file = open_at(
         libc::AT_FDCWD,
         clone,
@@ -253,13 +253,13 @@ fn open_checkout(clone: &Path) -> io::Result<File> {
         libc::RESOLVE_NO_SYMLINKS,
     )?;
     if !owned(&file.metadata()?) {
-        return Err(io::Error::other("hand-writer checkout owner changed"));
+        return Err(io::Error::other("output parent owner changed"));
     }
     Ok(file)
 }
 
 /// Open a directory confined to the held parent and on the same mount.
-fn directory_at(parent: &File, name: &Path) -> io::Result<File> {
+pub(crate) fn directory_at(parent: &File, name: &Path) -> io::Result<File> {
     let file = open_at(
         parent.as_raw_fd(),
         name,
@@ -273,7 +273,7 @@ fn directory_at(parent: &File, name: &Path) -> io::Result<File> {
 }
 
 /// Reopen a leaf by descriptor and verify the device and inode proven before removal.
-fn checked_directory(parent: &File, name: &Path, id: Identity) -> io::Result<File> {
+pub(crate) fn checked_directory(parent: &File, name: &Path, id: Identity) -> io::Result<File> {
     let dir = directory_at(parent, name)?;
     if identity(&dir.metadata()?) != id {
         return Err(io::Error::other("hand-writer output identity changed"));
@@ -282,12 +282,12 @@ fn checked_directory(parent: &File, name: &Path, id: Identity) -> io::Result<Fil
 }
 
 /// A kernel-generated alias for a directory we already hold.
-fn descriptor_path(file: &File) -> PathBuf {
+pub(crate) fn descriptor_path(file: &File) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }
 
 /// Refuse a directory that moved after its descriptor was opened.
-fn require_location(file: &File, path: &Path) -> io::Result<()> {
+pub(crate) fn require_location(file: &File, path: &Path) -> io::Result<()> {
     if fs::read_link(descriptor_path(file))? != path {
         return Err(io::Error::other("hand-writer directory moved"));
     }
@@ -301,7 +301,7 @@ fn owned(meta: &Metadata) -> bool {
 }
 
 /// Remove entries through their held parent without following links or crossing mounts.
-fn remove_contents(dir: &File, end: Option<Instant>) -> io::Result<()> {
+pub(crate) fn remove_contents(dir: &File, end: Option<Instant>) -> io::Result<()> {
     in_time(end)?;
     let meta = dir.metadata()?;
     if meta.mode() & 0o700 != 0o700 {
@@ -337,7 +337,7 @@ fn remove_contents(dir: &File, end: Option<Instant>) -> io::Result<()> {
 }
 
 /// Unlink a single name relative to the held parent descriptor.
-fn unlink(parent: &File, name: &Path, flags: i32) -> io::Result<()> {
+pub(crate) fn unlink(parent: &File, name: &Path, flags: i32) -> io::Result<()> {
     let name = CString::new(name.as_os_str().as_bytes())?;
     // SAFETY: the descriptor and terminated name remain valid across the call.
     if unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), flags) } == 0 {
