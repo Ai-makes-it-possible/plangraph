@@ -15,6 +15,8 @@ reviewed range and the declared per-point checks. The newest landing determines
 the installation and watch to prove. A missing proof can keep an already
 merged item open. Its outstanding points appear in the existing pending reason
 and in the writer run's `chain/outcome.json`.
+When the install watch incident history cannot be read, Keeper records that
+reason for the affected item and continues the scheduled pass.
 
 ## Plain merges without a pull request
 

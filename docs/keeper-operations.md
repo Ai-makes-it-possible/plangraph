@@ -606,6 +606,8 @@ repository. A direct default-branch commit carrying the item's trailer supplies
 landing evidence when it passes the delivery filter. Passing verdicts delivered through `write_receipt` and
 `replay` prepare the enclosed item's evidence before the Store writes.
 The watched state file carries shadow `would refuse` rows under `close_proof_shadow`.
+An unreadable install watch incident history keeps the affected item open and
+appears in its pending reason.
 For watch incidents the Keeper service takes `PG_URL` and
 `PG_CLOSE_PROOF_INCIDENT_TOKEN_FILE` from its optional `close-proof-incident.env`.
 The credential needs permission to append incidents to the affected items.

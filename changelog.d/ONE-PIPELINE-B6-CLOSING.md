@@ -12,3 +12,4 @@
 - Apply the delivery filter to every automatic proof, keep renewal pending through checked smoke or rollback, and resume interrupted spawner handovers during Keeper holds.
 - Carry each installer's watch through the owner journal, require every named computer's own proof, and bound each install receipt to the current and last proven watch per item.
 - Reannounce an identical writer receipt when its first publication was interrupted.
+- Keep the scheduled close running when a candidate's install watch incident history is unreadable.
