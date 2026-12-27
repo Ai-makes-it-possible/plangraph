@@ -332,9 +332,9 @@ Dry runs plan the manifest locally from the requested commits and configured
 limits, without requiring a checkout of the reviewed head or preparing seats.
 Live dispatch uses the selected legs' limits. Each seat receives its assigned
 scope and the manifest digest. Joined receipts store each seat once and share
-one prior manifest across reused witnesses. The validator also reads older
-receipts with a prior manifest embedded in each witness. Dispatch releases
-the patch plan before validating and writing the joined receipt.
+one prior manifest across reused witnesses. Retries use the new plan without
+reusing witnesses from a prior manifest over 40 scopes. The validator also reads older
+receipts with a prior manifest in each witness. Dispatch frees the patch plan before the joined receipt.
 On Unix, the review launch adapter uses Cargo admission's build mount configuration: with mounts it prepares a private target in the run's launch scratch, releases discarded targets (split planning included), and the supervisor reclaims received targets after their process groups exit.
 Hosts without build mounts keep the adapter's existing target; probe and compatibility launches keep the Cargo admission and lease path.
 On Unix, adapter pipes close at the capture deadline even when a descendant still holds its pipe ends.
