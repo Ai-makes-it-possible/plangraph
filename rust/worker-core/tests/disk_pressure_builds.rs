@@ -137,7 +137,7 @@ fn held_device_pauses_youngest_cargo_and_resumes_it() {
     older.wait_for_stop_state(false);
 }
 
-/// Observe cleanup requests and build control through temporary site settings.
+/// Observe pressure, cleanup requests and build control with healthy and invalid site settings.
 #[test]
 fn sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build() {
     let fixture = tempfile::tempdir().unwrap();
@@ -160,7 +160,7 @@ fn sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build() {
         .unwrap()
         .max(1)
         + 1;
-    let tick = |pause: Option<&str>| {
+    let sample = |pause: Option<&str>| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"));
         command.env_clear();
         support::fixture_environment(&mut command, &root);
@@ -176,7 +176,10 @@ fn sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build() {
         if let Some(value) = pause {
             command.env("PG_DISK_PAUSE_BUILDS", value);
         }
-        let output = host_command::capture(&mut command, Duration::from_secs(15)).unwrap();
+        host_command::capture(&mut command, Duration::from_secs(15)).unwrap()
+    };
+    let tick = |pause| {
+        let output = sample(pause);
         assert!(
             output.status.success(),
             "{}",
@@ -191,5 +194,32 @@ fn sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build() {
     build.wait_for_stop_state(true);
     tick(None);
     build.wait_for_stop_state(false);
-    assert_eq!(fs::read_to_string(cleanup).unwrap(), "cleanup\n".repeat(3));
+    let requests = fs::read_to_string(&cleanup).unwrap();
+    assert_eq!(requests, "cleanup\n".repeat(3));
+
+    let device = root.metadata().unwrap().dev();
+    let absent = u64::MAX;
+    let hold_bytes = hold << 30;
+    let resume_bytes = (hold + 1) << 30;
+    disk_pressure::record(
+        &state,
+        1,
+        BTreeMap::from([(device, resume_bytes), (absent, hold_bytes)]),
+        Limits::new(1 << 30, hold_bytes, resume_bytes).unwrap(),
+    )
+    .unwrap();
+    let config = root.join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("hand-writer-reaper.env"), b"\xff").unwrap();
+
+    let output = sample(None);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("hand-writer settings unavailable"));
+    assert_eq!(fs::read_to_string(cleanup).unwrap(), requests);
+    let snapshot: serde_json::Value =
+        serde_json::from_slice(&fs::read(state.join("disk-build-pressure.json")).unwrap()).unwrap();
+    let known = &snapshot["devices"][device.to_string()];
+    assert!(known["free"].as_u64().unwrap() < hold_bytes, "{known}");
+    assert_eq!(known["held_since"], known["at"]);
+    assert_eq!(snapshot["devices"][absent.to_string()]["held_since"], 1);
 }

@@ -12,9 +12,10 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-/// Measure each configured work filesystem once and request the existing cleanup service.
+/// Measure known work filesystems and request cleanup only with readable writer settings.
 pub(super) fn tick() -> io::Result<()> {
     let state = cleanup_policy::site_state()?;
+    let limits = disk_pressure::Limits::configured()?;
     let roots = [PathBuf::from("/"), state.clone()];
     let env_roots = ["HOME", "PG_REPO", "PG_WORKTREES"]
         .into_iter()
@@ -36,20 +37,36 @@ pub(super) fn tick() -> io::Result<()> {
         .into_iter()
         .map(|row| (row.mount, row.device))
         .collect();
-    tick_with(
+    let (writer_roots, settings_error) = match automatic_reap::hand_writer_roots() {
+        Ok(roots) => (roots, None),
+        Err(error) => (Vec::new(), Some(error)),
+    };
+    let result = tick_with(
         &state,
         roots.into_iter().chain(env_roots),
         verified,
         work_mounts,
-        automatic_reap::hand_writer_roots()?,
-        complete,
-        disk_pressure::Limits::configured()?,
-        request_cleanup,
+        writer_roots,
+        complete && settings_error.is_none(),
+        limits,
+        || {
+            if settings_error.is_none() {
+                request_cleanup()?;
+            }
+            Ok(())
+        },
         |roots| {
             let enabled = env::var_os("PG_DISK_PAUSE_BUILDS").is_some_and(|value| value == "1");
             disk_pressure::control_builds(&state, &roots, enabled)
         },
-    )
+    );
+    if let Some(error) = settings_error {
+        if let Err(tick_error) = result {
+            eprintln!("disk pressure: {tick_error}");
+        }
+        return Err(error);
+    }
+    result
 }
 
 #[derive(Clone, Copy)]

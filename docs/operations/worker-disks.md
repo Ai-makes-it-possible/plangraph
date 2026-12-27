@@ -127,6 +127,10 @@ It clears once the device reaches the resume line and the projection clears.
 An unavailable configured mount or a device identity change during sampling
 preserves an established hold. A complete
 sample retires device IDs that disappeared after a mount was reconfigured.
+If hand-writer settings are unreadable or invalid, the sampler still records
+the devices it can identify, keeps holds for unsampled devices, and reconciles
+build pauses from that snapshot. That tick skips the cleanup request and fails
+with the settings error.
 
 The hold closes native and child Cargo placement and requests
 `pg-disk-hygiene.service` immediately. Hygiene raises the cleanup floor on
