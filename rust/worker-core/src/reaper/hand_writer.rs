@@ -82,6 +82,14 @@ pub fn hand_writer_roots() -> io::Result<Vec<PathBuf>> {
     Ok(hand_writer_roots_with(&lookup))
 }
 
+/// Retain explicit roots for sampling and protection when writer cleanup loses its settings.
+pub fn hand_writer_roots_for_pass() -> (Vec<PathBuf>, Option<io::Error>) {
+    match hand_writer_roots() {
+        Ok(roots) => (roots, None),
+        Err(error) => (hand_writer_roots_with(&|key| env::var_os(key)), Some(error)),
+    }
+}
+
 /// Apply the writer-root exclusion to other cleanup providers and whole-checkout sweeps.
 pub fn overlaps_hand_writer_root(path: &Path, roots: &[PathBuf]) -> bool {
     roots.iter().any(|root| {

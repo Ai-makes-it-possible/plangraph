@@ -157,6 +157,42 @@ fn pressure_cli(
     command
 }
 
+/// Invalid writer settings preserve known writer output and leave ordinary reclamation active.
+#[test]
+fn invalid_writer_settings_keep_writer_output_and_reclaim_other_caches() {
+    let (tmp, repo, roots) = fixture();
+    let home = tmp.path();
+    let writers = home.join("writers");
+    let writer = support::idle_writer_target(&repo, &writers.join("clone"));
+    let ordinary = aged_rust_target(&roots.join("clean"), 8192);
+    let settings = home.join(".config/plangraph");
+    fs::create_dir_all(&settings).unwrap();
+    fs::write(settings.join("hand-writer-reaper.env"), "invalid\n").unwrap();
+    let inventory = serde_json::json!({
+        "version": 1, "cwds": [home.as_os_str().as_encoded_bytes()],
+        "open_paths": [], "cargo_targets": [], "own_processes_complete": true
+    });
+    let reader = pg_worker_core::executable_test_support::write_script(
+        home,
+        "reader",
+        &format!("#!/bin/sh\nprintf '%s' '{inventory}'\n"),
+    );
+    let mut command = pressure_cli(home, &repo, &roots, &reader, "state", "--apply");
+    command
+        .env("PLANGRAPH_HAND_WRITER_ROOTS", &writers)
+        .env("PLANGRAPH_HAND_WRITER_APPLY", "1");
+    let output = support::capture(&mut command);
+    let report = support::printed_report(&output);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(report["error"]
+        .as_str()
+        .unwrap()
+        .contains("hand-writer settings unavailable"));
+    assert!(writer.is_dir(), "{report:?}");
+    assert!(!ordinary.exists(), "{report:?}");
+    assert!(report["freed_bytes"].as_u64().unwrap() > 0, "{report:?}");
+}
+
 #[test]
 fn stalled_pressure_exits_one_reports_and_enqueues() {
     use serde_json::{json, Value};

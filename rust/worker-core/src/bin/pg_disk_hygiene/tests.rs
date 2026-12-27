@@ -301,6 +301,17 @@ pub(super) mod support;
 /// Report unsafe entries without creating candidates, and apply the moderate-pressure age limit.
 #[test]
 fn writer_age_and_diagnostics_under_moderate_pressure() {
+    writer_age_and_diagnostics(2 * 60, 15 << 30);
+}
+
+/// Healthy drives keep both targets and classify them at the 24-hour age boundary.
+#[test]
+fn empty_writer_root_has_no_candidates_and_the_pass_uses_a_day_of_idle_time() {
+    writer_age_and_diagnostics(24 * 60, 90 << 30);
+}
+
+/// Exercise the age boundary and empty-root diagnostics with complete owner evidence.
+fn writer_age_and_diagnostics(age_minutes: u64, free: u64) {
     if !support::isolated_test(|command| {
         command.env("PLANGRAPH_HAND_WRITER_APPLY", "1");
     }) {
@@ -337,7 +348,7 @@ fn writer_age_and_diagnostics_under_moderate_pressure() {
             &home,
             &home.join("units"),
             vec![],
-            std::slice::from_ref(&writers),
+            (std::slice::from_ref(&writers), true),
             &Budget::new(Instant::now(), &Instant::now),
             Duration::ZERO,
             |_| HygieneInventory::decode(inventory.to_string().as_bytes()),
@@ -358,32 +369,48 @@ fn writer_age_and_diagnostics_under_moderate_pressure() {
     assert!(empty.summary.actions.is_empty(), "{empty:?}");
     assert!(writers.join("alias").is_symlink());
     assert!(writers.join("no-target/rust").is_file());
+    let diagnostics = empty
+        .kept
+        .iter()
+        .filter(|row| row.path.starts_with(&writers));
     assert!(
-        empty
-            .kept
-            .iter()
-            .any(|row| row.path == writers.join("alias") && row.reason == "symlink"),
+        diagnostics
+            .map(|row| (row.path.as_path(), row.reason))
+            .eq([(writers.join("alias").as_path(), "symlink")]),
         "{empty:?}"
     );
 
-    let [younger, older] = [2 * 60 - 2, 2 * 60 + 2].map(|minutes| {
+    let [younger, older] = [age_minutes - 2, age_minutes + 2].map(|minutes| {
         let clone = writers.join(format!("writer-{minutes}"));
         let target = support::idle_writer_target(&repo, &clone);
         let idle_since = SystemTime::now() - Duration::from_secs(minutes * 60);
         age_tree(&target, idle_since);
         target
     });
-    let healthy = run(90 << 30);
-    assert!(older.is_dir() && younger.is_dir(), "{healthy:?}");
-    let pressured = run(15 << 30);
-    assert!(!older.exists(), "{pressured:?}");
+    if free < 90 << 30 {
+        let healthy = run(90 << 30);
+        assert!(older.is_dir() && younger.is_dir(), "{healthy:?}");
+    }
+    let report = run(free);
+    if free == 90 << 30 {
+        assert!(older.is_dir(), "{report:?}");
+        assert!(
+            report
+                .kept
+                .iter()
+                .any(|row| row.path == older && row.reason == "floor_met"),
+            "{report:?}"
+        );
+    } else {
+        assert!(!older.exists(), "{report:?}");
+    }
     assert!(younger.is_dir());
     assert!(
-        pressured
+        report
             .kept
             .iter()
             .any(|row| row.path == younger && row.reason == "young"),
-        "{pressured:?}"
+        "{report:?}"
     );
 }
 
@@ -769,7 +796,7 @@ fn discovers_all_mounted_build_pools() {
         root,
         &root.join("units"),
         vec![],
-        &[],
+        (&[], true),
         &budget,
         Duration::ZERO,
         |_| Ok(HygieneInventory::default()),
@@ -865,7 +892,7 @@ fn finished_run_sweep_preserves_worktree_referenced_by_unit_alias() {
             &root,
             &units,
             vec![],
-            &[],
+            (&[], true),
             &Budget::new(Instant::now(), &Instant::now),
             Duration::ZERO,
             |_| Ok(HygieneInventory::default()),

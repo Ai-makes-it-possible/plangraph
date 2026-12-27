@@ -171,7 +171,11 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
         "open_paths": [file.as_os_str().as_encoded_bytes()], "cargo_targets": [],
         "own_processes_complete": true
     });
-    let run = |second_free, interrupt_after_rename, start_in_clone| {
+    let run = |second_free, interrupt_after_rename, start_in_clone, preview| {
+        let mut args = args.clone();
+        if preview {
+            *args.last_mut().unwrap() = "--dry-run".into();
+        }
         execute_with(
             &args,
             crate::release::ReleasePolicy::Unrestricted,
@@ -179,7 +183,7 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
             first.path(),
             &first.path().join("units"),
             vec![],
-            &writers,
+            (&writers, true),
             &Budget::new(Instant::now(), &Instant::now),
             Duration::ZERO,
             |_| {
@@ -210,10 +214,10 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
         .unwrap()
     };
 
-    let moderate = run(15 << 30, false, false);
+    let moderate = run(15 << 30, false, false, false);
     assert!(outputs.iter().all(|path| path.exists()), "{moderate:?}");
     if apply == "0" {
-        let report = run(0, false, false);
+        let report = run(0, false, false, false);
         assert!(outputs.iter().all(|path| path.exists()), "{report:?}");
         assert!(
             report
@@ -225,21 +229,24 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
         assert_eq!(report.devices[&id(second.path())].freed_bytes, 0);
         return;
     }
-    let late = run(0, false, true);
+    let late = run(0, false, true, false);
     assert!(
         outputs.iter().all(|path| path.join("artifact").is_file()),
         "{late:?}"
     );
-    let stopped = std::panic::catch_unwind(|| run(0, true, false));
+    let stopped = std::panic::catch_unwind(|| run(0, true, false, false));
     assert!(stopped.is_err());
     assert_eq!(outputs.iter().filter(|path| !path.exists()).count(), 1);
-    let recovery = run(40 << 30, false, false);
+    let preview = run(40 << 30, false, true, true);
+    assert!(preview.summary.actions.is_empty(), "{preview:?}");
+    assert_eq!(outputs.iter().filter(|path| !path.exists()).count(), 1);
+    let recovery = run(40 << 30, false, false, false);
     assert!(
         recovery.devices[&id(second.path())].freed_bytes > 0,
         "{recovery:?}"
     );
     assert_eq!(outputs.iter().filter(|path| path.exists()).count(), 1);
-    let report = run(0, false, false);
+    let report = run(0, false, false, false);
     assert!(outputs.iter().all(|path| !path.exists()), "{report:?}");
     assert!(healthy.iter().all(|path| path.exists()), "{report:?}");
     assert!(links[0].is_symlink());

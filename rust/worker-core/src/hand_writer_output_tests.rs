@@ -110,6 +110,72 @@ fn next_pass_recovers_an_interrupted_rename() {
     assert!(pending(&clone).unwrap().is_none());
 }
 
+/// A new protection glob applies at the original path of a parked descendant.
+#[test]
+fn recovery_keeps_a_descendant_protected_after_rename() {
+    const CHILD: &str = "PG_TEST_PARKED_OUTPUT_PROTECTION";
+    if std::env::var_os(CHILD).is_none() {
+        let config = tempfile::tempdir().unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "recovery_keeps_a_descendant_protected_after_rename",
+                "--nocapture",
+            ])
+            .env(CHILD, config.path())
+            .env("XDG_CONFIG_HOME", config.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+            "{output:?}"
+        );
+        return;
+    }
+
+    let config = PathBuf::from(std::env::var_os(CHILD).unwrap()).join("plangraph");
+    fs::create_dir(&config).unwrap();
+    let policy = config.join("protected-projects.json");
+    for use_alias in [false, true] {
+        let (temp, clone, target, id) = fixture();
+        let interrupted = std::panic::catch_unwind(|| {
+            let _ = reclaim(
+                &clone,
+                &target,
+                id,
+                false,
+                None,
+                || Ok(()),
+                |_| panic!("pass stopped after rename"),
+            );
+        });
+        assert!(interrupted.is_err());
+        let (_, parked) = pending(&clone).unwrap().unwrap();
+        assert!(!target.exists());
+        let configured = if use_alias {
+            let alias = temp.path().join("alias");
+            symlink(&clone, &alias).unwrap();
+            alias.join("rust/target")
+        } else {
+            target.clone()
+        };
+        fs::write(
+            &policy,
+            serde_json::to_vec(&[configured.join("nested/art*")]).unwrap(),
+        )
+        .unwrap();
+        let result = reclaim(&clone, &target, id, true, None, || Ok(()), |_| Ok(()));
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("protected project"));
+        assert!(
+            target.join("nested/artifact").is_file() || parked.join("nested/artifact").is_file()
+        );
+        fs::remove_file(&policy).unwrap();
+    }
+}
+
 /// A stopped deletion leaves a partial result that cannot be put back into service.
 #[test]
 fn recovery_never_restores_output_after_an_unlink() {

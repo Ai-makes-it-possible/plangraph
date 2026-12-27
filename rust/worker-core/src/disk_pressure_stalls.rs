@@ -2,7 +2,7 @@
 use super::builds::{boot_id, owned_task};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
     fs, io,
     path::Path,
@@ -20,13 +20,29 @@ pub(super) struct Stops {
     last_at: Option<u64>,
     since: BTreeMap<String, u64>,
     alerted: bool,
+    #[serde(default)]
+    alerted_ids: BTreeSet<String>,
     pending: Vec<u64>,
 }
 
 impl Stops {
-    /// Start each identity's clock on its first stopped sample and latch one host alarm.
+    /// Track the builds that triggered the host alarm independently of newer stops.
     pub(super) fn observe(&mut self, at: u64, boot: String, ids: Vec<String>) -> bool {
         let was_alerted = self.alerted && self.boot == boot;
+        if !was_alerted {
+            self.alerted_ids.clear();
+        } else if self.alerted_ids.is_empty() {
+            // Recover the triggering identities from snapshots that predate the set.
+            self.alerted_ids.extend(
+                self.since
+                    .iter()
+                    .filter(|&(_, since)| {
+                        self.last_at
+                            .is_some_and(|last| last.saturating_sub(*since) > ALARM_AFTER)
+                    })
+                    .map(|(id, _)| id.clone()),
+            );
+        }
         let continuous = self.boot == boot
             && self
                 .last_at
@@ -44,17 +60,20 @@ impl Stops {
                 (id, since)
             })
             .collect();
-        let oldest = self
-            .since
-            .values()
-            .min()
-            .copied()
-            .filter(|since| at - since > ALARM_AFTER);
-        self.alerted = oldest.is_some() || was_alerted && !self.since.is_empty();
-        if let Some(since) = oldest.filter(|_| !was_alerted) {
-            self.pending.push(since);
+        self.alerted_ids.retain(|id| self.since.contains_key(id));
+        let cleared = was_alerted && self.alerted_ids.is_empty();
+        if self.alerted_ids.is_empty() {
+            let mut oldest = None;
+            for (id, &since) in &self.since {
+                if at - since > ALARM_AFTER {
+                    self.alerted_ids.insert(id.clone());
+                    oldest = Some(oldest.map_or(since, |old: u64| old.min(since)));
+                }
+            }
+            self.pending.extend(oldest);
         }
-        was_alerted && !self.alerted
+        self.alerted = !self.alerted_ids.is_empty();
+        cleared
     }
 
     /// Whether the outbox still owes a stopped-build alarm.
@@ -157,5 +176,31 @@ mod tests {
         assert!(!stops.pending());
         assert!(stops.observe(1640, "boot".into(), vec![]));
         assert!(!stops.alerted);
+    }
+
+    /// A replacement stop keeps its own clock while the earlier alarm clears.
+    #[test]
+    fn stopped_build_replacement_gets_a_new_alarm() {
+        let mut stops = Stops::default();
+        let sample = |stops: &mut Stops, at, ids: &[&str]| {
+            stops.observe(
+                at,
+                "boot".into(),
+                ids.iter().map(|id| (*id).into()).collect(),
+            )
+        };
+        for at in (100..=720).step_by(20) {
+            assert!(!sample(&mut stops, at, &["first"]));
+        }
+        assert!(stops.pending());
+        stops.acknowledge();
+        assert!(!sample(&mut stops, 740, &["first", "second"]));
+        assert!(sample(&mut stops, 760, &["second"]));
+        for at in (780..=1340).step_by(20) {
+            assert!(!sample(&mut stops, at, &["second"]));
+        }
+        assert!(!stops.pending());
+        assert!(!sample(&mut stops, 1360, &["second"]));
+        assert!(stops.pending());
     }
 }

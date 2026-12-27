@@ -353,31 +353,34 @@ fn hand_writer_gate_refuses_empty_inventory_and_accepts_partial_replies() {
     if env::var_os(CHILD).is_none() {
         let temp = tempfile::tempdir().unwrap();
         let reader = temp.path().join("reader");
-        let mut reply = serde_json::json!({
-            "version": 1,
-            "cwds": [],
-            "open_paths": [],
-            "cargo_targets": [],
-        });
         for case in [
             "error",
             "empty",
             "partial",
+            "partial-incomplete",
             "writer-partial",
             "writer-complete",
             "malformed",
             "unreadable",
         ] {
+            let mut reply = serde_json::json!({
+                "version": 1,
+                "cwds": [],
+                "open_paths": [],
+                "cargo_targets": [],
+            });
             if !matches!(case, "error" | "empty") {
                 reply["cwds"] = serde_json::json!([temp.path().as_os_str().as_encoded_bytes()]);
                 reply["unreadable_processes"] = serde_json::json!({ "17": "fixture" });
             }
-            reply["own_processes_complete"] = serde_json::json!(case == "writer-complete");
-            reply["blocking_processes"] = if case == "writer-partial" {
-                serde_json::json!(["17"])
-            } else {
-                serde_json::json!([])
-            };
+            if case != "partial" {
+                reply["own_processes_complete"] = serde_json::json!(case == "writer-complete");
+                reply["blocking_processes"] = if case == "writer-partial" {
+                    serde_json::json!(["17"])
+                } else {
+                    serde_json::json!([])
+                };
+            }
             let script = if case == "error" {
                 "#!/bin/sh\nexit 1\n".to_owned()
             } else {
@@ -452,7 +455,7 @@ fn hand_writer_gate_refuses_empty_inventory_and_accepts_partial_replies() {
         "writer-partial" => {
             "process inventory unavailable: process_inventory_unreadable: PID 17 (fixture)"
         }
-        "partial" | "writer-complete" => {
+        "partial" | "partial-incomplete" | "writer-complete" => {
             assert!(!target.exists(), "{report:?}");
             assert!(clone.is_dir(), "{report:?}");
             assert!(report.freed_bytes > 0, "{report:?}");

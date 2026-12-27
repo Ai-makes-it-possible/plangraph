@@ -2,6 +2,60 @@
 use super::*;
 use std::time::SystemTime;
 
+/// A recovery preview checks the whole checkout for live or unreadable processes.
+#[test]
+fn report_only_recovery_checks_checkout_processes() {
+    let fixture = Fixture::new();
+    let clone = fixture.clone("interrupted");
+    let target = cache(&clone);
+    let identity = crate::main_target::file_identity(&target.metadata().unwrap());
+    let interrupted = std::panic::catch_unwind(|| {
+        let _ = crate::hand_writer_output::reclaim(
+            &clone,
+            &target,
+            identity,
+            false,
+            None,
+            || Ok(()),
+            |_| panic!("pass stopped after rename"),
+        );
+    });
+    assert!(interrupted.is_err());
+    let (_, parked) = crate::hand_writer_output::pending(&clone).unwrap().unwrap();
+    for (busy, reason) in [
+        (Ok(true), Some("in use by a live process")),
+        (
+            Err("incomplete fixture inventory"),
+            Some("process inventory unavailable: incomplete fixture inventory"),
+        ),
+        (Ok(false), None),
+    ] {
+        let in_use = |path: &Path, _| {
+            assert_eq!(path, clone);
+            busy.map_err(io::Error::other)
+        };
+        let cleanup = fixture.cleanup(&in_use);
+        let mut report = Report::default();
+        hand_writer::Pass {
+            cleanup: &cleanup,
+            pulls: &|_, _, _| Ok(closed()),
+            config: Some(&fixture.config),
+            apply: false,
+            allow_local_origins: true,
+            now: aged(),
+        }
+        .inspect(&fixture.roots, Mode::TargetsOnly, &mut report);
+        if let Some(reason) = reason {
+            assert!(report.actions.is_empty(), "{report:?}");
+            kept(&report, &clone, reason);
+        } else {
+            assert_eq!(report.actions.len(), 1, "{report:?}");
+            assert!(report.actions[0].starts_with("would remove "));
+        }
+        assert!(parked.is_dir(), "{report:?}");
+    }
+}
+
 const HOUR: u64 = 3600;
 
 /// One applying pass `later` than now, with an open PR on `topic-open` and merged ones elsewhere.

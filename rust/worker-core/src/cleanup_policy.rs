@@ -97,10 +97,13 @@ impl Policy {
                     .build()
                     .map_err(|_| io::Error::other("invalid protected project glob"))?
                     .compile_matcher();
+                // A parked output can leave the literal prefix temporarily absent.
                 let resolved = prefix
                     .canonicalize()
+                    .ok()
+                    .or_else(|| crate::workspace_launch::resolved(&prefix).ok())
                     .map(|path| git_worktree_path(&path))
-                    .unwrap_or_else(|_| prefix.clone());
+                    .unwrap_or_else(|| prefix.clone());
                 policy.globs.push(ProtectedGlob {
                     roots: [prefix, resolved],
                     suffix,
@@ -233,29 +236,44 @@ impl Policy {
             }
         }
         let resolved = git_worktree_path(&resolved);
-        if self.globs.iter().any(|glob| glob.intersects(&resolved)) {
-            self.check_subtree(&resolved)?;
-        }
-        Ok(())
+        self.check_subtree(&resolved, &resolved, end)
     }
 
-    /// Check only the configured path-glob subtrees that can intersect this removal.
-    fn check_subtree(&self, root: &Path) -> io::Result<()> {
-        let mut pending = vec![root.to_path_buf()];
-        while let Some(path) = pending.pop() {
-            if self.globs.iter().any(|glob| glob.matches(&path)) {
+    /// Check a parked tree using each descendant's original checkout path.
+    pub(crate) fn check_relocated(
+        &self,
+        original: &Path,
+        parked: &Path,
+        repo: &Path,
+        end: Option<Instant>,
+    ) -> io::Result<()> {
+        self.check_until(original, Some(repo), end)?;
+        self.check_subtree(original, parked, end)
+    }
+
+    /// Walk only subtrees whose policy paths can intersect a configured glob.
+    fn check_subtree(&self, original: &Path, root: &Path, end: Option<Instant>) -> io::Result<()> {
+        if !self.globs.iter().any(|glob| glob.intersects(original)) {
+            return Ok(());
+        }
+        let mut pending = vec![(original.to_path_buf(), root.to_path_buf())];
+        while let Some((logical, physical)) = pending.pop() {
+            in_time(end)?;
+            if self.globs.iter().any(|glob| glob.matches(&logical)) {
                 return Err(protected());
             }
-            match fs::symlink_metadata(&path) {
+            match fs::symlink_metadata(&physical) {
                 Ok(meta) if meta.is_dir() => (),
                 Ok(_) => continue,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error),
             }
-            for entry in fs::read_dir(path)? {
-                let path = entry?.path();
+            for entry in fs::read_dir(physical)? {
+                in_time(end)?;
+                let entry = entry?;
+                let path = logical.join(entry.file_name());
                 if self.globs.iter().any(|glob| glob.intersects(&path)) {
-                    pending.push(path);
+                    pending.push((path, entry.path()));
                 }
             }
         }

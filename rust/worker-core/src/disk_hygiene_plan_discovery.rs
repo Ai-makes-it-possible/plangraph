@@ -56,7 +56,7 @@ impl Layout<'_> {
             (&[], &[]),
             self.shared.first().map(PathBuf::as_path),
             None,
-            &[],
+            (&[], true),
         )
     }
 
@@ -75,7 +75,7 @@ impl Layout<'_> {
         ),
         legacy_primary: Option<&Path>,
         state: Option<&Path>,
-        hand_writer_roots: &[PathBuf],
+        (hand_writer_roots, clean_writers): (&[PathBuf], bool),
     ) -> io::Result<Vec<Candidate>> {
         let clock = budget.clock;
         let tick = clock();
@@ -103,7 +103,7 @@ impl Layout<'_> {
             .filter(|mount| crate::disk_pressure::validate_work_mount(mount).is_err())
             .collect();
         let writer_roots = site_roots::hand_writer_targets(
-            hand_writer_roots,
+            (hand_writer_roots, clean_writers),
             &unavailable_mounts,
             &policy,
             report,
@@ -415,20 +415,22 @@ impl Layout<'_> {
             thresholds.into(),
             sample,
         );
-        if let Ok(limits) = crate::disk_pressure::Limits::configured() {
-            for item in found
-                .iter_mut()
-                .filter(|item| item.hand_writer && item.hand_writer_original.is_none())
-            {
-                if report
-                    .devices
-                    .get(&item.identity.0)
-                    .and_then(|row| row.start_free_bytes)
-                    .is_some_and(|free| limits.holds(free))
-                {
-                    item.cutoff = now - crate::automatic_reap::OUTPUT_HELD;
-                    item.hand_writer_short_age = true;
-                }
+        let limits = crate::disk_pressure::Limits::configured();
+        for item in found
+            .iter_mut()
+            .filter(|item| item.hand_writer && item.hand_writer_original.is_none())
+        {
+            let Some(device) = report.devices.get(&item.identity.0) else {
+                continue;
+            };
+            let Some(free) = device.start_free_bytes else {
+                continue;
+            };
+            if free >= device.cleanup_floor_bytes {
+                item.cutoff = now - crate::disk_hygiene::HYGIENE_IDLE;
+            } else if limits.as_ref().is_ok_and(|limits| limits.holds(free)) {
+                item.cutoff = now - crate::automatic_reap::OUTPUT_HELD;
+                item.hand_writer_short_age = true;
             }
         }
         sweep_idle(&mut found, &sweep, &report.devices, now);
@@ -849,7 +851,13 @@ impl FinalProof {
                 },
             )?;
         } else {
-            crate::cleanup_policy::Policy::load()?.check_until(original, repo, end)?;
+            let policy = crate::cleanup_policy::Policy::load()?;
+            if self.item.hand_writer_original.is_some() {
+                check_parked(&self.item.path)?;
+                policy.check_relocated(original, &self.item.path, &self.item.scope, end)?;
+            } else {
+                policy.check_until(original, repo, end)?;
+            }
         }
         Ok(Some(self.walk.credit))
     }

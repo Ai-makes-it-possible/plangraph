@@ -110,7 +110,7 @@ fn finished_run_targets_reap_only_verified_inactive_caches() {
     );
 }
 
-/// The release log and persisted report describe the same hand-writer apply gate.
+/// The release log and receipt preserve settings faults and independently reclaimed bytes.
 #[test]
 fn host_sync_reports_the_hand_writer_mode() {
     const CASE: &str = "PG_TEST_FINISHED_TARGETS_MODE";
@@ -126,6 +126,16 @@ fn host_sync_reports_the_hand_writer_mode() {
             crate::automatic_reap::hand_writer_summary(&report)["report_only"],
             report_only
         );
+        if case == "invalid" {
+            let error = report.error.as_deref().unwrap();
+            assert!(
+                error.contains("hand-writer settings unavailable"),
+                "{report:?}"
+            );
+            assert_eq!(persisted["report"]["error"], error);
+            assert!(report.freed_bytes > 0, "{report:?}");
+            assert!(!state.join("runs/run-00000001/worktree/target").exists());
+        }
         return;
     }
 
@@ -133,7 +143,17 @@ fn host_sync_reports_the_hand_writer_mode() {
     let root = temp.path().canonicalize().unwrap();
     let pins = root.join("pins.json");
     fs::write(&pins, "[]").unwrap();
-    for (case, apply) in [("report", None), ("apply", Some("1"))] {
+    let seed = root.join("seed");
+    fs::create_dir(&seed).unwrap();
+    git(&seed, &["init", "-b", "main"]);
+    fs::write(seed.join(".gitignore"), "target/\n").unwrap();
+    git(&seed, &["add", "."]);
+    git(&seed, &["commit", "-m", "base"]);
+    for (case, apply) in [
+        ("report", None),
+        ("apply", Some("1")),
+        ("invalid", Some("1")),
+    ] {
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command
             .args([
@@ -148,6 +168,36 @@ fn host_sync_reports_the_hand_writer_mode() {
             .env("PG_PINS", &pins);
         if let Some(value) = apply {
             command.env("PLANGRAPH_HAND_WRITER_APPLY", value);
+        }
+        if case == "invalid" {
+            let run = root.join("runs/run-00000001");
+            fs::create_dir_all(&run).unwrap();
+            let tree = run.join("worktree");
+            git(
+                &seed,
+                &["worktree", "add", "--detach", tree.to_str().unwrap()],
+            );
+            cache(&tree);
+            fs::write(
+                run.join("record.json"),
+                serde_json::json!({"status": "completed", "cwd": tree, "repo": seed}).to_string(),
+            )
+            .unwrap();
+            let settings = root.join(".config/plangraph");
+            fs::create_dir_all(&settings).unwrap();
+            fs::write(settings.join("hand-writer-reaper.env"), "invalid\n").unwrap();
+            let inventory = serde_json::json!({
+                "version": 1, "cwds": [root.as_os_str().as_encoded_bytes()],
+                "open_paths": [], "cargo_targets": []
+            });
+            let reader = crate::executable_test_support::write_script(
+                &root,
+                "reader",
+                &format!("#!/bin/sh\nprintf '%s' '{inventory}'\n"),
+            );
+            command
+                .env("PG_PROCESS_INVENTORY", "reader")
+                .env("PG_PROCESS_CWD_READER", reader);
         }
         let output = command.output().unwrap();
         assert!(

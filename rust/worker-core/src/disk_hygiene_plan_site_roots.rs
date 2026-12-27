@@ -9,10 +9,10 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-/// Discover only rebuildable output within each direct standalone checkout.
+/// Validate and sample writer roots, inspecting rebuildable output when settings permit.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn hand_writer_targets(
-    roots: &[PathBuf],
+    (roots, clean_writers): (&[PathBuf], bool),
     unavailable_mounts: &[PathBuf],
     policy: &Policy,
     report: &mut HygieneReport,
@@ -36,6 +36,9 @@ pub(super) fn hand_writer_targets(
             continue;
         }
         sampled.push(root.clone());
+        if !clean_writers {
+            continue;
+        }
         let Ok(entries) = fs::read_dir(root) else {
             report.keep_boundary(root.clone(), "root_unavailable");
             continue;
@@ -128,7 +131,11 @@ pub(super) fn hand_writer_targets(
                         item.hand_writer = true;
                         found.push(item);
                     }
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                        ) => {}
                     Err(_) => report.keep_boundary(path, "probe_unavailable"),
                 }
             }
@@ -157,7 +164,7 @@ pub(super) fn hand_writer_protection(item: &Candidate, end: Instant) -> Option<&
             return Some("parked_output_protected");
         }
         return match crate::cleanup_policy::Policy::load()
-            .and_then(|policy| policy.check_until(original, Some(&item.scope), Some(end)))
+            .and_then(|policy| policy.check_relocated(original, &item.path, &item.scope, Some(end)))
         {
             Ok(()) => None,
             Err(error) if error.kind() == io::ErrorKind::TimedOut => Some("run_budget"),

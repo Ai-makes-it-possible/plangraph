@@ -22,7 +22,7 @@ pub(super) fn execute_with(
     home: &Path,
     unit_dir: &Path,
     mounts: Vec<PathBuf>,
-    writer_roots: &[PathBuf],
+    (writer_roots, clean_writers): (&[PathBuf], bool),
     budget: &Budget<'_>,
     started: Duration,
     inventory: impl Fn(Instant) -> io::Result<HygieneInventory>,
@@ -138,7 +138,7 @@ pub(super) fn execute_with(
         (&mounted, &skipped),
         legacy_primary.as_deref(),
         Some(state),
-        writer_roots,
+        (writer_roots, clean_writers),
     )?;
     let cutoff = SystemTime::now() - disk_hygiene::HYGIENE_IDLE;
     for candidate in &mut candidates {

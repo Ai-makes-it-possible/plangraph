@@ -45,7 +45,7 @@ use pg_worker_core::{
 };
 
 #[cfg(target_os = "linux")]
-/// Run cleanup using the site's process inventory scope.
+/// Run cleanup with site process evidence, recording a writer settings fault in the outcome.
 fn execute(
     args: &[String],
     state: &Path,
@@ -56,14 +56,16 @@ fn execute(
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::other("HOME unset"))?;
     let units = sweep_facts::systemd_user_dir()?;
-    execute_with(
+    let (writer_roots, settings_error) =
+        pg_worker_core::automatic_reap::hand_writer_roots_for_pass();
+    let result = execute_with(
         args,
         release::ReleasePolicy::configured(),
         state,
         &home,
         &units,
         work_disks::configured_mounts(),
-        &pg_worker_core::automatic_reap::hand_writer_roots()?,
+        (&writer_roots, settings_error.is_none()),
         budget,
         started,
         disk_runtime::hygiene_cleanup_references,
@@ -83,7 +85,23 @@ fn execute(
             ))
         },
         cargo_build_target::inventory(),
-    )
+    );
+    let Some(error) = settings_error else {
+        return result;
+    };
+    match result {
+        Ok(mut report) => {
+            if let Some(other) = report.summary.error.replace(error.to_string()) {
+                report.summary.skipped.push(other);
+            }
+            report.summary.alarm = true;
+            Ok(report)
+        }
+        Err(pass_error) => {
+            eprintln!("disk hygiene: {pass_error}");
+            Err(error)
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]

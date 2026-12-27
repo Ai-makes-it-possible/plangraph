@@ -23,8 +23,8 @@ pub use hand_writer_report::{hand_writer_summary, AutomaticDetails};
 mod tests;
 
 pub use hand_writer::{
-    hand_writer_apply, hand_writer_roots, overlaps_hand_writer_root, reap_hand_writers,
-    validate_hand_writer_root,
+    hand_writer_apply, hand_writer_roots, hand_writer_roots_for_pass, overlaps_hand_writer_root,
+    reap_hand_writers, validate_hand_writer_root,
 };
 pub(crate) use hand_writer::{
     hand_writer_environment, hand_writer_roots_with, OUTPUT, OUTPUT_HELD,
@@ -346,11 +346,13 @@ impl Cleanup<'_> {
                     },
                 )?;
             } else {
-                cleanup_policy::Policy::load()?.check_until(
-                    original,
-                    Some(repo),
-                    Some(self.end),
-                )?;
+                self.check_use(repo)?;
+                let policy = cleanup_policy::Policy::load()?;
+                if original == path {
+                    policy.check_until(original, Some(repo), Some(self.end))?;
+                } else {
+                    policy.check_relocated(original, path, repo, Some(self.end))?;
+                }
             }
             true
         } else {

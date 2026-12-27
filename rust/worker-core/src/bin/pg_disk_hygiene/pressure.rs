@@ -12,7 +12,7 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-/// Measure known work filesystems and request cleanup only with readable writer settings.
+/// Measure known work filesystems and request hygiene whenever they need space.
 pub(super) fn tick() -> io::Result<()> {
     let state = cleanup_policy::site_state()?;
     let limits = disk_pressure::Limits::configured()?;
@@ -37,10 +37,7 @@ pub(super) fn tick() -> io::Result<()> {
         .into_iter()
         .map(|row| (row.mount, row.device))
         .collect();
-    let (writer_roots, settings_error) = match automatic_reap::hand_writer_roots() {
-        Ok(roots) => (roots, None),
-        Err(error) => (Vec::new(), Some(error)),
-    };
+    let (writer_roots, settings_error) = automatic_reap::hand_writer_roots_for_pass();
     let result = tick_with(
         &state,
         roots.into_iter().chain(env_roots),
@@ -49,12 +46,7 @@ pub(super) fn tick() -> io::Result<()> {
         writer_roots,
         complete && settings_error.is_none(),
         limits,
-        || {
-            if settings_error.is_none() {
-                request_cleanup()?;
-            }
-            Ok(())
-        },
+        request_cleanup,
         |roots| {
             let enabled = env::var_os("PG_DISK_PAUSE_BUILDS").is_some_and(|value| value == "1");
             disk_pressure::control_builds(&state, &roots, enabled)

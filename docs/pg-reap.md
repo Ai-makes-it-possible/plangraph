@@ -239,7 +239,9 @@ On each Linux host, set `PLANGRAPH_HAND_WRITER_ROOTS` to a colon-separated list
 of canonical absolute directories in the user configuration file
 `plangraph/hand-writer-reaper.env`. Each root contains the writer clones as
 immediate children. With the setting absent, the scheduled pass has no candidates.
-An unreadable or malformed settings file stops the cleanup pass and reports the fault.
+An unreadable or malformed settings file stops the scheduled hand-writer pass
+and reports the fault. Host-sync and disk hygiene can still reclaim independently
+verified caches.
 See [the environment example](../deploy/systemd/hand-writer-reaper.env.example).
 The timer runs `pg-worktree-sweep --reap-hand-writers` before the worktree
 approval report. Unavailable hand-writer safety evidence fails this pre-start
@@ -255,7 +257,8 @@ pass rechecks the whole checkout, including the parked output. A live reference
 or incomplete process read restores intact output when the old name is free.
 If that name is occupied, the pass keeps the parked directory and reports its
 location. The receipt records the start of deletion before contents are
-unlinked. Recovery can finish a partial deletion or leave the output parked.
+unlinked. Recovery applies the current protection globs to each parked
+descendant at its original path. A match leaves the output intact or parked.
 Links inside an approved tree are unlinked in place. A symlink at the output
 directory or on the way to it, a mount boundary, or foreign ownership keeps the
 output.
@@ -317,6 +320,8 @@ floor. It verifies the Cargo cache tag and Git's ignored, untracked status for
 the output. It checks processes, pins and runs across the checkout and honors
 existing Cargo leases. The newest modification inside the output must be more
 than two hours old, or more than 15 minutes old at or below the device's hold line.
+On a healthy device the pass keeps the output and uses a 24-hour idle boundary
+for its diagnostics.
 The pass keeps the checkout, including local edits and unpublished commits.
 A probe that runs out of time keeps the target as `run_budget`.
 Hygiene samples each configured filesystem even when it has no eligible output.

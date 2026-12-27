@@ -122,7 +122,7 @@ fn rename(from: &File, source: &Path, to: &File, destination: &Path) -> io::Resu
     }
 }
 
-/// Reclaim a proven directory or resume an interrupted rename, restoring it on process refusal.
+/// Reclaim parked output after rechecking process evidence and protection at its original path.
 pub(crate) fn reclaim(
     clone: &Path,
     original: &Path,
@@ -194,6 +194,13 @@ pub(crate) fn reclaim(
             || check_processes(&parked_path),
         )?;
         require_location(&parent, original.parent().unwrap())?;
+        // The descriptor alias with a trailing dot walks the held directory, never its old name.
+        crate::cleanup_policy::Policy::load()?.check_relocated(
+            original,
+            &descriptor_path(&output).join("."),
+            clone,
+            end,
+        )?;
         in_time(end)
     })();
     if let Err(reason) = eligible {

@@ -858,8 +858,9 @@ and verifies the environment of any active service it restarts.
 An assignment in an environment file that a shipped unit reads, including
 `hand-writer-reaper.env` for `pg-disk-hygiene.service` and
 `pg-spawnd-serve.service`, overrides the profile default.
-An unreadable or malformed hand-writer settings file stops maintenance whose
-writer-root exclusions depend on it.
+An unreadable or malformed hand-writer settings file disables hand-writer cleanup.
+Disk hygiene still samples explicitly configured roots and reclaims independently
+verified caches while reporting the settings fault.
 
 A line the operator wrote in `plangraph.env` wins over the profile: the generated
 block leaves out its key, so no key stands twice. Before the installer replaces
