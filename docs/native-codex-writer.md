@@ -55,8 +55,8 @@ a split use the existing split dispatch.
 The writer's `chain/vote.json` records the covered range, seat identity, verdict,
 finding counts, serving provenance and any guarded-path declaration. The command saves
 a running review's next try, then checks the same run until it ends or reaches its
-deadline. A restart uses that saved run, including an older per-head receipt
-whose reader record names the checked head and base. An invalid answer consumes an attempt and
+deadline. A restart uses the saved reader for the current step attempt and
+checks its review basis before using the verdict. An invalid answer consumes an attempt and
 the next attempt dispatches a new reviewer. An unavailable seat or a base that
 still needs preparation yields `waiting` with its reason and next try.
 
@@ -286,11 +286,16 @@ A deferred review records `review_status: deferred_to_batch_seat`.
 `review_causes` copies skipped legs, reasons and evidence from the review route.
 Quota resets appear as `evidence.reset_at`. Before batch review, the worker runs
 fast checks, verifies the head and records acceptance in `writer_checks_only`.
-Batch review records an observed timeout in the attempt receipt so a restarted
-writer records the failure before starting the next review attempt.
+Batch review names its receipt by head, step and attempt. The verdict artifact
+also includes the reader run ID, and a replay can reuse only identical saved text.
+On restart the reader's completion time is checked against the deadline in the
+original receipt, even if an interruption prevented saving the failed step.
 If missing test evidence alone prevents a verdict, single, paired and split
 reviews end after one attempt as `review_setup_gap` and record the head locally.
-Each split scope needs two independently served seats accounted for before a test gap can end the review. A resumed writer can issue a fresh ticket after a late review returns a test gap.
+Each split scope needs two independently served seats accounted for before a test gap can end the review.
+A writer without batch steps recovers a delayed review using its per-head
+receipt, which also includes the checked basis in the filename when available.
+A resumed writer can issue a fresh ticket after a late review returns a test gap.
 The card's `review_dir` selects a target-host directory; the default is
 `<worktree>/reviews`. The run record stores `writer_status_path` and
 `writer_slices_path`. A card can set either path explicitly using an absolute

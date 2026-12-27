@@ -129,6 +129,7 @@ fn native_batch_retries_an_answer_without_a_verdict() {
         |actions| {
             let (head, _, stamp) = first_head(actions);
             assert!(actions.review_attempt(&head, &stamp).is_err());
+            actions.bind_review_attempt(4, 2);
             assert!(matches!(
                 decided(actions.review_attempt(&head, &stamp).unwrap()).verdict,
                 Verdict::Accept
@@ -519,6 +520,7 @@ fn complete_review(state: &Path, id: &str) {
     let path = state.join("runs").join(id).join("record.json");
     let mut row = commands::read_record(&path).unwrap();
     row["status"] = json!("completed");
+    row["ended"] = json!(pg_worker_core::run::finalize::now());
     crate::late_review::save_pending(&path, &row).unwrap();
 }
 
@@ -657,7 +659,10 @@ fn check_vote(actions: &Actions, head: &str, attempt: u64) {
 
 /// Isolate the repository registry, local Git transport, and model commands from other tests.
 fn isolated(name: &str, case: &str, check: impl FnOnce(&mut Actions)) {
-    isolated_actions(name, case, |mut actions, _| check(&mut actions));
+    isolated_actions(name, case, |mut actions, _| {
+        actions.bind_review_attempt(4, 1);
+        check(&mut actions);
+    });
 }
 
 /// Give the tests real native Actions and optionally restart the same admitted run.
@@ -885,7 +890,7 @@ assert proof and proof['diff_base'] == proof['base'], proof
     };
     let record = json!({"run_id":id,"role":"review","status":status,"exit_code":0,
         "native_review_ticket":card["native_review_ticket"],
-        "expected_end":pg_worker_core::run::finalize::now() + 3.0,
+        "expected_end":pg_worker_core::run::finalize::now() + if case == "pending-dead" { 3.0 } else { 60.0 },
         "head_sha":head,"host":"fixture","native_writer_run":"run-fixture","item_keys":ITEMS,
         "chosen_leg":{"id":"fixture-leg","tool_mode":"tools"},
         "served_model":"claude-sonnet-5-6","served_family":"anthropic","witness_kind":"native_harness",

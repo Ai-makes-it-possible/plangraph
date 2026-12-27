@@ -35,6 +35,9 @@ impl Actions {
         if needs_review_parts(&self.host.cwd, &self.services.base, head)? {
             return Err(pg_spawnd::step_runner::BATCH_REVIEW_TOO_LARGE.into());
         }
+        let attempt = self
+            .review_attempt_id
+            .ok_or("batch review has no step attempt")?;
         self.renew()?;
         let state = self.host.state.clone();
         let run = &self.host.run_id;
@@ -88,8 +91,7 @@ impl Actions {
                 self.host.review_run_with_families(
                     head,
                     self.previous_review.as_ref(),
-                    Some(&families),
-                    self.review_attempt_id,
+                    Some((&families, attempt)),
                 )?
             }
         };
@@ -158,10 +160,7 @@ impl Actions {
                     &trusted_python,
                 ) {
                     if let Some(pending) = pending {
-                        late_review::settle_batch(
-                            pending,
-                            self.review_attempt_id.map(|_| &result),
-                        )?;
+                        late_review::settle_batch(pending, Some(&result))?;
                     }
                     return Err(reason);
                 }

@@ -66,13 +66,19 @@ pub(super) fn check_late_review_reuses_completed_run(host: &mut Host, head: &str
     let pending = host.reviews.join(format!("late-review-{head}.json"));
     assert!(pending.is_file());
     assert!(!pending.with_extension("txt").exists());
+    fs::remove_file(cli).unwrap();
+    host.reviews_started = 0;
+    assert_eq!(host.review(head, None).unwrap(), running);
+    assert_eq!(
+        host.reviews_started, 0,
+        "restart dispatched a second reader"
+    );
 
     receipt["status"] = json!("completed");
     receipt["head_sha"] = json!(head);
     receipt["host"] = json!("fixture-worker");
     receipt["stdout_tail"] = json!("FILES READ: src/lib.rs\nVERDICT: ACCEPT\n");
     fs::write(&record, receipt.to_string()).unwrap();
-    fs::remove_file(cli).unwrap();
     let reviewed = host.review(head, None).unwrap();
     assert_eq!(reviewed["run_id"], "run-late");
     assert_eq!(reviewed["verdict"], "ACCEPT");
