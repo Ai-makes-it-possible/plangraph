@@ -102,19 +102,16 @@ fn telemetry_repository_rename_repairs_settings_and_moves_rows_once() {
             .args(["--install-env", family]);
         command.output().unwrap()
     };
-    let correct_forge = fs::read(&forge).unwrap();
-    fs::write(
-        &forge,
-        r#"{"data":{"repository":{"nameWithOwner":"unrelated/repo"}}}"#,
-    )
-    .unwrap();
+    let gh = queue.path("bin/gh");
+    let correct_forge = fs::read_to_string(&gh).unwrap();
+    super::fixture::forge_with_unrelated_redirect(&gh);
     let refused = install("five-numbers");
     assert!(!refused.status.success(), "{refused:?}");
     assert!(String::from_utf8_lossy(&refused.stdout)
         .contains("origin-mismatch-without-verified-redirect"));
     assert!(String::from_utf8_lossy(&refused.stderr).contains("PLANGRAPH_THROUGHPUT_REPO"));
     assert!(fs::read_to_string(&file).unwrap().starts_with(&original));
-    fs::write(&forge, correct_forge).unwrap();
+    pg_worker_core::executable_test_support::write_executable(&gh, &correct_forge);
     let repaired = install("throughput");
     assert!(repaired.status.success(), "{repaired:?}");
     assert!(String::from_utf8_lossy(&repaired.stdout).contains("repaired-rename"));
