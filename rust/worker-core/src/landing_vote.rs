@@ -5,7 +5,7 @@ use crate::{
     run::{record, record_file, review_signal},
 };
 use serde_json::Value;
-use std::{fs, io, path::Path};
+use std::{fs, io, path::Path, process::Command};
 
 pub const UNWEAKENED: &str = "NO-CHECK-WEAKENED:";
 const PLANNED: &str = "PLANNED-ADDITION:";
@@ -186,26 +186,51 @@ pub fn independent_high(
     state: &Path,
     head: &str,
     writers: &[String],
+    python: &dyn Fn() -> Command,
 ) -> io::Result<Option<String>> {
+    use record_file::ReadError;
+    let mut findings = Vec::new();
     for entry in fs::read_dir(state.join("runs"))? {
         let entry = entry?;
-        let Ok(row) = record_file::read_json(&entry.path().join("record.json")) else {
+        let name = entry.file_name();
+        let Some(run) = name.to_str().filter(|run| record::valid_run_id(run)) else {
             continue;
         };
-        if completed_family(&row, head)
-            .is_some_and(|family| !writers.iter().any(|writer| writer == family))
-            && review_text::record_answer(&row)
+        let unreadable = || io::Error::other(format!("run record unreadable: {run}"));
+        let bytes = match record_file::read_bytes(&entry.path().join("record.json")) {
+            Ok(bytes) => bytes,
+            Err(ReadError::Missing) => continue,
+            Err(ReadError::Invalid) => return Err(unreadable()),
+        };
+        let row = match serde_json::from_slice::<Value>(&bytes) {
+            Ok(row) if row.is_object() => row,
+            _ if record_file::head_sha(&bytes).is_some_and(|named| named != head) => continue,
+            _ => return Err(unreadable()),
+        };
+        if let Some(family) = completed_family(&row, head) {
+            if review_text::record_answer(&row)
                 .is_some_and(|answer| review_text::names_high(&answer))
-        {
-            if let Some(run) = row["run_id"]
-                .as_str()
-                .filter(|run| entry.file_name() == *run && record::valid_run_id(run))
             {
-                return Ok(Some(run.into()));
+                if row["run_id"] != run {
+                    return Err(unreadable());
+                }
+                findings.push((run.to_owned(), family.to_owned()));
             }
         }
     }
-    Ok(None)
+    if findings.is_empty() {
+        return Ok(None);
+    }
+    let names = findings
+        .iter()
+        .map(|(_, family)| family.clone())
+        .collect::<Vec<_>>();
+    let canonical =
+        crate::writer_families::keeper_families(&names, python).map_err(io::Error::other)?;
+    Ok(findings.into_iter().find_map(|(run, family)| {
+        let family = canonical.get(&family).unwrap_or(&family);
+        (!writers.contains(family)).then_some(run)
+    }))
 }
 
 #[cfg(test)]

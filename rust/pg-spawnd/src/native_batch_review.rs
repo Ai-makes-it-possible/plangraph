@@ -79,11 +79,6 @@ impl Actions {
         } else {
             renew
         };
-        let write = write.ok_or_else(|| {
-            refreshed.as_ref().err().cloned().unwrap_or_else(|| {
-                "review requires write.json for the admitted head and check stamp".into()
-            })
-        })?;
         let python_src = self.host.python_src.clone();
         let trusted_python = || python_command(python_src.as_deref());
         let families = writer_families(
@@ -104,6 +99,9 @@ impl Actions {
             }
             Err(reason) => return Err(reason),
             Ok(()) => {
+                let write = write
+                    .as_ref()
+                    .ok_or("review requires write.json for the admitted head and check stamp")?;
                 if write.common.state != "checked"
                     || write.detail.basis != self.record["review_base"]
                     || write.detail.basis["diff_base"] != self.services.base
@@ -129,11 +127,17 @@ impl Actions {
             .as_object_mut()
             .and_then(|fields| fields.remove("batch_review_receipt"));
         let pending = receipt.as_ref().and_then(Value::as_str).map(Path::new);
+        if pending.is_some() {
+            result["batch_review_attempt"] = json!(attempt.1);
+        }
         if result["verdict"].is_string() && result["review_basis"] != self.record["review_base"] {
             return Err("base_stale: saved review used the previous basis".into());
         }
         let mut vote = Receipt {
-            common: write.common,
+            common: match write {
+                Some(write) => write.common,
+                None => self.admitted_common()?,
+            },
             detail: Vote {
                 head: head.into(),
                 basis: self.record["review_base"].clone(),
@@ -177,7 +181,7 @@ impl Actions {
                     reason: reason.into(),
                     next_try,
                 });
-                Some(reason.to_owned())
+                Some((reason.to_owned(), next_try))
             }
             _ => {
                 let count = if self.record["batch_review_pair"] == true {
@@ -213,30 +217,20 @@ impl Actions {
             chain_record::write(&state, &vote).map_err(|error| error.to_string())?;
         }
         match waiting {
-            Some(reason) => Ok(ReviewAttempt::Waiting(reason)),
+            Some((_, next_poll)) if result["status"] == "review_running" => {
+                Ok(ReviewAttempt::Running { next_poll })
+            }
+            Some((reason, _)) => Ok(ReviewAttempt::Waiting(reason)),
             None => {
-                self.refresh_accepted_review(&vote, &result, stamp)?;
+                if let Err(reason) = self.refresh_accepted_review(&vote, &result, stamp) {
+                    if keeper_unavailable(&reason) || reason.starts_with("base_stale:") {
+                        return Ok(ReviewAttempt::Waiting(reason));
+                    }
+                    return Err(reason);
+                }
                 self.store_review(head, result).map(ReviewAttempt::Decided)
             }
         }
-    }
-
-    /// Read the next poll for any review wait that still owns this head.
-    pub(super) fn batch_review_retry_at(
-        &self,
-        head: &str,
-    ) -> Result<Option<chrono::DateTime<chrono::Utc>>, String> {
-        let vote = chain_record::read_bound::<Vote>(&self.host.state, &self.host.run_id, None)
-            .map_err(|error| error.to_string())?;
-        Ok(vote
-            .filter(|row| row.detail.head == head && row.common.state == "waiting")
-            .and_then(|row| {
-                row.detail
-                    .waiting
-                    .into_iter()
-                    .map(|wait| wait.next_try)
-                    .min()
-            }))
     }
 
     /// Preserve the acceptance for its original basis before refreshing the head's checks.
@@ -259,7 +253,13 @@ impl Actions {
             .ok_or("batch review run id missing")?;
         self.record["batch_review_receipts"][run] = result.clone();
         self.host.save(&self.record)?;
-        let refreshed = self.fast_checks(&vote.detail.head)?;
+        let refreshed = self.fast_checks(&vote.detail.head).map_err(|reason| {
+            if reason == "native review basis differs from the active batch" {
+                format!("base_stale: {reason}")
+            } else {
+                reason
+            }
+        })?;
         if refreshed.stamp != stamp || self.record["review_base"] != vote.detail.basis {
             return Err("base_stale: saved acceptance reviewed the previous basis".into());
         }
@@ -271,6 +271,7 @@ pub(super) fn keeper_unavailable(reason: &str) -> bool {
     reason.starts_with("keeper unreachable")
         || reason.starts_with("keeper request ")
         || reason.starts_with("keeper returned invalid JSON")
+        || reason.starts_with("heartbeat-batch: ") && reason.contains("keeper unreachable")
 }
 
 /// Convert a completed attempt to a vote only when all its seats and verdict agree.
@@ -339,7 +340,9 @@ fn decision(
         .collect();
     vote.common.state = state.into();
     vote.common.reason = (state == "request_changes").then(|| "review requested changes".into());
-    if !vote.detail.valid(&vote.common) {
+    if !vote.detail.valid(&vote.common)
+        || (state == "accepted" && !vote.detail.witnessed_acceptance())
+    {
         return Err("native review did not produce a valid vote".into());
     }
     Ok(())

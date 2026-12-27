@@ -3,8 +3,7 @@ use crate::{
     oversight::checks::ready,
     review::{gate, part_report},
 };
-use pg_worker_core::{review_split::SeatVerdict, review_text};
-use serde::de::{Deserializer as _, MapAccess, Visitor};
+use pg_worker_core::{review_split::SeatVerdict, review_text, run::record_file::head_sha};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -39,30 +38,6 @@ impl Reviews {
         self.unreadable
             .extend(head.filter(|head| heads.contains(head.as_str())));
     }
-}
-
-/// The top-level `head_sha` of a record, also of one that is damaged after it.
-pub(crate) fn head_sha(bytes: &[u8]) -> Option<String> {
-    struct Record<'a>(&'a mut Option<String>);
-    impl<'de> Visitor<'de> for Record<'_> {
-        type Value = ();
-        fn expecting(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            out.write_str("a run record")
-        }
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
-            while let Some(key) = map.next_key::<String>()? {
-                let value = map.next_value::<Value>()?;
-                if key == "head_sha" {
-                    *self.0 = value.as_str().map(str::to_owned);
-                }
-            }
-            Ok(())
-        }
-    }
-    let mut head = None;
-    // The error of a damaged record comes after the fields that are whole.
-    let _ = serde_json::Deserializer::from_slice(bytes).deserialize_map(Record(&mut head));
-    head
 }
 
 /// Where the stored reviews live and which accept gate counts them.

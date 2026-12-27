@@ -182,7 +182,7 @@ pub fn run(args: &[String]) -> i32 {
     let input = io::stdin().lock();
     let result = match args.first().map(String::as_str).filter(|_| args.len() == 1) {
         Some("review-vote") => serde_json::from_reader::<_, review_vote::Request>(input)
-            .map(review_vote::Request::read),
+            .and_then(|request| request.read().map_err(serde_json::Error::io)),
         Some("deploy-pending") => {
             return match serde_json::from_reader::<_, deploy_pending::Request>(input)
                 .map_err(io::Error::other)

@@ -97,6 +97,10 @@ impl Site {
             site.tools.join("df"),
             "#!/bin/sh\nprintf 'fixture 0 0 67108864 0%% /\n'\n",
         );
+        write_private_executable(
+            site.tools.join("cargo"),
+            "#!/bin/sh\ntest \"$1\" = --version || exit 92\nprintf 'cargo 1.100.0\\n'\n",
+        );
         for name in ["codex", "pg", "curl", "gh", "review"] {
             let exe = std::env::current_exe().unwrap();
             let exe = shlex::try_quote(exe.to_str().unwrap()).unwrap();
@@ -182,6 +186,7 @@ esac
             .env("GIT_ALLOW_PROTOCOL", "ssh:file")
             .env("PLANGRAPH_HOST_NAME", "fixture")
             .env("PLANGRAPH_SPAWN_STATE", &self.state)
+            .env("PLANGRAPH_SUPERVISOR_SCOPE", "0")
             .env("PLANGRAPH_BUILD_MOUNTS", self.home().join("build"))
             .env("PG_TEST_BUILD_MOUNT", self.home().join("build"))
             .env("PLANGRAPH_WORKTREE_MOUNTS", self.home().join("work"))
@@ -262,6 +267,14 @@ esac
 #[test]
 fn restart_fixture_card_passes_real_batch_admission() {
     let site = Site::new();
+    let tools = site
+        .command(site.tools.join("pg-spawnd"))
+        .args(["native-tools", "--check-sandbox"])
+        .output()
+        .unwrap();
+    assert!(tools.status.success(), "{tools:?}");
+    let tools: Value = serde_json::from_slice(&tools.stdout).unwrap();
+    assert_eq!(tools["sandbox_ok"], true, "{tools}");
     let mut child = site
         .command(site.tools.join("plangraph"))
         .args(["batch", "admit", "--repo"])
@@ -301,13 +314,19 @@ case "$1 $2" in
     printf '%s\n' '{{"sandbox_ok":{sandbox_ok},"sandbox_error":"workspace fixture refused"}}'
     exit 0;;
  'lane-admit --state')
-    cat >/dev/null
+    request=$(cat)
+    case "$request" in
+      *'"launch":'*) ;;
+      *) printf '%s' "$request" | {binary} "$@"; exit $?;;
+    esac
     printf 'register\n' >> "$home/admission-order"
     if [ ! -f "$home/place-lost" ]; then
         touch "$home/place-lost"
+        printf '%s' "$request" > "$home/first-registration"
         printf 'no_writer_place: fixture\n' >&2
         exit 3
     fi
+    printf '%s' "$request" > "$home/retried-registration"
     printf '%s\n' '{{"registration":[{{"run_id":"run-fixture","status":"running","base_admitted":true}},true]}}'
     exit 0;;
 esac
@@ -321,6 +340,7 @@ exec {binary} "$@"
             "state":site.state,"card":site.card(),"prompt":"Fixture batch","role":"implement"
         }))).unwrap();
         let python = crate::test_python::command();
+        let started = crate::local_cutoff(0.0);
         let output = pg_worker_core::host_command::capture_with_environment(
             site.command(python.get_program())
                 .env("PLANGRAPH_ADMISSION_WAIT_S", "1")
@@ -347,6 +367,11 @@ exec {binary} "$@"
             assert!(output.status.success(), "{output:?}");
             assert!(record.contains("run-fixture"), "{output:?}");
             assert_eq!(log, "admit\nregister\nadmit\nregister\n");
+            for name in ["first-registration", "retried-registration"] {
+                let launch = read_json(&site.home().join(name));
+                let cutoff = launch["launch"]["admission_until"].as_f64().unwrap();
+                assert!(cutoff > started && cutoff <= crate::local_cutoff(180.0));
+            }
         }
     }
 }

@@ -90,6 +90,7 @@ impl Actions {
             &self.host.state,
             head,
             &vote.detail.writer_families,
+            &|| pg_worker_core::writer_families::python_command(self.host.python_src.as_deref()),
         )
         .map_err(|error| error.to_string())?
         {
@@ -548,6 +549,9 @@ case "$*" in
   *check-runs*) cat "$forge/fixture-checks.json";;
   *actions/runs/19/attempts/2/jobs*) printf '%s\n' '{"jobs":[{"check_run_url":"https://example.invalid/repos/demo/repo/check-runs/53"}]}';;
   *actions/runs/20/attempts/4/jobs*) printf '%s\n' '{"jobs":[{"check_run_url":"https://example.invalid/repos/demo/repo/check-runs/54"}]}';;
+  *actions/runs*event=pull_request*)
+    if [ -f "$forge/fixture-push-workflow" ]; then printf '%s\n' '{"workflow_runs":[]}';
+    else cat "$forge/fixture-workflow.json"; fi;;
   *actions/runs*) cat "$forge/fixture-workflow.json";;
   *) exit 99;;
 esac
@@ -563,7 +567,7 @@ mod fixture_tests {
     };
     use pg_spawnd::step_runner::StepActions;
     use serde_json::json;
-    use std::fs;
+    use std::{fs, path::Path};
 
     fn setup() -> (tempfile::TempDir, Actions, String) {
         let (root, run, tools) = fixture();
@@ -642,6 +646,30 @@ mod fixture_tests {
             fs::read_to_string(tools.join("fixture-pr-created")).unwrap(),
             created
         );
+    }
+
+    #[test]
+    fn readiness_refuses_damaged_exact_head_evidence_and_resolves_family_aliases() {
+        let (root, mut actions, head) = setup();
+        actions.host.python_src = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let review = root.path().join("runs/run-high/record.json");
+        let row = json!({"run_id":"run-high","role":"review","head_sha":head,
+            "status":"completed","served_family":"gpt","exit_code":0,
+            "stdout_tail":"HIGH src/lib.rs:1 missing check\nVERDICT: REQUEST_CHANGES"});
+        crate::late_review::save_pending(&review, &row).unwrap();
+        actions.accepted_vote(&head).unwrap();
+        let mut row = row;
+        row["served_family"] = json!("anthropic");
+        crate::late_review::save_pending(&review, &row).unwrap();
+        assert!(actions
+            .accepted_vote(&head)
+            .unwrap_err()
+            .contains("names a HIGH"));
+        fs::write(&review, format!("{{\"head_sha\":\"{head}\",\"role\":")).unwrap();
+        assert!(actions
+            .accepted_vote(&head)
+            .unwrap_err()
+            .contains("unreadable"));
     }
 
     #[test]
@@ -772,6 +800,7 @@ mod fixture_tests {
         workflows["workflow_runs"][0]["event"] = json!("push");
         workflows["workflow_runs"][0]["pull_requests"] = Value::Null;
         fs::write(file, workflows.to_string()).unwrap();
+        fs::write(root.path().join("tools/fixture-push-workflow"), "").unwrap();
         let result = actions
             .read_ci_until(&head, 7, Instant::now() + Duration::from_secs(5))
             .unwrap();

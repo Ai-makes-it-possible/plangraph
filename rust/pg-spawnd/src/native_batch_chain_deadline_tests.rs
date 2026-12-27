@@ -36,9 +36,10 @@ fn batch_review_retains_live_seats_past_the_shared_deadline() {
             actions.bind_review_attempt(4, 2);
             let recovered = actions.review_attempt(&head, &stamp);
             for result in [direct, recovered] {
-                assert!(matches!(result, Ok(ReviewAttempt::Waiting(_))));
+                assert!(
+                    matches!(result, Ok(ReviewAttempt::Running { next_poll }) if next_poll > chrono::Utc::now())
+                );
             }
-            assert!(actions.batch_review_retry_at(&head).unwrap().unwrap() > chrono::Utc::now());
             assert_eq!(review_starts(actions), 1);
         },
     );

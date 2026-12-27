@@ -22,6 +22,7 @@ pub const BATCH_REVIEW_TOO_LARGE: &str =
 enum Attempt {
     Row(Step),
     Waiting { head: String, reason: String },
+    Poll(chrono::DateTime<chrono::Utc>),
 }
 
 /// What the batch starts from. All of it is data from the caller.
@@ -319,6 +320,10 @@ impl Runner {
                             reason,
                         });
                     }
+                    Ok(ReviewAttempt::Running { next_poll }) => {
+                        sink.defer_review()?;
+                        return Ok(Attempt::Poll(next_poll));
+                    }
                     Ok(ReviewAttempt::Decided(review)) => Ok(review),
                     Err(reason) => Err(reason),
                 };
@@ -384,21 +389,15 @@ impl Runner {
             let (index, attempt) = (self.progress.index, self.progress.attempt);
             let step = match self.attempt_step(actions, sink) {
                 Ok(Attempt::Row(step)) => step,
-                Ok(Attempt::Waiting { head, reason }) => match actions.review_retry_at(&head) {
-                    Ok(Some(next_try)) => {
-                        std::thread::sleep(
-                            (next_try - chrono::Utc::now()).to_std().unwrap_or_default(),
-                        );
-                        continue;
-                    }
-                    Ok(None) => return Outcome::Waiting { head, reason },
-                    Err(reason) => {
-                        return Outcome::NotSaved {
-                            step_index: index,
-                            reason,
-                        }
-                    }
-                },
+                Ok(Attempt::Waiting { head, reason }) => return Outcome::Waiting { head, reason },
+                Ok(Attempt::Poll(next_poll)) => {
+                    std::thread::sleep(
+                        (next_poll - chrono::Utc::now())
+                            .to_std()
+                            .unwrap_or_default(),
+                    );
+                    continue;
+                }
                 Err(reason) => {
                     return Outcome::NotSaved {
                         step_index: index,

@@ -39,6 +39,20 @@ fn batch_review_citations_preserve_the_witness_policy() {
             json!({"role":"review","run_id":"run-unaccepted","native_writer_run":"run-writer",
             "head_sha":head,"item_keys":[ITEM],"host":HOST}),
         ),
+        (
+            "run-no-roster",
+            json!({"role":"review","run_id":"run-no-roster","native_writer_run":"run-writer",
+            "head_sha":head,"item_key":ITEM,"host":HOST,"status":"completed","exit_code":0,
+            "served_model":"claude-sonnet-5-6","finish_reason":"stop","attempts":[{}],
+            "completion":{"head_sha":head},
+            "stdout_tail":"FILES READ: fixture.rs:1\nVERDICT: ACCEPT\nTEST-GAMING: no"}),
+        ),
+        (
+            "run-writer-family-high",
+            json!({"role":"review","run_id":"run-writer-family-high","head_sha":head,"host":HOST,
+            "status":"completed","exit_code":0,"served_family":"gpt",
+            "stdout_tail":"HIGH fixture.rs:1 missing check\nVERDICT: REQUEST_CHANGES"}),
+        ),
     ] {
         atomic_write_private(
             &runs.join(id).join("record.json"),
@@ -80,32 +94,19 @@ def read(run_id, cli, exact=False):
 assert [(s['run_id'], s['witness_kind']) for s in read('run-writer', False)] == [('run-witnessed', 'witnessed')]
 assert read('run-writer', True, exact=True) == []
 assert [(s['run_id'], s['witness_kind']) for s in read('run-cli', True, exact=True)] == [('run-cli', 'cli_reported')]
+for run, cli in [('run-cli', False), ('run-unaccepted', True), ('run-no-roster', True)]:
+    try:
+        read(run, cli, exact=True)
+    except ValueError as error:
+        assert 'accepted chain vote' in str(error), error
+    else:
+        raise AssertionError(f'{run}: raw seat counted or refusal swallowed')
 "#, runs.to_str().unwrap(), ITEM, &head, HOST]).output().unwrap();
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    for (run, cli) in [("run-cli", false), ("run-unaccepted", true)] {
-        let mut child = std::process::Command::new(&installed)
-            .args(["keeper-policy", "review-vote"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let input = json!({"state":root.path(),"runs":[run],"key":ITEM,"head":head,
-            "allow_cli_reported":cli});
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(input.to_string().as_bytes())
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
-        let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert!(output.status.success());
-        assert!(answer["reason"].is_string(), "{answer}");
-    }
 }
 
 /// A mirror-only citation needs an accepted vote when the raw review belongs to a chain batch.

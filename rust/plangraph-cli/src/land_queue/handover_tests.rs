@@ -460,24 +460,33 @@ fn an_incomplete_base_read_keeps_the_handed_over_claim() {
 
 #[test]
 fn an_ordinary_send_keeps_its_refusal_time_across_a_keeper_outage() {
-    let mut fixture = Fixture::new();
-    fit(&mut fixture, 7);
-    fixture.run(true).unwrap();
-    fixture.now += 30;
-    let first = fixture.run(true).unwrap();
-    assert_eq!(refusals(&first, 7), ["queued-before"]);
-    fixture.keeper_away = true;
-    fixture.now += 30;
-    let interrupted = fixture.run(true).unwrap();
-    assert_eq!(interrupted["pulls"], json!([]));
-    fixture.keeper_away = false;
-    fixture.now += 30;
-    let recovered = fixture.run(true).unwrap();
-    assert_eq!(
-        recovered["pulls"][0]["refusal_since"]["queued-before"],
-        first["pulls"][0]["refusal_since"]["queued-before"],
-    );
-    assert_eq!(fixture.calls.len(), 1);
+    for selection in [Selection::All, Selection::Pull(7)] {
+        let mut fixture = Fixture::new();
+        fit(&mut fixture, 7);
+        let tick = |fixture: &mut Fixture| fixture.run_selected(true, selection, false).unwrap();
+        tick(&mut fixture);
+        fixture.now += 30;
+        let first = tick(&mut fixture);
+        assert_eq!(refusals(&first, 7), ["queued-before"]);
+        fixture.keeper_away = true;
+        fixture.now += 30;
+        let interrupted = tick(&mut fixture);
+        match selection {
+            Selection::Pull(_) => {
+                assert_eq!(refusals(&interrupted, 7), ["unreadable"]);
+                assert!(interrupted["pulls"][0]["head"].is_null());
+            }
+            _ => assert_eq!(interrupted["pulls"], json!([])),
+        }
+        fixture.keeper_away = false;
+        fixture.now += 30;
+        let recovered = tick(&mut fixture);
+        assert_eq!(
+            recovered["pulls"][0]["refusal_since"]["queued-before"],
+            first["pulls"][0]["refusal_since"]["queued-before"],
+        );
+        assert_eq!(fixture.calls.len(), 1);
+    }
 }
 
 #[test]

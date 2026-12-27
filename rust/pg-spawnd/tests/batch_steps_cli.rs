@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+#[path = "../../test_support/admission_clock.rs"]
+mod admission_clock;
 mod batch_steps_cli_fixture;
 #[path = "batch_steps_cli_fixture/landing_restart.rs"]
 mod landing_restart;
@@ -10,6 +12,7 @@ mod test_python;
 #[path = "batch_steps_cli_fixture/work_root.rs"]
 mod work_root;
 
+use admission_clock::local_cutoff;
 use batch_steps_cli_fixture::{Fixture, BASE, ITEMS};
 use serde_json::json;
 use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
@@ -211,8 +214,9 @@ fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
     request["launch"] = json!({"record":request["record"], "places":1});
     request["card"]["item_keys"] = json!(["demo:ONE"]);
     request["prompt"] = json!("Fixture work\n\nPlan-Item: demo:ONE");
-    let input = request.to_string();
     let launch = || {
+        let mut request = request.clone();
+        request["launch"]["admission_until"] = json!(local_cutoff(180.0));
         let mut child = Command::new(daemon)
             .env_clear()
             .env("HOME", root)
@@ -234,7 +238,7 @@ fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
             .stdin
             .take()
             .unwrap()
-            .write_all(input.as_bytes())
+            .write_all(request.to_string().as_bytes())
             .unwrap();
         child.wait_with_output().unwrap()
     };
@@ -370,9 +374,8 @@ fn closing_round_refuses_old_supplied_batch_epochs_and_returns_the_saved_grants(
 }
 
 #[test]
-fn closing_round_standalone_resume_ignores_obsolete_batch_claims_input() {
+fn standalone_resume_cannot_reach_the_writer_without_launcher_admission() {
     use pg_worker_core::executable_test_support::write_private_executable;
-    use serde_json::Value;
 
     let fixture = Fixture::new();
     let (mut command, mut request) = standalone_resume(&fixture);
@@ -388,11 +391,10 @@ exit 2
 "#,
     );
     let output = command.output().unwrap();
-    let receipt: Value =
-        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
-    assert_eq!(receipt["outcome"], "failed", "{receipt}");
-    assert_eq!(receipt["step"], "claim", "{receipt}");
-    assert!(fixture.root().join("repo/claim-requested").exists());
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("launcher admission missing"));
+    assert!(!fixture.root().join("repo/claim-requested").exists());
+    assert!(fixture.rows().is_empty());
 }
 
 fn standalone_resume(fixture: &Fixture) -> (Command, serde_json::Value) {
@@ -794,7 +796,9 @@ esac
             .env("FIXTURE_STATE", &state);
         command
     };
-    let register = |mut command: Command| {
+    let register = |mut command: Command, cutoff| {
+        let mut request = request.clone();
+        request["launch"]["admission_until"] = json!(cutoff);
         let mut launch = command
             .args(["lane-admit", "--state"])
             .arg(&state)
@@ -811,14 +815,12 @@ esac
             .unwrap();
         launch.wait_with_output().unwrap()
     };
-    let mut expired = command();
-    expired.env("PG_SPAWND_BATCH_ADAPTER_UNTIL", "1");
-    let output = register(expired);
+    let output = register(command(), local_cutoff(-1.0));
     assert!(!output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("writer admission timed out"));
     assert!(!state.join("runs/run-explicit").exists());
 
-    let output = register(command());
+    let output = register(command(), local_cutoff(180.0));
     assert!(output.status.success(), "{output:?}");
     let registration: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(registration["registration"][1], true);
@@ -829,7 +831,7 @@ esac
         let mut row = registration["registration"][0].clone();
         row["registration_deadline"] = json!(0);
         pg_worker_core::run::lifecycle::publish(&state, &path, &row).unwrap();
-        let retry = register(command());
+        let retry = register(command(), local_cutoff(180.0));
         assert!(!retry.status.success(), "{retry:?}");
         assert!(
             String::from_utf8_lossy(&retry.stderr).contains("run id already exists"),

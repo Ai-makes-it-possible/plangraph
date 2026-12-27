@@ -6,7 +6,7 @@ use super::{
 };
 use pg_spawnd::batch_steps_cli::{self, Admitted, Args};
 use pg_worker_core::run::{
-    chain_record::{self, Admission, Step},
+    chain_record::{self, Admission, Step, Vote},
     record::{run_dir, valid_run_id},
 };
 use serde_json::{json, Value};
@@ -425,7 +425,7 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
             return Err(reason);
         }
     }
-    if !launched && !resume {
+    if !launched {
         let reason = "launcher admission missing".to_owned();
         commands::refuse_start(record, &path, 5, reason.clone())?;
         return Err(reason);
@@ -433,6 +433,7 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     let worktree = Path::new(text(&record, "cwd")?).to_path_buf();
     record["review_dir"] = json!(directory.join("reviews"));
     record["batch_review_pair"] = json!(card["required_review_pair"] == true);
+    record["batch_writer_cap"] = card["writer_cap"].clone();
     pg_spawnd::lane_guard::publish_marker(&request, &mut record);
     let mut host = Host::from_request(&request, &record, path)?;
     host.configure(&request)?;
@@ -450,11 +451,7 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         run_id: id.into(),
         repo_dir: args.repo.clone(),
         tool_path: tools,
-        claim_path: directory.join(if launched {
-            "chain/admission.json"
-        } else {
-            "batch-steps-claim.json"
-        }),
+        claim_path: directory.join("chain/admission.json"),
     };
     let actions = Actions::new(host, record, services, args, format!("lane/{branch}"));
     Ok((
@@ -489,6 +486,15 @@ fn restartable(record: &Value) -> bool {
 
 /// Restart unfinished local batches from their registered request.
 pub(crate) fn recover_batches(state: &Path) {
+    resume_batches(state, false);
+}
+
+/// Revisit parked batches during the existing claim maintenance pass.
+pub(super) fn recover_waiting_batches(state: &Path) {
+    resume_batches(state, true);
+}
+
+fn resume_batches(state: &Path, waiting_only: bool) {
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
     let Ok(binary) = std::env::current_exe() else {
@@ -501,12 +507,29 @@ pub(crate) fn recover_batches(state: &Path) {
         if !record["batch_steps_file"].is_string()
             || !restartable(&record)
             || crate::lane_admit::awaiting_supervisor(&record)
+            || (waiting_only && record["status"] != "waiting")
         {
             continue;
         }
         let Ok(lock) = crate::writer_control::supervisor_guard(&path) else {
             continue;
         };
+        if record["status"] == "waiting"
+            && record["run_id"].as_str().is_some_and(|run| {
+                chain_record::read_bound::<Vote>(state, run, None).is_ok_and(|row| {
+                    row.is_some_and(|row| {
+                        row.common.state == "waiting"
+                            && row
+                                .detail
+                                .waiting
+                                .iter()
+                                .all(|seat| seat.next_try > chrono::Utc::now())
+                    })
+                })
+            })
+        {
+            continue;
+        }
         let request = path.with_file_name("native-request.json");
         if crate::native_writer_scope::read_verified_request(&record, &request).is_err() {
             continue;

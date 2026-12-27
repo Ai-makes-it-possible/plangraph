@@ -8,6 +8,9 @@ use pg_worker_core::run::chain_record::LandingCi;
 pub enum ReviewAttempt {
     Decided(Review),
     Waiting(String),
+    Running {
+        next_poll: chrono::DateTime<chrono::Utc>,
+    },
 }
 
 /// One method per step type. An `Err` is a failed attempt and carries its reason.
@@ -40,13 +43,6 @@ pub trait StepActions {
     fn bind_review_attempt(&mut self, _step_index: usize, _attempt: u32) {}
     /// Run or resume review without turning deferred admission into a failure.
     fn review_attempt(&mut self, head: &str, stamp: &str) -> Result<ReviewAttempt, String>;
-    /// Read the saved next try when a dispatched review still needs collection.
-    fn review_retry_at(
-        &self,
-        _head: &str,
-    ) -> Result<Option<chrono::DateTime<chrono::Utc>>, String> {
-        Ok(None)
-    }
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String>;
     fn push(&mut self, head: &str, stamp: &str, review: &str) -> Result<Push, String>;
     fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String>;

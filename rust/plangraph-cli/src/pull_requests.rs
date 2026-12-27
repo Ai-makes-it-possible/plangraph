@@ -23,7 +23,7 @@ pub(crate) use listing::merge_queue_commits;
 #[path = "pull_requests_reviews.rs"]
 mod reviews;
 use listing::Pull;
-pub(crate) use reviews::head_sha as record_head;
+pub(crate) use pg_worker_core::run::record_file::head_sha as record_head;
 use reviews::{Reviews, Store};
 
 const USAGE: &str = "usage: plangraph pull-requests [--json] [--out PATH]";

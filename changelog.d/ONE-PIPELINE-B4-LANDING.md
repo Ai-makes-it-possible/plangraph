@@ -7,3 +7,4 @@
 - The landing runner checks the claimant before acquiring epochs, keeps one review attempt while seats can still run, and requires saved turn gates before publishing a recovered head.
 - The queue carries forward prior sends and refuses a completed independent HIGH even before the writer publishes its vote.
 - The settings page names the landing queue's pull request scope and test run cancellation mode.
+- A deferred review releases its writer place, preserves its checked head and resumes on the next eligible pass. Review recovery settles expired launches and reuses a saved verdict across step attempts.

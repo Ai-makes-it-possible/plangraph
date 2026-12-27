@@ -411,16 +411,22 @@ impl Host {
             &writer["fast_checks"]
         };
         let checked = &admitted["review_base"];
-        let batch_pending = batch_review
-            .map(|(_, (step, attempt))| {
-                late_review::batch_pending(&self.reviews, head, step, attempt)
-            })
-            .transpose()?;
-        if let Some(pending) = &batch_pending {
-            if let Some(result) = late_review::recover_batch(&self.state, pending, head, checked)? {
-                return Ok(result);
+        let batch_pending = if let Some((_, (step, attempt))) = batch_review {
+            loop {
+                let pending = late_review::batch_pending(&self.reviews, head, step, attempt)?;
+                if let Some(result) =
+                    late_review::recover_batch(&self.state, &pending, head, checked)?
+                {
+                    return Ok(result);
+                }
+                let next = late_review::batch_pending(&self.reviews, head, step, attempt)?;
+                if next == pending {
+                    break Some(next);
+                }
             }
-        }
+        } else {
+            None
+        };
         let (diff_base, pending) =
             if checked.is_null() && writer["review_base"]["upstream_floor"].is_null() {
                 (
@@ -632,7 +638,7 @@ impl Host {
             let request = json!({"head":head,"run_id":ticket,"launch_ticket":ticket,"writer_run":self.run_id,
                 "changed_paths":batch_paths,"expected_leg":review_override.map(|(leg, _)| leg),"pair":pair,
                 "expected_end":deadline,
-                "writer_families":families,"python_src":self.python_src,"dispatching":false,"review_basis":checked});
+                "writer_families":families,"python_src":self.python_src,"review_basis":checked});
             let Some(output) = late_review::dispatch_batch(&mut command, &pending, request)? else {
                 return recover_dispatch();
             };
@@ -665,7 +671,7 @@ impl Host {
                 // A definitive refusal ends an unstarted dispatch. If a seat exists,
                 // its saved ticket still owns the attempt.
                 let recovered = recover_dispatch()?;
-                if recovered["run_id"] != card["native_review_ticket"] {
+                if recovered["batch_unstarted"] != true {
                     return Ok(recovered);
                 }
                 late_review::settle_batch(&pending, None)?;
@@ -702,7 +708,7 @@ impl Host {
             if let Some(line) = diagnostic {
                 if batch {
                     let recovered = recover_dispatch()?;
-                    if recovered["run_id"] != card["native_review_ticket"] {
+                    if recovered["batch_unstarted"] != true {
                         return Ok(recovered);
                     }
                     late_review::settle_batch(&pending, None)?;

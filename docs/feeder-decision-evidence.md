@@ -31,6 +31,8 @@ candidates recorded under a former computer name share the count and placement h
 the minute probes with the existing local or Keeper `host-ready` evidence.
 The request uses the same CPU, RAM and swap readings as fleet history.
 The feeder reads a bounded regular file and never waits for the collector.
+The run-record reader can identify a head from intact fields when the rest of
+the JSON is damaged, so the landing queue can report unreadable evidence for that head.
 Host load expires after 120 seconds. The existing host-ready limit is 600 seconds
 from the original sweep, covering both the 60-second sweep interval and the
 60-second publication interval. Future timestamps are refused. The chooser

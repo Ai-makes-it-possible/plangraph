@@ -83,6 +83,9 @@ impl ClaimWatch {
                         eprintln!("batch claim alarm for {run}: {error}");
                     }
                 }
+                if !stopping.load(Ordering::Acquire) {
+                    super::batch_steps::recover_waiting_batches(&state);
+                }
                 thread::park_timeout(Duration::from_secs(30));
             }
         });

@@ -611,6 +611,10 @@ impl Driver for Host {
     }
     /// Provision a new batch's hooks and finish build admission before opening a writer turn.
     fn prepare_turn(&mut self, record: &mut Value) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        if record["batch_turn_intent"].is_object() {
+            record["batch_turn_intent"]["log_offset"] = json!(session::turn_log_offset(self)?);
+        }
         // The batch worktree step already saved admission before dispatching its first turn.
         if record["batch_steps_file"].is_string()
             && record["writer_turns"].as_array().is_none_or(Vec::is_empty)

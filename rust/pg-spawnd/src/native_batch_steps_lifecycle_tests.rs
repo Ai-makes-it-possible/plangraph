@@ -466,3 +466,41 @@ fn a_stop_after_writer_completion_reuses_the_original_turn() {
     assert_eq!(written.session, "fixture-original-turn");
     assert!(!root.path().join("turn-count").exists());
 }
+
+#[test]
+fn a_follow_up_saved_before_launch_ignores_the_previous_completion() {
+    let (root, run, tools) = fixture();
+    let repo = root.path().join("repo");
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    let args = args(&run, &repo, &root.path().join("brief.md"), &base);
+    fs::write(
+        run.join("native.log"),
+        format!("native writer launching Codex\n{{\"type\":\"thread.started\",\"thread_id\":\"{SESSION}\"}}\n{{\"type\":\"turn.completed\"}}\n"),
+    ).unwrap();
+    let record = json!({"run_id":"run-fixture","status":"running","host":"fixture",
+        "writer_turns":[{"guard_passed":true}, {}],
+        "batch_turn_intent":{"step":"write","from":base,"session":SESSION,
+            "log_offset":0,"launch_marker":true,"writer_turn":0,"follow_up_turn":1,
+            "follow_up":"Port the fixture to Rust."}});
+    let mut actions = Actions::new(
+        host(root.path(), &run, &repo, &tools),
+        record,
+        services(root.path(), &run, &tools, &base),
+        &args,
+        "lane/fixture".into(),
+    );
+    let _stand_in = crate::native_writer_host::test_seam::install(Some(node("turn_stand_in")));
+    actions.host.prepare_turn(&mut actions.record).unwrap();
+    actions.record["batch_turn_intent"]["writer_turn"] = json!(1);
+    actions.host.save(&actions.record).unwrap();
+    actions.claim(&args.items).unwrap();
+    seed_write_admission(root.path(), &run, &base);
+    assert_eq!(
+        actions.write(repo.to_str().unwrap(), "").unwrap().session,
+        SESSION
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join("turn-prompt")).unwrap(),
+        "Port the fixture to Rust."
+    );
+}

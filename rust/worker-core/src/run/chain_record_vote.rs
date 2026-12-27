@@ -21,6 +21,15 @@ impl Witness {
 }
 
 impl Vote {
+    /// An accepted batch receipt needs serving evidence from every seat.
+    pub fn witnessed_acceptance(&self) -> bool {
+        !self.seats.is_empty()
+            && self
+                .seats
+                .iter()
+                .all(|seat| self.counting_witness(seat, true).is_some())
+    }
+
     /// A bound seat may supply a positive vote only with an eligible serving witness.
     pub fn counting_witness(&self, seat: &Seat, allow_cli_reported: bool) -> Option<Witness> {
         if self.writer_families.is_empty()
@@ -86,7 +95,7 @@ impl Step for Vote {
                         && self
                             .seats
                             .iter()
-                            .all(|seat| self.counting_witness(seat, true).is_some())
+                            .all(|seat| seat.verdict == "ACCEPT" && seat.high == 0)
                 }
                 "request_changes" => {
                     self.waiting.is_empty()
@@ -120,7 +129,11 @@ pub fn review_vote(state: &Path, writer: &Value) -> io::Result<Option<Receipt<Vo
     let head = writer["final_head"]
         .as_str()
         .or(writer["head_sha"].as_str());
-    let vote = vote.filter(|vote| !vote.detail.writer_families.is_empty());
+    // Old votes can be read and superseded, but an acceptance needs evidence for every seat.
+    let vote = vote.filter(|vote| {
+        !vote.detail.writer_families.is_empty()
+            && (vote.common.state != "accepted" || vote.detail.witnessed_acceptance())
+    });
     if vote.as_ref().is_some_and(|vote| match head {
         Some(head) => vote.detail.head != head,
         None => owner.is_none(),

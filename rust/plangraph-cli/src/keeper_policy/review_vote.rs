@@ -26,9 +26,11 @@ pub(crate) struct Request {
 
 impl Request {
     /// Give legacy runs to the existing reader and name any chain refusal.
-    pub(crate) fn read(self) -> Value {
-        self.read_seats().unwrap_or_else(|error| {
-            json!({"reason": format!("review requires a readable accepted chain vote: {error}")})
+    pub(crate) fn read(self) -> io::Result<Value> {
+        self.read_seats().map_err(|error| {
+            io::Error::other(format!(
+                "review requires a readable accepted chain vote: {error}"
+            ))
         })
     }
 
@@ -103,6 +105,7 @@ impl Request {
                         state,
                         head,
                         &row.detail.writer_families,
+                        &|| pg_worker_core::writer_families::python_command(None),
                     )?
                     .is_some())
             {

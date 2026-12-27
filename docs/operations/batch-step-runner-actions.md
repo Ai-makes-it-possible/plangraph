@@ -8,10 +8,12 @@ The `claim` step verifies `chain/admission.json` and the current epochs before w
 
 The local adapter supplies a monotonic cutoff for registration, including replays.
 An absent, unreadable or expired cutoff refuses the request before checking lanes or taking grants.
+Direct registration fixtures sample the same local monotonic clock for each launch.
 
-Direct `batch-steps` calls refuse a launch registration whose starter still owns the run.
-
-Standalone runs keep the original held-claim checkpoint format and verify every granted epoch with Keeper before saving it, including when the request key replays an earlier response. If a standalone checkpoint write fails, the runner returns its new grants before reporting the failure. A resume with caller-supplied batch epochs is refused. Once its matching local admission is released, the run record ends with the refusal reason.
+Direct `batch-steps` calls require the launcher admission receipt and refuse a
+registration whose starter still owns the run. A resume with caller-supplied
+batch epochs is refused. Once its matching local admission is released, the
+run record ends with the refusal reason.
 
 The worktree step checks the 5 GB native writer floor before and after creation. It verifies and reuses an existing registered detached worktree, including after interruption before the worktree step was saved. It records the intended head before reserving the lane on the forge with an absence lease and the base's green receipt, and reuses that reservation when the forge still advertises both.
 Reservation reads Git's porcelain report to confirm creation. Routine lane publication pushes the accepted head and receipt atomically. For claims acquired at launch, the runner checks Keeper directly before reserving or pushing a branch, creating its pull request, and storing the merge queue handover. A refusal ends the step with Keeper's reason.
@@ -26,8 +28,10 @@ step retries publication from the saved turn when the checkout still matches.
 Each follow-up has its own saved turn. Recovery requires the Git configuration gate result for the completed turn before publishing its head.
 
 Before a review, the runner requires the exact-head fast-check stamp and records the review basis.
-A move before dispatch defers review and the next scheduled poll refreshes the
-same head's checks. Once a reviewer has started, the runner collects its answer
+A base conflict, unavailable review seat or Keeper outage stores the wait and
+releases the writer place without spending a review attempt. Claim maintenance
+reopens a due batch when a writer place is available. A move before dispatch
+refreshes the same head's checks on the next pass. Once a reviewer has started, the runner collects its answer
 for the exact head and the originally checked basis. The group's earliest seat
 deadline applies to a completed response, whether printed or recovered.
 A rejection proceeds to
@@ -35,10 +39,10 @@ fixes. An acceptance on a stale basis triggers fresh checks before another seat
 is requested.
 The batch runner saves one launch ticket before dispatch and resumes from it
 across retries and restarts. The receipt binds the checked basis and deadline.
-The attempt owns the head until all its seats are terminal, even after the
-deadline. The runner records a late completion before starting a retry within
-the review attempt limit. Recovery can reuse a saved verdict while run records
-are unavailable. Review artifacts use the reader's run ID, so
+The attempt owns the head until all its started seats are terminal. A ticket
+with no reader expires at its deadline. The runner records an expired attempt
+or late completion before starting one retry. Recovery can reuse a saved
+verdict from a prior ticket while run records are unavailable. Review artifacts use the reader's run ID, so
 an acceptance continues to cite its own review after checks are refreshed.
 A launch error ends the attempt immediately when the launcher could not start.
 A head that needs a split review fails the batch with an explicit reason,

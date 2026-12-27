@@ -254,6 +254,16 @@ pub(super) fn execute_with_disk_guard(
     result
 }
 
+/// Capture the start of a batch turn's own log interval.
+#[cfg(target_os = "linux")]
+pub(super) fn turn_log_offset(host: &Host) -> Result<u64, String> {
+    match fs::metadata(host.record_path.with_file_name("native.log")) {
+        Ok(metadata) => Ok(metadata.len()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 /// Recover a completed or interrupted harness turn only from this attempt's log interval.
 #[cfg(target_os = "linux")]
 pub(super) fn recover_turn(

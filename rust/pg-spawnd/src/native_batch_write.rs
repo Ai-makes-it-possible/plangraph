@@ -71,12 +71,7 @@ impl Actions {
                     return Err(pg_spawnd::step_runner::BATCH_REVIEW_TOO_LARGE.into());
                 }
             }
-            let log = self.host.record_path.with_file_name("native.log");
-            let offset = match std::fs::metadata(log) {
-                Ok(metadata) => metadata.len(),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
-                Err(error) => return Err(error.to_string()),
-            };
+            let offset = super::super::session::turn_log_offset(&self.host)?;
             self.record["batch_turn_intent"] = json!({"step":step,"from":from,"session":session,"log_offset":offset,"launch_marker":true});
             if let Some(follow_up) = &follow_up {
                 self.record["batch_turn_intent"]["follow_up"] = json!(follow_up);
@@ -227,8 +222,18 @@ impl Actions {
     ) -> Result<(), String> {
         let state = &self.host.state;
         let run = &self.host.run_id;
+        let admission = self.admitted_common()?;
         let previous = chain_record::read_bound::<Write>(state, run, None)
             .map_err(|error| error.to_string())?;
+        if previous.as_ref().is_some_and(|row| {
+            row.common.batch_id != admission.batch_id
+                || row.common.repository != admission.repository
+                || row.common.items != admission.items
+        }) {
+            return Err(
+                "write receipt differs from the admitted batch, repository or roster".into(),
+            );
+        }
         if previous.as_ref().is_some_and(|row| {
             row.common.state == status
                 && row.common.reason.as_deref() == reason
@@ -236,23 +241,8 @@ impl Actions {
         }) {
             return Ok(());
         }
-        let mut common = if let Some(row) = previous {
-            row.common
-        } else {
-            let mut row = chain_record::read_bound::<Admission>(state, run, None)
-                .map_err(|error| error.to_string())?
-                .ok_or("write receipt requires launcher admission")?;
-            if row.common.state != "admitted" {
-                return Err("chain admission is not admitted".into());
-            }
-            row.common.attempt = 0;
-            row.common
-        };
-        if common.repository != self.services.repo
-            || !common.items.iter().map(|item| &item.key).eq(&self.items)
-        {
-            return Err("write receipt differs from the admitted repository or roster".into());
-        }
+        let mut common = admission;
+        common.attempt = previous.map_or(0, |row| row.common.attempt);
         common.attempt = common
             .attempt
             .checked_add(1)
@@ -261,5 +251,20 @@ impl Actions {
         common.state = status.into();
         common.reason = reason.map(str::to_owned);
         chain_record::write(state, &Receipt { common, detail }).map_err(|error| error.to_string())
+    }
+
+    pub(super) fn admitted_common(&self) -> Result<chain_record::Common, String> {
+        let admission =
+            chain_record::read_bound::<Admission>(&self.host.state, &self.host.run_id, None)
+                .map_err(|error| error.to_string())?
+                .ok_or("launcher admission missing")?;
+        let common = admission.common;
+        if common.state != "admitted"
+            || common.repository != self.services.repo
+            || !common.items.iter().map(|item| &item.key).eq(&self.items)
+        {
+            return Err("launcher admission differs from the active repository or roster".into());
+        }
+        Ok(common)
     }
 }

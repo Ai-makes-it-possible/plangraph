@@ -35,30 +35,37 @@ pub(crate) fn dispatch_batch(
     pending: &Path,
     mut request: Value,
 ) -> Result<Option<Output>, String> {
-    save_pending(pending, &request)?;
     request["dispatching"] = json!(true);
     save_pending(pending, &request)?;
     let left = Duration::from_secs_f64((batch_deadline(&request)? - now()).max(0.0));
     match pg_worker_core::host_command::capture_with_environment(command.stdin(Stdio::null()), left)
     {
         Ok(output) => Ok(Some(output)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            settle_batch(pending, None)?;
-            Err(format!("cannot launch review CLI: {error}"))
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            request["expected_end"] = json!(now());
+            request["launch_error"] = json!(format!("cannot launch review CLI: {error}"));
+            save_pending(pending, &request)?;
+            Ok(None)
         }
         Err(_) => Ok(None),
     }
 }
 
-/// A pending launch keeps ownership of its head across step attempts.
+/// A pending launch keeps ownership of its head across step attempts. Its settlement
+/// belongs to the attempt that consumed it, even when the ticket's filename is older.
 pub(crate) fn batch_pending(
     dir: &Path,
     head: &str,
     step: usize,
     attempt: u32,
 ) -> Result<std::path::PathBuf, String> {
-    let prefix = format!("late-review-{head}-step-");
-    let current = dir.join(format!("{prefix}{step}-attempt-{attempt}.json"));
+    let prefix = format!("late-review-{head}-step-{step}-attempt-");
+    let current = dir.join(format!("{prefix}{attempt}.json"));
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(current),
@@ -68,23 +75,28 @@ pub(crate) fn batch_pending(
     for entry in entries {
         let entry = entry.map_err(|error| error.to_string())?;
         let name = entry.file_name();
-        let other = name
-            .to_str()
-            .and_then(|name| name.strip_prefix(&prefix))
-            .and_then(|name| name.strip_suffix(".json"))
-            .and_then(|name| name.split_once("-attempt-"))
-            .and_then(|(step, attempt)| {
-                Some((step.parse::<usize>().ok()?, attempt.parse::<u32>().ok()?))
-            });
-        if let Some(order) = other {
-            previous.push((order, entry.path()));
+        let Some(name) = name.to_str().and_then(|name| name.strip_prefix(&prefix)) else {
+            continue;
+        };
+        let ready = name.ends_with(".ready.json");
+        let ticket_attempt = name
+            .strip_suffix(if ready { ".ready.json" } else { ".json" })
+            .and_then(|name| name.parse::<u32>().ok());
+        let Some(ticket_attempt) = ticket_attempt.filter(|ticket| *ticket <= attempt) else {
+            continue;
+        };
+        if !ready
+            || ticket_attempt == attempt
+            || read_pending(&entry.path())?
+                .is_some_and(|row| row["batch_review_attempt"] == attempt)
+        {
+            previous.push(ticket_attempt);
         }
     }
-    previous.sort_by_key(|(order, _)| *order);
     Ok(previous
         .into_iter()
-        .next()
-        .map_or(current, |(_, path)| path))
+        .min()
+        .map_or(current, |ticket| dir.join(format!("{prefix}{ticket}.json"))))
 }
 
 fn read_pending(path: &Path) -> Result<Option<Value>, String> {
@@ -163,10 +175,13 @@ pub(crate) fn recover_batch(
     let saved_pending = match read_pending(pending) {
         Ok(saved) => saved,
         Err(_)
-            if saved_ready
-                .as_ref()
-                .is_some_and(|result| result["review_basis"].is_object()) =>
+            if saved_ready.as_ref().is_some_and(|result| {
+                result["head"] == head
+                    && &result["review_basis"] == basis
+                    && result["review_basis"].is_object()
+            }) =>
         {
+            remove(pending)?;
             None
         }
         Err(error) => return Err(error),
@@ -202,8 +217,27 @@ pub(crate) fn recover_batch(
                 return Ok(None);
             }
             let mut bound = request.clone();
-            if let Err(error) = bind_launch(state, &mut bound) {
-                return Ok(Some(batch_wait(&request, head, &error)));
+            match bind_launch(state, &mut bound) {
+                Ok(true) => {}
+                Ok(false) if now() >= batch_deadline(&request)? => {
+                    let reason = request["launch_error"]
+                        .as_str()
+                        .unwrap_or("review deadline exceeded: no reader started");
+                    let mut result = failed(&request, reason);
+                    result["batch_review_receipt"] = json!(pending);
+                    result["batch_unstarted"] = json!(true);
+                    return Ok(Some(result));
+                }
+                Ok(false) => {
+                    let mut result = batch_wait(
+                        &request,
+                        head,
+                        "no reader record for the saved launch ticket",
+                    );
+                    result["batch_unstarted"] = json!(true);
+                    return Ok(Some(result));
+                }
+                Err(error) => return Ok(Some(batch_wait(&request, head, &error))),
             }
             request = bound;
             if let Err(error) = save_pending(pending, &request) {
@@ -319,7 +353,7 @@ fn require_batch_basis(receipt: &Value) -> Result<(), String> {
 }
 
 /// Locate a launch by the ticket written before the dispatch command was invoked.
-fn bind_launch(state: &Path, request: &mut Value) -> Result<(), String> {
+fn bind_launch(state: &Path, request: &mut Value) -> Result<bool, String> {
     let (ticket, head, writer) = (
         request["launch_ticket"].clone(),
         request["head"].clone(),
@@ -333,9 +367,9 @@ fn bind_launch(state: &Path, request: &mut Value) -> Result<(), String> {
                 && record["native_writer_run"] == writer
                 && record["native_review_ticket"] == ticket
         });
-    let seat = seats
-        .next()
-        .ok_or("no reader record for the saved launch ticket")?;
+    let Some(seat) = seats.next() else {
+        return Ok(false);
+    };
     let id = seat["run_id"]
         .as_str()
         .filter(|id| valid_run_id(id))
@@ -369,7 +403,7 @@ fn bind_launch(state: &Path, request: &mut Value) -> Result<(), String> {
     };
     request["group"] = group;
     request["launch_ticket"] = Value::Null;
-    Ok(())
+    Ok(true)
 }
 
 fn batch_deadline(request: &Value) -> Result<f64, String> {

@@ -202,7 +202,12 @@ pub(super) fn refusal_times(
     }
     previous
         .into_iter()
-        .filter(|prior| unreadable && !rows.iter().any(|row| row["pr"] == prior["pr"]))
+        .filter(|prior| {
+            unreadable
+                && !rows
+                    .iter()
+                    .any(|row| row["pr"] == prior["pr"] && row["head"].is_string())
+        })
         .filter_map(|prior| {
             let at = prior["refusal_since"]["queued-before"].as_i64()?;
             Some(serde_json::json!({"pr":prior["pr"], "head":prior["head"],

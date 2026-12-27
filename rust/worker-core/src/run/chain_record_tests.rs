@@ -91,3 +91,38 @@ fn a_legacy_chain_vote_keeps_its_receipt_format() {
         "host":"fixture","origin_receipt":true,"final_head":head});
     assert!(review_vote(target.path(), &writer).unwrap().is_none());
 }
+
+#[test]
+fn an_old_vote_without_witnesses_is_readable_and_replaceable() {
+    let state = tempfile::tempdir().unwrap();
+    let head = "a".repeat(40);
+    let base = "b".repeat(40);
+    let value = serde_json::json!({
+        "schema":1,"batch_id":"fixture","writer_run_id":"run-fixture",
+        "repository":"fixture/repo","items":[{"key":"fixture:ONE","revision":"r1"}],
+        "time":"2026-12-26T14:00:00Z","attempt":1,"state":"accepted",
+        "head":head,"basis":{"head":head,"base":base},"waiting":[],"writer_families":["openai"],
+        "seats":[{"computer":"fixture","run_id":"run-seat","served_family":"anthropic",
+            "served_model":"claude-sonnet-5-6","from":base,"through":head,"verdict":"ACCEPT",
+            "high":0,"med":0,"low":0,"guarded_paths":""}]
+    });
+    let path = directory(state.path(), "run-fixture")
+        .unwrap()
+        .join(Vote::FILE);
+    record_io::atomic_write_private(&path, value.to_string().as_bytes()).unwrap();
+    let mut receipt = read_bound::<Vote>(state.path(), "run-fixture", None)
+        .unwrap()
+        .unwrap();
+    assert!(receipt
+        .detail
+        .counting_witness(&receipt.detail.seats[0], true)
+        .is_none());
+    let writer = serde_json::json!({"run_id":"run-fixture","role":"implement","final_head":head});
+    assert!(review_vote(state.path(), &writer).unwrap().is_none());
+    receipt.common.attempt += 1;
+    receipt
+        .detail
+        .witnesses
+        .insert("run-seat".into(), Witness::Witnessed);
+    write(state.path(), &receipt).unwrap();
+}

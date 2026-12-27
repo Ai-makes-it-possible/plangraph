@@ -115,6 +115,91 @@ fn batch_review_reads_only_its_attempt_and_requires_its_basis() {
     }
 }
 
+#[test]
+fn batch_restart_finds_an_earlier_ticket_settled_for_this_attempt() {
+    let dir = tempfile::tempdir().unwrap();
+    let basis = json!({"head":"abc","base":"def"});
+    let old = batch_pending(dir.path(), "abc", 4, 1).unwrap();
+    save_pending(&old, &json!({"head":"abc","review_basis":basis})).unwrap();
+    assert_eq!(batch_pending(dir.path(), "abc", 4, 2).unwrap(), old);
+    let verdict = json!({"head":"abc","run_id":"run-fixture","verdict":"ACCEPT",
+        "review_basis":basis,"batch_review_attempt":2});
+    settle_batch(&old, Some(&verdict)).unwrap();
+    assert_eq!(batch_pending(dir.path(), "abc", 4, 2).unwrap(), old);
+    assert_ne!(batch_pending(dir.path(), "abc", 4, 3).unwrap(), old);
+}
+
+#[test]
+fn batch_restart_can_settle_a_saved_verdict_with_an_unreadable_pending_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let pending = dir.path().join("review-receipt.json");
+    let basis = json!({"head":"abc","base":"def"});
+    let verdict =
+        json!({"head":"abc","run_id":"run-fixture","verdict":"ACCEPT","review_basis":basis});
+    settle_batch(&pending, Some(&verdict)).unwrap();
+    fs::write(&pending, b"{").unwrap();
+    let result = recover_batch(dir.path(), &pending, "abc", &basis)
+        .unwrap()
+        .unwrap();
+    assert_eq!(result["verdict"], "ACCEPT");
+    settle_batch(&pending, Some(&result)).unwrap();
+    assert!(!pending.exists());
+}
+
+#[test]
+fn unstarted_dispatch_expires_but_a_bound_reader_keeps_ownership() {
+    let dir = tempfile::tempdir().unwrap();
+    let pending = dir.path().join("review-receipt.json");
+    let basis = json!({"head":"abc","base":"def"});
+    let mut ticket = json!({"head":"abc","run_id":"ticket","launch_ticket":"ticket",
+        "writer_run":"run-writer","dispatching":true,"expected_end":now()+60.0,
+        "review_basis":basis});
+    let recover = || {
+        recover_batch(dir.path(), &pending, "abc", &basis)
+            .unwrap()
+            .unwrap()
+    };
+    save_pending(&pending, &ticket).unwrap();
+    assert_eq!(recover()["status"], "review_running");
+    assert_eq!(recover()["batch_unstarted"], true);
+    ticket["expected_end"] = json!(now() - 1.0);
+    save_pending(&pending, &ticket).unwrap();
+    assert_eq!(recover()["status"], "review_failed");
+    save_pending(
+        &dir.path().join("runs/run-reader/record.json"),
+        &json!({"role":"review","head_sha":"abc","run_id":"run-reader","status":"running",
+            "native_writer_run":"run-writer","native_review_ticket":"ticket"}),
+    )
+    .unwrap();
+    assert_eq!(recover()["run_id"], "run-reader");
+    assert_eq!(recover()["status"], "review_running");
+    assert!(recover()["batch_unstarted"].is_null());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_permission_denied_launch_can_finish_and_use_the_next_attempt() {
+    let dir = tempfile::tempdir().unwrap();
+    let pending = batch_pending(dir.path(), "abc", 4, 1).unwrap();
+    let basis = json!({"head":"abc","base":"def"});
+    let ticket = json!({"head":"abc","run_id":"ticket","launch_ticket":"ticket",
+        "writer_run":"run-writer","expected_end":now()+60.0,"review_basis":basis});
+    let mut command = Command::new(dir.path());
+    assert!(dispatch_batch(&mut command, &pending, ticket)
+        .unwrap()
+        .is_none());
+    let result = recover_batch(dir.path(), &pending, "abc", &basis)
+        .unwrap()
+        .unwrap();
+    assert_eq!(result["status"], "review_failed");
+    assert!(result["reason"]
+        .as_str()
+        .unwrap()
+        .contains("Permission denied"));
+    settle_batch(&pending, Some(&result)).unwrap();
+    assert_ne!(batch_pending(dir.path(), "abc", 4, 2).unwrap(), pending);
+}
+
 /// An existing artifact supplies the bytes even when another staged write would fail.
 #[test]
 fn published_batch_artifact_survives_a_staging_failure() {

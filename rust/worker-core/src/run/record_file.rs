@@ -1,4 +1,5 @@
 //! The bounded reader of one run record file, shared by the MCP service and the admission guard.
+use serde::de::{Deserializer as _, MapAccess, Visitor};
 use serde_json::Value;
 use std::{io::Read, path::Path};
 
@@ -71,4 +72,28 @@ pub fn read_bytes(path: &Path) -> Result<Vec<u8>, ReadError> {
         return Err(ReadError::Invalid);
     }
     Ok(bytes)
+}
+
+/// The top-level `head_sha` of a record, also of one that is damaged after it.
+pub fn head_sha(bytes: &[u8]) -> Option<String> {
+    struct Record<'a>(&'a mut Option<String>);
+    impl<'de> Visitor<'de> for Record<'_> {
+        type Value = ();
+        fn expecting(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            out.write_str("a run record")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+            while let Some(key) = map.next_key::<String>()? {
+                let value = map.next_value::<Value>()?;
+                if key == "head_sha" {
+                    *self.0 = value.as_str().map(str::to_owned);
+                }
+            }
+            Ok(())
+        }
+    }
+    let mut head = None;
+    // The error of a damaged record comes after the fields that are whole.
+    let _ = serde_json::Deserializer::from_slice(bytes).deserialize_map(Record(&mut head));
+    head
 }

@@ -121,9 +121,27 @@ fn native_batch_checked_head_reaches_review_and_vote() {
         "accept",
         |actions| {
             let (head, _, stamp) = first_head(actions);
+            let write = actions
+                .host
+                .record_path
+                .parent()
+                .unwrap()
+                .join("chain/write.json");
+            fs::remove_file(&write).unwrap();
+            let pg = actions.host.state.join("tools/pg");
+            let available = fs::read(&pg).unwrap();
+            write_private_executable(
+                &pg,
+                "#!/bin/sh\nprintf '%s' 'keeper unreachable' >&2\nexit 1\n",
+            );
+            assert!(matches!(
+                actions.review_attempt(&head, &stamp).unwrap(),
+                ReviewAttempt::Waiting(_)
+            ));
+            write_private_executable(&pg, available);
             let accepted = decided(actions.review_attempt(&head, &stamp).unwrap());
             assert!(matches!(accepted.verdict, Verdict::Accept));
-            check_vote(actions, &head, 1);
+            check_vote(actions, &head, 2);
         },
     );
 }
@@ -210,7 +228,7 @@ fn native_batch_keeps_rejection_when_main_moves() {
             let (head, _, stamp) = first_head(actions);
             assert!(matches!(
                 actions.review_attempt(&head, &stamp).unwrap(),
-                ReviewAttempt::Waiting(_)
+                ReviewAttempt::Running { .. }
             ));
             let moved = git(&actions.host.cwd, &["rev-parse", "HEAD"]);
             git(
@@ -243,13 +261,13 @@ fn native_batch_keeps_old_acceptance_and_rechecks_the_moved_base() {
             let original = actions.record["review_base"].clone();
             assert!(matches!(
                 actions.review_attempt(&head, &stamp).unwrap(),
-                ReviewAttempt::Waiting(_)
+                ReviewAttempt::Running { .. }
             ));
             let moved = move_main(actions);
             complete_review(&actions.host.state, "run-accepted");
             assert!(matches!(
                 actions.review_attempt(&head, &stamp),
-                Err(reason) if reason.starts_with("base_stale:")
+                Ok(ReviewAttempt::Waiting(reason)) if reason.starts_with("base_stale:")
             ));
             check_vote(actions, &head, 2);
             assert_eq!(
@@ -276,7 +294,7 @@ fn batch_review_restart_with_a_stale_vote_needs_a_reader_of_the_refreshed_basis(
             actions.bind_review_attempt(4, 1);
             assert!(matches!(
                 actions.review_attempt(&head, &stamp).unwrap(),
-                ReviewAttempt::Waiting(_)
+                ReviewAttempt::Running { .. }
             ));
             let state = actions.host.state.clone();
             let mut stale = chain_record::read::<chain_record::Vote>(&state, "run-fixture")
@@ -340,7 +358,7 @@ fn native_batch_pending_seat_takes_priority_over_old_invalid_result() {
             let (head, _, stamp) = first_head(actions);
             assert!(matches!(
                 actions.review_attempt(&head, &stamp).unwrap(),
-                ReviewAttempt::Waiting(_)
+                ReviewAttempt::Running { .. }
             ));
             let pending = fs::read_dir(&actions.host.reviews)
                 .unwrap()
@@ -365,7 +383,7 @@ fn native_batch_pending_seat_takes_priority_over_old_invalid_result() {
             .unwrap();
             assert!(matches!(
                 actions.review_attempt(&head, &stamp).unwrap(),
-                ReviewAttempt::Waiting(_)
+                ReviewAttempt::Running { .. }
             ));
             assert!(pending.exists());
             complete_review(&actions.host.state, "run-accepted");
@@ -620,6 +638,7 @@ fn decided(review: ReviewAttempt) -> Review {
     match review {
         ReviewAttempt::Decided(result) => result,
         ReviewAttempt::Waiting(reason) => panic!("review waited: {reason}"),
+        ReviewAttempt::Running { .. } => panic!("review is still running"),
     }
 }
 

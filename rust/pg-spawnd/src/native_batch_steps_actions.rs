@@ -297,6 +297,16 @@ impl Actions {
     }
 
     fn activate(&mut self) -> Result<(), String> {
+        let _place = if self.record["writer_place_released"] == true {
+            let lock = crate::state::writer_admission_lock(&self.host.state)
+                .map_err(|error| error.to_string())?;
+            if !crate::native_writer_policy::resume_place(&self.host.state, &self.record)? {
+                return Err("no_writer_place: waiting batch".into());
+            }
+            Some(lock)
+        } else {
+            None
+        };
         native_writer::clear_ended(&mut self.record, native_writer::SAVED_REOPEN_FIELDS);
         commands::mark_process(&mut self.record);
         self.record["batch_steps_file"] = json!(self.steps);
@@ -429,15 +439,12 @@ impl StepActions for Actions {
     }
 
     /// Look up the polling time for the pending seat in the saved batch vote.
-    fn review_retry_at(&self, head: &str) -> Result<Option<chrono::DateTime<chrono::Utc>>, String> {
-        self.batch_review_retry_at(head)
-    }
-
     /// Keep a deferred writer available for batch-steps to reopen.
     fn finish_waiting(&mut self, reason: &str) -> Result<(), String> {
         self.record["status"] = json!("waiting");
         self.record["reason"] = json!(reason);
         self.record["pid"] = Value::Null;
+        self.record["writer_place_released"] = json!(true);
         self.host.save(&self.record)
     }
 

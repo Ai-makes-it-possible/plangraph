@@ -44,7 +44,8 @@ fn keeper_skips_a_writer_without_a_vote() {
         "state":state,"runs":["run-empty"],"key":"demo:ONE","head":"a".repeat(40),"records":[]
     }))
     .unwrap()
-    .read();
+    .read()
+    .unwrap();
     assert!(result.is_null(), "{result}");
 }
 
@@ -93,8 +94,8 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
         .unwrap();
     assert!(votes.counting);
     assert!(!votes.high);
-    assert_eq!(keeper(&head)[0]["run_id"], "run-review");
-    assert_eq!(keeper(&head)[0]["witness_kind"], "witnessed");
+    assert_eq!(keeper(&head).unwrap()[0]["run_id"], "run-review");
+    assert_eq!(keeper(&head).unwrap()[0]["witness_kind"], "witnessed");
     assert!(
         read(&state, "Demo/Repo")
             .unwrap()
@@ -116,9 +117,10 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
         "state":state,"runs":["run-empty", "run-review"],"key":"demo:ONE","head":head
     }))
     .unwrap()
-    .read();
-    assert_eq!(keeper_with_empty, keeper(&head));
-    assert!(keeper(&base).is_null());
+    .read()
+    .unwrap();
+    assert_eq!(keeper_with_empty, keeper(&head).unwrap());
+    assert!(keeper(&base).unwrap().is_null());
     for broken in [
         json!({"schema":2}),
         json!({"head":base}),
@@ -133,9 +135,9 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
         fs::write(run.join("chain/vote.json"), invalid.to_string()).unwrap();
         let queue = read(&state, "demo/repo").unwrap();
         assert!(queue.damaged.contains(&head));
-        assert!(keeper(&head)["reason"]
-            .as_str()
-            .unwrap()
+        assert!(keeper(&head)
+            .unwrap_err()
+            .to_string()
             .contains("accepted chain vote"));
     }
     let mut invalid = receipt.clone();
@@ -144,9 +146,9 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
     );
     fs::write(run.join("chain/vote.json"), invalid.to_string()).unwrap();
     assert!(read(&state, "demo/repo").unwrap().damaged.contains(&head));
-    assert!(keeper(&head)["reason"]
-        .as_str()
-        .unwrap()
+    assert!(keeper(&head)
+        .unwrap_err()
+        .to_string()
         .contains("accepted chain vote"));
 
     fs::write(
@@ -160,9 +162,9 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
     .unwrap();
     fs::write(run.join("chain/vote.json"), receipt.to_string()).unwrap();
     assert!(read(&state, "demo/repo").unwrap().damaged.contains(&head));
-    assert!(keeper(&head)["reason"]
-        .as_str()
-        .unwrap()
+    assert!(keeper(&head)
+        .unwrap_err()
+        .to_string()
         .contains("accepted chain vote"));
     fs::remove_file(run.join("chain/vote.json")).unwrap();
     fs::write(
@@ -185,7 +187,7 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
         .unwrap()
         .reviews
         .contains_key(&head));
-    assert_eq!(keeper(&head)[0]["run_id"], "run-review");
+    assert_eq!(keeper(&head).unwrap()[0]["run_id"], "run-review");
 }
 
 /// The independent HIGH survives receipt import, and a raw batch seat cannot vote.
@@ -284,22 +286,22 @@ fn keeper_chain_vote_binds_each_citation_and_witness() {
         "state":state,"runs":[id],"key":"demo:ONE","head":head,"allow_cli_reported":allow_cli_reported
     })).unwrap().read()
     };
-    let first = keeper("run-first", false);
+    let first = keeper("run-first", false).unwrap();
     assert_eq!(first.as_array().unwrap().len(), 1);
     assert_eq!(first[0]["run_id"], "run-first");
-    assert!(keeper("run-unaccepted", true)["reason"]
-        .as_str()
-        .unwrap()
+    assert!(keeper("run-unaccepted", true)
+        .unwrap_err()
+        .to_string()
         .contains("accepted chain vote"));
-    assert!(keeper("run-second", false)["reason"]
-        .as_str()
-        .unwrap()
+    assert!(keeper("run-second", false)
+        .unwrap_err()
+        .to_string()
         .contains("accepted chain vote"));
-    let second = keeper("run-second", true);
+    let second = keeper("run-second", true).unwrap();
     assert_eq!(second.as_array().unwrap().len(), 1);
     assert_eq!(second[0]["run_id"], "run-second");
     assert_eq!(second[0]["witness_kind"], "cli_reported");
-    assert_eq!(keeper("run-writer", false), first);
+    assert_eq!(keeper("run-writer", false).unwrap(), first);
 }
 
 /// Store one run in the local fixture mirror.
