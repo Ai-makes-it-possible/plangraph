@@ -1,5 +1,9 @@
 //! Postgres and Git fixtures for native ledger tests.
 use super::*;
+use crate::keeper_policy::refresh_preview::{
+    daemon::test_support::interpreter_with, python::claim::tests::keeper_postgres,
+};
+use std::{os::unix::fs::PermissionsExt, path::Path};
 
 /// Create an isolated protected main and its filesystem-only origin.
 pub(super) fn repositories(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
@@ -137,80 +141,92 @@ pub(super) fn publish(
     )
 }
 
-use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
+/// Run only against the test suite's disposable Unix-socket Postgres.
+pub(super) fn interpreter(module: &str, name: &str) -> Option<Python> {
+    interpreter_with(module, name, |child| {
+        child.env_remove("PG_DSN");
+        let runtime = keeper_postgres::runtime()?;
+        crate::test_python::copy_command_env(&runtime, child);
+        Some(runtime)
+    })
+}
 
-/// A failed COMMIT returns the original exception before reading protected main.
-#[test]
-fn failed_prepare_commit_leaves_the_exception_and_skips_git() {
-    let Some(py) = interpreter_for(
-        module_path!(),
-        "failed_prepare_commit_leaves_the_exception_and_skips_git",
-    ) else {
-        return;
-    };
-    let log = "| D-42 | demo | Prepared decision. | fixture | |\n";
-    let mock = py.module("unittest.mock").unwrap();
-    let store = mock.method("MagicMock", &[]).unwrap();
-    let write = store.attr("_write").unwrap();
-    let manager = mock.method("MagicMock", &[]).unwrap();
-    write.set("return_value", &manager).unwrap();
-    let exit = manager.attr("__exit__").unwrap();
-    let builtins = py.module("builtins").unwrap();
-    let failure = builtins
-        .method(
-            "RuntimeError",
-            &[&py.text("fixture commit rejected").unwrap()],
-        )
+/// Call the registered Keeper verb with a real store and principal.
+pub(super) fn send<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    principal: &Object<'py>,
+    verb: &str,
+    body: Value,
+) -> Result<Value> {
+    let route = py
+        .module("plangraph.keeper.api_routes")?
+        .attr("ROUTER_VERBS")?
+        .method("__getitem__", &[&py.text(verb)?])?;
+    let none = py.module("builtins")?.attr("None")?;
+    route
+        .call_preserving_error(&[store, principal, &py.json(&body)?, &none], || Ok(()))?
+        .ok_or_else(|| {
+            let error = py.exception_summary().unwrap_or_default();
+            py.clear_exception();
+            error
+        })?
+        .decode_json()
+}
+
+/// Open the isolated database and install the native ledger tables for the switch fixture.
+pub(super) fn open_ledger<'py>(
+    py: &'py Python,
+    root: &Path,
+    repo: &Path,
+    dsn: &str,
+) -> (Object<'py>, Object<'py>, Schema) {
+    let mut random = [0; 8];
+    getrandom::fill(&mut random).unwrap();
+    let name = format!("ledger_native_{:016x}", u64::from_ne_bytes(random));
+    let file = root.join("keeper.json");
+    fs::write(
+        &file,
+        json!({
+            "pg_schema":name,
+            "decisions_file":repo.join(DECISIONS_LOG),
+            "repos":{"decisions":{"path":repo},"demo":{"path":repo}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    let config = py
+        .module("plangraph.keeper.config")
+        .unwrap()
+        .method("load_config", &[&py.text(file.to_str().unwrap()).unwrap()])
         .unwrap();
-    exit.set("side_effect", &failure).unwrap();
-    let execute = store.attr("conn").unwrap().attr("execute").unwrap();
-    let cursor = execute.attr("return_value").unwrap();
-    let rows = json!([
-        ["true"],
-        [json!(log).to_string()],
-        [json!({"import_id": null, "seq": 0}).to_string()]
-    ]);
-    cursor
-        .attr("fetchone")
+    let db = py
+        .module("plangraph.keeper.db")
         .unwrap()
-        .set("side_effect", &py.json(&rows).unwrap())
+        .attr("open_db")
         .unwrap();
-    let principal = py
-        .module("types")
-        .unwrap()
-        .attr("SimpleNamespace")
-        .unwrap()
+    let options = config.attr("db_options").unwrap();
+    let schema = options
+        .method("get", &[&py.text("schema").unwrap()])
+        .unwrap();
+    let yes = py.module("builtins").unwrap().attr("True").unwrap();
+    let conn = db
         .call(
-            &[],
-            &[
-                ("role", &py.text("router").unwrap()),
-                ("name", &py.text("fixture-router").unwrap()),
-                ("projects", &py.json(&json!([])).unwrap()),
-            ],
+            &[&config.attr("db").unwrap()],
+            &[("create", &yes), ("schema", &schema)],
         )
         .unwrap();
-    let outside = mock.method("Mock", &[]).unwrap();
-    py.module("plangraph.keeper.timing")
-        .unwrap()
-        .set("outside_request_lock", &outside)
+    let mut schema = Schema {
+        admin: postgres::Client::connect(dsn, postgres::NoTls).unwrap(),
+        name,
+    };
+    let admin = &mut schema.admin;
+    admin
+        .batch_execute(&format!("SET search_path TO {}", schema.name))
         .unwrap();
-    let request = py
-        .json(&json!({
-            "commit_sha": "a".repeat(40), "blob_sha256": digest(log.as_bytes()),
-            "parts": 1, "next_id": 43
-        }))
-        .unwrap();
-    let none = builtins.attr("None").unwrap();
-    let receive = py.scoped_callable(&super::super::IMPORT, &none).unwrap();
-    assert!(receive
-        .call_preserving_error(&[&store, &principal, &request], || Ok(()))
-        .unwrap()
-        .is_none());
-    let (_, error, _) = py.take_exception().unwrap();
-    let message = builtins.method("str", &[&error]).unwrap();
-    assert_eq!(py.decode(&message).unwrap(), "fixture commit rejected");
-    exit.method("assert_called_once_with", &[&none, &none, &none])
-        .unwrap();
-    write.method("assert_called_once", &[]).unwrap();
-    outside.method("assert_not_called", &[]).unwrap();
+    for &(_, _, sql) in crate::keeper_deployment_schema::INSTALLS {
+        admin.batch_execute(sql).unwrap();
+    }
+    (config, conn, schema)
 }

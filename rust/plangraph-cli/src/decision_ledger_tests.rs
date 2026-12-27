@@ -267,7 +267,8 @@ fn record_and_go_rows_push_nothing_with_the_keeper_source() {
             ("POST /v1/decision_rows", json!({"id":43,"seq":2})),
             (
                 "GET /v1/decision_document?since=1",
-                response(2, format!("| D-43 | demo | {go} | writer | |")),
+                // The daemon's row formatter puts one space on either side of the empty why cell.
+                response(2, format!("| D-43 | demo | {go} | writer |  |")),
             ),
         ],
         |env| {

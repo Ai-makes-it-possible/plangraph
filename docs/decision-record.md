@@ -113,8 +113,9 @@ Keeper startup compares every byte of the protected log and the receipt digest
 with the document reconstructed through the receipt's saved sequence. Later Keeper
 rows appear in the live document. During an origin outage, startup verifies the
 remembered tip for that origin. The tracking ref must still point to that commit
-or a descendant with identical log bytes. Keeper-source startup logs the
-remembered commit, receipt and comparison. Protected fetches require Git 2.41
+or a descendant with identical log bytes. Both decision sources log the
+remembered commit and comparison result. Keeper mode also logs the receipt ID.
+Protected fetches require Git 2.41
 or newer for `git fetch --porcelain`. Keep the log-edit refusal active for the
 entire switch.
 

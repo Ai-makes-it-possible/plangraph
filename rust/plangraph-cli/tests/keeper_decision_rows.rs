@@ -228,22 +228,41 @@ fn only_router_and_l1_write_a_row() {
         let (status, reply) = keeper.post_as_holder("decision_rows", row(text));
         assert!(matches!(status, 400 | 403), "{text}: {reply}");
     }
-    for (field, value) in [
-        ("by", json!("fixture-holder + Operator")),
-        ("project", json!("demo/other")),
-        ("recorded_by", json!("different-principal")),
+    for (field, value, expected, reason) in [
+        (
+            "by",
+            json!("fixture-holder + Operator"),
+            403,
+            "operator authorship",
+        ),
+        (
+            "project",
+            json!("demo/other"),
+            403,
+            "outside the writer's project scope",
+        ),
+        (
+            "recorded_by",
+            json!("different-principal"),
+            400,
+            "recorded_by is reserved",
+        ),
     ] {
-        let mut body = row("decision");
+        let mut body = row("A scoped decision.");
         body[field] = value;
         let (status, reply) = keeper.post_as_holder("decision_rows", body);
-        assert!(matches!(status, 400 | 403), "{field}: {reply}");
+        assert_eq!(status, expected, "{field}: {reply}");
+        assert!(
+            reply["msg"].as_str().unwrap().contains(reason),
+            "{field}: {reply}"
+        );
     }
     keeper.refusal(
         "decision_rows",
         row("GO-KEYS [demo:ITEM]"),
         false,
         400,
-        "cannot carry GO-KEYS",
+        "text must be one line without '|', GO-KEYS or NO GO",
     );
 }
 

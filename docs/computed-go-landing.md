@@ -22,8 +22,9 @@ PR, base, head, tree and observation time. Compare those fields with three
 hand-merged trains and record the PR numbers before enabling scheduled landing.
 
 For an apply-mode request, add a `land` object with the existing batch name
-as `batch` and the path to its exact-head approval as `approval`. For a schema
-migration, supply the `go_row` path with the Git log source. With the Keeper source,
+as `batch` and the path to its exact-head approval as `approval`. A rise in the
+required or installable schema version needs a migration GO. Supply the
+`go_row` path with the Git log source. With the Keeper source,
 record the [batch migration GO](decision-record.md#switch-the-decision-source) in
 the ledger. The Keeper approval must still be active when the tick selects it.
 The tick delegates to `merge_batch land` with that batch and PR. Its

@@ -154,6 +154,10 @@ pub(super) fn claim_with_decision(keeper: &Keeper, key: &str, id: &str) -> Value
     let mut item = daemon::lane(key);
     item["evidence_kinds"] = json!(["decision"]);
     item["review_tier"] = json!("none");
+    let description = item["description"].as_str().unwrap();
+    item["description"] = json!(format!(
+        "{description}\nno deploy needed: fixture decision close"
+    ));
     let mut goal = goal("demo", key);
     goal["id"] = json!(format!("GOAL-{key}"));
     keeper.json("create_items", Some(json!({"items":[item, goal]})));

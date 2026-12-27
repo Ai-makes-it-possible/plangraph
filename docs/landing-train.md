@@ -876,9 +876,10 @@ workflow order. It accepts literal Cargo test commands and rejects malformed
 arguments before the caller constructs a PowerShell invocation.
 The spawner command uses the worker-core parser for both Windows job layouts.
 
-The landing and deployment gates read native Keeper `LATEST` at each pinned
-revision, using `VERSION` for revisions that predate `LATEST`. Put the exact
-`MIGRATION` declaration on the protected GO for the reviewed head.
+The landing gates compare native Keeper `VERSION` and `LATEST` separately at
+each pinned revision. On a rise in either, put `MIGRATION <head LATEST>` on the
+protected GO for the reviewed head. Older revisions use `VERSION` for both.
+Keeper refresh and host-sync release holds compare only the startup `VERSION`.
 
 When installing the writer PostgreSQL test fixture, the host deployment step
 passes the landed checkout to the installer for its Python client probe.

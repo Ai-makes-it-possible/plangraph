@@ -228,10 +228,7 @@ pub(super) fn collect_live(
             .split_terminator('\0')
             .map(str::to_owned)
             .collect();
-        let keeper_schema = KeeperSchema {
-            base: super::keeper_schema::at(repo, base, python)?,
-            head: super::keeper_schema::at(repo, head, python)?,
-        };
+        let keeper_schema = KeeperSchema::between(repo, base, head, python)?;
         let delta = review_run.map(|run_id| DeltaAcceptance {
             run_id,
             head: head.clone(),

@@ -55,6 +55,12 @@ pub(in super::super) fn verify_decisions(
         let protected = configured_origin(py, cfg, ProofMode::Startup)
             .map_err(|reason| format!("cannot read the protected log at startup ({reason}); {IMPORT}"))?
             .map_err(|reason| format!("cannot read the protected log at startup ({reason}); {IMPORT}"))?;
+        let report = |comparison: &str, matches| {
+            if protected.cached {
+                let outcome = if matches { "matched" } else { "mismatched" };
+                eprintln!("keeper: decisions origin/main fetch failed at startup (DecisionsFetchFailed); cached commit {} {comparison} comparison {outcome}", protected.head);
+            }
+        };
         if keeper {
             let id = position.import_id.ok_or_else(|| format!("decision ledger has no import; {IMPORT}"))?;
             let receipt = store::import_receipt(py, &conn, id)?;
@@ -63,9 +69,7 @@ pub(in super::super) fn verify_decisions(
             })?;
             let matches = protected.log == text
                 && crate::decision_ledger::digest(text.as_bytes()) == receipt.blob_sha256;
-            if protected.cached {
-                eprintln!("keeper: decisions origin/main fetch failed at startup (DecisionsFetchFailed); cached commit {} receipt {id} comparison {}", protected.head, if matches { "matched" } else { "mismatched" });
-            }
+            report(&format!("receipt {id}"), matches);
             if !matches {
                 let ids = store::missing(&protected.log, &text);
                 let rows = if ids.is_empty() { String::new() } else { format!(" ({})", ids.join(", ")) };
@@ -75,6 +79,7 @@ pub(in super::super) fn verify_decisions(
             let rows: String = store::select(py,&conn,
                 "SELECT to_json(COALESCE(string_agg(line,E'\\n' ORDER BY seq),''))::text FROM decision_rows",&[])?;
             let mismatches = store::missing(&rows,&protected.log);
+            report("stored rows", mismatches.is_empty());
             if !mismatches.is_empty() {
                 return Err(format!("protected decisions log disagrees with Keeper rows for {}; commit the Keeper decision export before switching to log", mismatches.join(", ")));
             }

@@ -198,11 +198,11 @@ pub(super) fn run(
 
 /// Format the exact authorization identity with the canonical GO key block.
 fn cell(e: &Evidence, keys: &[String]) -> String {
-    let migration = if e.keeper_schema.head > e.keeper_schema.base {
-        format!("; MIGRATION {};", e.keeper_schema.head)
-    } else {
-        String::new()
-    };
+    let migration = e
+        .keeper_schema
+        .migration()
+        .map(|version| format!("; MIGRATION {version};"))
+        .unwrap_or_default();
     format!(
         "GO #{} GO-HEAD {} GO-REPOSITORY {} GO-BASE {} GO-TREE {} GO-MANIFEST {} CI-RUN {} CI-ATTEMPT {}{migration} GO-KEYS [{}]",
         e.pr, e.head, e.repo, e.replay.main_in.as_deref().unwrap_or(&e.base), e.tree, e.manifest,

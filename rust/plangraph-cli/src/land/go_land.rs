@@ -218,7 +218,7 @@ fn merge(home: &Path, repo: &Path, land: &Land, evidence: &Evidence) -> Result<(
             "--approval",
         ])
         .arg(approval_file);
-    if evidence.keeper_schema.head > evidence.keeper_schema.base {
+    if evidence.keeper_schema.migration().is_some() {
         let env = crate::env::configured_process()?;
         let row = migration_row(home, &env, land, evidence, batch_pr, batch_head)?;
         if row.contains("EXCEPTION:main-red-fix") {
