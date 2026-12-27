@@ -59,7 +59,7 @@ fn exercise(name: &str, loss: Loss) {
         unsafe { (interpreter.0.incref)(raw) };
         let handler = interpreter.object(raw, "request fixture").unwrap();
         begin(&interpreter, &handler, &verb, &body).unwrap();
-        let reply = fixture.handler.call_method0("_write");
+        let reply = fixture.handler.call_method1("_write", ("apply_ops",));
         leave(&interpreter, &handler).unwrap();
         SCOPE.set(None);
         if loss == Loss::None {
