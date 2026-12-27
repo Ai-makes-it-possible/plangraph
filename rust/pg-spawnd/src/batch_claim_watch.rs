@@ -604,12 +604,12 @@ mod tests {
                     revision: "r2".into(),
                 });
                 admission.detail.epochs.insert("demo:TWO".into(), 8);
-                    admission
-                        .detail
-                        .launch_claimed
-                        .as_mut()
-                        .unwrap()
-                        .insert("demo:TWO".into());
+                admission
+                    .detail
+                    .launch_claimed
+                    .as_mut()
+                    .unwrap()
+                    .insert("demo:TWO".into());
             }
             chain_record::write(state, &admission).unwrap();
             if !status.is_empty() {

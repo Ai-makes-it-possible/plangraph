@@ -583,7 +583,9 @@ mod tests {
 
 pub(super) mod pending {
     //! Save an unpublished claim request until its result is admitted or its epochs are returned.
-    use super::{launch_owned, services, AdmissionDeadline, Grant, LaunchKey, Services, CLAIM_LIMIT};
+    use super::{
+        launch_owned, services, AdmissionDeadline, Grant, LaunchKey, Services, CLAIM_LIMIT,
+    };
     use crate::native_writer_host::batch_services::ClaimAnswer;
     use pg_spawnd::record_file::{read_json, ReadError};
     use pg_worker_core::{
@@ -704,9 +706,9 @@ pub(super) mod pending {
                     && row.detail.claimant == self.claimant
                     && row.detail.epochs.len() == grants.len()
                     && launch_owned(&row.detail)
-                    && grants.iter().all(|grant| {
-                        row.detail.epochs.get(&grant.key) == Some(&grant.epoch)
-                    })
+                    && grants
+                        .iter()
+                        .all(|grant| row.detail.epochs.get(&grant.key) == Some(&grant.epoch))
             }))
         }
 

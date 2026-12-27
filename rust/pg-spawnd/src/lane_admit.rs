@@ -27,7 +27,9 @@ pub(crate) fn spawn_adapter_budget(batch: bool) -> Duration {
 
 /// Only a batch card without supplied epochs asks the placed launcher to claim.
 pub(crate) fn claims_at_launch(card: &Value) -> bool {
-    cfg!(target_os = "linux") && card["batch_steps"].is_object() && card.get("claim_epochs").is_none()
+    cfg!(target_os = "linux")
+        && card["batch_steps"].is_object()
+        && card.get("claim_epochs").is_none()
 }
 
 /// The batch's work cutoff leaves time to return acquired epochs before the hard limit.

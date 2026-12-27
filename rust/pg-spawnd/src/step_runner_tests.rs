@@ -511,7 +511,9 @@ fn shell_steps_create_the_worktree_check_the_exact_head_and_push_a_draft_pr() {
         "the stamp is the review gate's receipt"
     );
     assert!(Path::new(&checked.stamp).is_file());
-    let pushed = steps.push_checked(&head, &checked.stamp, || Ok(())).unwrap();
+    let pushed = steps
+        .push_checked(&head, &checked.stamp, || Ok(()))
+        .unwrap();
     assert_eq!(pushed.pr, 42);
     let log = steps.runner.log.join("\n");
     let designated = pg_worker_core::fast_check_stamp::receipt_ref_for("lane/x");

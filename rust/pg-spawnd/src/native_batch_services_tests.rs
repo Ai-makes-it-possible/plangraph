@@ -76,7 +76,9 @@ fn native_batch_claim_replays_and_releases_only_acknowledged_epochs() {
         .unwrap_err()
         .contains("unknown"));
     assert!(!dir.path().join("released").exists());
-    let refused = services.request_claim(&items, &request, Some(deadline)).unwrap();
+    let refused = services
+        .request_claim(&items, &request, Some(deadline))
+        .unwrap();
     assert!(matches!(refused.refusal, Some(ClaimRefusal::Denied(_))));
     for grant in refused.grants {
         services.release(&grant, Some(deadline)).unwrap();
