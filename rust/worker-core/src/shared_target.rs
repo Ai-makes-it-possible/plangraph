@@ -206,6 +206,7 @@ pub struct Candidate {
     pub(crate) legacy_scratch: bool,
     pub(crate) hand_writer: bool,
     pub(crate) hand_writer_short_age: bool,
+    pub(crate) hand_writer_original: Option<PathBuf>,
     /// A whole Cargo target named for a native run.
     pub(crate) run_target: bool,
     /// Pytest run scratch: a repository inside is a test fixture, not a source tree.
@@ -240,6 +241,7 @@ impl Candidate {
             legacy_scratch: false,
             hand_writer: false,
             hand_writer_short_age: false,
+            hand_writer_original: None,
             run_target: false,
             fixtures: false,
             nested: Vec::new().into(),
@@ -248,6 +250,11 @@ impl Candidate {
             cap: None,
             review_order: None,
         })
+    }
+
+    /// Whether the candidate was admitted by the hand-writer output provider.
+    pub fn is_hand_writer_output(&self) -> bool {
+        self.hand_writer
     }
 
     /// Validate the candidate identity, ownership and removal boundary.

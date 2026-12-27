@@ -1,4 +1,4 @@
-use pg_worker_core::disk_pressure::{record_with, Limits};
+use pg_worker_core::disk_pressure::{record_tick, Limits};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs};
 
@@ -39,15 +39,7 @@ fn delivers_disk_pressure_transitions_from_the_sampler_outbox() {
     let state = fixture.path();
     let limits = Limits::new(5, 10, 15).unwrap();
     for (at, free) in [(100, 4), (130, 20)] {
-        record_with(
-            state,
-            at,
-            BTreeMap::from([(7, free)]),
-            limits,
-            true,
-            |snapshot| snapshot.publish(state),
-        )
-        .unwrap();
+        record_tick(state, at, BTreeMap::from([(7, free)]), limits, true).unwrap();
     }
 
     let mut messages = Vec::new();

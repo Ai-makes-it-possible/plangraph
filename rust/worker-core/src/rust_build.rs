@@ -162,9 +162,12 @@ impl RustBuild {
         home: &std::path::Path,
         primary: Option<&std::path::Path>,
         effective: &BTreeMap<String, String>,
+        sample: impl FnOnce(&std::path::Path) -> std::io::Result<crate::disk_runtime::DiskSpace>,
     ) -> std::io::Result<Vec<String>> {
         #[cfg(target_os = "linux")]
-        if let Some(placement) = crate::cargo_build_target::hand_writer_target(home, effective)? {
+        if let Some(placement) =
+            crate::cargo_build_target::hand_writer_target(home, effective, sample)?
+        {
             let primary = placement.primary.as_path();
             let value = primary
                 .to_str()
@@ -177,7 +180,8 @@ impl RustBuild {
             lines.push(format!("CARGO_BUILD_BUILD_DIR={value}"));
             return Ok(lines);
         }
-        let _ = (home, effective);
+        #[cfg(not(target_os = "linux"))]
+        let _ = (home, effective, sample);
         Ok(self.env_lines(primary))
     }
 

@@ -21,6 +21,10 @@ use std::{
 #[error("status_unreadable: {0}")]
 pub(in crate::automatic_reap) struct StatusUnreadable(pub(super) io::Error);
 
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(super) struct UnfinishedPull(&'static str);
+
 pub(super) struct CloneProof<'a> {
     pass: &'a Pass<'a>,
     root: &'a Path,
@@ -111,7 +115,7 @@ impl<'a> CloneProof<'a> {
             }
         })?;
         if rows.iter().any(|row| row.state == "OPEN") {
-            return Err(io::Error::other("open PR"));
+            return Err(io::Error::other(UnfinishedPull("open PR")));
         }
         if rows
             .iter()
@@ -123,7 +127,7 @@ impl<'a> CloneProof<'a> {
             self.default_branch.set(true);
             return Ok(());
         }
-        Err(io::Error::other("no merged or closed PR"))
+        Err(io::Error::other(UnfinishedPull("no merged or closed PR")))
     }
 
     /// Apply the required site list and built-in project names.
@@ -259,10 +263,14 @@ impl<'a> CloneProof<'a> {
 
     /// Refuse to delete a clone over a cache kept by a separate guard.
     fn caches_cleared(&self, target: Option<&str>, projected: &[&str]) -> io::Result<()> {
-        if target.is_none()
-            && checkout_target_paths(self.clone).any(|(relative, _)| !projected.contains(&relative))
-        {
-            return Err(io::Error::other("Cargo cache retained"));
+        if target.is_none() {
+            if crate::hand_writer_output::pending(self.clone)?.is_some() {
+                return Err(io::Error::other("parked hand-writer output retained"));
+            }
+            if checkout_target_paths(self.clone).any(|(relative, _)| !projected.contains(&relative))
+            {
+                return Err(io::Error::other("Cargo cache retained"));
+            }
         }
         Ok(())
     }
@@ -281,6 +289,40 @@ impl<'a> CloneProof<'a> {
         published(repo, cleanup.end)?;
         proof.unchanged()?;
         cleanup.check_use(repo)
+    }
+
+    /// Finish an output rename only after checking current project and drive protection.
+    pub(super) fn recover_output(
+        &self,
+        original: &Path,
+        parked: &Path,
+        report: &mut Report,
+    ) -> io::Result<()> {
+        let cleanup = self.pass.cleanup;
+        let policy = self.policy(original)?;
+        let meta = cleanup.directory_metadata(self.root, parked)?;
+        let mut nested = Vec::new();
+        let bytes = cleanup.scan_tree(parked, None, &policy, true, &mut nested, Some(&meta))?;
+        if !nested.is_empty() {
+            return Err(io::Error::other("nested Git repository retained"));
+        }
+        super::idle::require_drive_size(crate::disk_runtime::disk_space(self.clone))?;
+        let _leases = checkout_leases(std::iter::once(self.clone))?;
+        cleanup.remove(
+            self.root,
+            parked,
+            self.clone,
+            &meta,
+            bytes,
+            (
+                self.pass.apply,
+                "hand-writer-output-recovery",
+                Some(original),
+            ),
+            || self.unchanged(),
+            report,
+        )?;
+        Ok(())
     }
 
     /// Run the ordered gates before measuring, then refresh authority beside unlink.
@@ -360,7 +402,7 @@ impl<'a> CloneProof<'a> {
             self.clone,
             &meta,
             bytes,
-            (self.pass.apply, rule),
+            (self.pass.apply, rule, target.map(|_| path)),
             || {
                 if !idle {
                     self.finished()?;

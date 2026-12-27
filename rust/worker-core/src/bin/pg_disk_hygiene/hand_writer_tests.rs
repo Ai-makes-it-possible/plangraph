@@ -47,6 +47,25 @@ fn built(root: &Path, name: &str, minutes: u64) -> (PathBuf, [PathBuf; 2]) {
 /// Only the low device recovers old output. Age, process evidence and build locks keep siblings.
 #[test]
 fn hand_writer_pressure_cleans_only_the_low_device() {
+    const PASS: &str = "PG_TEST_HAND_WRITER_PRESSURE_PASS";
+    let Some(apply) = std::env::var_os(PASS) else {
+        for enabled in ["0", "1"] {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args([
+                    "hand_writer_pressure_cleans_only_the_low_device",
+                    "--nocapture",
+                ])
+                .env(PASS, enabled)
+                .env_remove("PLANGRAPH_HAND_WRITER_APPLY");
+            if enabled == "1" {
+                command.env("PLANGRAPH_HAND_WRITER_APPLY", "1");
+            }
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+        }
+        return;
+    };
     let first = tempfile::tempdir().unwrap();
     let in_checkout = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
     let id = |path: &Path| path.metadata().unwrap().dev();
@@ -92,9 +111,10 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
     let file = holder.join("source");
     let references = serde_json::json!({
         "version": 1, "cwds":[process.as_os_str().as_encoded_bytes()],
-        "open_paths": [file.as_os_str().as_encoded_bytes()], "cargo_targets": []
+        "open_paths": [file.as_os_str().as_encoded_bytes()], "cargo_targets": [],
+        "own_processes_complete": true
     });
-    let run = |second_free| {
+    let run = |second_free, interrupt_after_rename| {
         execute_with(
             &args,
             crate::release::ReleasePolicy::Unrestricted,
@@ -105,7 +125,12 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
             &writers,
             &Budget::new(Instant::now(), &Instant::now),
             Duration::ZERO,
-            |_| HygieneInventory::decode(&serde_json::to_vec(&references).unwrap()),
+            |_| {
+                if interrupt_after_rename && outputs.iter().any(|path| !path.exists()) {
+                    panic!("pass interrupted after rename");
+                }
+                HygieneInventory::decode(&serde_json::to_vec(&references).unwrap())
+            },
             |path| {
                 Ok(disk_runtime::DiskSpace {
                     free: if path.starts_with(second.path()) {
@@ -122,9 +147,31 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
         .unwrap()
     };
 
-    let moderate = run(15 << 30);
+    let moderate = run(15 << 30, false);
     assert!(outputs.iter().all(|path| path.exists()), "{moderate:?}");
-    let report = run(0);
+    if apply == "0" {
+        let report = run(0, false);
+        assert!(outputs.iter().all(|path| path.exists()), "{report:?}");
+        assert!(
+            report
+                .kept
+                .iter()
+                .any(|row| row.reason == "hand_writer_report_only"),
+            "{report:?}"
+        );
+        assert_eq!(report.devices[&id(second.path())].freed_bytes, 0);
+        return;
+    }
+    let stopped = std::panic::catch_unwind(|| run(0, true));
+    assert!(stopped.is_err());
+    assert_eq!(outputs.iter().filter(|path| !path.exists()).count(), 1);
+    let recovery = run(40 << 30, false);
+    assert!(
+        recovery.devices[&id(second.path())].freed_bytes > 0,
+        "{recovery:?}"
+    );
+    assert_eq!(outputs.iter().filter(|path| path.exists()).count(), 1);
+    let report = run(0, false);
     assert!(outputs.iter().all(|path| !path.exists()), "{report:?}");
     assert!(healthy.iter().all(|path| path.exists()), "{report:?}");
     assert_eq!(

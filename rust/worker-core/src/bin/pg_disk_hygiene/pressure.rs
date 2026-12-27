@@ -168,17 +168,11 @@ fn sample(
     }
     if matches!(kind, Filesystem::Mountpoint) {
         validate_mount(path)?;
-        let space = disk_runtime::disk_space(path)?;
-        if space.total == 0 {
-            return Err(io::Error::other("drive size unavailable"));
-        }
+        let space = disk_runtime::disk_space(path)?.validate()?;
         require_device(path, device)?;
         free.entry(device).or_insert(space.free);
     } else if let std::collections::btree_map::Entry::Vacant(entry) = free.entry(device) {
-        let space = disk_runtime::disk_space(path)?;
-        if space.total == 0 {
-            return Err(io::Error::other("drive size unavailable"));
-        }
+        let space = disk_runtime::disk_space(path)?.validate()?;
         require_device(path, device)?;
         entry.insert(space.free);
     }
@@ -338,15 +332,25 @@ mod stopped_tests {
         let during_stop = std::panic::catch_unwind(|| {
             tick();
             assert!(alarms().is_empty());
-            let mut row = snapshot();
-            let since = row["stopped_builds"]["since"].as_object_mut().unwrap();
-            let start = since
-                .iter_mut()
-                .find(|(id, _)| id.starts_with(&format!("{pid}/")))
-                .unwrap()
-                .1;
-            *start = (start.as_u64().unwrap() - 11 * 60).into();
-            fs::write(&ledger, serde_json::to_vec(&row).unwrap()).unwrap();
+            let save_old_start = |gap: bool| {
+                let mut row = snapshot();
+                if gap {
+                    let last = &mut row["stopped_builds"]["last_at"];
+                    *last = (last.as_u64().unwrap() - 60).into();
+                }
+                let since = row["stopped_builds"]["since"].as_object_mut().unwrap();
+                let start = since
+                    .iter_mut()
+                    .find(|(id, _)| id.starts_with(&format!("{pid}/")))
+                    .unwrap()
+                    .1;
+                *start = (start.as_u64().unwrap() - 11 * 60).into();
+                fs::write(&ledger, serde_json::to_vec(&row).unwrap()).unwrap();
+            };
+            save_old_start(true);
+            tick();
+            assert!(alarms().is_empty());
+            save_old_start(false);
             tick();
             tick();
             let queued = alarms();

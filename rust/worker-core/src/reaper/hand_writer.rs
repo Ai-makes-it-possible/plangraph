@@ -11,19 +11,62 @@ mod idle;
 #[path = "hand_writer_proof.rs"]
 mod proof;
 pub(crate) use idle::{OUTPUT, OUTPUT_HELD};
-use proof::CloneProof;
 pub(super) use proof::StatusUnreadable;
+use proof::{CloneProof, UnfinishedPull};
 use std::{
-    env, fs, io,
+    env,
+    ffi::OsString,
+    fs, io,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
-pub(crate) const ROOTS_ENV: &str = "PLANGRAPH_HAND_WRITER_ROOTS";
+const ROOTS_ENV: &str = "PLANGRAPH_HAND_WRITER_ROOTS";
+
+/// Resolve the environment file read by the installed units, even under a custom XDG config.
+pub(crate) fn hand_writer_environment(
+    home: &Path,
+) -> io::Result<impl Fn(&str) -> Option<OsString>> {
+    let file = home.join(".config/plangraph/hand-writer-reaper.env");
+    let settings = match fs::read_to_string(file) {
+        Ok(text) => crate::remote_steps::parse_env_file(&text).map_err(io::Error::other)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(unavailable("hand-writer settings unavailable", error)),
+    };
+    Ok(move |key: &str| {
+        env::var_os(key).or_else(|| {
+            settings
+                .iter()
+                .rev()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| OsString::from(value))
+        })
+    })
+}
+
+/// Parse the configured root list for both cleanup and manual writer builds.
+pub(crate) fn hand_writer_roots_with(lookup: &dyn Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+    crate::work_disks::configured_list(lookup(ROOTS_ENV).as_deref()).unwrap_or_default()
+}
 
 /// Read the same site root list for maintenance and disk-pressure passes.
 pub fn hand_writer_roots() -> Vec<PathBuf> {
-    crate::work_disks::configured_list(env::var_os(ROOTS_ENV).as_deref()).unwrap_or_default()
+    if env::var_os(ROOTS_ENV).is_some() {
+        return hand_writer_roots_with(&|key| env::var_os(key));
+    }
+    env::var_os("HOME")
+        .and_then(|home| hand_writer_environment(Path::new(&home)).ok())
+        .map(|lookup| hand_writer_roots_with(&lookup))
+        .unwrap_or_default()
+}
+
+/// Apply the writer-root exclusion to other cleanup providers and whole-checkout sweeps.
+pub fn overlaps_hand_writer_root(path: &Path, roots: &[PathBuf]) -> bool {
+    roots.iter().any(|root| {
+        root.is_absolute()
+            && root.parent().is_some()
+            && (path.starts_with(root) || root.starts_with(path))
+    })
 }
 
 /// Admit a real configured parent without following a relocated or redirected root.
@@ -155,26 +198,51 @@ impl Pass<'_> {
     ) -> io::Result<()> {
         reject_protected(clone)?;
         self.cleanup.directory_metadata(root, clone)?;
-        if mode == Mode::TargetsOnly && !has_checkout_target(clone) {
-            return Ok(());
-        }
-        if !clone.join(".git").symlink_metadata()?.is_dir() {
+        let has_target = has_checkout_target(clone);
+        if !clone
+            .join(".git")
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_dir())
+        {
+            if mode == Mode::TargetsOnly && !has_target {
+                return Ok(());
+            }
             return Err(io::Error::other("not a standalone clone"));
+        }
+        let pending = crate::hand_writer_output::pending(clone)?;
+        if mode == Mode::TargetsOnly && !has_target && pending.is_none() {
+            return Ok(());
         }
         let proof = CloneProof::new(self, root, clone)?;
         let idle = mode == Mode::ClonesAndTargets;
-        let outputs = if idle {
+        if idle {
             proof.hosted()?;
+        }
+        let unfinished = match proof.finished() {
+            Ok(()) => None,
+            Err(error)
+                if idle
+                    && error
+                        .get_ref()
+                        .is_some_and(|cause| cause.is::<UnfinishedPull>()) =>
+            {
+                Some(error)
+            }
+            Err(error) => return Err(error),
+        };
+        if let Some((original, parked)) = pending {
+            if idle || !original.ends_with("node_modules") {
+                proof.recover_output(&original, &parked, report)?;
+            }
+            // A replacement at the original path is evaluated separately on the next pass.
+            return Ok(());
+        }
+        let outputs = if idle {
             idle::build_outputs(self.cleanup, clone)?
         } else {
             checkout_target_paths(clone)
                 .map(|(relative, path)| (relative.to_owned(), path))
                 .collect()
-        };
-        let unfinished = match proof.finished() {
-            Ok(()) => None,
-            Err(error) if idle => Some(error),
-            Err(error) => return Err(error),
         };
         for (relative, target) in outputs {
             if let Err(error) =

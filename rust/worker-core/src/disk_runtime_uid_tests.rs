@@ -197,3 +197,51 @@ fn scoped_inventory_ignores_kernel_threads_without_ignoring_userspace() {
     stat(0);
     assert_eq!(scan().unreadable_processes["1"], "kernel");
 }
+
+/// Only missing fields from a still-live process of the cleanup user block hand-writer cleanup.
+#[test]
+fn hand_writer_inventory_requires_only_live_own_process_fields() {
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    let temp = tempfile::tempdir().unwrap();
+    let proc = temp.path().join("proc");
+    let elsewhere = temp.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    let live = fixture_process(&proc, "1", uid, &elsewhere);
+    for name in ["root", "exe"] {
+        symlink(&elsewhere, live.join(name)).unwrap();
+    }
+    fs::write(live.join("maps"), "").unwrap();
+    fs::write(live.join("comm"), "live fixture").unwrap();
+    let foreign = fixture_process(&proc, "2", uid + 1, &elsewhere);
+    let exited = fixture_process(&proc, "3", uid, &elsewhere);
+    let comm = exited.join("comm");
+    let name = std::ffi::CString::new(comm.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: name is a terminated path in the test's private proc fixture.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let exit_during_read = std::thread::spawn(move || {
+        use std::io::Write as _;
+        let mut comm = fs::OpenOptions::new().write(true).open(comm).unwrap();
+        fs::write(exited.join("stat"), "3 (fixture) Z").unwrap();
+        comm.write_all(b"exiting fixture").unwrap();
+    });
+    let inventory =
+        || scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(2)).unwrap();
+    let candidate = temp.path().join("output");
+    let rows = inventory();
+    exit_during_read.join().unwrap();
+    assert!(rows.unreadable_processes.contains_key("2"));
+    assert!(!rows.unreadable_processes.contains_key("3"));
+    assert_eq!(
+        rows.hand_writer_blocking_reason(&candidate, Path::new(""), &[]),
+        None
+    );
+    fs::remove_file(live.join("exe")).unwrap();
+    let rows = inventory();
+    assert!(rows.unreadable_processes.contains_key("1"));
+    assert_eq!(
+        rows.hand_writer_blocking_reason(&candidate, Path::new(""), &[]),
+        Some("process_inventory_unreadable")
+    );
+    fs::remove_dir_all(foreign).unwrap();
+}

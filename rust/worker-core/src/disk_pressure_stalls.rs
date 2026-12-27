@@ -10,10 +10,14 @@ use std::{
 };
 
 const ALARM_AFTER: u64 = 10 * 60;
+// pg-disk-pressure.timer schedules a 20 s interval with 1 s accuracy.
+const SAMPLE_INTERVAL: u64 = 20 + 1;
 
 #[derive(Default, Deserialize, Serialize)]
 pub(super) struct Stops {
     boot: String,
+    #[serde(default)]
+    last_at: Option<u64>,
     since: BTreeMap<String, u64>,
     alerted: bool,
     pending: Vec<u64>,
@@ -23,10 +27,16 @@ impl Stops {
     /// Start each identity's clock on its first stopped sample and latch one host alarm.
     pub(super) fn observe(&mut self, at: u64, boot: String, ids: Vec<String>) -> bool {
         let was_alerted = self.alerted && self.boot == boot;
-        if self.boot != boot {
+        let continuous = self.boot == boot
+            && self
+                .last_at
+                .and_then(|last| at.checked_sub(last))
+                .is_some_and(|gap| gap <= SAMPLE_INTERVAL);
+        if !continuous {
             self.since.clear();
         }
         self.boot = boot;
+        self.last_at = Some(at);
         self.since = ids
             .into_iter()
             .map(|id| {
@@ -45,7 +55,7 @@ impl Stops {
             self.pending.push(since);
             self.alerted = true;
         }
-        was_alerted && !self.alerted
+        was_alerted && !self.alerted && (continuous || self.since.is_empty())
     }
 
     /// Whether the outbox still owes a stopped-build alarm.
@@ -122,4 +132,29 @@ pub(super) fn sample() -> io::Result<(String, Vec<String>)> {
         }
     }
     Ok((boot, ids))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A gap restarts the observation window even if the same build is still stopped.
+    #[test]
+    fn stopped_build_gap_restarts_the_clock() {
+        let mut stops = Stops::default();
+        let sample = |stops: &mut Stops, at| {
+            stops.observe(at, "boot".into(), vec!["process".into()]);
+        };
+        sample(&mut stops, 100);
+        sample(&mut stops, 701);
+        assert!(!stops.pending());
+        for at in (721..=1321).step_by(20) {
+            sample(&mut stops, at);
+        }
+        assert!(stops.pending());
+        stops.acknowledge();
+        sample(&mut stops, 1400);
+        assert!(!stops.alerted);
+        assert!(!stops.pending());
+    }
 }

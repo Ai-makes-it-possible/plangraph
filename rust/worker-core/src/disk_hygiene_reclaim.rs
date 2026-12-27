@@ -69,6 +69,7 @@ pub fn reclaim_in_order(
         report.process_reader.get_or_insert(reason);
     }
     let apply = !report.summary.dry_run;
+    let hand_writer_apply = crate::automatic_reap::hand_writer_apply();
     let mut scan = Scan::load(state);
     let (mut rows, protected) = protected_rows(report, candidates, &initial, &scan, budget, checks);
     usable &= protected;
@@ -189,7 +190,7 @@ pub fn reclaim_in_order(
             let hot = device
                 .start_free_bytes
                 .is_some_and(|start| start < device.cleanup_floor_bytes);
-            if available >= device.cleanup_floor_bytes {
+            if available >= device.cleanup_floor_bytes && item.hand_writer_original.is_none() {
                 if hot || !item.maintenance {
                     row.reason = Some("floor_met");
                     continue;
@@ -207,6 +208,10 @@ pub fn reclaim_in_order(
             }
             if removed.iter().any(|path| item.path.starts_with(path)) {
                 row.reason = Some("covered");
+                continue;
+            }
+            if apply && item.hand_writer && !hand_writer_apply {
+                row.reason = Some("hand_writer_report_only");
                 continue;
             }
             // A proof left by a candidate marked at the deadline must not remove it now.
@@ -231,80 +236,92 @@ pub fn reclaim_in_order(
             close_streams(&mut rows, Some(&scope));
             let (item, row) = &mut rows[idx];
             let held = proof.as_ref().unwrap();
-            let result = held.remove(
-                apply,
-                state,
-                Some(end),
-                || {
-                    if now() >= end {
+            let allowed = || {
+                if now() >= end {
+                    return Ok(false);
+                }
+                let inventory = match (checks.inventory)(end) {
+                    Ok(inventory) => inventory,
+                    Err(error) if timed_out(&error) => {
+                        row.reason = Some("run_budget");
                         return Ok(false);
                     }
-                    let inventory = match (checks.inventory)(end) {
-                        Ok(inventory) => inventory,
-                        Err(error) if timed_out(&error) => {
-                            row.reason = Some("run_budget");
-                            return Ok(false);
-                        }
-                        Err(_) => {
-                            usable = false;
-                            return Ok(false);
-                        }
+                    Err(_) => {
+                        usable = false;
+                        return Ok(false);
+                    }
+                };
+                let mut lease = item.lease_root.as_os_str().to_os_string();
+                let suffix = [".plangraph-lock", "/.lease"];
+                lease.push(suffix[usize::from(item.selector_scratch)]);
+                let blocked = if item.hand_writer_original.is_some() {
+                    // A reference to parked output calls for restoration at the rename boundary.
+                    None
+                } else if item.hand_writer {
+                    inventory.hand_writer_blocking_reason(
+                        &item.scope,
+                        Path::new(&lease),
+                        &item.nested,
+                    )
+                } else {
+                    inventory.blocking_reason(&item.scope, Path::new(&lease), &item.nested)
+                };
+                if let Some(reason) = blocked {
+                    row.reason = Some(reason);
+                    return Ok(false);
+                }
+                if item.hand_writer {
+                    let Ok(free) = (checks.space)(&item.boundary) else {
+                        row.reason = Some("drive_size_unavailable");
+                        return Ok(false);
                     };
-                    let mut lease = item.lease_root.as_os_str().to_os_string();
-                    let suffix = [".plangraph-lock", "/.lease"];
-                    lease.push(suffix[usize::from(item.selector_scratch)]);
-                    if let Some(reason) =
-                        inventory.blocking_reason(&item.scope, Path::new(&lease), &item.nested)
+                    if free >= device.cleanup_floor_bytes && item.hand_writer_original.is_none() {
+                        row.reason = Some("floor_met");
+                        return Ok(false);
+                    }
+                    if item.hand_writer_short_age
+                        && !crate::disk_pressure::Limits::configured()?.holds(free)
                     {
-                        row.reason = Some(reason);
+                        row.reason = Some("pressure_changed");
                         return Ok(false);
                     }
-                    if item.hand_writer {
-                        if inventory.working_directories().next().is_none() {
-                            row.reason = Some("process_inventory_unreadable");
-                            return Ok(false);
-                        }
-                        let Ok(free) = (checks.space)(&item.boundary) else {
-                            row.reason = Some("drive_size_unavailable");
-                            return Ok(false);
-                        };
-                        if free >= device.cleanup_floor_bytes {
-                            row.reason = Some("floor_met");
-                            return Ok(false);
-                        }
-                        if item.hand_writer_short_age
-                            && !crate::disk_pressure::Limits::configured()?.holds(free)
-                        {
-                            row.reason = Some("pressure_changed");
-                            return Ok(false);
-                        }
-                    }
-                    if now() >= end {
+                }
+                if now() >= end {
+                    return Ok(false);
+                }
+                match final_protection(&held.item, end) {
+                    Ok(None) => (),
+                    Ok(reason) => {
+                        row.reason = reason;
                         return Ok(false);
                     }
-                    match final_protection(&held.item, end) {
-                        Ok(None) => (),
-                        Ok(reason) => {
-                            row.reason = reason;
-                            return Ok(false);
-                        }
-                        Err(error) if timed_out(&error) => {
-                            row.reason = Some("run_budget");
-                            return Ok(false);
-                        }
-                        Err(error) => {
-                            report
-                                .summary
-                                .error
-                                .get_or_insert_with(|| error.to_string());
-                            usable = false;
-                            return Ok(false);
-                        }
+                    Err(error) if timed_out(&error) => {
+                        row.reason = Some("run_budget");
+                        return Ok(false);
                     }
-                    Ok(now() < end)
-                },
-                || budget.before_unlink(end),
-            );
+                    Err(error) => {
+                        report
+                            .summary
+                            .error
+                            .get_or_insert_with(|| error.to_string());
+                        usable = false;
+                        return Ok(false);
+                    }
+                }
+                Ok(now() < end)
+            };
+            let before_unlink = || budget.before_unlink(end);
+            let result = if item.hand_writer {
+                held.remove_hand_writer(apply, state, Some(end), allowed, before_unlink, |parked| {
+                    let inventory = (checks.inventory)(end)?;
+                    match inventory.hand_writer_blocking_reason(parked, Path::new(""), &[]) {
+                        Some(reason) => Err(io::Error::other(reason)),
+                        None => Ok(()),
+                    }
+                })
+            } else {
+                held.remove(apply, state, Some(end), allowed, before_unlink)
+            };
             match result {
                 Ok(None) if !usable || now() >= end => break,
                 Ok(None) => {

@@ -32,14 +32,16 @@ fn cli_arguments_sweep_two_roots_even_with_an_offline_mount() {
     let stamp = pg_worker_core::worktree::fast_check_stamp(&repo, head.trim()).unwrap();
     let stranded = stamp.with_file_name("check-stranded-fast");
     let siblings = [roots[0].join("lane"), roots[1].join("lane")];
-    for tree in siblings.iter().chain([&stranded]) {
+    let writers = roots[0].join("writers");
+    let protected = writers.join("protected-fast");
+    for tree in siblings.iter().chain([&stranded, &protected]) {
         fs::create_dir_all(tree.parent().unwrap()).unwrap();
         git(&["worktree", "add", "--detach", tree.to_str().unwrap()]);
         for name in ["target", "node_modules"] {
             let cache = tree.join(name);
             fs::create_dir(&cache).unwrap();
             fs::write(cache.join("cache"), "cached").unwrap();
-            if tree != &stranded {
+            if siblings.contains(tree) {
                 expected.push(cache);
             }
         }
@@ -108,7 +110,7 @@ fn cli_arguments_sweep_two_roots_even_with_an_offline_mount() {
         fixture.path(),
         &path("units"),
         vec![],
-        &[],
+        &[writers],
         &Budget::new(Instant::now(), &Instant::now),
         Duration::ZERO,
         |_| Ok(HygieneInventory::default()),
@@ -123,6 +125,8 @@ fn cli_arguments_sweep_two_roots_even_with_an_offline_mount() {
     assert_eq!(fs::read_to_string(&stamp).unwrap(), head);
     let listing = disk_hygiene::git(&repo, &["worktree", "list", "--porcelain"]).unwrap();
     assert!(!listing.contains("check-stranded-fast"), "{listing}");
+    assert!(listing.contains("protected-fast"), "{listing}");
+    assert!(protected.join("node_modules/cache").is_file(), "{report:?}");
 }
 /// A Cargo target slot with 23 bytes of metadata and two 400-byte build units.
 pub(super) fn slot(path: &Path) {

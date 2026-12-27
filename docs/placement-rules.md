@@ -50,6 +50,10 @@ launch transports ([candidate projection](routing.md#rust-candidate-projection))
 
 ### Native writer places
 
+A hand-writer shell can use `plangraph rust-build env` to request the same
+admitted shared Cargo target as a native writer when it runs under a configured
+hand-writer root.
+
 The host's `writer_places` value in `configuration/hosts/<host>.toml` overrides
 the hardware default. Set it to zero to disable native writer admission.
 [Settings](settings-page.md) reads the profile through the same `worker-core::hosts::trusted_checkout`.

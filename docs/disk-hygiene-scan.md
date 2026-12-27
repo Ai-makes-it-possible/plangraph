@@ -16,6 +16,11 @@ is over, and keeps what it measured for the next pass.
 A build target is a pool slot, a per-run target, a hand-writer `rust/target` or
 `node_modules`, a folder named `target` or a recognized Cargo target. The hand-writer
 output uses the age and per-device pressure rules in [the reaper guide](pg-reap.md#scheduled-hand-writer-cleanup).
+It is eligible for deletion only when the host sets `PLANGRAPH_HAND_WRITER_APPLY=1`.
+Generic maintenance skips checkouts in hand-writer roots. A pass that finds
+parked output from an interrupted removal checks process evidence again.
+A configured process helper must report whether it read the cleanup account's
+live processes completely before the pass can remove hand-writer output.
 
 A run folder is one entry. It lies below the state folder `runs`, or the registry records its
 checkout for a run. Its `__pycache__` and `.pytest_cache` folders are no candidates and the

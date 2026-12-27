@@ -200,19 +200,7 @@ pub fn record(
     free: BTreeMap<u64, u64>,
     limits: Limits,
 ) -> io::Result<Snapshot> {
-    record_with(state, at, free, limits, false, |_| Ok(()))
-}
-
-/// Persist admission and transition evidence together, then acknowledge queued events.
-pub fn record_with(
-    state: &Path,
-    at: u64,
-    free: BTreeMap<u64, u64>,
-    limits: Limits,
-    complete: bool,
-    publish: impl FnOnce(&Snapshot) -> io::Result<()>,
-) -> io::Result<Snapshot> {
-    record_observed(state, at, free, limits, complete, None, publish)
+    record_observed(state, at, free, limits, false, None, |_| Ok(()))
 }
 
 /// Record the timer's free-space and stopped-process samples with the same outbox recovery.

@@ -10,6 +10,7 @@ pub fn hygiene_command(binary: &str, home: &Path) -> Command {
     let mut command = Command::new(binary);
     for name in [
         "PLANGRAPH_HAND_WRITER_ROOTS",
+        "PLANGRAPH_HAND_WRITER_APPLY",
         "PLANGRAPH_BUILD_MOUNTS",
         "PLANGRAPH_WORKTREE_MOUNTS",
         "PLANGRAPH_CARGO_TARGET_DIR",

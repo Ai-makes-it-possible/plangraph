@@ -89,13 +89,46 @@ fn rust_build_env_refuses_unavailable_hand_writer_drive() {
 #[cfg(target_os = "linux")]
 #[test]
 fn rust_build_env_exports_the_hand_writer_pool() {
-    let home = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
-    let config = home.path().join("config/plangraph");
+    use pg_worker_core::disk_runtime::DiskSpace;
+    const FIXTURE: &str = "PG_TEST_MANUAL_WRITER_HOME";
+    if let Some(home) = std::env::var_os(FIXTURE) {
+        let home = std::path::Path::new(&home);
+        let target = home.join("shared/cargo-target");
+        let settings = RustBuild::defaults();
+        let effective = Default::default();
+        let run = |free| {
+            settings.env_for_directory(home, None, &effective, |path| {
+                assert_eq!(path, target.parent().unwrap());
+                Ok(DiskSpace {
+                    free,
+                    total: 100 << 30,
+                })
+            })
+        };
+        let env = run(80 << 30).unwrap();
+        assert!(
+            env.contains(&format!("CARGO_TARGET_DIR={}", target.display())),
+            "{env:?}"
+        );
+        assert!(
+            env.contains(&format!("CARGO_BUILD_BUILD_DIR={}", target.display())),
+            "{env:?}"
+        );
+        let error = run(0).unwrap_err();
+        assert!(
+            error.to_string().contains("disk_low: shared Cargo drive"),
+            "{error:?}"
+        );
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/plangraph");
     let root = home.path().join("writers");
     let checkout = root.join("writer/rust");
     let target = home.path().join("shared/cargo-target");
     std::fs::create_dir_all(&config).unwrap();
     std::fs::create_dir_all(&checkout).unwrap();
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
     std::fs::write(
         config.join("hand-writer-reaper.env"),
         format!(
@@ -105,42 +138,42 @@ fn rust_build_env_exports_the_hand_writer_pool() {
         ),
     )
     .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
-        .args(["rust-build", "env"])
-        .current_dir(&checkout)
-        .env("HOME", home.path())
-        .env("XDG_CONFIG_HOME", home.path().join("config"))
-        .env("PLANGRAPH_SPAWN_STATE", home.path().join("state"))
-        .env("PLANGRAPH_DISK_MIN_FREE_PERCENT", "1")
-        .env("CARGO_TARGET_DIR", checkout.join("target"))
-        .env_remove("PLANGRAPH_ENV_FILE")
-        .env_remove("PLANGRAPH_CARGO_TARGET_DIR")
-        .env_remove("PLANGRAPH_HAND_WRITER_ROOTS")
-        .env_remove("PLANGRAPH_BUILD_MOUNTS")
-        .output()
-        .unwrap();
-    let space = pg_worker_core::disk_runtime::disk_space(home.path()).unwrap();
-    if space.meets_floor(pg_worker_core::work_disks::MIN_FREE_BYTES, 1) {
-        assert!(output.status.success(), "{output:?}");
-        let env = String::from_utf8(output.stdout).unwrap();
-        assert!(
-            env.lines()
-                .any(|line| line == format!("CARGO_TARGET_DIR={}", target.display())),
-            "{env}"
-        );
-        assert!(
-            env.lines()
-                .any(|line| line == format!("CARGO_BUILD_BUILD_DIR={}", target.display())),
-            "{env}"
-        );
-    } else {
-        assert!(
-            !output.status.success() && output.stdout.is_empty(),
-            "{output:?}"
-        );
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("disk_low: shared Cargo drive"),
-            "{output:?}"
-        );
-    }
+    let state = home.path().join("state");
+    let configure = |command: &mut Command| {
+        command
+            .current_dir(&checkout)
+            .env(FIXTURE, home.path())
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path().join("config"))
+            .env("PLANGRAPH_SPAWN_STATE", &state)
+            .env("PLANGRAPH_DISK_MIN_FREE_PERCENT", "1")
+            .env("CARGO_TARGET_DIR", checkout.join("target"))
+            .env_remove("PLANGRAPH_ENV_FILE")
+            .env_remove("PLANGRAPH_CARGO_TARGET_DIR")
+            .env_remove("PLANGRAPH_HAND_WRITER_ROOTS")
+            .env_remove("PLANGRAPH_BUILD_MOUNTS");
+    };
+    let mut fixture = Command::new(std::env::current_exe().unwrap());
+    fixture.args([
+        "--exact",
+        "rust_build_env_exports_the_hand_writer_pool",
+        "--nocapture",
+    ]);
+    configure(&mut fixture);
+    let output = fixture.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+
+    // The CLI entry point must also recognize the writer root and propagate admission refusal.
+    use pg_worker_core::disk_pressure::{record, Limits};
+    record(&state, 1, [(7, 0)].into(), Limits::new(1, 2, 3).unwrap()).unwrap();
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+    cli.args(["rust-build", "env"]);
+    configure(&mut cli);
+    let output = cli.output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("disk_low: build hold"),
+        "{output:?}"
+    );
 }

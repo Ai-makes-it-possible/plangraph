@@ -20,6 +20,9 @@ pub struct HygieneInventory {
     /// Process IDs and names that the observable inventory could only partially inspect.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unreadable_processes: BTreeMap<String, String>,
+    /// A reader that omits this field cannot certify all processes of the cleanup user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) own_processes_complete: Option<bool>,
 }
 
 fn paths(bytes: &BTreeSet<Vec<u8>>) -> impl Iterator<Item = &Path> {
@@ -37,6 +40,7 @@ impl Default for HygieneInventory {
             cargo_targets: BTreeSet::new(),
             building: false,
             unreadable_processes: BTreeMap::new(),
+            own_processes_complete: Some(true),
         }
     }
 }
@@ -47,6 +51,10 @@ impl HygieneInventory {
         self.open_paths.append(&mut row.open_paths);
         self.cargo_targets.append(&mut row.cargo_targets);
         self.building |= row.building;
+        self.own_processes_complete = self
+            .own_processes_complete
+            .zip(row.own_processes_complete)
+            .map(|(complete, next)| complete && next);
         self.unreadable_processes
             .append(&mut row.unreadable_processes);
     }
@@ -96,6 +104,19 @@ impl HygieneInventory {
     /// Keep a scope with a known live process reference.
     pub fn blocks(&self, scope: &Path) -> bool {
         self.blocking_reason(scope, Path::new(""), &[]).is_some()
+    }
+
+    /// A hand-writer output can be reclaimed only with complete evidence for its owner.
+    pub(crate) fn hand_writer_blocking_reason(
+        &self,
+        scope: &Path,
+        lease: &Path,
+        nested: &[PathBuf],
+    ) -> Option<&'static str> {
+        self.blocking_reason(scope, lease, nested).or_else(|| {
+            (self.own_processes_complete != Some(true) || self.cwds.is_empty())
+                .then_some("process_inventory_unreadable")
+        })
     }
 
     pub(crate) fn blocking_reason(

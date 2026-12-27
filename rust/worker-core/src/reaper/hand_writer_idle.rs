@@ -54,11 +54,12 @@ pub(super) fn newest_change(cleanup: &Cleanup<'_>, clone: &Path) -> io::Result<S
     };
     let mut pending = vec![clone.to_path_buf()];
     let mut newest = 0;
+    let reclaim_state = crate::hand_writer_output::state_path(clone);
     while let Some(folder) = pending.pop() {
         for entry in fs::read_dir(folder).map_err(unreadable)? {
             cleanup.check_time()?;
             let path = entry.map_err(unreadable)?.path();
-            if super::reject_protected(&path).is_err() {
+            if path == reclaim_state || super::reject_protected(&path).is_err() {
                 continue;
             }
             let meta = fs::symlink_metadata(&path).map_err(unreadable)?;
@@ -80,8 +81,7 @@ pub(super) fn require_age(
     newest: SystemTime,
     now: SystemTime,
 ) -> io::Result<()> {
-    crate::disk_runtime::disk_space(clone)
-        .map_err(|error| unavailable("drive size unavailable", error))?;
+    require_drive_size(crate::disk_runtime::disk_space(clone))?;
     let limit = match output {
         None => CLONE,
         Some(_) if disk_pressure::held_below_limit(cleanup.state, fs::metadata(clone)?.dev())? => {
@@ -94,4 +94,32 @@ pub(super) fn require_age(
         return Err(io::Error::other("changed too recently"));
     }
     Ok(())
+}
+
+/// Refuse missing and impossible filesystem capacities.
+pub(super) fn require_drive_size(
+    sample: io::Result<crate::disk_runtime::DiskSpace>,
+) -> io::Result<()> {
+    sample
+        .and_then(crate::disk_runtime::DiskSpace::validate)
+        .map(drop)
+        .map_err(|error| unavailable("drive size unavailable", error))
+}
+
+/// Drive capacity is required independently of a zero free-space measurement.
+#[cfg(test)]
+#[test]
+fn hand_writer_drive_capacity_must_be_possible() {
+    use crate::disk_runtime::DiskSpace;
+    for sample in [
+        DiskSpace { free: 0, total: 0 },
+        DiskSpace { free: 2, total: 1 },
+    ] {
+        let error = require_drive_size(Ok(sample)).unwrap_err();
+        assert!(
+            error.to_string().contains("drive size unavailable"),
+            "{error}"
+        );
+    }
+    require_drive_size(Ok(DiskSpace { free: 0, total: 1 })).unwrap();
 }

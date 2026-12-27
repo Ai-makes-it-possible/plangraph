@@ -199,3 +199,23 @@ fn hand_writer_pressure_finished_cache_waits_six_hours() {
     let later = pass_after(&fixture, 7 * HOUR, &|_, _| Ok(false));
     assert!(outputs.iter().all(|path| !path.exists()), "{later:?}");
 }
+
+/// An unavailable pull lookup cannot authorize scheduled output cleanup.
+#[test]
+fn hand_writer_idle_keeps_output_when_pulls_are_unavailable() {
+    let fixture = Fixture::new();
+    let (clone, outputs) = built(&fixture, "unknown");
+    let cleanup = fixture.cleanup(&|_, _| Ok(false));
+    let mut report = Report::default();
+    hand_writer::Pass {
+        cleanup: &cleanup,
+        pulls: &|_, _, _| Err(io::Error::other("fixture lookup offline")),
+        config: Some(&fixture.config),
+        apply: true,
+        allow_local_origins: true,
+        now: SystemTime::now() + Duration::from_secs(8 * HOUR),
+    }
+    .inspect(&fixture.roots, Mode::ClonesAndTargets, &mut report);
+    assert!(outputs.iter().all(|path| path.exists()), "{report:?}");
+    kept(&report, &clone, "PR lookup unavailable");
+}

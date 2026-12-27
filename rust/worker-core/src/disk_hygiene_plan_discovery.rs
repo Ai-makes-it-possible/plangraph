@@ -138,7 +138,7 @@ impl Layout<'_> {
                 report.keep_boundary(tree, repo_kept.unwrap_or("discovery_budget"));
                 break;
             }
-            if hand_writer_roots.iter().any(|root| tree.starts_with(root)) {
+            if crate::automatic_reap::overlaps_hand_writer_root(&tree, hand_writer_roots) {
                 continue;
             }
             let main = tree == self.repo;
@@ -416,7 +416,10 @@ impl Layout<'_> {
             sample,
         );
         if let Ok(limits) = crate::disk_pressure::Limits::configured() {
-            for item in found.iter_mut().filter(|item| item.hand_writer) {
+            for item in found
+                .iter_mut()
+                .filter(|item| item.hand_writer && item.hand_writer_original.is_none())
+            {
                 if report
                     .devices
                     .get(&item.identity.0)
@@ -782,6 +785,70 @@ impl FinalProof {
         Ok(self.walk.complete)
     }
 
+    /// Recheck that the measured candidate still identifies the same safe removal unit.
+    fn confirm_identity(&self) -> io::Result<()> {
+        if !self.walk.complete {
+            return Err(io::Error::other("candidate proof incomplete"));
+        }
+        self.item.safe(self.uid).map_err(io::Error::other)
+    }
+
+    /// Park hand-writer output and refresh process evidence against its held directory.
+    pub(super) fn remove_hand_writer(
+        &self,
+        apply: bool,
+        state: Option<&Path>,
+        end: Option<Instant>,
+        allowed: impl FnOnce() -> io::Result<bool>,
+        before_unlink: impl FnOnce() -> bool,
+        check_parked: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<Option<u64>> {
+        self.confirm_identity()?;
+        if !allowed()?
+            || fs::symlink_metadata(&self.item.path)
+                .ok()
+                .map(|meta| stamp(&meta))
+                != self.walk.root_stamp()
+            || self
+                .walk
+                .unchanged(|| end.is_none_or(|end| Instant::now() < end))
+                != Some(true)
+        {
+            return Ok(None);
+        }
+        let original = self
+            .item
+            .hand_writer_original
+            .as_deref()
+            .unwrap_or(&self.item.path);
+        let repo = Some(self.item.scope.as_path());
+        if apply {
+            crate::cleanup_policy::remove_until(
+                original,
+                repo,
+                state,
+                "disk-hygiene",
+                end,
+                || {
+                    crate::cleanup_policy::last_step(end, before_unlink, || {
+                        crate::hand_writer_output::reclaim(
+                            &self.item.scope,
+                            original,
+                            self.item.identity,
+                            self.item.hand_writer_original.is_some(),
+                            end,
+                            || Ok(()),
+                            check_parked,
+                        )
+                    })
+                },
+            )?;
+        } else {
+            crate::cleanup_policy::Policy::load()?.check_until(original, repo, end)?;
+        }
+        Ok(Some(self.walk.credit))
+    }
+
     /// Apply a completed proof after refreshing protection. Return bytes only for an allowed action.
     pub fn remove(
         &self,
@@ -791,10 +858,12 @@ impl FinalProof {
         allowed: impl FnOnce() -> io::Result<bool>,
         before_unlink: impl FnOnce() -> bool,
     ) -> io::Result<Option<u64>> {
-        if !self.walk.complete {
-            return Err(io::Error::other("candidate proof incomplete"));
+        if self.item.hand_writer {
+            return Err(io::Error::other(
+                "hand-writer output requires a post-rename process check",
+            ));
         }
-        self.item.safe(self.uid).map_err(io::Error::other)?;
+        self.confirm_identity()?;
         let mut authorized = Ok(false);
         let repo = crate::cleanup_policy::enclosing_repo(&self.item.path)?;
         let recorded;
@@ -827,11 +896,6 @@ impl FinalProof {
                 matches!(authorized, Ok(true))
                     && fs::symlink_metadata(path).ok().map(|meta| stamp(&meta))
                         == self.walk.root_stamp()
-                    && (!self.item.hand_writer
-                        || self
-                            .walk
-                            .unchanged(|| end.is_none_or(|end| Instant::now() < end))
-                            == Some(true))
             },
             before_unlink,
         )?;

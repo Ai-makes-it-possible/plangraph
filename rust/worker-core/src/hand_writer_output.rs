@@ -1,0 +1,320 @@
+//! Atomic, recoverable removal of rebuildable output inside standalone hand-writer clones.
+use crate::{
+    cleanup_policy::in_time, disk_hygiene::file_identity as identity, lockfile,
+    private_targets::open_at, run::record_io,
+};
+use std::{
+    ffi::CString,
+    fs::{self, File, Metadata},
+    io::{self, Read as _},
+    os::{
+        fd::AsRawFd as _,
+        unix::{
+            ffi::OsStrExt as _,
+            fs::{MetadataExt as _, PermissionsExt as _},
+        },
+    },
+    path::{Component, Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+type Identity = (u64, u64);
+const STATE: &str = "plangraph-output-reclaim";
+const PARKED: &str = "output";
+const RECORD: &str = "receipt.json";
+const LOCK: &str = "lock";
+const CONFINED: u64 = libc::RESOLVE_BENEATH | libc::RESOLVE_NO_SYMLINKS | libc::RESOLVE_NO_XDEV;
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Record {
+    original: PathBuf,
+    identity: Identity,
+}
+
+/// Locate the one possible parked output without walking arbitrary checkout directories.
+pub(crate) fn pending(clone: &Path) -> io::Result<Option<(PathBuf, PathBuf)>> {
+    let parked = state_path(clone).join(PARKED);
+    if parked
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+    {
+        return Ok(None);
+    }
+    let git = directory_at(&open_checkout(clone)?, Path::new(".git"))?;
+    let state = directory_at(&git, Path::new(STATE))?;
+    let record = load(&state)?;
+    checked_directory(&state, Path::new(PARKED), record.identity)?;
+    Ok(Some((clone.join(record.original), parked)))
+}
+
+/// The checkout-local state is cleanup metadata, excluded from the clone's activity clock.
+pub(crate) fn state_path(clone: &Path) -> PathBuf {
+    clone.join(".git").join(STATE)
+}
+
+/// Validate the restore destination recorded before the atomic rename.
+fn relative_output<'a>(clone: &Path, output: &'a Path) -> io::Result<&'a Path> {
+    let relative = output.strip_prefix(clone).map_err(io::Error::other)?;
+    if relative
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)))
+        && !relative.starts_with(".git")
+        && (super::automatic_reap::CARGO_TARGETS
+            .iter()
+            .any(|name| relative == Path::new(name))
+            || relative.ends_with("node_modules"))
+    {
+        return Ok(relative);
+    }
+    Err(io::Error::other("invalid hand-writer output name"))
+}
+
+/// Read a bounded receipt through the held Git directory.
+fn load(git: &File) -> io::Result<Record> {
+    let file = open_at(
+        git.as_raw_fd(),
+        Path::new(RECORD),
+        libc::O_RDONLY | libc::O_NONBLOCK,
+        CONFINED,
+    )?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || !owned(&meta) || meta.len() > 32 * 1024 {
+        return Err(io::Error::other("invalid hand-writer output receipt"));
+    }
+    let mut data = Vec::new();
+    file.take(32 * 1024 + 1).read_to_end(&mut data)?;
+    let record: Record = serde_json::from_slice(&data)?;
+    relative_output(Path::new(""), &record.original)?;
+    Ok(record)
+}
+
+/// Rename under two held directory descriptors without replacing anything at the destination.
+fn rename(from: &File, source: &Path, to: &File, destination: &Path) -> io::Result<()> {
+    let source = CString::new(source.as_os_str().as_bytes())?;
+    let destination = CString::new(destination.as_os_str().as_bytes())?;
+    // SAFETY: descriptors and both terminated names remain valid across the call.
+    if unsafe {
+        libc::renameat2(
+            from.as_raw_fd(),
+            source.as_ptr(),
+            to.as_raw_fd(),
+            destination.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    } == 0
+    {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Reclaim a proven directory or resume an interrupted rename, restoring it on process refusal.
+pub(crate) fn reclaim(
+    clone: &Path,
+    original: &Path,
+    id: Identity,
+    recovery: bool,
+    end: Option<Instant>,
+    before_rename: impl FnOnce() -> io::Result<()>,
+    check_processes: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    before_rename()?;
+    in_time(end)?;
+    let relative = relative_output(clone, original)?;
+    let parent_name = relative
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let leaf = Path::new(relative.file_name().unwrap());
+    let checkout = open_checkout(clone)?;
+    let git = directory_at(&checkout, Path::new(".git"))?;
+    if !recovery {
+        record_io::ensure_private_dir(&descriptor_path(&git).join(STATE))?;
+    }
+    let state = directory_at(&git, Path::new(STATE))?;
+    if state.metadata()?.mode() & 0o077 != 0 {
+        return Err(io::Error::other(
+            "hand-writer recovery state is not private",
+        ));
+    }
+    let state_path = state_path(clone);
+    let state_fd_path = descriptor_path(&state);
+    let _lock = lockfile::lock_private(&state_fd_path.join(LOCK), Duration::ZERO)
+        .map_err(io::Error::other)?;
+    let parent = directory_at(&checkout, parent_name)?;
+    require_location(&parent, original.parent().unwrap())?;
+    require_location(&state, &state_path)?;
+    let parked = Path::new(PARKED);
+    let output = if recovery {
+        let record = load(&state)?;
+        if record.original != relative || record.identity != id {
+            return Err(io::Error::other("parked output receipt changed"));
+        }
+        checked_directory(&state, parked, id)?
+    } else {
+        match state_fd_path.join(parked).symlink_metadata() {
+            Ok(_) => return Err(io::Error::other("previous hand-writer output still parked")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error),
+        }
+        record_io::atomic_write_private_checked(
+            &state_fd_path.join(RECORD),
+            &serde_json::to_vec(&Record {
+                original: relative.to_owned(),
+                identity: id,
+            })?,
+            &|| in_time(end),
+        )?;
+        let output = checked_directory(&parent, leaf, id)?;
+        require_location(&parent, original.parent().unwrap())?;
+        require_location(&state, &state_path)?;
+        in_time(end)?;
+        rename(&parent, leaf, &state, parked)?;
+        output
+    };
+
+    let parked_path = state_path.join(parked);
+    let eligible = (|| {
+        require_location(&output, &parked_path)?;
+        crate::disk_runtime::with_cleanup_fd(&output, || check_processes(&parked_path))?;
+        require_location(&parent, original.parent().unwrap())?;
+        in_time(end)
+    })();
+    if let Err(reason) = eligible {
+        if recovery {
+            checked_directory(&state, parked, id)?;
+        }
+        if let Err(error) = require_location(&parent, original.parent().unwrap())
+            .and_then(|()| rename(&state, parked, &parent, leaf))
+        {
+            let cause = if error.kind() == io::ErrorKind::AlreadyExists {
+                "original name occupied"
+            } else {
+                "original name unavailable"
+            };
+            return Err(io::Error::other(format!(
+                "{reason}; parked output retained ({cause}): {}",
+                parked_path.display()
+            )));
+        }
+        return Err(reason);
+    }
+    // All content access is relative to the held directory. The final unlink removes only the
+    // empty directory at the still-verified parked name.
+    require_location(&output, &parked_path)?;
+    crate::cargo_pool_trim::mount_guard(clone, &parked_path)?;
+    remove_contents(&output, end)?;
+    checked_directory(&state, parked, id)?;
+    unlink(&state, parked, libc::AT_REMOVEDIR)?;
+    match fs::remove_file(state_fd_path.join(RECORD)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Open the absolute checkout without following any component as a symbolic link.
+fn open_checkout(clone: &Path) -> io::Result<File> {
+    let file = open_at(
+        libc::AT_FDCWD,
+        clone,
+        libc::O_RDONLY | libc::O_DIRECTORY,
+        libc::RESOLVE_NO_SYMLINKS,
+    )?;
+    if !owned(&file.metadata()?) {
+        return Err(io::Error::other("hand-writer checkout owner changed"));
+    }
+    Ok(file)
+}
+
+/// Open a directory confined to the held parent and on the same mount.
+fn directory_at(parent: &File, name: &Path) -> io::Result<File> {
+    let file = open_at(
+        parent.as_raw_fd(),
+        name,
+        libc::O_RDONLY | libc::O_DIRECTORY,
+        CONFINED,
+    )?;
+    if !owned(&file.metadata()?) {
+        return Err(io::Error::other("hand-writer directory owner changed"));
+    }
+    Ok(file)
+}
+
+/// Reopen a leaf by descriptor and verify the device and inode proven before removal.
+fn checked_directory(parent: &File, name: &Path, id: Identity) -> io::Result<File> {
+    let dir = directory_at(parent, name)?;
+    if identity(&dir.metadata()?) != id {
+        return Err(io::Error::other("hand-writer output identity changed"));
+    }
+    Ok(dir)
+}
+
+/// A kernel-generated alias for a directory we already hold.
+fn descriptor_path(file: &File) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+/// Refuse a directory that moved after its descriptor was opened.
+fn require_location(file: &File, path: &Path) -> io::Result<()> {
+    if fs::read_link(descriptor_path(file))? != path {
+        return Err(io::Error::other("hand-writer directory moved"));
+    }
+    Ok(())
+}
+
+/// Whether a directory or leaf belongs to the cleanup account.
+fn owned(meta: &Metadata) -> bool {
+    // SAFETY: geteuid has no preconditions.
+    meta.uid() == unsafe { libc::geteuid() }
+}
+
+/// Remove entries through their held parent without following links or crossing mounts.
+fn remove_contents(dir: &File, end: Option<Instant>) -> io::Result<()> {
+    in_time(end)?;
+    let meta = dir.metadata()?;
+    if meta.mode() & 0o700 != 0o700 {
+        dir.set_permissions(fs::Permissions::from_mode(meta.mode() | 0o700))?;
+    }
+    for entry in fs::read_dir(descriptor_path(dir))? {
+        in_time(end)?;
+        let name = entry?.file_name();
+        let name = Path::new(&name);
+        let node = open_at(
+            dir.as_raw_fd(),
+            name,
+            libc::O_PATH | libc::O_NOFOLLOW,
+            CONFINED,
+        )?;
+        let meta = node.metadata()?;
+        if !owned(&meta) || meta.is_symlink() {
+            return Err(io::Error::other(
+                "hand-writer output contains a symlink or another owner's file",
+            ));
+        }
+        if meta.is_dir() {
+            let child = checked_directory(dir, name, identity(&meta))?;
+            remove_contents(&child, end)?;
+            checked_directory(dir, name, identity(&meta))?;
+            unlink(dir, name, libc::AT_REMOVEDIR)?;
+        } else {
+            unlink(dir, name, 0)?;
+        }
+    }
+    Ok(())
+}
+
+/// Unlink a single name relative to the held parent descriptor.
+fn unlink(parent: &File, name: &Path, flags: i32) -> io::Result<()> {
+    let name = CString::new(name.as_os_str().as_bytes())?;
+    // SAFETY: the descriptor and terminated name remain valid across the call.
+    if unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), flags) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(test)]
+#[path = "hand_writer_output_tests.rs"]
+mod tests;

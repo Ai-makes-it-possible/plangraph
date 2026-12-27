@@ -34,7 +34,15 @@ pub(super) fn protected_rows(
         let mut late = false;
         let reason = match &initial {
             Ok(inv) => item.safe(uid).err().or_else(|| {
-                let blocked = || inv.blocking_reason(&item.scope, Path::new(""), &item.nested);
+                let blocked = || {
+                    if item.hand_writer_original.is_some() {
+                        None
+                    } else if item.hand_writer {
+                        inv.hand_writer_blocking_reason(&item.scope, Path::new(""), &item.nested)
+                    } else {
+                        inv.blocking_reason(&item.scope, Path::new(""), &item.nested)
+                    }
+                };
                 late = now() >= ranking_end;
                 if late {
                     return blocked();

@@ -76,11 +76,36 @@ pub(super) fn hand_writer_targets(
                 continue;
             }
             let target = tree.join("rust/target");
-            let modules = if tree
+            let standalone = tree
                 .join(".git")
                 .symlink_metadata()
-                .is_ok_and(|meta| meta.is_dir())
-            {
+                .is_ok_and(|meta| meta.is_dir());
+            let pending = if standalone {
+                crate::hand_writer_output::pending(&tree)
+            } else {
+                Ok(None)
+            };
+            match pending {
+                Ok(Some((original, parked))) => {
+                    match Candidate::new(parked.clone(), root.clone(), now) {
+                        Ok(mut item) => {
+                            item.scope = tree.clone();
+                            item.lease_root = target;
+                            item.hand_writer = true;
+                            item.hand_writer_original = Some(original);
+                            found.push(item);
+                        }
+                        Err(_) => report.keep_boundary(parked, "parked_output_unavailable"),
+                    }
+                    continue;
+                }
+                Err(_) => {
+                    report.keep_boundary(tree, "parked_output_unavailable");
+                    continue;
+                }
+                Ok(None) => (),
+            }
+            let modules = if standalone {
                 match crate::disk_hygiene::fast_worktrees::ignored_node_modules(&tree, end) {
                     Ok(paths) => paths,
                     Err(error) => {
@@ -126,6 +151,15 @@ pub(super) fn hand_writer_protection(item: &Candidate, end: Instant) -> Option<&
     let git = item.scope.join(".git");
     if !git.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
         return Some("unrecognized");
+    }
+    if let Some(original) = &item.hand_writer_original {
+        return match crate::cleanup_policy::Policy::load()
+            .and_then(|policy| policy.check_until(original, Some(&item.scope), Some(end)))
+        {
+            Ok(()) => None,
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => Some("run_budget"),
+            Err(_) => Some("parked_output_protected"),
+        };
     }
     let Some(relative) = item
         .path

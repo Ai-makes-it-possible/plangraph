@@ -225,7 +225,8 @@ The scheduled pass removes two things from a writer clone:
   six hours on a drive without pressure. A sampled hold at or below
   `PG_DISK_HOLD_GIB` shortens the wait to 15 minutes. The age of
   the whole clone is read again just before each removal. A clone whose origin is
-  a local path keeps its output.
+  a local path keeps its output. A failed pull lookup or an invalid drive size
+  also keeps the output.
 - The clone itself: it additionally needs a finished pull request (below), no
   ignored file beside build output and 48 hours without a change.
 
@@ -244,10 +245,15 @@ approval report. Unavailable hand-writer safety evidence fails this pre-start
 command and stops the approval report for that timer run. The pass uses GitHub
 authentication for each clone's origin and the shared observable Linux process
 inventory for local evidence. A usable inventory includes at least one working
-directory. An unreadable process inventory keeps the output.
+directory and complete evidence for the cleanup account's live processes.
+Readable references from other accounts still protect output. The output
+moves atomically into private checkout-local recovery state before the final
+process read. A reference restores the old name when it is available. If a
+new build has already taken that name, the pass keeps both and reports where
+the earlier output was parked.
 
 Hand-writer cleanup starts in report-only mode for both the scheduled reaper
-and the host-sync cache pass.
+the host-sync cache pass and the disk-pressure hygiene pass.
 Inspect `kept_counts` and `top_by_size` in the journal after the first pass on
 each host. The journal lists up to ten of the largest eligible paths by
 estimated reclaimable bytes and samples up to ten outcomes per action mode,

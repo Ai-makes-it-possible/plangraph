@@ -3,8 +3,12 @@ use super::*;
 use crate::disk_hygiene::{invalid_inventory, HygieneInventory};
 use crate::private_targets::process_cargo_path;
 use std::{
+    cell::Cell,
     ffi::OsStr,
-    os::unix::ffi::OsStrExt,
+    os::{
+        fd::{AsRawFd as _, RawFd},
+        unix::ffi::OsStrExt,
+    },
     time::{Duration, Instant},
 };
 
@@ -15,7 +19,40 @@ pub(super) use paths::place;
 use paths::{foreign_mounts, insert_link};
 #[path = "disk_runtime_observable.rs"]
 mod observable;
-use observable::{observe, record_unreadable, scan_maps};
+use observable::{observable_owner, observe, record_unreadable, scan_maps};
+
+// The optional helper inherits the exact pinned directory descriptor number of its parent.
+const CLEANUP_FD_ENV: &str = "PG_HYGIENE_PARENT_FD";
+thread_local! {
+    static CLEANUP_FD: Cell<Option<RawFd>> = const { Cell::new(None) };
+}
+
+struct IgnoredFd {
+    pid: String,
+    number: String,
+}
+
+impl IgnoredFd {
+    /// Identify one descriptor by its owning process and descriptor number.
+    fn new(pid: u32, number: RawFd) -> Self {
+        Self {
+            pid: pid.to_string(),
+            number: number.to_string(),
+        }
+    }
+}
+
+/// Keep the cleaner's held directory out of its own process scan while its fd cannot be reused.
+pub(crate) fn with_cleanup_fd<T>(file: &fs::File, scan: impl FnOnce() -> T) -> T {
+    struct Restore(Option<RawFd>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CLEANUP_FD.set(self.0);
+        }
+    }
+    let _restore = Restore(CLEANUP_FD.replace(Some(file.as_raw_fd())));
+    scan()
+}
 
 /// Bound each operation by the cleanup pass deadline.
 fn remaining(deadline: Instant) -> io::Result<Duration> {
@@ -49,16 +86,29 @@ pub fn hygiene_cleanup_references_from(
 
 /// Emit the same observable inventory in the unprivileged helper.
 pub fn hygiene_references_direct() -> io::Result<HygieneInventory> {
-    scan_hygiene_processes(Path::new("/proc"), Instant::now() + Duration::from_secs(30))
+    let parent_fd = std::env::var(CLEANUP_FD_ENV)
+        .ok()
+        .and_then(|value| value.parse().ok());
+    // SAFETY: getppid takes no arguments.
+    let ignored = parent_fd.map(|fd| IgnoredFd::new(unsafe { libc::getppid() } as u32, fd));
+    scan_processes(
+        Path::new("/proc"),
+        Instant::now() + Duration::from_secs(30),
+        ignored.as_ref(),
+    )
 }
 
 /// Read and validate a versioned hygiene reply from an absolute user binary path.
 pub fn read_hygiene_processes(reader: &Path, deadline: Instant) -> io::Result<HygieneInventory> {
-    let output = crate::host_command::capture_before(
-        process_reader_command(reader)?.arg("--hygiene-references"),
-        Duration::from_secs(30),
-        Some(deadline),
-    )?;
+    let mut command = process_reader_command(reader)?;
+    command
+        .arg("--hygiene-references")
+        .env_remove(CLEANUP_FD_ENV);
+    if let Some(fd) = CLEANUP_FD.get() {
+        command.env(CLEANUP_FD_ENV, fd.to_string());
+    }
+    let output =
+        crate::host_command::capture_before(&mut command, Duration::from_secs(30), Some(deadline))?;
     if !output.status.success() {
         return Err(hygiene_reader_exit(&output));
     }
@@ -159,10 +209,22 @@ pub(super) fn scan_hygiene_processes(
     root: &Path,
     deadline: Instant,
 ) -> io::Result<HygieneInventory> {
+    let ignored = CLEANUP_FD
+        .get()
+        .map(|fd| IgnoredFd::new(std::process::id(), fd));
+    scan_processes(root, deadline, ignored.as_ref())
+}
+
+/// Inspect processes while ignoring only the designated descriptor held by the cleaner.
+fn scan_processes(
+    root: &Path,
+    deadline: Instant,
+    ignored: Option<&IgnoredFd>,
+) -> io::Result<HygieneInventory> {
     let mut rows = HygieneInventory::default();
     for pid in process_dirs(root)? {
         remaining(deadline)?;
-        if let Some(row) = scan_pid(&pid?, deadline)? {
+        if let Some(row) = scan_pid(&pid?, deadline, ignored)? {
             rows.merge(row);
         }
     }
@@ -172,7 +234,11 @@ pub(super) fn scan_hygiene_processes(
 
 /// One process's cwd, open files, root, executable and Cargo target settings; `None` when
 /// the process vanished or its pid was reused during the read.
-fn scan_pid(pid: &Path, deadline: Instant) -> io::Result<Option<HygieneInventory>> {
+fn scan_pid(
+    pid: &Path,
+    deadline: Instant,
+    ignored: Option<&IgnoredFd>,
+) -> io::Result<Option<HygieneInventory>> {
     let mut row = HygieneInventory::default();
     let unreadable = std::cell::Cell::new(false);
     let start = match observe(start_time(pid), &unreadable)? {
@@ -183,17 +249,28 @@ fn scan_pid(pid: &Path, deadline: Instant) -> io::Result<Option<HygieneInventory
     let scanned = (|| {
         let foreign = observe(foreign_mounts(pid), &unreadable)?.flatten();
         let foreign = foreign.as_ref();
-        let link = |path: &Path, paths: &mut _| {
-            observe(insert_link(path, paths, foreign), &unreadable).map(drop)
-        };
-        link(&pid.join("cwd"), &mut row.cwds)?;
-        for name in ["root", "exe"] {
-            link(&pid.join(name), &mut row.open_paths)?;
+        for name in ["cwd", "root", "exe"] {
+            let paths = if name == "cwd" {
+                &mut row.cwds
+            } else {
+                &mut row.open_paths
+            };
+            observe(
+                insert_link(&pid.join(name), paths, foreign, true),
+                &unreadable,
+            )?;
         }
+        let link = |path: &Path, paths: &mut _| {
+            observe(insert_link(path, paths, foreign, false), &unreadable).map(drop)
+        };
         if let Some(fds) = observe(fs::read_dir(pid.join("fd")), &unreadable)? {
+            let ignored = ignored.filter(|entry| pid.file_name() == Some(OsStr::new(&entry.pid)));
             for fd in fds {
                 remaining(deadline)?;
                 match fd {
+                    Ok(fd)
+                        if ignored
+                            .is_some_and(|entry| fd.file_name() == OsStr::new(&entry.number)) => {}
                     Ok(fd) => link(&fd.path(), &mut row.open_paths)?,
                     Err(error) if vanished(&error) => continue,
                     Err(error) => {
@@ -202,12 +279,7 @@ fn scan_pid(pid: &Path, deadline: Instant) -> io::Result<Option<HygieneInventory
                 }
             }
         }
-        match scan_maps(pid, deadline, &mut row, foreign) {
-            Err(error) if vanished(&error) => (),
-            result => {
-                observe(result, &unreadable)?;
-            }
-        }
+        observe(scan_maps(pid, deadline, &mut row, foreign), &unreadable)?;
         let environ = observe(fs::read(pid.join("environ")), &unreadable)?.unwrap_or_default();
         for field in environ.split(|byte| *byte == 0) {
             remaining(deadline)?;
@@ -225,6 +297,7 @@ fn scan_pid(pid: &Path, deadline: Instant) -> io::Result<Option<HygieneInventory
         }
         Ok(())
     })();
+    let owner = unreadable.get().then(|| observable_owner(pid)).flatten();
     let after = observe(start_time(pid), &unreadable);
     match (after, scanned) {
         (Ok(Some(None)), _) => Ok(None),
@@ -236,6 +309,9 @@ fn scan_pid(pid: &Path, deadline: Instant) -> io::Result<Option<HygieneInventory
                 .is_some_and(|name| BUILD_TOOLS.contains(&name.trim()));
             if unreadable.get() {
                 record_unreadable(pid, name, &mut row);
+                // SAFETY: geteuid has no preconditions.
+                row.own_processes_complete =
+                    Some(owner.is_some_and(|owner| owner != unsafe { libc::geteuid() }));
             }
             Ok(Some(row))
         }

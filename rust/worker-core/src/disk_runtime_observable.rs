@@ -13,6 +13,20 @@ pub(super) fn observe<T>(result: io::Result<T>, unreadable: &Cell<bool>) -> io::
     }
 }
 
+/// The effective UID in proc status also identifies a nondumpable task.
+pub(super) fn observable_owner(pid: &Path) -> Option<u32> {
+    let status = fs::read(pid.join("status")).ok()?;
+    let row = status
+        .split(|&byte| byte == b'\n')
+        .find_map(|line| line.strip_prefix(b"Uid:"))?;
+    std::str::from_utf8(row)
+        .ok()?
+        .split_ascii_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
+}
+
 /// Record the PID and the kernel's short process name, if either name source is readable.
 pub(super) fn record_unreadable(pid: &Path, name: Option<String>, row: &mut HygieneInventory) {
     if let Some(id) = pid.file_name().and_then(OsStr::to_str) {

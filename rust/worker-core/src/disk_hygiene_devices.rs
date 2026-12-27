@@ -130,8 +130,8 @@ impl Layout<'_> {
             if pseudo && !owned_devices.contains(&measured_device) {
                 continue;
             }
-            let space = match sample(&root) {
-                Ok(space) if space.total > 0 => space,
+            let space = match sample(&root).and_then(DiskSpace::validate) {
+                Ok(space) => space,
                 _ => {
                     report.keep_boundary(root, "drive_size_unavailable");
                     continue;

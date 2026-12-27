@@ -23,11 +23,14 @@ pub use hand_writer_report::{hand_writer_summary, AutomaticDetails};
 mod tests;
 
 pub use hand_writer::{
-    hand_writer_apply, hand_writer_roots, reap_hand_writers, validate_hand_writer_root,
+    hand_writer_apply, hand_writer_roots, overlaps_hand_writer_root, reap_hand_writers,
+    validate_hand_writer_root,
 };
-pub(crate) use hand_writer::{OUTPUT, OUTPUT_HELD, ROOTS_ENV};
+pub(crate) use hand_writer::{
+    hand_writer_environment, hand_writer_roots_with, OUTPUT, OUTPUT_HELD,
+};
 
-const CARGO_TARGETS: &[&str] = &["target", "rust/target", "rust/worker/target"];
+pub(crate) const CARGO_TARGETS: &[&str] = &["target", "rust/target", "rust/worker/target"];
 type PullReader<'a> = dyn Fn(&Path, &str, &[u8]) -> io::Result<Vec<Pull>> + 'a;
 type GuardRefresh<'a> = dyn Fn(&Path) -> io::Result<bool> + 'a;
 
@@ -63,16 +66,28 @@ pub(crate) fn with_cleanup(
     budget: Duration,
     inspect: impl FnOnce(&Cleanup<'_>, &mut Report),
 ) -> io::Result<Report> {
-    let in_use = |path: &Path, end| {
-        let inventory = disk_runtime::hygiene_references(end)?;
-        if inventory.working_directories().next().is_none() {
-            return Err(io::Error::other(
-                "empty process inventory (no working directories)",
-            ));
-        }
-        Ok(inventory.blocks(path))
-    };
+    let roots = hand_writer_roots();
+    let in_use = |path: &Path, end| process_use(path, end, overlaps_hand_writer_root(path, &roots));
     with_cleanup_using(budget, &in_use, inspect)
+}
+
+/// Check the usual live references and require full owner evidence for hand-writer output.
+fn process_use(path: &Path, end: Instant, hand_writer: bool) -> io::Result<bool> {
+    let inventory = disk_runtime::hygiene_references(end)?;
+    if hand_writer {
+        return match inventory.hand_writer_blocking_reason(path, Path::new(""), &[]) {
+            Some("process_inventory_unreadable") => {
+                Err(io::Error::other("process_inventory_unreadable"))
+            }
+            reason => Ok(reason.is_some()),
+        };
+    }
+    if inventory.working_directories().next().is_none() {
+        return Err(io::Error::other(
+            "empty process inventory (no working directories)",
+        ));
+    }
+    Ok(inventory.blocks(path))
 }
 
 /// Read ownership from the site and refresh it at unlink using the caller's process probe.
@@ -254,7 +269,7 @@ impl Cleanup<'_> {
             repo,
             &meta,
             bytes,
-            (true, "finished-cargo-target"),
+            (true, "finished-cargo-target", None),
             || {
                 load_policy()?.check(path, None)?;
                 if !crate::private_targets::has_cache_tag(path) {
@@ -283,7 +298,7 @@ impl Cleanup<'_> {
         repo: &Path,
         meta: &fs::Metadata,
         bytes: u64,
-        (apply, rule): (bool, &str),
+        (apply, rule, output): (bool, &str, Option<&Path>),
         confirm: impl FnOnce() -> io::Result<()>,
         report: &mut Report,
     ) -> io::Result<bool> {
@@ -295,30 +310,71 @@ impl Cleanup<'_> {
             }
             Ok(())
         };
-        let mut proof = Ok(());
-        let removed = cargo_pool_trim::remove_guarded_if(
-            root,
-            path,
-            apply,
-            (Some(repo), Some(self.state), rule),
-            |resolved| {
-                proof = (|| {
-                    if resolved != path {
-                        return Err(io::Error::other("cleanup directory changed"));
-                    }
-                    check_identity()?;
-                    self.check_use(path)?;
-                    confirm()?;
-                    if apply {
-                        self.refresh_ownership(path)?;
-                    }
-                    check_identity()?;
-                    self.check_time()
-                })();
-                proof.is_ok()
-            },
-        )?;
-        proof?;
+        let removed = if let Some(original) = output {
+            check_identity()?;
+            if original == path {
+                self.check_use(path)?;
+            }
+            confirm()?;
+            if apply {
+                self.refresh_ownership(repo)?;
+            }
+            check_identity()?;
+            self.check_time()?;
+            if apply {
+                cleanup_policy::remove_until(
+                    original,
+                    Some(repo),
+                    Some(self.state),
+                    rule,
+                    Some(self.end),
+                    || {
+                        crate::hand_writer_output::reclaim(
+                            repo,
+                            original,
+                            identity,
+                            original != path,
+                            Some(self.end),
+                            || Ok(()),
+                            |parked| self.check_use(parked),
+                        )
+                    },
+                )?;
+            } else {
+                cleanup_policy::Policy::load()?.check_until(
+                    original,
+                    Some(repo),
+                    Some(self.end),
+                )?;
+            }
+            true
+        } else {
+            let mut proof = Ok(());
+            let removed = cargo_pool_trim::remove_guarded_if(
+                root,
+                path,
+                apply,
+                (Some(repo), Some(self.state), rule),
+                |resolved| {
+                    proof = (|| {
+                        if resolved != path {
+                            return Err(io::Error::other("cleanup directory changed"));
+                        }
+                        check_identity()?;
+                        self.check_use(path)?;
+                        confirm()?;
+                        if apply {
+                            self.refresh_ownership(path)?;
+                        }
+                        check_identity()?;
+                        self.check_time()
+                    })();
+                    proof.is_ok()
+                },
+            )?;
+            proof?;
+            removed
+        };
         if removed {
             let (verb, credit) = if apply {
                 report.freed_bytes = report.freed_bytes.saturating_add(bytes);
