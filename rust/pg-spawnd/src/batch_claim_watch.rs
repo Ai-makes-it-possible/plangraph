@@ -453,7 +453,7 @@ fn admitted_grants(admission: &Receipt<Admission>) -> Result<Vec<Grant>, String>
 }
 
 /// Release the recorded epochs and persist the terminal disposition before another pass.
-fn release(
+pub(super) fn release(
     state: &Path,
     admission: Receipt<Admission>,
     service: &Services,
@@ -461,9 +461,7 @@ fn release(
     now: chrono::DateTime<chrono::Utc>,
     deadline: Option<Instant>,
 ) -> Result<(), String> {
-    for grant in &admitted_grants(&admission)? {
-        service.release(grant, deadline)?;
-    }
+    service.release_claims(&admitted_grants(&admission)?, deadline)?;
     save_release(state, admission, reason, now)
 }
 

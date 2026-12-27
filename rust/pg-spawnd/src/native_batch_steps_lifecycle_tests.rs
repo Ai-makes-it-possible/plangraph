@@ -35,6 +35,59 @@ pub(super) fn isolate_keeper_fixture() -> bool {
 }
 
 #[test]
+fn closing_round_reuses_a_standalone_checkout_before_the_worktree_step_is_saved() {
+    let (root, run, tools) = fixture();
+    let repo = root.path().join("repo");
+    let worktree = root.path().join("worktree");
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            worktree.to_str().unwrap(),
+            &base,
+        ],
+    );
+    let disk = run.join("cargo");
+    fs::create_dir(&disk).unwrap();
+    let record = json!({
+        "run_id":"run-fixture","run_kind":"native-codex","host":"fixture","status":"running",
+        "repo":repo,"cwd":worktree,"review_dir":run.join("reviews"),
+        "tool_path":format!("{}:/usr/bin:/bin", tools.display()),"base_ref":"refs/heads/main",
+        "base_admitted":true,"admitted_base_sha":base,"cargo_build":Placement::legacy(disk),
+    });
+    let path = run.join("record.json");
+    fs::write(&path, record.to_string()).unwrap();
+    let args = args(
+        &run,
+        &repo,
+        &root.path().join("brief"),
+        &tools.join("provider"),
+        &base,
+    );
+    let mut actions = Actions::new(
+        Host::from_request(&request(), &record, path).unwrap(),
+        record,
+        services(root.path(), &run, &tools, &base),
+        &args,
+        "lane/fixture".into(),
+    );
+    let claim = actions.claim(&args.items).unwrap();
+    let sample = |_: &mut Host| Ok(DiskSample::fixture(64));
+    let result = actions
+        .worktree_with_disk(&claim.claim, &base, sample)
+        .unwrap();
+    assert_eq!(Path::new(&result.worktree), worktree);
+    git(&worktree, &["commit", "--allow-empty", "-qm", "moved"]);
+    let error = actions
+        .worktree_with_disk(&claim.claim, &base, sample)
+        .unwrap_err();
+    assert!(error.contains("detached reservation"), "{error}");
+}
+
+#[test]
 /// The worktree action can resume an admitted reservation whose push was already accepted.
 fn worktree_action_reuses_a_reserved_checkout_after_restart() {
     exercise_worktree_reservation(false);

@@ -8,6 +8,8 @@ use crate::{
 use pg_worker_core::test_postgres::{
     local_status_before, request_bit, request_repo, Requirements, Status, UNAVAILABLE,
 };
+#[cfg(target_os = "linux")]
+pub(crate) use registration::ABANDONED;
 use serde_json::Value;
 use std::{
     io::{Read, Write},
@@ -25,11 +27,33 @@ pub(crate) fn spawn_adapter_budget(batch: bool) -> Duration {
     Duration::from_secs(if batch { 2400 } else { 380 })
 }
 
-/// Only a batch card without supplied epochs asks the placed launcher to claim.
-pub(crate) fn claims_at_launch(card: &Value) -> bool {
-    cfg!(target_os = "linux")
-        && card["batch_steps"].is_object()
-        && card.get("claim_epochs").is_none()
+/// Only a Linux batch writer without supplied epochs claims at registration.
+pub(crate) fn claims_at_launch(card: &Value, writer_os: &str) -> Result<bool, String> {
+    let supplied = pg_spawnd::lane_claim::supplied(card).map_err(|refusal| refusal.message)?;
+    Ok(writer_os == "linux" && card["batch_steps"].is_object() && supplied.is_none())
+}
+
+/// The launching adapter can use its own OS only once placement has bound it to this host.
+pub(crate) fn spawn_budget(card: &Value) -> Result<Duration, String> {
+    let placed = std::env::var("PLANGRAPH_PLACED_HOST").ok();
+    let local = std::env::var("PLANGRAPH_HOST_NAME").ok();
+    let writer_os = placed
+        .filter(|host| !host.is_empty() && Some(host) == local.as_ref())
+        .map(|_| std::env::consts::OS);
+    spawn_budget_for(card, writer_os)
+}
+
+fn spawn_budget_for(card: &Value, writer_os: Option<&str>) -> Result<Duration, String> {
+    let claims = claims_at_launch(card, writer_os.unwrap_or_default())?;
+    if !card["batch_steps"].is_object() {
+        return Ok(spawn_adapter_budget(false));
+    }
+    if claims || writer_os.is_none() {
+        // A forwarded batch has the SSH receipt envelope even with supplied epochs.
+        return Ok(spawn_adapter_budget(true));
+    }
+    // The target's local Python adapter reserves 720 seconds for batch admission.
+    Ok(Duration::from_secs(900))
 }
 
 /// The batch's work cutoff leaves time to return acquired epochs before the hard limit.
@@ -148,8 +172,10 @@ pub(super) fn admission_message(error: ToolError) -> String {
 /// Refuse a held item with the visible run or Keeper claim. A run whose liveness cannot be
 /// decided refuses with `lane_unreadable`. The admitted keys and mark replace caller values.
 pub(crate) fn admit_lane(state: &Path, args: &Args, deadline: Instant) -> Result<Args, ToolError> {
+    let presented = pg_spawnd::lane_claim::supplied(&args["card"])
+        .map_err(|refusal| parameter(refusal.message))?
+        .unwrap_or_default();
     admit_with(state, args, deadline, |keys, repo, reason| {
-        let presented = pg_spawnd::lane_claim::presented(&args["card"]["claim_epochs"])?;
         pg_spawnd::lane_keeper::admit_before(keys, repo, reason, &presented, deadline)
     })
 }

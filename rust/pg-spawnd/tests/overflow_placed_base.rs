@@ -98,7 +98,7 @@ fn both_spawn_entry_points_bind_the_outer_batch_deadline() {
         .split("adapter::run_command(")
         .next()
         .unwrap()
-        .contains("if batch {\n        adapter::bind_batch_deadline(&mut cmd, launch_budget);"));
+        .contains("if launch_budget == crate::lane_admit::spawn_adapter_budget(true) {\n        adapter::bind_batch_deadline(&mut cmd, launch_budget);"));
 }
 
 #[test]

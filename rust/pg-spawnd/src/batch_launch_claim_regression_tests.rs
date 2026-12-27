@@ -213,6 +213,17 @@ fn abandoned(fixture: &Path, state: &Path, expired: bool) {
     );
 }
 
+#[test]
+fn closing_round_malformed_epochs_are_refused_before_admission() {
+    let state = tempfile::tempdir().unwrap();
+    let clone = git_test_support::main_checkout();
+    let mut card = card(clone.path());
+    card["claim_epochs"] = json!([7]);
+    let error = register(state.path(), &card, "Fixture without an item", RUN).unwrap_err();
+    assert!(error.contains("claim_epochs must be positive"), "{error}");
+    assert!(!run_dir(state.path(), RUN).unwrap().exists());
+}
+
 /// Follow a supplied epoch through legacy startup, termination and a maintenance pass.
 #[test]
 fn supplied_epoch_stays_outside_the_launch_claim_lifecycle() {

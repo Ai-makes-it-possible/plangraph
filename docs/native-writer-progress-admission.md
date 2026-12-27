@@ -14,8 +14,8 @@ has `PLANGRAPH_SPAWN_ITEM` set.
 A placed batch that takes its own claim records its revision from the live Keeper snapshot's
 `updated_at` after verifying the claimant, epoch and lease in that snapshot.
 The admission records the epochs the launcher acquired and reserves time to return
-them before its caller's deadline. Cards with `claim_epochs` use the existing lane guard
-and retain responsibility for their leases.
+them before its caller's deadline. Cards with a nonempty map of positive `claim_epochs`
+use the existing lane guard and retain responsibility for their leases.
 
 The first batch launch defaults to `round_cause: initial` and holds the ledger
 while it runs. Numbered fixes start at 1 and share one sequence across causes.

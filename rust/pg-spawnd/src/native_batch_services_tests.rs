@@ -16,7 +16,6 @@ fn fixture(path: &Path) -> Services {
         claim_path: path.join("claim.json"),
         ci: path.join("ci"),
         train: path.join("train"),
-        adoption: None,
     }
 }
 
@@ -59,6 +58,25 @@ fn native_batch_provider_exact_attempt_and_idempotent_join() {
             .count(),
         1
     );
+}
+
+#[test]
+fn closing_round_returns_grants_when_the_claim_checkpoint_cannot_be_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut services = fixture(dir.path());
+    services.claim_path = dir.path().join("checkpoint/claim.json");
+    write_private_executable(dir.path().join("pg"), format!(
+        "#!/bin/sh\ncase \"$1\" in\nclaim-batch)\n  touch checkpoint\n  printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}},{{\"key\":\"demo:TWO\",\"epoch\":18,\"lease_until\":\"{LEASE}\"}}]}}';;\nrelease) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released; printf '{{}}';;\n*) exit 99;;\nesac\n",
+    ));
+    let error = services
+        .claim(&["demo:ONE".into(), "demo:TWO".into()])
+        .unwrap_err();
+    assert_eq!(
+        fs::read_to_string(dir.path().join("released")).unwrap_or_default(),
+        "demo:ONE 17\ndemo:TWO 18\n",
+        "{error}"
+    );
+    assert!(!services.claim_path.exists());
 }
 
 #[test]

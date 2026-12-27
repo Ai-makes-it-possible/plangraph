@@ -121,7 +121,7 @@ impl Actions {
         self.require_disk(sample)?;
         let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
         let launched = self.services.uses_launcher_admission();
-        if launched && self.record["base_admitted"] == true && self.host.cwd.is_dir() {
+        if self.host.cwd.is_dir() {
             self.host.verify_reserved_checkout(base)?;
         } else {
             self.host.prepare_at(Some(base))?;
@@ -594,7 +594,6 @@ pub(in crate::native_writer_host) mod tests {
             claim_path,
             ci: tools.join("ci"),
             train: tools.join("train"),
-            adoption: None,
         }
     }
 

@@ -8,3 +8,4 @@
 - Forwarded native batches keep their admission budget through SSH and pass the registered state directory to the supervisor. Recovery checks the pending epochs even when a retry reuses a run ID. Waiting spawn commands print the supervisor startup failure.
 - Native batch retries without an explicit batch ID match the original card and prompt. A retry retires an abandoned registration before starting a replacement with a fresh run ID.
 - A batch-step launch admits one item and checks its self-acquired claim directly before each publication. Clean older multi-item checkpoints can finish. Saving pending edits requires one item and preserves edits on refusal.
+- Batch registration treats null and empty epoch maps as unsupplied and rejects malformed epochs. Forwarded launches have time to receive the placed writer's receipt. Late supervisors preserve retirement, interrupted worktree starts reuse their checkout, and an unsaved claim is returned.

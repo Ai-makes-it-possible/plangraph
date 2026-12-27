@@ -29,8 +29,8 @@ After the sandbox probe, the launcher calls Rust on a worker thread. A batch
 that takes its own claim replays any live registration under the batch lock.
 With no live registration, it checks the lane and acquires its claim there. Under the host lock
 registration counts places using the admitted roster and publishes the
-supervisor request and journaled run record. A card with `claim_epochs` uses
-the existing lane guard. On failure, a self-claiming launch returns its epochs.
+supervisor request and journaled run record. A card with positive supplied
+`claim_epochs` uses the existing lane guard. On failure, a self-claiming launch returns its epochs.
 A failed supervisor start also saves the reason as `error`
 so `plangraph-spawn spawn --wait` can print it.
 Direct registration has a 60-second limit. Batch registration has an 11-minute
@@ -43,7 +43,8 @@ lane-check response when called without it.
 A batch retry checks the original starter's process identity and registration deadline.
 Under the supervisor lock it closes an abandoned registration and returns the epochs.
 A replacement uses a fresh run ID. A retry that reuses the abandoned run ID receives
-a refusal. A live supervisor keeps its registration.
+a refusal. A live supervisor keeps its registration. A late supervisor reads the
+retirement under the same lock and exits with the stored reason before entering a step.
 
 Native writers and batches publish startup cancellations, drive reservations,
 and startup refusals under the same lifecycle journal lock. This also applies

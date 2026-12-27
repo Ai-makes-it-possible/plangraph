@@ -51,7 +51,6 @@ pub(super) struct Services {
     pub(super) claim_path: PathBuf,
     pub(super) ci: PathBuf,
     pub(super) train: PathBuf,
-    pub(super) adoption: Option<Vec<Grant>>,
 }
 
 fn key(text: &str) -> String {
@@ -195,16 +194,18 @@ impl Services {
             Some(ClaimRecord::Held { grants }) => grants,
             Some(ClaimRecord::Refused) => return Err("batch claim previously refused".into()),
             None => {
-                let grants = match &self.adoption {
-                    Some(grants) => {
-                        self.verify(items, grants)?;
-                        grants.clone()
-                    }
-                    None => self.claim_standalone(items)?,
-                };
-                self.save_claim(&ClaimRecord::Held {
+                let grants = self.claim_standalone(items)?;
+                if let Err(error) = self.save_claim(&ClaimRecord::Held {
                     grants: grants.clone(),
-                })?;
+                }) {
+                    let reason = format!("cannot save batch claim: {error}");
+                    return match self.release_claims(&grants, None) {
+                        Ok(()) => Err(reason),
+                        Err(cleanup) => {
+                            Err(format!("{reason}; batch claim rollback failed: {cleanup}"))
+                        }
+                    };
+                }
                 grants
             }
         };
@@ -217,13 +218,32 @@ impl Services {
         let request = key(&format!("{}:claim:1", self.run_id));
         let answer = self.request_claim(items, &request, None)?;
         if answer.refusal.is_some() {
-            for grant in &answer.grants {
-                self.release(grant, None)?;
-            }
+            self.release_claims(&answer.grants, None)?;
             self.save_claim(&ClaimRecord::Refused)?;
             return Err("claim-batch refused at least one item or granted another base".into());
         }
         Ok(answer.grants)
+    }
+
+    /// Return every acknowledged grant even when one release fails.
+    pub(super) fn release_claims(
+        &self,
+        grants: &[Grant],
+        deadline: Option<Instant>,
+    ) -> Result<(), String> {
+        let failures: Vec<_> = grants
+            .iter()
+            .filter_map(|grant| {
+                self.release(grant, deadline)
+                    .err()
+                    .map(|error| format!("{}: {error}", grant.key))
+            })
+            .collect();
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures.join(", "))
+        }
     }
 
     /// Preserve the standalone runner's saved claim format.

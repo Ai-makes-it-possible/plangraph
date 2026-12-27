@@ -26,7 +26,7 @@ pub(super) fn register(
     args: &Args,
     admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
 ) -> Result<Value, String> {
-    let batch = super::claims_at_launch(&args["card"]);
+    let batch = super::claims_at_launch(&args["card"], std::env::consts::OS)?;
     let end = Instant::now()
         + if batch {
             BATCH_REGISTRATION_LIMIT
@@ -240,7 +240,8 @@ fn replay(
 }
 
 #[cfg(target_os = "linux")]
-const ABANDONED: &str = "writer registration expired or its starter exited before supervisor start";
+pub(crate) const ABANDONED: &str =
+    "writer registration expired or its starter exited before supervisor start";
 
 /// The lane-admit subprocess returns to its parent, which starts the detached supervisor.
 #[cfg(target_os = "linux")]

@@ -2,6 +2,25 @@ use super::*;
 use serde_json::json;
 use std::fs;
 
+#[test]
+fn closing_round_spawn_budget_covers_the_placed_writer_and_transport() {
+    let card = json!({"batch_steps":{},"claim_epochs":null});
+    let mac = spawn_budget_for(&card, Some("macos")).unwrap();
+    let linux = spawn_budget_for(&card, Some("linux")).unwrap();
+    assert!(mac > Duration::from_secs(720));
+    assert!(mac < linux);
+    assert!(linux > Duration::from_secs(810));
+    assert_eq!(spawn_budget_for(&card, None).unwrap(), linux);
+
+    let supplied = json!({"batch_steps":{},"claim_epochs":{"demo:ONE":7}});
+    assert_eq!(spawn_budget_for(&supplied, Some("linux")).unwrap(), mac);
+    assert_eq!(spawn_budget_for(&supplied, None).unwrap(), linux);
+    assert_eq!(
+        spawn_budget_for(&json!({}), None).unwrap(),
+        spawn_adapter_budget(false)
+    );
+}
+
 /// Run the lane check with the standard deadline and the fixture's Keeper response.
 fn admit_with(
     state: &Path,

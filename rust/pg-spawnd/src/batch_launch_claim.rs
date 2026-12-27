@@ -19,9 +19,9 @@ use std::{
 
 const CLAIM_LIMIT: Duration = Duration::from_secs(10 * 60);
 
-/// Read the launcher binding, excluding older requests that recorded supplied epochs.
+/// Read the launcher binding that only registration can set.
 pub(crate) fn registered(card: &Value) -> bool {
-    card["admission_run_id"].is_string() && card.get("claim_epochs").is_none()
+    card["admission_run_id"].is_string()
 }
 
 /// Admit the roster and claim its epochs while registration holds the per-batch lock.
@@ -139,7 +139,6 @@ pub(super) fn bind(
 ) -> Result<(), String> {
     let pins = &card["batch_steps"];
     if !matches!(receipt.common.state.as_str(), "admitted" | "released")
-        || !launch_owned(&receipt.detail)
         || pins["repo"]
             .as_str()
             .is_none_or(|repo| !repo.eq_ignore_ascii_case(&receipt.common.repository))
@@ -390,7 +389,6 @@ pub(super) fn services(
         claim_path: PathBuf::new(),
         ci: PathBuf::new(),
         train: PathBuf::new(),
-        adoption: None,
     }
 }
 
