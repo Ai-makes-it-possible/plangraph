@@ -110,8 +110,8 @@ impl Layout<'_> {
             &mut found,
             &mut permit,
             now,
+            end,
         );
-        sweep.extend(0..found.len());
         // Listed first: the identity read may use up what is left of the stage.
         let trees = match super::super::fast_worktrees::registered(self.repo, end) {
             Err(error) if error.kind() == io::ErrorKind::TimedOut => {
@@ -137,6 +137,9 @@ impl Layout<'_> {
             if !permit() {
                 report.keep_boundary(tree, repo_kept.unwrap_or("discovery_budget"));
                 break;
+            }
+            if hand_writer_roots.iter().any(|root| tree.starts_with(root)) {
+                continue;
             }
             let main = tree == self.repo;
             let root = self
@@ -213,6 +216,12 @@ impl Layout<'_> {
             .chain(historical.iter().cloned())
             .collect();
         let mut excluded = crate::cargo_pool::hygiene_exclusions(&all_shared, self.home);
+        excluded.extend(
+            hand_writer_roots
+                .iter()
+                .filter(|root| root.is_absolute() && root.parent().is_some())
+                .cloned(),
+        );
         let unavailable = skipped.iter().map(|row| &row.mount).chain(
             builds
                 .iter()
@@ -406,6 +415,19 @@ impl Layout<'_> {
             thresholds.into(),
             sample,
         );
+        if let Ok(limits) = crate::disk_pressure::Limits::configured() {
+            for item in found.iter_mut().filter(|item| item.hand_writer) {
+                if report
+                    .devices
+                    .get(&item.identity.0)
+                    .and_then(|row| row.start_free_bytes)
+                    .is_some_and(|free| limits.holds(free))
+                {
+                    item.cutoff = now - crate::automatic_reap::OUTPUT_HELD;
+                    item.hand_writer_short_age = true;
+                }
+            }
+        }
         sweep_idle(&mut found, &sweep, &report.devices, now);
         report
             .stage_durations
@@ -754,6 +776,7 @@ impl FinalProof {
                 self.item.identity.0,
                 self.uid,
                 self.item.fixtures,
+                self.item.hand_writer,
             )?;
         }
         Ok(self.walk.complete)
@@ -804,6 +827,11 @@ impl FinalProof {
                 matches!(authorized, Ok(true))
                     && fs::symlink_metadata(path).ok().map(|meta| stamp(&meta))
                         == self.walk.root_stamp()
+                    && (!self.item.hand_writer
+                        || self
+                            .walk
+                            .unchanged(|| end.is_none_or(|end| Instant::now() < end))
+                            == Some(true))
             },
             before_unlink,
         )?;

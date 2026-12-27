@@ -78,9 +78,9 @@ report for that host and surface its `alarm` or failure.
 The hygiene report's `free_bytes` is the lowest final free-space sample, with
 its mount in `free_bytes_mount`. Each device names the sampled `root` and the
 mount point, and reports start and end samples and reclaimed or projected bytes.
-A pseudo filesystem participates only when hygiene discovers an owned cleanup
-tree there. A tmpfs that holds the account's test scratch can therefore contribute
-a pressure reading. The first Linux invocation writes the deletion preview even
+A pseudo filesystem participates when it is a configured hand-writer filesystem
+or hygiene discovers an owned cleanup tree there. A tmpfs that holds the account's
+test scratch can therefore contribute a pressure reading. The first Linux invocation writes the deletion preview even
 when the service requests apply. Deletion also requires the per-host setting
 `PG_DISK_HYGIENE_DELETE=1`. The `kept` rows give the paths and reasons for retained caches.
 Zero bytes reclaimed below a device's cleanup floor queues a Keeper routing
@@ -152,6 +152,10 @@ the sampler cannot inspect its own process ancestry.
 If the pause journal cannot be read, the sampler logs a warning, preserves it
 and retries on the next tick. Only verified task identities receive signals.
 The sampler excludes its own process and ancestor builds from pause selection.
+Each tick also observes stopped Cargo and rustc processes owned by the worker
+account. An observed stop lasting more than ten minutes queues one host alarm
+through the same routing and attended inboxes. When the prolonged stop clears,
+the sampler writes one recovery line to the journal.
 The pressure CLI smoke test uses a disposable Cargo process and a local
 cleanup-command fixture to exercise hold, opt-in and opt-out through
 `pg-disk-hygiene --sample-pressure`.

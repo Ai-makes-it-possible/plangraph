@@ -390,3 +390,6 @@ also checks the space above the writer's start floor.
 Checks that do not invoke Cargo can record a legacy placement without
 allocating a target directory. Relocated pool directories still require
 ownership, mount, and write-access checks.
+a build hold.
+a build hold. A hand-writer shell can obtain the same shared-target placement with
+[`plangraph rust-build env`](../setup.md#cargo-from-a-hand-writer-clone).

@@ -187,3 +187,15 @@ fn hand_writer_idle_output_that_git_tracks_stays() {
     assert!(outputs[1].join("package/index.js").exists(), "{report:?}");
     assert!(!outputs[0].exists(), "{report:?}");
 }
+
+/// Without pressure a finished clone's cache has a six-hour quiet period.
+#[test]
+fn hand_writer_pressure_finished_cache_waits_six_hours() {
+    let fixture = Fixture::new();
+    let (_, outputs) = built(&fixture, "merged");
+    let early = pass_after(&fixture, 3 * HOUR, &|_, _| Ok(false));
+    assert!(outputs.iter().all(|path| path.exists()), "{early:?}");
+    kept(&early, &outputs[0], "changed too recently");
+    let later = pass_after(&fixture, 7 * HOUR, &|_, _| Ok(false));
+    assert!(outputs.iter().all(|path| !path.exists()), "{later:?}");
+}

@@ -153,7 +153,13 @@ pub(super) fn execute_with(
         run_folders: stages::run_folders(state),
     };
     candidates.retain(|item| !stage.goes_with_run(&item.path));
-    let free = |path: &Path| sample(path).map(|space| space.free);
+    let free = |path: &Path| {
+        let space = sample(path)?;
+        if space.total == 0 {
+            return Err(io::Error::other("drive size unavailable"));
+        }
+        Ok(space.free)
+    };
     let readable = initial.as_ref().err();
     if readable.is_none_or(|error| error.kind() == io::ErrorKind::TimedOut) {
         stage.work_copies(&mut report, inventory, free);

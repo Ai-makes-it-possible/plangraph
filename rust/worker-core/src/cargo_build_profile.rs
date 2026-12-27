@@ -15,6 +15,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(target_os = "linux")]
+#[path = "cargo_manual_target.rs"]
+mod manual;
+#[cfg(target_os = "linux")]
+pub(crate) use manual::hand_writer_target;
+
 pub(super) struct BuildConfig {
     host: Option<String>,
     pub(super) mounts: Option<OsString>,
@@ -51,13 +57,27 @@ pub fn resolve(pin: Option<&Placement>) -> io::Result<Placement> {
 /// Admit the Cargo build that prepares a writer's publication policy.
 #[cfg(target_os = "linux")]
 pub(crate) fn resolve_writer() -> io::Result<Placement> {
-    crate::disk_pressure::admit()?;
-    resolve_local_with(
+    resolve_writer_with(&|key| env::var_os(key), || {
+        Ok(crate::cargo_cache::shared_cache_roots()?.remove(0))
+    })
+}
+
+/// Apply writer admission to build settings supplied by the receiving host.
+#[cfg(target_os = "linux")]
+fn resolve_writer_with(
+    lookup: &dyn Fn(&str) -> Option<OsString>,
+    legacy: impl FnOnce() -> io::Result<PathBuf>,
+) -> io::Result<Placement> {
+    crate::disk_pressure::admit_with(lookup)?;
+    BuildConfig::local_with(lookup)?.resolve_with_cache(
         None,
         Admission {
             writer_floor: true,
             ..Admission::default()
         },
+        lookup(FREE_PERCENT).as_deref(),
+        &BuildMountProbe,
+        legacy,
     )
 }
 
@@ -316,6 +336,20 @@ impl BuildConfig {
         percent: Option<&OsStr>,
         probe: &impl MountProbe,
     ) -> io::Result<Placement> {
+        self.resolve_with_cache(pin, admission, percent, probe, || {
+            Ok(crate::cargo_cache::shared_cache_roots()?.remove(0))
+        })
+    }
+
+    /// Resolve the selected cache, consulting the legacy target only for an unmounted host.
+    fn resolve_with_cache(
+        &self,
+        pin: Option<&Placement>,
+        admission: Admission,
+        percent: Option<&OsStr>,
+        probe: &impl MountProbe,
+        legacy: impl FnOnce() -> io::Result<PathBuf>,
+    ) -> io::Result<Placement> {
         let selection = self.selection.clone();
         let choice = Choice {
             new_writer: admission.writer_floor,
@@ -336,7 +370,7 @@ impl BuildConfig {
                 if self.managed_writer {
                     return Err(self.missing_mounts("local"));
                 }
-                Ok(crate::cargo_cache::shared_cache_roots()?.remove(0))
+                legacy()
             },
             probe,
         )

@@ -19,6 +19,11 @@ use std::{
 
 const JOURNAL: &str = "disk-paused-builds.json";
 
+/// Read the boot identity shared by the pause journal and stopped-build monitor.
+pub(super) fn boot_id() -> io::Result<String> {
+    fs::read_to_string("/proc/sys/kernel/random/boot_id")
+}
+
 #[cfg(test)]
 #[path = "disk_pressure_builds_tests.rs"]
 mod tests;
@@ -64,7 +69,7 @@ fn control_with_ancestry(
         BTreeSet::new()
     };
 
-    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+    let boot = boot_id()?;
     let saved = match fs::read(&journal) {
         Ok(bytes) => serde_json::from_slice::<Paused>(&bytes).map_err(io::Error::from),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Paused {
@@ -230,7 +235,7 @@ fn signal(fd: &OwnedFd, signal: libc::c_int) -> io::Result<bool> {
 }
 
 /// Check ownership before reading proc state or considering a task as a signal target.
-fn owned_task(path: &Path, uid: u32) -> io::Result<Option<ProcStat>> {
+pub(super) fn owned_task(path: &Path, uid: u32) -> io::Result<Option<ProcStat>> {
     match fs::metadata(path) {
         Ok(meta) if meta.uid() == uid => process_stat(path),
         Ok(_) => Ok(None),

@@ -10,9 +10,11 @@ use std::{
 };
 
 /// Build output of a clone leaves after this long without a change.
-const OUTPUT: Duration = Duration::from_secs(2 * 3600);
+pub(crate) const OUTPUT: Duration = Duration::from_secs(2 * 3600);
 /// The same while the clone's disk is at or below its hold line.
-const OUTPUT_HELD: Duration = Duration::from_secs(15 * 60);
+pub(crate) const OUTPUT_HELD: Duration = Duration::from_secs(15 * 60);
+/// Finished checkouts get a longer window before a scheduled output removal.
+const FINISHED_OUTPUT: Duration = Duration::from_secs(6 * 3600);
 /// The clone itself stays this long.
 const CLONE: Duration = Duration::from_secs(48 * 3600);
 
@@ -56,6 +58,9 @@ pub(super) fn newest_change(cleanup: &Cleanup<'_>, clone: &Path) -> io::Result<S
         for entry in fs::read_dir(folder).map_err(unreadable)? {
             cleanup.check_time()?;
             let path = entry.map_err(unreadable)?.path();
+            if super::reject_protected(&path).is_err() {
+                continue;
+            }
             let meta = fs::symlink_metadata(&path).map_err(unreadable)?;
             if meta.is_dir() {
                 pending.push(path);
@@ -71,27 +76,22 @@ pub(super) fn newest_change(cleanup: &Cleanup<'_>, clone: &Path) -> io::Result<S
 pub(super) fn require_age(
     cleanup: &Cleanup<'_>,
     clone: &Path,
-    output: bool,
+    output: Option<bool>,
     newest: SystemTime,
     now: SystemTime,
 ) -> io::Result<()> {
-    let limit = if !output {
-        CLONE
-    } else if disk_held(cleanup, clone)? {
-        OUTPUT_HELD
-    } else {
-        OUTPUT
+    crate::disk_runtime::disk_space(clone)
+        .map_err(|error| unavailable("drive size unavailable", error))?;
+    let limit = match output {
+        None => CLONE,
+        Some(_) if disk_pressure::held_below_limit(cleanup.state, fs::metadata(clone)?.dev())? => {
+            OUTPUT_HELD
+        }
+        Some(true) => FINISHED_OUTPUT,
+        Some(false) => OUTPUT,
     };
-    if now.duration_since(newest).unwrap_or_default() < limit {
+    if now.duration_since(newest).unwrap_or_default() <= limit {
         return Err(io::Error::other("changed too recently"));
     }
     Ok(())
-}
-
-/// Whether the disk sampler holds builds on the clone's device. An unreadable record holds nothing,
-/// which keeps the longer age.
-fn disk_held(cleanup: &Cleanup<'_>, clone: &Path) -> io::Result<bool> {
-    let device = fs::metadata(clone)?.dev();
-    Ok(disk_pressure::held_cleanup_floors(cleanup.state)
-        .is_ok_and(|held| held.contains_key(&device)))
 }

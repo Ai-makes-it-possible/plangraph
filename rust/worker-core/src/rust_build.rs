@@ -156,6 +156,31 @@ impl RustBuild {
             .collect()
     }
 
+    /// Emit host build settings, including the admitted shared target in a hand-writer checkout.
+    pub fn env_for_directory(
+        &self,
+        home: &std::path::Path,
+        primary: Option<&std::path::Path>,
+        effective: &BTreeMap<String, String>,
+    ) -> std::io::Result<Vec<String>> {
+        #[cfg(target_os = "linux")]
+        if let Some(placement) = crate::cargo_build_target::hand_writer_target(home, effective)? {
+            let primary = placement.primary.as_path();
+            let value = primary
+                .to_str()
+                .filter(|value| !value.chars().any(char::is_control))
+                .ok_or_else(|| {
+                    std::io::Error::other("disk_low: shared Cargo target cannot be exported")
+                })?;
+            let mut lines = self.env_lines(Some(primary));
+            lines.push(format!("CARGO_TARGET_DIR={value}"));
+            lines.push(format!("CARGO_BUILD_BUILD_DIR={value}"));
+            return Ok(lines);
+        }
+        let _ = (home, effective);
+        Ok(self.env_lines(primary))
+    }
+
     /// Put the cargo settings on a build command. The configured incremental choice (and
     /// debug info) always replaces the caller's value; only the job count and the test
     /// threads keep a value the caller already set.

@@ -92,3 +92,27 @@ fn delivers_disk_pressure_transitions_from_the_sampler_outbox() {
         }
     }
 }
+
+/// Stopped-build alarms reach Keeper through the disk pressure bridge.
+#[test]
+fn delivers_the_stopped_build_alarm() {
+    let event = json!({
+        "kind": "alert", "rule": pg_worker_core::disk_pressure::STOPPED_BUILD_RULE,
+        "host": "fixture", "event_id": "stopped-build-fixture",
+        "recipient": "attended-impl", "item_key": "plangraph:HYGIENE-COUNTS-HAND-WRITER-CLONES",
+        "down_since": 100, "device": 0, "status": "alarm",
+    });
+    super::route(
+        serde_json::to_vec(&event).unwrap().as_slice(),
+        &|key| (key == "PG_HOST_LINK_SENDER").then(|| "system".into()),
+        |message| {
+            assert_eq!(message["to"], "attended-impl");
+            assert_eq!(
+                message["body"]["text"],
+                "Builds stopped for more than 10 minutes on fixture"
+            );
+            Ok(json!({"row": {"msg_id": message["msg_id"]}}))
+        },
+    )
+    .unwrap();
+}

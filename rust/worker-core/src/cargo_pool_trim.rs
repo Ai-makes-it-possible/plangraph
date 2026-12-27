@@ -269,6 +269,7 @@ mod artifact_walk {
             dev: u64,
             uid: u32,
             fixtures: bool,
+            hand_writer: bool,
         ) -> Result<(), &'static str> {
             let path = if self.seen.is_empty() {
                 root.to_path_buf()
@@ -295,6 +296,9 @@ mod artifact_walk {
                 _ => "probe_unavailable",
             })?;
             let kind = meta.file_type();
+            if hand_writer && kind.is_symlink() {
+                return Err("symlink");
+            }
             if meta.dev() != dev
                 || meta.uid() != uid
                 || !(kind.is_dir() || kind.is_file() || kind.is_symlink())

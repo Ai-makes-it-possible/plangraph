@@ -474,6 +474,9 @@ The [wrapper contract](specs/LE-CHECK-TARGET-LEASE-DOES-NOT-WAIT-ON-WAITER.md#en
 lists the accepted forms. Cargo help and version flags before the child delimiter
 use the ordinary caller deadline, including after the verb.
 
+For Cargo started from a hand-writer checkout, [`plangraph rust-build env`](setup.md#cargo-from-a-hand-writer-clone)
+uses the host's writer placement and exports the admitted shared target.
+
 `plangraph ci data preflight-policy-command` plans the policy build for a
 workspace that can supply it. `plangraph ci data preflight-policy` and
 `plangraph ci data preflight-train`

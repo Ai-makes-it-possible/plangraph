@@ -258,6 +258,8 @@ Cargo target after the run ends. Invalid site protection data blocks cleanup.
 The hand-writer reaper requires the site list and at least one observed process
 working directory for both clones and Cargo caches.
 See [scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
+Disk hygiene also reports and reclaims idle hand-writer caches per pressured
+device, using its preview and apply controls.
 Ended-run process cleanup uses this policy to reject protected enrollment roots
 and candidate paths. See [ended run processes](operations/worker-disks.md#ended-run-processes).
 

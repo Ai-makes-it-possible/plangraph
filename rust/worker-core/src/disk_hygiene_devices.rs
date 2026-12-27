@@ -81,6 +81,12 @@ impl Layout<'_> {
                 .filter(|item| crate::private_targets::owned(&item.path).unwrap_or(false))
                 .map(|item| item.identity.0),
         );
+        owned_devices.extend(writer_roots.iter().filter_map(|root| {
+            root.symlink_metadata()
+                .ok()
+                .filter(|meta| meta.is_dir())
+                .map(|meta| meta.dev())
+        }));
         for path in builds
             .iter()
             .map(|row| row.mount.as_path())
@@ -124,9 +130,12 @@ impl Layout<'_> {
             if pseudo && !owned_devices.contains(&measured_device) {
                 continue;
             }
-            let Ok(space) = sample(&root) else {
-                report.keep_boundary(root, "root_unavailable");
-                continue;
+            let space = match sample(&root) {
+                Ok(space) if space.total > 0 => space,
+                _ => {
+                    report.keep_boundary(root, "drive_size_unavailable");
+                    continue;
+                }
             };
             if !root
                 .metadata()
@@ -160,6 +169,8 @@ impl Layout<'_> {
 impl Candidate {
     /// Apply the hygiene age floor while preserving a stricter provider cutoff.
     pub fn enforce_age_floor(&mut self, cutoff: std::time::SystemTime) {
-        self.cutoff = self.cutoff.min(cutoff);
+        if !self.hand_writer {
+            self.cutoff = self.cutoff.min(cutoff);
+        }
     }
 }

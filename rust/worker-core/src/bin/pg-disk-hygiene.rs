@@ -180,6 +180,9 @@ mod protection_tests;
 mod review_cache_tests;
 
 #[cfg(all(test, target_os = "linux"))]
+#[path = "pg_disk_hygiene/hand_writer_tests.rs"]
+mod hand_writer_tests;
+#[cfg(all(test, target_os = "linux"))]
 #[path = "pg_disk_hygiene/linux_pass_tests.rs"]
 mod tests;
 

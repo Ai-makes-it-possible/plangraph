@@ -1,0 +1,1 @@
+- Disk hygiene reclaims idle hand-writer build output on each pressured drive while preserving the checkout and its work. The sampler alerts once when a build remains stopped for more than ten minutes. Hand-writer shells can get an admitted shared Cargo target from `plangraph rust-build env`.

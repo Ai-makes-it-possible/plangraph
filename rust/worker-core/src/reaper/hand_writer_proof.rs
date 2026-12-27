@@ -1,5 +1,5 @@
 //! Git and process evidence bound to a single hand-writer checkout.
-use super::super::{checkout_target_paths, reject_protected, target_lease, CARGO_TARGETS};
+use super::super::{checkout_target_paths, reject_protected, CARGO_TARGETS};
 use super::git::{checkout_leases, head, ignored_lease, origin, published};
 use super::idle::{ignored_modules, newest_change, require_age};
 use super::{keep, unavailable, Pass};
@@ -289,6 +289,7 @@ impl<'a> CloneProof<'a> {
         path: &Path,
         target: Option<&str>,
         idle: bool,
+        finished: bool,
         report: &mut Report,
     ) -> io::Result<()> {
         let cleanup = self.pass.cleanup;
@@ -297,7 +298,7 @@ impl<'a> CloneProof<'a> {
         let own_git = target.is_none().then_some(git.as_path());
         let policy = self.policy(path)?;
         let mut nested = Vec::new();
-        let scanned = cleanup.scan_tree(path, own_git, &policy, false, &mut nested);
+        let scanned = cleanup.scan_tree(path, own_git, &policy, false, &mut nested, Some(&meta));
         for entry in &nested {
             if !report
                 .automatic
@@ -335,16 +336,16 @@ impl<'a> CloneProof<'a> {
             None => newest_change(cleanup, self.clone)?,
         };
         self.newest.set(Some(newest));
-        require_age(cleanup, self.clone, target.is_some(), newest, self.pass.now)?;
-        // An idle clone, like one of the default branch, has no process anywhere inside it.
-        let process_scope = if idle || self.default_branch.get() {
+        let output = target.map(|_| finished);
+        require_age(cleanup, self.clone, output, newest, self.pass.now)?;
+        let initial_scope = if idle || self.default_branch.get() {
             self.clone
         } else {
             path
         };
-        cleanup.check_use(process_scope)?;
+        cleanup.check_use(initial_scope)?;
         let mut measured = Vec::new();
-        let bytes = cleanup.scan_tree(path, own_git, &policy, true, &mut measured)?;
+        let bytes = cleanup.scan_tree(path, own_git, &policy, true, &mut measured, Some(&meta))?;
         same_nested(&mut nested, &mut measured)?;
         let rule = match target {
             Some(_) if idle => "idle-build-output",
@@ -365,7 +366,14 @@ impl<'a> CloneProof<'a> {
                     self.finished()?;
                 }
                 let mut refreshed = Vec::new();
-                cleanup.scan_tree(path, own_git, &self.policy(path)?, false, &mut refreshed)?;
+                cleanup.scan_tree(
+                    path,
+                    own_git,
+                    &self.policy(path)?,
+                    false,
+                    &mut refreshed,
+                    Some(&meta),
+                )?;
                 same_nested(&mut nested, &mut refreshed)?;
                 for repo in &refreshed {
                     self.verify_nested(repo, &refreshed).map_err(|error| {
@@ -377,27 +385,20 @@ impl<'a> CloneProof<'a> {
                 self.caches_cleared(target, &projected)?;
                 published(self.clone, cleanup.end)?;
                 self.unchanged()?;
-                let scope = if idle || self.default_branch.get() {
-                    self.clone
-                } else {
-                    path
-                };
+                let scope = self.clone;
                 if scope != path && self.pass.apply {
                     cleanup.refresh_ownership(scope)?;
                 }
                 cleanup.check_use(scope)?;
                 // A scan before acquisition sees producers' descriptors without
                 // mistaking this reaper's own cache locks for producer references.
-                leases = if target.is_some() && !idle {
-                    target_lease(path, false)?.into_iter().collect()
-                } else {
-                    checkout_leases(
-                        std::iter::once(self.clone).chain(refreshed.iter().map(PathBuf::as_path)),
-                    )?
-                };
+                leases = checkout_leases(
+                    std::iter::once(self.clone).chain(refreshed.iter().map(PathBuf::as_path)),
+                )?;
                 // A build that wrote since the first look keeps what it wrote.
+                cleanup.directory_metadata(self.root, self.clone)?;
                 let newest = newest_change(cleanup, self.clone)?;
-                require_age(cleanup, self.clone, target.is_some(), newest, self.pass.now)
+                require_age(cleanup, self.clone, output, newest, self.pass.now)
             },
             report,
         );

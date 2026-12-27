@@ -125,9 +125,7 @@ fn tick_with(
         }
     }
     let at = UNIX_EPOCH.elapsed().map_err(io::Error::other)?.as_secs();
-    let snapshot = disk_pressure::record_with(state, at, free, limits, complete, |snapshot| {
-        snapshot.publish(state)
-    })?;
+    let snapshot = disk_pressure::record_tick(state, at, free, limits, complete)?;
     println!(
         "disk pressure at={at} cleanup_needed={}",
         snapshot.cleanup_needed()
@@ -171,10 +169,16 @@ fn sample(
     if matches!(kind, Filesystem::Mountpoint) {
         validate_mount(path)?;
         let space = disk_runtime::disk_space(path)?;
+        if space.total == 0 {
+            return Err(io::Error::other("drive size unavailable"));
+        }
         require_device(path, device)?;
         free.entry(device).or_insert(space.free);
     } else if let std::collections::btree_map::Entry::Vacant(entry) = free.entry(device) {
         let space = disk_runtime::disk_space(path)?;
+        if space.total == 0 {
+            return Err(io::Error::other("drive size unavailable"));
+        }
         require_device(path, device)?;
         entry.insert(space.free);
     }
@@ -269,5 +273,98 @@ mod tests {
         tick(actual);
         assert_eq!(starts.get(), 1);
         assert!(disk_pressure::require_capacity(fixture.path()).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod stopped_tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    /// One stopped Cargo process produces a single logical alarm and clears the latch on resume.
+    #[test]
+    fn hand_writer_pressure_records_stopped_builds() {
+        let fixture = tempfile::tempdir().unwrap();
+        let cargo = fixture.path().join("cargo");
+        pg_worker_core::executable_test_support::write_executable(
+            &cargo,
+            fs::read("/bin/sh").unwrap(),
+        );
+        let mut child = Command::new(cargo)
+            .args(["-c", "kill -STOP $$"])
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let mut status = 0;
+        // SAFETY: waitpid receives our child's PID and a valid status pointer.
+        assert_eq!(
+            unsafe { libc::waitpid(pid as i32, &mut status, libc::WUNTRACED) },
+            pid as i32
+        );
+        assert_eq!(
+            std::process::ExitStatus::from_raw(status).stopped_signal(),
+            Some(libc::SIGSTOP)
+        );
+        let tick = || {
+            tick_with(
+                fixture.path(),
+                [fixture.path().to_path_buf()],
+                BTreeMap::new(),
+                vec![],
+                vec![],
+                true,
+                disk_pressure::Limits::new(1, 2, 3).unwrap(),
+                || Ok(()),
+                |_| Ok(()),
+            )
+            .unwrap();
+        };
+        let ledger = fixture.path().join("disk-build-pressure.json");
+        let snapshot =
+            || serde_json::from_slice::<serde_json::Value>(&fs::read(&ledger).unwrap()).unwrap();
+        let outbox = fixture.path().join("watchdog/outbox");
+        let alarms = || {
+            fs::read_dir(&outbox)
+                .into_iter()
+                .flatten()
+                .map(|row| {
+                    serde_json::from_slice::<serde_json::Value>(
+                        &fs::read(row.unwrap().path()).unwrap(),
+                    )
+                    .unwrap()
+                })
+                .collect::<Vec<_>>()
+        };
+        let during_stop = std::panic::catch_unwind(|| {
+            tick();
+            assert!(alarms().is_empty());
+            let mut row = snapshot();
+            let since = row["stopped_builds"]["since"].as_object_mut().unwrap();
+            let start = since
+                .iter_mut()
+                .find(|(id, _)| id.starts_with(&format!("{pid}/")))
+                .unwrap()
+                .1;
+            *start = (start.as_u64().unwrap() - 11 * 60).into();
+            fs::write(&ledger, serde_json::to_vec(&row).unwrap()).unwrap();
+            tick();
+            tick();
+            let queued = alarms();
+            assert_eq!(queued.len(), 2, "one alert per recipient: {queued:?}");
+            assert!(queued
+                .iter()
+                .all(|row| row["message"] == "builds stopped for more than 10 minutes"));
+            assert_eq!(snapshot()["stopped_builds"]["alerted"], true);
+        });
+        // SAFETY: the stopped child remains ours until wait.
+        assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGCONT) }, 0);
+        child.wait().unwrap();
+        if let Err(error) = during_stop {
+            std::panic::resume_unwind(error);
+        }
+        tick();
+        tick();
+        assert_eq!(snapshot()["stopped_builds"]["alerted"], false);
+        assert_eq!(alarms().len(), 2);
     }
 }

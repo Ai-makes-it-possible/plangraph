@@ -120,6 +120,9 @@ fn deliver(
                 .ok_or("invalid pressure free bytes")?;
             format!("Disk build {status} on {host}, device {device}, {free} bytes free")
         }
+        pg_worker_core::disk_pressure::STOPPED_BUILD_RULE => {
+            format!("Builds stopped for more than 10 minutes on {host}")
+        }
         "host-link-down" => format!(
             "Host link from {host} to {} unreachable since {since}",
             text("peer")?
@@ -261,6 +264,7 @@ fn route(
                 | DISK_HYGIENE_ZERO_PROGRESS
                 | DISK_HYGIENE_BELOW_ALARM
                 | pg_worker_core::disk_pressure::RULE
+                | pg_worker_core::disk_pressure::STOPPED_BUILD_RULE
                 | SITE_COMMAND_FAILED
                 | TRAIN_DEPLOY_FAILED),
             ),

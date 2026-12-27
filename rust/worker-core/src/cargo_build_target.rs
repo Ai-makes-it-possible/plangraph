@@ -29,9 +29,9 @@ mod probe;
 #[path = "cargo_build_profile.rs"]
 mod profile;
 pub(crate) use probe::BuildMountProbe;
-#[cfg(target_os = "linux")]
-pub(crate) use profile::resolve_writer;
 pub(crate) use profile::start_build;
+#[cfg(target_os = "linux")]
+pub(crate) use profile::{hand_writer_target, resolve_writer};
 pub use profile::{has_configured_mounts, preview, resolve, resolve_native};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]

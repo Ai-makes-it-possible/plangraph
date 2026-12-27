@@ -16,7 +16,7 @@ impl Cleanup<'_> {
         policy: &cleanup_policy::Policy,
         measure: bool,
     ) -> io::Result<u64> {
-        self.scan_tree(path, None, policy, measure, &mut Vec::new())
+        self.scan_tree(path, None, policy, measure, &mut Vec::new(), None)
     }
 
     /// Discover checkout boundaries without following symlinks and count unique file blocks.
@@ -27,6 +27,7 @@ impl Cleanup<'_> {
         policy: &cleanup_policy::Policy,
         measure: bool,
         nested: &mut Vec<PathBuf>,
+        hand_writer: Option<&fs::Metadata>,
     ) -> io::Result<u64> {
         let unreadable = |error: io::Error| match error.kind() {
             io::ErrorKind::NotFound => error,
@@ -43,12 +44,21 @@ impl Cleanup<'_> {
                 let entry = entry.map_err(unreadable)?;
                 let path = entry.path();
                 let name = entry.file_name();
+                if cleanup_policy::Policy::contains_reserved_project_name(&name.to_string_lossy()) {
+                    return Err(cleanup_policy::protected());
+                }
                 let meta = fs::symlink_metadata(&path).map_err(unreadable)?;
-                if cleanup_policy::Policy::contains_reserved_project_name(&name.to_string_lossy())
-                    || (meta.is_dir()
-                        && name
-                            .to_str()
-                            .is_some_and(|name| policy.protects_project_name(name)))
+                if hand_writer.is_some_and(|root| {
+                    meta.uid() != root.uid() || meta.dev() != root.dev() || meta.is_symlink()
+                }) {
+                    return Err(io::Error::other(
+                        "cleanup tree contains a symlink, mount or another owner's file",
+                    ));
+                }
+                if meta.is_dir()
+                    && name
+                        .to_str()
+                        .is_some_and(|name| policy.protects_project_name(name))
                 {
                     return Err(cleanup_policy::protected());
                 }

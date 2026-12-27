@@ -25,6 +25,7 @@ mod tests;
 pub use hand_writer::{
     hand_writer_apply, hand_writer_roots, reap_hand_writers, validate_hand_writer_root,
 };
+pub(crate) use hand_writer::{OUTPUT, OUTPUT_HELD, ROOTS_ENV};
 
 const CARGO_TARGETS: &[&str] = &["target", "rust/target", "rust/worker/target"];
 type PullReader<'a> = dyn Fn(&Path, &str, &[u8]) -> io::Result<Vec<Pull>> + 'a;

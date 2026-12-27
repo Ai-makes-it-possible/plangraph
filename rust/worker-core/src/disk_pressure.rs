@@ -8,6 +8,11 @@ use std::{collections::BTreeMap, env, fs, io, path::Path};
 mod builds;
 #[cfg(target_os = "linux")]
 pub use builds::control_builds;
+#[cfg(target_os = "linux")]
+#[path = "disk_pressure_stalls.rs"]
+mod stalls;
+
+type StoppedSample = (String, Vec<String>);
 
 pub(crate) const FILE: &str = "disk-build-pressure.json";
 const LOCK: &str = "disk-build-pressure.lock";
@@ -15,6 +20,8 @@ const HORIZON_S: u128 = 600;
 const MAX_SAMPLE_GAP_S: u64 = 60;
 /// Host-link rule for changes in build pressure.
 pub const RULE: &str = "disk-build-pressure";
+/// Host-link rule for a sustained stop of a build.
+pub const STOPPED_BUILD_RULE: &str = "disk-builds-stopped";
 
 /// Check an actual mounted filesystem independently of any Cargo or worktree directory.
 #[cfg(target_os = "linux")]
@@ -71,6 +78,11 @@ impl Limits {
             gib("PG_DISK_RESUME_GIB", 15)?,
         )
     }
+
+    /// Whether this free-space reading is at the immediate build hold line.
+    pub(crate) fn holds(self, free: u64) -> bool {
+        free <= self.hold
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -86,6 +98,9 @@ pub struct Snapshot {
     devices: BTreeMap<u64, Device>,
     #[serde(default)]
     events: Vec<Event>,
+    #[cfg(target_os = "linux")]
+    #[serde(default)]
+    stopped_builds: stalls::Stops,
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -115,7 +130,7 @@ impl Snapshot {
     /// Queue independently acknowledged alerts for routing and the attended inbox.
     #[cfg(target_os = "linux")]
     pub fn publish(&self, state: &Path) -> io::Result<()> {
-        if self.events.is_empty() {
+        if self.events.is_empty() && !self.stopped_builds.pending() {
             return Ok(());
         }
         let host = crate::host_link::disk_hygiene_alert_host()?;
@@ -139,6 +154,9 @@ impl Snapshot {
                 )?;
             }
         }
+        for recipient in ["routing", "attended-impl"] {
+            self.stopped_builds.publish(state, &host, recipient)?;
+        }
         Ok(())
     }
 }
@@ -150,6 +168,15 @@ fn read(state: &Path) -> io::Result<Snapshot> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Snapshot::default()),
         Err(error) => Err(error),
     }
+}
+
+/// Use the short output age only for a sampled hold below the device's hold line.
+#[cfg(target_os = "linux")]
+pub(crate) fn held_below_limit(state: &Path, device: u64) -> io::Result<bool> {
+    let Some(row) = read(state)?.devices.get(&device).copied() else {
+        return Ok(false);
+    };
+    Ok(row.held_since.is_some() && Limits::configured()?.holds(row.free))
 }
 
 /// Raise the cleanup floor to the resume line on any currently held device.
@@ -185,11 +212,52 @@ pub fn record_with(
     complete: bool,
     publish: impl FnOnce(&Snapshot) -> io::Result<()>,
 ) -> io::Result<Snapshot> {
+    record_observed(state, at, free, limits, complete, None, publish)
+}
+
+/// Record the timer's free-space and stopped-process samples with the same outbox recovery.
+#[cfg(target_os = "linux")]
+pub fn record_tick(
+    state: &Path,
+    at: u64,
+    free: BTreeMap<u64, u64>,
+    limits: Limits,
+    complete: bool,
+) -> io::Result<Snapshot> {
+    let stopped = Some(stalls::sample());
+    record_observed(state, at, free, limits, complete, stopped, |snapshot| {
+        snapshot.publish(state)
+    })
+}
+
+/// Persist the sampled device and process transitions before publishing any alarm.
+fn record_observed(
+    state: &Path,
+    at: u64,
+    free: BTreeMap<u64, u64>,
+    limits: Limits,
+    complete: bool,
+    stopped: Option<io::Result<StoppedSample>>,
+    publish: impl FnOnce(&Snapshot) -> io::Result<()>,
+) -> io::Result<Snapshot> {
     record_io::ensure_private_dir(state)?;
     let _lease = lockfile::try_lock(&state.join(LOCK))
         .map_err(io::Error::other)?
         .ok_or_else(|| io::Error::other("disk pressure sampler already running"))?;
     let mut snapshot = read(state)?;
+    #[cfg(not(target_os = "linux"))]
+    let _ = stopped;
+    #[cfg(target_os = "linux")]
+    let stopped_sampled = stopped.is_some();
+    #[cfg(target_os = "linux")]
+    let resumed = match stopped {
+        Some(Ok((boot, ids))) => snapshot.stopped_builds.observe(at, boot, ids),
+        Some(Err(error)) => {
+            eprintln!("disk pressure: stopped builds unavailable: {error}");
+            false
+        }
+        None => false,
+    };
     // A complete sample can retire devices renumbered on remount or replaced in configuration.
     if complete {
         snapshot
@@ -208,9 +276,8 @@ pub fn record_with(
                 && u128::from(lost) * HORIZON_S
                     >= u128::from(free_bytes.saturating_sub(limits.floor)) * u128::from(gap)
         });
-        let hold = free_bytes <= limits.hold
-            || projected
-            || (held.is_some() && free_bytes < limits.resume);
+        let hold =
+            limits.holds(free_bytes) || projected || (held.is_some() && free_bytes < limits.resume);
         let alarm = free_bytes <= limits.floor;
         if hold != held.is_some() {
             snapshot.events.push(Event {
@@ -241,10 +308,22 @@ pub fn record_with(
     // A delivery failure must still close admission and allow the cleanup request.
     let path = state.join(FILE);
     record_io::atomic_write_private(&path, &serde_json::to_vec(&snapshot)?)?;
-    if !snapshot.events.is_empty() {
+    #[cfg(target_os = "linux")]
+    if resumed {
+        println!("disk pressure: build stop cleared");
+    }
+    #[cfg(target_os = "linux")]
+    let pending_stops = stopped_sampled && snapshot.stopped_builds.pending();
+    #[cfg(not(target_os = "linux"))]
+    let pending_stops = false;
+    if !snapshot.events.is_empty() || pending_stops {
         match publish(&snapshot) {
             Ok(()) => {
                 snapshot.events.clear();
+                #[cfg(target_os = "linux")]
+                if stopped_sampled {
+                    snapshot.stopped_builds.acknowledge();
+                }
                 record_io::atomic_write_private(&path, &serde_json::to_vec(&snapshot)?)?;
             }
             Err(error) => eprintln!("ALERT disk pressure enqueue failed: {error}"),

@@ -221,8 +221,9 @@ The scheduled pass removes two things from a writer clone:
   `node_modules` folder that Git ignores as a whole. The clone needs no pull
   request for this. It must be free of local changes and unpushed commits, no
   process may work anywhere inside it, no Cargo cache of it may be locked and no
-  file in it may have changed for two hours. While the disk sampler holds builds
-  on the clone's device (`PG_DISK_HOLD_GIB`), 15 minutes are enough. The age of
+  file in it may have changed for two hours. Finished clones give their output
+  six hours on a drive without pressure. A sampled hold at or below
+  `PG_DISK_HOLD_GIB` shortens the wait to 15 minutes. The age of
   the whole clone is read again just before each removal. A clone whose origin is
   a local path keeps its output.
 - The clone itself: it additionally needs a finished pull request (below), no
@@ -231,7 +232,7 @@ The scheduled pass removes two things from a writer clone:
 A kept path is listed with its reason, for example `changed too recently`,
 `dirty checkout`, `unpushed commits`, `in use by a live process` or
 `Cargo target is leased`. The cache-only pass of `host-sync` takes Cargo targets
-of finished clones alone and follows the same two-hour and 15-minute ages.
+of finished clones with the same six-hour and 15-minute ages.
 
 On each Linux host, set `PLANGRAPH_HAND_WRITER_ROOTS` to a colon-separated list
 of canonical absolute directories in the user configuration file
@@ -243,7 +244,7 @@ approval report. Unavailable hand-writer safety evidence fails this pre-start
 command and stops the approval report for that timer run. The pass uses GitHub
 authentication for each clone's origin and the shared observable Linux process
 inventory for local evidence. A usable inventory includes at least one working
-directory. Read failures for individual processes leave the remaining evidence usable.
+directory. An unreadable process inventory keeps the output.
 
 Hand-writer cleanup starts in report-only mode for both the scheduled reaper
 and the host-sync cache pass.
@@ -293,23 +294,19 @@ considers only the caches.
 
 ### Hand-writer target hygiene
 
-The scheduled Linux hygiene pass uses observable process evidence and applies a
-24-hour idle floor, including to recognized temporary test trees. Its host
-release switch and first-pass preview are described in [host tools](host-tools.md#host-deletion-release).
+The Linux hygiene pass uses its own host release switch and first-pass preview.
+See [host tools](host-tools.md#host-deletion-release).
 
 `pg-disk-hygiene --apply` uses the same configured roots for rebuildable
-`rust/target` directories. It verifies the Cargo cache tag and Git's ignored,
-untracked status for the entire target. The checkout is the scope for process,
-pin and run protection. A target is eligible after 24 idle hours, the floor of
-every scheduled removal. A probe of the clone that runs out of time keeps the
-target as `run_budget`.
-Hygiene honors existing Cargo leases without creating a lock file in the
-checkout during either a dry run or apply.
-Hygiene samples the configured roots even when they contain no eligible targets.
-It skips ordinary files, symlinks and checkouts without a Cargo target layout.
-The source checkout stays in place, including work on an open or unpublished
-branch. The `PLANGRAPH_HAND_WRITER_APPLY` switch controls the separate source
-reaper and host-sync cache pass.
+`rust/target` and `node_modules` directories on each device below its cleanup
+floor. It verifies the Cargo cache tag and Git's ignored, untracked status for
+the output. It checks processes, pins and runs across the checkout and honors
+existing Cargo leases. The newest modification inside the output must be more
+than two hours old, or more than 15 minutes old at or below the device's hold line.
+The pass keeps the checkout, including local edits and unpublished commits.
+A probe that runs out of time keeps the target as `run_budget`.
+Hygiene samples each configured filesystem even when it has no eligible output.
+See [device reporting](operations/worker-disks.md#reclamation-and-reporting).
 
 The summary reports `removed`, `would_remove`, `kept`, `freed_bytes` and
 `error`. Missing roots, protection refusals, elapsed inspection budgets and

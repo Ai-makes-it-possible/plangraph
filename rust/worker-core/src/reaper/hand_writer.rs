@@ -10,6 +10,7 @@ mod git;
 mod idle;
 #[path = "hand_writer_proof.rs"]
 mod proof;
+pub(crate) use idle::{OUTPUT, OUTPUT_HELD};
 use proof::CloneProof;
 pub(super) use proof::StatusUnreadable;
 use std::{
@@ -18,14 +19,16 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+pub(crate) const ROOTS_ENV: &str = "PLANGRAPH_HAND_WRITER_ROOTS";
+
 /// Read the same site root list for maintenance and disk-pressure passes.
 pub fn hand_writer_roots() -> Vec<PathBuf> {
-    crate::work_disks::configured_list(env::var_os("PLANGRAPH_HAND_WRITER_ROOTS").as_deref())
-        .unwrap_or_default()
+    crate::work_disks::configured_list(env::var_os(ROOTS_ENV).as_deref()).unwrap_or_default()
 }
 
 /// Admit a real configured parent without following a relocated or redirected root.
 pub fn validate_hand_writer_root(path: &Path) -> io::Result<()> {
+    reject_protected(path)?;
     if !path.is_absolute() || path.parent().is_none() || path.canonicalize()? != path {
         return Err(io::Error::other("invalid hand-writer root"));
     }
@@ -142,8 +145,7 @@ impl Pass<'_> {
         Ok(())
     }
 
-    /// Reclaim build output and, when asked, finished clones. The scheduled pass takes the output of
-    /// any idle clone; the cache-only pass takes Cargo targets of finished clones alone.
+    /// Reclaim verified build output, followed by a finished clone when scheduled.
     fn reap_clone(
         &self,
         root: &Path,
@@ -165,13 +167,19 @@ impl Pass<'_> {
             proof.hosted()?;
             idle::build_outputs(self.cleanup, clone)?
         } else {
-            proof.finished()?;
             checkout_target_paths(clone)
                 .map(|(relative, path)| (relative.to_owned(), path))
                 .collect()
         };
+        let unfinished = match proof.finished() {
+            Ok(()) => None,
+            Err(error) if idle => Some(error),
+            Err(error) => return Err(error),
+        };
         for (relative, target) in outputs {
-            if let Err(error) = proof.reap(&target, Some(&relative), idle, report) {
+            if let Err(error) =
+                proof.reap(&target, Some(&relative), idle, unfinished.is_none(), report)
+            {
                 if error
                     .get_ref()
                     .is_some_and(|cause| cause.is::<StatusUnreadable>())
@@ -183,8 +191,10 @@ impl Pass<'_> {
             }
         }
         if mode == Mode::ClonesAndTargets {
-            proof.finished()?;
-            proof.reap(clone, None, false, report)?;
+            if let Some(error) = unfinished {
+                return Err(error);
+            }
+            proof.reap(clone, None, false, true, report)?;
         }
         Ok(())
     }

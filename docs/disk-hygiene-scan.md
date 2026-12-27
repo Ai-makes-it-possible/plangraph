@@ -13,8 +13,9 @@ is over, and keeps what it measured for the next pass.
    also when every target was skipped.
 5. The other candidates, then the cache sweep of worktrees.
 
-A build target is a pool slot, a per-run target, a hand-writer `rust/target`, a folder named
-`target` or a recognized Cargo target.
+A build target is a pool slot, a per-run target, a hand-writer `rust/target` or
+`node_modules`, a folder named `target` or a recognized Cargo target. The hand-writer
+output uses the age and per-device pressure rules in [the reaper guide](pg-reap.md#scheduled-hand-writer-cleanup).
 
 A run folder is one entry. It lies below the state folder `runs`, or the registry records its
 checkout for a run. Its `__pycache__` and `.pytest_cache` folders are no candidates and the

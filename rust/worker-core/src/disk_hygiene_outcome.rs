@@ -28,7 +28,7 @@ impl HygieneReport {
 
     /// Keep `path` for `reason`; only Linux names the filesystem it lies on.
     pub fn keep_boundary(&mut self, path: PathBuf, reason: &'static str) {
-        self.summary.alarm |= reason == "root_unavailable";
+        self.summary.alarm |= matches!(reason, "root_unavailable" | "drive_size_unavailable");
         #[cfg(target_os = "linux")]
         let device = path
             .metadata()

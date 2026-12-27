@@ -259,6 +259,26 @@ pub fn reclaim_in_order(
                         row.reason = Some(reason);
                         return Ok(false);
                     }
+                    if item.hand_writer {
+                        if inventory.working_directories().next().is_none() {
+                            row.reason = Some("process_inventory_unreadable");
+                            return Ok(false);
+                        }
+                        let Ok(free) = (checks.space)(&item.boundary) else {
+                            row.reason = Some("drive_size_unavailable");
+                            return Ok(false);
+                        };
+                        if free >= device.cleanup_floor_bytes {
+                            row.reason = Some("floor_met");
+                            return Ok(false);
+                        }
+                        if item.hand_writer_short_age
+                            && !crate::disk_pressure::Limits::configured()?.holds(free)
+                        {
+                            row.reason = Some("pressure_changed");
+                            return Ok(false);
+                        }
+                    }
                     if now() >= end {
                         return Ok(false);
                     }

@@ -59,8 +59,14 @@ pub(super) fn rank_candidate(
             row.measured = true;
             row.work += 1;
             *left -= 1;
-            row.walk
-                .step(&item.path, item.cutoff, item.identity.0, uid, item.fixtures)?;
+            row.walk.step(
+                &item.path,
+                item.cutoff,
+                item.identity.0,
+                uid,
+                item.fixtures,
+                item.hand_writer,
+            )?;
         }
         Ok(())
     })();

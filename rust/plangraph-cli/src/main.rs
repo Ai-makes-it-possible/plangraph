@@ -463,7 +463,16 @@ fn run() -> i32 {
     if let [name, sub, rest @ ..] = args.as_slice() {
         if name == "rust-build" && sub == "env" {
             let primary = rest.first().map(std::path::Path::new);
-            for line in pg_worker_core::rust_build::RustBuild::current().env_lines(primary) {
+            let lines = match pg_worker_core::rust_build::RustBuild::current()
+                .env_for_directory(&home, primary, &effective)
+            {
+                Ok(lines) => lines,
+                Err(error) => {
+                    eprintln!("rust-build env: {error}");
+                    return 2;
+                }
+            };
+            for line in lines {
                 println!("{line}");
             }
             return 0;
