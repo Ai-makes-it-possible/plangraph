@@ -52,6 +52,35 @@ impl Fixture {
             Some(self.digest.as_str())
         );
     }
+
+    /// The manager will execute the saved program if the idle Keeper exits later.
+    pub(super) fn assert_rollback_launcher(&self, tools: &Path) {
+        let launcher = Command::new(tools.join("systemctl"))
+            .env("HOME", &self.root)
+            .args([
+                "--user",
+                "show",
+                "-p",
+                "ExecStart",
+                "--value",
+                "plangraph-keeper.service",
+            ])
+            .output()
+            .unwrap();
+        assert!(launcher.status.success(), "{launcher:?}");
+        let expected = format!(
+            "path={} ;",
+            self.root.join("live.before-deploy-program").display()
+        );
+        assert!(
+            String::from_utf8_lossy(&launcher.stdout).contains(&expected),
+            "{launcher:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(self.root.join("native-pid")).unwrap(),
+            self.previous.id().to_string()
+        );
+    }
 }
 
 impl Drop for Fixture {
@@ -67,4 +96,10 @@ impl Drop for Fixture {
 #[test]
 fn keeper_deploy_rolls_back_to_the_previous_native_digest() {
     deploy(ResultMode::NativeSmokeFailure);
+}
+
+/// A claim after reload keeps the old process and also restores its next launcher.
+#[test]
+fn keeper_deploy_restores_native_launcher_when_the_second_idle_check_refuses() {
+    deploy(ResultMode::NativeClaimDuringReload);
 }

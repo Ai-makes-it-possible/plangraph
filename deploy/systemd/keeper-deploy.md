@@ -26,7 +26,9 @@ The deployment checks for an unchanged schema and uses the unscoped
 `close_role` profile to check a live Keeper snapshot for active claim leases
 before replacing the drop-in. It checks again after the unit reload,
 immediately before restarting the candidate. If the second check fails,
-the deploy restores and reloads the previous configuration.
+the deploy restores and reloads the previous configuration. For a native Keeper,
+it verifies that the next start will use the saved executable while the current
+process continues to serve.
 
 After restarting both services, the smoke step claims and releases the probe
 item, reads the origin decisions document, and asks Keeper to preview

@@ -1,4 +1,8 @@
 use super::*;
+use crate::keeper_policy::refresh_preview::daemon::test_support::{
+    interpreter_for, start_daemon_without_serving,
+};
+use serde_json::json;
 
 #[test]
 /// The Store can return one merged proof per accepted head of an item.
@@ -178,4 +182,81 @@ fn close_proof_regression_request_prepares_later_and_split_keys() {
     )
     .unwrap();
     assert!(REQUEST.with_borrow(|r| r.prepared.contains_key("fixture:LATER")));
+}
+/// Exercise a frozen Store whose work rows include both delivery and spec-only landings.
+fn delivery_proofs(py: &Python, delivered: bool, gate_first: bool) -> Result<Option<Value>> {
+    if gate_first {
+        py.bind_delivery_gate()?;
+    }
+    start_daemon_without_serving(py);
+    if !gate_first {
+        py.bind_delivery_gate()?;
+    }
+    let mock = py.module("unittest.mock")?.attr("Mock")?;
+    let store = py
+        .module("plangraph.keeper.store")?
+        .method("Store", &[&mock.call(&[], &[])?])?;
+    let direct = "a".repeat(40);
+    let excluded = "b".repeat(40);
+    let key = "demo:LIGHT";
+    let rows = json!([{"sha": direct}, {"sha": excluded}]);
+    let commits = py.json(&rows)?;
+    let landing = py.json(&json!([null, direct, 1, null]))?;
+    let other = py.json(&json!([51, excluded, 2, excluded]))?;
+    let landings = py.arguments(&[&landing, &landing, &other])?;
+    store.set(
+        "_commit_landing",
+        &mock.call(&[], &[("side_effect", &landings)])?,
+    )?;
+    store.set("_merged_work_commits", &py.select_page(&commits)?)?;
+    store.set("_merge_project", &py.select_page(&py.text("demo")?)?)?;
+    store.set("_frozen_lanes", &py.json(&true)?)?;
+    let code = if delivered { vec![key] } else { vec![] };
+    store.set(
+        "_warmed",
+        &py.json(&json!({"demo": {"_native_landing_classes": {
+            direct: {"code": code, "reverted": []}, excluded: {"code": [], "reverted": []}
+        }}}))?,
+    )?;
+    let item = py.json(&json!({"key": key, "project": "demo"}))?;
+    let Some(proofs) = store
+        .attr("_merged_auto_proofs")?
+        .call_preserving_error(&[&item], || Ok(()))?
+    else {
+        assert_eq!(
+            py.exception_summary()?,
+            "evidence_unverified: spec_only_landing"
+        );
+        return Ok(None);
+    };
+    proofs.decode_json().map(Some)
+}
+
+/// A daemon that starts before delivery is bound still refuses spec-only landings.
+#[test]
+fn close_proof_delivery_cannot_be_hidden_by_daemon_binding() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "close_proof_delivery_cannot_be_hidden_by_daemon_binding",
+    ) else {
+        return;
+    };
+    assert_eq!(delivery_proofs(&py, false, false).unwrap(), None);
+}
+
+/// The missing-PR fallback never includes work excluded by the delivery gate.
+#[test]
+fn close_proof_direct_fallback_contains_only_delivered_rows() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "close_proof_direct_fallback_contains_only_delivered_rows",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        delivery_proofs(&py, true, true).unwrap(),
+        Some(json!([
+            {"pr": null, "head": "a".repeat(40), "decision_id": null, "merge_sha": "a".repeat(40), "merged_at": 1}
+        ]))
+    );
 }

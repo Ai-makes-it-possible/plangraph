@@ -103,6 +103,11 @@ impl Deploy {
         }
         let _lock = atomic::try_lock(&self.drop_in).map_err(|error| error.to_string())?;
         let saved = self.drop_in.with_extension("before-deploy");
+        #[cfg(target_os = "linux")]
+        let _host_lock = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .map(|home| lock_host_journal(&crate::host_sync::release::state_path(&home), &saved))
+            .transpose()?;
         let native = native::Native::new(self);
         if saved.try_exists().map_err(|error| error.to_string())? {
             self.restore(&saved, &native, native.recorded()?.as_ref(), true)?;
@@ -202,11 +207,9 @@ impl Deploy {
     ) -> Result<(), String> {
         atomic::copy(saved, &self.drop_in).map_err(|error| error.to_string())?;
         if let Some(program) = program {
-            native.restore(program, restart_attempted)?;
+            native.restore(program)?;
             ctl(&["daemon-reload"], "reload Keeper drop-in")?;
-            if restart_attempted {
-                native.require_rollback_launcher()?;
-            }
+            native.require_rollback_launcher()?;
         } else {
             self.reload_checkout(&self.previous_checkout)?;
         }
@@ -305,6 +308,66 @@ pub(crate) fn pending(config: &Path) -> Result<bool, String> {
         .with_extension("before-deploy")
         .try_exists()
         .map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "linux")]
+const HOST_JOURNAL: &str = "keeper-deploy-journal.json";
+
+/// Let independent readbacks follow the actual deployment journal, even after interruption.
+#[cfg(target_os = "linux")]
+pub(crate) fn pending_on_host(state: &Path, default_config: Option<&Path>) -> Result<bool, String> {
+    if let Some(journal) = host_journal(state)? {
+        if journal.try_exists().map_err(|error| error.to_string())? {
+            return Ok(true);
+        }
+    }
+    Ok(default_config.map(pending).transpose()?.unwrap_or(false))
+}
+
+/// Serialize deployments across config files and preserve an unfinished journal on this host.
+#[cfg(target_os = "linux")]
+fn lock_host_journal(state: &Path, journal: &Path) -> Result<fs::File, String> {
+    fs::create_dir_all(state).map_err(|error| error.to_string())?;
+    let path = state.join(HOST_JOURNAL);
+    let lock = atomic::try_lock(&path).map_err(|error| error.to_string())?;
+    if let Some(previous) = host_journal(state)? {
+        if previous != journal && previous.try_exists().map_err(|error| error.to_string())? {
+            return Err("a different Keeper deployment still awaits smoke or rollback".into());
+        }
+    }
+    let bytes = serde_json::to_vec(journal).map_err(|error| error.to_string())?;
+    atomic::write(&path, &bytes).map_err(|error| error.to_string())?;
+    Ok(lock)
+}
+
+/// Read the journal path recorded before the selected Keeper drop-in can change.
+#[cfg(target_os = "linux")]
+fn host_journal(state: &Path) -> Result<Option<PathBuf>, String> {
+    let path = state.join(HOST_JOURNAL);
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|error| error.to_string()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// A deployment chosen outside the default policy stays pending across separate readbacks.
+#[cfg(target_os = "linux")]
+#[test]
+fn keeper_deploy_pending_follows_the_selected_config_journal() {
+    let state = tempfile::tempdir().unwrap();
+    let journal = state.path().join("explicit.before-deploy");
+    let lock = lock_host_journal(state.path(), &journal).unwrap();
+    fs::write(&journal, "previous drop-in").unwrap();
+    assert!(pending_on_host(state.path(), None).unwrap());
+    drop(lock);
+    assert!(pending_on_host(state.path(), None).unwrap());
+    let other = state.path().join("other.before-deploy");
+    assert!(lock_host_journal(state.path(), &other).is_err());
+    fs::remove_file(journal).unwrap();
+    assert!(!pending_on_host(state.path(), None).unwrap());
 }
 
 /// Read deployment inputs before contacting the user manager.

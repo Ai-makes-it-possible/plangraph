@@ -21,6 +21,19 @@ pub(super) fn read(home: &Path) -> Result<BTreeMap<String, u64>, String> {
     }
 }
 
+/// Keep the first sighting on disk before a protected instance can lose its PID.
+pub(super) fn record(
+    home: &Path,
+    seen: &mut BTreeMap<String, u64>,
+    unit: &str,
+) -> Result<(), String> {
+    if !seen.contains_key(unit) {
+        seen.insert(unit.into(), now()?);
+        persist(home, seen)?;
+    }
+    Ok(())
+}
+
 /// Persist first sightings so the limit holds across timer runs.
 pub(super) fn overdue(
     home: &Path,
@@ -30,11 +43,7 @@ pub(super) fn overdue(
     dry_run: bool,
     restarts: bool,
 ) -> Result<Vec<String>, String> {
-    let path = state_path(home).join(SIGHTINGS);
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| error.to_string())?
-        .as_secs();
+    let now = now()?;
     let had_sightings = !seen.is_empty();
     seen.retain(|unit, _| not_live.contains_key(unit) || kept == Some(unit.as_str()));
     for unit in not_live.keys() {
@@ -43,11 +52,25 @@ pub(super) fn overdue(
         }
     }
     if !dry_run && (had_sightings || !seen.is_empty()) {
-        fs::create_dir_all(state_path(home)).map_err(|error| error.to_string())?;
-        let bytes = serde_json::to_vec(&seen).map_err(|error| error.to_string())?;
-        crate::atomic::write(&path, &bytes).map_err(|error| error.to_string())?;
+        persist(home, &seen)?;
     }
     Ok(expired(&seen, now, restarts))
+}
+
+/// Use the same clock for the first sighting and the incident deadline.
+fn now() -> Result<u64, String> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .map_err(|error| error.to_string())
+}
+
+/// Readers see either the previous sightings or the complete update.
+fn persist(home: &Path, seen: &BTreeMap<String, u64>) -> Result<(), String> {
+    let state = state_path(home);
+    fs::create_dir_all(&state).map_err(|error| error.to_string())?;
+    let bytes = serde_json::to_vec(seen).map_err(|error| error.to_string())?;
+    crate::atomic::write(&state.join(SIGHTINGS), &bytes).map_err(|error| error.to_string())
 }
 
 /// Keep the protected units on a 30-minute deadline even when renewal is disabled.

@@ -370,9 +370,10 @@ on a host with the setting through the apply step of
   A spawner whose enablement cannot be read keeps its first sighting, also when
   it runs and answers ready.
 - Keeper renewal uses the absolute `keeper_renewal` deploy config path in
-  `host-sync.json`. The setting defaults to off. Host-sync uses
+  the selected rollout policy. The setting defaults to off. Host-sync uses
   `plangraph keeper-restart --deploy CONFIG` for a stale Keeper and stops the
   renewal pass on refusal or rollback, preserving the command's message.
+  A spawner handover left by a previous pass resumes even during a Keeper hold.
 - Oneshot services are not listed: their next start reads the new file.
   System-scope units are out of reach of the user timer.
 
@@ -385,7 +386,10 @@ Keeper and the state-shadow instances keep their first sighting in
 More than 30 minutes in that state opens one host incident. Other services
 retain their 60-minute deadline with ordinary renewal enabled. A verified
 recovery clears the incident. Dry runs report without persisting sightings.
-The fleet receipt carries the live process observation used by the close gate.
+The fleet receipt checks for stopped protected processes and follows the journal
+of the selected Keeper deployment until smoke or rollback completes. A shadow
+instance's first sighting is saved before its restart so readback can find it
+while it is down.
 
 `pg-spawnd-serve.service` is also checked for readiness on every run, also while
 its restart waits for the daemon to be idle. A spawner enabled with or without

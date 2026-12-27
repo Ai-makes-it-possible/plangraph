@@ -23,6 +23,8 @@ pub(super) enum ResultMode {
     SmokeFailure,
     #[cfg(target_os = "linux")]
     NativeSmokeFailure,
+    #[cfg(target_os = "linux")]
+    NativeClaimDuringReload,
     CandidateDown,
     UnreleasedProbe,
     LiveClaim,
@@ -75,7 +77,11 @@ pub(super) fn deploy(mode: ResultMode) {
     fs::write(&drop_in, before.to_str().unwrap()).unwrap();
     fs::write(&candidate, after.to_str().unwrap()).unwrap();
     #[cfg(target_os = "linux")]
-    let native = (mode == ResultMode::NativeSmokeFailure).then(|| native::Fixture::new(root));
+    let native = matches!(
+        mode,
+        ResultMode::NativeSmokeFailure | ResultMode::NativeClaimDuringReload
+    )
+    .then(|| native::Fixture::new(root));
     let config_dir = root.join(".config/plangraph");
     fs::create_dir_all(&config_dir).unwrap();
     let host = |id: &str, aliases: &[&str]| {
@@ -118,6 +124,8 @@ case "$2" in
   daemon-reload|restart)
     printf '%s %s\n' "$2" "${3:-}" >> "$HOME/trace"
     if [ "$2" = restart ] && [ "${3:-}" = plangraph-keeper.service ] && [ -e "$HOME/native-pid" ]; then
+      grep -Fx "\"$HOME/live.before-deploy\"" "$HOME/.local/state/plangraph/keeper-deploy-journal.json" >/dev/null
+      [ -f "$HOME/live.before-deploy" ]
       kill "$(cat "$HOME/native-pid")"
       image="$HOME/.local/bin/plangraph"
       if [ -e "$HOME/zzzzzzz-keeper-rollback.conf" ]; then
@@ -197,6 +205,8 @@ esac
     let marker = match mode {
         #[cfg(target_os = "linux")]
         ResultMode::NativeSmokeFailure => Some("refuse-claim"),
+        #[cfg(target_os = "linux")]
+        ResultMode::NativeClaimDuringReload => Some("claim-on-reload"),
         ResultMode::SmokeFailure | ResultMode::ClaimAndNativeRefreshFailure => Some("refuse-claim"),
         ResultMode::CandidateDown => Some("fail-candidate"),
         ResultMode::UnreleasedProbe => Some("refuse-release"),
@@ -270,6 +280,22 @@ esac
     }
     let result = command.output().unwrap();
     let trace = fs::read_to_string(root.join("trace")).unwrap_or_default();
+    #[cfg(target_os = "linux")]
+    if mode == ResultMode::NativeClaimDuringReload {
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("live claims"),
+            "{result:?}"
+        );
+        assert!(!trace.contains("restart"), "{trace}");
+        assert_eq!(
+            fs::read_to_string(&drop_in).unwrap(),
+            before.to_str().unwrap()
+        );
+        native.as_ref().unwrap().assert_rollback_launcher(&tools);
+        assert!(!drop_in.with_extension("before-deploy").exists());
+        return;
+    }
     if matches!(
         mode,
         ResultMode::LiveClaim | ResultMode::ClaimDuringReload | ResultMode::SchemaChange

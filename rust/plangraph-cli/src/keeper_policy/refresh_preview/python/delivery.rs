@@ -35,18 +35,25 @@ static FLOOR: MethodDef = MethodDef {
 const PROOF_FLOOR: &str = "_proof_floor";
 
 impl Python {
+    /// Bind both delivery readers before a daemon can start to serve automatic closes.
+    pub(super) fn bind_automatic_delivery(&self) -> Result<()> {
+        let class = self
+            .module("plangraph.keeper.store_waiver")?
+            .attr("WaiverMixin")?;
+        self.bind_delivery_method(&class, "_merged_work_commits", &manual::WORK)?;
+        self.bind_delivery_method(&class, "_merged_auto_proofs", &PROOFS)
+    }
+
     /// Bind the same evidence filter to the writer and its committed read views.
     pub(in super::super) fn bind_delivery_gate(&self) -> Result<()> {
+        self.bind_automatic_delivery()?;
         self.bind_release_proof()?;
         self.bind_moved_gates()?;
         let class = self
             .module("plangraph.keeper.store_waiver")?
             .attr("WaiverMixin")?;
-        let descriptor = self.module("functools")?.attr("partialmethod")?;
         for (class, name, callback) in [
-            (class.owned(), "_merged_auto_proofs", &PROOFS),
-            (class.owned(), "_merged_go_proof", &manual::GO),
-            (class, "_merged_work_commits", &manual::WORK),
+            (class, "_merged_go_proof", &manual::GO),
             (
                 self.module("plangraph.keeper.store_review")?
                     .attr("ReviewMixin")?,
@@ -60,24 +67,38 @@ impl Python {
                 &manual::HEADS,
             ),
         ] {
-            let original = class
-                .attr("__dict__")?
-                .method("__getitem__", &[&self.text(name)?])?;
-            if !self
-                .module("builtins")?
-                .method("isinstance", &[&original, &descriptor])?
-                .truth()?
-            {
-                let payload = if name == "_merged_heads" {
-                    self.arguments(&[&original, &self.trailer_candidates()?])?
-                } else {
-                    original
-                };
-                let gate = self.scoped_callable(callback, &payload)?;
-                class.set(name, &descriptor.call(&[&gate], &[])?)?;
-            }
+            self.bind_delivery_method(&class, name, callback)?;
         }
         Ok(())
+    }
+
+    /// Preserve each class method and bind its native gate once.
+    fn bind_delivery_method(
+        &self,
+        class: &Object<'_>,
+        name: &str,
+        callback: &'static MethodDef,
+    ) -> Result<()> {
+        let descriptor = self.module("functools")?.attr("partialmethod")?;
+        let original = class
+            .attr("__dict__")?
+            .method("__getitem__", &[&self.text(name)?])?;
+        if self
+            .module("builtins")?
+            .method("isinstance", &[&original, &descriptor])?
+            .truth()?
+        {
+            return Ok(());
+        }
+        let payload = match name {
+            "_merged_auto_proofs" => {
+                self.scoped_callable(&super::close_proof::landings::MERGED, &original)?
+            }
+            "_merged_heads" => self.arguments(&[&original, &self.trailer_candidates()?])?,
+            _ => original,
+        };
+        let gate = self.scoped_callable(callback, &payload)?;
+        class.set(name, &descriptor.call(&[&gate], &[])?)
     }
 
     /// Inspect each distinct landing once before the frozen close takes the writer lock.

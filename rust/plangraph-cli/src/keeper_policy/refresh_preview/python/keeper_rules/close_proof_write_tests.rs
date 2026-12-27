@@ -152,16 +152,19 @@ fn close_proof_regression_direct_commit_is_a_landing() {
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     };
+    std::fs::write(repo.path().join("lamps.rs"), "const LAMPS: u32 = 2;\n").unwrap();
+    git(&["add", "lamps.rs"]);
+    git(&["commit", "-qm", "Direct", "-m", "Plan-Item: demo:LAMPS"]);
+    let head = git(&["rev-parse", "HEAD"]);
     git(&[
         "commit",
         "--allow-empty",
         "-qm",
-        "Direct",
+        "Record the item",
         "-m",
         "Plan-Item: demo:LAMPS",
     ]);
     git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    let head = git(&["rev-parse", "HEAD"]);
     git_adapter(&fixture, Some(repo.path()));
     let row = fixture
         .store
@@ -176,6 +179,7 @@ fn close_proof_regression_direct_commit_is_a_landing() {
         .unwrap()
         .unwrap_or_else(|| panic!("{:?}", py.exception_summary()));
     let proofs: Value = proofs.decode_json().unwrap();
+    assert_eq!(proofs.as_array().unwrap().len(), 1, "{proofs}");
     assert_eq!(proofs[0]["merge_sha"], head);
     assert_eq!(proofs[0]["head"], head);
     assert_eq!(proofs[0]["pr"], Value::Null);

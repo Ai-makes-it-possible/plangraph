@@ -42,10 +42,13 @@ pub(crate) use cli::run_acceptance;
 pub(super) use markers::observed_activation;
 pub(crate) use release_acceptance::{acceptance_receipt, AcceptanceReceipt};
 
-/// Read an opted-in Keeper deployment only from the current host's rollout policy.
+/// Follow the executing deployment, with the default policy as a fallback for older journals.
 #[cfg(target_os = "linux")]
-pub(super) fn renewal_config(home: &Path) -> Option<PathBuf> {
-    cli::configured_rollout(home).ok()?.keeper_renewal
+pub(super) fn keeper_renewal_pending(home: &Path) -> Result<bool, String> {
+    let configured = cli::configured_rollout(home)
+        .ok()
+        .and_then(|config| config.keeper_renewal);
+    crate::keeper_deploy::pending_on_host(&state_path(home), configured.as_deref())
 }
 
 #[path = "rollout_config.rs"]

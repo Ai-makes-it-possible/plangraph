@@ -4,9 +4,10 @@ use crate::deploy_manifest::stamp::object_id;
 use crate::keeper_policy::refresh_preview::close_proof::LegacyLanding;
 use serde_json::json;
 
-pub(super) static MERGED: super::super::MethodDef = method(c"native_direct_landings", merged);
+pub(in super::super) static MERGED: super::super::MethodDef =
+    method(c"native_direct_landings", merged);
 
-/// Extend the Store's ordinary automatic path when its sole objection is a missing PR.
+/// Extend the automatic builder on the view selected by the delivery gate.
 unsafe extern "C" fn merged(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         if let Some(proofs) = original.forward_preserving_error(&args, || Ok(()))? {

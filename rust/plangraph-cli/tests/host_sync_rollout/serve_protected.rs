@@ -60,6 +60,29 @@ fn host_sync_protected_renewal_replaces_an_idle_state_shadow() {
     host.assert_runs(IDLE, "plangraph");
 }
 
+/// A killed rollout leaves evidence that its now-stopped shadow was due for renewal.
+#[test]
+fn host_sync_protected_renewal_records_shadow_before_the_restart() {
+    let host = running_host(&[(IDLE, "plangraph")], &["mute".into()]);
+    host.install("plangraph");
+    let systemctl = host.fixture.tools.join("systemctl");
+    let original = fs::read_to_string(&systemctl).unwrap();
+    let marker = "    halt; boot\n";
+    assert_eq!(original.matches(marker).count(), 1);
+    write_executable(
+        &systemctl,
+        original.replace(marker, "    halt; kill -9 $PPID; exit 1\n"),
+    );
+    let killed = host.fixture.run();
+    assert_eq!(killed.status.code(), None, "{killed:?}");
+    assert!(!host
+        .path("units")
+        .join(IDLE)
+        .with_extension("service.pid")
+        .exists());
+    assert_eq!(host.seen(), [IDLE]);
+}
+
 /// A checked refusal reports the command's words and prevents the later shadow restart.
 #[test]
 fn host_sync_protected_renewal_keeper_refusal_stops_renewals() {
@@ -93,4 +116,44 @@ exit 1
     assert_eq!(not_live(&result), [KEEPER, IDLE]);
     assert_eq!([host.pid(KEEPER), host.pid(IDLE)], old);
     assert!(host.findings("open").is_empty());
+}
+
+/// A Keeper refusal still completes a spawner handover that left its unit stopped.
+#[test]
+fn host_sync_protected_renewal_keeper_refusal_resumes_spawner() {
+    let host = running_host(
+        &[(KEEPER, "plangraph"), (SPAWND, "pg-spawnd")],
+        &["mute".into()],
+    );
+    host.manager(&["stop", SPAWND]);
+    host.manager(&["disable", SPAWND]);
+    // The manager still has the old stop job when the next rollout looks.
+    host.touch("stopping");
+    host.touch("job-ends");
+    let handover = host.path(".local/state/plangraph/spawnd-handover.json");
+    fs::create_dir_all(handover.parent().unwrap()).unwrap();
+    let previous = host.transient(SPAWND);
+    let definition = "[Service]\nExecStart=%h/.local/bin/pg-spawnd serve\n";
+    fs::write(
+        &handover,
+        json!({"files": [[previous, definition]]}).to_string(),
+    )
+    .unwrap();
+    let policy = &host.fixture.config;
+    let mut config: serde_json::Value = serde_json::from_slice(&fs::read(policy).unwrap()).unwrap();
+    config["keeper_renewal"] = json!(host.path("keeper-deploy.json"));
+    fs::write(policy, config.to_string()).unwrap();
+    write_executable(
+        host.path(".local/bin/plangraph"),
+        "#!/bin/sh\necho 'Keeper fixture refused' >&2\nexit 1\n",
+    );
+    let result = host.fixture.run();
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert!(
+        text(&result.stderr).contains("Keeper fixture refused"),
+        "{result:?}"
+    );
+    host.assert_runs(SPAWND, "pg-spawnd");
+    assert!(previous.exists());
+    assert!(!handover.exists());
 }

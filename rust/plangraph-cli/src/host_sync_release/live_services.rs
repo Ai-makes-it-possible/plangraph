@@ -62,11 +62,18 @@ pub(super) fn sweep(
 ) -> Result<SweepReport, String> {
     let manifest = Manifest::load_from_repo(repo)?;
     let dir = unit_dir(home);
+    let resume_error = if dry_run {
+        None
+    } else {
+        spawnd::resume(home, &dir, &manifest)
+            .err()
+            .map(|error| format!("{SPAWND}: {error}"))
+    };
     if !has_shipped_unit_file(&manifest, &dir)? {
         return Ok(SweepReport {
-            checked: false,
-            error: None,
-            incident: None,
+            checked: resume_error.is_some(),
+            error: resume_error.clone(),
+            incident: resume_error,
         });
     }
     let mut found = Sweep {
@@ -79,9 +86,12 @@ pub(super) fn sweep(
         spawner_disabled: false,
         spawner: None,
         not_live: BTreeMap::new(),
-        errors: Vec::new(),
+        errors: resume_error.into_iter().collect(),
     };
-    let seen = sightings::read(home)?;
+    let managed::Protected {
+        units: managed_units,
+        mut seen,
+    } = protected_units(&found.dir, home)?;
     let mut keeper_refusal = None;
     if shipped(&found.manifest, KEEPER) && installed(&found.dir, KEEPER) {
         if let Err(reason) = found.keeper(
@@ -94,14 +104,9 @@ pub(super) fn sweep(
             found.restarts = false;
         }
     }
-    if !dry_run && allow_renewal && keeper_refusal.is_none() {
-        if let Err(error) = spawnd::resume(home, &found.dir, &found.manifest) {
-            found.errors.push(format!("{SPAWND}: {error}"));
-        }
-    }
     let (mut units, enabled) = candidates(&found.manifest, home, &found.dir)?;
     units.extend(
-        protected_units(&found.dir, &seen)?
+        managed_units
             .into_iter()
             .filter(|unit| shipped(&found.manifest, unit)),
     );
@@ -115,7 +120,7 @@ pub(super) fn sweep(
                 .insert(unit.clone(), "has no main process".into());
             continue;
         }
-        if let Err(error) = found.unit(unit) {
+        if let Err(error) = found.unit(unit, &mut seen) {
             if !protected(unit) {
                 found.errors.push(format!("{unit}: {error}"));
             } else {
@@ -166,7 +171,7 @@ struct Sweep<'a> {
 
 impl Sweep<'_> {
     /// Check one service and restart it when it is stale and idle.
-    fn unit(&mut self, unit: &str) -> Result<(), String> {
+    fn unit(&mut self, unit: &str, seen: &mut BTreeMap<String, u64>) -> Result<(), String> {
         let pid = main_pid(unit)?;
         // A disabled spawner is a candidate only while it runs.
         let asked = unit == SPAWND && verdict::held(self.restarts, self.spawner_disabled, true);
@@ -189,7 +194,7 @@ impl Sweep<'_> {
             None => return Ok(()),
         };
         self.not_live.insert(unit.into(), why);
-        if self.restart(unit, transient)? {
+        if self.restart(unit, transient, seen)? {
             println!("RESTARTED {unit}");
             self.not_live.remove(unit);
             let name = name.filter(|name| {
@@ -239,7 +244,12 @@ impl Sweep<'_> {
     /// Restart one stale service if it is idle now. Its work is read here, directly before the
     /// stop, because an earlier restart of this run can have given it some. Returns false when it
     /// waits.
-    fn restart(&self, unit: &str, transient: bool) -> Result<bool, String> {
+    fn restart(
+        &self,
+        unit: &str,
+        transient: bool,
+        seen: &mut BTreeMap<String, u64>,
+    ) -> Result<bool, String> {
         if !self.restarts && !self.dry_run {
             return Ok(false);
         }
@@ -264,6 +274,9 @@ impl Sweep<'_> {
             } else {
                 Ok(false)
             };
+        }
+        if protected(unit) && work.as_ref().is_some_and(Vec::is_empty) {
+            sightings::record(self.home, seen, unit)?;
         }
         let services = vec![(unit.to_owned(), pid, work)];
         let mut results = restart_plan::apply_replaced(self.repo, services);

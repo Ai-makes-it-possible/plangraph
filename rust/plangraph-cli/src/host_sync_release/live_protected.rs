@@ -35,13 +35,10 @@ pub(in crate::host_sync::release) fn pending(
         return Ok(blocked);
     }
     let manifest = Manifest::load_from_repo(repo)?;
-    let seen = sightings::read(home)?;
-    for unit in protected_units(&dir, &seen)? {
+    for unit in protected_units(&dir, home)?.units {
         let why = main_pid(&unit).and_then(|pid| {
             if pid == 0 {
-                Ok(seen
-                    .contains_key(&unit)
-                    .then(|| "has no main process".into()))
+                Ok(Some("has no main process".into()))
             } else {
                 protected_stale(pid, home, &manifest).map(|stale| stale.map(|(_, why)| why))
             }
@@ -53,27 +50,27 @@ pub(in crate::host_sync::release) fn pending(
             }
         }
     }
-    if let Some(config) = super::super::rollout::renewal_config(home) {
-        match crate::keeper_deploy::pending(&config) {
-            Ok(false) => {}
-            Ok(true) => {
-                blocked
-                    .entry(KEEPER.into())
-                    .or_insert_with(|| "checked deployment awaits smoke confirmation".into());
-            }
-            Err(why) => {
-                blocked.entry(KEEPER.into()).or_insert(why);
-            }
+    match super::super::rollout::keeper_renewal_pending(home) {
+        Ok(false) => {}
+        Ok(true) => {
+            blocked
+                .entry(KEEPER.into())
+                .or_insert_with(|| "checked deployment awaits smoke confirmation".into());
+        }
+        Err(why) => {
+            blocked.entry(KEEPER.into()).or_insert(why);
         }
     }
     Ok(blocked)
 }
 
-/// Inspect loaded instance PIDs even when systemd does not call them running.
-pub(super) fn protected_units(
-    dir: &Path,
-    seen: &BTreeMap<String, u64>,
-) -> Result<BTreeSet<String>, String> {
+pub(super) struct Protected {
+    pub(super) units: BTreeSet<String>,
+    pub(super) seen: BTreeMap<String, u64>,
+}
+
+/// Read the on-disk sightings after listing units so a just-unloaded instance is still found.
+pub(super) fn protected_units(dir: &Path, home: &Path) -> Result<Protected, String> {
     let mut units = BTreeSet::new();
     if dir.join(KEEPER).exists() {
         units.insert(KEEPER.into());
@@ -94,12 +91,13 @@ pub(super) fn protected_units(
                 .map(str::to_owned),
         );
     }
+    let seen = sightings::read(home)?;
     units.extend(
         seen.keys()
             .filter(|unit| protected(unit) && installed(dir, unit))
             .cloned(),
     );
-    Ok(units)
+    Ok(Protected { units, seen })
 }
 
 /// The manifest can be installed as a template or as individual instance files.

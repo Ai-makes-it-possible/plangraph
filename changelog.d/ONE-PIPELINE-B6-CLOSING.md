@@ -8,3 +8,4 @@
 - List Keeper's optional close-proof incident environment file in the release inventory.
 - Add opt-in checked Keeper renewal with native executable rollback, hold close while Keeper or a state-shadow instance is installed but not live, and raise one host incident after 30 minutes.
 - Prepare outbox verdicts, recognize direct landings, accept verified owner decisions without a project repository, and preserve valid automatic close proofs across the pending-probe note.
+- Apply the delivery filter to every automatic proof, keep renewal pending through checked smoke or rollback, and resume interrupted spawner handovers during Keeper holds.

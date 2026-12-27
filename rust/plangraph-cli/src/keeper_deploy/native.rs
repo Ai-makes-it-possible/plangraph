@@ -21,7 +21,6 @@ pub(super) struct Native {
 pub(super) struct Previous {
     digest: String,
     command: String,
-    previously_restored: bool,
 }
 
 impl Native {
@@ -43,8 +42,8 @@ impl Native {
     /// Copy the running image through procfs before the service can be stopped.
     pub(super) fn save(&self) -> Result<Option<Previous>, String> {
         let launcher = launcher()?;
-        let previously_restored = launcher.as_deref() == Some(&self.image);
-        if !previously_restored && launcher.as_deref() != Some(&self.installed) {
+        if launcher.as_deref() != Some(&self.image) && launcher.as_deref() != Some(&self.installed)
+        {
             remove(&self.journal)?;
             return Ok(None);
         }
@@ -74,7 +73,6 @@ impl Native {
                 .map(unit_word)
                 .collect::<Vec<_>>()
                 .join(" "),
-            previously_restored,
         };
         if pid != main_pid()? || sha256_file(&self.image)? != previous.digest {
             return Err("Keeper changed while preserving its running program".into());
@@ -112,10 +110,7 @@ impl Native {
     }
 
     /// Publish only the previous executable and its originally expanded argument list.
-    pub(super) fn restore(&self, previous: &Previous, restart: bool) -> Result<(), String> {
-        if !restart && !previous.previously_restored {
-            return Ok(());
-        }
+    pub(super) fn restore(&self, previous: &Previous) -> Result<(), String> {
         if sha256_file(&self.image)? != previous.digest {
             return Err("saved Keeper program digest changed".into());
         }
