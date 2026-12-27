@@ -345,15 +345,18 @@ pub(super) fn maintain(
     let Some(admission) = local_admission(state, run)? else {
         return Ok(());
     };
-    let record = match pg_spawnd::record_file::read_json(path) {
-        Ok(record) => Some(record),
-        Err(pg_spawnd::record_file::ReadError::Missing) if _registration.is_some() => None,
-        Err(pg_spawnd::record_file::ReadError::Missing) => return Ok(()),
+    let read_owner = || match pg_spawnd::record_file::read_json(path) {
+        Ok(record) => Ok(Some(record)),
+        Err(pg_spawnd::record_file::ReadError::Missing) => Ok(None),
         Err(pg_spawnd::record_file::ReadError::Invalid) => {
-            return Err("writer record unreadable".into())
+            Err("writer record unreadable".to_owned())
         }
     };
-    if let Some(record) = &record {
+    let record = read_owner()?;
+    let local_owner = |record: Option<&Value>| {
+        let Some(record) = record else {
+            return _registration.is_some();
+        };
         let placed = record["host"].as_str().unwrap_or_default();
         let same_host = admission.detail.computer == placed
             || crate::worker_liveness::registry().is_ok_and(|registry| {
@@ -361,36 +364,42 @@ pub(super) fn maintain(
                     .resolve(placed)
                     .is_some_and(|entry| entry.id == admission.detail.computer)
             });
-        if pg_worker_core::run::review_signal::is_origin_copy(record) || !same_host {
-            return Ok(());
-        }
+        same_host && !pg_worker_core::run::review_signal::is_origin_copy(record)
+    };
+    if !local_owner(record.as_ref()) {
+        return Ok(());
     }
     let service = services(&admission);
     let queue =
         chain_record::read::<LandingQueue>(state, run).map_err(|error| error.to_string())?;
     let landing = chain_record::read::<Landing>(state, run).map_err(|error| error.to_string())?;
-    let journal = step_journal(path)?;
-    let before_first_step = not_started(&journal);
-    let writer = writer_state(
-        path,
-        record.as_ref(),
-        &journal,
-        before_first_step,
-        &admission,
-    );
-    let current = record.as_ref().and_then(|row| row["final_head"].as_str());
-    let landing = landing
-        .as_ref()
-        .filter(|row| current == Some(row.detail.reviewed_head.as_str()));
-    let queue = queue
-        .as_ref()
-        .filter(|row| current == Some(row.detail.landing.reviewed_head.as_str()));
-    if let Some(reason) = release_reason(writer, &admission, landing, queue, now) {
-        release(state, admission, &service, reason, now, None)?;
-        if matches!(reason, INTERRUPTION_EXPIRED | LANDING_EXPIRED) {
-            eprintln!("batch claim alarm for {run}: {reason}");
+    let reason_to_release = |owner: Option<&Value>, journal: &Value| {
+        let writer = writer_state(path, owner, journal, not_started(journal), &admission);
+        let current = owner.and_then(|row| row["final_head"].as_str());
+        let landing = landing
+            .as_ref()
+            .filter(|row| current == Some(row.detail.reviewed_head.as_str()));
+        let queue = queue
+            .as_ref()
+            .filter(|row| current == Some(row.detail.landing.reviewed_head.as_str()));
+        release_reason(writer, &admission, landing, queue, now)
+    };
+    if reason_to_release(record.as_ref(), &step_journal(path)?).is_some() {
+        let Some(_supervisor) = crate::writer_control::try_supervisor_guard(path)? else {
+            return Ok(());
+        };
+        let journal = step_journal(path)?;
+        let owner = read_owner()?;
+        if !local_owner(owner.as_ref()) {
+            return Ok(());
         }
-        return Ok(());
+        if let Some(reason) = reason_to_release(owner.as_ref(), &journal) {
+            release(state, admission, &service, reason, now, None)?;
+            if matches!(reason, INTERRUPTION_EXPIRED | LANDING_EXPIRED) {
+                eprintln!("batch claim alarm for {run}: {reason}");
+            }
+            return Ok(());
+        }
     }
     let grants = admitted_grants(&admission)?;
     let items: Vec<_> = grants.iter().map(|grant| grant.key.clone()).collect();
@@ -576,6 +585,7 @@ mod tests {
                 true,
             ),
             ("interrupted", "orphaned", false, false, None, true, false),
+            ("resume-owner", "running", false, false, None, false, true),
             ("expired", "orphaned", false, false, None, true, true),
             ("registration-failed", "", false, false, None, false, true),
         ] {
@@ -628,7 +638,11 @@ mod tests {
             chain_record::write(state, &admission).unwrap();
             if !status.is_empty() {
                 fs::write(&path, json!({"run_id":run, "status":status, "host":"fixture", "run_kind":"native-codex",
-                    "started":started.timestamp(), "reason":case, "exit_code": (case == "signalled").then_some(-9), "pid": (status == "running").then_some(std::process::id()),
+                    "started":started.timestamp(), "reason":case, "exit_code": (case == "signalled").then_some(-9), "pid": (status == "running" && case != "resume-owner").then_some(std::process::id()),
+                    "supervisor_pid": (case == "resume-owner").then_some(1),
+                    "supervisor_pid_start": (case == "resume-owner").then_some(1),
+                    "registration_starter_pid": (case == "resume-owner").then_some(1),
+                    "registration_starter_start": (case == "resume-owner").then_some(1),
                     "ended": (status != "running").then_some(now.timestamp()),
                     "final_head":if head { "2".repeat(40) } else { base.clone() },
                 }).to_string()).unwrap();
@@ -748,6 +762,15 @@ esac
                 assert!(!state.join("calls").exists());
             }
             drop(_registration);
+            if case == "resume-owner" {
+                let _resume = crate::writer_control::supervisor_guard(&path).unwrap();
+                maintain(state, run, &path, now, service).unwrap();
+                assert!(!state.join("calls").exists());
+                assert_eq!(
+                    chain_record::read::<Admission>(state, run).unwrap(),
+                    Some(admission.clone())
+                );
+            }
             for _ in 0..2 {
                 let result = maintain(state, run, &path, now, service);
                 if case == "keeper-offline" {

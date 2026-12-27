@@ -150,28 +150,6 @@ fn registration_rejects_an_elapsed_caller_deadline() {
     assert_eq!(fs::read_dir(state.path()).unwrap().count(), 0);
 }
 
-#[test]
-fn a_forwarded_refusal_cannot_be_replaced_by_a_late_registration() {
-    let state = tempfile::tempdir().unwrap();
-    let state = state.path();
-    let directory = run_dir(state, "run-refused").unwrap();
-    let path = directory.join("record.json");
-    let refused = json!({"run_id":"run-refused", "status":"refused", "ended":2});
-    crate::records::save_initial_receipt(state, &directory, &refused, Duration::ZERO).unwrap();
-    let pending = json!({"run_id":"run-refused", "status":"running"});
-    let error = save_launch(
-        state,
-        &directory,
-        &json!({"prompt":"work"}),
-        &json!({}),
-        pending,
-    )
-    .unwrap_err();
-    assert!(error.contains("launch run id already exists"));
-    assert_eq!(read_json(&path).unwrap(), refused);
-    assert!(!directory.join("native-request.json").exists());
-}
-
 /// Inventory reconciliation must free a registration whose starter has exited.
 #[test]
 fn registration_reaps_a_dead_starter_through_writer_capacity() {
@@ -254,7 +232,7 @@ claim-batch)
     if [ ! -f held ]; then
         printf '%s' "$PG_IDEMPOTENCY_KEY" > request
         touch held
-        test -f fast-claim || exec sleep 120
+        exec sleep 120
     fi
     test "$PG_IDEMPOTENCY_KEY" = "$(cat request)" || exit 98
     printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}';;
@@ -287,7 +265,6 @@ esac
             .env("PATH", paths)
             .env("PG_URL", "http://127.0.0.1")
             .env("PG_TOKEN_FILE", token)
-            .env_remove(crate::adapter::BATCH_ADAPTER_UNTIL)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
         let output = pg_worker_core::executable_test_support::spawn(&mut command)
@@ -312,7 +289,7 @@ esac
         .output()
         .unwrap();
     let base = std::str::from_utf8(&base.stdout).unwrap().trim();
-    let mut request = json!({
+    let request = json!({
         "record":{"run_id":"run-timeout"},
         "prompt":"Plan item: demo:ONE",
         "card":{"repo":repo, "push_ref":"refs/heads/lane/fixture",
@@ -339,40 +316,5 @@ esac
     assert!(!directory.join("record.json").exists());
     assert!(Instant::now() < deadline.end);
 
-    // The monotonic work window stays open while the target's suspend-aware clock advances.
-    fs::write(state.join("fast-claim"), []).unwrap();
-    let boot = boot_id().unwrap();
-    request["places"] = json!(1);
-    request["record"] = json!({"run_id":"run-suspended", "status":"running",
-        "run_kind":"native-codex", "role":"implement", "started":pg_worker_core::run::finalize::now()});
-    request["record"]["registration_forwarded_cutoff"] = json!(format!("{boot}:100:90"));
-    let args = serde_json::from_value(request.clone()).unwrap();
-    let deadline = super::super::AdmissionDeadline {
-        work: Instant::now() + Duration::from_secs(60),
-        end: Instant::now() + Duration::from_secs(105),
-    };
-    let registered = register_before(state, &request, &args, admit, deadline).unwrap();
-    let record = &registered["registration"][0];
-    let path = run_dir(state, "run-suspended").unwrap().join("record.json");
-    let remaining = |boot, seconds| {
-        move |value: &str| {
-            super::super::forward::target_remaining_at(value, boot, Duration::from_secs(seconds))
-        }
-    };
-    check_forwarded_cutoff(record, remaining(&boot, 100)).unwrap();
-    assert!(check_forwarded_cutoff(record, remaining("another-boot", 100)).is_err());
-    assert!(state.join("held").exists());
-    let refused = handoff(state, &path, record, deadline, || {
-        spawn_supervisor(&path, || {
-            check_forwarded_cutoff(record, remaining(&boot, 190))
-        })
-    })
-    .unwrap();
-    assert!(Instant::now() < deadline.work);
-    assert_eq!(refused["status"], "refused");
-    assert_eq!(refused["reason"], ADMISSION_TIMEOUT);
-    assert!(awaiting_supervisor(&refused));
-    assert_eq!(read_json(&path).unwrap(), refused);
-    assert!(!state.join("held").exists());
     fs::write(state.join("verified"), []).unwrap();
 }

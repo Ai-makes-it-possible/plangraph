@@ -292,6 +292,17 @@ pub(crate) fn spawn(
     host: &str,
     runs: &crate::runs::Runs,
 ) -> Result<Value, ToolError> {
+    if let Err(reason) = crate::lane_admit::check_batch_placement(
+        &args["card"],
+        Some(host),
+        args.get("host").and_then(Value::as_str),
+        false,
+    ) {
+        let error = parameter(reason);
+        let role = args.get("role").cloned().unwrap_or(json!("implement"));
+        record_validation_error(state, host, role, &error)?;
+        return Err(error);
+    }
     let profile = crate::lab::Lab::load().map_err(parameter)?;
     if profile.enabled && args.get("role").is_none_or(|role| role == "implement") {
         crate::lab::guard_prompt(args)?;

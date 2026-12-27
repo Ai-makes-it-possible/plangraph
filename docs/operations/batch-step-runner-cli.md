@@ -3,7 +3,8 @@
 The Linux spawner registers a writer card with `batch_steps` and no supplied
 epochs and saves its Keeper admission before starting the writer supervisor.
 Registration verifies the card's repository, origin, base and lane on the
-placed host. The supervisor dispatches the batch runner with the admitted item.
+calling computer. A card assigned to another computer is refused before dispatch.
+The supervisor dispatches the batch runner with the admitted item.
 Batch registration requires exactly one item and
 refuses any other roster before claiming it. The spawner's registered launch uses
 its own admission and the supervisor checks the startup cutoff at handoff.
@@ -11,7 +12,8 @@ The [chain workflow](../../skills/phase-batch-orchestration/SKILL.md#run-the-cha
 describes how the launcher calls the runner.
 
 Use the command below to resume a saved, admitted run in the configured state
-directory. A direct fresh start is refused with `launcher admission missing`.
+directory, including before its first saved step if the pinned starter has
+exited. A direct fresh start is refused with `launcher admission missing`.
 A local `$HOME/.config/plangraph/feeder.off` hold blocks feeder dispatch and
 direct invocations before they open the request.
 

@@ -110,20 +110,31 @@ pub(crate) fn take_supervisor(state: &Path, path: &Path) -> Result<(), String> {
     if !crate::lane_admit::awaiting_supervisor(&record) {
         return Err("writer already has a supervisor".into());
     }
+    let mut owned = record.clone();
+    pin_supervisor(&mut owned)?;
+    owned["supervisor_stderr_path"] = json!(path.with_file_name(crate::lane_admit::SUPERVISOR_LOG));
+    // The launcher observes ownership only after this last cutoff check passes.
+    let mut matched = false;
+    pg_worker_core::run::lifecycle::publish_recovered_checked(state, path, &record, &owned, || {
+        crate::lane_admit::check_supervisor_cutoff(&record).map_err(std::io::Error::other)?;
+        matched = true;
+        Ok(())
+    })
+    .map_err(|error| error.to_string())?;
+    // The journal skips the callback and the write when another outcome has already won.
+    if !matched {
+        return Err("writer no longer awaits its supervisor".into());
+    }
+    Ok(())
+}
+
+/// Pin ownership to this process and its Linux start tick.
+fn pin_supervisor(record: &mut Value) -> Result<(), String> {
     let pid = std::process::id();
     let start = pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid)
         .ok_or("cannot identify the batch supervisor")?;
-    let mut owned = record.clone();
-    owned["supervisor_pid"] = json!(pid);
-    owned["supervisor_pid_start"] = json!(start);
-    owned["supervisor_stderr_path"] = json!(path.with_file_name(crate::lane_admit::SUPERVISOR_LOG));
-    pg_worker_core::run::lifecycle::publish_recovered_checked(state, path, &record, &owned, || {
-        crate::lane_admit::check_supervisor_cutoff(&record).map_err(std::io::Error::other)
-    })
-    .map_err(|error| error.to_string())?;
-    if commands::read_record(path)?["supervisor_pid"] != pid {
-        return Err("writer no longer awaits its supervisor".into());
-    }
+    record["supervisor_pid"] = json!(pid);
+    record["supervisor_pid_start"] = json!(start);
     Ok(())
 }
 
@@ -297,9 +308,12 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
     if record["status"] == "failed" && record["reason"] == crate::lane_admit::ABANDONED {
         return Err(crate::lane_admit::ABANDONED.into());
     }
-    if record["status"] == "running"
+    let awaiting_starter = record["status"] == "running"
         && record["registration_starter_pid"].is_u64()
-        && crate::lane_admit::awaiting_supervisor(&record)
+        && crate::lane_admit::awaiting_supervisor(&record);
+    if awaiting_starter
+        && (!record["registration_starter_start"].is_u64()
+            || crate::lane_admit::check_starter(&record).is_ok())
     {
         return Err("writer awaits its supervisor".into());
     }
@@ -315,7 +329,7 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
     let card = &request["card"];
     let pins = &card["batch_steps"];
     let resume = record["batch_steps_file"].is_string();
-    if !registered_start && !resume {
+    if !registered_start && !resume && !awaiting_starter {
         return Err("launcher admission missing".into());
     }
     if let Some(epochs) =
@@ -359,6 +373,7 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
     if !resume && args.items.len() != 1 {
         return Err(ONE_ITEM.into());
     }
+    let stale_owner = (resume && awaiting_starter).then(|| record.clone());
     record["native_request_sha256"] = json!(digest);
     let lane = text(card, "push_ref")?;
     let branch = lane
@@ -420,6 +435,11 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
     record["batch_review_pair"] = json!(card["required_review_pair"] == true);
     record["batch_writer_cap"] = card["writer_cap"].clone();
     pg_spawnd::lane_guard::publish_marker(&request, &mut record);
+    if let Some(previous) = stale_owner {
+        pin_supervisor(&mut record)?;
+        pg_worker_core::run::lifecycle::publish_recovered(&state, &path, &previous, &record)
+            .map_err(|error| error.to_string())?;
+    }
     let mut host = Host::from_request(&request, &record, path)?;
     host.configure(&request)?;
     if host.lab.enabled {

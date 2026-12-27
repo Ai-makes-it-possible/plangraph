@@ -16,10 +16,10 @@ use std::{
 
 #[cfg(target_os = "linux")]
 const START_FAILED: &str = "native worker launch failed";
+#[cfg(target_os = "linux")]
 const BATCH_REGISTRATION_LIMIT: Duration = Duration::from_secs(155);
 // Keep time for Keeper identity, request replay and release after the work cutoff.
 const BATCH_ROLLBACK_WINDOW: Duration = Duration::from_secs(45);
-
 /// Register under the host lock and acknowledge a requested start after supervisor handoff.
 pub(super) fn register(
     state: &Path,
@@ -41,48 +41,18 @@ pub(super) fn register(
         })
         .transpose()?;
     let now = Instant::now();
-    let forwarded = env::var_os(super::forward::RUN_ID).is_some()
-        || env::var_os(super::forward::UNTIL).is_some();
-    let forwarded_cutoff = forwarded
-        .then(|| env::var(super::forward::UNTIL).map_err(|_| ADMISSION_TIMEOUT))
-        .transpose()?;
-    let remaining = if let Some(cutoff) = &forwarded_cutoff {
-        super::forward::target_remaining(cutoff).ok_or(ADMISSION_TIMEOUT)?
-    } else {
-        #[cfg(target_os = "linux")]
-        {
-            let until = request["admission_until"]
-                .as_f64()
-                .ok_or(ADMISSION_TIMEOUT)?;
-            let monotonic = Duration::from_nanos(monotonic_nanos()?).as_secs_f64();
-            super::forward::seconds(until - monotonic)
-                .ok_or(ADMISSION_TIMEOUT)?
-                .saturating_sub(Duration::from_secs(15))
-        }
-        #[cfg(not(target_os = "linux"))]
-        return Err(ADMISSION_TIMEOUT.into());
-    }
-    .min(BATCH_REGISTRATION_LIMIT);
+    let remaining = registration_remaining(&request["admission_until"])?;
     let work = work_remaining(remaining)?;
     let deadline = super::AdmissionDeadline {
         work: now + work,
         end: now + remaining,
     };
     let mut request = request.clone();
-    #[cfg(target_os = "linux")]
     if request["start"] == true {
-        if forwarded {
-            let run = env::var(super::forward::RUN_ID).map_err(|_| "invalid forwarded run id")?;
-            if !pg_worker_core::run::record::valid_run_id(&run) {
-                return Err("invalid forwarded run id".into());
-            }
-            request["record"]["run_id"] = json!(run);
-        }
         let pid = request["starter_pid"]
             .as_u64()
             .ok_or("missing writer starter")?;
         request["record"]["registration_starter_pid"] = json!(pid);
-        request["record"]["registration_forwarded_cutoff"] = json!(forwarded_cutoff);
     }
     ensure_private_dir(state).map_err(|error| error.to_string())?;
     #[cfg(target_os = "linux")]
@@ -105,11 +75,6 @@ pub(super) fn register(
         response["registration"][0] = handoff(state, &path, record, deadline, || {
             spawn_supervisor(&path, || check_supervisor_cutoff(record))
         })?;
-    }
-    if response["registration"][1] == false {
-        if let Err(error) = retain_forwarded_replay(state, &request, &response["registration"][0]) {
-            eprintln!("batch replay receipt: {error}");
-        }
     }
     #[cfg(target_os = "linux")]
     if request["start"] == true {
@@ -154,24 +119,6 @@ fn unresolved_receipt(state: &Path, request: &Value, error: String) -> Result<Va
     scrub_record(&mut row);
     crate::records::save_initial_receipt(state, &directory, &row, Duration::ZERO)
         .map(|record| response(record, false))
-        .map_err(|error| error.to_string())
-}
-
-/// Keep a lost reply to a forwarded replay addressable through the attempted run ID.
-fn retain_forwarded_replay(state: &Path, request: &Value, record: &Value) -> Result<(), String> {
-    if request["start"] != true || env::var_os(super::forward::RUN_ID).is_none() {
-        return Ok(());
-    }
-    let attempt = &request["record"]["run_id"];
-    let Some(id) = attempt.as_str().filter(|_| *attempt != record["run_id"]) else {
-        return Ok(());
-    };
-    let directory = run_dir(state, id).map_err(|error| error.to_string())?;
-    let now = pg_worker_core::run::finalize::now();
-    let row = json!({"run_id":id,"run_kind":"native-codex","role":"implement","host":record["host"],
-        "status":"completed","started":now,"ended":now,"exit_code":0,"child_run_id":record["run_id"]});
-    crate::records::save_initial_receipt(state, &directory, &row, Duration::ZERO)
-        .map(|_| ())
         .map_err(|error| error.to_string())
 }
 
@@ -443,8 +390,8 @@ fn annotate_starter(record: &mut Value, deadline: super::AdmissionDeadline) -> R
 /// Read the boot identity that gives the persisted monotonic cutoff its meaning.
 #[cfg(target_os = "linux")]
 fn boot_id() -> Result<String, String> {
-    let boot =
-        std::fs::read_to_string(super::forward::BOOT_ID_PATH).map_err(|_| ADMISSION_TIMEOUT)?;
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .map_err(|_| ADMISSION_TIMEOUT)?;
     let boot = boot.trim();
     if boot.is_empty() {
         return Err(ADMISSION_TIMEOUT.into());
@@ -467,6 +414,25 @@ pub(super) fn monotonic_nanos() -> Result<u64, String> {
     u64::try_from(time.as_nanos()).map_err(|_| ADMISSION_TIMEOUT.into())
 }
 
+/// Reserve caller time after Rust returns, then reserve Keeper rollback inside the Rust limit.
+fn registration_remaining(until: &Value) -> Result<Duration, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let until = until.as_f64().ok_or(ADMISSION_TIMEOUT)?;
+        let monotonic = Duration::from_nanos(monotonic_nanos()?).as_secs_f64();
+        let remaining = until - monotonic;
+        if (0.0..=180.0).contains(&remaining) {
+            return Ok(Duration::from_secs_f64(remaining)
+                .saturating_sub(Duration::from_secs(15))
+                .min(BATCH_REGISTRATION_LIMIT));
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = until;
+    Err(ADMISSION_TIMEOUT.into())
+}
+
+/// Keep rollback inside the registration deadline that was set before the first claim.
 fn work_remaining(remaining: Duration) -> Result<Duration, String> {
     remaining
         .checked_sub(BATCH_ROLLBACK_WINDOW)
@@ -474,7 +440,7 @@ fn work_remaining(remaining: Duration) -> Result<Duration, String> {
         .ok_or_else(|| ADMISSION_TIMEOUT.into())
 }
 
-/// Recheck both clocks before spawning and again under the journal lock at takeover.
+/// Check the local boot and monotonic deadline before spawning and at takeover.
 #[cfg(target_os = "linux")]
 pub(crate) fn check_supervisor_cutoff(record: &Value) -> Result<(), String> {
     let boot = boot_id()?;
@@ -486,17 +452,6 @@ pub(crate) fn check_supervisor_cutoff(record: &Value) -> Result<(), String> {
         .ok_or(ADMISSION_TIMEOUT)?;
     if monotonic_nanos()? >= cutoff {
         return Err(ADMISSION_TIMEOUT.into());
-    }
-    check_forwarded_cutoff(record, super::forward::target_remaining)
-}
-
-#[cfg(target_os = "linux")]
-fn check_forwarded_cutoff(
-    record: &Value,
-    remaining: impl FnOnce(&str) -> Option<Duration>,
-) -> Result<(), String> {
-    if let Some(cutoff) = record["registration_forwarded_cutoff"].as_str() {
-        work_remaining(remaining(cutoff).ok_or(ADMISSION_TIMEOUT)?)?;
     }
     Ok(())
 }
@@ -547,9 +502,7 @@ fn spawn_supervisor(
         .arg(path.with_file_name("native-request.json"))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(log)
-        .env_remove(super::forward::UNTIL)
-        .env_remove(super::forward::RUN_ID);
+        .stderr(log);
     // SAFETY: setsid is async-signal-safe and only changes the forked child.
     unsafe {
         command.pre_exec(|| {
@@ -577,15 +530,10 @@ fn handoff(
     };
     match await_supervisor(path, &mut child, deadline.work) {
         Ok(owned) => Ok(owned),
-        Err(error) => {
-            let error = check_forwarded_cutoff(record, super::forward::target_remaining)
-                .err()
-                .unwrap_or(error);
-            abort_start(state, path, record, &error, deadline.end, || {
-                let _ = child.kill();
-                let _ = child.wait();
-            })
-        }
+        Err(error) => abort_start(state, path, record, &error, deadline.end, || {
+            let _ = child.kill();
+            let _ = child.wait();
+        }),
     }
 }
 
@@ -633,20 +581,10 @@ fn abort_start(
     stop: impl FnOnce(),
 ) -> Result<Value, String> {
     let mut failure = record.clone();
-    let forwarded_timeout =
-        error == ADMISSION_TIMEOUT && record["registration_forwarded_cutoff"].is_string();
-    failure["status"] = json!(if forwarded_timeout {
-        "refused"
-    } else {
-        "failed"
-    });
+    failure["status"] = json!("failed");
     failure["ended"] = json!(pg_worker_core::run::finalize::now());
-    failure["exit_code"] = json!(if forwarded_timeout { 2 } else { 6 });
-    failure["reason"] = json!(if forwarded_timeout {
-        error.into()
-    } else {
-        format!("{START_FAILED}: {error}")
-    });
+    failure["exit_code"] = json!(6);
+    failure["reason"] = json!(format!("{START_FAILED}: {error}"));
     let mut stop = Some(stop);
     if let Err(cleanup) = abort_before(state, &failure, START_FAILED, deadline, || {
         stop.take().expect("startup stop called once")();

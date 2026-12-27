@@ -64,7 +64,9 @@ pub(super) fn fixture_host(dir: &tempfile::TempDir) -> (Host, PathBuf, PathBuf) 
 /// A turn starts with an empty hook receipt and can end successfully after a last refusal.
 fn commit_refusal_belongs_to_the_turn_that_wrote_it() {
     if std::env::var_os("PLANGRAPH_STAND_IN_SESSION").is_some() {
-        let refusal = Path::new("../run/commit-refusal.json");
+        let refusal = PathBuf::from(
+            std::env::var_os(pg_worker_core::writer_publish::COMMIT_REFUSAL).unwrap(),
+        );
         assert!(!refusal.exists(), "the previous turn's refusal survived");
         fs::write(refusal, r#""refused staged gate""#).unwrap();
         println!("SESSION: same-session");

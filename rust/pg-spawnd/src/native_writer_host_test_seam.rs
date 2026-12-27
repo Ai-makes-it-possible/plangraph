@@ -35,6 +35,9 @@ pub(super) fn run_turn_stand_in(
         .current_dir(&host.cwd)
         .env("PLANGRAPH_STAND_IN_SESSION", session.unwrap_or(""))
         .env("PLANGRAPH_STAND_IN_PROMPT", prompt);
+    if let Some(directory) = host.record_path.parent() {
+        super::session::language_env(host, &mut command, directory);
+    }
     let output = command.output().map_err(|error| error.to_string())?;
     if !output.status.success() {
         return Err(format!("turn stand-in failed ({})", output.status));

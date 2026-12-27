@@ -1,6 +1,4 @@
 //! Target-host lane checks and native writer registration.
-#[path = "lane_admit_forward.rs"]
-mod forward;
 #[path = "native_writer_registration.rs"]
 mod registration;
 use crate::{
@@ -13,16 +11,56 @@ use pg_worker_core::test_postgres::{
 pub(crate) use registration::awaiting_supervisor;
 #[cfg(target_os = "linux")]
 pub(crate) use registration::{check_starter, check_supervisor_cutoff, ABANDONED, SUPERVISOR_LOG};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     time::Instant,
 };
 
-const USAGE: &str =
-    "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin) | --clock";
+const USAGE: &str = "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin)";
 pub(crate) const NO_WRITER_PLACE: &str = "no_writer_place:";
+
+/// Keep batch admission on the invoking computer, including on mixed-version fleets.
+pub(crate) fn check_batch_placement(
+    card: &Value,
+    local: Option<&str>,
+    target: Option<&str>,
+    dispatching: bool,
+) -> Result<(), String> {
+    if card.get("batch_steps").is_none() {
+        return Ok(());
+    }
+    // Main's remote dispatcher sets both fields. Local review placement sets only the host.
+    if let Some(placed) = std::env::var("PLANGRAPH_PLACED_HOST")
+        .ok()
+        .filter(|placed| !placed.is_empty())
+        .filter(|_| {
+            std::env::var_os("PLANGRAPH_PLACEMENT_REASON").is_some_and(|reason| !reason.is_empty())
+        })
+    {
+        return Err(format!(
+            "batch card arrived by remote dispatch on {placed}. Please start it on {placed}"
+        ));
+    }
+    let local = local.unwrap_or("the calling computer");
+    for target in [target, card["host"].as_str()].into_iter().flatten() {
+        let local_pin = !dispatching
+            && (target == local
+                || crate::worker_liveness::registry().is_ok_and(|registry| {
+                    registry
+                        .resolve(local)
+                        .zip(registry.resolve(target))
+                        .is_some_and(|(local, target)| local.id == target.id)
+                }));
+        if !local_pin {
+            return Err(format!(
+                "batch card called on {local} is assigned to {target}. Please start it on {target}"
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// Supply the local adapter's full admission window to registration fixtures.
 #[cfg(all(test, target_os = "linux"))]
@@ -64,15 +102,12 @@ pub(crate) fn refusal_reason(message: &str) -> Option<&'static str> {
     })
 }
 
-/// Admit a launch on stdin or sample the target clock.
+/// Admit a launch on stdin.
 pub(crate) fn execute(
     args: &[String],
     input: impl Read,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    if args == ["--clock"] {
-        return forward::write_clock_sample(out);
-    }
     execute_with(args, input, out, admit_lane)
 }
 
@@ -93,9 +128,6 @@ fn execute_with(
         return Err("lane-admit input too large".into());
     }
     let request: Value = serde_json::from_str(&text).map_err(|_| "lane-admit input is not JSON")?;
-    if args == ["--forward"] {
-        return forward::execute(&request, out);
-    }
     let [flag, state] = args else {
         return Err(USAGE.into());
     };
@@ -111,79 +143,43 @@ fn execute_with(
     if !args["prompt"].is_string() || !args["card"].is_object() {
         return Err("lane-admit input needs a string prompt and an object card".into());
     }
+    let placement = &request["placement"];
+    let host = std::env::var("PLANGRAPH_HOST_NAME").ok();
+    let local = placement["local"].as_str().or(host.as_deref());
+    let destination = placement["target"].as_str();
+    check_batch_placement(&args["card"], local, destination, destination.is_some())?;
+    if placement.is_object() {
+        return writeln!(out, "{}", args["card"]).map_err(|error| error.to_string());
+    }
     // The options no host state decides are refused before any run record is read.
-    let card_check = crate::native_writer_host::check_launch_card(&args["card"]);
+    crate::native_writer_host::check_launch_card(&args["card"])?;
     let result = if let Some(launch) = launch {
-        (|| {
-            card_check?;
-            pg_spawnd::lane_claim::presented(&args["card"]["claim_epochs"])
-                .map_err(|error| error.message)?;
-            if !claims_at_launch(&args["card"], std::env::consts::OS) {
-                return Err(
-                    "launch registration requires a Linux batch without supplied epochs".into(),
-                );
-            }
-            crate::card_sandbox::refuse(&args["card"])?;
-            let card = args.get_mut("card").unwrap().as_object_mut().unwrap();
-            card.remove("admission_run_id");
-            card.remove("lane_admitted");
-            let mut registration = launch
-                .as_object()
-                .ok_or("invalid launch registration")?
-                .clone();
-            registration.extend(args.clone());
-            registration::register(
-                &state,
-                &Value::Object(registration),
-                &args,
-                |state, args, deadline| admit(state, args, Some(deadline)),
-            )
-        })()
-        .or_else(|error| forwarded_refusal(&state, launch, error))?
+        pg_spawnd::lane_claim::presented(&args["card"]["claim_epochs"])
+            .map_err(|error| error.message)?;
+        if !claims_at_launch(&args["card"], std::env::consts::OS) {
+            return Err(
+                "launch registration requires a Linux batch without supplied epochs".into(),
+            );
+        }
+        crate::card_sandbox::refuse(&args["card"])?;
+        let card = args.get_mut("card").unwrap().as_object_mut().unwrap();
+        card.remove("admission_run_id");
+        card.remove("lane_admitted");
+        let mut registration = launch
+            .as_object()
+            .ok_or("invalid launch registration")?
+            .clone();
+        registration.extend(args.clone());
+        registration::register(
+            &state,
+            &Value::Object(registration),
+            &args,
+            |state, args, deadline| admit(state, args, Some(deadline)),
+        )?
     } else {
-        card_check?;
         admit(&state, &args, None).map_err(admission_message)?["card"].clone()
     };
     writeln!(out, "{result}").map_err(|error| error.to_string())
-}
-
-/// Make a prepublication refusal queryable even when SSH loses the reply.
-fn forwarded_refusal(state: &Path, launch: &Value, error: String) -> Result<Value, String> {
-    let Some((run, directory)) = std::env::var(forward::RUN_ID)
-        .ok()
-        .and_then(|run| {
-            let directory = pg_worker_core::run::record::run_dir(state, &run).ok()?;
-            Some((run, directory))
-        })
-        .filter(|_| launch["start"] == true && launch["record"].is_object())
-    else {
-        return Err(error);
-    };
-    let now = pg_worker_core::run::finalize::now();
-    let mut row = launch["record"].clone();
-    row["run_id"] = json!(run);
-    row["run_kind"] = json!("native-codex");
-    row["role"] = json!("implement");
-    row["status"] = json!("refused");
-    row["exit_code"] = json!(2);
-    row["started"] = json!(now);
-    row["ended"] = json!(now);
-    row["owner_freshness"] = json!("current");
-    row["receipt_complete"] = json!(true);
-    row["reason"] = json!(if error.starts_with(NO_WRITER_PLACE) {
-        "no_writer_place"
-    } else {
-        &error
-    });
-    row["error"] = json!(error);
-    registration::scrub_record(&mut row);
-    match crate::records::save_initial_receipt(state, &directory, &row, std::time::Duration::ZERO) {
-        Ok(saved) if saved["status"] == "refused" => Ok(registration::response(saved, false)),
-        Ok(_) => Err(error),
-        Err(storage) => Err(format!(
-            "{error}; could not save forwarded refusal: {storage}"
-        )),
-    }
 }
 
 /// Apply the lane guard and, for launches, bind the Keeper claim to the run.

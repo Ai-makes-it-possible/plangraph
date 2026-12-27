@@ -211,11 +211,7 @@ pub(crate) fn read_record(state: &Path, run_id: &Value) -> Result<Value, ToolErr
         .filter(|id| valid_run_id(id))
         .ok_or_else(|| ToolError::Value("unknown run id".into()))?;
     let record = read_local_record(state, id)?;
-    if has_remote_receipt(&record)
-        && (record["status"] == "running"
-            || record["ended"].is_null()
-            || (batch_registration_receipt(&record) && record["receipt_outstanding"] == true))
-    {
+    if has_remote_receipt(&record) && (record["status"] == "running" || record["ended"].is_null()) {
         return crate::placement::owner_control(state, &record, "result");
     }
     Ok(record)
@@ -253,11 +249,6 @@ pub(crate) fn save_initial_receipt(
             "invalid run record",
         )),
     }
-}
-
-/// Identify a registration receipt, including a remote acknowledgement recovered by run ID.
-pub(crate) fn batch_registration_receipt(record: &Value) -> bool {
-    record["registration_starter_pid"].is_u64() || record["batch_registration_receipt"] == true
 }
 
 /// Runs whose full result is fetched by the overflow adapter.
@@ -305,7 +296,7 @@ fn mcp_receipt(record: &Value, state: &Path) -> Value {
         ("head_sha", &record["final_head"]),
         (
             "reason",
-            if batch_registration_receipt(record) && record["error"].is_string() {
+            if record["registration_starter_pid"].is_u64() && record["error"].is_string() {
                 &record["error"]
             } else {
                 &record["reason"]

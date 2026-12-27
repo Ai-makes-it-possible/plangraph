@@ -53,7 +53,7 @@ pub(super) fn commit_refusal(host: &Host) -> Result<Option<String>, String> {
 }
 
 /// Clear any diagnostics from an earlier turn before opening a writer session.
-pub(super) fn clear_hook_refusals(host: &Host) -> Result<(), String> {
+fn clear_hook_refusals(host: &Host) -> Result<(), String> {
     let directory = host
         .record_path
         .parent()
@@ -135,11 +135,25 @@ pub(super) fn execute_with_disk_guard(
         .append(true)
         .open(&log_path)
         .map_err(|e| e.to_string())?;
-    let _guard = host.lock_worktree(super::lease_wait::Needs {
-        target: true,
-        ..Default::default()
-    })?;
+    #[cfg(test)]
+    let stand_in = super::test_seam::turn();
+    #[cfg(test)]
+    let use_real_turn = stand_in.is_none();
+    #[cfg(not(test))]
+    let use_real_turn = true;
+    let _guard = use_real_turn
+        .then(|| {
+            host.lock_worktree(super::lease_wait::Needs {
+                target: true,
+                ..Default::default()
+            })
+        })
+        .transpose()?;
     clear_hook_refusals(host)?;
+    #[cfg(test)]
+    if let Some(argv) = stand_in {
+        return super::test_seam::run_turn_stand_in(host, &argv, session, prompt);
+    }
     // The caller PATH recorded at admission selects Codex for every launch and resume.
     let codex = crate::native_writer_tool::resolve(host.tool_path.as_ref(), &host.cwd)?;
     let log_start = log.metadata().map_err(|e| e.to_string())?.len();
