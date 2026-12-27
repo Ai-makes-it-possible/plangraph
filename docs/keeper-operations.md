@@ -504,8 +504,8 @@ batches cold commit associations by repository and target branch. The
 generation shares the exact landing and CI results, including misses.
 Subsequent generations can reuse verified landing records. Forge batch time
 is included in `landing_warm` and `merged_pr_for`. [GitHub commit associations](https://docs.github.com/en/graphql/reference/commits)
-The same query also returns when each pull request was opened and marked ready for review. The
-throughput collector reads these for time to merge; keeper records do not store them.
+The same query returns when each pull request was opened and marked ready for review for the collector's time-to-merge calculation. Keeper records omit these times.
+Telemetry setup uses the same forge repository identity to resolve the checkout origin before repairing a rename.
 
 Each generation reads fleet receipts after warming the repositories. Every
 candidate uses the resulting coverage from the published index. Keeper
@@ -905,12 +905,10 @@ nothing and an item that is no longer claimed:
 
 ## Decision row read for feeder live starts
 
-`plangraph feed decision-row D-<number>` prints the decision cell of one row of
-the protected decision log as the Keeper's decision reader sees it on the log's
-origin main, or names why the row decides nothing. The feeder runs it on a writer
-computer before a live tick; see [live starts](writer-feeder.md#live-starts). It
-reads only: it needs no Keeper database and changes nothing but the log
-checkout's `origin/main`.
+`plangraph feed decision-row D-<number>` prints one active decision cell or the
+reason it cannot grant a start. It reads the explicit log or the
+[configured decision source](decision-record.md). A missing, ambiguous, withdrawn
+or unreadable decision holds the writer. See [live starts](writer-feeder.md#live-starts).
 
 ## Split-review receipt read-back
 

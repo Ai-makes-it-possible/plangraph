@@ -1,0 +1,287 @@
+//! Import and export the decision log through the Keeper's append-only ledger.
+pub(crate) use crate::keeper_policy::deploy_hold::{retired_ids, retirement_targets};
+use crate::{keeper_events::Client, land::finish_row};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+pub(crate) mod transfer;
+
+const DOCUMENT_LIMIT: u64 = 64 * 1024 * 1024;
+const USAGE: &str = "usage: plangraph decision import --data-repo DIR --commit SHA [--next N] [--apply] | decision export [--out FILE] [--partial]";
+
+/// A physical row, with its identifier and project cell exactly where the log puts them.
+pub(crate) fn row_cells(line: &str) -> Option<(&str, &str)> {
+    let mut cells = line.strip_prefix("| D-")?.split('|');
+    let id = cells.next()?.trim();
+    let digits = id.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    Some((id, cells.next()?.trim()))
+}
+
+/// Return the first bad line without replacing any of the input bytes.
+pub(crate) fn log_text(bytes: &[u8]) -> Result<&str, String> {
+    for (index, line) in bytes.split(|&byte| byte == b'\n').enumerate() {
+        if std::str::from_utf8(line).is_err() || line.contains(&0) || line.contains(&b'\r') {
+            return Err(format!(
+                "invalid UTF-8, NUL or carriage return in decision log line {}",
+                index + 1
+            ));
+        }
+    }
+    std::str::from_utf8(bytes).map_err(|_| "invalid UTF-8 in decision log".into())
+}
+
+/// The transfer digest covers the original bytes, including the last line ending.
+pub(crate) fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// A staged piece of one immutable blob, numbered from one.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Part {
+    pub blob_sha256: String,
+    pub part: u32,
+    pub parts: u32,
+    pub content: String,
+}
+
+/// The closing request binds the immutable blob to its revision and ID floor.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Import {
+    pub blob_sha256: String,
+    pub commit_sha: String,
+    pub parts: u32,
+    pub next_id: i64,
+}
+
+/// Dispatch the three decision CLI verbs.
+pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
+    let result = match args.split_first() {
+        Some((verb, _)) if verb == "record" => return crate::decision_record::run(env, args),
+        Some((verb, rest)) if verb == "import" => transfer::import(env, rest),
+        Some((verb, rest)) if verb == "export" => transfer::export(env, rest),
+        _ => Err(USAGE.into()),
+    };
+    match result {
+        Ok(()) => 0,
+        Err(reason) => {
+            eprintln!("decision: {reason}");
+            1
+        }
+    }
+}
+
+/// Client-side source selection, read once per operation.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    #[default]
+    Log,
+    Keeper,
+}
+
+/// Choose a configured source without resolving credentials or querying the Keeper.
+pub(crate) fn source(home: &Path, env: &BTreeMap<String, String>) -> Result<Source, String> {
+    Ok(config(home, env)?.keeper.decision_source)
+}
+
+/// Resolve site configuration against the caller's home and effective environment.
+pub(crate) fn config(
+    home: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<crate::site::config::SiteConfig, String> {
+    use crate::site::config::{SiteConfig, DEFAULT_PATH, ENV_VAR};
+    let path = env
+        .get(ENV_VAR)
+        .filter(|path| !path.is_empty())
+        .map_or_else(|| home.join(DEFAULT_PATH), std::path::PathBuf::from);
+    SiteConfig::load_from(&path)
+}
+
+/// Use the caller's authenticated Keeper credentials or the configured router profile.
+pub(crate) fn login(
+    home: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<(Client, &'static str), String> {
+    if env.contains_key("PG_URL") || env.contains_key("PG_TOKEN_FILE") {
+        return Client::new(env).map(|client| (client, "from the environment"));
+    }
+    let (credentials, _) =
+        crate::site::keeper_as::profile_env(home, &config(home, env)?, "router")?;
+    Client::new(&credentials).map(|client| (client, "router"))
+}
+
+/// Read the full Keeper document or an append page and require authoritative visibility.
+pub(crate) fn read(client: &Client, query: &str, profile: &str) -> Result<Value, String> {
+    read_response(client, query, profile, false)
+}
+
+/// Read a ledger view, allowing filtered output only for a caller proving its own append.
+pub(crate) fn read_response(
+    client: &Client,
+    query: &str,
+    profile: &str,
+    partial: bool,
+) -> Result<Value, String> {
+    let result: Value = client
+        .get_bounded(&format!("v1/decision_document{query}"), DOCUMENT_LIMIT)
+        .map_err(|error| format!("Keeper decision source, profile {profile}: {error}"))?;
+    if result["source"] != "keeper" {
+        return Err(format!("Keeper decision source, profile {profile}: Keeper is not serving the ledger as its decision source"));
+    }
+    if (!partial && result["partial"] == true)
+        || result["withheld"]
+            .as_u64()
+            .is_none_or(|count| count > 0 && !partial)
+    {
+        return Err(format!("Keeper decision source, profile {profile}: decision document is partial or missing visibility information"));
+    }
+    Ok(result)
+}
+
+/// Load decisions for an authority check, refusing a stale, partial or unreadable Keeper.
+pub(crate) fn read_document(home: &Path, env: &BTreeMap<String, String>) -> Result<String, String> {
+    let (client, profile) =
+        login(home, env).map_err(|error| format!("Keeper decision source: {error}"))?;
+    document_text(&read(&client, "", profile)?, profile)
+}
+
+/// Read the document and authenticated GO IDs at the same Keeper position.
+pub(crate) fn read_go_document(
+    home: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<(String, BTreeSet<String>), String> {
+    let (client, profile) =
+        login(home, env).map_err(|error| format!("Keeper decision source: {error}"))?;
+    let response = read(&client, "?router_gos=1", profile)?;
+    let router_gos = serde_json::from_value(response["router_gos"].clone()).map_err(|error| {
+        format!("Keeper decision source, profile {profile}: invalid router GO IDs: {error}")
+    })?;
+    Ok((document_text(&response, profile)?, router_gos))
+}
+
+/// Require the text payload of a complete decision document response.
+fn document_text(response: &Value, profile: &str) -> Result<String, String> {
+    response["document"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("Keeper decision source, profile {profile}: document missing"))
+}
+
+/// Preserve document order while removing withdrawn and superseded decision rows.
+pub(crate) fn active_lines<'a>(
+    text: &'a str,
+    retired: &'a BTreeSet<u64>,
+) -> impl Iterator<Item = &'a str> {
+    text.lines().filter(|line| {
+        row_cells(line)
+            .and_then(|(id, _)| id.parse().ok())
+            .is_none_or(|id| !retired.contains(&id))
+    })
+}
+
+/// Check a canonical grant identifier against the document's retirement set.
+pub(crate) fn is_retired(retired: &BTreeSet<u64>, id: &str) -> bool {
+    id.strip_prefix("D-")
+        .and_then(|number| number.parse().ok())
+        .is_some_and(|number| retired.contains(&number))
+}
+
+/// Resolve home using the same effective environment as the CLI.
+pub(crate) fn home(env: &BTreeMap<String, String>) -> std::path::PathBuf {
+    crate::env::home_from(|name| env.get(name))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+}
+
+/// The server-assigned identity of a decision successfully read back from its ledger.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Recorded {
+    pub id: u64,
+    pub seq: u64,
+}
+
+/// Publish through the selected authority and verify the exact Keeper row before returning.
+pub(crate) fn write<T>(
+    home: &Path,
+    env: &BTreeMap<String, String>,
+    source: Source,
+    cells: [&str; 5],
+    publish_log: impl FnOnce() -> Result<T, String>,
+    recorded: impl FnOnce(Recorded) -> T,
+) -> Result<T, String> {
+    if source == Source::Log {
+        return publish_log();
+    }
+    let [project, by, text, why, kind] = cells.map(str::trim);
+    let (client, profile) =
+        login(home, env).map_err(|error| format!("Keeper decision source: {error}"))?;
+    read_response(&client, "?head=1", profile, true)?;
+    let result: Recorded = client
+        .post(
+            "v1/decision_rows",
+            &json!({
+                "project":project,"by":by,"text":text,"why":why,"kind":kind
+            }),
+        )
+        .map_err(|error| format!("Keeper decision source, profile {profile}: {error}"))?;
+    if result.id == 0 || result.seq == 0 {
+        return Err(format!(
+            "Keeper decision source, profile {profile}: invalid decision receipt"
+        ));
+    }
+    let document = read_response(
+        &client,
+        &format!("?since={}", result.seq - 1),
+        profile,
+        true,
+    )?;
+    let expected = finish_row::table_row(result.id, project, &format!("{text} | {by} | {why}"));
+    let confirmed = document["rows"].as_array().is_some_and(|rows| {
+        rows.iter()
+            .filter(|row| {
+                row["seq"].as_u64() == Some(result.seq)
+                    && row["line"].as_str().is_some_and(|line| {
+                        line == expected || (kind == "go" && same_finished_go(line, &expected))
+                    })
+            })
+            .count()
+            == 1
+    });
+    if !confirmed || document["seq"].as_u64().is_none_or(|seq| seq < result.seq) {
+        return Err(format!(
+            "Keeper decision source, profile {profile}: could not confirm D-{}",
+            result.id
+        ));
+    }
+    Ok(recorded(result))
+}
+
+/// Confirm a concurrent finish returned the same row apart from its creation time.
+fn same_finished_go(actual: &str, expected: &str) -> bool {
+    use crate::land::go_statement::publication_cell;
+    actual.split('|').count() == expected.split('|').count()
+        && actual
+            .split('|')
+            .zip(expected.split('|'))
+            .enumerate()
+            .all(|(column, (a, b))| {
+                if column == 3 {
+                    publication_cell(a.trim()) == publication_cell(b.trim())
+                } else {
+                    a == b
+                }
+            })
+}
+
+#[cfg(test)]
+#[path = "decision_ledger_tests.rs"]
+pub(crate) mod tests;

@@ -7,6 +7,11 @@ use crate::{
 };
 use std::{fs, io, path::Path};
 
+#[path = "host_sync_telemetry_origin.rs"]
+mod checkout_origin;
+use checkout_origin::current_repository;
+pub(super) use checkout_origin::initial_repository;
+
 pub(crate) const COMPONENT: &str = "telemetry";
 pub(crate) const REPO: &str = "PLANGRAPH_THROUGHPUT_REPO";
 pub(crate) const WEEKLY_ENV: &str = ".config/plangraph/five-numbers.env";
@@ -14,25 +19,7 @@ const QUOTA_SOURCE: &str = "QUOTA_SNAPSHOT_DB";
 const QUOTA_EXPORT: &str = "PLANGRAPH_THROUGHPUT_QUOTA";
 pub(in crate::host_sync) const FILE_IO_FAILURE: &str = "unreadable-or-unwritable";
 type Row = (&'static str, &'static str, i32);
-
-/// Locate the configured checkout repository through its origin.
-pub(super) fn origin(checkout: &Path) -> io::Result<String> {
-    let mut git = std::process::Command::new("git");
-    pg_worker_core::host_command::isolate_git(&mut git);
-    git.current_dir(checkout)
-        .args(["remote", "get-url", "origin"]);
-    pg_worker_core::host_command::output(&mut git, std::time::Duration::from_secs(2))
-        .and_then(|remote| {
-            crate::ci_watch::github::repository(String::from_utf8_lossy(&remote).trim())
-                .map_err(io::Error::other)
-        })
-        .map_err(|error| {
-            io::Error::new(
-                error.kind(),
-                format!("cannot read origin in {}: {error}", checkout.display()),
-            )
-        })
-}
+const UNVERIFIED_REPOSITORY: &str = "origin-mismatch-without-verified-redirect";
 
 /// Read one simple named assignment while retaining its byte position for a verified repair.
 fn setting<'a>(text: &'a str, name: &str) -> io::Result<Option<(usize, &'a str, &'a str)>> {
@@ -91,7 +78,12 @@ fn ensure(
 }
 
 /// Repair a repository mismatch only after the forge confirms where the former name leads.
-fn repair_repo(text: &mut String, repo: &str, mode: Mode, rows: &mut Vec<Row>) -> io::Result<()> {
+fn repair_repo(
+    text: &mut String,
+    (origin, repo): &(String, String),
+    mode: Mode,
+    rows: &mut Vec<Row>,
+) -> io::Result<()> {
     let Some((offset, line, old)) = setting(text, REPO)? else {
         return ensure(
             text,
@@ -106,9 +98,16 @@ fn repair_repo(text: &mut String, repo: &str, mode: Mode, rows: &mut Vec<Row>) -
         rows.push((REPO, "ok", 0));
         return Ok(());
     }
-    if !crate::keeper_policy::merged_pr_batch::redirect(Path::new("gh"), old, repo) {
-        rows.push((REPO, "origin-mismatch-without-verified-redirect", 1));
-        return Ok(());
+    if !same_repository(old, origin) {
+        let refusal = match checkout_origin::resolve(old) {
+            Ok(name) if same_repository(&name, repo) => None,
+            Ok(_) => Some(UNVERIFIED_REPOSITORY),
+            Err(reason) => Some(reason),
+        };
+        if let Some(reason) = refusal {
+            rows.push(unchecked_repository(reason, !old.trim().is_empty()));
+            return Ok(());
+        }
     }
     if mode != Mode::Apply {
         rows.push((
@@ -147,6 +146,25 @@ fn repair_repo(text: &mut String, repo: &str, mode: Mode, rows: &mut Vec<Row>) -
     }
     rows.push((REPO, "repaired-rename", 0));
     Ok(())
+}
+
+/// Identify repository rows that could not be checked against the forge.
+fn forge_unavailable(status: &str) -> bool {
+    status.starts_with("not-checked-forge-")
+}
+
+/// Require a saved repository when the forge cannot verify it.
+fn unchecked_repository(status: &'static str, saved: bool) -> Row {
+    if !saved && forge_unavailable(status) {
+        (REPO, "missing-not-checked", 1)
+    } else {
+        (REPO, status, 1)
+    }
+}
+
+/// Identify a non-empty repository setting while preserving assignment errors.
+fn has_saved_repository(text: &str) -> io::Result<bool> {
+    setting(text, REPO).map(|row| row.is_some_and(|(_, _, name)| !name.trim().is_empty()))
 }
 
 /// Edit a single environment file with one atomic replacement.
@@ -194,17 +212,17 @@ pub(crate) fn configure_before(
     let data = home.join(".local/share/plangraph");
     let mut throughput_rows = Vec::new();
     let rows = &mut throughput_rows;
-    let origin = origin(&checkout);
+    let origin = current_repository(&checkout);
     let throughput = file(&path, mode, |text| {
         match &origin {
             Ok(repo) => repair_repo(text, repo, mode, rows)?,
-            Err(_) if setting(text, REPO)?.is_some_and(|(_, _, value)| !value.is_empty()) => {
-                rows.push((REPO, "checkout-origin-unavailable", 1));
-            }
-            Err(_) => {
-                rows.push((REPO, "checkout-origin-unavailable", 1));
-                // The service needs a repository argument before this file can be usable.
-                return Ok(());
+            Err(status) => {
+                let saved = has_saved_repository(text)?;
+                rows.push(unchecked_repository(status, saved));
+                if *status == "checkout-origin-unavailable" && !saved {
+                    // This is not a checkout from which the service can be configured.
+                    return Ok(());
+                }
             }
         }
         ensure(
@@ -309,9 +327,9 @@ fn file_rows(name: &'static str, result: io::Result<()>, rows: Vec<Row>) -> Vec<
     }
 }
 
-/// The collector and weekly units can run when the optional quota source is unavailable.
-pub(super) fn required_for_units(name: &str, _status: &str) -> bool {
-    !matches!(name, QUOTA_SOURCE | QUOTA_EXPORT)
+/// The units can run with saved repository settings and unavailable forge or quota data.
+pub(super) fn required_for_units(name: &str, status: &str) -> bool {
+    !matches!(name, QUOTA_SOURCE | QUOTA_EXPORT) && !forge_unavailable(status)
 }
 
 /// Put setting names in the error received by deployment callers that capture stderr.
@@ -334,21 +352,24 @@ pub(in crate::host_sync) fn require_settings(
     }
 }
 
-/// Repair a verified rename while the caller holds the throughput environment lock.
-pub(super) fn repair_existing_repository(home: &Path, path: &Path) -> io::Result<()> {
-    if let Ok(repo) = origin(&home.join("code/plangraph")) {
-        let mut rows = Vec::new();
-        file(path, Mode::Apply, |text| {
-            if setting(text, REPO)?.is_some() {
-                repair_repo(text, &repo, Mode::Apply, &mut rows)?;
-            }
-            Ok(())
-        })?;
-        for (name, status, _) in rows.into_iter().filter(|(_, status, _)| *status != "ok") {
+/// Repair and report the repository while the caller holds the throughput environment lock.
+pub(super) fn repair_existing_repository(home: &Path, path: &Path) -> io::Result<Vec<Row>> {
+    let mut rows = Vec::new();
+    file(path, Mode::Apply, |text| {
+        let saved = has_saved_repository(text)?;
+        match current_repository(&home.join("code/plangraph")) {
+            Ok(repo) => repair_repo(text, &repo, Mode::Apply, &mut rows)?,
+            Err("checkout-origin-unavailable") => {}
+            Err(status) => rows.push(unchecked_repository(status, saved)),
+        }
+        Ok(())
+    })?;
+    for &(name, status, _) in &rows {
+        if status != "ok" {
             println!("telemetry {name} {status}");
         }
     }
-    Ok(())
+    Ok(rows)
 }
 
 /// Refuse a service invocation whose environment was loaded before a release rollback.
@@ -369,7 +390,5 @@ pub(crate) fn collector_repository_current(
 
 /// Require a usable repository argument before arming a telemetry service.
 pub(crate) fn repository_configured(path: &Path) -> bool {
-    fs::read_to_string(path).is_ok_and(|text| {
-        setting(&text, REPO).is_ok_and(|row| row.is_some_and(|(_, _, repo)| !repo.is_empty()))
-    })
+    fs::read_to_string(path).is_ok_and(|text| has_saved_repository(&text).unwrap_or(false))
 }

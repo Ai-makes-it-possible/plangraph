@@ -72,7 +72,12 @@ fn valid_evidence(head: &str, tree: &str) -> Evidence {
         changed_paths: vec!["rust/plangraph-cli/src/lib.rs".into()],
         grants: vec![],
         main: State::Green,
-        keeper_schema: KeeperSchema { base: 27, head: 27 },
+        keeper_schema: KeeperSchema {
+            base: 27,
+            head: 27,
+            base_version: None,
+            head_version: None,
+        },
     };
     assert_eq!(verify(&e, &pins), Vec::new());
     e

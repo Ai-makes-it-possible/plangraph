@@ -75,7 +75,12 @@ pub(super) fn green() -> Evidence {
         changed_paths: vec!["rust/plangraph-cli/src/lib.rs".into(), "docs/x.md".into()],
         grants: vec![],
         main: State::Green,
-        keeper_schema: KeeperSchema { base: 27, head: 27 },
+        keeper_schema: KeeperSchema {
+            base: 27,
+            head: 27,
+            base_version: None,
+            head_version: None,
+        },
     }
 }
 

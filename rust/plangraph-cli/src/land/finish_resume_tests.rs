@@ -5,6 +5,9 @@ const BRANCH: &str = "land/d7171-go-1347";
 const KEY_A: &str = "plangraph:CI-WAIT-RETURNS-WHEN-CI-ENDS";
 const KEY_B: &str = "plangraph:B";
 
+#[path = "finish_log_tests.rs"]
+mod log_tests;
+
 /// A merged PR needs positive ancestry evidence before any settlement takes place.
 #[test]
 fn finish_refuses_merge_outside_main_before_settlement() {

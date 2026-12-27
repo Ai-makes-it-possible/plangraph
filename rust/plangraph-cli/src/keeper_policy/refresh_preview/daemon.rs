@@ -173,7 +173,7 @@ fn run_pass(
         }
         scratch = tempfile::tempdir().map_err(|_| "cannot create private Keeper refs")?;
         repos::Repositories::new(scratch.path()).project(&mut config)?;
-        Session::new(py, &settings.config, &config)?
+        Session::new(py, &settings.config, &config, false)?
     };
     let failure = py.capture_scan_failures(&session.refresh)?;
     let started = std::time::Instant::now();

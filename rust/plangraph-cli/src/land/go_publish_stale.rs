@@ -1,5 +1,6 @@
 //! Supersede open computed GO attempts once a fresh snapshot is pinned.
 use super::*;
+use crate::decision_ledger::retired_ids;
 use std::collections::BTreeSet;
 
 /// Close old row PRs only when their committed decision names this train and repository.
@@ -52,6 +53,99 @@ pub(super) fn close(
         }
     }
     Ok(())
+}
+
+/// Reuse an active Keeper row or revalidate before publishing and checking the receipt.
+pub(super) fn publish_keeper(
+    project: &str,
+    cell: &str,
+    evidence: &Evidence,
+    read_document: impl FnOnce() -> Result<String, String>,
+    revalidate: impl FnOnce() -> Result<(), String>,
+    record: impl FnOnce() -> Result<u64, String>,
+) -> Result<u64, String> {
+    let text = read_document()?;
+    if let Some(decision) = readback(&text, project, cell, evidence)? {
+        return Ok(decision);
+    }
+    revalidate()?;
+    let decision = record()?;
+    if retired_ids(&text).contains(&decision) {
+        return Err(format!("D-{decision} is withdrawn or superseded"));
+    }
+    Ok(decision)
+}
+
+/// A new computed GO is revalidated before publication, and a rerun reuses its D-id.
+#[cfg(test)]
+#[test]
+fn keeper_computed_go_publishes_after_revalidation_and_reuses_the_receipt() {
+    let mut evidence = crate::land::go_verify_tests::green();
+    evidence.manifest = "a".repeat(64);
+    let project = evidence.repo.rsplit('/').next().unwrap();
+    let statement = cell(&evidence, &[format!("{project}:READY")]);
+    let revalidated = std::cell::Cell::new(false);
+    let id = publish_keeper(
+        project,
+        &statement,
+        &evidence,
+        || Ok(String::new()),
+        || {
+            revalidated.set(true);
+            Ok(())
+        },
+        || {
+            assert!(revalidated.get());
+            Ok(42)
+        },
+    )
+    .unwrap();
+    assert_eq!(id, 42);
+    let reused = publish_keeper(
+        project,
+        &statement,
+        &evidence,
+        || Ok(rows::table_row(id, project, &statement)),
+        || panic!("Keeper publication revalidated a confirmed row"),
+        || panic!("Keeper publication allocated a second D-id"),
+    )
+    .unwrap();
+    assert_eq!(reused, id);
+}
+
+/// Both a matching retired row and a retired receipt from Keeper refuse publication.
+#[cfg(test)]
+#[test]
+fn keeper_computed_go_rerun_refuses_the_withdrawn_receipt() {
+    let mut evidence = crate::land::go_verify_tests::green();
+    evidence.manifest = "a".repeat(64);
+    let project = evidence.repo.rsplit('/').next().unwrap();
+    let statement = cell(&evidence, &[format!("{project}:READY")]);
+    let withdrawn = format!("| D-44 | {project} | Withdraws D-41 and D-42. |");
+    for has_row in [true, false] {
+        let text = if has_row {
+            format!("{}\n{withdrawn}", rows::table_row(42, project, &statement))
+        } else {
+            withdrawn.clone()
+        };
+        let revalidated = std::cell::Cell::new(false);
+        let result = publish_keeper(
+            project,
+            &statement,
+            &evidence,
+            || Ok(text),
+            || {
+                revalidated.set(true);
+                Ok(())
+            },
+            || {
+                assert!(!has_row && revalidated.get());
+                Ok(42)
+            },
+        );
+        assert_eq!(result.unwrap_err(), "D-42 is withdrawn or superseded");
+        assert_eq!(revalidated.get(), !has_row);
+    }
 }
 
 /// Find the base of a single row commit followed only by merges from protected decisions history.
@@ -108,4 +202,50 @@ fn a_stale_branch_must_have_introduced_this_trains_go() {
     let mut foreign = e;
     foreign.repo = "elsewhere/repository".into();
     assert!(!owns_row("", &row, 42, &foreign));
+}
+
+/// Reuse an active matching row and refuse to publish an identical retired GO.
+pub(super) fn readback(
+    text: &str,
+    project: &str,
+    cell: &str,
+    e: &Evidence,
+) -> Result<Option<u64>, String> {
+    let mut found = None;
+    let mut withdrawn = None;
+    let retired = retired_ids(text);
+    for line in text.lines() {
+        let columns = line.split('|').map(str::trim).collect::<Vec<_>>();
+        let ["", id, scope, decision, ..] = columns.as_slice() else {
+            continue;
+        };
+        if *scope != project || *decision != cell {
+            continue;
+        }
+        let number = id
+            .strip_prefix("D-")
+            .and_then(|id| id.parse().ok())
+            .filter(|id| *id > 0)
+            .ok_or("go-publish: invalid decision ID")?;
+        if retired.contains(&number) {
+            withdrawn.get_or_insert(number);
+            continue;
+        }
+        if found.replace(number).is_some()
+            || text
+                .lines()
+                .filter(|line| line.starts_with(&format!("| {id} |")))
+                .count()
+                != 1
+            || !go_statement::statement(decision)
+                .and_then(|s| go_statement::binding(s, &e.repo))
+                .is_some_and(|(pr, head)| pr == e.pr && head == e.head)
+        {
+            return Err("go-publish: protected GO is ambiguous or has the wrong binding".into());
+        }
+    }
+    match (found, withdrawn) {
+        (None, Some(id)) => Err(format!("D-{id} is withdrawn or superseded")),
+        (found, _) => Ok(found),
+    }
 }

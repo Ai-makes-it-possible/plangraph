@@ -2,6 +2,51 @@ use super::go_land::{step, Mode};
 use super::go_verify::Computed;
 use super::go_verify_tests::{green, pins};
 
+/// The Keeper's migration approval must belong to this batch rather than a train or foreign scope.
+#[test]
+fn keeper_migration_go_matches_only_the_batch_head_and_project() {
+    let evidence = green();
+    let batch_head = "b".repeat(40);
+    let approval = |id, project, pr, head: &str| {
+        format!(
+        "| D-{id} | {project} | GO #{pr} GO-HEAD {head}; MIGRATION {}; GO-KEYS [name:ITEM] | router | |\n",
+        evidence.keeper_schema.head
+    )
+    };
+    let train = approval(1, "name", evidence.pr, &evidence.head);
+    let foreign = approval(2, "other", 45, &batch_head);
+    let wrong_head = approval(3, "name", 45, &evidence.head);
+    let wrong = train + &foreign + &wrong_head;
+    let router_gos = [1, 2, 3, 4, 5, 7].map(|id| format!("D-{id}")).into();
+    let select = |text: &str| {
+        super::go_land::ledger_migration_row(text, &router_gos, &evidence, 45, &batch_head)
+    };
+    assert!(select(&wrong)
+        .unwrap_err()
+        .contains("bound to the batch PR and head"));
+    let batch = approval(4, "name", 45, &batch_head);
+    let old_l1 = approval(8, "name", 45, &batch_head);
+    assert!(select(&old_l1).is_err());
+    assert_eq!(
+        select(&format!("{wrong}{batch}{old_l1}")).unwrap(),
+        batch.trim_end()
+    );
+    assert!(
+        select(&format!("{batch}{}", approval(5, "name", 45, &batch_head)))
+            .unwrap_err()
+            .contains("multiple")
+    );
+    let retired = format!("{batch}| D-6 | name | Withdraws D-1 and D-4. | router | |\n");
+    assert!(select(&retired)
+        .unwrap_err()
+        .contains("bound to the batch PR and head"));
+    let corrected = approval(7, "name", 45, &batch_head);
+    assert_eq!(
+        select(&(retired + &corrected)).unwrap(),
+        corrected.trim_end()
+    );
+}
+
 /// A legacy GO and a computed GO for another test attempt cannot authorize a landing.
 #[test]
 fn scheduled_landing_requires_the_computed_go_for_the_exact_tested_candidate() {
@@ -91,4 +136,41 @@ fn scheduled_landing_binds_the_pushed_batch_and_its_train_part() {
     state["merged"][0]["pr"] = json!(evidence.pr);
     state["head"] = json!(fixture.commit(&head, "unreviewed", "unreviewed"));
     assert!(binding(&state).is_err());
+}
+
+/// A caller-supplied file cannot authorize a migration when Keeper supplies no batch GO.
+#[test]
+fn keeper_migration_ignores_the_supplied_go_file() {
+    use crate::decision_ledger::tests::with_replies;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let evidence = green();
+    let head = "b".repeat(40);
+    let file = dir.path().join("go.md");
+    std::fs::write(
+        &file,
+        format!(
+        "| D-42 | name | GO #45 GO-HEAD {head}; MIGRATION {}; GO-KEYS [name:ITEM] | router | |\n",
+        evidence.keeper_schema.head
+    ),
+    )
+    .unwrap();
+    let land =
+        serde_json::from_value(json!({"batch":"fixture","approval":"approval.md","go_row":file}))
+            .unwrap();
+    with_replies(
+        dir.path(),
+        &[(
+            "GET /v1/decision_document?router_gos=1",
+            json!({
+                "source":"keeper", "withheld":0, "partial":false, "document":"", "router_gos":[]
+            }),
+        )],
+        |env| {
+            let error = super::go_land::migration_row(dir.path(), env, &land, &evidence, 45, &head)
+                .unwrap_err();
+            assert!(error.contains("bound to the batch PR and head"), "{error}");
+        },
+    );
 }

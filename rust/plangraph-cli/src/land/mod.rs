@@ -12,7 +12,7 @@ pub mod beta_push;
 pub mod build;
 #[cfg(test)]
 mod build_tests;
-mod chain;
+pub(crate) mod chain;
 mod ci_full;
 pub mod cli;
 pub mod combine;
@@ -80,12 +80,13 @@ mod go_land;
 #[cfg(test)]
 mod go_land_tests;
 mod go_publish;
-mod go_statement;
+pub(crate) mod go_statement;
 mod new_ci_jobs;
 mod prior_ci;
 #[cfg(unix)]
 pub(crate) use go_statement::migration_declaration;
 pub use go_statement::run_cli as go_statement_cli;
+pub(crate) use go_statement::statement as decision_go_statement;
 pub(crate) mod app_token;
 #[cfg(test)]
 mod go_statement_tests;

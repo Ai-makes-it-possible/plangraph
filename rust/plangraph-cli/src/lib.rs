@@ -11,6 +11,7 @@ pub mod brief_tests;
 pub mod ci_select;
 pub mod ci_watch;
 pub mod codex_readiness;
+pub mod decision_ledger;
 pub mod decision_record;
 pub mod deploy_manifest;
 pub mod env;

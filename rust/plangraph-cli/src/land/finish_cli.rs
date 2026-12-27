@@ -8,9 +8,21 @@ const DEFAULT_BY: &str = "written by plangraph land-train finish";
 pub(crate) const DEFAULT_DATA_WORKFLOW: &str = "router-tests.yml";
 const DEFAULT_DATA_DEADLINE: Duration = Duration::from_secs(1800);
 
+/// Finish with the decision source selected from the normal client configuration.
 pub fn run_cli(args: &[String]) -> Result<Vec<String>, String> {
-    let f = parse(args, &|name| std::env::var(name).ok())?;
-    finish(&f, &mut RealHost)
+    use crate::decision_ledger::{self, Source};
+    let env = crate::env::configured_process()?;
+    let f = parse(args, &|name| env.get(name).cloned())?;
+    let home = decision_ledger::home(&env);
+    match decision_ledger::source(&home, &env)? {
+        Source::Log => finish(&f, &mut RealHost),
+        Source::Keeper => super::finish::finish_keeper(
+            &f,
+            &mut RealHost,
+            || decision_ledger::read_document(&home, &env),
+            |project, by, cell| super::finish::data::record_go(&home, &env, project, by, cell),
+        ),
+    }
 }
 
 fn usage(problem: &str) -> String {

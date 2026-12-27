@@ -70,8 +70,8 @@ under `~/.local/share/plangraph/weekly-evidence`. Setup supplies the export path
 `QUOTA_SNAPSHOT_DB` when it finds a readable quota database. The hourly tick refreshes the
 export before import. Setup reports an unavailable database and retains operator paths.
 
-When the forge confirms that the configured repository redirects to the checkout
-origin, setup updates the repository setting and records the former name. The tick
+Setup asks the forge for the current name of a remote checkout origin, even when both local names are old. Local path origins use their checkout repository name.
+Check shows `renamed` and apply updates the setting and records the former name. The tick
 rechecks the redirect, syncs a SQLite backup before moving former keys in one
 transaction, and retains the backup on success. A failed move discards its staged
 copy. Indexed collector keys match GitHub names without
@@ -81,8 +81,8 @@ hourly observations keep the furthest coverage. Duplicate quota samples keep
 the first measurement and combine publication bounds and conflict evidence. A move
 keeps destination rows on collision and updates moved membership envelopes and
 digests. The tick logs the backup path and counts. A rollback journal a tick
-finds still present after an hour causes a reported failure. An unverified
-origin mismatch leaves the repository setting as entered.
+finds still present after an hour causes a reported failure. Setup only reads the Git remote, and a saved name different from origin must independently redirect to the same repository.
+On a `not-checked-forge-*` result, setup preserves the saved repository setting and fills independent settings. Without a saved name, the row is `missing-not-checked`. A forge answer of `NOT_FOUND` leaves the repository identity unverified.
 
 The previous release's hourly upsert also uses the case-insensitive unique
 index when it writes a case variant of an existing key.
