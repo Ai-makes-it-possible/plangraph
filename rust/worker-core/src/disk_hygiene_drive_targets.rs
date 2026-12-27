@@ -92,7 +92,7 @@ impl Targets {
         Ok(())
     }
 
-    /// Discover interrupted cleanup of pool slots, including beneath a pool mounted at its root.
+    /// Discover interrupted cleanup of pool slots when a configured mount owns the pool root.
     pub(crate) fn recover_from_pool(
         &mut self,
         primary: &Path,
@@ -103,6 +103,9 @@ impl Targets {
             return Ok(());
         }
         let pool = crate::cargo_pool::pool_root(primary)?;
+        if owning_mount(&pool, self.mounts.iter().map(PathBuf::as_path)).is_none() {
+            return Ok(());
+        }
         let folder = pool.join(parked::PARK);
         match folder.symlink_metadata() {
             Ok(meta) if meta.is_dir() && folder.canonicalize()? == folder => (),
@@ -180,6 +183,56 @@ mod tests {
         os::unix::fs::symlink,
         time::{Duration, Instant},
     };
+
+    /// An unsafe parking folder on an unconfigured drive leaves other targets discoverable.
+    #[test]
+    fn pressure_ignores_parking_outside_configured_mounts() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let repo = root.join("repo");
+        crate::git::git(&root, &["init", "--quiet", "repo"]).unwrap();
+        let primary = root.join("cargo-target");
+        let pool = crate::cargo_pool::pool_root(&primary).unwrap();
+        let slot = pool.join("slot-1");
+        fs::create_dir_all(&slot).unwrap();
+        symlink(&slot, pool.join(parked::PARK)).unwrap();
+
+        let mount = root.join("configured");
+        let target = mount.join("cargo-target");
+        fs::create_dir_all(&target).unwrap();
+        let mut targets = Targets::for_drives(&[DriveLimits {
+            mount,
+            backing: None,
+            alarm: None,
+            cleanup: Some(1),
+        }])
+        .unwrap();
+        let layout = Layout {
+            repo: &repo,
+            roots: &[],
+            scratch: &[],
+            shared: &[primary.clone(), target.clone()],
+            home: &root,
+            cache: None,
+            shm: None,
+            cap: 1,
+        };
+        layout
+            .discover_with_build_mounts(
+                &mut HygieneReport::new(Duration::ZERO, true),
+                &Budget::new(Instant::now(), &Instant::now),
+                StatedThresholds::default(),
+                crate::disk_runtime::disk_space,
+                None,
+                (&[], &[]),
+                Some(&primary),
+                None,
+                &[],
+                Some(&mut targets),
+            )
+            .unwrap();
+        assert_eq!(targets.paths, BTreeMap::from([(target, false)]));
+    }
 
     /// Pool discovery recovers a vacant slot below a configured mount at the pool root.
     #[test]
