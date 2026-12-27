@@ -16,6 +16,7 @@ const INPUT: &str = "pick-input.json";
 const ANSWER: &str = "pick-run.json";
 const CURSOR: &str = "pick-admission-cursor.json";
 const REASON: &str = "eligible batch selected by the feeder";
+pub(super) const INELIGIBLE_PROPOSAL: &str = "trial_pick_ineligible";
 pub(super) const PREPARING_DISPATCH: &str = "preparing_dispatch";
 pub(super) const REFUSAL_PENDING_OWNER: &str = "refused_pending_owner";
 pub(super) const WITHDRAWING_DISPATCH: &str = "withdrawing_dispatch";
@@ -83,8 +84,14 @@ fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
     crate::atomic::write(path, &bytes).map_err(|_| "pick state write failed".into())
 }
 
+/// Write a pick receipt and report any publication error to the caller.
 fn write_receipt(state: &Path, row: &Receipt<Pick>) -> Result<(), String> {
-    chain_record::write(state, row).map_err(|_| "pick receipt write failed".into())
+    chain_record::write(state, row).map_err(|_| "pick receipt write failed".to_owned())?;
+    #[cfg(test)]
+    if row.common.state == "dispatching" {
+        tests::after_dispatch_publication(state).map_err(|_| "pick receipt write failed")?;
+    }
+    Ok(())
 }
 
 fn now(at: i64) -> Result<DateTime<Utc>, String> {
@@ -265,6 +272,24 @@ impl Saved {
         })
     }
 
+    /// Compare this pick with any new proposal for its roster, including a filtered proposal.
+    fn proposal_changed(&self, decision: &Value) -> bool {
+        decision["skipped"].as_array().is_some_and(|skipped| {
+            skipped.iter().any(|row| {
+                row["reason"] == INELIGIBLE_PROPOSAL
+                    && self.keys().any(|key| row["item_key"] == key)
+            })
+        }) || decision["would_start"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .find(|row| {
+                    row["item_keys"]
+                        .as_array()
+                        .is_some_and(|keys| keys.iter().filter_map(Value::as_str).eq(self.keys()))
+                })
+                .is_some_and(|row| !self.matches_decision(row))
+        })
+    }
+
     /// Require ready and the fresh snapshot to agree on each selected item's current revision.
     pub(super) fn matches_ready(&self, ready: &Value, snapshot: &Prerequisites<'_>) -> bool {
         let Some(rows) = ready["items"].as_array() else {
@@ -360,9 +385,16 @@ impl Saved {
         let mut sealed = receipt.clone();
         sealed.common.state = "dispatching".into();
         sealed.common.attempt += 1;
-        write_receipt(state, &sealed)?;
-        *receipt = sealed;
-        Ok(())
+        let result = write_receipt(state, &sealed);
+        // A directory sync or lifecycle write can fail after the rename. The caller
+        // still refuses to send and must withdraw the attempt visible on disk.
+        if result.is_ok()
+            || chain_record::read::<Pick>(state, &sealed.common.writer_run_id)
+                .is_ok_and(|stored| stored.as_ref() == Some(&sealed))
+        {
+            *receipt = sealed;
+        }
+        result
     }
 
     /// Keep proof that the spawner was never called until the hourly charge is withdrawn.
@@ -579,17 +611,9 @@ pub(super) fn record(
                 Some("pick_expired")
             } else {
                 saved.validate(repo, snapshot).err().or_else(|| {
-                    decision["would_start"]
-                        .as_array()?
-                        .iter()
-                        .find(|row| {
-                            row["item_keys"].as_array().is_some_and(|keys| {
-                                keys.iter().filter_map(Value::as_str).eq(saved.keys())
-                            })
-                        })
-                        .and_then(|row| {
-                            (!saved.matches_decision(row)).then_some("pick_digest_changed")
-                        })
+                    saved
+                        .proposal_changed(decision)
+                        .then_some("pick_digest_changed")
                 })
             };
             match expired {

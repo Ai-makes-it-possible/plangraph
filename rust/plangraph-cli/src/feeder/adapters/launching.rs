@@ -367,6 +367,13 @@ impl<T: Transport> Adapters<'_, T> {
         if let Some(reason) = self.gate.as_ref().and_then(live::Gate::stop_before_spawn) {
             return Err(io::Error::other(receipts::NotSent(reason)));
         }
+        let window = deadlines().map(|d| {
+            let cutoff = match start {
+                Start::Live(_) => d.launch,
+                Start::Pick(..) => d.work.min(d.launch),
+            };
+            (cutoff, d.launch)
+        });
         if let Start::Pick(home, receipt) = &mut start {
             if pg_worker_core::host_launch::feeder_off(home) {
                 return Err(io::Error::other(receipts::NotSent("kill_switch".into())));
@@ -375,8 +382,11 @@ impl<T: Transport> Adapters<'_, T> {
                 return Err(io::ErrorKind::TimedOut.into());
             }
             Saved::seal_dispatch(&self.state, receipt).map_err(io::Error::other)?;
+            // The receipt lock and write can wait while the operator stops the feeder.
+            if pg_worker_core::host_launch::feeder_off(home) {
+                return Err(io::Error::other(receipts::NotSent("kill_switch".into())));
+            }
         }
-        let window = deadlines().map(|d| (d.launch, d.launch));
         let receipt = capture_until(cmd.stdin(Stdio::null()), window, spawner_ran, true, |out| {
             receipts::parse_launch(&out.stdout, out.status.code())
         });

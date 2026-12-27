@@ -372,18 +372,21 @@ The trial timer checks item eligibility before assigning a proposal slot and
 keeps one waiting pick for one eligible item. The pick binds
 its Keeper revision and wish to the exact card and brief. The feeder's private
 state keeps the inputs. The timer logs the decision summary. It replaces the
-waiting pick after one hour or when Keeper shows that the item changed or was
-claimed.
+waiting pick after one hour, when Keeper shows that the item changed or was
+claimed, or when the current proposal for the item no longer matches the pick.
 
 `plangraph feed --once --readback` shows the waiting pick's ID, items, wish,
 reason and age. Give the start for that ID with
-`plangraph feed --once --start-pick ID`. The `live = false` setting disables
-automatic starts. A hand-started proof can proceed with that setting off and
-records `live_setting_hold: setting_off` in the start journal. The stop file
-`feeder.off` refuses the start with `kill_switch`.
+`plangraph feed --once --start-pick ID`. Only automatic starts require the live
+setting, its approval decision, and the live login. A named start can proceed
+with `live = false` and records
+`live_setting_hold: setting_off` in the start journal.
 
-The feeder reads Keeper and checks the live gates again. It books the dispatch
-against the hourly start limit before recording that the spawner may be called.
+The feeder reads Keeper and checks the policy file limits, `canary_in_progress`,
+the pause after failed runs, the landing limits, the stop file, and the checks of
+the computer. It books the dispatch against the hourly start limit before
+recording that the spawner may be called. If `feeder.off` appears while that
+receipt is being sealed, the feeder withdraws the dispatch and reports `kill_switch`.
 An interrupted preparation can give back its own booking and retry. Once the
 spawner may have been called, the feeder requires an owner receipt. A repeat
 also completes an interrupted withdrawal of a dispatch known to be unsent. The

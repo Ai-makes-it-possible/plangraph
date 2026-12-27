@@ -1,4 +1,114 @@
 use super::*;
+use std::{cell::Cell, io};
+
+type PublicationHook = fn(&Path) -> io::Result<()>;
+thread_local! {
+    static AFTER_PUBLICATION: Cell<Option<PublicationHook>> = const { Cell::new(None) };
+}
+
+/// Run a one-shot effect after publishing the dispatch receipt but before sealing returns.
+pub(super) fn after_dispatch_publication(state: &Path) -> io::Result<()> {
+    AFTER_PUBLICATION.take().map_or(Ok(()), |hook| hook(state))
+}
+
+/// Create the operator's stop file during the receipt write.
+fn stop_during_seal(state: &Path) -> io::Result<()> {
+    fs::write(state.join(".config/plangraph/feeder.off"), [])
+}
+
+/// Simulate a directory sync reporting an error after the receipt rename succeeded.
+fn fail_sync_after_publication(_: &Path) -> io::Result<()> {
+    Err(io::Error::other("fixture directory sync failed"))
+}
+
+/// Both unsent outcomes return the pick and its booking, then allow a fresh launch.
+#[cfg(unix)]
+fn assert_sealing_is_retryable(hook: PublicationHook, expected: &str) {
+    use super::super::{
+        adapters::{Adapters, Env, Keeper},
+        start_record,
+    };
+    use pg_worker_core::executable_test_support::write_script;
+
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path();
+    fs::create_dir_all(state.join(".config/plangraph")).unwrap();
+    let spawner = write_script(
+        state,
+        "spawn-fixture",
+        "#!/bin/sh\nprintf 'spawn\\n' >> spawns\nprintf '{\"status\":\"running\",\"run_id\":\"run-writer\"}'\n",
+    );
+    let env = Env::from([("PLANGRAPH_PYTHON".into(), spawner.display().to_string())]);
+    let adapter = Adapters {
+        keeper: Keeper { env: &env },
+        env: &env,
+        repo: state.into(),
+        state: state.into(),
+        host: String::new(),
+        gate: None,
+    };
+    let at = 1_800_000_000;
+    let mut pick = fixture_pick("run-pick", at);
+    pick.input.card["writer_status_path"] = json!(state.join("writer-status"));
+    (
+        pick.receipt.detail.card_digest,
+        pick.receipt.detail.brief_digest,
+    ) = pick.input.digests();
+    write_receipt(state, &pick.receipt).unwrap();
+    write_json(&file(state, pick.id(), INPUT).unwrap(), &pick.input).unwrap();
+    pick.begin(state, "first-giver", at, &json!({})).unwrap();
+    start_record::start(
+        state,
+        at,
+        pick.status_path().unwrap(),
+        json!({"pick_attempt":pick.receipt.common.attempt}),
+    )
+    .unwrap();
+
+    AFTER_PUBLICATION.set(Some(hook));
+    let result = adapter.launch_pick(state, &json!({}), &mut pick);
+    assert!(!state.join("spawns").exists());
+    assert!(matches!(result, Err(PickFailure::Unsent(ref reason)) if reason == expected));
+    assert_eq!(
+        Saved::read(state, pick.id())
+            .unwrap()
+            .unwrap()
+            .receipt
+            .common
+            .state,
+        "dispatching"
+    );
+    pick.withdraw_unsent(state, at).unwrap();
+    assert_eq!(
+        start_record::starts_last_hour(&start_record::records(state).unwrap(), at),
+        0
+    );
+    let mut pick = Saved::read(state, pick.id()).unwrap().unwrap();
+    assert_eq!(pick.receipt.common.state, "picked");
+
+    let marker = state.join(".config/plangraph/feeder.off");
+    if marker.exists() {
+        fs::remove_file(marker).unwrap();
+    }
+    pick.begin(state, "second-giver", at + 1, &json!({}))
+        .unwrap();
+    assert!(adapter.launch_pick(state, &json!({}), &mut pick).is_ok());
+    assert_eq!(fs::read_to_string(state.join("spawns")).unwrap(), "spawn\n");
+}
+
+/// An operator stop during sealing must prevent the subprocess and return the booking.
+#[cfg(unix)]
+#[test]
+fn pick_sealing_checks_a_new_stop_file() {
+    assert_sealing_is_retryable(stop_during_seal, "kill_switch");
+}
+
+/// A failed post-rename sync must withdraw the attempt visible on disk.
+#[cfg(unix)]
+#[test]
+fn pick_sealing_recovers_from_a_failed_sync() {
+    assert_sealing_is_retryable(fail_sync_after_publication, "pick receipt write failed");
+}
 
 /// Build a stored pick with a matching immutable input.
 fn fixture_pick(id: &str, at: i64) -> Saved {

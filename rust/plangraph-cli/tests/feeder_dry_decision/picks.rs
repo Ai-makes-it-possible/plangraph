@@ -108,6 +108,44 @@ fn a_second_tick_keeps_the_waiting_pick() {
     assert!(!feeder.at("claims").exists());
 }
 
+/// A selected alternate writer supersedes that item's waiting native pick in the same tick.
+#[test]
+fn a_route_to_another_writer_kind_supersedes_the_waiting_pick() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    let policy_path = "deploy/feeder/policy.toml";
+    let policy = fs::read_to_string(feeder.at(policy_path)).unwrap();
+    feeder.write(
+        policy_path,
+        format!(
+            "{policy}\n[[writer_models]]\nmodel = 'fixture-alternate'\nquota_provider = 'codex'\nremaining_floor_percent = 10.0\n"
+        ),
+    );
+    fs::rename(feeder.at("bin/python3"), feeder.at("bin/base-python3")).unwrap();
+    feeder.script(
+        "python3",
+        r#"
+case "$*" in
+    *'cli route'*'--role implement'*) printf '{"legs":[{"model":"fixture-alternate","id":"alternate-leg","family":"alternate","harness":"fixture"}]}' ;;
+    *'cli route'*'--role review'*) printf '{"legs":[{"family":"independent"}]}' ;;
+    *) exec "$HOME/bin/base-python3" "$@" ;;
+esac
+"#,
+    );
+
+    let row = trial(&feeder);
+    assert_eq!(
+        row["writer_selection"]["chosen_model"], "fixture-alternate",
+        "{row}"
+    );
+    assert!(row["waiting_pick"].is_null(), "{row}");
+    let saved: Value =
+        serde_json::from_slice(&fs::read(feeder.at(&pick_path(&id))).unwrap()).unwrap();
+    assert_eq!(saved["state"], "expired");
+    assert_eq!(saved["reason"], "pick_digest_changed");
+    refuses_pick(&feeder, &id, "pick_digest_changed");
+}
+
 /// A higher-priority item that cannot be picked leaves the one slot available.
 #[test]
 fn an_ineligible_item_leaves_the_only_pick_slot_available() {

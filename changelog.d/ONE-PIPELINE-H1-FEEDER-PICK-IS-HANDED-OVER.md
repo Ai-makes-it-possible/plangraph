@@ -7,3 +7,4 @@ The forwarding computer verifies the stored dispatch. The receiving computer che
 The native supervisor renders a picked writer's report path from the receiving run directory.
 The trial launch uses native batch registration and counts the writer as started once its supervisor takes ownership. Partial forwarded pick cards and picks carrying their own claim epochs are refused.
 Trial proposal slots go to eligible items. Named dispatches log the automatic-start setting, book before the send boundary, and unwind interrupted preparations. Owner recovery checks all pages within the feeder deadline. A verified unstarted supervisor releases its token estimate.
+The feeder rechecks the stop file after sealing a named dispatch and withdraws the stored attempt after a seal error that leaves a receipt. A changed writer route supersedes the waiting pick in the same tick.

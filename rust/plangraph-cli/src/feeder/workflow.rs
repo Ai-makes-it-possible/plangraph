@@ -160,6 +160,9 @@ pub(super) fn tick_with_writer(
             let row = json!({"decision":"would_spawn","host":facts.host,"leg":writer.leg,
                 "reason":"eligible","card":card,"brief":brief});
             if policy.trial_pick && super::picks::Input::eligible(&row).is_none() {
+                skipped.extend(batch.iter().map(
+                    |task| json!({"item_key":task.key,"reason":super::picks::INELIGIBLE_PROPOSAL}),
+                ));
                 ready["items"]
                     .as_array_mut()
                     .expect("validated items")
