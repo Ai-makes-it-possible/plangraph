@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 const REVISION: &str = "_batch_row_revision";
 
-/// Values needed to detect updates, insertions and deletions after a position change.
+/// Values needed to detect updates, insertions and deletions since the early read.
 pub(super) struct Snapshot {
     revisions: String,
     edges: String,

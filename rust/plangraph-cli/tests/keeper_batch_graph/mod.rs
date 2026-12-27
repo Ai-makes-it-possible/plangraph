@@ -19,6 +19,7 @@ const CHILD: &str = "PG_BATCH_GRAPH_TEST_CHILD";
 
 pub(super) const POSTGRES_TESTS: &[crate::harness::Trial] = crate::harness::trials!["keeper_batch_graph::";
     parity::answers_equal_the_recorded_ones,
+    parity::dependency_edits_match_original_and_write_only_changed_pairs,
     http::slice_creates_keep_the_prefetched_graph,
     http::cold_oversight_uses_the_prefetch_before_and_after_begin,
     http::oversight_rechecks_a_prefetched_refusal_after_release,
@@ -33,8 +34,10 @@ pub(super) const POSTGRES_TESTS: &[crate::harness::Trial] = crate::harness::tria
     four_hundred_changes_read_the_item_table_at_most_twice,
     the_number_of_statements_does_not_grow_with_the_graph,
     postgres_a_commit_between_reading_and_lock_is_seen,
+    reload::unrelated_commit_during_the_early_read_keeps_the_graph,
+    reload::item_commit_during_the_early_read_refreshes_the_item,
+    reload::final_validation_reuses_findings_only_for_the_verified_graph,
     four_hundred_changes_read_the_item_table_once,
-    benchmark::retries_a_foreign_commit,
 ];
 
 pub(super) const OPTIMIZED_TESTS: &[crate::harness::Trial] = crate::harness::trials!["keeper_batch_graph::";

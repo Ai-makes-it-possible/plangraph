@@ -306,10 +306,10 @@ The native Keeper installs the batch hooks before accepting HTTP requests.
 An eligible `apply_ops` reads the committed graph while the HTTP request lock
 is free. The first oversight check confirms a prefetched refusal once against
 current rows before recording a denial. The write transaction checks the
-snapshot position before the second oversight check. If it changed, the daemon
-compares PostgreSQL row revisions and dependency pairs in SQL and reloads
-affected keys. If the position is unavailable, it reads the graph under the
-lock. The batch uses the verified graph for keyed item reads and lends
+snapshot position before the second oversight check. When the position is
+readable, the daemon compares PostgreSQL row revisions and dependency pairs
+in SQL and reloads affected keys. If the position is unavailable, it reads the
+graph under the lock. The batch uses the verified graph for keyed item reads and lends
 definition checks the rows they inspect. Dependency replacements preserve the
 pairs that stay in the list. A savepoint rollback invalidates the rows changed
 by that operation so the next operation reads their restored state. Slice
@@ -321,9 +321,9 @@ found during reconciliation also discards the prefetched findings, so final
 validation computes them again.
 
 The batch fixtures use the explicit test DSN and claim each fresh PostgreSQL
-schema in its migration transaction and disable table autovacuum. A moved cluster
-snapshot triggers a fresh sample, with a five-sample cap. The commit-race test checks the exact
-order of the item lookups that reconcile the second writer's commit. HTTP tests
+schema in its migration transaction. The commit-race tests require one full
+item read when another client commits during the early read and check the exact
+order of the item lookups that reconcile a commit before the lock. HTTP tests
 check that committed graph reads happen outside the request lock. The 400-change
 fixture requires one full item-table read. `BATCH_FIXTURE_PROFILE` sets the output
 path for an optional profile of the ignored lock-budget benchmark.

@@ -14,11 +14,23 @@ const RECORD: &str = "BATCH_PARITY_RECORD=";
 
 /// All accepted and refused fixture cases preserve their original wire and journal data.
 pub(crate) fn answers_equal_the_recorded_ones() {
-    let name = "answers_equal_the_recorded_ones";
+    compare("answers_equal_the_recorded_ones", |py, _| record(py));
+}
+
+/// Match the unhooked batch's committed dependency rows and preserve retained pairs.
+pub(crate) fn dependency_edits_match_original_and_write_only_changed_pairs() {
+    compare(
+        "dependency_edits_match_original_and_write_only_changed_pairs",
+        dependency_record,
+    );
+}
+
+fn compare(name: &str, record: fn(Python<'_>, bool) -> PyResult<String>) {
     if std::env::var_os(super::CHILD).is_some() {
         postgres(module_path!(), name, |py| {
-            install_for_parity(py, std::env::var_os(BASELINE).is_some()).unwrap();
-            println!("{RECORD}{}", record(py).unwrap());
+            let baseline = std::env::var_os(BASELINE).is_some();
+            install_for_parity(py, baseline).unwrap();
+            println!("{RECORD}{}", record(py, baseline).unwrap());
         });
         return;
     }
@@ -31,6 +43,99 @@ pub(crate) fn answers_equal_the_recorded_ones() {
     let before = parity_record(&before);
     let after = parity_record(&after);
     assert_eq!(after, before);
+}
+
+fn dependency_record(py: Python<'_>, baseline: bool) -> PyResult<String> {
+    let case = Case::new(py)?;
+    case.raw.call_method1("execute", (
+        "INSERT INTO edges(src,dst) VALUES ('demo:K0002','demo:K0006'),('demo:K0002','demo:K0007')",
+    ))?;
+    let raw = case.raw.getattr("_raw")?;
+    for sql in [
+        "CREATE TABLE edge_writes (verb text, src text, dst text)",
+        "CREATE FUNCTION record_edge_write() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+           IF TG_OP = 'DELETE' THEN
+             INSERT INTO edge_writes VALUES (TG_OP, OLD.src, OLD.dst);
+           ELSE
+             INSERT INTO edge_writes VALUES (TG_OP, NEW.src, NEW.dst);
+           END IF;
+           RETURN NULL;
+         END;
+         $$",
+        "CREATE TRIGGER record_edge_write AFTER INSERT OR UPDATE OR DELETE ON edges
+         FOR EACH ROW EXECUTE FUNCTION record_edge_write()",
+    ] {
+        raw.call_method1("execute", (sql,))?;
+    }
+    let reply = case.apply(
+        json!([
+            {"op":"add_dep", "key":"demo:K0002", "dep":"K0008"},
+            {"op":"remove_dep", "key":"demo:K0002", "dep":"K0007"},
+            {"op":"edit", "key":"demo:K0002",
+             "fields":{"depends_on":["K0004","K0008","K0009"],"fixes":"K0005"}}
+        ]),
+        false,
+    )?;
+    assert_eq!(reply.get_item("applied")?.extract::<usize>()?, 3);
+    let reader = case.connect()?;
+    let edges = triples(&reader, "SELECT src,dst,rel FROM edges ORDER BY src,dst")?;
+    let fixes: String = reader
+        .call_method1(
+            "execute",
+            ("SELECT fixes FROM items WHERE key='demo:K0002'",),
+        )?
+        .call_method0("fetchone")?
+        .get_item(0)?
+        .extract()?;
+    assert_eq!(fixes, "demo:K0005");
+    if !baseline {
+        let writes = triples(
+            &reader,
+            "SELECT verb,src,dst FROM edge_writes ORDER BY verb,src,dst",
+        )?;
+        assert_eq!(
+            writes,
+            [
+                (
+                    "DELETE".to_owned(),
+                    "demo:K0002".to_owned(),
+                    "demo:K0006".to_owned()
+                ),
+                (
+                    "DELETE".to_owned(),
+                    "demo:K0002".to_owned(),
+                    "demo:K0007".to_owned()
+                ),
+                (
+                    "INSERT".to_owned(),
+                    "demo:K0002".to_owned(),
+                    "demo:K0008".to_owned()
+                ),
+                (
+                    "INSERT".to_owned(),
+                    "demo:K0002".to_owned(),
+                    "demo:K0009".to_owned()
+                ),
+            ]
+        );
+    }
+    reader.call_method0("close")?;
+    Ok(json!(edges).to_string())
+}
+
+fn triples(conn: &Bound<'_, PyAny>, sql: &str) -> PyResult<Vec<(String, String, String)>> {
+    conn.call_method1("execute", (sql,))?
+        .try_iter()?
+        .map(|row| {
+            let row = row?;
+            Ok((
+                row.get_item(0)?.extract()?,
+                row.get_item(1)?.extract()?,
+                row.get_item(2)?.extract()?,
+            ))
+        })
+        .collect()
 }
 
 /// Start through the same daemon entry while skipping only the batch graph in the baseline.

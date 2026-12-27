@@ -1,5 +1,5 @@
 //! Keeper rows and their immutable views, indexed by canonical item key.
-use super::{baseline::Validated, borrow::Rows, connection::position, delta::Snapshot};
+use super::{baseline::Validated, borrow::Rows, connection::position_readable, delta::Snapshot};
 use pyo3::{
     exceptions::PyKeyError,
     prelude::*,
@@ -7,9 +7,9 @@ use pyo3::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// A committed or transaction-local graph and the position at which it was read.
+/// A committed or transaction-local graph with revisions for reconciling an early read.
 pub(super) struct Graph {
-    snapshot: Option<(String, Snapshot)>,
+    snapshot: Option<Snapshot>,
     pub(super) prepared: Option<Validated>,
     pub(super) validation_changed: bool,
     rows: BTreeMap<String, Row>,
@@ -87,11 +87,11 @@ impl Row {
 
 impl Graph {
     /// Use the Keeper hydrator for both the committed and transaction-local graph.
-    pub(super) fn read(store: &Bound<'_, PyAny>, position: Option<String>) -> PyResult<Self> {
+    pub(super) fn read(store: &Bound<'_, PyAny>, capture_snapshot: bool) -> PyResult<Self> {
         let deps = store.call_method0("_build_dep_map")?;
-        let (rows, snapshot) = if let Some(position) = position {
+        let (rows, snapshot) = if capture_snapshot {
             let (rows, snapshot) = Snapshot::read(store, &deps.cast_into::<PyDict>()?)?;
-            (rows.into_any(), Some((position, snapshot)))
+            (rows.into_any(), Some(snapshot))
         } else {
             (store.call_method1("_build_items", (deps,))?, None)
         };
@@ -138,32 +138,25 @@ impl Graph {
         })
     }
 
-    /// Take an early snapshot only when both position reads agree.
+    /// Keep the early graph when PostgreSQL can supply a snapshot position.
     pub(super) fn committed(store: &Bound<'_, PyAny>) -> PyResult<Option<Self>> {
         let conn = store.getattr("conn")?;
-        let Some(before) = position(&conn) else {
+        if !position_readable(&conn) {
             return Ok(None);
-        };
-        let graph = Self::read(store, Some(before.clone()))?;
-        Ok((position(&conn).as_ref() == Some(&before)).then_some(graph))
+        }
+        Self::read(store, true).map(Some)
     }
 
     /// Keep the prefetched rows and rehydrate only keys changed by another writer.
-    pub(super) fn reconcile(
-        mut self,
-        store: &Bound<'_, PyAny>,
-        observed: Option<String>,
-    ) -> PyResult<Option<Self>> {
-        let Some(((position, snapshot), observed)) = self.snapshot.take().zip(observed) else {
+    pub(super) fn reconcile(mut self, store: &Bound<'_, PyAny>) -> PyResult<Option<Self>> {
+        let Some(snapshot) = self.snapshot.take() else {
             return Ok(None);
         };
-        if position != observed {
-            let dirty = snapshot.changed(&store.getattr("conn")?)?;
-            if !dirty.is_empty() {
-                // The pre-lock validation referred to the previous graph.
-                self.prepared = None;
-                self.refresh(store, dirty)?;
-            }
+        let dirty = snapshot.changed(&store.getattr("conn")?)?;
+        if !dirty.is_empty() {
+            // The pre-lock validation referred to the previous graph.
+            self.prepared = None;
+            self.refresh(store, dirty)?;
         }
         Ok(Some(self))
     }

@@ -11,7 +11,7 @@ pub(super) struct Case<'py> {
     pub(super) counted: fixture::Counted<'py>,
     pub(super) store: Bound<'py, PyAny>,
     pub(super) router: Bound<'py, PyAny>,
-    _database: fixture::Database<'py>,
+    database: fixture::Database<'py>,
 }
 
 impl<'py> Case<'py> {
@@ -28,12 +28,12 @@ impl<'py> Case<'py> {
             counted,
             store,
             router,
-            _database: database,
+            database,
         })
     }
 
     /// Run the real batch verb as the fixture's router.
-    fn apply(&self, ops: Value, dry_run: bool) -> PyResult<Bound<'py, PyAny>> {
+    pub(super) fn apply(&self, ops: Value, dry_run: bool) -> PyResult<Bound<'py, PyAny>> {
         let py = self.store.py();
         let kwargs = PyDict::new(py);
         kwargs.set_item("dry_run", dry_run)?;
@@ -42,6 +42,11 @@ impl<'py> Case<'py> {
             (&self.router, fixture::payload(py, ops)?),
             Some(&kwargs),
         )
+    }
+
+    /// Open another connection to the same disposable schema.
+    pub(super) fn connect(&self) -> PyResult<Bound<'py, PyAny>> {
+        self.database.connect()
     }
 
     /// Check that even error exits close the transaction and restore the fixture connection.

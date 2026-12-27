@@ -108,7 +108,6 @@ pub(super) struct Observed {
     pub(super) begin: Option<Instant>,
     pub(super) committing: Option<Instant>,
     pub(super) commit: Option<Instant>,
-    pub(super) snapshot_moved: Option<bool>,
 }
 
 pub(super) struct Counted<'py> {
@@ -163,10 +162,6 @@ impl<'py> Counted<'py> {
                 None => false,
             };
             let control = sql.trim().trim_end_matches(';').to_ascii_uppercase();
-            if control == "COMMIT" && conn.hasattr("_batch_test_snapshot")? {
-                let before: String = conn.getattr("_batch_test_snapshot")?.extract()?;
-                measurement.lock().unwrap().snapshot_moved = Some(before != snapshot(&conn)?);
-            }
             measure(&measurement, &sql, &control, locked);
             let result = original.call(args, kwargs)?;
             let mut observed = measurement.lock().unwrap();
@@ -184,14 +179,6 @@ impl<'py> Counted<'py> {
             observed,
         })
     }
-}
-
-/// Probe the cluster position without adding a counted statement.
-pub(super) fn snapshot(conn: &Bound<'_, PyAny>) -> PyResult<String> {
-    let cursor = conn
-        .getattr("_raw")?
-        .call_method1("execute", ("SELECT pg_current_snapshot()::text",))?;
-    cursor.call_method0("fetchone")?.get_item(0)?.extract()
 }
 
 /// Count reads at the SQL boundary, regardless of which graph reader made them.

@@ -18,24 +18,24 @@ use std::{
     sync::Mutex,
 };
 
-/// Read the PostgreSQL snapshot position when the connection can supply it.
-pub(super) fn position(conn: &Bound<'_, PyAny>) -> Option<String> {
+/// Check whether the connection can supply a PostgreSQL snapshot position.
+pub(super) fn position_readable(conn: &Bound<'_, PyAny>) -> bool {
     conn.call_method1("execute", ("SELECT pg_current_snapshot()::text",))
         .and_then(|cursor| cursor.call_method0("fetchone"))
         .and_then(|row| row.get_item(0))
-        .and_then(|value| value.extract())
-        .ok()
+        .and_then(|value| value.extract::<String>())
+        .is_ok()
 }
 
 /// Recover from a failed position read without leaving Postgres's transaction aborted.
-fn position_in_transaction(conn: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
+fn position_readable_in_transaction(conn: &Bound<'_, PyAny>) -> PyResult<bool> {
     conn.call_method1("execute", ("SAVEPOINT keeper_batch_op",))?;
-    let observed = position(conn);
-    if observed.is_none() {
+    let readable = position_readable(conn);
+    if !readable {
         conn.call_method1("execute", ("ROLLBACK TO SAVEPOINT keeper_batch_op",))?;
     }
     conn.call_method1("execute", ("RELEASE SAVEPOINT keeper_batch_op",))?;
-    Ok(observed)
+    Ok(readable)
 }
 
 #[derive(Default)]
@@ -182,7 +182,7 @@ impl BatchConnection {
         store: &Bound<'_, PyAny>,
         read: impl FnOnce(&mut Graph) -> PyResult<T>,
     ) -> PyResult<T> {
-        let (mut graph, early, dirty) = {
+        let (graph, early, dirty) = {
             let mut state = self.state.lock().unwrap();
             (
                 state.graph.take(),
@@ -190,18 +190,20 @@ impl BatchConnection {
                 std::mem::take(&mut state.dirty),
             )
         };
-        if graph.is_none() {
-            if let Some(early) = early {
-                let observed = position_in_transaction(self.conn.bind(store.py()))?;
-                graph = early.reconcile(store, observed)?;
+        let graph = match (graph, early) {
+            (None, Some(early))
+                if position_readable_in_transaction(self.conn.bind(store.py()))? =>
+            {
+                early.reconcile(store)?
             }
-        }
+            (graph, _) => graph,
+        };
         let mut graph = match graph {
             Some(mut graph) => {
                 graph.refresh(store, dirty)?;
                 graph
             }
-            None => Graph::read(store, None)?,
+            None => Graph::read(store, false)?,
         };
         let result = read(&mut graph);
         self.state.lock().unwrap().graph = Some(graph);
