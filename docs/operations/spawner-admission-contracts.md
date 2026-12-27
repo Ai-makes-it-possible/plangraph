@@ -57,4 +57,4 @@ startup cancellation keeps its terminal receipt and stops further startup writes
 A change to a run's chain records advances the run list cursor even when the
 run projection is unchanged.
 
-A queued native batch checks ownership and records its roster before waiting for capacity. The supervisor must claim ownership before the stored work cutoff. Rollback stops and reaps a child that failed to take ownership even if the admission lock remains busy. A saved handoff lets the detached caller exit successfully with a queued receipt while the Rust supervisor prepares the base. The saved run tracks actual base admission and execution.
+A queued native batch checks ownership and records its roster before waiting for capacity. The supervisor must claim ownership before the stored monotonic work cutoff for the current boot. Rollback stops and reaps a child that failed to take ownership even if the admission lock remains busy. A running launch reply uses `base_admitted: true` to say the Rust supervisor owns the base check, while the saved run tracks actual base admission and execution.

@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PAGE_SIZE: u64 = 100;
 
@@ -251,15 +251,15 @@ pub fn publish_recovered(
     publish_snapshot(state, path, after, Some(before), false, None)
 }
 
-/// Apply a recovered snapshot only before the UTC cutoff, checked under the journal lock.
+/// Apply a recovered snapshot only before the monotonic cutoff, checked under the journal lock.
 pub fn publish_recovered_before(
     state: &Path,
     path: &Path,
     before: &Value,
     after: &Value,
-    cutoff_ms: i64,
+    cutoff: Instant,
 ) -> io::Result<()> {
-    publish_snapshot(state, path, after, Some(before), false, Some(cutoff_ms))
+    publish_snapshot(state, path, after, Some(before), false, Some(cutoff))
 }
 
 /// Wake lifecycle consumers when a chain file changed without changing the run's status.
@@ -361,7 +361,7 @@ fn publish_snapshot(
     record: &Value,
     expected: Option<&Value>,
     chain_changed: bool,
-    cutoff_ms: Option<i64>,
+    cutoff: Option<Instant>,
 ) -> io::Result<()> {
     let relative = path
         .strip_prefix(state)
@@ -376,7 +376,7 @@ fn publish_snapshot(
     if expected.is_some() && previous.as_ref() != expected {
         return Ok(());
     }
-    if cutoff_ms.is_some_and(|cutoff| chrono::Utc::now().timestamp_millis() >= cutoff) {
+    if cutoff.is_some_and(|cutoff| Instant::now() >= cutoff) {
         return Err(io::ErrorKind::TimedOut.into());
     }
     if let Some(saved) = previous {

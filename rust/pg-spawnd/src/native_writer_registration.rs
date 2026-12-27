@@ -105,8 +105,8 @@ pub(super) fn register(
         let handed_off = record["registration_starter_pid"].is_u64()
             && record["supervisor_pid"].is_u64()
             && !awaiting_supervisor(record);
-        if handed_off && record["status"] == "running" && record["base_admitted"] != true {
-            record["status"] = json!("queued");
+        if handed_off && record["status"] == "running" {
+            record["base_admitted"] = json!(true);
         }
         response["handed_off"] = json!(handed_off);
     }
@@ -363,17 +363,15 @@ fn annotate_starter(record: &mut Value, deadline: super::AdmissionDeadline) -> R
     {
         record["supervisor_stderr_path"] = json!(log);
     }
-    let now = chrono::Utc::now();
+    let monotonic = monotonic_nanos()?;
     let elapsed_clock = Instant::now();
-    record["registration_work_deadline_ms"] = json!(
-        now.timestamp_millis()
-            + deadline
-                .work
-                .saturating_duration_since(elapsed_clock)
-                .as_millis() as i64
-    );
+    let work = deadline.work.saturating_duration_since(elapsed_clock);
+    let work = u64::try_from(work.as_nanos()).map_err(|_| ADMISSION_TIMEOUT)?;
+    record["registration_work_boot_id"] = json!(boot_id()?);
+    record["registration_work_deadline_ns"] =
+        json!(monotonic.checked_add(work).ok_or(ADMISSION_TIMEOUT)?);
     record["registration_deadline"] = json!(
-        now.timestamp()
+        chrono::Utc::now().timestamp()
             + deadline
                 .end
                 .saturating_duration_since(elapsed_clock)
@@ -382,18 +380,48 @@ fn annotate_starter(record: &mut Value, deadline: super::AdmissionDeadline) -> R
     Ok(())
 }
 
-/// Read the takeover cutoff, including registrations saved before it had its own field.
+/// Read the boot identity that gives the persisted monotonic cutoff its meaning.
 #[cfg(target_os = "linux")]
-pub(crate) fn supervisor_cutoff(record: &Value) -> i64 {
-    record["registration_work_deadline_ms"]
-        .as_i64()
-        .or_else(|| {
-            record["registration_deadline"]
-                .as_i64()?
-                .checked_sub(BATCH_ROLLBACK_WINDOW.as_secs() as i64)?
-                .checked_mul(1000)
-        })
-        .unwrap_or_default()
+fn boot_id() -> Result<String, String> {
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .map_err(|_| ADMISSION_TIMEOUT)?;
+    let boot = boot.trim();
+    if boot.is_empty() {
+        return Err(ADMISSION_TIMEOUT.into());
+    }
+    Ok(boot.to_owned())
+}
+
+/// Sample the Linux monotonic clock shared by the launcher and its supervisor.
+#[cfg(target_os = "linux")]
+fn monotonic_nanos() -> Result<u64, String> {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime writes to a valid, writable timespec.
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) } != 0 {
+        return Err(ADMISSION_TIMEOUT.into());
+    }
+    let time = Duration::new(time.tv_sec as u64, time.tv_nsec as u32);
+    u64::try_from(time.as_nanos()).map_err(|_| ADMISSION_TIMEOUT.into())
+}
+
+/// Convert a same-boot cutoff back to an Instant for the journal's locked comparison.
+#[cfg(target_os = "linux")]
+pub(crate) fn supervisor_cutoff(record: &Value) -> Result<Instant, String> {
+    let boot = boot_id()?;
+    if record["registration_work_boot_id"].as_str() != Some(boot.as_str()) {
+        return Err(ADMISSION_TIMEOUT.into());
+    }
+    let cutoff = record["registration_work_deadline_ns"]
+        .as_u64()
+        .ok_or(ADMISSION_TIMEOUT)?;
+    // Sample in this order so conversion cannot lengthen the remaining budget.
+    let now = Instant::now();
+    let remaining = cutoff.saturating_sub(monotonic_nanos()?);
+    now.checked_add(Duration::from_nanos(remaining))
+        .ok_or_else(|| ADMISSION_TIMEOUT.into())
 }
 
 /// Whether ownership still belongs to the starter rather than a native writer.

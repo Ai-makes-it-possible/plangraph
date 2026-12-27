@@ -317,8 +317,7 @@ fn spawn(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
 fn report_failure(row: &Value) {
     if let Some(writers) = row["writers"].as_array() {
         writers.iter().for_each(report_failure);
-    } else if row["registration_starter_pid"].is_u64() && owner::settled(row) && exit_code(row) != 0
-    {
+    } else if owner::settled(row) && exit_code(row) != 0 {
         row["error"]
             .as_str()
             .filter(|text| !text.trim().is_empty())

@@ -331,6 +331,17 @@ fn start_true_hands_off_or_returns_the_stored_rollback() {
 /// The detached CLI returns the real claim and run while its Rust writer is still preparing.
 #[test]
 fn detached_batch_acknowledges_before_slow_base_admission() {
+    spawn_with_blocked_batch_base(false);
+}
+
+/// A waiting caller receives the eventual failure code from the saved run.
+#[test]
+fn detached_batch_wait_returns_the_later_base_failure() {
+    spawn_with_blocked_batch_base(true);
+}
+
+/// Block the Rust supervisor's first Git read until the caller has its admission reply.
+fn spawn_with_blocked_batch_base(wait: bool) {
     use pg_worker_core::{
         executable_test_support::write_private_executable, lockfile::lock_private,
     };
@@ -356,12 +367,9 @@ exec "$FIXTURE_GIT" "$@"
 "#,
     );
     let gate = state.join("base-gate");
-    let hold = lock_private(&gate, Duration::ZERO).unwrap();
+    let mut hold = Some(lock_private(&gate, Duration::ZERO).unwrap());
     let card = json!({"repo":repo.path(),"run_kind":"native-codex","push_ref":"refs/heads/lane/slow",
         "batch_steps":batch});
-    let mut python = test_python::command();
-    local_lane_environment(&mut python);
-    keeper_environment(&mut python, state, "demo:SLOW");
     let script = r#"
 import asyncio, json, os
 from unittest.mock import AsyncMock, patch
@@ -392,18 +400,33 @@ with patch.object(base_fresh, 'ADMISSION_TIMEOUT', 20), \
      patch.object(overflow, 'native_writer_profile', return_value={'writer_places': 1}):
     raise SystemExit(cli.main(['--supervise']))
 "#;
-    let mut input = tempfile::tempfile().unwrap();
-    writeln!(
-        input,
-        "{}",
+    let input = state.join("detach.input");
+    std::fs::write(
+        &input,
         json!({
             "state":state,"prompt":"Plan item: demo:SLOW","card":card,
         })
+        .to_string(),
     )
     .unwrap();
-    std::io::Seek::rewind(&mut input).unwrap();
-    python
-        .args(["-c", script])
+    let adapter = state.join("fixture-adapter");
+    write_private_executable(
+        &adapter,
+        "#!/bin/sh\nexec \"$FIXTURE_PYTHON\" -c \"$FIXTURE_SCRIPT\" < \"$FIXTURE_INPUT\"\n",
+    );
+    let python = test_python::command();
+    let mut spawn = Command::new(env!("CARGO_BIN_EXE_plangraph-spawn"));
+    test_python::copy_command_env(&python, &mut spawn);
+    local_lane_environment(&mut spawn);
+    keeper_environment(&mut spawn, state, "demo:SLOW");
+    spawn
+        .arg("--state")
+        .arg(state)
+        .arg("spawn")
+        .env("PG_SPAWND_ADAPTER", &adapter)
+        .env("FIXTURE_PYTHON", python.get_program())
+        .env("FIXTURE_SCRIPT", script)
+        .env("FIXTURE_INPUT", &input)
         .env("FIXTURE_SPAWND", binary::spawnd())
         .env("FIXTURE_GIT", git)
         .env("FIXTURE_GATE", &gate)
@@ -411,25 +434,33 @@ with patch.object(base_fresh, 'ADMISSION_TIMEOUT', 20), \
         .env("XDG_CONFIG_HOME", state.join("config"))
         .env_remove("PG_SPAWND_BATCH_ADAPTER_UNTIL")
         .env_remove("PG_SPAWND_BATCH_RUN_ID")
-        .current_dir(repo.path())
-        .stdin(input);
+        .current_dir(repo.path());
+    if wait {
+        spawn.arg("--wait=12");
+    }
     let stdout = state.join("detach.stdout");
     let stderr = state.join("detach.stderr");
-    let mut command = python
+    let mut command = spawn
         .stdout(std::fs::File::create(&stdout).unwrap())
         .stderr(std::fs::File::create(&stderr).unwrap())
         .spawn()
         .unwrap();
-    let startup_limit = std::time::Instant::now() + Duration::from_secs(15);
+    let mut latest = std::time::Instant::now() + Duration::from_secs(15);
     let mut handoff_limit = None;
     let caller_status = loop {
         if let Some(status) = command.try_wait().unwrap() {
             break Some(status);
         }
-        if gate.with_extension("entered").is_file() {
+        if hold.is_some() && gate.with_extension("entered").is_file() {
             handoff_limit.get_or_insert_with(|| std::time::Instant::now() + Duration::from_secs(3));
         }
-        if std::time::Instant::now() >= handoff_limit.unwrap_or(startup_limit) {
+        let now = std::time::Instant::now();
+        if wait && handoff_limit.is_some_and(|limit| now >= limit) {
+            drop(hold.take());
+            handoff_limit = None;
+            latest = now + Duration::from_secs(12);
+        }
+        if now >= handoff_limit.unwrap_or(latest) {
             command.kill().unwrap();
             command.wait().unwrap();
             break None;
@@ -449,23 +480,38 @@ with patch.object(base_fresh, 'ADMISSION_TIMEOUT', 20), \
     let base_blocked = gate.with_extension("entered").is_file();
     drop(hold);
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while pg_spawnd::record_file::read_json(&path).unwrap()["status"] == "running" {
+    let failed = loop {
+        let record = pg_spawnd::record_file::read_json(&path).unwrap();
+        if !record["ended"].is_null() {
+            break record;
+        }
         assert!(
             std::time::Instant::now() < deadline,
             "fixture writer did not finish"
         );
         std::thread::sleep(Duration::from_millis(20));
+    };
+    let code = caller_status.and_then(|status| status.code());
+    assert_eq!(failed["status"], "refused", "{failed}");
+    assert!(failed["error"]
+        .as_str()
+        .unwrap()
+        .contains("exit status: 92"));
+    if wait {
+        let failure = failed["exit_code"].as_i64().unwrap() as i32;
+        assert_ne!(failure, 0);
+        assert_eq!(code, Some(failure), "{receipt}\n{diagnostics}");
+        assert_eq!(receipt["status"], "refused", "{receipt}");
+        assert_eq!(receipt["error"], failed["error"]);
+    } else {
+        assert_eq!(code, Some(0), "{receipt}\n{diagnostics}");
+        assert_eq!(receipt["status"], "running", "{receipt}");
+        assert_eq!(receipt["run_id"], saved["run_id"]);
+        assert_eq!(receipt["supervisor_pid"], saved["supervisor_pid"]);
+        assert_eq!(receipt["base_admitted"], true);
+        assert_eq!(saved["status"], "running", "{saved}");
+        assert!(saved["base_admitted"].is_null());
     }
-    assert!(
-        caller_status.is_some_and(|status| status.success()),
-        "{caller_status:?}: receipt status {}: {diagnostics}",
-        receipt["status"]
-    );
-    assert_eq!(receipt["status"], "queued", "{receipt}\n{diagnostics}");
-    assert_eq!(receipt["run_id"], saved["run_id"]);
-    assert_eq!(receipt["supervisor_pid"], saved["supervisor_pid"]);
-    assert_eq!(saved["status"], "running", "{saved}");
-    assert!(receipt["base_admitted"].is_null() && saved["base_admitted"].is_null());
     assert!(base_blocked);
     assert_eq!(std::fs::read_dir(state.join("runs")).unwrap().count(), 1);
     assert!(run.join("chain/admission.json").is_file());

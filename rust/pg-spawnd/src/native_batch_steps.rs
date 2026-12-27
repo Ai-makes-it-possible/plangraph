@@ -117,7 +117,7 @@ pub(crate) fn take_supervisor(state: &Path, path: &Path) -> Result<(), String> {
         path,
         &record,
         &owned,
-        crate::lane_admit::supervisor_cutoff(&record),
+        crate::lane_admit::supervisor_cutoff(&record)?,
     )
     .map_err(|error| match error.kind() {
         std::io::ErrorKind::TimedOut => pg_spawnd::lane_launch::ADMISSION_TIMEOUT.into(),
@@ -294,6 +294,12 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     let mut record = commands::read_record(&path)?;
     if record["status"] == "failed" && record["reason"] == crate::lane_admit::ABANDONED {
         return Err(crate::lane_admit::ABANDONED.into());
+    }
+    if record["status"] == "running"
+        && record["registration_starter_pid"].is_u64()
+        && crate::lane_admit::awaiting_supervisor(&record)
+    {
+        return Err("writer awaits its supervisor".into());
     }
     validate_identity(&request, &record, id, args, &path)?;
 
