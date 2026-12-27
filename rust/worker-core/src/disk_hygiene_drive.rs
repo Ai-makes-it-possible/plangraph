@@ -8,6 +8,7 @@ use crate::{
     disk_runtime,
 };
 use std::{
+    cell::Cell,
     collections::BTreeSet,
     fs::OpenOptions,
     io,
@@ -65,7 +66,8 @@ impl FinalProof {
                 if !file.metadata()?.is_file() {
                     return Err(io::Error::other("build lock is not a regular file"));
                 }
-                CacheLease::try_exclusive_file(file)?.ok_or_else(|| io::Error::other("leased"))
+                CacheLease::try_exclusive_file(file)?
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "leased"))
             })
             .collect()
     }
@@ -89,9 +91,13 @@ fn candidate(original: &Path, path: &Path, drive: &DriveLimits) -> io::Result<Ca
 }
 
 /// Require complete local process evidence and honor all visible references to the output.
-fn require_idle(rows: HygieneInventory, path: &Path) -> io::Result<()> {
-    rows.pressure_block(path)
-        .map_or(Ok(()), |reason| Err(io::Error::other(reason)))
+fn require_idle(rows: HygieneInventory, path: &Path, protected: &Cell<bool>) -> io::Result<()> {
+    if let Some(reason) = rows.pressure_block(path) {
+        // A known reference protects this target in ordinary cleanup as well.
+        protected.set(reason == "busy" || rows.blocks(path));
+        return Err(io::Error::other(reason));
+    }
+    Ok(())
 }
 
 /// Keep a whole target when a nested build directory still belongs to an active or protected run.
@@ -100,6 +106,7 @@ fn protect_nested_runs(
     root: &Path,
     state: &Path,
     end: Instant,
+    protected: &Cell<bool>,
 ) -> io::Result<()> {
     let policy = Policy::load()?;
     let runs = crate::sweep_runs::RunIndex::default();
@@ -119,6 +126,7 @@ fn protect_nested_runs(
         let owner =
             crate::sweep_runs::target_run_ownership_in(&runs, state, id, Some(end), &policy)?;
         if owner.active || owner.protected {
+            protected.set(true);
             return Err(io::Error::other(
                 "nested Cargo target belongs to an active or protected run",
             ));
@@ -127,7 +135,7 @@ fn protect_nested_runs(
     Ok(())
 }
 
-/// Credit each deletion and preserve the drive row when a follow-up sample fails.
+/// Credit each deletion and preserve the last good drive reading when a follow-up sample fails.
 #[allow(clippy::too_many_arguments)]
 fn reclaim_drive<'a>(
     drive: &DriveLimits,
@@ -155,14 +163,13 @@ fn reclaim_drive<'a>(
         handled,
     );
     let apply = !report.summary.dry_run;
+    let mut free = started;
     let result = (|| {
-        let mut free = started;
         for (_, item, recovery, linked) in ready {
             if !recovery && free >= limits.cleanup_free_bytes {
                 continue;
             }
             if Instant::now() >= end {
-                handled.insert(item.path.clone());
                 report.keep_boundary(item.scope, "run_budget");
                 continue;
             }
@@ -181,10 +188,9 @@ fn reclaim_drive<'a>(
                     continue;
                 }
             };
-            // A parked output and the replacement at its old name are independent.
-            handled.insert(item.path.clone());
             let measured = proof.measured_output().0;
             let mut removed = parked::Progress::default();
+            let protected = Cell::new(false);
             if let Err(error) = reclaim_one(
                 &item,
                 proof,
@@ -197,10 +203,15 @@ fn reclaim_drive<'a>(
                 protection,
                 before_unlink,
                 &mut removed,
+                &protected,
             ) {
                 report
                     .summary
                     .skip_failed(&item.scope, "pressure cleanup: ", &error);
+            }
+            // Recovery covers the parked leaf, so a replacement at the old name stays eligible.
+            if recovery || removed.parked || removed.complete || protected.get() {
+                handled.insert(item.path.clone());
             }
             let Some(credit) = removed.credit else {
                 continue;
@@ -239,11 +250,11 @@ fn reclaim_drive<'a>(
             );
             free = after?;
         }
-        Ok(if apply { free } else { started })
+        Ok(())
     })();
-    row.end_free_bytes = result.as_ref().ok().copied();
+    row.end_free_bytes = Some(if apply { free } else { started });
     report.outer_drives.push(row);
-    result.map(drop)
+    result
 }
 
 /// Rank whole outputs, leaving candidates outside the outer pressure rule for ordinary cleanup.
@@ -285,7 +296,9 @@ fn rank_pressure_targets<'a>(
                 report
                     .summary
                     .skip_failed(original, "pressure protection: ", &error);
-                handled.insert(path.to_path_buf());
+                if error.kind() != io::ErrorKind::TimedOut {
+                    handled.insert(path.to_path_buf());
+                }
                 continue;
             }
         }
@@ -300,7 +313,7 @@ fn rank_pressure_targets<'a>(
     ready
 }
 
-/// Revalidate under the target and build locks and report deletion independently of later errors.
+/// Revalidate under the locks and track shared protection separately from parking and deletion.
 #[allow(clippy::too_many_arguments)]
 fn reclaim_one(
     item: &Candidate,
@@ -314,19 +327,35 @@ fn reclaim_one(
     protection: &dyn Fn(&Candidate, Instant) -> io::Result<Option<&'static str>>,
     before_unlink: &dyn Fn() -> bool,
     removed: &mut parked::Progress,
+    protected: &Cell<bool>,
 ) -> io::Result<()> {
     let original = &item.scope;
     if crate::cargo_pool_trim::hygiene_slot_leased(original, state, true)? {
+        protected.set(true);
         return Err(io::Error::other("target lease record is active"));
     }
-    let locks = proof.build_locks()?;
-    protect_nested_runs(&proof, &item.path, state, end)?;
+    let locks = proof.build_locks().inspect_err(|error| {
+        if error.kind() == io::ErrorKind::WouldBlock {
+            protected.set(true);
+        }
+    })?;
+    protect_nested_runs(&proof, &item.path, state, end, protected)?;
     let check = |path: &Path| {
         disk_runtime::with_cleanup_fds(locks.iter().map(ExclusiveLease::file), || {
-            require_idle(inventory(end)?, path)
+            let rows = inventory(end).inspect_err(|error| {
+                if error.kind() != io::ErrorKind::TimedOut {
+                    protected.set(true);
+                }
+            })?;
+            require_idle(rows, path, protected)
         })
     };
-    if let Some(reason) = protection(item, end)? {
+    if let Some(reason) = protection(item, end).inspect_err(|error| {
+        if error.kind() != io::ErrorKind::TimedOut {
+            protected.set(true);
+        }
+    })? {
+        protected.set(true);
         return Err(io::Error::other(reason));
     }
     // For recovery use the parked path. A replacement at the original name is independent.
@@ -372,7 +401,7 @@ fn reclaim_one(
                         if let Some(reason) = protection(&moved, end)? {
                             return Err(io::Error::other(reason));
                         }
-                        protect_nested_runs(&proof, &item.path, state, end)?;
+                        protect_nested_runs(&proof, &item.path, state, end, protected)?;
                         check(path)
                     },
                 )

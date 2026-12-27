@@ -249,6 +249,7 @@ command and stops the approval report for that timer run. The pass uses GitHub
 authentication for each clone's origin and the shared observable Linux process
 inventory for local evidence. A usable inventory includes at least one working
 directory and complete evidence for the cleanup account's live processes.
+An empty inventory leaves writer output in place even when it claims completeness.
 The pass tolerates unreadable fields from recognized `(sd-pam)`, SSH session,
 and `ssh-agent` helpers. Other unreadable tasks of the account block cleanup
 with their PID and name. Readable references from every account protect output.

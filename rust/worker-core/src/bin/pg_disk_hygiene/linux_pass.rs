@@ -26,7 +26,7 @@ pub(super) fn execute_with(
     budget: &Budget<'_>,
     started: Duration,
     inventory: impl Fn(Instant) -> io::Result<HygieneInventory>,
-    sample: impl Fn(&Path) -> io::Result<disk_runtime::DiskSpace> + Send + 'static,
+    sample: impl Fn(&Path) -> io::Result<disk_runtime::DiskSpace> + Send + Sync + 'static,
     caches: impl FnOnce() -> io::Result<(Vec<PathBuf>, Vec<PathBuf>, Option<PathBuf>)>,
     build: (Vec<BuildRoot>, Vec<Sample>),
 ) -> io::Result<HygieneReport> {
@@ -232,7 +232,10 @@ pub(super) fn execute_with(
             space: &free,
         };
         let handled = targets.reclaim(&drives, &mut report, state, budget, &checks);
-        candidates.retain(|item| !handled.iter().any(|root| item.path.starts_with(root)));
+        candidates.retain(|item| {
+            !handled.iter().any(|root| item.path.starts_with(root))
+                && (apply || !report.summary.projected.covers(&item.path))
+        });
         if apply {
             report.sample_devices(&free);
         }

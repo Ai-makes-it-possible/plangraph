@@ -2,7 +2,10 @@
 use super::*;
 use crate::pressure_tests::support;
 use pg_worker_core::run::record_io;
-use std::{cell::Cell, os::unix::fs::MetadataExt};
+use std::{
+    os::unix::fs::MetadataExt,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+};
 
 const GIB: u64 = 1 << 30;
 
@@ -57,7 +60,7 @@ fn drive_pressure_handoff_and_final_samples_follow_cleanup() {
     configure_drive(&home, &repo, mount);
     let pins = fixture.path().join("pins.json");
     fs::write(&pins, "[]").unwrap();
-    for case in ["native", "parked", "floor_met"] {
+    for case in ["native", "parked", "floor_met", "pressure_refused"] {
         let root = tempfile::tempdir_in(mounted.path()).unwrap();
         let tree = root.path().join("checkout");
         support::git(
@@ -68,6 +71,7 @@ fn drive_pressure_handoff_and_final_samples_follow_cleanup() {
         let pressure = root.path().join("pressure-target");
         let (shared, parked_artifact) = match case {
             "parked" => (vec![ordinary.clone()], Some(park(&ordinary))),
+            "pressure_refused" => (vec![ordinary.clone()], None),
             "floor_met" => {
                 fs::create_dir(&pressure).unwrap();
                 fs::write(pressure.join("artifact"), [0x5a; 16384]).unwrap();
@@ -104,7 +108,17 @@ fn drive_pressure_handoff_and_final_samples_follow_cleanup() {
                 &[],
                 &Budget::new(Instant::now(), &Instant::now),
                 Duration::ZERO,
-                |_| Ok(HygieneInventory::default()),
+                |_| {
+                    if case == "pressure_refused" {
+                        let inventory = serde_json::json!({
+                            "version": 1, "cwds": [b"/"], "open_paths": [], "cargo_targets": [],
+                            "own_processes_complete": true, "unreadable_processes": {"17": "ssh-agent"},
+                        });
+                        HygieneInventory::decode(inventory.to_string().as_bytes())
+                    } else {
+                        Ok(HygieneInventory::default())
+                    }
+                },
                 move |path| {
                     let free = match case {
                         _ if !path.starts_with(mount) || !sampled_ordinary.exists() => 3 * GIB,
@@ -131,7 +145,33 @@ fn drive_pressure_handoff_and_final_samples_follow_cleanup() {
             assert!(kept.under(&ordinary) > 0, "{preview:?}");
             assert!(artifact.is_file() && ordinary.is_dir(), "{preview:?}");
         }
+        if case == "floor_met" {
+            let preview = run("--dry-run");
+            let action = format!("would-remove {} ", ordinary.display());
+            assert!(preview.summary.projected.covers(&ordinary), "{preview:?}");
+            assert_eq!(
+                preview
+                    .summary
+                    .actions
+                    .iter()
+                    .filter(|row| row.starts_with(&action))
+                    .count(),
+                1,
+                "{preview:?}"
+            );
+        }
         let mut report = run("--apply");
+        if case == "pressure_refused" {
+            assert!(
+                report
+                    .summary
+                    .skipped
+                    .iter()
+                    .any(|row| { row.contains("pressure cleanup: process_inventory_unreadable") }),
+                "{report:?}"
+            );
+            assert!(!ordinary.join("debug/output").exists(), "{report:?}");
+        }
         assert_eq!(ordinary.exists(), case == "floor_met", "{case}: {report:?}");
         assert!(!pressure.exists(), "{case}: {report:?}");
         assert!(
@@ -159,7 +199,7 @@ fn drive_pressure_handoff_and_final_samples_follow_cleanup() {
 /// Run a pass with a configured drive on a real mount and an injected sampler.
 fn drive_receipt_pass(
     pass_for: Duration,
-    sample: impl Fn(bool, Instant) -> io::Result<u64> + Send + 'static,
+    sample: impl Fn(bool, Instant) -> io::Result<u64> + Send + Sync + 'static,
     verify: impl FnOnce(HygieneReport, &Path, &Path),
 ) {
     if !support::isolated_test(|_| {}) {
@@ -222,11 +262,13 @@ fn drive_receipt_pass(
 
 #[test]
 fn drive_receipt_refreshes_after_the_initial_sample_fails() {
-    let sampled = Cell::new(false);
+    let sampled = AtomicBool::new(false);
     drive_receipt_pass(
         Duration::from_secs(30),
         move |outer, _| match outer {
-            true if !sampled.replace(true) => Err(io::Error::other("initial outer probe failed")),
+            true if !sampled.swap(true, Relaxed) => {
+                Err(io::Error::other("initial outer probe failed"))
+            }
             true => Ok(GIB / 2),
             false => Ok(3 * GIB),
         },
@@ -251,11 +293,11 @@ fn drive_receipt_refreshes_after_the_initial_sample_fails() {
 /// Expire the cleanup deadline inside the first configured outer-drive probe.
 #[test]
 fn drive_receipt_samples_after_the_cleanup_budget_expires() {
-    let outer_seen = Cell::new(false);
+    let outer_seen = AtomicBool::new(false);
     drive_receipt_pass(
         Duration::from_secs(2),
         move |outer, end| {
-            if outer && !outer_seen.replace(true) {
+            if outer && !outer_seen.swap(true, Relaxed) {
                 std::thread::sleep(end.saturating_duration_since(Instant::now()));
             }
             Ok(GIB)

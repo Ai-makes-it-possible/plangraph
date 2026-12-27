@@ -357,6 +357,7 @@ fn hand_writer_gate_refuses_empty_inventory_and_accepts_partial_replies() {
             "error",
             "empty",
             "empty-explicit",
+            "writer-empty-complete",
             "partial",
             "partial-incomplete",
             "writer-partial",
@@ -370,12 +371,16 @@ fn hand_writer_gate_refuses_empty_inventory_and_accepts_partial_replies() {
                 "open_paths": [],
                 "cargo_targets": [],
             });
-            if !matches!(case, "error" | "empty" | "empty-explicit") {
+            if !matches!(
+                case,
+                "error" | "empty" | "empty-explicit" | "writer-empty-complete"
+            ) {
                 reply["cwds"] = serde_json::json!([temp.path().as_os_str().as_encoded_bytes()]);
                 reply["unreadable_processes"] = serde_json::json!({ "17": "fixture" });
             }
             if !matches!(case, "empty" | "partial") {
-                reply["own_processes_complete"] = serde_json::json!(case == "writer-complete");
+                reply["own_processes_complete"] =
+                    serde_json::json!(matches!(case, "writer-complete" | "writer-empty-complete"));
                 reply["blocking_processes"] = if case == "writer-partial" {
                     serde_json::json!(["17"])
                 } else {
@@ -416,7 +421,7 @@ fn hand_writer_gate_refuses_empty_inventory_and_accepts_partial_replies() {
     fs::create_dir_all(&site).unwrap();
     let settings = site.join("hand-writer-reaper.env");
     match case.as_str() {
-        "writer-partial" | "writer-complete" => {
+        "writer-partial" | "writer-complete" | "writer-empty-complete" => {
             fs::write(
                 &settings,
                 format!(
@@ -456,6 +461,7 @@ fn hand_writer_gate_refuses_empty_inventory_and_accepts_partial_replies() {
         "writer-partial" => {
             "process inventory unavailable: process_inventory_unreadable: PID 17 (fixture)"
         }
+        "writer-empty-complete" => "process inventory unavailable: process_inventory_unreadable",
         "partial" | "partial-incomplete" | "writer-complete" => {
             assert!(!target.exists(), "{report:?}");
             assert!(clone.is_dir(), "{report:?}");

@@ -1,5 +1,9 @@
 use super::{tests::slot, *};
-use std::{fs, time::Duration};
+use std::{
+    fs,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    time::Duration,
+};
 
 #[test]
 fn execute_with_caps_legacy_review_target_oldest_first_and_respects_its_lease() {
@@ -193,7 +197,7 @@ fn fourth_pass_ranks_ordinary_variants_by_size_and_legacy_variants_by_age() {
         "--apply",
     ]
     .map(str::to_owned);
-    let aged = std::cell::Cell::new(false);
+    let aged = AtomicBool::new(false);
     let start = Instant::now();
     let clock = || start;
     let mut budget = Budget::new(start, &clock);
@@ -216,7 +220,7 @@ fn fourth_pass_ranks_ordinary_variants_by_size_and_legacy_variants_by_age() {
         |_| Ok(HygieneInventory::default()),
         move |_| {
             let [legacy_first, legacy_small, legacy_large] = &sample_paths;
-            if !legacy_first.exists() && !aged.replace(true) {
+            if !legacy_first.exists() && !aged.swap(true, Relaxed) {
                 // Pass three freed the only eligible legacy unit. Publish two
                 // more for the same refresh that discovers the ordinary units.
                 age_unit(legacy_small, 10000);

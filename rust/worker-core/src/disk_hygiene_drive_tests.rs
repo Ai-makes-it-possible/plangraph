@@ -183,7 +183,12 @@ fn review_largest_first_stops_and_logs_measured_space_at_floor() {
             &mut handled,
         )
         .unwrap();
-        assert_eq!(handled, BTreeSet::from([large.clone()]));
+        if preview {
+            assert!(handled.is_empty(), "{handled:?}");
+            assert!(report.summary.projected.covers(&large));
+        } else {
+            assert_eq!(handled, BTreeSet::from([large.clone()]));
+        }
         report
     };
     let mut preview = run(true);
@@ -206,7 +211,7 @@ fn review_largest_first_stops_and_logs_measured_space_at_floor() {
     assert!(!report.summary.alarm, "{report:?}");
 }
 
-/// A failed reading after removal leaves the drive's credit in the receipt.
+/// A failed reading after removal leaves the drive's credit and last reading in the receipt.
 #[test]
 fn review_failed_final_sample_preserves_drive_credit() {
     let fixture = tempfile::tempdir().unwrap();
@@ -247,7 +252,7 @@ fn review_failed_final_sample_preserves_drive_credit() {
         panic!("{report:?}");
     };
     assert_eq!(row.start_free_bytes, Some(7));
-    assert_eq!(row.end_free_bytes, None);
+    assert_eq!(row.end_free_bytes, Some(7));
     assert_eq!(row.freed_bytes, report.summary.freed_bytes);
     assert!(report.summary.actions[0].contains("outer_free_after=unavailable"));
 }

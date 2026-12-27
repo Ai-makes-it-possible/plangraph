@@ -10,7 +10,10 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
-    sync::mpsc::{self, RecvTimeoutError},
+    sync::{
+        mpsc::{self, RecvTimeoutError},
+        Arc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -72,53 +75,56 @@ pub(super) fn read_space(
     Ok(free)
 }
 
-/// Sample all configured outer volumes within one window reserved for final reads.
+/// Sample outer volumes independently within one window reserved for final reads.
 pub fn sample_final(
     drives: &[DriveLimits],
     report: &mut HygieneReport,
     deadline: Instant,
-    sample: impl Fn(&Path) -> io::Result<u64> + Send + 'static,
+    sample: impl Fn(&Path) -> io::Result<u64> + Send + Sync + 'static,
 ) {
     if drives.is_empty() {
         return;
     }
     let end = deadline.min(Instant::now() + SPACE_PROBE_FOR);
     let (send, receive) = mpsc::channel();
-    let work = drives.to_vec();
-    // Filesystem calls can block in the kernel. Only the worker waits for those calls.
-    let worker = thread::Builder::new()
-        .name("hygiene-final-space".into())
-        .spawn(move || {
-            for drive in work {
-                if Instant::now() >= end {
-                    break;
+    let sample = Arc::new(sample);
+    let mut readings: Vec<_> = drives.iter().map(|_| None).collect();
+    // A filesystem read can block in the kernel, so each drive has a separate worker.
+    for (index, drive) in drives.iter().cloned().enumerate() {
+        if Instant::now() >= end {
+            break;
+        }
+        let send = send.clone();
+        let sample = Arc::clone(&sample);
+        if let Err(error) = thread::Builder::new()
+            .name("hygiene-final-space".into())
+            .spawn(move || {
+                let reading = drive.sample_volume(end, &*sample);
+                if Instant::now() < end {
+                    let _ = send.send((index, reading));
                 }
-                let reading = drive.sample_volume(end, &sample);
-                if Instant::now() >= end || send.send(reading).is_err() {
-                    break;
-                }
+            })
+        {
+            readings[index] = Some(Err(error));
+        }
+    }
+    drop(send);
+    let missing = loop {
+        match receive.recv_timeout(end.saturating_duration_since(Instant::now())) {
+            Ok((index, reading)) => readings[index] = Some(reading),
+            Err(RecvTimeoutError::Disconnected) if Instant::now() < end => {
+                break io::ErrorKind::BrokenPipe;
             }
-        });
-    for drive in drives {
-        let measured = match &worker {
-            Ok(_) => match receive.recv_timeout(end.saturating_duration_since(Instant::now())) {
-                Ok(reading) => reading,
-                Err(RecvTimeoutError::Timeout) => Err(io::ErrorKind::TimedOut.into()),
-                Err(RecvTimeoutError::Disconnected) if Instant::now() >= end => {
-                    Err(io::ErrorKind::TimedOut.into())
-                }
-                Err(RecvTimeoutError::Disconnected) => {
-                    Err(io::Error::other("outer volume sampler stopped"))
-                }
-            },
-            Err(error) => Err(io::Error::new(error.kind(), error.to_string())),
-        };
-        drive.record_final(report, measured);
+            Err(_) => break io::ErrorKind::TimedOut,
+        }
+    };
+    for (drive, reading) in drives.iter().zip(readings) {
+        drive.record_final(report, reading.unwrap_or_else(|| Err(missing.into())));
     }
 }
 
 impl DriveLimits {
-    /// Update the final reading and retain earlier accounting for this mount.
+    /// Update the final reading and retain the last valid sample when the probe times out.
     fn record_final(&self, report: &mut HygieneReport, measured: io::Result<(u64, u64)>) {
         let row = report
             .outer_drives
@@ -143,13 +149,15 @@ impl DriveLimits {
                 return;
             }
         };
-        row.observe(
-            result.as_ref().ok().copied(),
-            std::time::UNIX_EPOCH
-                .elapsed()
-                .unwrap_or_default()
-                .as_secs(),
-        );
+        if !matches!(&result, Err(error) if error.kind() == io::ErrorKind::TimedOut) {
+            row.observe(
+                result.as_ref().ok().copied(),
+                std::time::UNIX_EPOCH
+                    .elapsed()
+                    .unwrap_or_default()
+                    .as_secs(),
+            );
+        }
         let device = row.device;
         if let Err(error) = result {
             self.record_sample_failure(report, Some(device), error);
@@ -221,11 +229,10 @@ impl DriveLimits {
         device: Option<u64>,
         error: io::Error,
     ) {
+        report.summary.alarm = true;
         let reason = if error.kind() == io::ErrorKind::TimedOut {
-            report.budget_exhausted = true;
             "drive_size_not_sampled"
         } else {
-            report.summary.alarm = true;
             report
                 .summary
                 .error
@@ -303,7 +310,8 @@ mod tests {
         );
         let receipt = fs::read(state.path().join("disk-hygiene.json")).unwrap();
         let receipt: serde_json::Value = serde_json::from_slice(&receipt).unwrap();
-        assert_eq!(receipt["partial"], true);
+        assert_eq!(receipt["partial"], false);
+        assert_eq!(receipt["alarm"], true);
         assert_eq!(receipt["error"], serde_json::Value::Null);
         for drive in &drives {
             assert!(receipt["kept"].as_array().unwrap().iter().any(|row| {
@@ -314,6 +322,71 @@ mod tests {
         assert!(report
             .outer_drives
             .iter()
-            .all(|row| row.end_free_bytes.is_none()));
+            .all(|row| row.end_free_bytes == Some(10)));
+    }
+
+    /// A stalled first probe cannot hide later samples, earlier pressure, or zero progress.
+    #[test]
+    fn final_probes_keep_mount_readings_and_zero_progress_when_one_stalls() {
+        let drives = ["/dev", "/proc", "/sys"].map(|mount| DriveLimits {
+            mount: mount.into(),
+            backing: None,
+            alarm: Some(20),
+            cleanup: Some(30),
+        });
+        let [slow, middle, fast] = &drives;
+        let device = slow.device().unwrap();
+        let mut report = HygieneReport::new(Duration::ZERO, false);
+        report.outer_drive_mounts = drives.iter().map(|drive| drive.mount.clone()).collect();
+        let mut row = Device::new(device, slow.mount.clone(), Some(5), slow.thresholds());
+        row.end_free_bytes = Some(7);
+        report.outer_drives.push(row);
+        let mut inner = Device::new(device, slow.mount.clone(), Some(4), slow.thresholds());
+        inner.end_free_bytes = Some(4);
+        report.devices.insert(device, inner);
+
+        sample_final(
+            &drives,
+            &mut report,
+            Instant::now() + Duration::from_secs(1),
+            |path| match path.to_str().unwrap() {
+                "/dev" => {
+                    thread::sleep(SPACE_PROBE_FOR + Duration::from_secs(1));
+                    Ok(99)
+                }
+                "/proc" => {
+                    thread::sleep(Duration::from_millis(50));
+                    Ok(31)
+                }
+                "/sys" => Ok(43),
+                mount => panic!("unexpected mount {mount}"),
+            },
+        );
+        for (drive, free) in [(middle, 31), (fast, 43), (slow, 7)] {
+            let row = report
+                .outer_drives
+                .iter()
+                .find(|row| row.mount == drive.mount)
+                .unwrap();
+            assert_eq!(row.device, drive.device().unwrap());
+            assert_eq!(row.end_free_bytes, Some(free), "{}", drive.mount.display());
+        }
+        assert!(report.summary.alarm, "{report:?}");
+        assert_eq!(report.kept.len(), 1, "{report:?}");
+        assert_eq!(report.kept[0].path, slow.mount);
+        assert_eq!(report.kept[0].reason, "drive_size_not_sampled");
+        let alerts = report.pressure_events();
+        assert!(
+            alerts.iter().any(|alert| {
+                alert["outer_drive"] == true
+                    && alert["mount"] == "/dev"
+                    && alert["end_free_bytes"] == 7
+            }),
+            "{alerts:?}"
+        );
+        assert_eq!(
+            report.summary.error.as_deref(),
+            Some("disk hygiene zero progress on /dev")
+        );
     }
 }

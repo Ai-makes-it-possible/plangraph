@@ -67,7 +67,8 @@ slots whose original names are vacant when the pool directory is at or below a
 configured mount. A parking discovery fault is reported against the affected pool.
 Untouched targets stay eligible for ordinary cleanup and pool-cap checks,
 including replacements at the original names of recovered parked targets and
-owned build artifacts whose enclosing target could not be measured.
+owned build artifacts whose enclosing target failed pressure-specific checks.
+Ordinary cleanup applies its own process and ownership checks to those artifacts.
 Ordinary cleanup uses fresh inner free-space readings after pressure cleanup.
 If a configured shared target is a symlink, cleanup frees the parked files
 before creating an empty destination. A failed allocation leaves a receipt
@@ -78,10 +79,11 @@ before and after. A `partially-removed` action credits successful unlinks when
 output remains parked for recovery. The outer and inner rows show this progress,
 and the pass total counts it once. A preview accounts for the parked path and
 its replacement separately. After cleanup, both filesystems are sampled again
-for the receipt and pressure alerts. All final outer probes share up to three
-seconds, capped at half the watchdog grace after the cleanup deadline. The
-normal receipt marks each missed reading as `drive_size_not_sampled`. A failed
-final sample reports free space as unavailable while preserving deletion credit.
+for the receipt and pressure alerts. Final outer probes run independently within
+a shared window of up to three seconds, capped at half the watchdog grace after
+the cleanup deadline. The receipt raises an alarm for each missed reading with
+`drive_size_not_sampled` and retains the last valid reading for space alerts.
+A final probe timeout leaves the cleanup's progress and completion result intact.
 Outer-drive alarms are queued separately for each configured mount. Kept paths and cleanup targets
 belong to their innermost configured mount, including on a shared device.
 

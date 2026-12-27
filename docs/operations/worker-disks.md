@@ -157,10 +157,10 @@ recover parked Cargo pool slots beneath it. Pressure discovery reads parking
 folders only for pools at or below a configured mount and reports a parking fault
 against its pool while continuing discovery. Interrupted deletion and failed
 link repair preserve the credit for successful unlinks. Ordinary cleanup starts
-with fresh inner-device readings after drive pressure cleanup. The receipt and
-alarms use the inner and outer readings taken after the final cleanup stage.
-Final outer-drive reads share one deadline so a slow volume leaves time to
-publish the normal receipt. The receipt names mounts without a timely reading.
+with fresh inner-device readings and can reconsider targets that failed
+pressure-specific checks. Final outer-drive reads run independently under one
+deadline. The receipt raises an alarm and names each mount that timed out, and
+any earlier valid reading for that mount still informs its free-space alert.
 
 ### Build admission holds
 

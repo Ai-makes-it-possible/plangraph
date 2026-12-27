@@ -7,4 +7,5 @@
 - Disk hygiene refreshes inner free space before ordinary cleanup and samples both filesystems after the last cleanup stage. Receipts distinguish partial deletion, attribute progress to both device rows, and project parked output and its replacement separately. Host-sync reports receipt publication failures alongside writer settings errors.
 - Disk hygiene skips pressure parking folders outside configured mounts so an unsafe folder there cannot interrupt discovery for configured drives.
 - Pressure parking faults stay local to their pool. Ordinary cleanup can still consider untouched targets. An interrupted removal credits successful unlinks and preserves the drive row if the final space sample fails.
+- Final outer-drive probes run independently within the receipt deadline. A timeout raises an alarm and retains the last reading without masking zero cleanup progress. Ordinary cleanup can reconsider targets refused by pressure-only checks.
 - Final outer-drive samples share one deadline so slow drives are marked as unsampled in the normal disk hygiene receipt.

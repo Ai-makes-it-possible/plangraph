@@ -122,10 +122,11 @@ pub(super) fn remove(
     )
 }
 
-/// Track successful unlinks and whether the root itself was removed.
+/// Track the output's parking state and successful unlinks.
 #[derive(Default)]
 pub(super) struct Progress {
     pub(super) credit: Option<u64>,
+    pub(super) parked: bool,
     pub(super) complete: bool,
 }
 
@@ -172,6 +173,7 @@ fn remove_with(
         require_location(&slot, &slot_path)?;
         in_time(Some(end))?;
         rename(&parent, leaf, &slot, parked)?;
+        progress.parked = true;
         parent.sync_all()?;
         slot.sync_all()?;
         (file, receipt)
@@ -200,6 +202,7 @@ fn remove_with(
                     "{reason}; parked output retained: {error}"
                 )));
             }
+            progress.parked = false;
         }
         return Err(reason);
     }
@@ -227,6 +230,7 @@ fn remove_with(
     checked_directory(&slot, parked, id)?;
     unlink(&slot, parked, libc::AT_REMOVEDIR)?;
     credit(root_bytes);
+    progress.parked = false;
     progress.complete = true;
     fs::remove_file(descriptor_path(&slot).join(RECEIPT))
 }
