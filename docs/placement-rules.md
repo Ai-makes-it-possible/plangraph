@@ -36,8 +36,10 @@ The overflow routing file supplies `hosts`, the `public_repos` allowlist and
 the orchestration thresholds below; legacy local limit overrides are ignored. A repository absent from the allowlist
 queues without copying. Repository identity is the Git common directory, so a
 linked worktree at any depth of a public checkout is public. The live seat chooser
-probes the registered checkout the SSH launch will enter. If it cannot identify
-that checkout, it probes the worker's registered work root when available.
+probes the registered checkout for a card that names it. For an unnamed remote
+seat, it uses the destination's managed work-root selection and leaves an
+unknown work disk to destination admission. An empty, failed or timed-out
+registered checkout lookup refuses that target before placement tries the next one.
 Exhausted targets produce per-host safe refusal reasons.
 A controller listing no development role or with zero run capacity does not take a
 development role while any connected worker admits one; when every worker

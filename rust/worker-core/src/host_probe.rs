@@ -11,6 +11,7 @@ mod placement;
 pub enum ProbeVolumes<'a> {
     Configured,
     Checkout(&'a std::path::Path),
+    SeatWorkRoot,
     ResourcesOnly,
 }
 
@@ -94,6 +95,9 @@ pub struct HostProbe {
     pub cargo_drive: Option<String>,
     #[serde(default)]
     pub work_floor_bytes: Option<u64>,
+    /// A measured selection failure under the destination's work-root policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_disk_refusal: Option<String>,
     #[serde(default)]
     pub writers_running: Option<u64>,
     #[serde(default)]
@@ -342,6 +346,7 @@ fn with_capacity(
         work_drive: None,
         cargo_drive: None,
         work_floor_bytes: None,
+        work_disk_refusal: None,
         writers_running: None,
         writer_places: None,
         windows_free_mb: None,

@@ -478,6 +478,9 @@ The probe measures free RAM, CPU and I/O pressure separately, running native
 writers, and free bytes on the selected worktree and Cargo volumes. Existing
 session checkouts use the filesystem that contains their working directory.
 Seat and session probes use the caller's registry and any pinned checkout.
+For an unnamed remote seat, the probe previews the destination's
+`host work-disk` selection. The destination checks work disk during admission
+when the probe cannot identify a volume or confirm a policy shortfall.
 The CPU gate uses one-minute load per core and checks CPU pressure when
 available. Host I/O pressure of 40 percent triggers a disk-busy refusal. A
 writer's default load ceiling is 0.85. Host profiles can tighten it with
@@ -489,8 +492,8 @@ cap is configured once in the host profile. Local and SSH probes count runs in t
 `state_dir` unless `PLANGRAPH_SPAWN_STATE` overrides it. Placement receipts,
 reservations and readiness still use the coordinator's state directory.
 
-An SSH probe has five seconds to reply. Older probes that omit the work
-volume are refused. Receive time governs the 120-second reading lifetime,
+An SSH probe has five seconds to reply. Placement paths that require a measured
+work volume refuse older replies that omit it. Receive time governs the 120-second reading lifetime,
 source clocks must be within 30 seconds, and capability evidence expires
 after 300 seconds. Within a placement tier, admitted candidates are ordered
 by RAM headroom, measured load per core, and work-disk headroom. With no

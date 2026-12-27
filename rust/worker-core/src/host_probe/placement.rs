@@ -64,19 +64,36 @@ impl HostProbe {
         } else {
             drive_environment()
         };
-        if let ProbeVolumes::Checkout(path) = volumes {
-            self.read_checkout(path);
-        } else {
-            self.read_configured_work_disk(unbuilt, checkout, &drive_environment);
-        }
         let lookup = |key: &str| {
             std::env::var_os(key).or_else(|| drive_environment.get(key).map(Into::into))
         };
+        match volumes {
+            ProbeVolumes::Checkout(path) => self.read_checkout(path),
+            ProbeVolumes::SeatWorkRoot => self.read_seat_work_disk(&lookup),
+            _ => self.read_configured_work_disk(unbuilt, checkout, &drive_environment),
+        }
         if let Ok(Some(build)) = writer_start::preview_build(&lookup, unbuilt, &self.host_id) {
             if let Some(mount) = build.mount {
                 self.cargo_drive = Some(mount.to_string_lossy().into_owned());
                 self.cargo_free_bytes = build.free_bytes;
             }
+        }
+    }
+
+    /// Measure the managed seat work root and report a confirmed policy shortfall.
+    fn read_seat_work_disk(&mut self, lookup: &impl Fn(&str) -> Option<std::ffi::OsString>) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        match work_disks::preview_worktree_disk(lookup, |mount| {
+            work_disks::mounted_space_before(mount, Some(deadline), None)
+        }) {
+            Ok(Some((root, space))) => {
+                self.work_drive = Some(root.to_string_lossy().into_owned());
+                self.work_free_bytes = Some(space.free);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::StorageFull => {
+                self.work_disk_refusal = Some(format!("work disk: {error}"));
+            }
+            _ => {}
         }
     }
 

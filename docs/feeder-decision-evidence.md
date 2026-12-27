@@ -49,8 +49,9 @@ readiness measurement is newest. Only single-component names are used to open
 readiness and fleet files.
 The request seeds memory from the largest configured writer warmup across the
 roster, with a 4 GiB default. Readers learn demand from completed native runs.
-The shared chooser ranks and explains every supplied candidate. The automatic
-spawner decision journal waits up to one second for concurrent appends, rotates
+The shared chooser ranks and explains every supplied candidate. Seat decisions
+record when the destination will check the work disk. The automatic spawner
+decision journal waits up to one second for concurrent appends, rotates
 at 4 MiB and keeps one previous segment. The record
 also lists registered writer hosts without readings. An available request
 limits proposals to the ranked winner and refuses when no candidate qualifies.

@@ -295,6 +295,7 @@ impl Readings<'_> {
             psi_cpu_avg10: None,
             psi_io_avg10: None,
             work_free_bytes: None,
+            defer_work_disk: false,
             cargo_free_bytes: None,
             cargo_slots_free: None,
             work_drive: None,
@@ -338,6 +339,11 @@ impl Readings<'_> {
             reading.work_drive.clone_from(&probe.work_drive);
             reading.cargo_drive.clone_from(&probe.cargo_drive);
             reading.work_floor_bytes = probe.work_floor_bytes;
+            if let Some(refusal) = &probe.work_disk_refusal {
+                reading
+                    .readiness_refusal
+                    .get_or_insert_with(|| refusal.clone());
+            }
             reading.writers_running = probe.writers_running;
             reading.writer_places = probe.writer_places;
         }

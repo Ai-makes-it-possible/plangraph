@@ -57,6 +57,7 @@ fn dry_feed_uses_three_collected_hosts_and_refuses_unknown_readings() {
                 work_drive: None,
                 cargo_drive: None,
                 work_floor_bytes: None,
+                work_disk_refusal: None,
                 writers_running: None,
                 writer_places: None,
                 windows_free_mb: None,

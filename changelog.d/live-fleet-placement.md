@@ -4,3 +4,4 @@
 - Check configured load and disk limits and live native writer places. Keep the controller in the fallback tier and recheck placement when the existing admission queue wakes.
 - Resolve host-run work directories and relative Cargo targets on the destination before attaching the worktree. Measure the launch volumes there. Hold the Cargo target across its commands and report the holder when admission waits.
 - Require a registry when a forwarded session rechecks placement, and count the origin choice once in the placement journal. Seat placement probes the worker's registered checkout and uses fresh writer counts.
+- Preview the destination's managed work-root selection for unnamed seats, and try the next target when the registered checkout lookup fails.

@@ -297,37 +297,48 @@ fn choose(
         }
     }
     let fleet = live::Fleet::new(state, registry, &candidates);
-    let source = request.card["diff_ref"]["repo"]
-        .as_str()
-        .filter(|repo| !repo.is_empty())
-        .or_else(|| request.card["repo"].as_str())
-        .or_else(|| request.checkout.as_deref().and_then(Path::to_str));
-    let checkouts: Vec<_> = candidates
-        .iter()
-        .map(|entry| {
-            let host = entry.host;
-            let default = host.repo("plangraph");
-            if host.id == local.id {
-                return request.checkout.as_deref();
-            }
-            registered_checkout(
-                source,
-                default.map(|repo| repo.root.as_str()),
-                &request.remotes.limits["public_repo_ids"],
-                |id| host.repo(id).map(|repo| repo.root.as_str()),
-            )
-            .or_else(|| default.map(|repo| repo.worktrees_root.as_str()))
-            .map(Path::new)
-        })
-        .collect();
+    let source = [
+        request.card["diff_ref"]["repo"].as_str(),
+        request.card["repo"].as_str(),
+        request.checkout.as_deref().and_then(Path::to_str),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|repo| !repo.is_empty());
     let mut input = fleet
         .read_with_volumes(
-            |index| checkouts[index].map_or(ProbeVolumes::Configured, ProbeVolumes::Checkout),
+            |index| {
+                let host = candidates[index].host;
+                if host.id == local.id {
+                    return request
+                        .checkout
+                        .as_deref()
+                        .map_or(ProbeVolumes::Configured, ProbeVolumes::Checkout);
+                }
+                if source.is_none() {
+                    return ProbeVolumes::SeatWorkRoot;
+                }
+                registered_checkout(
+                    source,
+                    None,
+                    &request.remotes.limits["public_repo_ids"],
+                    |id| host.repo(id).map(|repo| repo.root.as_str()),
+                )
+                .or_else(|| {
+                    host.repo("plangraph")
+                        .map(|repo| repo.worktrees_root.as_str())
+                })
+                .map_or(ProbeVolumes::Configured, |path| {
+                    ProbeVolumes::Checkout(Path::new(path))
+                })
+            },
             |id, volumes| live::local_probe(id, volumes, registry_path),
         )
         .map_err(|e| e.to_string())?
         .request(class);
     for reading in &mut input.hosts {
+        reading.defer_work_disk =
+            source.is_none() && reading.host != local.id && reading.work_free_bytes.is_none();
         // The registry's local ramp may cover a controller's last-resort work.
         if request.remote_first
             && reading.host == local.id

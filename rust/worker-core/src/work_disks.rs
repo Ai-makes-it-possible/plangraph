@@ -24,7 +24,7 @@ pub use placement::{
     below_high_water, checkout_tempdir, profile_worktree_disk, repository_directory,
     repository_directory_with_probe,
 };
-pub(crate) use placement::{placement_space, resolve_worktree};
+pub(crate) use placement::{placement_space, preview_worktree_disk, resolve_worktree};
 pub use reading::{manager_drive_variables, next_writer_drive, DriveReading, DRIVE_VARIABLES};
 #[cfg(windows)]
 mod windows;

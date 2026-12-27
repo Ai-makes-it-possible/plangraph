@@ -163,7 +163,7 @@ fn resources(
     if let Some(reason) = &host.readiness_refusal {
         return Err(reason.clone());
     }
-    if host.live && host.work_free_bytes.is_none() {
+    if host.live && host.work_free_bytes.is_none() && !host.defer_work_disk {
         return Err("unknown: work disk free bytes".into());
     }
     host.capabilities
@@ -231,15 +231,23 @@ fn resources(
     }
     host.require_swap_headroom()?;
     let host_disk_floor = host.min_free_gb.unwrap_or(0).saturating_mul(1 << 30);
-    let work = disk_headroom(
-        host.work_free_bytes,
-        policy
-            .work_floor_bytes
-            .max(host.work_floor_bytes.unwrap_or(0))
-            .max(host_disk_floor),
-        "work",
-        host.work_drive.as_deref(),
-    )?;
+    let (work, work_detail) = if host.defer_work_disk {
+        (0, "work disk deferred to destination admission".into())
+    } else {
+        let work = disk_headroom(
+            host.work_free_bytes,
+            policy
+                .work_floor_bytes
+                .max(host.work_floor_bytes.unwrap_or(0))
+                .max(host_disk_floor),
+            "work",
+            host.work_drive.as_deref(),
+        )?;
+        (
+            work,
+            format!("work free {} bytes", host.work_free_bytes.unwrap()),
+        )
+    };
     // Older frozen writer requests did not require a Cargo reading. Live writer starts do.
     if class.builds() || class.needs_cargo() && (host.live || host.cargo_free_bytes.is_some()) {
         if host.cargo_slots_free == Some(0)
@@ -266,9 +274,8 @@ fn resources(
         behind,
         free_mb: available,
         detail: format!(
-            "admitted: {headroom} MiB after demand; {}; work free {} bytes{lag}",
-            cpu.description,
-            host.work_free_bytes.unwrap()
+            "admitted: {headroom} MiB after demand; {}; {work_detail}{lag}",
+            cpu.description
         ),
     })
 }

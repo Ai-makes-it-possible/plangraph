@@ -24,6 +24,7 @@ fn fixture_probe(id: &str, _: ProbeVolumes<'_>) -> Result<HostProbe, HostProbeEr
         work_drive: None,
         cargo_drive: None,
         work_floor_bytes: None,
+        work_disk_refusal: None,
         writers_running: None,
         writer_places: None,
         windows_free_mb: None,

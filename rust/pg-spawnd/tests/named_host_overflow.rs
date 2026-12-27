@@ -204,6 +204,12 @@ fn automatic_overflow_entry_points_retry_with_placement_on() {
     run_entry_fixture("automatic");
 }
 
+/// A failed checkout command refuses only the selected destination.
+#[test]
+fn seat_admission_retries_checkout_command_failures() {
+    run_entry_fixture("checkout");
+}
+
 const ENTRY_FIXTURE: &str = r##"
 import asyncio, io, json, os, shlex, subprocess, sys
 from contextlib import ExitStack, redirect_stdout
@@ -225,11 +231,21 @@ active = {'hosts': [{'name': name} for name in names]}
 policy.write_text(json.dumps(active))
 hosts = {name: dict(ssh=name, repo='/fixture/repo', spawner_src='/fixture/src') for name in names}
 calls = []
+checkout_calls = []
+checkout_failure = None
 real_run = subprocess.run
 def transport(argv, **kwargs):
     if argv[0] == 'scp':
         return subprocess.CompletedProcess(argv, 0, '')
     if argv[0] != 'ssh':
+        if argv[1:] == ['native-writer-policy', 'seat-checkout']:
+            host, *_ = json.loads(kwargs['input'])
+            checkout_calls.append(host['ssh'])
+            if host['ssh'] == names[0]:
+                if checkout_failure == 'timeout':
+                    raise subprocess.TimeoutExpired(argv, kwargs['timeout'])
+                if checkout_failure == 'exit':
+                    raise subprocess.CalledProcessError(1, argv)
         if Path(argv[0]).name == 'pg-spawnd':
             assert case != 'automatic', argv
         return real_run(argv, **kwargs)
@@ -278,7 +294,7 @@ async def mcp():
         assert 'result' in await request(host=names[1])
         assert send.await_count == 2
 
-def automatic():
+def automatic(checkout=False):
     # Keep both production retry loops and the transport implementation. Stub host resources
     # and SSH/SCP, so the first selected target fails before launch and the second succeeds.
     ready = {name: dict(ssh=name, ok=True, fresh=True, live_runs=0, mem_available_mb=9000-i,
@@ -293,28 +309,55 @@ def automatic():
     }
     (root / 'card').write_text('{}')
     (root / 'prompt').write_text('fixture')
+    card = {}
+    if checkout:
+        card = {'repo': str(root)}
+        for name, host in hosts.items():
+            host.update(registry=True, public_repo_ids={'fixture': str(root)},
+                        repos={'fixture': '/fixture/checkout'} if name == names[1] else {})
+        match['placement_config'] = lambda *_: {'hosts': hosts, 'public_repo_ids': {'fixture': str(root)}}
     with ExitStack() as stack:
         for name, value in match.items():
             stack.enter_context(patch.object(overflow, name, value))
         stack.enter_context(patch.object(seat_spawn, 'resources', lambda *_: (0, 1000)))
         stack.enter_context(patch.object(host_ready, 'local_disk_admission', return_value=(None, None)))
         stdout = stack.enter_context(redirect_stdout(io.StringIO()))
-        assert overflow.main(['spawn', '--repo', str(root), '--card', str(root/'card'),
-                              '--prompt', str(root/'prompt'), '--state', str(root/'state'),
-                              '--leg', 'fixture-leg']) == 0
-        assert json.loads(stdout.getvalue())['host'] == names[1]
-        assert calls == list(names), calls
-        calls.clear()
+        if checkout:
+            if checkout_failure == 'missing':
+                lookup = real_run([installed, 'native-writer-policy', 'seat-checkout'],
+                                  input=json.dumps([hosts[names[0]], str(root)]),
+                                  capture_output=True, text=True, check=True)
+                assert lookup.stdout.strip() == 'null', lookup
+            try:
+                overflow.remote_spawn(names[0], hosts[names[0]], card, 'fixture', [], automatic=True)
+            except overflow.RemoteRefusal:
+                assert not calls, calls
+            else:
+                raise AssertionError('checkout failure was not refused')
+            checkout_calls.clear()
+        else:
+            assert overflow.main(['spawn', '--repo', str(root), '--card', str(root/'card'),
+                                  '--prompt', str(root/'prompt'), '--state', str(root/'state'),
+                                  '--leg', 'fixture-leg']) == 0
+            assert json.loads(stdout.getvalue())['host'] == names[1]
+            assert calls == list(names), calls
+            calls.clear()
         record = seat_spawn.admit(SpawnService(state=root/'seat-state'),
-                                  dict(prompt='fixture', leg='fixture-leg'), card={})
+                                  dict(prompt='fixture', leg='fixture-leg'), card=card)
         assert record['host'] == names[1], record
-        assert calls == list(names), calls
+        assert calls == ([names[1]] if checkout else list(names)), calls
 
 with patch.object(subprocess, 'run', transport):
     if case == 'mcp':
         asyncio.run(mcp())
     elif case == 'automatic':
         automatic()
+    elif case == 'checkout':
+        for checkout_failure in ('timeout', 'exit', 'missing'):
+            calls.clear()
+            checkout_calls.clear()
+            automatic(checkout=True)
+            assert checkout_calls == list(names), checkout_calls
     elif case == 'explicit':
         denied('placement is on')
         policy.write_text('{"hosts":[]}')

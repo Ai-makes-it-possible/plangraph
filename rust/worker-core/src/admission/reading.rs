@@ -51,6 +51,9 @@ pub struct HostReading {
     #[serde(default)]
     pub psi_io_avg10: Option<f64>,
     pub work_free_bytes: Option<u64>,
+    /// The destination will measure the unnamed seat's work disk during admission.
+    #[serde(skip)]
+    pub defer_work_disk: bool,
     pub cargo_free_bytes: Option<u64>,
     pub cargo_slots_free: Option<usize>,
     #[serde(default)]

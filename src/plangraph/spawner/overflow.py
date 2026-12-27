@@ -545,7 +545,7 @@ def target_checkout(host, card):
     other = card.get('repo')
     if source is not None and other is not None and repository_identity(source) != repository_identity(other):
         raise RemoteRefusal('checkout and diff name different repositories')
-    if not host.get('registry'):
+    if source is None or not host.get('registry'):
         return host['repo']
     if checkout := live_native_writers((host, source), 'seat-checkout'): return checkout
     raise RemoteRefusal('public repository checkout unavailable on target')
@@ -692,7 +692,6 @@ def remote_spawn(name, host, card, prompt, options, *, automatic=False, checkout
     if not automatic and (refusal := named_spawn_refusal(name)) is not None:
         raise RemoteRefusal(refusal)
     alias = host['ssh']
-    checkout = target_checkout(host, card)
     def ssh(command, *, binary=False, steps=None, plan=None, **kwargs):
         """Run a script on the host's login shell, or a step plan where no shell exists (WSL)."""
         encoding = {} if binary else {'text': True, 'encoding': 'utf-8', 'errors': 'replace'}
@@ -703,6 +702,7 @@ def remote_spawn(name, host, card, prompt, options, *, automatic=False, checkout
                                '--', alias, remote], capture_output=True,
                               timeout=165, **encoding, **kwargs)
     try:
+        checkout = target_checkout(host, card)
         staging = ssh('mktemp -d')
     except (OSError, subprocess.SubprocessError):
         raise RemoteRefusal('remote staging failed') from None

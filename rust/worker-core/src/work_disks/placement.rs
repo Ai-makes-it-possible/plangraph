@@ -95,7 +95,15 @@ pub(super) fn runtime_disk(
     for_spawn: bool,
     probe: impl Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
-    runtime_disk_with(for_spawn, probe, DRIVE_VARIABLES.map(env::var_os))
+    runtime_disk_with(for_spawn, false, probe, DRIVE_VARIABLES.map(env::var_os))
+}
+
+/// Preview the same managed root as seat admission's host work-disk command.
+pub(crate) fn preview_worktree_disk(
+    lookup: impl Fn(&str) -> Option<OsString>,
+    probe: impl Fn(&Path) -> io::Result<DiskSpace>,
+) -> io::Result<Option<(PathBuf, DiskSpace)>> {
+    runtime_disk_with(false, true, probe, DRIVE_VARIABLES.map(lookup))
 }
 
 /// Select the worktree disk using the local profile rather than inherited drive variables.
@@ -105,17 +113,19 @@ pub fn profile_worktree_disk(
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
     let mut generated = profile.env(&home.to_string_lossy(), 0, &|_| None);
     let variables = DRIVE_VARIABLES.map(|key| generated.remove(key).map(OsString::from));
-    runtime_disk_with(false, mounted_space, variables)
+    runtime_disk_with(false, false, mounted_space, variables)
 }
 
 /// Apply the same chooser to process or profile settings.
 fn runtime_disk_with(
     for_spawn: bool,
+    preview: bool,
     probe: impl Fn(&Path) -> io::Result<DiskSpace>,
     [mounts, policy, selection, percent]: [Option<OsString>; 4],
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
     let choice = Choice {
         new_writer: for_spawn,
+        preview,
         ..Choice::of_process()
     };
     let selected = resolve_worktree(

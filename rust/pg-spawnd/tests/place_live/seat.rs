@@ -105,6 +105,62 @@ fn seat_chooser_probes_the_named_checkout_on_the_remote_host() {
     assert_eq!(choose(&fleet, &request)[1]["host"], "worker");
 }
 
+/// An unnamed seat uses the managed work root, and an unknown root is judged on the worker.
+#[test]
+fn seat_chooser_uses_worker_admission_disk_for_an_unnamed_checkout() {
+    let fleet = Fleet::new(&["worker"]);
+    fleet.host("worker", 0.0, 0, 0, Some(80 << 30));
+    let root = fleet.root.path();
+    let registry = root.join("config/plangraph/hosts.json");
+    let mut hosts: Value = serde_json::from_slice(&fs::read(&registry).unwrap()).unwrap();
+    hosts["hosts"][1]["repos"]["plangraph"] = json!({
+        "root":"/fixture/worker-checkout","worktrees_root":"/fixture/worktree",
+        "remote":"origin","import_roots":[],"cache_env":{}
+    });
+    fs::write(registry, hosts.to_string()).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        root.join("ssh"),
+        r#"#!/bin/sh
+case " $* " in
+  *' --seat-work-root '*)
+    if [ -f "$FIXTURE_FLEET/legacy-probe" ]; then
+      echo 'unknown or duplicate flag' >&2
+      exit 2
+    fi
+    cat "$FIXTURE_FLEET/worker.json" ;;
+  *) sed 's/"work_free_bytes":\([^,}]*\)/"work_free_bytes":0/' "$FIXTURE_FLEET/worker.json" ;;
+esac
+"#,
+    );
+    let request = json!(["review", "origin", "local unavailable",
+        [null, 30000, {}, false, {"worker":{}}, {}, null], null,
+        true, {}, true, [1024, 1024]]);
+    assert_eq!(choose(&fleet, &request)[1]["host"], "worker");
+    update_probe(&fleet, "worker", |probe| {
+        probe["work_free_bytes"] = json!(0)
+    });
+    let refused = choose(&fleet, &request);
+    assert!(refused[1]["host"].is_null(), "{refused}");
+    assert!(refused[1]["reason"].as_str().unwrap().contains("work disk"));
+    update_probe(&fleet, "worker", |probe| {
+        probe["work_free_bytes"] = Value::Null;
+        probe["work_drive"] = Value::Null;
+        probe["work_disk_refusal"] = json!("work disk: disk_low: no eligible work mount");
+    });
+    let refused = choose(&fleet, &request);
+    assert!(refused[1]["host"].is_null(), "{refused}");
+    assert!(refused[1]["reason"]
+        .as_str()
+        .unwrap()
+        .contains("no eligible work mount"));
+    update_probe(&fleet, "worker", |probe| {
+        probe["work_disk_refusal"] = Value::Null
+    });
+    assert_eq!(choose(&fleet, &request)[1]["host"], "worker");
+    fs::write(root.join("legacy-probe"), "").unwrap();
+    assert_eq!(choose(&fleet, &request)[1]["host"], "worker");
+}
+
 /// Cached writer occupancy and disk pressure leave the candidate eligible for a live probe.
 #[test]
 fn seat_chooser_uses_live_disk_and_writer_places() {

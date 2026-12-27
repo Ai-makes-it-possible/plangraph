@@ -275,7 +275,7 @@ def admit(service, options, *, card=None, preview=False):
     state = getattr(service, 'state', None)
     live_registry = role is not None and state is not None and config.get('registry', config == {'hosts': {}, 'public_repos': []}) and os.path.lexists(registry_path := overflow.config_dir() / 'hosts.json')
     local_host = overflow.host_config(registry, local)
-    places = overflow.live_native_writers(dict(profile=(local_writer_profile := dict(overflow.native_writer_profile(registry, local), orchestration_only=orchestration_only)), card=card, places=overflow.local_writer_places(local_writer_profile)), 'limit') if native and not live_registry else None
+    places = overflow.live_native_writers(dict(profile=(local_writer_profile := dict(overflow.native_writer_profile(registry, local), orchestration_only=orchestration_only)), card=card, places=overflow.local_writer_places(local_writer_profile)), 'limit') if native else None
     remote_required = native and orchestration_only and places == 0
     placed = bool(local) and os.environ.get('PLANGRAPH_PLACED_HOST') == local
     local_repository_review = (role == 'review' and (card or {}).get('repository_review_required') is True
@@ -319,12 +319,18 @@ def admit(service, options, *, card=None, preview=False):
     movable = not named  # A run with no checkout named anywhere may be placed on any work drive.
     from .host_ready import NO_BUILD_ROLES, local_disk_admission
     needs_cargo = native or role not in NO_BUILD_ROLES
+    def writer_place_refusal():
+        """Read current local occupancy at each admission attempt."""
+        if native and not live_registry:
+            if overflow.live_native_writers(dict(profile=local_writer_profile, card=card, places=places, state=str(state)), 'capacity')[0] >= places:
+                return overflow.NO_WRITER_PLACE
+
     def disk_admission():
         options.pop('_cargo_build', None)
         if remote_required:
             return None, 'no_ready_host: local host is orchestration-only'
-        if native and not live_registry and overflow.live_native_writers(dict(profile=local_writer_profile, card=card, places=places, state=str(state)), 'capacity')[0] >= places:
-            return None, overflow.NO_WRITER_PLACE
+        if refusal := writer_place_refusal():
+            return None, refusal
         if declared_bundle:
             return None, 'declared review bundle needs a registered remote worker'
         refusal = overflow.worker_host_refusal(local, state)
@@ -444,7 +450,7 @@ def admit(service, options, *, card=None, preview=False):
         while True:
             if queued is not None and _queue_status(service, queued) != 'queued':
                 return service.result(queued['run_id'])
-            decision = overflow.Decision(None, '') if live_registry else overflow.decide(memory, role_mb, floor, rows, public,
+            decision = overflow.decide(memory, role_mb, floor, rows, public,
                                        remote_first=remote_first, local_refusal=health,
                                        host_order=tuple(config.get('hosts', {})), compare_local=compare_local,
                                        local_fallback=local_host.get('placement_fallback', False) or

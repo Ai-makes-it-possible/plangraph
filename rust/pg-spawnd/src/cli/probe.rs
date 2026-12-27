@@ -13,12 +13,18 @@ pub(super) fn parse_probe(
     let mut host_id = None;
     let mut checkout = None;
     let mut resources_only = false;
+    let mut seat_work_root = false;
     let mut args = args;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" if !json => json = true,
-            "--resources-only" if !resources_only && checkout.is_none() => resources_only = true,
-            "--work-cwd" if !resources_only && checkout.is_none() => {
+            "--resources-only" if !resources_only && !seat_work_root && checkout.is_none() => {
+                resources_only = true;
+            }
+            "--seat-work-root" if !seat_work_root && !resources_only && checkout.is_none() => {
+                seat_work_root = true;
+            }
+            "--work-cwd" if !resources_only && !seat_work_root && checkout.is_none() => {
                 checkout = args
                     .next()
                     .filter(|value| value.len() <= 8192)
@@ -52,6 +58,8 @@ pub(super) fn parse_probe(
     }
     let volumes = if resources_only {
         ProbeVolumes::ResourcesOnly
+    } else if seat_work_root {
+        ProbeVolumes::SeatWorkRoot
     } else {
         checkout
             .as_deref()

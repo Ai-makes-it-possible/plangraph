@@ -14,8 +14,8 @@ use std::{
     fs::OpenOptions,
     io::{self, Write},
     path::Path,
-    process::{Command, Stdio},
-    time::Duration,
+    process::{Command, Output, Stdio},
+    time::{Duration, Instant},
 };
 
 /// Sample the local host using the placement caller's registry and optional pinned checkout.
@@ -40,6 +40,29 @@ pub fn local_probe(id: &str, volumes: ProbeVolumes<'_>, registry_path: &Path) ->
 
 /// Read a bounded target command. Its own deadline ends it even if the SSH client disappears.
 pub(super) fn remote(host: &HostEntry, volumes: ProbeVolumes<'_>) -> Option<HostProbe> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut output = remote_output(host, volumes, deadline)?;
+    let legacy_seat_probe = matches!(volumes, ProbeVolumes::SeatWorkRoot)
+        && !output.status.success()
+        && String::from_utf8_lossy(&output.stderr).contains("unknown or duplicate flag");
+    if legacy_seat_probe {
+        output = remote_output(host, ProbeVolumes::Configured, deadline)?;
+    }
+    if !output.status.success() {
+        return None;
+    }
+    let mut probe: HostProbe = serde_json::from_slice(&output.stdout).ok()?;
+    if legacy_seat_probe {
+        probe.work_free_bytes = None;
+        probe.work_drive = None;
+        probe.work_floor_bytes = None;
+    }
+    Some(probe)
+}
+
+/// Run one probe attempt within the remote sample's shared deadline.
+fn remote_output(host: &HostEntry, volumes: ProbeVolumes<'_>, deadline: Instant) -> Option<Output> {
+    let remaining = deadline.checked_duration_since(Instant::now())?;
     let route = host.ssh_route()?;
     let template = host_command::ssh(&route).ok()?;
     let mut command = Command::new(template.get_program());
@@ -68,14 +91,7 @@ pub(super) fn remote(host: &HostEntry, volumes: ProbeVolumes<'_>) -> Option<Host
     ]);
     probe_volumes(&mut command, volumes)?;
     command.args(["--host-id", &host.id]);
-    let output =
-        host_command::capture_with_stdout_limit(&mut command, Duration::from_secs(5), 32 * 1024)
-            .ok()?;
-    output
-        .status
-        .success()
-        .then(|| serde_json::from_slice(&output.stdout).ok())
-        .flatten()
+    host_command::capture_with_stdout_limit(&mut command, remaining, 32 * 1024).ok()
 }
 
 fn probe_volumes(command: &mut Command, volumes: ProbeVolumes<'_>) -> Option<()> {
@@ -83,6 +99,9 @@ fn probe_volumes(command: &mut Command, volumes: ProbeVolumes<'_>) -> Option<()>
         ProbeVolumes::Configured => {}
         ProbeVolumes::Checkout(path) => {
             command.args(["--work-cwd", &URL_SAFE_NO_PAD.encode(path.to_str()?)]);
+        }
+        ProbeVolumes::SeatWorkRoot => {
+            command.arg("--seat-work-root");
         }
         ProbeVolumes::ResourcesOnly => {
             command.arg("--resources-only");
