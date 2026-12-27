@@ -129,6 +129,8 @@ The hand-out is not a reservation. Two runs can count at the same moment; the la
 
 The pool cannot run the job `postgres-fixtures`, which needs a PostgreSQL service container: the install adds no container engine and no PostgreSQL server (the default `apt_packages` in `rust/plangraph-cli/src/runner/config.rs`). The pool therefore takes the compile half. The job `postgres-fixtures-build` makes a nextest archive of the fixture test programs, and `postgres-fixtures` on GitHub runs that archive against its service. When the pool was not handed the build, `postgres-fixtures` compiles the programs itself; after a failed build it is skipped and `ci-gate` is red. The job `helper` runs the same release build and upload on either kind of runner.
 
+The hosted fixture build sets up Python and adds `rust/target/debug` to `PATH` before invoking Cargo. Both test steps use the same Python and `PATH` so Cargo can reuse the `pyo3` and `aws-lc-sys` build outputs and the fixture programs.
+
 The archives built by `rust` and `postgres-fixtures-build` run in jobs on other computers than the one that built them. The archive namespace therefore gives the checkout, the build folder and the Rust toolchain one path everywhere. The runner also needs what the steps do not install on a self-hosted machine, and the canary checks each of these:
 
 - bubblewrap with unprivileged user namespaces (the archive step fails without it; it is not in the default `apt_packages`);
