@@ -788,13 +788,6 @@ esac
             .unwrap();
         launch.wait_with_output().unwrap()
     };
-    let mut expired = command();
-    expired.env("PG_SPAWND_BATCH_ADAPTER_UNTIL", "1");
-    let output = register(expired);
-    assert!(!output.status.success(), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stderr).contains("writer admission timed out"));
-    assert!(!state.join("runs/run-explicit").exists());
-
     let output = register(command());
     assert!(output.status.success(), "{output:?}");
     let registration: Value = serde_json::from_slice(&output.stdout).unwrap();

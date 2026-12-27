@@ -396,7 +396,7 @@ class SpawnService(SeatSpawnMixin):
     def save_refusal(self, exc, role='implement', *, card=None, placement=None, dry_run=False, **extra):
         """Persist pre-service refusals using the same record contract (``extra``: seat fields)."""
         from plangraph.planner.routing import SpawnRefused, BenchmarkError, BenchRequired
-        record = dict(run_id=(os.environ.get('PG_SPAWND_BATCH_RUN_ID') if os.environ.get('PG_SPAWND_BATCH_ADAPTER_UNTIL') and (card or {}).get('run_kind') == 'native-codex' and isinstance(card.get('batch_steps'), dict) and card.get('claim_epochs') in (None, {}) else None) or 'run-' + uuid.uuid4().hex, role=role,
+        record = dict(run_id='run-' + uuid.uuid4().hex, role=role,
                       started=time.time(), ended=time.time(),
                       status='refused' if isinstance(exc, SpawnRefused) else 'failed',
                       exit_code=3 if isinstance(exc, BenchmarkError) else 2 if isinstance(exc, SpawnRefused) else 1,

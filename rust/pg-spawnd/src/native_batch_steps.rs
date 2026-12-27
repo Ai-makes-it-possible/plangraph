@@ -91,15 +91,6 @@ fn refill_writer_host() {
 
 /// Replace the starter identity before any setup that could outlive its process.
 pub(crate) fn take_supervisor(state: &Path, path: &Path) -> Result<(), String> {
-    take_supervisor_with(state, path, crate::lane_admit::check_supervisor_cutoff)
-}
-
-/// Fence both sides of the durable ownership write with the same admission cutoff.
-pub(crate) fn take_supervisor_with(
-    state: &Path,
-    path: &Path,
-    check: impl Fn(&Value) -> Result<(), String>,
-) -> Result<(), String> {
     let _owner = crate::writer_control::supervisor_guard(path)?;
     let record = commands::read_record(path)?;
     if record["registration_starter_pid"].is_null() {
@@ -117,29 +108,17 @@ pub(crate) fn take_supervisor_with(
     let mut owned = record.clone();
     pin_supervisor(&mut owned)?;
     owned["supervisor_stderr_path"] = json!(path.with_file_name(crate::lane_admit::SUPERVISOR_LOG));
+    // The launcher observes ownership only after this last cutoff check passes.
+    let mut matched = false;
     pg_worker_core::run::lifecycle::publish_recovered_checked(state, path, &record, &owned, || {
-        check(&record).map_err(std::io::Error::other)
+        crate::lane_admit::check_supervisor_cutoff(&record).map_err(std::io::Error::other)?;
+        matched = true;
+        Ok(())
     })
     .map_err(|error| error.to_string())?;
-    let saved = commands::read_record(path)?;
-    if saved["supervisor_pid"] != owned["supervisor_pid"]
-        || saved["supervisor_pid_start"] != owned["supervisor_pid_start"]
-        || saved["status"] != "running"
-    {
+    // The journal skips the callback and the write when another outcome has already won.
+    if !matched {
         return Err("writer no longer awaits its supervisor".into());
-    }
-    if let Err(reason) = check(&record) {
-        let request = commands::read_record(&path.with_file_name("native-request.json"))?;
-        commands::refuse_start(saved, path, 2, reason.clone())?;
-        crate::lane_admit::release_unstarted_claim(
-            state,
-            text(&owned, "run_id")?,
-            &request["card"],
-            &reason,
-            std::time::Instant::now() + crate::lane_admit::BATCH_ROLLBACK_WINDOW,
-        )
-        .map_err(|error| format!("{reason}; claim release failed: {error}"))?;
-        return Err(reason);
     }
     Ok(())
 }

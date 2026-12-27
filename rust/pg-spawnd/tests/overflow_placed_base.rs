@@ -60,6 +60,116 @@ for diff, placement, expected in [
     );
 }
 
+/// Refuse outbound, pinned and incoming batch cards before transport or lane admission.
+#[cfg(target_os = "linux")]
+#[test]
+fn batch_cards_start_only_on_the_calling_computer() {
+    use pg_worker_core::executable_test_support::write_private_executable;
+
+    let tools = tempfile::tempdir().unwrap();
+    for name in ["pg", "curl"] {
+        write_private_executable(
+            tools.path().join(name),
+            "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$FIXTURE_KEEPER_CALLS\"\nexit 1\n",
+        );
+    }
+    run_budget_fixture(
+        r#"
+import asyncio, json, os, subprocess, sys, tempfile, time
+from contextlib import ExitStack
+from pathlib import Path
+from unittest.mock import patch
+from plangraph.routing_errors import SpawnRefused
+from plangraph.spawner import overflow, seat_spawn
+from plangraph.spawner.service import SpawnService
+
+run = subprocess.run
+
+async def inline(function, *args, **kwargs):
+    return function(*args, **kwargs)
+
+for scenario in ('placement', 'pinned', 'incoming', 'queued'):
+    with tempfile.TemporaryDirectory() as directory, ExitStack() as patches:
+        root = Path(directory)
+        service = SpawnService(state=root / 'state')
+        card = dict(run_kind='native-codex', repo=directory, batch_steps={})
+        local, target = 'fixture-local', 'fixture-target'
+        calls_path = root / 'keeper-calls'
+        token = root / 'token'
+        token.write_text('fixture-token')
+        env = dict(PLANGRAPH_HOST_NAME=local, PLANGRAPH_PLACED_HOST='', PLANGRAPH_PLACEMENT_REASON='',
+                   PG_URL='http://127.0.0.1', PG_TOKEN_FILE=str(token),
+                   FIXTURE_KEEPER_CALLS=str(calls_path), XDG_CONFIG_HOME=str(root / 'config'),
+                   PATH=sys.argv[1] + os.pathsep + os.environ['PATH'])
+        if scenario == 'pinned':
+            card['host'] = target
+        if scenario == 'incoming':
+            env.update(PLANGRAPH_PLACED_HOST=local, PLANGRAPH_PLACEMENT_REASON='registry placement')
+        patches.enter_context(patch.dict(os.environ, env))
+        calls = dict(transport=0, lane_or_claim=0, placement=0)
+
+        def transport(argv, **kwargs):
+            if argv[0] in ('ssh', 'scp'):
+                calls['transport'] += 1
+                raise AssertionError(argv)
+            if 'lane-admit' in argv and not json.loads(kwargs['input']).get('placement'):
+                calls['lane_or_claim'] += 1
+            return run(argv, **kwargs)
+
+        def decide(*args, **kwargs):
+            calls['placement'] += 1
+            assert calls['placement'] == 1, calls
+            return overflow.Decision(target, 'fixture placement')
+
+        rows = {name: {'mem_available_mb': 9000, 'disk_free_gb': 30, 'ssh': name,
+                       'repo': directory, 'spawner_src': directory}
+                for name in (target, 'fixture-other')}
+        stubs = dict(registry_caps={}, placement_config=dict(hosts=rows),
+                     placement_policy=(local, True), local_development_refused=False,
+                     host_config={'os': 'linux'}, native_writer_profile={}, local_writer_places=0,
+                     local_limits=(1, 1), repos_public=True, ready_records=rows,
+                     apply_worker_refusals=rows, worker_host_refusal=None, startup_refusal=None,
+                     readiness_leg_refusal=None, writer_places=1, sandbox_refusal=None)
+        for name, value in stubs.items():
+            patches.enter_context(patch.object(overflow, name, return_value=value))
+        patches.enter_context(patch.object(overflow, 'decide', decide))
+        patches.enter_context(patch.object(overflow, 'live_native_writers',
+                              side_effect=lambda _, verb: (0, 1) if verb == 'capacity' else 0))
+        patches.enter_context(patch.object(seat_spawn, 'resources', return_value=(0, 9000)))
+        patches.enter_context(patch.object(subprocess, 'run', transport))
+        patches.enter_context(patch.object(asyncio, 'to_thread', inline))
+        if scenario == 'queued':
+            queued = dict(run_id='run-queued', status='queued', role='implement', started=time.time())
+            service._save(queued)
+            admit = service.admit_spawn
+            def resume_admission(options, *, card):
+                options['_writer_queue'] = queued
+                return admit(options, card=card)
+            patches.enter_context(patch.object(service, 'admit_spawn', resume_admission))
+        try:
+            asyncio.run(service.spawn(card, 'Plan item: demo:ONE'))
+        except SpawnRefused as error:
+            expected = local if scenario == 'incoming' else target
+            assert local in str(error) and f'start it on {expected}' in str(error), str(error)
+        else:
+            raise AssertionError(f'{scenario} started')
+        assert calls == dict(transport=0, lane_or_claim=0, placement=int(scenario in ('placement', 'queued'))), calls
+        keeper_calls = calls_path.read_text().splitlines() if calls_path.exists() else []
+        assert len(keeper_calls) == 0, keeper_calls
+        assert not list(service.state.glob('runs/*/chain/admission.json'))
+        assert not list(service.state.glob('runs/*/native-request.json'))
+        rows = [row for row in service.state.glob('runs/*/record.json') if row.parent.name != 'run-queued']
+        assert len(rows) == 1, rows
+        saved = service.result(rows[0].parent.name)
+        assert saved['status'] == 'refused' and saved['ended'] >= saved['started'], saved
+        if scenario == 'queued':
+            receipt = service.result('run-queued')
+            assert receipt['status'] == 'completed' and receipt['child_run_id'] == saved['run_id'], receipt
+"#,
+        &[tools.path().as_os_str()],
+    );
+}
+
 /// Observe the two launch modes through the real Python launch boundary.
 #[cfg(target_os = "linux")]
 #[test]
@@ -152,166 +262,20 @@ for pins, registered in [({}, False), ({'batch_steps': {}, 'claim_epochs': {'dem
     with tempfile.TemporaryDirectory() as directory:
         asyncio.run(dispatch(Path(directory), pins, registered))
 "#,
+        &[],
     );
 }
 
-/// A target-side sandbox refusal remains queryable even when the launch reply is lost.
-#[cfg(target_os = "linux")]
-#[test]
-fn forwarded_sandbox_refusal_is_saved_under_the_sent_identity() {
-    run_budget_fixture(
-        r#"
-import asyncio
-import os
-import tempfile
-from pathlib import Path
-from unittest.mock import AsyncMock, patch
-from plangraph.spawner import overflow
-from plangraph.spawner.service import SpawnService
-
-with tempfile.TemporaryDirectory() as directory:
-    state = Path(directory)
-    service = SpawnService(state=state)
-    card = dict(run_kind='native-codex', repo=directory, batch_steps={})
-    probe = AsyncMock(returncode=0)
-    probe.communicate.return_value = (b'{}', b'')
-    env = dict(PG_SPAWND_BATCH_RUN_ID='run-forwardedfixture',
-               PG_SPAWND_BATCH_ADAPTER_UNTIL='boot:100:90', PLANGRAPH_HOST_NAME='fixture')
-    reason = overflow.SANDBOX_UNAVAILABLE
-    with patch.dict(os.environ, env), \
-         patch('asyncio.create_subprocess_exec', return_value=probe), \
-         patch.object(overflow, 'sandbox_refusal', return_value=reason):
-        asyncio.run(overflow.native_spawn(service, card, {}))
-    row = service.result(env['PG_SPAWND_BATCH_RUN_ID'])
-    assert row['status'] == 'refused' and row['reason'] == reason, row
-    assert row['run_kind'] == 'native-codex' and row['host'] == 'fixture', row
-    assert list((state / 'runs').glob('*/record.json')) == [
-        state / 'runs' / env['PG_SPAWND_BATCH_RUN_ID'] / 'record.json']
-"#,
-    );
-}
-
-/// Preserve the original SSH budget on ordinary forwarding and hand the batch cutoff to Rust.
-#[test]
-fn only_forwarded_linux_batch_registration_uses_the_caller_cutoff() {
-    run_budget_fixture(
-        r#"
-import json
-import shlex
-import subprocess
-import tempfile
-import time
-from contextlib import ExitStack
-from pathlib import Path
-from unittest.mock import patch
-from plangraph.spawner import overflow, seat_spawn
-from plangraph.spawner.base_fresh import ADMISSION_STARTED
-from plangraph.spawner.service import SpawnService
-
-def dispatch(card, must_queue):
-    waited = []
-    def sleep(_):
-        waited.append(True)
-        assert any(row['status'] == 'queued' for row in service.ps()['runs'])
-
-    def decide(*args, **kwargs):
-        if must_queue and not waited:
-            return overflow.Decision(None, overflow.NO_WRITER_PLACE)
-        return overflow.Decision('fixture-host', 'fixture placement')
-
-    stubs = dict(registry_caps={}, placement_config=dict(hosts={'fixture-host': host}),
-                 placement_policy=('fixture-local', False), local_development_refused=False,
-                 native_writer_profile={}, local_writer_places=1, local_limits=(1, 1),
-                 repos_public=True, ready_records={}, worker_host_refusal=None,
-                 apply_worker_refusals={'fixture-host': {'mem_available_mb': 9000, 'disk_free_gb': 30}},
-                 startup_refusal=None, writer_places=1, sandbox_refusal=None)
-    with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
-        service = SpawnService(state=Path(directory))
-        for name, value in stubs.items():
-            stack.enter_context(patch.object(overflow, name, return_value=value))
-        stack.enter_context(patch.object(overflow, 'decide', decide))
-        stack.enter_context(patch.object(overflow, 'read_readiness', side_effect=FileNotFoundError))
-        stack.enter_context(patch.object(overflow, 'native_queue_card', return_value=card))
-        stack.enter_context(patch.object(overflow, 'live_native_writers', side_effect=lambda request, verb:
-            1 if verb == 'limit' else (0 if 'occupancy' in request else 1, 1)))
-        stack.enter_context(patch.object(seat_spawn, 'admit_writer_batch'))
-        stack.enter_context(patch.object(seat_spawn, 'resources', return_value=(0, 9000)))
-        stack.enter_context(patch.object(seat_spawn, 'admission_window', return_value=30))
-        stack.enter_context(patch.object(seat_spawn, '_sleep', sleep))
-        result = seat_spawn.admit(service, {'prompt': 'Plan item: demo:ONE'}, card=card)
-    assert bool(waited) == must_queue
-    return result
-
-host = {'ssh': 'fixture-ssh', 'repo': '/fixture/repo', 'spawner_src': '/fixture/src',
-        'state_dir': '/fixture/alternate-state'}
-run = subprocess.run
-for pins, os_name, forwarded, queue in [({}, 'linux', False, None),
-    ({'batch_steps': {}, 'claim_epochs': {'demo:ONE': 7}}, 'linux', False, None),
-    ({'batch_steps': {}}, 'macos', False, None), ({'batch_steps': {}}, 'linux', True, None),
-    ({'batch_steps': {}}, 'linux', True, False), ({'batch_steps': {}}, 'linux', True, True)]:
-    card = dict(run_kind='native-codex', repo='/fixture/repo', **pins)
-    relay = []
-    def transport(argv, **kwargs):
-        if argv[0] == 'scp':
-            return subprocess.CompletedProcess(argv, 0, '')
-        if argv[1:] == ['lane-admit', '--forward']:
-            request = json.loads(kwargs['input'])
-            step = request['step']
-            if 'receipt' not in step:
-                return subprocess.CompletedProcess(argv, 0, '')
-            relay.append(request)
-            assert ' --state /fixture/alternate-state spawn ' in request['command']
-            env = step['env']
-            remaining = float(env['PG_SPAWND_BATCH_ADAPTER_UNTIL'])
-            expected = 180 if queue else 30
-            assert remaining == expected, (queue, remaining)
-            record = json.dumps(dict(run_id=env['PG_SPAWND_BATCH_RUN_ID'], status='unknown'))
-            return subprocess.CompletedProcess(argv, 0, '\n'.join([step['receipt']['begin'], record, step['receipt']['end']]))
-        if argv[0] != 'ssh':
-            return run(argv, **kwargs)
-        command = argv[-1]
-        assert kwargs['timeout'] == 165
-        if command == 'mktemp -d':
-            return subprocess.CompletedProcess(argv, 0, '/fixture/staging')
-        markers = [word for word in shlex.split(command) if word.startswith('PLANGRAPH_RECEIPT_')]
-        if markers:
-            assert not forwarded
-            assert '--state /fixture/alternate-state spawn' in command
-            receipt = json.dumps({'run_id': 'run-fixture', 'status': 'running'})
-            return subprocess.CompletedProcess(argv, 0, '\n'.join((markers[0], receipt, markers[1])))
-        return subprocess.CompletedProcess(argv, 0, '')
-
-    tick = 1000.0
-    token = ADMISSION_STARTED.set(tick - 150)
-    try:
-        with patch.object(time, 'monotonic', return_value=tick), \
-             patch.object(subprocess, 'run', transport), \
-             patch.object(overflow, 'host_config', return_value={'os': os_name}), \
-             patch.object(overflow, 'native_placement', return_value=None):
-            if queue is None:
-                with patch.object(time, 'time', side_effect=AssertionError('forwarding read the wall clock')):
-                    result = overflow.remote_spawn('fixture-host', host, card, 'fixture', [], automatic=True)
-            else:
-                result = dispatch(card, queue)
-            assert bool(relay) == forwarded
-            if forwarded:
-                assert result['run_id'] == relay[0]['step']['env']['PG_SPAWND_BATCH_RUN_ID']
-            else:
-                assert result['run_id'] == 'run-fixture'
-    finally:
-        ADMISSION_STARTED.reset(token)
-"#,
-    );
-}
-
-fn run_budget_fixture(script: &str) {
+/// Run the Python launch boundary with the corresponding Cargo binary.
+fn run_budget_fixture(script: &str, args: &[&std::ffi::OsStr]) {
     let mut python = test_python::command();
     assert!(test_python::use_cargo_binary(&mut python, "pg-spawnd"));
     let output = pg_worker_core::host_command::capture_with_environment(
         python
             .env_remove("PG_URL")
             .env_remove("PG_TOKEN_FILE")
-            .args(["-c", script]),
+            .args(["-c", script])
+            .args(args),
         std::time::Duration::from_secs(20),
     )
     .unwrap();
@@ -321,7 +285,3 @@ fn run_budget_fixture(script: &str) {
         String::from_utf8_lossy(&output.stderr)
     );
 }
-
-#[cfg(target_os = "linux")]
-#[path = "overflow_placed_base/forwarding.rs"]
-mod forwarding;

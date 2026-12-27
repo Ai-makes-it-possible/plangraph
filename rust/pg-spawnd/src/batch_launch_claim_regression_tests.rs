@@ -61,7 +61,6 @@ esac
         .env("PLANGRAPH_HOST_NAME", "fixture-worker")
         .env("PG_URL", "http://127.0.0.1")
         .env("PG_TOKEN_FILE", path.join("token"))
-        .env_remove(crate::adapter::BATCH_ADAPTER_UNTIL)
         .env_remove("PLANGRAPH_BUILD_MOUNTS")
         .output()
         .unwrap();

@@ -167,7 +167,6 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     let [request_path] = args.as_slice() else {
         return Err("native-writer requires a private request file".into());
     };
-    std::env::remove_var(crate::adapter::BATCH_ADAPTER_UNTIL);
     let (request, request_digest) =
         crate::native_writer_scope::read_request(Path::new(request_path))?;
     #[cfg(target_os = "linux")]

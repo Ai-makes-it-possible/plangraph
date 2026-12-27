@@ -12,6 +12,30 @@ fn only_batches_without_supplied_epochs_register_on_linux() {
     assert!(!claims_at_launch(&json!({}), "linux"));
 }
 
+/// A host hint carried by a local adapter cannot look like an incoming dispatch.
+#[test]
+fn batch_placement_ignores_a_local_host_marker_without_dispatch_reason() {
+    const FIXTURE: &str = "PG_TEST_BATCH_LOCAL_HOST_MARKER";
+    if std::env::var_os(FIXTURE).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(FIXTURE, "1")
+            .env("PLANGRAPH_PLACED_HOST", "fixture")
+            .env_remove("PLANGRAPH_PLACEMENT_REASON")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+    assert!(
+        check_batch_placement(&json!({"batch_steps":{}}), Some("fixture"), None, false).is_ok()
+    );
+}
+
 /// Run the lane check with the standard deadline and the fixture's Keeper response.
 fn admit_with(
     state: &Path,
