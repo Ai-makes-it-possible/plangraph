@@ -11,6 +11,38 @@ pub(super) const RUN_ID: &str = "PG_SPAWND_BATCH_RUN_ID";
 pub(super) const BOOT_ID_PATH: &str = "/proc/sys/kernel/random/boot_id";
 const UPTIME_PATH: &str = "/proc/uptime";
 const TRANSPORT_MARGIN: Duration = Duration::from_secs(2);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Debug)]
+enum PreparationError {
+    Expired,
+    ProbeFailed,
+    UnreadableProbe,
+    InvalidRequest,
+}
+
+impl PreparationError {
+    /// A settled probe failure follows the launch receipt path without polling for a writer.
+    fn receipt(self, run: &str) -> Value {
+        let (reason, error) = match self {
+            Self::Expired => {
+                return json!({"run_id":run,"status":"refused","reason":"base_admission_timeout"});
+            }
+            Self::InvalidRequest => {
+                return json!({"run_id":run,"status":"refused","reason":"invalid_forwarded_admission_request"});
+            }
+            Self::ProbeFailed => (
+                "remote_admission_probe_failed",
+                "SSH admission clock probe failed",
+            ),
+            Self::UnreadableProbe => (
+                "remote_admission_probe_unreadable",
+                "SSH admission clock probe returned an unreadable answer",
+            ),
+        };
+        json!({"run_id":run,"status":"failed","exit_code":2,"reason":reason,"error":error})
+    }
+}
 
 /// Accept only a budget within the detached admission window.
 pub(super) fn seconds(value: f64) -> Option<Duration> {
@@ -38,6 +70,15 @@ pub(super) fn target_remaining(value: &str) -> Option<Duration> {
     budget.checked_sub(elapsed)
 }
 
+/// Leave enough time for the target to refuse an expired launch and return its receipt.
+fn launch_budget(deadline: Instant) -> Result<Duration, PreparationError> {
+    deadline
+        .saturating_duration_since(Instant::now())
+        .checked_sub(TRANSPORT_MARGIN)
+        .filter(|remaining| !remaining.is_zero())
+        .ok_or(PreparationError::Expired)
+}
+
 /// Bind the remaining seconds to a target sample obtained before the launch connection opens.
 fn launch_payload(
     remote: &str,
@@ -45,54 +86,62 @@ fn launch_payload(
     original: &str,
     deadline: Instant,
     ssh: impl Fn(&str) -> Command,
-) -> Option<(String, Option<String>)> {
+) -> Result<(String, Option<String>), PreparationError> {
+    let budget = launch_budget(deadline)?;
     let probe = format!("cat {BOOT_ID_PATH} {UPTIME_PATH}");
     let probe = if body.is_some() {
-        format!("{} {probe}", remote.strip_suffix(" pg-spawnd steps")?)
+        let runner = remote
+            .strip_suffix(" pg-spawnd steps")
+            .ok_or(PreparationError::InvalidRequest)?;
+        format!("{runner} {probe}")
     } else {
         probe
     };
-    let budget = deadline.saturating_duration_since(Instant::now());
-    if budget <= Duration::from_secs(5) {
-        return None;
+    let reply = crate::adapter::run_command_input(ssh(&probe), budget.min(PROBE_TIMEOUT), None);
+    // The target sampled before this reply arrived. Charging the next connection to that
+    // sample makes its cutoff earlier than ours even if SSH or WSL startup is slow.
+    let remaining = launch_budget(deadline)?;
+    let (code, bytes, _) = reply.map_err(|_| PreparationError::ProbeFailed)?;
+    if code != 0 {
+        return Err(PreparationError::ProbeFailed);
     }
-    let (code, bytes, _) =
-        crate::adapter::run_command_input(ssh(&probe), Duration::from_secs(5), None).ok()?;
-    let sample = String::from_utf8(bytes).ok()?;
+    let sample = String::from_utf8(bytes).map_err(|_| PreparationError::UnreadableProbe)?;
     let mut lines = sample.lines();
-    let boot = lines.next()?;
-    let sample = uptime(lines.next()?)?;
-    if code != 0
-        || boot.len() != 36
+    let boot = lines.next().ok_or(PreparationError::UnreadableProbe)?;
+    let sample = lines
+        .next()
+        .and_then(uptime)
+        .ok_or(PreparationError::UnreadableProbe)?;
+    if boot.len() != 36
         || !boot
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
         || lines.next().is_some()
     {
-        return None;
+        return Err(PreparationError::UnreadableProbe);
     }
-    // The target sampled before this reply arrived. Charging the next connection to that
-    // sample makes its cutoff earlier than ours even if SSH or WSL startup is slow.
-    let remaining = deadline
-        .checked_duration_since(Instant::now())?
-        .checked_sub(TRANSPORT_MARGIN)?;
     let bound = format!(
         "{boot}:{}:{}",
         sample.as_secs_f64(),
         remaining.as_secs_f64()
     );
     if let Some(body) = body {
-        let mut plan: Value = serde_json::from_str(body).ok()?;
-        let value = plan.pointer_mut(&format!("/steps/0/env/{UNTIL}"))?;
+        let mut plan: Value =
+            serde_json::from_str(body).map_err(|_| PreparationError::InvalidRequest)?;
+        let value = plan
+            .pointer_mut(&format!("/steps/0/env/{UNTIL}"))
+            .ok_or(PreparationError::InvalidRequest)?;
         if *value != original {
-            return None;
+            return Err(PreparationError::InvalidRequest);
         }
         *value = json!(bound);
-        Some((remote.into(), Some(plan.to_string())))
+        Ok((remote.into(), Some(plan.to_string())))
     } else {
         let assignment = format!("{UNTIL}={original}");
-        let (before, after) = remote.split_once(&assignment)?;
-        Some((format!("{before}{UNTIL}={bound}{after}"), None))
+        let (before, after) = remote
+            .split_once(&assignment)
+            .ok_or(PreparationError::InvalidRequest)?;
+        Ok((format!("{before}{UNTIL}={bound}{after}"), None))
     }
 }
 
@@ -139,19 +188,27 @@ pub(super) fn execute(request: &Value, out: &mut dyn Write) -> Result<(), String
         .as_str()
         .filter(|run| pg_worker_core::run::record::valid_run_id(run))
         .ok_or("missing forwarded run id")?;
-    // The parent still has to read the receipt, dispose of staging and save the origin copy.
-    let deadline = |budget: Duration| began + budget.saturating_sub(Duration::from_secs(8));
-    let prepared = step["env"][UNTIL].as_str().and_then(|original| {
-        let deadline = deadline(seconds(original.parse().ok()?)?);
+    let prepare = || {
+        let original = step["env"][UNTIL]
+            .as_str()
+            .ok_or(PreparationError::InvalidRequest)?;
+        let value: f64 = original
+            .parse()
+            .map_err(|_| PreparationError::InvalidRequest)?;
+        if value.is_finite() && value <= 0.0 {
+            return Err(PreparationError::Expired);
+        }
+        let budget = seconds(value).ok_or(PreparationError::InvalidRequest)?;
+        // The parent still has to read the receipt, dispose of staging and save the origin copy.
+        let deadline = began + budget.saturating_sub(Duration::from_secs(8));
         let payload = launch_payload(remote, body, original, deadline, ssh)?;
-        Some((payload, deadline.saturating_duration_since(Instant::now())))
-    });
-    let budget = prepared
-        .as_ref()
-        .map(|(_, budget)| *budget)
-        .unwrap_or_default();
+        Ok((payload, deadline.saturating_duration_since(Instant::now())))
+    };
+    let ((remote, body), budget) = match prepare() {
+        Ok(prepared) => prepared,
+        Err(error) => return write_receipt(out, begin, end, &error.receipt(run)),
+    };
     forward_with(out, begin, end, run, budget, || {
-        let ((remote, body), _) = prepared.expect("launch payload within the SSH budget");
         crate::adapter::run_command_input(ssh(&remote), budget, body.as_deref())
     })
 }
@@ -165,8 +222,8 @@ fn forward_with(
     budget: Duration,
     hop: impl FnOnce() -> Result<(i32, Vec<u8>, String), crate::errors::ToolError>,
 ) -> Result<(), String> {
-    let row = if budget <= Duration::from_secs(5) {
-        json!({"run_id":run,"status":"refused","reason":"base_admission_timeout"})
+    let row = if budget <= TRANSPORT_MARGIN {
+        PreparationError::Expired.receipt(run)
     } else {
         if let Ok((_, bytes, _)) = hop() {
             if valid_receipt(&String::from_utf8_lossy(&bytes), begin, end) {
@@ -176,6 +233,11 @@ fn forward_with(
         json!({"run_id":run,"run_kind":"native-codex","status":"unknown","started":null,"receipt_outstanding":true,"batch_registration_receipt":true,
             "acknowledged_unknown":true,"reason":"remote_launch_uncertain"})
     };
+    write_receipt(out, begin, end, &row)
+}
+
+/// Frame a local result for the same receipt reader as a target reply.
+fn write_receipt(out: &mut dyn Write, begin: &str, end: &str, row: &Value) -> Result<(), String> {
     writeln!(out, "{begin}\n{row}\n{end}").map_err(|error| error.to_string())
 }
 

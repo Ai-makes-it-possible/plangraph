@@ -316,19 +316,28 @@ printf 'END\n'
             }
         }
     }
-    // A forwarded identity with an absent or unreadable budget must never use the local default.
+    // A forwarded identity or budget must never fall back to the local default.
     let state = tempfile::tempdir().unwrap();
-    for budget in [
-        None,
-        Some(std::ffi::OsString::from_vec(vec![0xff])),
-        Some("broken".into()),
+    let repo = pg_worker_core::git_test_support::main_checkout();
+    let batch = keeper_batch(state.path(), repo.path());
+    for (forwarded_id, budget) in [
+        (true, None),
+        (true, Some(std::ffi::OsString::from_vec(vec![0xff]))),
+        (false, Some("90".into())),
+        (false, Some("broken".into())),
     ] {
         let result = super::lane_request_with(
             state.path(),
-            json!({"card":{"batch_steps":{}},
-            "prompt":"Plan item: demo:SKEW","launch":{"record":{"run_id":"run-forwarded"},"places":1}}),
+            json!({"card":{"repo":repo.path(),"batch_steps":batch,"push_ref":"refs/heads/lane/skew"},
+                "prompt":"Plan item: demo:SKEW","launch":{"start":true,"starter_pid":std::process::id(),
+                    "record":{"run_id":"run-forwarded","run_kind":"native-codex","role":"implement",
+                        "status":"running","repo":repo.path()},"places":1}}),
             |command| {
-                command.env("PG_SPAWND_BATCH_RUN_ID", "run-forwarded");
+                keeper_environment(command, state.path(), "demo:SKEW");
+                command.env_remove("PG_SPAWND_BATCH_RUN_ID");
+                if forwarded_id {
+                    command.env("PG_SPAWND_BATCH_RUN_ID", "run-forwarded");
+                }
                 if let Some(budget) = budget {
                     command.env("PG_SPAWND_BATCH_ADAPTER_UNTIL", budget);
                 } else {
@@ -338,7 +347,68 @@ printf 'END\n'
         );
         assert_eq!(result.unwrap_err(), "writer admission timed out");
         assert!(!state.path().join("runs").exists());
+        assert!(!state.path().join("token.claimed").exists());
     }
+}
+
+/// Run the forwarding verb with a scripted clock probe and detect any writer launch.
+fn probe_forwarded_budget(budget: &str, probe: &str) -> (Value, bool) {
+    let state = tempfile::tempdir().unwrap();
+    pg_worker_core::executable_test_support::write_script(
+        state.path(),
+        "ssh",
+        &format!("#!/bin/sh\ncase \"$7\" in\ncat\\ *) touch \"$PG_TOKEN_FILE.probed\"; {probe};;\n*) touch \"$PG_TOKEN_FILE.launched\";;\nesac\n"),
+    );
+    let request = json!({"alias":"fixture",
+        "command":format!("PG_SPAWND_BATCH_ADAPTER_UNTIL={budget} fixture-launch"),
+        "step":{"env":{"PG_SPAWND_BATCH_RUN_ID":"run-forwarded","PG_SPAWND_BATCH_ADAPTER_UNTIL":budget},
+            "receipt":{"begin":"BEGIN","end":"END"}}});
+    let mut input = tempfile::tempfile().unwrap();
+    write!(input, "{request}").unwrap();
+    std::io::Seek::rewind(&mut input).unwrap();
+    let mut command = Command::new(binary::spawnd());
+    keeper_environment(&mut command, state.path(), "demo:SKEW");
+    let output = pg_worker_core::host_command::capture_with_stdin(
+        command.args(["lane-admit", "--forward"]).stdin(input),
+        std::time::Instant::now() + Duration::from_secs(10),
+    )
+    .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(!state.path().join("token.launched").exists());
+    let text = String::from_utf8(output.stdout).unwrap();
+    let receipt = text
+        .strip_prefix("BEGIN\n")
+        .unwrap()
+        .strip_suffix("\nEND\n")
+        .unwrap();
+    (
+        serde_json::from_str(receipt).unwrap(),
+        state.path().join("token.probed").exists(),
+    )
+}
+
+/// A refused probe or unreadable answer leaves plenty of admission time but sends no launch.
+#[test]
+fn forward_reports_probe_failure_with_time_left() {
+    for (probe, reason) in [
+        ("exit 255", "remote_admission_probe_failed"),
+        ("printf 'broken\\n'", "remote_admission_probe_unreadable"),
+    ] {
+        let (receipt, probed) = probe_forwarded_budget("90", probe);
+        assert!(probed);
+        assert_eq!(receipt["status"], "failed", "{receipt}");
+        assert_eq!(receipt["reason"], reason);
+        assert!(receipt["receipt_outstanding"].is_null());
+    }
+}
+
+/// An exhausted admission cutoff sends neither a probe nor a writer launch.
+#[test]
+fn forward_reports_an_exhausted_admission_budget() {
+    let (receipt, probed) = probe_forwarded_budget("0", "exit 255");
+    assert!(!probed);
+    assert_eq!(receipt["status"], "refused");
+    assert_eq!(receipt["reason"], "base_admission_timeout");
 }
 
 /// Standalone lane checks bound the branch lookup without an admission deadline.

@@ -34,6 +34,9 @@ the private supervisor request and run record under the host lock.
 The detached caller shares its 180-second admission window with the registration.
 Git and Keeper calls stop early enough to replay and return a late grant. The
 final SSH hop carries the remaining seconds, a target uptime sample, and a run ID.
+Programs that read `PG_SPAWND_BATCH_ADAPTER_UNTIL` on the target require
+`boot-id:uptime-seconds:remaining-seconds` and refuse unreadable values, while
+programs without this admission step ignore the variable and admit as usual.
 The target checks its boot identity and counts the time spent opening the final
 SSH channel against the budget. If the reply is lost, the origin returns the run ID
 and obtains the start time from the target with the run's state.
