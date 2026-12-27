@@ -61,23 +61,23 @@ fn runner_checks_exit_output_and_timeout() {
 /// Bound probes reserve failures for completed checks and preserve the literal output contract.
 #[test]
 fn bound_probe_distinguishes_unclear_from_failure() {
-    use pg_worker_core::run::chain_record::Answer;
+    use pg_worker_core::run::chain_record::GoalAnswer;
 
     let mut s = spec();
-    assert_eq!(run_bound(&s), Answer::Passed);
+    assert_eq!(run_bound(&s), GoalAnswer::Passed);
     s.expected = "witness".into();
-    assert_eq!(run_bound(&s), Answer::Failed);
+    assert_eq!(run_bound(&s), GoalAnswer::Failed);
     s.command = child("fail");
-    assert_eq!(run_bound(&s), Answer::Failed);
+    assert_eq!(run_bound(&s), GoalAnswer::Failed);
     s.command = child("non-utf8");
-    assert_eq!(run_bound(&s), Answer::Unclear);
+    assert_eq!(run_bound(&s), GoalAnswer::Unclear);
     s.command = child("oversize");
-    assert_eq!(run_bound(&s), Answer::Unclear);
+    assert_eq!(run_bound(&s), GoalAnswer::Unclear);
     s.command = child("sleep");
     s.timeout_secs = 1;
-    assert_eq!(run_bound(&s), Answer::Unclear);
+    assert_eq!(run_bound(&s), GoalAnswer::Unclear);
     s.command[0].push_str("-missing");
-    assert_eq!(run_bound(&s), Answer::Unclear);
+    assert_eq!(run_bound(&s), GoalAnswer::Unclear);
 }
 
 #[test]

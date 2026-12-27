@@ -12,7 +12,7 @@ pub use source::named_test;
 use crate::feeder::{Env, SlowKeeper, Transport};
 use chrono::{DateTime, Utc};
 use pg_worker_core::redact::redact;
-use pg_worker_core::run::chain_record::{ChainRecord, InstallEntry, LandingQueue};
+use pg_worker_core::run::chain_record::{Activation, LandingQueue, Receipt};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -66,7 +66,7 @@ pub struct LiveEvidence {
     pub observed_at_ms: u64,
     pub watch_secs: u64,
     pub incident_during_watch: bool,
-    pub install: InstallEntry,
+    pub install: Activation,
 }
 
 /// Facts prepared by evidence readers before entering a Keeper write.
@@ -195,15 +195,15 @@ impl Proofs {
 /// A recorded landing with the commit and clock used to choose the watch anchor.
 #[derive(Clone, Copy)]
 pub(crate) struct WatchLanding<'a> {
-    pub record: &'a ChainRecord<LandingQueue>,
+    pub record: &'a Receipt<LandingQueue>,
     pub merge: &'a str,
     pub merged_at_ms: u64,
 }
 
 impl<'a> WatchLanding<'a> {
     /// Validate the commit and clock before selecting an installation to watch.
-    pub fn read(record: &'a ChainRecord<LandingQueue>) -> Result<Self, String> {
-        let landing = &record.step.0;
+    pub fn read(record: &'a Receipt<LandingQueue>) -> Result<Self, String> {
+        let landing = &record.detail.landing;
         let merge = landing
             .merge_commit
             .as_deref()
@@ -211,8 +211,6 @@ impl<'a> WatchLanding<'a> {
             .ok_or("landing merge is unreadable")?;
         let merged_at_ms = landing
             .merge_time
-            .as_deref()
-            .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
             .and_then(|stamp| u64::try_from(stamp.timestamp_millis()).ok())
             .ok_or("merge time is unreadable")?;
         Ok(Self {
@@ -228,7 +226,7 @@ impl<'a> WatchLanding<'a> {
             std::cmp::Ordering::Greater => true,
             std::cmp::Ordering::Less => false,
             std::cmp::Ordering::Equal if self.merge == prior.merge => {
-                self.record.step.0.number > prior.record.step.0.number
+                self.record.detail.landing.number > prior.record.detail.landing.number
             }
             std::cmp::Ordering::Equal => source.ancestry(prior.merge, self.merge)?,
         })
@@ -294,11 +292,11 @@ impl LiveEvidence {
     /// Bind the point to the current receipt, merge, acceptance file and clean watch.
     fn proves(&self, key: &str, point: &str, digest: &str) -> bool {
         let install = &self.install;
-        install.key == key
+        install.item_key() == Some(key)
             && install.computer == self.receipt_computer
             && install.activation == self.receipt_activation
             && install.revision == self.receipt_revision
-            && install.merge_commit == self.merge_commit
+            && install.merge_commit() == Some(self.merge_commit.as_str())
             && install.acceptance_digest == digest
             && !self.incident_during_watch
             && install.proves(

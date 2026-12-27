@@ -1,15 +1,15 @@
 use super::Prepared;
 use crate::close_proof::{points, Check, PointKind, Refusal};
-use chrono::{SecondsFormat, Utc};
+use chrono::Utc;
 use pg_worker_core::{
     redact::redact,
-    run::chain_record::{ChainRecord, LandingQueue, Outcome, OutcomeEntry, ProofLine},
+    run::chain_record::{self, LandingQueue, Outcome, OutcomeEntry, Proof, Receipt, Writer},
 };
-use std::{io::ErrorKind, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf};
 
 pub(in super::super) struct Publication {
     state: PathBuf,
-    landing: ChainRecord<LandingQueue>,
+    landing: Receipt<LandingQueue>,
     entry: OutcomeEntry,
     pub failed: bool,
 }
@@ -18,8 +18,8 @@ impl Publication {
     pub fn from_prepared(p: &Prepared, refusal: Option<&Refusal>) -> Option<Self> {
         let landing = p.landing.clone()?;
         let key = p.row["key"].as_str()?;
-        let merge = landing.step.0.merge_commit.as_deref()?;
-        let mut proofs = Vec::new();
+        let merge = landing.detail.landing.merge_commit.as_deref()?;
+        let mut proofs = BTreeMap::new();
         if refusal.is_none() {
             for point in points(p.row["done_criteria"].as_str()?) {
                 let (line, reference) = match point.kind {
@@ -33,7 +33,7 @@ impl Publication {
                     ),
                     PointKind::Review => (
                         "review accepted".into(),
-                        format!("vote.json {}", landing.step.0.reviewed_head),
+                        format!("vote.json {}", landing.detail.landing.reviewed_head),
                     ),
                     PointKind::Goal if p.proofs.research_files.contains_key(point.words) => (
                         "research artifact read on main".into(),
@@ -63,7 +63,7 @@ impl Publication {
                                             "{} {} {}",
                                             entry.receipt_computer,
                                             entry.receipt_activation,
-                                            entry.install.watch_end_ms.unwrap_or_default()
+                                            entry.install.watch_end_ms().unwrap_or_default()
                                         )
                                     })
                                     .collect::<Vec<_>>()
@@ -76,11 +76,7 @@ impl Publication {
                         }
                     }
                 };
-                proofs.push(ProofLine {
-                    point: redact(point.words),
-                    line,
-                    reference,
-                });
+                proofs.insert(redact(point.words), Proof { line, reference });
             }
         }
         let entry = OutcomeEntry {
@@ -126,30 +122,31 @@ impl Publication {
     }
 
     pub fn incident_lock(&self) -> Result<PathBuf, String> {
-        pg_worker_core::run::record::run_dir(&self.state, &self.landing.common.writer_run_id)
-            .map(|run| run.join("chain/.watch-incident.lock"))
+        chain_record::watch_incident_lock(&self.state, &self.landing.common.writer_run_id)
             .map_err(|error| error.to_string())
     }
 }
 
 /// Publish only after the Store transaction has finished and the caller has verified its result.
 pub(in super::super) fn publish(publication: Publication) -> Result<(), String> {
-    let writer = &publication.landing.common.writer_run_id;
-    let mut record = match ChainRecord::<Outcome>::read(&publication.state, writer) {
-        Ok(prior)
-            if prior.common.batch_id == publication.landing.common.batch_id
-                && prior.common.repository == publication.landing.common.repository
-                && prior.common.items == publication.landing.common.items =>
-        {
+    let writer = Writer::lock(
+        &publication.state,
+        &publication.landing.common.writer_run_id,
+    )
+    .map_err(|error| error.to_string())?;
+    let mut record = match writer.read::<Outcome>() {
+        Ok(Some(prior)) if chain_record::same_batch(&prior.common, &publication.landing.common) => {
             prior
         }
-        Ok(_) => return Err("previous outcome belongs to another landing".into()),
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            let mut common = publication.landing.common;
+        Ok(Some(_)) => return Err("previous outcome belongs to another landing".into()),
+        Ok(None) => {
+            let mut common = publication.landing.common.clone();
             common.attempt = 0;
-            ChainRecord {
+            Receipt {
                 common,
-                step: Outcome {
+                detail: Outcome {
+                    missing_goals: Vec::new(),
+                    proofs: BTreeMap::new(),
                     entries: Vec::new(),
                 },
             }
@@ -157,7 +154,7 @@ pub(in super::super) fn publish(publication: Publication) -> Result<(), String> 
         Err(_) => return Err("previous outcome is unreadable".into()),
     };
     if let Some(prior) = record
-        .step
+        .detail
         .entries
         .iter_mut()
         .find(|entry| entry.key == publication.entry.key)
@@ -167,20 +164,20 @@ pub(in super::super) fn publish(publication: Publication) -> Result<(), String> 
         }
         *prior = publication.entry;
     } else {
-        record.step.entries.push(publication.entry);
+        record.detail.entries.push(publication.entry);
     }
     record.common.attempt = record
         .common
         .attempt
         .checked_add(1)
         .ok_or("outcome attempt overflow")?;
-    record.common.time = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+    record.common.time = Utc::now();
     record.common.state = if record
-        .step
+        .detail
         .entries
         .iter()
         .all(|entry| entry.state == "done")
-        && record.step.entries.len() == record.common.items.len()
+        && record.detail.entries.len() == record.common.items.len()
     {
         "done"
     } else {
@@ -189,8 +186,5 @@ pub(in super::super) fn publish(publication: Publication) -> Result<(), String> 
     .into();
     record.common.reason =
         (record.common.state != "done").then(|| "One or more items still need proof.".into());
-    record
-        .write(&publication.state)
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+    writer.write(&record).map_err(|error| error.to_string())
 }

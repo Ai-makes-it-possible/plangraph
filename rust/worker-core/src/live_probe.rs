@@ -1,6 +1,6 @@
 //! Trusted probe specifications are argv, never shell text. Evidence must come
 //! from the runner's protected journal, not an item's author-supplied payload.
-use crate::{redact::redact, run::chain_record::Answer};
+use crate::{redact::redact, run::chain_record::GoalAnswer};
 use serde::{Deserialize, Serialize};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -70,7 +70,7 @@ fn validate(spec: &Spec) -> Result<(), String> {
 
 /// Adapt the shared executor to the legacy boolean journal.
 pub fn run(item: &str, spec: &Spec, now: u64) -> Result<ResultRecord, String> {
-    let passed = validate(spec).and_then(|()| execute(spec, false)) == Ok(Answer::Passed);
+    let passed = validate(spec).and_then(|()| execute(spec, false)) == Ok(GoalAnswer::Passed);
     Ok(ResultRecord {
         item: item.into(),
         spec: spec.clone(),
@@ -80,23 +80,23 @@ pub fn run(item: &str, spec: &Spec, now: u64) -> Result<ResultRecord, String> {
 }
 
 /// Execute a validated receipt program and classify the complete, literal stdout.
-pub fn run_bound(spec: &Spec) -> Answer {
+pub fn run_bound(spec: &Spec) -> GoalAnswer {
     if validate(spec).is_err() {
-        return Answer::Unclear;
+        return GoalAnswer::Unclear;
     }
     let Some(program) = std::path::Path::new(&spec.command[0])
         .file_name()
         .and_then(std::ffi::OsStr::to_str)
     else {
-        return Answer::Unclear;
+        return GoalAnswer::Unclear;
     };
     // The executable directory comes from the verified receipt. Validate the reviewed
     // program name and its arguments without treating the resolved directory as template data.
     let argv = std::iter::once(program).chain(spec.command[1..].iter().map(String::as_str));
     if !bound_template_is_safe(argv, &spec.expected) {
-        return Answer::Unclear;
+        return GoalAnswer::Unclear;
     }
-    execute(spec, true).unwrap_or(Answer::Unclear)
+    execute(spec, true).unwrap_or(GoalAnswer::Unclear)
 }
 
 /// Refuse reviewed argv or expected output that would require redaction.
@@ -112,7 +112,7 @@ pub fn bound_template_is_safe<'a>(argv: impl IntoIterator<Item = &'a str>, expec
 }
 
 /// Reuse the same process cleanup for the boolean journal and the receipt-bound check.
-fn execute(spec: &Spec, bound: bool) -> Result<Answer, String> {
+fn execute(spec: &Spec, bound: bool) -> Result<GoalAnswer, String> {
     // File-backed output avoids pipe deadlock and the read is always bounded.
     let mut output = tempfile::tempfile().map_err(|e| e.to_string())?;
     let mut command = Command::new(&spec.command[0]);
@@ -130,7 +130,7 @@ fn execute(spec: &Spec, bound: bool) -> Result<Answer, String> {
         command.process_group(0);
     }
     let Ok(mut child) = command.spawn() else {
-        return Ok(Answer::Unclear);
+        return Ok(GoalAnswer::Unclear);
     };
     let start = Instant::now();
     let exited = loop {
@@ -172,7 +172,7 @@ fn execute(spec: &Spec, bound: bool) -> Result<Answer, String> {
     let _ = child.kill();
     let _ = child.wait();
     let Some(success) = exited else {
-        return Ok(Answer::Unclear);
+        return Ok(GoalAnswer::Unclear);
     };
     use std::io::{Read, Seek, SeekFrom};
     output.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
@@ -187,11 +187,11 @@ fn execute(spec: &Spec, bound: bool) -> Result<Answer, String> {
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     if bound && (bytes.len() as u64 > cap || std::str::from_utf8(&bytes).is_err()) {
-        return Ok(Answer::Unclear);
+        return Ok(GoalAnswer::Unclear);
     }
     Ok(if success && bytes == spec.expected.as_bytes() {
-        Answer::Passed
+        GoalAnswer::Passed
     } else {
-        Answer::Failed
+        GoalAnswer::Failed
     })
 }

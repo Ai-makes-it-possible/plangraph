@@ -8,6 +8,12 @@ fixes for different members. The batch ledger governs admission, and each
 review verdict belongs to the member that was reviewed. This gate covers
 native-spawner implement runs with an item identity.
 
+Native Codex lane admission derives the writer roster from the launch card and
+brief. If both lack an item, it refuses the launch even when the spawning process
+has `PLANGRAPH_SPAWN_ITEM` set.
+Placed batches record each item's revision from the live Keeper snapshot's
+`updated_at` after verifying the claimant, epoch and lease in that snapshot.
+
 The first batch launch defaults to `round_cause: initial` and holds the ledger
 while it runs. Numbered fixes start at 1 and share one sequence across causes.
 Subsequent cards default to `review_finding`. The other fix causes, `red_ci`,
@@ -172,10 +178,10 @@ listed give no branch lanes.
 
 ### Claim before start
 
-The order of a start is: local checks, Keeper claim, start. The native writer
+For a batch launch, lane and Keeper admission precede the locked host capacity check and journaled start. The native writer
 supervisor (manual resume included) and the fleet launch claim every key; the
 Keeper's compare-and-set lets one of two starts win, on one host or two. The refusal
-names the claiming login, epoch and lease (the Keeper records no lane or host). A key
+names the item, claiming login, epoch and lease. When only the Keeper claim is visible, it says `run not known yet`. A key
 the Keeper cannot claim (not open, unfinished dependencies, unknown) starts
 unclaimed; any other refusal or an unreadable answer refuses, override or not.
 

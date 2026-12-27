@@ -106,7 +106,24 @@ fn slot_bind_cfg(
     }))
 }
 
-/// Recover ownership and bind background work to the same admission fence as MCP.
+/// Treat missing state as empty and reject paths that cannot be read as directories.
+#[cfg(unix)]
+fn state_exists(state: &std::path::Path) -> Result<bool, String> {
+    match std::fs::metadata(state) {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(_) => Err(format!(
+            "state path is not a directory: {}",
+            state.display()
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!(
+            "cannot read state directory {}: {error}",
+            state.display()
+        )),
+    }
+}
+
+/// Recover ownership before opening the endpoint, sharing the MCP admission fence.
 fn prepare_supervisor(
     state: &std::path::Path,
     mut cfg: SupervisorCfg,
@@ -118,14 +135,26 @@ fn prepare_supervisor(
     ),
     String,
 > {
-    pg_worker_core::run::lifecycle::recover(state).map_err(|error| error.to_string())?;
     cfg.run.state_dir = state.into();
     let rss = Arc::new(rss::Watch::from_env(state)?);
+    pg_worker_core::run::lifecycle::recover(state).map_err(|error| error.to_string())?;
     let recovery = crate::reconcile_serve::configured(state, rss.clone())?;
     cfg.slot_bind = daemon_slot_binding(state, recovery.owns_reconciliation())?;
     let supervisor = Arc::new(Supervisor::new(cfg).map_err(|e| e.to_string())?);
-    crate::round_replan_ports::start(state.into(), rss.clone());
+    if !recovery.owns_reconciliation() {
+        crate::records::reconcile_supervisors(state);
+    }
     Ok((recovery, supervisor, rss))
+}
+
+/// Launch daemon maintenance after the endpoint has been bound.
+fn start_background(
+    state: &std::path::Path,
+    recovery: &mut crate::reconcile_serve::Guard,
+    rss: Arc<rss::Watch>,
+) {
+    recovery.start_watchers(state);
+    crate::round_replan_ports::start(state.into(), rss);
 }
 
 /// Serve MCP connections until the process is killed.
@@ -136,20 +165,30 @@ pub(crate) fn run(
     cfg: SupervisorCfg,
 ) -> Result<(), String> {
     let host = cfg.run.host.clone();
-    let (_recovery, supervisor, rss) = prepare_supervisor(&state, cfg)?;
     let path = crate::transport_unix::resolve_socket_path(socket.as_deref())?;
-    runtime()?.block_on(serve_unix(&path, state, supervisor, host, rss))
+    let has_state = state_exists(&state)?;
+    if !has_state
+        && path.starts_with(std::path::absolute(&state).map_err(|error| error.to_string())?)
+    {
+        return Err("socket path would create the missing state directory".into());
+    }
+    crate::transport_unix::check_socket_path(&path)?;
+    let runtime = runtime()?;
+    let (mut recovery, supervisor, rss) = prepare_supervisor(&state, cfg)?;
+    let listener = crate::transport_unix::bind_listener(&path)?;
+    start_background(&state, &mut recovery, rss.clone());
+    runtime.block_on(serve_unix(listener, state, supervisor, host, rss))
 }
 
+/// Accept connections on the recovered daemon's socket.
 #[cfg(unix)]
 async fn serve_unix(
-    path: &std::path::Path,
+    listener: std::os::unix::net::UnixListener,
     state: std::path::PathBuf,
     supervisor: Arc<Supervisor>,
     host: String,
     rss: Arc<rss::Watch>,
 ) -> Result<(), String> {
-    let listener = crate::transport_unix::bind_listener(path)?;
     let runs = Arc::new(crate::runs::Runs::new(supervisor.clone()));
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let listener = tokio::net::UnixListener::from_std(listener).map_err(|e| e.to_string())?;
@@ -187,37 +226,44 @@ pub(crate) fn run(
     state: std::path::PathBuf,
     cfg: SupervisorCfg,
 ) -> Result<(), String> {
-    let host = cfg.run.host.clone();
-    let (_recovery, supervisor, rss) = prepare_supervisor(&state, cfg)?;
     if socket.is_some() {
         return Err("--socket is unsupported; use the per-user pg-spawnd pipe".into());
     }
-    runtime()?.block_on(serve_windows(state, supervisor, host, rss))
+    let name = crate::transport_windows::pipe_name()?;
+    crate::transport_windows::check_pipe_path(&name)?;
+    let host = cfg.run.host.clone();
+    let runtime = runtime()?;
+    let (mut recovery, supervisor, rss) = prepare_supervisor(&state, cfg)?;
+    runtime.block_on(async move {
+        let server = crate::transport_windows::create_pipe_server(&name, true)?;
+        start_background(&state, &mut recovery, rss.clone());
+        serve_windows(server, &name, state, supervisor, host, rss).await
+    })
 }
 
+/// Accept connections on the recovered daemon's per-user pipe.
 #[cfg(windows)]
 async fn serve_windows(
+    mut server: tokio::net::windows::named_pipe::NamedPipeServer,
+    name: &str,
     state: std::path::PathBuf,
     supervisor: Arc<Supervisor>,
     host: String,
     rss: Arc<rss::Watch>,
 ) -> Result<(), String> {
-    let mut first_instance = true;
     let runs = Arc::new(crate::runs::Runs::new(supervisor.clone()));
     let serving = async {
         loop {
-            let server = crate::transport_windows::create_pipe_server(first_instance)?;
-            first_instance = false;
-            if server.connect().await.is_err() {
-                continue;
+            if server.connect().await.is_ok() {
+                spawn_session(
+                    server,
+                    state.clone(),
+                    host.clone(),
+                    runs.clone(),
+                    rss.clone(),
+                );
             }
-            spawn_session(
-                server,
-                state.clone(),
-                host.clone(),
-                runs.clone(),
-                rss.clone(),
-            );
+            server = crate::transport_windows::create_pipe_server(name, false)?;
         }
     };
     tokio::select! {

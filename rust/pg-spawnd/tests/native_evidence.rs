@@ -31,19 +31,25 @@ fn merged_review_seats_ignore_native_writers_and_origin_receipts() {
     fs::create_dir(&bin).unwrap();
     symlink(spawnd_env::spawnd_binary(), bin.join("pg-spawnd")).unwrap();
 
+    let checkout = pg_worker_core::git_test_support::main_checkout();
     let mut command = test_python::command();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path =
+        std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&path)))
+            .unwrap();
     command
         .env_clear()
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", config)
         .env("XDG_STATE_HOME", home.path().join("state"))
-        .env("PATH", &bin)
+        .env("PATH", path)
+        .env("WRITER_REPO", checkout.path())
         .env("PLANGRAPH_HOST_NAME", "fixture");
     let out = spawnd_env::expose_spawnd(&mut command)
         .current_dir(&root)
         .env("PYTHONPATH", root.join("src"))
         .args(["-c", r#"
-import asyncio, json, pathlib, tempfile
+import asyncio, json, os, pathlib, tempfile
 from unittest.mock import AsyncMock, patch
 from plangraph.keeper.evidence_spawner import SpawnerRecordAdapter
 from plangraph.spawner.remote_ps import native_receipt
@@ -87,14 +93,13 @@ with tempfile.TemporaryDirectory() as tmp:
             (mirror / host / 'run-review').rmdir()
     async def check_annotation():
         service = SpawnService(state=root / 'state')
-        card = dict(run_kind='native-codex', repo=str(root), item='project:item')
+        card = dict(run_kind='native-codex', repo=os.environ['WRITER_REPO'], item='project:item')
         probe = AsyncMock()
         probe.returncode = 0
         probe.communicate.return_value = (b'{"tool_path":"/fixture","resolved_tools":{},"sandbox_ok":true}', b'')
         # Fast checks can hold the cache lease while this test runs. No worker is launched here.
         with patch('plangraph.spawner.host_ready.build_target',
                    return_value=dict(primary=str(root / 'cargo-target'), mount=None)), \
-             patch('plangraph.spawner.overflow.lane_admit', side_effect=lambda service, card, prompt: card), \
              patch('plangraph.spawner.host_ready.cargo_lease', return_value=None), \
              patch('asyncio.create_subprocess_exec', side_effect=[probe, OSError('fixture')]) as spawn:
             record = await native_spawn(service, card, dict(prompt='brief'))

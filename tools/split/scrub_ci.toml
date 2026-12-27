@@ -1131,6 +1131,18 @@ value_sha256 = "d4e7bc835228280603777ad087de8a9abc4a98d742dbba33168c5f6f280fbdcd
 why = "systemd instance names, no mail address"
 
 [[scrub.allow_value]]
+path = "rust/pg-spawnd/src/native_writer_registration.rs"
+rule = "high-entropy"
+value_sha256 = "526582abd7203ec20cdf4f30a9abd0f8d098e8187f6db6a2b09a31380244ac8e"
+why = "made-up checkout path in a test, longer than 40 characters on purpose"
+
+[[scrub.allow_value]]
+path = "rust/pg-spawnd/src/native_writer_registration.rs"
+rule = "token-shape"
+value_sha256 = "78eadae2e893cbfb7b1b2f18120d16dfa1f9f928b18090b005c98c30e9cc3225"
+why = "made-up credential in a redaction test, no secret"
+
+[[scrub.allow_value]]
 path = "rust/plangraph-cli/src/host_sync_release/live_sightings.rs"
 rule = "email"
 value_sha256 = "ec8d8f247cc616335e626610d69ed4c7243a36ee0ff4c550a5d439c2a8aaa3b1"

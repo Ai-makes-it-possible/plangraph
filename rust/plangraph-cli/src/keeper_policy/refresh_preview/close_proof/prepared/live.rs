@@ -73,25 +73,29 @@ impl Catalog {
                     .push(format!("authenticated activation on {host}"));
                 continue;
             };
-            if let Some(install) = &p.install {
+            if let Some((install, _)) = p
+                .install
+                .as_ref()
+                .filter(|(_, source)| source.as_deref().or(local) == Some(host.as_str()))
+            {
                 if !same_batch(
                     &p.landing.as_ref().ok_or("landing is missing")?.common,
                     &install.common,
                 ) {
                     return Err("install journal belongs to another landing".into());
                 }
-                if let Some(entry) = install.step.entries.iter().find(|entry| {
-                    entry.key == key
+                if let Some(entry) = install.detail.entries.iter().find(|entry| {
+                    entry.item_key() == Some(key)
                         && entry.computer == *host
                         && entry.activation == activation
                         && entry.revision == revision
-                        && entry.merge_commit == merge
-                        && entry.activated_at_ms == activated_at_ms
+                        && entry.merge_commit() == Some(merge)
+                        && entry.activated_at_ms() == Some(activated_at_ms)
                         && Some(entry.acceptance_digest.as_str()) == digest
                 }) {
                     if let Some(start) = entry
-                        .watch_start_ms
-                        .filter(|_| entry.watch_end_ms.is_none())
+                        .watch_start_ms()
+                        .filter(|_| entry.watch_end_ms().is_none())
                     {
                         if let Some(until) = DateTime::from_timestamp_millis(
                             start.saturating_add(watch * 1000) as i64,
@@ -99,7 +103,7 @@ impl Catalog {
                             p.details
                                 .push(format!("watch on {host} until {}", until.to_rfc3339()));
                         }
-                    } else if entry.watch_end_ms.is_none() {
+                    } else if entry.watch_end_ms().is_none() {
                         p.details.push(format!("initial checks on {host}"));
                     }
                     p.proofs.live.push(LiveEvidence {
@@ -151,7 +155,7 @@ fn remote_activation(repository: &str, computer: &str, receipt: &Value) -> Optio
 /// Install coverage comes from the authenticated fleet receipt even for a remote computer.
 fn close_proof_regression_remote_install_receipt() {
     use pg_worker_core::run::chain_record::{
-        Answer, Common, InstallEntry, ItemRevision, Landing as Merge,
+        Activation, Common, GoalAnswer, Item as ChainItem, Landing as Merge,
     };
     use serde_json::json;
 
@@ -233,64 +237,70 @@ live = { command = ["plangraph", "health"], expected = "ok", timeout_secs = 1, c
         batch_id: "batch".into(),
         writer_run_id: "run-writer".into(),
         repository: "fixture/repo".into(),
-        items: vec![ItemRevision {
+        items: vec![ChainItem {
             key: "fixture:CASE".into(),
             revision: revision.into(),
         }],
-        time: time.into(),
+        time: time.parse().unwrap(),
         state: "merged".into(),
         reason: None,
     };
-    let mut entry = InstallEntry {
-        key: "fixture:CASE".into(),
-        computer: "node-b".into(),
-        activation: release::activation_id(2, 1),
-        activated_at_ms: 2,
-        revision: revision.into(),
-        merge_commit: revision.into(),
-        contains_merge: true,
-        acceptance_digest: plan.digest().into(),
-        answers: Default::default(),
-        watch_start_ms: None,
-        watch_end_ms: None,
-    };
+    let mut entry = Activation::watched(
+        "fixture:CASE".into(),
+        revision.into(),
+        "node-b".into(),
+        release::activation_id(2, 1),
+        revision.into(),
+        2,
+        plan.digest().into(),
+    );
     entry.observe(
         "Reports health",
-        Answer::Passed,
+        GoalAnswer::Passed,
         3,
         &["Reports health"],
         7200,
     );
     entry.observe(
         "Reports health",
-        Answer::Passed,
+        GoalAnswer::Passed,
         7_200_003,
         &["Reports health"],
         7200,
     );
     std::fs::create_dir_all(state.path().join("runs/run-writer")).unwrap();
-    let install = ChainRecord {
+    let install = Receipt {
         common: Common {
             state: "installed".into(),
             ..common.clone()
         },
-        step: Install {
+        detail: Install {
             entries: vec![entry],
         },
     };
-    install.write(state.path()).unwrap();
-    prepared.install = Some(ChainRecord::read(state.path(), "run-writer").unwrap());
+    chain_record::import(
+        state.path(),
+        "run-writer",
+        "node-b",
+        <Install as chain_record::Step>::FILE,
+        &serde_json::to_value(&install).unwrap(),
+        false,
+    )
+    .unwrap();
+    prepared.install = chain_record::read_with_source(state.path(), "run-writer").unwrap();
     prepared.plan = Ok(Some(plan));
-    prepared.landing = Some(ChainRecord {
+    prepared.landing = Some(Receipt {
         common,
-        step: LandingQueue(Merge {
-            number: 1,
-            reviewed_head: revision.into(),
-            merge_run_id: Some(1),
-            merge_commit: Some(revision.into()),
-            merge_time: Some(time.into()),
-            since: time.into(),
-        }),
+        detail: LandingQueue {
+            landing: Merge {
+                number: 1,
+                reviewed_head: revision.into(),
+                merge_run_id: Some(1.to_string()),
+                merge_commit: Some(revision.into()),
+                merge_time: Some(time.parse().unwrap()),
+                since: time.parse().unwrap(),
+            },
+        },
     });
     let landing = ("fixture/repo", revision, 0, Some(7200));
     let receipt = catalog
@@ -311,6 +321,12 @@ live = { command = ["plangraph", "health"], expected = "ok", timeout_secs = 1, c
         .unwrap()
         .as_mut()
         .unwrap()["activation"]["published_at_ms"] = json!(2);
+    prepared.install.as_mut().unwrap().1 = Some("another-host".into());
+    catalog
+        .live(&mut prepared, "fixture:CASE", landing, &source)
+        .unwrap();
+    assert!(prepared.proofs.live.is_empty());
+    prepared.install.as_mut().unwrap().1 = Some("node-b".into());
     catalog
         .live(&mut prepared, "fixture:CASE", landing, &source)
         .unwrap();

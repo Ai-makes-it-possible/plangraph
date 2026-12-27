@@ -158,14 +158,15 @@ pub(crate) fn verdict(
     writers: &[String],
     python_src: Option<&Path>,
 ) -> Result<Value, String> {
-    if group["verdict"] == "NOREVIEW" {
+    let no_review = group["verdict"] == "NOREVIEW";
+    if group["manifest"].is_object() && (!no_review || seats(group).is_ok()) {
+        return super::review_part_join::verdict(state, group, head, writers);
+    }
+    if no_review {
         return Ok(
             json!({"head":head,"verdict":"no_verdict","status":"no_verdict",
             "reason":"NOREVIEW","text":"VERDICT: NOREVIEW\n"}),
         );
-    }
-    if group["manifest"].is_object() {
-        return super::review_part_join::verdict(state, group, head, writers);
     }
     let ids = run_ids(group)?;
     let group_id = group_id(group)?;

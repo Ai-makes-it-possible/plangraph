@@ -254,9 +254,7 @@ The hook installer supplies a pre-commit public scrub and a commit-message gate.
 The installed pre-commit checks staged files against the site word list described
 in [Public repository](PUBLIC.md). Native writers also get a staged whitespace
 check. The writer passes its assigned item keys in
-`PG_WRITER_PLAN_ITEMS`. The message hook validates the proposed index and
-message with the shared trailer, test-removal, documentation, and private-word
-checks, and checks formatting on the staged Rust tree. Setup recognizes managed pre-commit binaries
+`PG_WRITER_PLAN_ITEMS`. The message hook and head gate both accept `Plan-Item` and `Plan-Item-Part` for assigned items and refuse keys outside the roster. The message hook validates the index and checks staged Rust formatting. A rejection leaves the hook's diagnostic for the native supervisor. Setup recognizes managed pre-commit binaries
 by their installer and writer-gate strings and preserves custom hooks. The commit-message gate also
 checks staged whitespace. It checks the staged candidate with the shared
 language policy and the worker's pinned base. A Python freeze refusal names

@@ -13,6 +13,10 @@ Feeder batch preflight checks the configured spawner state for an existing
 native writer holding any requested item key or the same push ref. A queued
 writer can hold its scope before it receives a writer place.
 
+Admission requires an item named in the launch card or brief. The spawning process's
+`PLANGRAPH_SPAWN_ITEM` does not assign work to the new writer. When the card omits a
+primary item, the first admitted key supplies it for run records.
+
 The shared placement fixture uses the Cargo-built `pg-spawnd` and a temporary
 host profile. It fixes local hardware at one writer place and supplies a
 build-drive mount on debug Linux or a pinned legacy Cargo target on other
@@ -88,6 +92,8 @@ If placement runs out of writer places, the capacity queue publishes
 `reason=no_writer_place` and `queue_position`. The supervisor rechecks admission
 for up to 24 hours and records the admitted run ID as `child_run_id`. Health
 reports flag live occupancy above the last recorded capacity.
+If a competing launch takes the final place, the queued writer returns to
+placement before the target makes its Keeper claim.
 
 Review seat admission refuses a saved route plan whose limit evidence is older than six hours
 (`seat_evidence_stale`); see [evidence age](spawner-leg-state.md#evidence-age).
@@ -489,9 +495,9 @@ the last complete pass, unless the stop came while this pass was already writing
 
 ## Writer lane guard
 
-A writer launch passes, in order: live run records and unmerged remote branches of the
-launch repository (`pg-spawnd lane-admit`), the Keeper's open lanes and claim, then the
-start under the Keeper claim. Rules, overrides and deploy needs:
+A writer launch needs at least one item from the card or brief. `pg-spawnd lane-admit`
+checks live run records, unmerged remote branches and the Keeper's open lanes. The
+supervisor takes the Keeper claim before starting. If only the Keeper claim is visible, the refusal names the item, principal and epoch and says `run not known yet`. For the claim and override rules, see
 [claim before start](native-writer-progress-admission.md#claim-before-start).
 
 ## Home folders

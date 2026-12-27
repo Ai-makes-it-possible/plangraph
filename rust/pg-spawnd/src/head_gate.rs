@@ -270,6 +270,8 @@ pub fn run_with(
 
 /// Bind all writer-owned commits to admitted keys, excluding upstream refresh imports.
 fn check_item_trailers(gate: &Gate<'_>) -> Result<(), String> {
+    use pg_worker_core::writer_publish::{validate_plan_item_trailers, ItemTrailerError};
+
     let range = format!("{}..{}", gate.base, gate.head);
     let upstream = git(
         gate.cwd,
@@ -280,7 +282,7 @@ fn check_item_trailers(gate: &Gate<'_>) -> Result<(), String> {
     let mut args = vec![
         "log",
         "-z",
-        "--format=%H%x00%(trailers:key=Plan-Item,valueonly,unfold)",
+        "--format=%H%x00%(trailers:only,unfold)",
         &range,
     ];
     args.extend(upstream.as_deref());
@@ -289,17 +291,13 @@ fn check_item_trailers(gate: &Gate<'_>) -> Result<(), String> {
     let log = git(gate.cwd, &args)?;
     let mut records = log.split_terminator('\0');
     while let (Some(commit), Some(trailers)) = (records.next(), records.next()) {
-        if !gate.keys.is_empty() && trailers.trim().is_empty() {
-            return Err(format!("commit {commit}: missing Plan-Item trailer"));
-        }
-        for item in trailers
-            .lines()
-            .map(str::trim)
-            .filter(|item| !item.is_empty())
-        {
-            if !gate.keys.iter().any(|key| key == item) {
-                return Err(format!("commit {commit}: Plan-Item outside writer brief: {item}. Use typed steer with add_items or correct the trailer in your unpushed commit."));
-            }
+        if let Err(error) = validate_plan_item_trailers(trailers.lines(), gate.keys) {
+            let correction = if matches!(error, ItemTrailerError::OutsideRoster(_)) {
+                ". Use typed steer with add_items or correct the trailer in your unpushed commit."
+            } else {
+                ""
+            };
+            return Err(format!("commit {commit}: {error}{correction}"));
         }
     }
     Ok(())

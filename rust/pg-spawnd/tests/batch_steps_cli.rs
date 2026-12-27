@@ -82,6 +82,7 @@ fn real_batch_steps_command(fixture: &Fixture) -> Command {
     git(&["init", "-qb", "main"]);
     git(&["commit", "--allow-empty", "-qm", "fixture"]);
     let base = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/remotes/origin/main", &base]);
     let origin = "https://example.invalid/demo/repo.git";
     git(&["remote", "add", "origin", origin]);
 
@@ -91,6 +92,7 @@ fn real_batch_steps_command(fixture: &Fixture) -> Command {
     write_private_executable(
         tools.join("pg"),
         r#"#!/bin/sh
+if [ "$1" = whoami ]; then printf '%s\n' '{"name":"fixture-claimant"}'; exit 0; fi
 test "$1" = claim-batch || exit 99
 first=
 test -e "$(pwd)/fixture-keeper-calls" || first=1
@@ -176,39 +178,93 @@ fn native_batch_steps_refuses_legacy_target_without_configured_build_drive() {
 }
 
 #[test]
+/// An interrupted claim repeats its request key at the launcher boundary.
 fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
+    use std::io::Write as _;
     use std::os::unix::process::ExitStatusExt;
+    use std::process::Stdio;
 
     let fixture = Fixture::new();
-    let repo = fixture.root().join("repo");
-    let mount = fixture.root().join("build-mount");
-    fs::create_dir(&mount).unwrap();
-    let mut command = real_batch_steps_command(&fixture);
-    command
-        .env("PLANGRAPH_BUILD_MOUNTS", &mount)
-        .env("PG_TEST_BUILD_MOUNT", &mount);
+    let root = fixture.root();
+    let repo = root.join("repo");
+    let steps = real_batch_steps_command(&fixture);
+    let daemon = steps.get_program();
+    let mut request: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture.request()).unwrap()).unwrap();
+    request["card"]["repo"] = json!(repo);
+    request["card"]["batch_id"] = json!("pick-fixture");
+    request["record"]["run_id"] = json!("run-launch");
+    request["launch"] = json!({"record":request["record"], "places":1});
+    request["prompt"] = json!("Fixture work\n\nPlan-Item: demo:ONE\nPlan-Item: demo:TWO");
+    let input = request.to_string();
+    let launch = || {
+        let mut child = Command::new(daemon)
+            .env_clear()
+            .env("HOME", root)
+            .env("B27_FIXTURE_DAEMON", daemon)
+            .env("PLANGRAPH_HOST_NAME", "fixture")
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", root.join("bin").display()),
+            )
+            .args(["lane-admit", "--state"])
+            .arg(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
 
-    let interrupted = command.output().unwrap();
+    let interrupted = launch();
     assert_eq!(
         interrupted.status.signal(),
         Some(libc::SIGKILL),
         "{interrupted:?}"
     );
-    assert!(fixture.steps().is_file());
+    assert!(!fixture.steps().exists());
     assert!(fixture.rows().is_empty());
-    let result = command.output().unwrap();
-    assert_eq!(result.status.code(), Some(4), "{result:?}");
-    let receipt: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(receipt["outcome"], "failed");
-    assert_eq!(receipt["step"], "claim");
+    let result = launch();
+    assert!(!result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("fixture_refused"),
+        "{result:?}"
+    );
+    let after_refusal = launch();
+    assert!(!after_refusal.status.success(), "{after_refusal:?}");
+    assert!(String::from_utf8_lossy(&after_refusal.stderr).contains("fixture_refused"));
     let calls = fs::read_to_string(repo.join("fixture-keeper-calls")).unwrap();
     let keys: Vec<_> = calls.lines().collect();
-    assert_eq!(keys.len(), 2);
+    assert_eq!(keys.len(), 3);
     assert_eq!(keys[0].len(), 64);
     assert_eq!(keys[0], keys[1]);
-    assert_eq!(fixture.rows().len(), 2);
+    assert_ne!(keys[1], keys[2]);
+    assert!(fixture.rows().is_empty());
     assert!(!repo.join("provider-called").exists());
     assert!(!fixture.request().with_file_name("worktree").exists());
+}
+
+#[test]
+fn native_batch_steps_requires_a_launcher_admission_before_writing() {
+    let fixture = Fixture::new();
+    let mount = fixture.root().join("build-mount");
+    fs::create_dir(&mount).unwrap();
+    let output = real_batch_steps_command(&fixture)
+        .env("PLANGRAPH_BUILD_MOUNTS", &mount)
+        .env("PG_TEST_BUILD_MOUNT", &mount)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("launcher admission missing"));
+    assert!(!fixture.root().join("repo/fixture-keeper-calls").exists());
+    assert!(fixture.rows().is_empty());
 }
 
 #[test]

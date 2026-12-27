@@ -18,7 +18,7 @@ use chrono::{DateTime, Utc};
 use pg_worker_core::{
     hosts::HostRegistry,
     run::{
-        chain_record::{ChainRecord, Install, LandingQueue, Vote},
+        chain_record::{self, same_batch, Install, LandingQueue, Receipt, Vote},
         record::{valid_run_id, RunRecord},
     },
 };
@@ -26,12 +26,11 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::ErrorKind,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
-type Landing = ChainRecord<LandingQueue>;
+type Landing = Receipt<LandingQueue>;
 
 pub(in super::super) struct LegacyLanding {
     pub merges: Vec<String>,
@@ -57,8 +56,8 @@ pub(in super::super) struct Prepared {
     landing_lookup_failed: bool,
     merge_commits: BTreeSet<String>,
     inactive_installs: Vec<String>,
-    install: Option<ChainRecord<Install>>,
-    checked_landings: Vec<(Landing, Option<ChainRecord<Vote>>)>,
+    install: Option<(Receipt<Install>, Option<String>)>,
+    checked_landings: Vec<(Landing, Option<Receipt<Vote>>)>,
     receipt: Option<AcceptanceReceipt>,
     main: Option<MainPin>,
 }
@@ -87,8 +86,8 @@ impl Catalog {
                 let Some(writer) = name.to_str().filter(|id| valid_run_id(id)) else {
                     continue;
                 };
-                match Landing::read(&catalog.state, writer) {
-                    Ok(record) if record.common.state == "merged" => {
+                match chain_record::read::<LandingQueue>(&catalog.state, writer) {
+                    Ok(Some(record)) if record.common.state == "merged" => {
                         for item in &record.common.items {
                             catalog
                                 .landings
@@ -98,7 +97,6 @@ impl Catalog {
                         }
                     }
                     Ok(_) => {}
-                    Err(error) if error.kind() == ErrorKind::NotFound => {}
                     Err(_) => {
                         // Scope the failure by the owning run's independent metadata.
                         if let Ok(run) = RunRecord::read(&catalog.state, writer) {
@@ -235,7 +233,7 @@ impl Prepared {
         proofs: Proofs,
         state: PathBuf,
         landing: Landing,
-        install: ChainRecord<Install>,
+        install: Receipt<Install>,
     ) -> Self {
         Self {
             row,
@@ -245,7 +243,7 @@ impl Prepared {
             checked_landings: vec![(landing.clone(), None)],
             landing: Some(landing),
             state,
-            install: Some(install),
+            install: Some((install, None)),
             preparation_error: None,
             landing_lookup_failed: false,
             merge_commits: BTreeSet::new(),
@@ -257,14 +255,7 @@ impl Prepared {
 
     /// Report failures only from an authenticated install entry for the current watch.
     pub fn failed(&self) -> bool {
-        use pg_worker_core::run::chain_record::Answer;
-        self.proofs.live.iter().any(|proof| {
-            proof
-                .install
-                .answers
-                .values()
-                .any(|answer| answer.latest.answer == Answer::Failed)
-        })
+        self.proofs.live.iter().any(|proof| proof.install.failed())
     }
 
     /// Enforce when declaration lookup was inconclusive or the prepared evidence changed.
@@ -338,16 +329,13 @@ impl Prepared {
             && self.receipt.as_ref().is_none_or(AcceptanceReceipt::current)
             && self.checked_landings.iter().all(|(landing, vote)| {
                 let writer = &landing.common.writer_run_id;
-                Landing::read(&self.state, writer).is_ok_and(|current| current == *landing)
-                    && optional::<Vote>(ChainRecord::read(&self.state, writer), "unreadable")
-                        .is_ok_and(|current| current == *vote)
+                chain_record::read(&self.state, writer)
+                    .is_ok_and(|current| current.as_ref() == Some(landing))
+                    && chain_record::read(&self.state, writer).is_ok_and(|current| current == *vote)
             })
             && self.landing.as_ref().is_none_or(|landing| {
-                optional::<Install>(
-                    ChainRecord::read(&self.state, &landing.common.writer_run_id),
-                    "unreadable",
-                )
-                .is_ok_and(|current| current == self.install)
+                chain_record::read_with_source(&self.state, &landing.common.writer_run_id)
+                    .is_ok_and(|current| current == self.install)
             })
     }
 }
@@ -365,22 +353,4 @@ fn proof_directives(row: &Value) -> impl Iterator<Item = &str> {
                     .get(..13)
                     .is_some_and(|prefix| prefix.eq_ignore_ascii_case("Deploy-Hosts:"))
         })
-}
-
-fn optional<T: pg_worker_core::run::chain_record::Step>(
-    record: std::io::Result<ChainRecord<T>>,
-    message: &str,
-) -> Result<Option<ChainRecord<T>>, String> {
-    match record {
-        Ok(record) => Ok(Some(record)),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(message.into()),
-    }
-}
-
-fn same_batch(
-    a: &pg_worker_core::run::chain_record::Common,
-    b: &pg_worker_core::run::chain_record::Common,
-) -> bool {
-    a.batch_id == b.batch_id && a.repository == b.repository && a.items == b.items
 }

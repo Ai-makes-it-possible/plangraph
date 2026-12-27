@@ -7,8 +7,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "writer_publish_items.rs"]
+mod items;
 #[path = "writer_publish_protected.rs"]
 mod protected;
+pub use items::{plan_item_trailer, validate_plan_item_trailers, ItemTrailerError};
 pub use protected::{
     check, check_prepared, check_with, default_scrub_words, is_managed_repository,
     prepare_publication, private_remote, publication_git, python_interpreter,
@@ -17,6 +20,10 @@ pub use protected::{
 
 pub const WRITER_MODEL: &str = "PG_WRITER_MODEL";
 pub const WRITER_RUN_ID: &str = "PG_WRITER_RUN_ID";
+
+/// A managed hook's private diagnostic for the current writer turn.
+pub const COMMIT_REFUSAL: &str = "PG_WRITER_COMMIT_REFUSAL";
+
 pub const MANAGED_HOOK_VERSION: &str = "plangraph-managed-writer-hooks/1";
 
 /// A declared model is a single launcher-selected token.
@@ -316,14 +323,16 @@ impl<'a> CheckRunner<'a> {
                 child.env("PG_POLICY_BIN", executable);
             }
         }
-        let output = crate::host_command::capture_with_environment_until(
-            child.stdin(Stdio::null()),
-            deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(120)),
-        );
+        let output = retry_gate_timeout(name, || {
+            crate::host_command::capture_with_environment_until(
+                child.stdin(Stdio::null()),
+                deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(120)),
+            )
+        });
         if policy == Policy::NewCode {
             drop(self.lease.take());
         }
-        let output = output.map_err(|error| format!("{name}: {error}"))?;
+        let output = output?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         if !output.status.success() {
@@ -350,4 +359,33 @@ impl<'a> CheckRunner<'a> {
     pub fn finish(self) -> Checks {
         self.checks
     }
+}
+
+/// Retry one gate invocation after a deadline, retaining a distinct infrastructure diagnosis.
+fn retry_gate_timeout<T>(
+    name: &str,
+    mut run: impl FnMut() -> std::io::Result<T>,
+) -> Result<T, String> {
+    use std::io::ErrorKind::TimedOut;
+    let result = match run() {
+        Err(error) if error.kind() == TimedOut => run(),
+        result => result,
+    };
+    result.map_err(|error| match error.kind() {
+        TimedOut => format!("gate timed out: {name}"),
+        _ => format!("{name}: {error}"),
+    })
+}
+
+#[cfg(test)]
+#[test]
+/// An expired gate gets one retry and a second timeout is reported as infrastructure.
+fn retry_timed_gate_once() {
+    let mut calls = 0;
+    let result = retry_gate_timeout::<()>("fixture", || {
+        calls += 1;
+        Err(std::io::ErrorKind::TimedOut.into())
+    });
+    assert_eq!(calls, 2);
+    assert_eq!(result.unwrap_err(), "gate timed out: fixture");
 }
