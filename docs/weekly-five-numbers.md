@@ -4,9 +4,12 @@ Run `plangraph five-numbers OWNER/REPO EVIDENCE_DIR [UNTIL_MONDAY_UTC]` on the
 telemetry host. The report covers the last complete Monday-to-Monday UTC week.
 Pass a Monday as `YYYY-MM-DD` to replay that week's report. The command requires
 all 168 hours of throughput collection and an authenticated Keeper and GitHub
-Actions reader. The JSON on stdout contains the same report as the
+Actions reader. Coverage and item counts use distinct hours and items under GitHub’s
+case-insensitive repository name. The JSON on stdout contains the same report as the
 `weekly_five_numbers` row in the landing database and the private
 `OWNER/REPO/UNTIL_MONDAY_UTC.json` file in the configured evidence directory.
+Publication waits for the landing database's writer lock before reading or
+changing the weekly table, using the configured 30-second SQLite busy timeout.
 
 | Metric | Query and sample |
 | --- | --- |

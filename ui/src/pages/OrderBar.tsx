@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button"
 import type { Order, Unread } from "@/data/owner"
 import type { Owner } from "@/data/useOwner"
 import { savedUnder } from "@/lib/format"
+import { useFormats } from "@/lib/locale"
 import type { OrderStatus, useOrderEdit } from "./useOrderEdit"
 
 const NO_EDIT: Record<Unread, string> = {
@@ -11,7 +12,7 @@ const NO_EDIT: Record<Unread, string> = {
   refused: "This login may not read the saved order, so it cannot be changed.",
 }
 
-function words(status: OrderStatus, order: Order | undefined, viewer: string | null): string {
+function words(status: OrderStatus, order: Order | undefined, viewer: string | null, time: (at: string) => string): string {
   switch (status.kind) {
     case "saving":
       return "Saving…"
@@ -25,17 +26,18 @@ function words(status: OrderStatus, order: Order | undefined, viewer: string | n
       return "The former order is saved, but the page could not read it back. Reload the page."
     case "conflict": {
       const { login, at } = order ?? {}
-      return `A newer order is in force. ${login && at ? savedUnder(login, at, viewer) : ""}. Do you want to save your order anyway?`
+      return `A newer order is in force. ${login && at ? savedUnder(login, at, viewer, time) : ""}. Do you want to save your order anyway?`
     }
   }
 }
 
 /** The buttons above the project list, and what became of the last save. */
 export function OrderBar({ owner, edit, start }: { owner: Owner; edit: ReturnType<typeof useOrderEdit>; start: () => void }) {
+  const { time } = useFormats()
   const { state, failure, known, canWrite } = owner
   const { draft, status, busy } = edit
   const order = state?.order
-  const read = !draft && order && order.seq > 0 && order.login && order.at ? savedUnder(order.login, order.at, state.login) : null
+  const read = !draft && order && order.seq > 0 && order.login && order.at ? savedUnder(order.login, order.at, state.login, time) : null
   const saved = order?.unreadable ? "A saved order is there, but this page cannot read it yet." : read
   const reason = failure ? NO_EDIT[failure] : known && !canWrite ? "Only the owner can change the order." : null
   const unsendable = busy || !canWrite
@@ -82,7 +84,7 @@ export function OrderBar({ owner, edit, start }: { owner: Owner; edit: ReturnTyp
         </div>
       )}
       <p role="status" data-testid="order-status" className="text-sm [overflow-wrap:anywhere] empty:hidden">
-        {status ? words(status, order, state?.login ?? null) : saved}
+        {status ? words(status, order, state?.login ?? null, time) : saved}
       </p>
       {!draft && why}
     </div>

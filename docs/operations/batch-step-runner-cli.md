@@ -1,6 +1,6 @@
 # Batch step runner command
 
-The Linux `pg-spawnd` binary registers `batch-steps`. A local `$HOME/.config/plangraph/feeder.off` hold refuses the command before it opens the request. The command uses an existing, locally admitted native run. Feeder dispatch is pending.
+The Linux `pg-spawnd` binary registers `batch-steps`. A local `$HOME/.config/plangraph/feeder.off` hold refuses the command before it opens the request. The command uses an existing, locally admitted native run. Feeder dispatch is pending. The [chain workflow](../../skills/phase-batch-orchestration/SKILL.md#run-the-chain) describes how the runner is to be called.
 
 The offline runner test feeds a synthetic JSON plan to `pg-spawnd steps`. Its fixture agent calls the same command dispatcher with fake actions, interrupts after the first saved review, and checks that the saved rows and writer session survive relaunch.
 

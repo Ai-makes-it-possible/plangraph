@@ -18,8 +18,9 @@ fn keeper_admit(answer: &str, card: Value) -> Result<Value, String> {
         state.path(),
         "curl",
         r#"#!/bin/sh
-        for arg do case "$arg" in *fixture-token*) exit 90;; esac; done
         IFS= read -r header || exit 91
+        cat >/dev/null
+        for arg do case "$arg" in *fixture-token*) exit 90;; esac; done
         test "$header" = 'header = "Authorization: Bearer fixture-token"' || exit 92
         printf '%s' "$FIXTURE_KEEPER_REPLY"
         "#,
@@ -125,6 +126,7 @@ fn launch_admission_records_the_keeper_item_revision() {
         case "$*" in
           'whoami --json') printf '%s' '{"name":"fixture-holder","role":"router","projects":[],"family":null}' ;;
           'show --json demo:FREE') printf '%s' "$FIXTURE_SHOW" ;;
+          'release --json demo:FREE') touch "$FIXTURE_RELEASED"; printf '{}' ;;
           *) exit 90 ;;
         esac
         "#,
@@ -143,13 +145,10 @@ fn launch_admission_records_the_keeper_item_revision() {
         esac
         "#,
     );
-    let card = json!({"repo":repo.path(), "push_ref":"refs/heads/lane/fixture",
+    let card = json!({"repo":repo.path(), "push_ref":"refs/heads/lane/fixture", "batch_id":"borrowed",
         "claim_epochs":{"demo:FREE":3},
         "batch_steps":{"repo":"fixture/repo", "base":base, "origin":origin}});
-    let admit = |run, card: Value, snapshot: &Value| {
-        let request = json!({"card":card, "prompt":"### demo:FREE | Fixture",
-            "launch":{"places":1, "record":{"run_id":run, "role":"implement",
-                "run_kind":"native-codex", "status":"running", "repo":repo.path()}}});
+    let send = |request, snapshot: &Value| {
         lane_request_with(state.path(), request, |cmd| {
             let inherited = std::env::var_os("PATH").unwrap_or_default();
             let paths =
@@ -158,8 +157,17 @@ fn launch_admission_records_the_keeper_item_revision() {
                 .env("PG_URL", "http://127.0.0.1")
                 .env("PG_TOKEN_FILE", &token)
                 .env("FIXTURE_SHOW", show.to_string())
-                .env("FIXTURE_SNAPSHOT", snapshot.to_string());
+                .env("FIXTURE_SNAPSHOT", snapshot.to_string())
+                .env("FIXTURE_RELEASED", state.path().join("released"));
         })
+    };
+    let admit = |run, card: Value, snapshot: &Value| {
+        send(
+            json!({"card":card, "prompt":"### demo:FREE | Fixture",
+            "launch":{"places":1, "record":{"run_id":run, "role":"implement",
+                "run_kind":"native-codex", "status":"running", "repo":repo.path()}}}),
+            snapshot,
+        )
     };
     let admitted = admit("run-first", card.clone(), &snapshot).unwrap();
     let run = admitted["registration"][0]["run_id"].as_str().unwrap();
@@ -169,21 +177,41 @@ fn launch_admission_records_the_keeper_item_revision() {
         .unwrap();
     assert_eq!(receipt.common.items[0].revision, revision);
     assert_eq!(receipt.detail.epochs["demo:FREE"], 3);
+    assert!(receipt.detail.launch_claimed.unwrap().is_empty());
 
-    // Change the live epoch for another launch. The saved first launch remains available
-    // for replay, and its record no longer holds the local lane used by this fixture.
-    let path = state.path().join("runs").join(run).join("record.json");
     let mut record = admitted["registration"][0].clone();
-    record["status"] = json!("completed");
+    record["status"] = json!("failed");
+    record["reason"] = json!("native worker launch failed");
     record["ended"] = json!(1);
-    pg_worker_core::run::lifecycle::publish(state.path(), &path, &record).unwrap();
-    let mut changed = snapshot;
+    send(json!({"launch":{"abort":record}}), &snapshot).unwrap();
+    assert!(
+        !state.path().join("released").exists(),
+        "abort released a caller epoch"
+    );
+
+    let mut changed = snapshot.clone();
     changed["items"][0]["epoch"] = json!(4);
-    let error = admit("run-second", card, &changed).unwrap_err();
+    let error = admit("run-second", card.clone(), &changed).unwrap_err();
     assert!(
         error.contains("does not match the admitted claimant and epoch"),
         "{error}"
     );
+
+    // Simulate interruption between the claim receipt and registration publication.
+    admit("run-orphan", card.clone(), &snapshot).unwrap();
+    fs::remove_file(state.path().join("runs/run-orphan/record.json")).unwrap();
+    let mut retry = card;
+    retry.as_object_mut().unwrap().remove("claim_epochs");
+    let error = admit("run-retry", retry, &snapshot).unwrap_err();
+    assert!(error.contains("lane_collision:"), "{error}");
+    assert!(
+        !state.path().join("released").exists(),
+        "retry released a caller epoch"
+    );
+    let orphan = chain_record::read::<chain_record::Admission>(state.path(), "run-orphan")
+        .unwrap()
+        .unwrap();
+    assert_eq!(orphan.common.state, "released");
 }
 
 /// A slow claim leaves another batch free to register, with one claim for its concurrent callers.
@@ -310,11 +338,28 @@ esac
         .unwrap();
     assert_eq!(released.common.state, "released");
     assert_eq!(
+        released.detail.launch_claimed.unwrap(),
+        ["demo:SLOW".into()].into()
+    );
+    assert_eq!(
         pg_worker_core::run::lifecycle::page(state.path(), 0).unwrap()["rows"]
             .as_array()
             .unwrap()
             .len(),
         1
+    );
+    let path = state.path().join("runs/run-fast/record.json");
+    let mut failure = pg_spawnd::record_file::read_json(&path).unwrap();
+    failure["status"] = json!("failed");
+    failure["reason"] = json!("native worker launch failed");
+    failure["ended"] = json!(1);
+    lane_request_with(state.path(), json!({"launch":{"abort":failure}}), |cmd| {
+        cmd.env("PATH", &paths).env("FIXTURE_STATE", state.path());
+    })
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(state.path().join("releases")).unwrap(),
+        "demo:SLOW\ndemo:FAST\n"
     );
 }
 

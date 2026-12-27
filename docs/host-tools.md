@@ -489,7 +489,7 @@ It reads `PG_HOST_ROLES`, then the `host-roles` config file, then the local
 registry entry's `env.PG_HOST_ROLES`.
 Role files, the registry, and the generated host projections share
 `${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`.
-Remote `ps` uses `genconfig sources-or-empty` for a bounded lookup of the checkout and state directory in `hosts.json`.
+When a host entry supplies `state_dir`, the generator includes it in both published host files. Remote `ps` uses `genconfig sources-or-empty` for a bounded lookup of the checkout and state directory in `hosts.json`.
 The lookup checks `PATH` and the user installation and checkout release
 directories when the installed launcher has supplied no helper path.
 Restart the affected spawner units. Run
@@ -602,13 +602,13 @@ the response supplies an applied version. The quota hold check reads
 `quota-pause` from the configured spawner state directory.
 Repository checks use `PG_REPO` or `~/code/plangraph` independently of the service directory.
 
-The keeper host's `ci.variables` check reads the GitHub Actions repository
-variable names for the checkout's `origin` every 30 minutes. The oversight
-inbox gets one finding for each missing variable among `LAND_CREATOR_ID`,
-`CI_SELF_HOSTED`, and `CI_SELF_HOSTED_WIN`. The check reports a blind finding
-if the probe cannot resolve `origin` or list its variables. Run
-`plangraph oversight run --check ci.variables` from the
-repository to refresh the check. Variable values are excluded from the observation.
+The keeper host's `ci.variables` check reads the GitHub Actions repository variables for the
+checkout's `origin` every 30 minutes. It reports each missing variable among `LAND_CREATOR_ID`,
+`CI_SELF_HOSTED`, and `CI_SELF_HOSTED_WIN`. It reports a blind finding if it cannot read the
+origin or list its variables. With `CI_SELF_HOSTED=1`, it reports the age of an expired queue
+pool offer or a missing offer when a publisher is configured. The observation records presence
+and age. Run `plangraph oversight run --check ci.variables` from the repository to refresh the
+check.
 
 To link a fix, copy the finding's `evidence.signature` from the JSON inbox into
 the open keeper item's description or note on a line beginning
@@ -976,8 +976,11 @@ GitHub tool for it: the site config's `land_app.issuer` and the App's private ke
 ## Settings files and pages
 
 - `plangraph settings-export` writes the settings in force; see [the page Settings](settings-page.md).
-- `host-sync --install-env throughput` writes `~/.config/plangraph/throughput.env`, including the run
-  folder of the spawner's state folder. A file that exists gets only the run folder, and only when the
-  name is missing. See [throughput telemetry](throughput-telemetry.md).
+- Controller host sync refreshes the hourly collector and weekly report settings
+  after publishing the release binaries. The preview names settings files it
+  would prepare, including during a candidate rollout. The five-numbers family
+  reports required-setting failures on stderr and reports quota availability
+  separately. Settings file I/O failures roll back the release, including its
+  [telemetry settings](throughput-telemetry.md).
 - `plangraph-cli` checks a web address of the [owner web settings](owner-web.md#configuration) with the
   `url` crate, by the rules that a browser applies to it.

@@ -56,6 +56,7 @@ fn worktree_action_reuses_a_reserved_checkout_after_restart() {
             reason: None,
         },
         detail: Admission {
+            launch_claimed: Default::default(),
             claimant: "fixture".into(),
             epochs: ITEMS.map(|key| (key.into(), 7)).into(),
             computer: "fixture".into(),

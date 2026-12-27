@@ -114,7 +114,8 @@ pub(super) fn run(
         }
         SetupKind::Package { .. }
         | SetupKind::SitePresence { .. }
-        | SetupKind::Directory { .. } => Vec::new(),
+        | SetupKind::Directory { .. }
+        | SetupKind::Telemetry {} => Vec::new(),
     }
 }
 

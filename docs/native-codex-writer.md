@@ -78,7 +78,7 @@ target preparation it needs, follows admission. Native and batch writers
 sample the 5 GiB start floor again after installation, before the first turn.
 An installation or disk refusal ends the run with its reason. A successful
 batch retry clears that reason before the turn. Fresh and resumed turns use the
-same admitted item keys at the commit hook and trailer gate, including approved scope additions. Placed batches save a launcher admission before the first turn and reserve the forge lane at its checked base. The [batch step runner](operations/batch-step-runner-actions.md) saves working-tree edits left by the writer through the managed commit hooks.
+same admitted item keys at the commit hook and trailer gate, including approved scope additions. The trailer gate pins Git's separator to a colon and refuses malformed trailer lines. Placed batches save a launcher admission before the first turn and reserve the forge lane at its checked base. The [batch step runner](operations/batch-step-runner-actions.md) saves working-tree edits left by the writer through the managed commit hooks.
 Batch lifecycle tests cover disk refusals around worktree creation and the resume number
 recorded after a failed finish.
 
@@ -136,8 +136,7 @@ preparation error. The launch itself takes no lease. The worker releases the wri
 lease before host push preflight and acquires a target lease for the Git push.
 At terminal exit the worker can remove the target under its lease. A live Cargo
 lock defers removal to the idle-target sweep. Removal also requires process evidence that no
-process still references the target; without that evidence the target stays for the sweep. The worker drives the batch writer loop itself (R-batch-01..04, 06;
-`rust/pg-spawnd/src/native_writer.rs`). The worker reads the writer's status file for each batch item. A turn that commits
+process still references the target; without that evidence the target stays for the sweep. The [batch writer](../skills/batch-writer/SKILL.md) sets the workflow; the native worker drives its deployed steps in `rust/pg-spawnd/src/native_writer.rs`. The worker reads the writer's status file for each batch item. A turn that commits
 and leaves items open continues in the same session with the remaining keys, with
 up to six continuation turns. A turn with no commit beyond the base runs no gate.
 After two no-commit resumes the run ends exit 7 `no_commit`.

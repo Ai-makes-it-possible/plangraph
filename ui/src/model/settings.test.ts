@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest"
 import { readSettings, type Setting } from "@/data/settings"
-import { groupSettings, stateOf } from "./settings"
+import { groupSettings, stateOf, wishState } from "./settings"
 
 const row = (over: Record<string, unknown> = {}) => ({
   id: "deploy/a.toml#max_writers.alpha",
@@ -81,5 +81,16 @@ describe("the page Settings", () => {
     const state = (over: Record<string, unknown>) => stateOf(read([row({ seen_on: "alpha", ...over })]).settings[0]!, NOW)
     expect(state({})).toBe("In force on alpha")
     expect(state({ in_force: "no", running: "2" })).toBe("Differs on alpha: the service runs with 2")
+  })
+
+  test("the source edit and even a matching stale report leave a proposal waiting", () => {
+    const wish = { seq: 17, value: 4, at: "2030-01-02T12:00:00Z", unreadable: false }
+    const pull = { seq: 17, state: "waiting" as const, target: 4, link: null, reason: null }
+    const state = (over: Record<string, unknown>) => wishState(read([row({ value: "4", ...over })]).settings[0]!, wish, pull)
+    expect(state({ running: null })).toBe("Waiting")
+    expect(state({ running: "3", answered_at: wish.at })).toBe("Waiting")
+    expect(state({ running: "4" })).toBe("Waiting")
+    expect(state({ value: "3", running: "4", answered_at: wish.at })).toBe("Waiting")
+    expect(state({ running: "4", answered_at: wish.at })).toBe("In force")
   })
 })

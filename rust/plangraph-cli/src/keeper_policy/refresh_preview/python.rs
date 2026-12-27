@@ -1,6 +1,7 @@
 //! Bind the installed Keeper interpreter for the daemon and offline preview.
 //! The configured runtime must match the Python version already linked into the CLI.
 mod batch;
+mod batch_graph;
 #[cfg(test)]
 pub(super) mod budget_test;
 pub(super) mod claim;

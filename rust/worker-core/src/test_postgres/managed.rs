@@ -1,7 +1,7 @@
 //! Safe, fixed-category observations of the installed writer fixture.
 #[cfg(unix)]
 use std::env;
-use std::path::Path;
+use std::{path::Path, time::Instant};
 
 /// Result of the writer-local PostgreSQL preflight.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
@@ -31,13 +31,18 @@ impl Status {
 
 /// Probe the same local fixture and interpreter used by the selector.
 pub fn local_status(project: &Path) -> Status {
+    local_status_before(project, None)
+}
+
+/// Probe the local fixture within the caller's remaining admission budget.
+pub fn local_status_before(project: &Path, deadline: Option<Instant>) -> Status {
     #[cfg(unix)]
     if let Some(home) = env::var_os("HOME").filter(|home| !home.is_empty()) {
-        return Managed::new(home.as_ref())
-            .and_then(|fixture| fixture.connect(project))
+        return Managed::new_before(home.as_ref(), deadline)
+            .and_then(|fixture| fixture.connect_before(project, deadline))
             .map_or_else(|status| status, |_| Status::Present);
     }
-    let _ = project;
+    let _ = (project, deadline);
     Status::MissingAssignment
 }
 
@@ -54,7 +59,7 @@ mod unix {
         os::unix::fs::{MetadataExt, OpenOptionsExt},
         path::PathBuf,
         process::Command,
-        time::Duration,
+        time::{Duration, Instant},
     };
 
     /// Exclusive writer fixture paths under the writer's home.
@@ -133,6 +138,11 @@ mod unix {
     impl Managed {
         /// Resolve the isolated layout and PostgreSQL 16 tools before touching state.
         pub fn new(home: &Path) -> Result<Self, Status> {
+            Self::new_before(home, None)
+        }
+
+        /// Resolve the fixture layout within the remaining launch budget.
+        pub(super) fn new_before(home: &Path, deadline: Option<Instant>) -> Result<Self, Status> {
             if !home.is_absolute() {
                 return Err(Status::UnsafeAssignment);
             }
@@ -141,9 +151,10 @@ mod unix {
             let path = env::var_os("PATH").unwrap_or_default();
             let compatible = |directory: &Path| {
                 executable(&directory.join("psql"))
-                    && host_command::capture(
+                    && host_command::capture_before(
                         Command::new(directory.join("initdb")).arg("--version"),
                         Duration::from_secs(2),
+                        deadline,
                     )
                     .is_ok_and(|output| {
                         output.status.success()
@@ -208,6 +219,11 @@ mod unix {
 
         /// Use the test checkout's interpreter, with the standard system fallback.
         pub fn client(&self, project: &Path) -> Result<(), Status> {
+            self.client_before(project, None)
+        }
+
+        /// Verify the selected interpreter within the remaining launch budget.
+        fn client_before(&self, project: &Path, deadline: Option<Instant>) -> Result<(), Status> {
             let local = project.join(".venv/bin/python");
             let python = if executable(&local) {
                 local
@@ -241,7 +257,7 @@ mod unix {
                 .env_remove("PYTHONHOME")
                 .env_remove("VIRTUAL_ENV")
                 .args(["-c", shared::PSYCOPG_PROBE]);
-            host_command::capture(&mut command, Duration::from_secs(5))
+            host_command::capture_before(&mut command, Duration::from_secs(5), deadline)
                 .ok()
                 .filter(|out| out.status.success())
                 .ok_or(Status::ClientUnavailable)?;
@@ -265,18 +281,24 @@ mod unix {
 
         /// Make a bounded query over the expected socket and verify the database and data directory.
         pub fn live(&self) -> Result<(), Status> {
+            self.live_before(None)
+        }
+
+        /// Check the fixture socket within the remaining launch budget.
+        fn live_before(&self, deadline: Option<Instant>) -> Result<(), Status> {
             for path in [&self.root, &self.data, &self.socket] {
                 private_dir(path).map_err(|error| match error.kind() {
                     io::ErrorKind::NotFound => Status::ConnectionFailed,
                     _ => Status::UnsafeAssignment,
                 })?;
             }
-            host_command::capture(
+            host_command::capture_before(
                 self.command("psql")
                     .arg("-h").arg(&self.socket)
                     .args(["-XAtw", "-U", "postgres", "-d", "keeper", "-c",
                         "SELECT current_setting('data_directory') WHERE current_database() = 'keeper' AND inet_server_addr() IS NULL"]),
                 Duration::from_secs(3),
+                deadline,
             ).ok().filter(|out| out.status.success()
                 && out.stdout.strip_suffix(b"\n") == Some(self.data.as_os_str().as_encoded_bytes()))
                 .map(|_| ()).ok_or(Status::ConnectionFailed)
@@ -284,9 +306,18 @@ mod unix {
 
         /// Authorize the child environment only after all readiness checks pass.
         pub fn connect(&self, project: &Path) -> Result<String, Status> {
+            self.connect_before(project, None)
+        }
+
+        /// Authorize fixture access within the same budget as its discovery.
+        pub(super) fn connect_before(
+            &self,
+            project: &Path,
+            deadline: Option<Instant>,
+        ) -> Result<String, Status> {
             let dsn = self.read_assignment()?;
-            self.client(project)?;
-            self.live()?;
+            self.client_before(project, deadline)?;
+            self.live_before(deadline)?;
             Ok(dsn)
         }
     }

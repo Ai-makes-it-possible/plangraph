@@ -16,7 +16,7 @@ use std::{
         Arc,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(crate) struct ClaimWatch {
@@ -123,6 +123,7 @@ fn same_batch<T>(receipt: &Receipt<T>, admission: &Receipt<Admission>) -> bool {
 const LANDING_EXPIRED: &str = "successful writer has no landing receipt after 48 hours";
 const INTERRUPTION_EXPIRED: &str = "interrupted writer did not resume within six hours";
 
+#[derive(Clone, Copy)]
 enum WriterState {
     RegisteringFailed,
     Active,
@@ -217,6 +218,9 @@ fn writer_state(path: &Path, row: Option<&Value>, admission: &Receipt<Admission>
     let Some(row) = row else {
         return WriterState::RegisteringFailed;
     };
+    if row["status"] == "failed" && row["reason"] == crate::lane_admit::START_FAILED {
+        return WriterState::RegisteringFailed;
+    }
     if row["status"] == "cancelled" {
         return WriterState::Ended;
     }
@@ -331,13 +335,22 @@ fn maintain(
     let writer = writer_state(path, record.as_ref(), &admission);
     if let Some(reason) = release_reason(writer, &admission, landing.as_ref(), queue.as_ref(), now)
     {
-        release(state, admission, &service, reason, now)?;
+        let before_start = matches!(writer, WriterState::RegisteringFailed)
+            || record.as_ref().is_some_and(|row| {
+                matches!(
+                    row["status"].as_str(),
+                    Some("running" | "orphaned" | "cancelled")
+                ) && row["pid"].is_null()
+                    && row["supervisor_pid"].is_null()
+                    && !path.with_file_name("batch-steps.json").exists()
+            });
+        release(state, admission, &service, reason, now, before_start, None)?;
         if matches!(reason, INTERRUPTION_EXPIRED | LANDING_EXPIRED) {
             eprintln!("batch claim alarm for {run}: {reason}");
         }
         return Ok(());
     }
-    let (items, grants) = authorised_grants(&admission, &service)?;
+    let (items, grants) = authorised_grants(&admission, &service, None)?;
     service.verify(&items, &grants)
 }
 
@@ -355,7 +368,7 @@ pub(crate) fn abort(
     card: &Value,
     items: &[String],
     reason: &str,
-    return_grants: bool,
+    deadline: Instant,
 ) -> Result<(), String> {
     if local_admission(state, run)?.is_none() {
         return Ok(());
@@ -363,7 +376,7 @@ pub(crate) fn abort(
     let directory = run_dir(state, run).map_err(|error| error.to_string())?;
     let _guard = lockfile::lock_for(
         &directory.join("batch-claim-maintenance.lock"),
-        Duration::from_secs(10),
+        Duration::from_secs(10).min(deadline.saturating_duration_since(Instant::now())),
     )
     .map_err(|error| error.to_string())?;
     let Some(admission) = local_admission(state, run)? else {
@@ -377,17 +390,22 @@ pub(crate) fn abort(
         run,
         state.into(),
     );
-    if return_grants {
-        release(state, admission, &service, reason, chrono::Utc::now())
-    } else {
-        save_release(state, admission, reason, chrono::Utc::now())
-    }
+    release(
+        state,
+        admission,
+        &service,
+        reason,
+        chrono::Utc::now(),
+        true,
+        Some(deadline),
+    )
 }
 
 /// Verify that the serving Keeper login owns the recorded epochs.
 fn authorised_grants(
     admission: &Receipt<Admission>,
     service: &Services,
+    deadline: Option<Instant>,
 ) -> Result<(Vec<String>, Vec<super::batch_services::Grant>), String> {
     let items: Vec<_> = admission
         .common
@@ -396,7 +414,7 @@ fn authorised_grants(
         .map(|item| item.key.clone())
         .collect();
     let grants = Services::admitted_grants(admission, &items)?;
-    if service.principal()? != admission.detail.claimant {
+    if service.principal(deadline)? != admission.detail.claimant {
         return Err(format!(
             "serving Keeper login does not match claimant {}",
             admission.detail.claimant
@@ -412,10 +430,18 @@ fn release(
     service: &Services,
     reason: &str,
     now: chrono::DateTime<chrono::Utc>,
+    before_start: bool,
+    deadline: Option<Instant>,
 ) -> Result<(), String> {
-    let (_, grants) = authorised_grants(&admission, service)?;
-    for grant in &grants {
-        service.release(grant)?;
+    let claimed = admission.detail.launch_claimed.as_ref();
+    if !before_start || claimed.is_some_and(|keys| !keys.is_empty()) {
+        let (_, grants) = authorised_grants(&admission, service, deadline)?;
+        for grant in grants
+            .iter()
+            .filter(|grant| !before_start || claimed.is_some_and(|keys| keys.contains(&grant.key)))
+        {
+            service.release(grant, deadline)?;
+        }
     }
     save_release(state, admission, reason, now)
 }
@@ -501,6 +527,24 @@ mod tests {
             ("interrupted", "orphaned", false, false, None, true, false),
             ("expired", "orphaned", false, false, None, true, true),
             ("registration-failed", "", false, false, None, false, true),
+            (
+                "borrowed-registration-failed",
+                "",
+                false,
+                false,
+                None,
+                false,
+                true,
+            ),
+            (
+                "borrowed-start-failed",
+                "failed",
+                false,
+                false,
+                None,
+                false,
+                true,
+            ),
         ] {
             let root = tempfile::tempdir().unwrap();
             let state = root.path();
@@ -525,6 +569,11 @@ mod tests {
                     reason: None,
                 },
                 detail: Admission {
+                    launch_claimed: Some(if case.starts_with("borrowed-") {
+                        Default::default()
+                    } else {
+                        ["demo:ONE".into()].into()
+                    }),
                     claimant: "fixture".into(),
                     epochs: [("demo:ONE".into(), 7)].into(),
                     computer: "fixture".into(),
@@ -535,8 +584,13 @@ mod tests {
             };
             chain_record::write(state, &admission).unwrap();
             if !status.is_empty() {
+                let reason = if case == "borrowed-start-failed" {
+                    crate::lane_admit::START_FAILED
+                } else {
+                    case
+                };
                 fs::write(&path, json!({"run_id":run, "status":status, "host":"fixture", "run_kind":"native-codex",
-                    "started":started.timestamp(), "reason":case, "exit_code": (case == "signalled").then_some(-9), "pid": (status == "running").then_some(std::process::id()),
+                    "started":started.timestamp(), "reason":reason, "exit_code": (case == "signalled").then_some(-9), "pid": (status == "running").then_some(std::process::id()),
                     "ended": (status != "running").then_some(now.timestamp()),
                     "final_head":if head { "2".repeat(40) } else { base.clone() },
                 }).to_string()).unwrap();
@@ -619,17 +673,26 @@ mod tests {
             let saved = chain_record::read::<Admission>(state, run)
                 .unwrap()
                 .unwrap();
-            let calls = fs::read_to_string(state.join("calls")).unwrap();
+            let calls = fs::read_to_string(state.join("calls"));
             if release {
                 assert_eq!(saved.common.state, "released", "{case}");
-                assert_eq!(calls, "whoami\nrelease\n", "{case}");
+                if case.starts_with("borrowed-") {
+                    assert_eq!(
+                        calls.unwrap_err().kind(),
+                        std::io::ErrorKind::NotFound,
+                        "{case}"
+                    );
+                } else {
+                    assert_eq!(calls.unwrap(), "whoami\nrelease\n", "{case}");
+                }
                 if case == "landing-expired" {
                     assert_eq!(saved.common.reason.as_deref(), Some(LANDING_EXPIRED));
                 }
             } else {
                 assert_eq!(saved, admission, "{case}");
                 assert_eq!(
-                    calls, "whoami\nheartbeat-batch\nwhoami\nheartbeat-batch\n",
+                    calls.unwrap(),
+                    "whoami\nheartbeat-batch\nwhoami\nheartbeat-batch\n",
                     "{case}"
                 );
             }

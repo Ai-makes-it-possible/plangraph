@@ -23,7 +23,7 @@ fn ci_variables_records_every_missing_name_in_the_inbox() {
     );
     write_private_executable(
         home.path().join("gh"),
-        "#!/bin/sh\n[ \"$#:$*\" = '6:variable list --repo team/repo --json name' ] || exit 1\necho '[]'",
+        "#!/bin/sh\n[ \"$#:$*\" = '6:variable list --repo team/repo --json name,value' ] || exit 1\necho '[]'",
     );
     let run = oversight_command(home.path())
         .env("PATH", home.path())

@@ -205,6 +205,8 @@ Python input, including the Keeper priority fixture for `store_input.py`.
 The `ci_workflow_rules` suite uses the checkout-built selector to verify that
 each Python input to native review routing, GO verification, and apply-batch
 is registered and independently selects Rust CI.
+The Linux Rust workspace job installs pinned Python dependencies for every affected
+Rust test plan because it can include CLI tests that invoke pytest.
 Outside file-only local preflight, conftest/shared helpers, config, and deleted or unmapped files can
 select the full suite. AST cannot establish arbitrary runtime, plugin, or filesystem dependencies.
 Request full verification when changing behavior with those dependencies.
@@ -602,6 +604,8 @@ connections.
 
 The writer fixture regressions cover both bootstrap and service launch arguments,
 the private socket query, and readiness outcomes from the preflight command.
+Native registration gives fixture discovery and probes the remaining admission
+time, including each Git lookup of a trusted spec card.
 
 ## The list of settings
 

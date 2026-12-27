@@ -1,8 +1,9 @@
 //! Register a native writer on the host that will start its supervisor.
 use crate::{
-    errors::ToolError, native_writer_policy::decision, placement::Args,
+    errors::ToolError, native_writer_policy::decision_before, placement::Args,
     state::writer_admission_lock,
 };
+use pg_spawnd::lane_launch::ADMISSION_TIMEOUT;
 use pg_worker_core::run::{
     lifecycle,
     record::run_dir,
@@ -16,15 +17,30 @@ use std::{
     time::{Duration, Instant},
 };
 
-const START_FAILED: &str = "native worker launch failed";
+pub(crate) const START_FAILED: &str = "native worker launch failed";
 
 /// Admit outside the host lock, then serialize capacity and publication on the admitted card.
 pub(super) fn register(
     state: &Path,
     request: &Value,
     args: &Args,
-    admit: impl FnOnce(&Path, &Args) -> Result<Args, ToolError>,
+    admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
 ) -> Result<Value, String> {
+    let batch = cfg!(target_os = "linux") && args["card"]["batch_steps"].is_object();
+    let end = Instant::now()
+        + if batch {
+            Duration::from_secs(660)
+        } else {
+            super::DIRECT_LIMIT
+        };
+    let deadline = super::AdmissionDeadline {
+        work: if batch {
+            end - Duration::from_secs(15)
+        } else {
+            end
+        },
+        end,
+    };
     if let Some(record) = replay(state, args, &request["record"]["run_id"])? {
         return Ok(response(record, false));
     }
@@ -34,16 +50,15 @@ pub(super) fn register(
     let directory = run_dir(state, run).map_err(|error| error.to_string())?;
     ensure_private_dir(state).map_err(|error| error.to_string())?;
     #[cfg(target_os = "linux")]
-    let _batch = crate::native_writer_host::lock_batch_launch(state, &args["card"], run)?;
+    let _batch =
+        crate::native_writer_host::lock_batch_launch(state, &args["card"], run, deadline.work)?;
     // Callers for one batch hold its own lock from admission through publication or rollback.
     if let Some(record) = replay(state, args, &json!(run))? {
         return Ok(response(record, false));
     }
-    let batch = cfg!(target_os = "linux") && args["card"]["batch_steps"].is_object();
-    let deadline = Instant::now() + Duration::from_secs(if batch { 660 } else { 60 });
     let mut launch_args = args.clone();
     launch_args.insert("registration_run_id".into(), json!(run));
-    let admitted = match super::admit_card(state, &launch_args, admit) {
+    let admitted = match super::admit_card(state, &launch_args, deadline, admit) {
         Ok(admitted) => admitted,
         Err(error) => {
             return replay(state, args, &json!(run))?
@@ -52,12 +67,19 @@ pub(super) fn register(
     };
     let card = &admitted["card"];
     let saved = (|| {
-        let _lock = writer_admission_lock(state).map_err(|error| error.to_string())?;
+        let _lock = crate::state::writer_admission_lock_for(
+            state,
+            deadline.work.saturating_duration_since(Instant::now()),
+        )
+        .map_err(|error| match error {
+            pg_worker_core::lockfile::LockError::Timeout => ADMISSION_TIMEOUT.into(),
+            _ => error.to_string(),
+        })?;
         if let Some(record) = replay(state, args, &json!(run))? {
             return Ok(response(record, false));
         }
-        if Instant::now() >= deadline {
-            return Err("writer admission timed out".into());
+        if Instant::now() >= deadline.work {
+            return Err(ADMISSION_TIMEOUT.into());
         }
         let items = admitted_items(card)?;
         // Close the race with other local writers without contacting Keeper again.
@@ -70,7 +92,7 @@ pub(super) fn register(
         let mut policy = request.clone();
         policy["state"] = json!(state);
         policy["card"] = card.clone();
-        let capacity = decision(&policy, "capacity")?;
+        let capacity = decision_before(&policy, "capacity", Some(deadline.work))?;
         let active = capacity[0].as_u64().ok_or("missing writer occupancy")?;
         let limit = capacity[1].as_u64().ok_or("missing writer place limit")?;
         if active >= limit {
@@ -80,15 +102,18 @@ pub(super) fn register(
             ));
         }
         policy["places"] = json!(limit);
-        let fields = decision(&policy, "record")?;
+        let fields = decision_before(&policy, "record", Some(deadline.work))?;
         let mut record = request["record"].clone();
         record
             .as_object_mut()
             .ok_or("missing launch record")?
             .extend(fields.as_object().expect("writer policy fields").clone());
         record["lane_admitted"] = card["lane_admitted"].clone();
-        annotate_provenance(&mut record);
+        annotate_provenance(&mut record, deadline.work);
         annotate_creator(&mut record, card, state, run);
+        if Instant::now() >= deadline.work {
+            return Err(ADMISSION_TIMEOUT.into());
+        }
         save_launch(state, &directory, request, card, record).map(|record| response(record, true))
     })();
     if let Err(error) = &saved {
@@ -97,7 +122,7 @@ pub(super) fn register(
             run,
             card,
             "writer registration did not finish",
-            false,
+            deadline.end,
         )
         .map_err(|cleanup| format!("{error}; claim release failed: {cleanup}"))?;
     }
@@ -213,7 +238,7 @@ fn save_launch(
 }
 
 /// Record the Python adapter's source checkout when its module comes from a Git checkout.
-fn annotate_provenance(record: &mut Value) {
+fn annotate_provenance(record: &mut Value, deadline: Instant) {
     let identity = (|| {
         let source = env::split_paths(&env::var_os("PYTHONPATH")?)
             .find(|path| path.join("plangraph/spawner/overflow.py").is_file())?
@@ -221,9 +246,10 @@ fn annotate_provenance(record: &mut Value) {
             .ok()?;
         let root = source.parent().filter(|root| root.join(".git").exists())?;
         let mut git = pg_worker_core::workspace_resolver::git_command(root);
-        let output = pg_worker_core::host_command::capture(
+        let output = pg_worker_core::host_command::capture_before(
             git.args(["rev-parse", "HEAD", "--abbrev-ref", "HEAD"]),
             Duration::from_secs(1),
+            Some(deadline),
         )
         .ok()
         .filter(|output| output.status.success())?;
@@ -326,7 +352,13 @@ pub(super) fn abort_launch(state: &Path, failure: &Value) -> Result<Value, Strin
             request,
         )
     };
-    let released = release(state, id, &request["card"], START_FAILED, true);
+    let released = release(
+        state,
+        id,
+        &request["card"],
+        START_FAILED,
+        Instant::now() + super::DIRECT_LIMIT,
+    );
     saved.map_err(|error| error.to_string())?;
     released?;
     read_json(&path).map_err(|_| "invalid launch run record".into())
@@ -337,35 +369,25 @@ fn admitted_items(card: &Value) -> Result<Vec<String>, String> {
     serde_json::from_value(card["item_keys"].clone()).map_err(|error| error.to_string())
 }
 
-/// Return only acquired epochs on rollback, or all registered epochs on failed startup.
+/// Return only epochs acquired by this launch on rollback.
 #[cfg(target_os = "linux")]
 fn release(
     state: &Path,
     run: &str,
     card: &Value,
     reason: &str,
-    registered: bool,
+    deadline: Instant,
 ) -> Result<(), String> {
     if card["admission_run_id"] == run {
         let items = admitted_items(card)?;
-        let acquired = card["claim_epochs"]
-            .as_object()
-            .is_none_or(serde_json::Map::is_empty);
-        crate::native_writer_host::abort_batch_launch(
-            state,
-            run,
-            card,
-            &items,
-            reason,
-            registered || acquired,
-        )?;
+        crate::native_writer_host::abort_batch_launch(state, run, card, &items, reason, deadline)?;
     }
     Ok(())
 }
 
 /// Legacy native registrations have no batch epochs to return.
 #[cfg(not(target_os = "linux"))]
-fn release(_: &Path, _: &str, _: &Value, _: &str, _: bool) -> Result<(), String> {
+fn release(_: &Path, _: &str, _: &Value, _: &str, _: Instant) -> Result<(), String> {
     Ok(())
 }
 

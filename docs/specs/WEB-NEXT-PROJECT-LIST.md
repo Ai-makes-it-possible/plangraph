@@ -8,11 +8,11 @@
 
 ## Objective
 
-The start page of `ui/` lists the projects with their counts, in an order the reader can change.
+The start page of `ui/` shows the owner’s wishes above the projects. The reader can change the project order.
 
 ## Decision sources
 
-The owner's choice of React and TypeScript below `ui/` (D-7467) and the item text of batch UI-4.
+The owner's choice of React and TypeScript below `ui/` (D-7467), the item text of batch UI-4 and the owner’s request for wishes on the start page (D-7821).
 
 ## State and ownership
 
@@ -22,9 +22,24 @@ The Rust publisher reads the version 1 Keeper dispositions from the snapshot use
 Each count has `done` and its partition `merged` (Keeper `pending`), `deployed`, `nothing_to_deploy` and `unknown`. A missing or unreadable disposition counts as unknown. Published projects and tracks with no done items have zero totals.
 Each reader's totals use only the items in their scoped plan. The reader gets the disposition without the underlying installation duties.
 
+## Your wishes
+
+The section reads the direct dependencies of `plangraph:OWNER-WISHES` in the published plan. When the gate is absent, the start page shows the projects. The heading gives the wish count and folds the section. The list scrolls within a bounded area so the projects remain near the top on phones.
+
+Each row links to the item and shows its recorded state and a count of done work among its direct predecessors. It says “no work items yet” when the count has no work. The details button reveals the quoted words with their dates, the visible result, the check and the state date. A missing or malformed field reads “not recorded”.
+
+The parser reads these forms from the published fields.
+
+- `description` has a line such as `His words: "Use paper" (01-03); "Make a flap" (12-31).` It accepts one or more dated quotes separated by commas, semicolons, slashes, whitespace or a space-delimited “and”. The final period is optional.
+- `description` has a `He sees: …` line for the visible result and a `State YYYY-MM-DD: …` line for the recorded state. The newest valid state date wins. For entries with the same date, the last line wins.
+- `done_criteria` starts with `Check: ` and ends with `Or: his word.` Whitespace separates the check from that closing phrase.
+
+Open wishes sort by the earliest quoted date, with undated wishes last. Each quote uses the most recent calendar occurrence of its month and day on or before the state date, including the latest leap day for a February 29 quote. Closed wishes are under “Finished wishes”, initially folded. Cancelled wishes carry a “Cancelled” label alongside their recorded state and work count.
+
 ## Call paths
 
 `ui/src/App.tsx::App` renders `ui/src/pages/ProjectList.tsx::ProjectList`, which reads `ui/src/model/projects.ts::projectRows` and `orderRows`.
+`ProjectList` renders `WishList`, which gets its rows from `ui/src/model/wishes.ts::wishesOf`. Wish progress uses the same count as projects.
 
 ## Reuse
 
@@ -32,7 +47,7 @@ The table and its phone cards from the comparison page; `ui/src/model/counts.ts:
 
 ## Tests
 
-`ui/src/model/projects.test.ts`, `ui/src/data/groups.test.ts` (Vitest); `ui/tests/projects.spec.ts` (Playwright).
+`ui/src/model/projects.test.ts`, `ui/src/data/groups.test.ts`, `ui/src/model/wishes.test.ts` and `ui/src/pages/WishList.test.tsx` (Vitest); `ui/tests/projects.spec.ts` (Playwright).
 
 ## Non-goals
 

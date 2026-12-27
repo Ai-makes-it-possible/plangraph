@@ -33,7 +33,7 @@ fn missing_login_header_keeps_only_the_main_owner_writes() {
             }
             assert_eq!(
                 admit(&config, &Method::POST, path, &headers).is_ok(),
-                login == "owner" && action != Action::Profile,
+                login == "owner" && !matches!(action, Action::Profile | Action::Setting),
                 "{login} {path}"
             );
         }
@@ -58,6 +58,11 @@ fn missing_login_header_keeps_only_the_main_owner_writes() {
     }
     headers.insert(LOGIN_HEADER, "owner".parse().unwrap());
     assert!(admit(&config, &Method::POST, "/next/api/answer", &headers).is_ok());
+    assert!(admit(&config, &Method::POST, "/next/api/setting", &headers).is_ok());
+    let mut reader = headers.clone();
+    reader.insert("remote-user", "guest".parse().unwrap());
+    reader.insert(LOGIN_HEADER, "guest".parse().unwrap());
+    assert!(admit(&config, &Method::POST, "/next/api/setting", &reader).is_err());
     headers.append(LOGIN_HEADER, "owner".parse().unwrap());
     assert!(admit(&config, &Method::POST, "/next/api/answer", &headers).is_err());
 }
@@ -117,15 +122,16 @@ fn listed(readme: &str, from: &str, to: &str) -> Option<Vec<String>> {
 
 /// Where the list of the request to the proxy's owner starts and ends.
 const ASKED: (&str, &str) = ("- Send exactly", "to the sidecar");
+/// Where the list of routes held for the owner's approval starts and ends.
+const HELD_BACK: (&str, &str) = ("- Do not forward yet:", "until its owner approves it.");
 /// The same of the list of the live checks.
 const CHECKED: (&str, &str) = (
     "Live checks after the step. The routes are",
     ". Each of the writes",
 );
 
-/// The login proxy is not ours to change: its owner is asked for the routes by name, and
-/// checks them by name, so each of the two lists names every route of the service and no
-/// other.
+/// The forwarding request and approval hold partition the service routes. The live
+/// checks cover every route.
 #[test]
 fn the_login_proxy_is_asked_for_and_checked_on_exactly_the_routes_of_the_service() {
     let readme = include_str!("../../../../deploy/keeper-proxy/README.md");
@@ -134,26 +140,48 @@ fn the_login_proxy_is_asked_for_and_checked_on_exactly_the_routes_of_the_service
         .map(|(path, action)| format!("{} {path}", method_of(*action)))
         .collect();
     routes.sort();
+    let settings = [format!("POST {}", super::super::settings::ROUTE)];
+    let passes = |text: &str| {
+        let (Some(mut asked), Some(held_back)) = (
+            listed(text, ASKED.0, ASKED.1),
+            listed(text, HELD_BACK.0, HELD_BACK.1),
+        ) else {
+            return false;
+        };
+        if held_back != settings || asked.iter().any(|route| held_back.contains(route)) {
+            return false;
+        }
+        asked.extend(held_back);
+        asked.sort();
+        asked == routes && listed(text, CHECKED.0, CHECKED.1).as_ref() == Some(&routes)
+    };
+    assert!(passes(readme), "proxy route lists must match the service");
+    let route = "`POST /next/api/undo`";
     for (from, to) in [ASKED, CHECKED] {
-        let read = |text: &str| listed(text, from, to);
-        assert_eq!(read(readme).as_ref(), Some(&routes), "after {from:?}");
         let start = readme.find(from).unwrap();
         let (head, list) = readme.split_at(start);
-        let route = "`POST /next/api/more`";
         // Left out of the list and only mentioned after it, in the same part.
-        let elsewhere = list.replacen(route, "", 1);
-        let elsewhere = elsewhere.replacen(to, &format!("{to}. Also {route}"), 1);
+        let missing = list.replacen(&format!("{route}, "), "", 1);
+        let elsewhere = missing.replacen(to, &format!("{to}. Also {route}"), 1);
         let elsewhere = format!("{head}{elsewhere}");
         // One more method on the list.
-        let extra = list.replacen(route, &format!("{route}, `DELETE /next/api/more`"), 1);
+        let extra = list.replacen(route, &format!("{route}, `DELETE /next/api/undo`"), 1);
         let extra = format!("{head}{extra}");
-        let passes = |text: &str| read(text).as_ref() == Some(&routes);
         assert_eq!(
             (passes(&elsewhere), passes(&extra)),
             (false, false),
             "left out and named elsewhere, one method too many: after {from:?}"
         );
     }
+    let missing_from_both = readme.replacen(&format!("{route}, "), "", 1);
+    assert_eq!(
+        listed(&missing_from_both, HELD_BACK.0, HELD_BACK.1).as_deref(),
+        Some(settings.as_slice())
+    );
+    assert!(
+        !passes(&missing_from_both),
+        "a route is missing from both forwarding lists"
+    );
 }
 
 #[test]

@@ -1,0 +1,1 @@
+- Reuse comes before building: extend our own code first, then adopt what others have proven, and build new only with a stated reason. Items name what they reuse, and a review counts a second implementation as HIGH.

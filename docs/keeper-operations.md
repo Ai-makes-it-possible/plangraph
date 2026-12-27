@@ -312,6 +312,25 @@ these refusals and exit 2. Other validation failures still refuse atomically;
 `kp check` prints `CANCELLED-GATE-DEP <gate> -> <dependency>` for gates and goals,
 including frozen ones. JSON exposes `cancelled_gate_deps`; `--strict` exits 1.
 
+### Batch graph reads
+
+The native Keeper installs the batch hooks before accepting HTTP requests.
+An eligible `apply_ops` reads the committed graph while the HTTP request lock
+is free. The first oversight check confirms a prefetched refusal once against
+current rows before recording a denial. The write transaction checks the
+snapshot position before the second oversight check. If it changed, the daemon
+compares item values and dependency pairs in SQL and reloads affected keys. If the
+position is unavailable, it reads the graph under the lock. The batch
+refreshes affected item and dependency rows as writes occur. A savepoint
+rollback invalidates the rows changed by that operation so the next operation
+reads their restored state. Slice creation's read-only parent lookup keeps
+the held graph available. The final validation still runs before commit.
+
+The `request_timing` line for `apply_ops` includes `changes` and
+`whole_item_reads`. The read count includes a discarded snapshot and any
+other whole item reads during that request. An unsupported `Idempotency-Key`
+is refused before the graph reader opens.
+
 ### Claude Code review witnesses
 
 Install the Rust `pg-seat-evidence` binary alongside the keeper. Attach evidence
@@ -384,12 +403,12 @@ So before a request that used the document commits, the Keeper asks the remote f
 5 seconds, whatever the read limit is; over it the request is rolled back and refused with
 `the decisions could not be checked, send it again`. When the head moved, nothing is committed:
 the document is read again outside the lock and the request runs again; after the third move it is
-refused with `the decisions changed three times while this request ran, send it again`. When the
-database session ends during that roll back, the request is answered with 503 and does not run
-again. A head that
-cannot be read refuses like an unreadable origin. A request that did not use the document, and a
-dry run, do not ask. A refusal rolls back the batch's changes; the record of an oversight refusal
-is still committed, except over the cap on refusals, where none is written. A row that lands
+refused with `the decisions changed three times while this request ran, send it again`. Before
+reading again, Keeper checks the original writer session under the request lock. A lost or
+replaced writer returns 503 before another fetch. Keeper refuses an unreadable head like an
+unreadable origin. Dry runs and writes that do not use the document skip the head check.
+A refusal rolls back the batch's changes. Keeper still commits the record of an oversight refusal
+within the cap on refusals. A row that lands
 between this question and the commit itself is still not seen. A failed early read is not kept: the
 verb tries once more when it needs the document, which is then under the lock. Requests never share
 a document. Keep a batch to at most 20 ops; its author cuts a larger one before sending it (the
@@ -405,6 +424,9 @@ one result. The fetch phase is capped at 45 seconds. Each fetch uses at most
 time carried forward. Indexing and candidate evidence use bounded windows
 afterward. A default-ref failure or an exhausted index deadline skips that
 repository while Keeper publishes the verified indexes for its peers.
+
+GitHub repository identity is compared without regard to case when verifying
+merge associations. Branch names and immutable commit identities must still match.
 
 The Keeper journal records `merged_default_ref_refreshed` or
 `merged_default_ref_refresh_failed` with the project, Git exit code and
@@ -637,10 +659,10 @@ pin or warmed index stays eligible for bootstrap on the next scheduled pass.
 Applying reports expose initial seeds in `seeded_from` and retain evaluated
 pending keys. The journal reports partial deliveries as `merged-part`.
 
-Throughput collection uses the same bounded forge association reader for
-first-parent commits on main. Its membership report keeps the merged PR's
-original head and landed commit separately. A single-parent landing requires
-a forge-proved single-commit PR to attribute that commit to the PR.
+Throughput uses the same bounded forge reader for first-parent commits on main.
+The ledger keeps the original PR head and landed commit separately. Single-parent
+attribution requires a forge-proved single-commit PR. The collector distinguishes
+redirects, access errors, deadlines and invalid answers while requiring the exact repository.
 
 `plangraph pull-requests [--json] [--out PATH]` lists every open pull request with the one reason it waits for, and
 `plangraph-pull-requests.timer` writes that list every two minutes. It changes no Keeper state; see the
