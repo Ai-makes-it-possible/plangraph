@@ -49,15 +49,22 @@ fn seat_spawn_skips_compatibility_limit_on_workers() {
     admit_live_seat("limit");
 }
 
-/// Invoke the Python seat entry point with the real Rust chooser and one fit local worker.
+/// Exercise fleet admission with an opted-in peer and one fit local worker.
 fn admit_live_seat(refuse: &str) {
-    let fleet = Fleet::new(&[]);
+    let fleet = Fleet::new(&["worker"]);
     fleet.host("origin", 0.0, 0, 0, Some(80 << 30));
     update_probe(&fleet, "origin", |probe| {
         probe["writer_places"] = json!(1);
         probe["writers_running"] = json!(0);
     });
     let root = fleet.root.path();
+    let path = root.join("config/plangraph/hosts.json");
+    let mut registry: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    registry["hosts"][1]["repos"]["plangraph"] = json!({
+        "root":"/fixture/worker", "worktrees_root":"/fixture/worktree",
+        "remote":"origin", "import_roots":[], "cache_env":{}
+    });
+    fs::write(path, registry.to_string()).unwrap();
     pg_worker_core::executable_test_support::write_executable(
         root.join("pg-spawnd"),
         r#"#!/bin/sh

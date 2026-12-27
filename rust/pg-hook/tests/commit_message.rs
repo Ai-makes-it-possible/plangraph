@@ -610,6 +610,43 @@ fn writer_commits_refuse_staged_whitespace_and_unassigned_items() {
     assert!(accepted.status.success(), "{accepted:?}");
 }
 
+/// A rejected commit leaves its diagnostic, and a successful retry clears it.
+#[test]
+fn writer_hook_records_refusal_and_clears_it_on_success() {
+    let dir = repo();
+    let root = dir.path();
+    assert!(git(
+        root,
+        &["commit", "--allow-empty", "-qm", "base\n\nWriter: codex"]
+    )
+    .status
+    .success());
+    let receipt = root.join("refusal.json");
+    let attempt = |message: &str| {
+        pg_worker_core::git_test_support::command(root)
+            .args(["commit", "--allow-empty", "-m", message])
+            .env("PG_WRITER_PLAN_ITEMS", "[\"plangraph:ASSIGNED\"]")
+            .env(pg_worker_core::writer_publish::COMMIT_REFUSAL, &receipt)
+            .output()
+            .unwrap()
+    };
+    for (message, reason) in [
+        ("fixture\n\nWriter: codex", "missing Plan-Item trailer"),
+        (
+            "fixture\n\nWriter: codex\nPlan-Item: plangraph:OTHER",
+            "Plan-Item outside writer brief",
+        ),
+    ] {
+        let out = attempt(message);
+        assert!(!out.status.success(), "{out:?}");
+        let text: String = serde_json::from_slice(&std::fs::read(&receipt).unwrap()).unwrap();
+        assert!(text.contains(reason), "{text}");
+    }
+    let out = attempt("fixture\n\nWriter: codex\nPlan-Item: plangraph:ASSIGNED");
+    assert!(out.status.success(), "{out:?}");
+    assert!(!receipt.exists());
+}
+
 /// The writer's commit goes through the same range validators and staged formatter.
 #[test]
 fn writer_gate_refuses_removed_tests_missing_docs_private_words_and_unformatted_rust() {

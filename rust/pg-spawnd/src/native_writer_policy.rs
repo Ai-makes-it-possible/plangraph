@@ -136,6 +136,15 @@ pub(crate) fn host_profile(
 
 /// Evaluate a placement request or verify the fields to persist on a new native run.
 pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
+    decision_before(request, action, None)
+}
+
+/// Verify placement policy and cap any external admission check by the launch deadline.
+pub(crate) fn decision_before(
+    request: &Value,
+    action: &str,
+    deadline: Option<std::time::Instant>,
+) -> Result<Value, String> {
     Ok(match action {
         "occupancy" => occupancy(request),
         "places" => json!(writer_places(
@@ -214,7 +223,8 @@ pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
                     let mut record =
                         json!({"writer_places":places,"writer_capacity_scope":project});
                     if card.get("batch_exception").is_some() {
-                        let receipt = crate::native_batch_admission::owner_incident_receipt(card)?;
+                        let receipt =
+                            crate::native_batch_admission::owner_incident_receipt(card, deadline)?;
                         record["batch_exception"] = receipt["batch_exception"].clone();
                         record["batch_exception_count"] = receipt["batch_exception_count"].clone();
                     }

@@ -42,6 +42,8 @@ struct Fake {
     uncommitted_turns: usize,
     /// Number of turns whose commit hook refuses a Python addition.
     python_refusals: usize,
+    /// Turns after which the last commit-msg hook refused the staged commit.
+    commit_refusals: usize,
     /// When false, green fast checks leave no stamp.
     stamps: bool,
     stamped: Vec<String>,
@@ -154,6 +156,9 @@ impl Driver for Fake {
     fn language_refusal(&self) -> Result<Option<String>, String> {
         Ok((self.calls.len() <= self.python_refusals)
             .then(|| "FAIL existing.py: Python lines are frozen (D-7207).".into()))
+    }
+    fn commit_refusal(&self) -> Result<Option<String>, String> {
+        Ok((self.calls.len() <= self.commit_refusals).then(|| "fixture staged gate refusal".into()))
     }
     fn head(&mut self) -> Result<String, String> {
         self.heads += 1;

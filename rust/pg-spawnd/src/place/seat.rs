@@ -183,8 +183,24 @@ pub(super) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
     let home = std::env::home_dir().ok_or("missing home for placement profile lookup")?;
     let state = Path::new(state);
     let registry_path = Path::new(registry);
-    let choice = registry::load(registry_path, &home).and_then(|(registry, local_only)| {
-        choose(state, &request, &registry, registry_path, local_only)
+    let placed = std::env::var("PLANGRAPH_PLACED_HOST").ok();
+    let target = request
+        .local
+        .as_deref()
+        .filter(|host| Some(*host) == placed.as_deref());
+    let registry = match target {
+        Some(target) => registry::load_target(registry_path, &home, state, target, &request),
+        None => registry::load(registry_path, &home),
+    };
+    let choice = registry.and_then(|(registry, local_only)| {
+        choose(
+            state,
+            &request,
+            &registry,
+            registry_path,
+            local_only,
+            target.is_some(),
+        )
     });
     let result = match choice {
         Ok(choice) => {
@@ -254,6 +270,7 @@ fn choose(
     registry: &HostRegistry,
     registry_path: &Path,
     local_only: bool,
+    target_recheck: bool,
 ) -> Result<Choice, String> {
     let workspace = request.role == "review"
         && (request.card["review_workspace"] == true
@@ -271,7 +288,7 @@ fn choose(
     if Some(local.id.as_str()) != request.local.as_deref() {
         return Err("seat placement origin does not match the local registry".into());
     }
-    let remotes = if local_only {
+    let remotes = if local_only || target_recheck {
         BTreeMap::new()
     } else {
         request.remotes.refusals()
@@ -345,7 +362,6 @@ fn choose(
         )
         .map_err(|e| e.to_string())?
         .request(class);
-    let target_recheck = std::env::var("PLANGRAPH_PLACED_HOST").as_deref() == Ok(local.id.as_str());
     for reading in &mut input.hosts {
         reading.local_seat = local_only && !target_recheck;
         reading.defer_work_disk =

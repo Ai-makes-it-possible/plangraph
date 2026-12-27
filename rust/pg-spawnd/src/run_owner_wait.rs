@@ -1,10 +1,14 @@
 //! Poll run records within a shared deadline, reusing each owner view within a pass.
 use super::{settled, View, QUERY_BUDGET};
 use crate::{errors::ToolError, records};
-use pg_worker_core::run::{record::valid_run_id, review_signal::is_origin_copy};
-use serde_json::Value;
+use pg_worker_core::run::{
+    record::{run_dir, valid_run_id},
+    review_signal::is_origin_copy,
+};
+use serde_json::{json, Value};
 use std::{
     collections::HashSet,
+    io,
     path::Path,
     time::{Duration, Instant},
 };
@@ -43,7 +47,59 @@ impl<'a> Pass<'a> {
                     .min(QUERY_BUDGET),
             )
         });
-        Ok(view.project(records::read_local_record(self.state, id)?))
+        let record = records::read_local_record(self.state, id)?;
+        let projected = view.project(record.clone());
+        if !settled(&projected) && self.began.elapsed() < self.budget {
+            super::polling::request_refresh(self.state);
+        }
+        if let Ok(directory) = run_dir(self.state, id) {
+            return Ok(super::polling::settle(
+                self.state,
+                &directory.join("record.json"),
+                &record,
+                projected,
+                self.budget
+                    .saturating_sub(self.began.elapsed())
+                    .min(QUERY_BUDGET),
+            ));
+        }
+        Ok(projected)
+    }
+
+    /// Recover a missing continuation through the native receipt's bound target.
+    fn read_continuation(&mut self, id: &str, parent: &Value) -> Result<(Value, bool), ToolError> {
+        match self.read(id) {
+            Err(ToolError::Value(ref message))
+                if message == "unknown run id"
+                    && !self.local
+                    && parent["run_kind"] == "native-codex"
+                    && parent["overflow_remote"] == true => {}
+            result => return result.map(|row| (row, true)),
+        }
+        let host = parent["host"]
+            .as_str()
+            .filter(|host| super::valid_label(host))
+            .ok_or_else(|| ToolError::Value("missing writer continuation owner".into()))?;
+        let directory =
+            run_dir(self.state, id).map_err(|error| ToolError::Value(error.to_string()))?;
+        let binding = json!({
+            "run_id": id, "host": host, "role": parent["role"], "run_kind": "native-codex",
+            "origin_receipt": true, "overflow_remote": true, "status": "unknown",
+            "receipt_outstanding": true, "batch_registration_receipt": true,
+            "placed_checkout": parent["placed_checkout"], "placement": parent["placement"],
+            "overflow_reason": parent["overflow_reason"],
+        });
+        let remaining = self.budget.saturating_sub(self.began.elapsed());
+        match records::save_initial_receipt(self.state, &directory, &binding, remaining) {
+            Ok(_) => self.read(id).map(|row| (row, true)),
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => match self.read(id) {
+                Err(ToolError::Value(message)) if message == "unknown run id" => {
+                    Ok((binding, false))
+                }
+                result => result.map(|row| (row, true)),
+            },
+            Err(error) => Err(ToolError::Internal(error.to_string())),
+        }
     }
 
     /// Follow completed continuations using the same owner view and detect cycles.
@@ -58,13 +114,18 @@ impl<'a> Pass<'a> {
                 .as_str()
                 .filter(|id| valid_run_id(id))
                 .ok_or_else(|| ToolError::Value("invalid writer continuation run id".into()))?;
-            if !seen.insert(child.into()) {
+            if seen.contains(child) {
                 return Err(ToolError::Value(format!(
                     "cyclic writer continuation at {child}"
                 )));
             }
+            let (next, bound) = self.read_continuation(child, &row)?;
+            if !bound {
+                return Ok(next);
+            }
             *current = child.to_owned();
-            row = self.read(current)?;
+            seen.insert(current.clone());
+            row = next;
         }
         Ok(row)
     }
@@ -158,6 +219,7 @@ fn spawn_pending(row: &Value) -> bool {
             && !settled(row)
             && (row["status"] == "running"
                 || row["run_kind"] == "native-codex"
+                || row["receipt_outstanding"] == true
                 || row.get("ended").is_some()
                 || row["status"] == "unknown")
 }
@@ -174,4 +236,55 @@ fn poll_interval(remote: bool) -> Duration {
     } else {
         Duration::from_millis(20)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn wait_retries_a_continuation_binding_held_by_another_call() {
+    use pg_worker_core::{lockfile::lock_private, run::lifecycle};
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let parent = run_dir(state, "run-parent").unwrap().join("record.json");
+    lifecycle::publish(
+        state,
+        &parent,
+        &json!({
+            "run_id":"run-parent","host":"fixture-owner","status":"completed","ended":1,
+            "run_kind":"native-codex","overflow_remote":true,"child_run_id":"run-child",
+            "owner_freshness":"current","receipt_complete":true,
+        }),
+    )
+    .unwrap();
+    let child = run_dir(state, "run-child").unwrap();
+    pg_worker_core::run::record_io::ensure_private_dir(&child).unwrap();
+    let guard = lock_private(&child.join("record.json.lock"), Duration::ZERO).unwrap();
+    let follow = |budget| {
+        let mut pass = Pass::new(state, false, budget);
+        pass.view = Some(View::default());
+        let mut current = String::from("run-parent");
+        let mut seen = HashSet::from([current.clone()]);
+        pass.follow(&mut current, &mut seen)
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message))
+    };
+    let pending = follow(Duration::ZERO);
+    assert_eq!(pending["run_id"], "run-child");
+    assert_eq!(pending["status"], "unknown");
+
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            lifecycle::publish(
+                state,
+                &child.join("record.json"),
+                &json!({
+                    "run_id":"run-child","status":"completed","ended":2,
+                }),
+            )
+            .unwrap();
+            drop(guard);
+        });
+        let completed = follow(Duration::from_secs(2));
+        assert_eq!(completed["run_id"], "run-child");
+        assert_eq!(completed["status"], "completed");
+    });
 }

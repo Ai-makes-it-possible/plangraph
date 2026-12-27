@@ -167,8 +167,13 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     let [request_path] = args.as_slice() else {
         return Err("native-writer requires a private request file".into());
     };
+    std::env::remove_var(crate::adapter::BATCH_ADAPTER_UNTIL);
     let (request, request_digest) =
         crate::native_writer_scope::read_request(Path::new(request_path))?;
+    #[cfg(target_os = "linux")]
+    if request["state_root"].is_string() && super::launch_claim::registered(&request["card"]) {
+        return super::batch_steps::start_registered(&request, Path::new(request_path));
+    }
     let record_path = PathBuf::from(
         request["record_path"]
             .as_str()
@@ -228,6 +233,7 @@ pub(super) fn refuse_start(
     }
     record["status"] = json!("refused");
     record["exit_code"] = json!(exit_code);
+    record["error"] = json!(reason);
     record["reason"] = json!(reason);
     record["ended"] = json!(std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

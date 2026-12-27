@@ -19,7 +19,14 @@ fn local_only(switch: Value, public: Option<Value>, counter: &str, reading: Valu
     if let Some(public) = public {
         hosts["public_repos"] = public;
     }
-    fs::write(root.join("config/plangraph/hosts.json"), hosts.to_string()).unwrap();
+    let path = root.join("config/plangraph/hosts.json");
+    fs::write(&path, hosts.to_string()).unwrap();
+    let probe = choice(
+        fleet
+            .command(&["probe", "--json", "--resources-only", "--host-id", "origin"])
+            .env("PLANGRAPH_PROBE_REGISTRY", &path),
+    );
+    assert_eq!(probe["writers_running"], 0, "{probe}");
     fleet.host("origin", 0.0, 0, 0, Some(80 << 30));
     fs::remove_file(root.join("host-ready/origin.json")).unwrap();
     update_probe(&fleet, "origin", |probe| probe["release"] = Value::Null);
@@ -32,9 +39,10 @@ fn local_only(switch: Value, public: Option<Value>, counter: &str, reading: Valu
         "#!/bin/sh\ntouch \"$FIXTURE_FLEET/probed-remote\"\nexit 1\n",
     );
     let request = json!(["review", "origin", null,
-        [null, 30000, {}, false, {"worker":{}}, {}, null], root, true, {}, false, [512, 1]]);
+        [null, 30000, {}, false, {"worker":{}}, {}, null], root, false, {}, false, [512, 1]]);
     let admitted = choose(&fleet, &request);
     assert_eq!(admitted[1]["host"], "origin", "{admitted}");
+    assert_eq!(decisions(root)[0]["measured_hosts"], 1);
     update_probe(&fleet, "origin", |probe| probe[counter] = reading);
     let refused = choose(&fleet, &request);
     assert!(refused[1]["host"].is_null(), "{refused}");
@@ -43,6 +51,68 @@ fn local_only(switch: Value, public: Option<Value>, counter: &str, reading: Valu
         "{refused}"
     );
     assert!(!root.join("probed-remote").exists());
+}
+
+/// An arrival checks live CPU even when the worker has no routes in its registry.
+#[test]
+fn seat_registry_forwarded_checks_cpu_with_empty_or_missing_registry() {
+    let fleet = Fleet::new(&[]);
+    let root = fleet.root.path();
+    fleet.host("origin", 100.0, 0, 0, Some(80 << 30));
+    pg_worker_core::executable_test_support::write_executable(
+        root.join("pg-spawnd"),
+        r#"#!/bin/sh
+if [ "$1" = probe ]; then exec cat "$FIXTURE_FLEET/origin.json"; fi
+exec "$FIXTURE_FLEET/real-spawnd" "$@"
+"#,
+    );
+    std::os::unix::fs::symlink(spawnd_env::spawnd_binary(), root.join("real-spawnd")).unwrap();
+    let mut command = super::super::test_python::command();
+    super::super::test_python::copy_command_env(&fleet.command(&[]), &mut command);
+    let output = command
+        .current_dir(root)
+        .env("PLANGRAPH_HOST_NAME", "origin")
+        .env("PLANGRAPH_ADMISSION_WAIT_S", "0")
+        .env_remove("PLANGRAPH_PLACED_HOST")
+        .args([
+            "-c",
+            r#"
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from plangraph.spawner import host_ready, seat_spawn
+root = Path.cwd()
+service = SimpleNamespace(state=root, runner=SimpleNamespace(default_cwd=None))
+registry = root / 'config/plangraph/hosts.json'
+closed = dict(version=1, self='origin', hosts=[
+    dict(id='origin', transport='local', os='linux', roles=['review'], state_dir=str(root),
+         caps=dict(mem_floor_mb=1), warmup=dict(ramp_mb=dict(review=512))),
+    dict(id='worker', transport='ssh', os='linux', caps=dict(mem_floor_mb=1),
+         repos=dict(plangraph=dict(root='/fixture/worker')))])
+errors = []
+with (patch.object(host_ready, 'local_disk_admission', return_value=(None, None)),
+      patch.object(seat_spawn, 'resources', return_value=(0, 30000))):
+    for hosts in (closed['hosts'], [], None):
+        if hosts is None:
+            registry.unlink()
+        else:
+            registry.write_text(json.dumps(dict(closed, hosts=hosts)))
+        os.environ.pop('PLANGRAPH_PLACED_HOST', None)
+        local = seat_spawn.admit(service, {'role': 'review'}, card={})
+        if local is not None:
+            errors.append(('origin should use caller readings', local))
+        os.environ['PLANGRAPH_PLACED_HOST'] = 'origin'
+        refusal = seat_spawn.admit(service, {'role': 'review'}, card={})
+        if not refusal or refusal['status'] != 'refused' or 'CPU closed' not in refusal['reason']:
+            errors.append(('destination should refuse live CPU load', hosts, refusal))
+assert not errors, errors
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
 }
 
 /// Missing switches and an omitted public list keep the live local CPU check.

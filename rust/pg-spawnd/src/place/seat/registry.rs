@@ -5,11 +5,60 @@ use pg_worker_core::{
     hosts::{host_row, same_name, HostRegistry},
 };
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{io::ErrorKind, path::Path};
 
 /// Keep the full route contract whenever a peer opts in to seat placement.
 pub(in crate::place) fn load(path: &Path, home: &Path) -> Result<(HostRegistry, bool), String> {
-    let mut document = host_projection::read_file(path).map_err(|error| error.to_string())?;
+    let document = host_projection::read_file(path).map_err(|error| error.to_string())?;
+    placement_registry(document, home)
+}
+
+/// A forwarded arrival can sample its named destination even without a local route entry.
+pub(super) fn load_target(
+    path: &Path,
+    home: &Path,
+    state: &Path,
+    target: &str,
+    request: &super::Request,
+) -> Result<(HostRegistry, bool), String> {
+    let document = match host_projection::read_file(path) {
+        Ok(document)
+            if document["hosts"].as_array().is_some_and(Vec::is_empty)
+                && (document["self"].is_null() || document["self"] == target) =>
+        {
+            target_document(state, target, request)
+        }
+        Ok(document) => document,
+        Err(host_projection::ProjectionError::Read(error))
+            if error.kind() == ErrorKind::NotFound =>
+        {
+            target_document(state, target, request)
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    placement_registry(document, home)
+}
+
+/// Supply only the local sampling route and the caller's existing admission memory limits.
+fn target_document(state: &Path, target: &str, request: &super::Request) -> Value {
+    let role = match request.role.as_str() {
+        "check" => "implement",
+        "orchestrate" => "session",
+        role => role,
+    };
+    let (ramp, floor) = request.local_memory;
+    json!({"version": 1, "self": target, "hosts": [{
+        "id": target, "transport": "local", "state_dir": state,
+        "os": if cfg!(windows) { "windows" } else { "linux" },
+        "roles": [role], "repos": {}, "session_mb": ramp,
+        "caps": {"max_runs": 1, "max_writers": 0, "max_seats": 0,
+                 "max_sessions": 1, "mem_floor_mb": floor},
+        "warmup": {"warmup_s": 1, "ramp_mb": {(role): ramp}},
+    }]})
+}
+
+/// Normalize legacy seat registries before validating their placement fields.
+fn placement_registry(mut document: Value, home: &Path) -> Result<(HostRegistry, bool), String> {
     let local = document["self"]
         .as_str()
         .and_then(|name| host_row(&document, name));
@@ -43,6 +92,7 @@ pub(in crate::place) fn load(path: &Path, home: &Path) -> Result<(HostRegistry, 
 fn complete_local_seat(local: &mut Value) {
     if let Some(row) = local.as_object_mut() {
         row.entry("aliases").or_insert_with(|| json!([]));
+        row.entry("repos").or_insert_with(|| json!({}));
         row.entry("session_mb").or_insert(json!(1));
     }
     if let Some(caps) = local["caps"].as_object_mut() {

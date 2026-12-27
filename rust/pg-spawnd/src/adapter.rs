@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 pub(crate) struct Adapter<'a>(pub &'a Path);
 
+pub(crate) const BATCH_ADAPTER_UNTIL: &str = "PG_SPAWND_BATCH_ADAPTER_UNTIL";
+
 /// Build the configured route adapter, optionally scoping a detached spawn.
 pub(crate) fn command(scoped_spawn: bool) -> Result<Command, ToolError> {
     let (program, python_adapter): (OsString, _) =
@@ -29,10 +31,41 @@ pub(crate) fn command(scoped_spawn: bool) -> Result<Command, ToolError> {
     } else {
         Command::new(program)
     };
+    cmd.env_remove(BATCH_ADAPTER_UNTIL);
     if python_adapter {
+        apply_python_source(&mut cmd);
         cmd.args(["-m", "plangraph.spawner.cli"]);
     }
     Ok(cmd)
+}
+
+/// Preserve the configured package search path and add the trusted checkout as a fallback.
+/// The caller may be inside a different project's checkout.
+pub(crate) fn apply_python_source(command: &mut Command) {
+    let source = |root: &Path| {
+        let src = root.join("src");
+        src.join("plangraph/spawner/cli.py")
+            .is_file()
+            .then_some(src)
+    };
+    let checkout = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.ancestors().find_map(source))
+        .or_else(|| {
+            let path = crate::worker_liveness::registry_path().ok()?;
+            let registry = pg_worker_core::host_projection::read_file(&path).ok()?;
+            let root = pg_worker_core::hosts::trusted_checkout(&registry, &std::env::home_dir()?)?;
+            source(&root)
+        });
+    if let Some(src) = checkout {
+        let inherited = std::env::var_os("PYTHONPATH").unwrap_or_default();
+        let paths = std::env::split_paths(&inherited)
+            .filter(|path| !path.as_os_str().is_empty())
+            .chain([src]);
+        if let Ok(paths) = std::env::join_paths(paths) {
+            command.env("PYTHONPATH", paths);
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -82,7 +115,8 @@ impl Adapter<'_> {
         timeout: Duration,
         input: Option<&str>,
     ) -> Result<(i32, Vec<u8>, String), ToolError> {
-        let mut cmd = command(args.first().is_some_and(|verb| verb == "spawn"))?;
+        let spawn = args.first().is_some_and(|verb| verb == "spawn");
+        let mut cmd = command(spawn)?;
         cmd.arg("--state").arg(self.0).args(args);
         run_command_input(cmd, timeout, input)
     }
@@ -199,6 +233,37 @@ mod tests {
 
     // PG_SPAWND_ADAPTER is process-global: the tests that set it run one at a time.
     static ADAPTER_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    /// A command from outside the checkout can import the spawner with no ambient PYTHONPATH.
+    fn lifecycle_adapter_imports_without_pythonpath() {
+        const CHILD: &str = "PG_TEST_ADAPTER_NO_PYTHONPATH";
+        let dir = tempfile::tempdir().unwrap();
+        if std::env::var_os(CHILD).is_none() {
+            let out = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    std::thread::current().name().unwrap(),
+                    "--nocapture",
+                ])
+                .current_dir(dir.path())
+                .env(CHILD, "1")
+                .env_remove("PG_SPAWND_ADAPTER")
+                .env_remove("PYTHONPATH")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+            return;
+        }
+        let (code, _, error) = Adapter(dir.path())
+            .run(&["--help".into()], Duration::from_secs(10))
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert_eq!(code, 0, "{error}");
+    }
 
     #[test]
     fn timeout_kills_group_and_bounds_capture() {

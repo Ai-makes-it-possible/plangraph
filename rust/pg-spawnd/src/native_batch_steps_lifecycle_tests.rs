@@ -5,6 +5,241 @@ use pg_worker_core::{
 use serde_json::json;
 use std::fs;
 
+/// Provide Keeper configuration without changing the environment of concurrent tests.
+pub(super) fn isolate_keeper_fixture() -> bool {
+    const CHILD: &str = "PG_BATCH_KEEPER_FIXTURE";
+    if std::env::var_os(CHILD).is_some() {
+        return false;
+    }
+    let fixture = tempfile::tempdir().unwrap();
+    let token = fixture.path().join("token");
+    fs::write(&token, "fixture-token").unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            std::thread::current().name().unwrap(),
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .env("PG_URL", "http://127.0.0.1")
+        .env("PG_TOKEN_FILE", token)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    true
+}
+
+#[test]
+fn closing_round_reuses_a_standalone_checkout_before_the_worktree_step_is_saved() {
+    let (root, run, tools) = fixture();
+    let repo = root.path().join("repo");
+    let worktree = root.path().join("worktree");
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            worktree.to_str().unwrap(),
+            &base,
+        ],
+    );
+    let disk = run.join("cargo");
+    fs::create_dir(&disk).unwrap();
+    let record = json!({
+        "run_id":"run-fixture","run_kind":"native-codex","host":"fixture","status":"running",
+        "repo":repo,"cwd":worktree,"review_dir":run.join("reviews"),
+        "tool_path":format!("{}:/usr/bin:/bin", tools.display()),"base_ref":"refs/heads/main",
+        "base_admitted":true,"admitted_base_sha":base,"cargo_build":Placement::legacy(disk),
+    });
+    let path = run.join("record.json");
+    fs::write(&path, record.to_string()).unwrap();
+    let args = args(
+        &run,
+        &repo,
+        &root.path().join("brief"),
+        &tools.join("provider"),
+        &base,
+    );
+    let mut actions = Actions::new(
+        Host::from_request(&request(), &record, path).unwrap(),
+        record,
+        services(root.path(), &run, &tools, &base),
+        &args,
+        "lane/fixture".into(),
+    );
+    let claim = actions.claim(&args.items).unwrap();
+    let sample = |_: &mut Host| Ok(DiskSample::fixture(64));
+    let result = actions
+        .worktree_with_disk(&claim.claim, &base, sample)
+        .unwrap();
+    assert_eq!(Path::new(&result.worktree), worktree);
+    git(&worktree, &["commit", "--allow-empty", "-qm", "moved"]);
+    let error = actions
+        .worktree_with_disk(&claim.claim, &base, sample)
+        .unwrap_err();
+    assert!(error.contains("detached reservation"), "{error}");
+}
+
+#[test]
+/// The worktree action can resume an admitted reservation whose push was already accepted.
+fn worktree_action_reuses_a_reserved_checkout_after_restart() {
+    exercise_worktree_reservation(false);
+}
+
+/// A claim lost during the forge lookup stops the initial branch and receipt push.
+#[test]
+fn claim_loss_during_initial_reservation_prevents_push() {
+    exercise_worktree_reservation(true);
+}
+
+/// Start an absent reservation or resume the recorded reservation in the same run fixture.
+fn exercise_worktree_reservation(lose_claim: bool) {
+    use pg_worker_core::{
+        fast_check_stamp,
+        run::chain_record::{self, Admission, Common, Item, Receipt},
+    };
+    if isolate_keeper_fixture() {
+        return;
+    }
+    let (root, run, tools) = fixture();
+    let repo = root.path().join("repo");
+    let worktree = root.path().join("worktree");
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            worktree.to_str().unwrap(),
+            &base,
+        ],
+    );
+    let branch = "refs/heads/lane/fixture";
+    let directory = run.join("cargo");
+    fs::create_dir(&directory).unwrap();
+    let record = json!({
+        "run_id":"run-fixture", "run_kind":"native-codex", "host":"fixture", "status":"running",
+        "repo":repo, "cwd":worktree, "review_dir":run.join("reviews"),
+        "tool_path":format!("{}:/usr/bin:/bin", tools.display()), "base_ref":"refs/heads/main",
+        "base_admitted":true, "admitted_base_sha":base, "cargo_build":Placement::legacy(directory),
+    });
+    fs::write(run.join("record.json"), record.to_string()).unwrap();
+    let mut services = services(root.path(), &run, &tools, &base);
+    services.claim_path = run.join("chain/admission.json");
+    let receipt = Receipt {
+        common: Common {
+            schema: 1,
+            batch_id: "fixture".into(),
+            writer_run_id: "run-fixture".into(),
+            repository: "demo/repo".into(),
+            time: chrono::Utc::now(),
+            attempt: 1,
+            items: ITEMS
+                .map(|key| Item {
+                    key: key.into(),
+                    revision: "r1".into(),
+                })
+                .to_vec(),
+            state: "admitted".into(),
+            reason: None,
+        },
+        detail: Admission {
+            launch_claimed: Some(ITEMS.map(str::to_owned).into()),
+            implicit_launch: None,
+            claimant: "fixture".into(),
+            epochs: ITEMS.map(|key| (key.into(), 7)).into(),
+            computer: "fixture".into(),
+            branch: branch.into(),
+            base_commit: base.clone(),
+            reserved_head: (!lose_claim).then(|| base.clone()),
+        },
+    };
+    chain_record::write(root.path(), &receipt).unwrap();
+    write_private_executable(
+        tools.join("curl"),
+        r#"#!/bin/sh
+lease=2099-01-01T00:00:00Z
+test ! -e "${0%/*}/claim-ended" || lease=2000-01-01T00:00:00Z
+printf '{"key":"demo:ONE","state":"claimed","claimed_by":"fixture","epoch":7,"lease_until":"%s"}\n' "$lease"
+"#,
+    );
+    fast_check_stamp::publish(
+        &worktree,
+        &base,
+        &[fast_check_stamp::Check {
+            label: "fixture".into(),
+            rc: 0,
+            seconds: 0.0,
+        }],
+    )
+    .unwrap();
+    if lose_claim {
+        write_private_executable(
+            tools.join("git"),
+            r#"#!/bin/sh
+if [ "$1" = ls-remote ]; then touch "${0%/*}/claim-ended"; fi
+PATH=/usr/bin:/bin exec git "$@"
+"#,
+        );
+    } else {
+        fast_check_stamp::reserve_lane(
+            &worktree,
+            &base,
+            branch,
+            Some(&base),
+            || unreachable!(),
+            |args| pg_worker_core::git::git(&worktree, args).map_err(|error| error.to_string()),
+        )
+        .unwrap();
+    }
+    let args = args(
+        &run,
+        &repo,
+        &root.path().join("brief.md"),
+        &tools.join("pg"),
+        &base,
+    );
+    let mut host = host(root.path(), &run, &repo, &tools);
+    host.cwd = worktree.clone();
+    let mut actions = Actions::new(host, record, services, &args, "lane/fixture".into());
+    let claim = actions.claim(&args.items).unwrap();
+    let outcome = actions.worktree_with_disk(&claim.claim, &base, |_| Ok(DiskSample::fixture(64)));
+    let remote = root.path().join("origin.git");
+    if lose_claim {
+        let error = outcome.unwrap_err();
+        assert!(error.contains("lease is missing or expired"), "{error}");
+        assert!(tools.join("claim-ended").is_file());
+        assert!(git(
+            &remote,
+            &[
+                "for-each-ref",
+                branch,
+                &fast_check_stamp::receipt_ref_for(branch)
+            ]
+        )
+        .is_empty());
+        return;
+    }
+    assert_eq!(outcome.unwrap().worktree, worktree.to_str().unwrap());
+    let forged_head = git(
+        &remote,
+        &["rev-parse", &fast_check_stamp::receipt_ref_for(branch)],
+    );
+    git(&remote, &["update-ref", branch, &forged_head]);
+    assert!(actions
+        .worktree_with_disk(&claim.claim, &base, |_| Ok(DiskSample::fixture(64)))
+        .unwrap_err()
+        .contains("branch already reserved"));
+}
+
 fn ledger_host(root: &Path, run: &Path) -> Host {
     Host {
         cargo_slot: Default::default(),
@@ -77,7 +312,7 @@ fn worktree_start_checks_the_disk_floor_before_and_after_prepare() {
             )
         );
         assert_eq!(worktree.exists(), created);
-        actions.finish(4).unwrap();
+        actions.finish(4, Some(&error)).unwrap();
         let saved: Value =
             serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
         assert_eq!(saved["reason"], error);
@@ -111,7 +346,7 @@ fn failed_batch_finish_then_restart_appends_the_next_resume_number() {
         &args,
         "lane/fixture".into(),
     );
-    first.finish(4).unwrap();
+    first.finish(4, Some("fixture failed")).unwrap();
 
     let mut saved: Value =
         serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
@@ -123,7 +358,7 @@ fn failed_batch_finish_then_restart_appends_the_next_resume_number() {
         &args,
         "lane/fixture".into(),
     );
-    second.finish(0).unwrap();
+    second.finish(0, None).unwrap();
 
     let rows: Vec<Value> = fs::read_to_string(run.join("ledger.jsonl"))
         .unwrap()

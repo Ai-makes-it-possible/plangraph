@@ -39,6 +39,7 @@ impl CommandRunner for AdmittedTools {
             .env_remove("GH_REPO")
             // A batch push holds the control lock: its hook never waits there for a lease.
             .env(pg_worker_core::cargo_lease_wait::BOUND_ENV, "0");
+        super::python::apply(&mut cmd, dir, &self.0, true);
         let (code, stdout, stderr) = crate::adapter::run_command(cmd, Duration::from_secs(120))
             .map_err(|error| error.into_error_data().message.into_owned())?;
         if code != 0 {
@@ -119,13 +120,24 @@ impl Actions {
         let sample = disk_free(&mut self.host)?;
         self.require_disk(sample)?;
         let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
-        self.host.prepare_at(Some(base))?;
+        let launched = self.services.uses_launcher_admission();
+        if self.host.cwd.is_dir() {
+            self.host.verify_reserved_checkout(base)?;
+        } else {
+            self.host.prepare_at(Some(base))?;
+        }
         // Worktree creation can consume disk after admission, exactly as in the native driver.
         let sample = disk_free(&mut self.host)?;
         self.require_disk(sample)?;
         self.record["base_admitted"] = json!(true);
         self.record["admitted_base_sha"] = json!(base);
         self.host.save(&self.record)?;
+        drop(_guard);
+        if launched {
+            let claim = self.claim.as_ref().ok_or("batch claim unavailable")?;
+            self.host
+                .reserve_writer_branch(|| self.services.renew(&self.items, claim))?;
+        }
         Ok(Worktree {
             worktree: self
                 .host
@@ -190,11 +202,12 @@ impl Actions {
     fn turn(&mut self, session: Option<&str>, prompt: &str) -> Result<(String, String), String> {
         let actual = native_writer::batch_turn(&mut self.host, &mut self.record, session, prompt)
             .map_err(|(_, reason)| reason)?;
+        if actual.is_empty() || session.is_some_and(|expected| actual != expected) {
+            return Err("native turn returned another writer session".into());
+        }
+        self.host.save_writer_changes(&self.items)?;
         let head = self.clean_head(None)?;
-        if actual.is_empty()
-            || session.is_some_and(|expected| actual != expected)
-            || !self.host.has_commits_beyond(&self.services.base, &head)?
-        {
+        if !self.host.has_commits_beyond(&self.services.base, &head)? {
             return Err(
                 "native turn failed to return the bound session and a committed head".into(),
             );
@@ -272,22 +285,29 @@ impl Actions {
     }
 }
 
+/// Set the terminal fields shared by the step runner and admission refusals.
+pub(super) fn record_outcome(record: &mut Value, code: i32, reason: Option<&str>) {
+    record["exit_code"] = json!(code);
+    record["status"] = json!(if code == 0 { "completed" } else { "failed" });
+    record["reason"] = json!(reason);
+    record["error"] = json!(reason);
+    record["ended"] = json!(pg_worker_core::run::finalize::now());
+}
+
 impl StepActions for Actions {
     fn restore(&mut self, steps: &BatchSteps) -> Result<(), String> {
         self.restore_checkpoint(steps)
     }
 
     /// Save the terminal outcome and the last head observed in the writer checkout.
-    fn finish(&mut self, code: i32) -> Result<(), String> {
+    fn finish(&mut self, code: i32, reason: Option<&str>) -> Result<(), String> {
         if self.terminal_replay && self.record["exit_code"] == code {
             return Ok(());
         }
-        self.record["exit_code"] = json!(code);
         if let Ok(head) = self.host.head() {
             self.record["final_head"] = json!(head);
         }
-        self.record["status"] = json!(if code == 0 { "completed" } else { "failed" });
-        self.record["ended"] = json!(pg_worker_core::run::finalize::now());
+        record_outcome(&mut self.record, code, reason);
         self.host.save(&self.record)
     }
 
@@ -443,7 +463,15 @@ impl StepActions for Actions {
         }
         self.host.save(&self.record)?;
         self.host.check_publication(head)?;
-        let pushed = self.shell.push(head, stamp)?;
+        let services = &self.services;
+        let items = &self.items;
+        let claim = self.claim.as_ref().ok_or("batch claim unavailable")?;
+        let pushed = self.shell.push_checked(head, stamp, || {
+            if services.uses_launcher_admission() {
+                services.renew(items, claim)?;
+            }
+            Ok(())
+        })?;
         stage::reached(&mut self.record, stage::Reached::Pushed, head);
         self.host.save(&self.record)?;
         Ok(pushed)
@@ -471,12 +499,18 @@ impl StepActions for Actions {
         run: u64,
         attempt: u32,
     ) -> Result<TrainJoin, String> {
-        self.renew()?;
+        let launcher_claim = self.services.uses_launcher_admission();
+        if !launcher_claim {
+            self.renew()?;
+        }
         let Some((saved_head, saved_pr, ci)) = &self.green else {
             return Err("recorded CI evidence unavailable".into());
         };
         if (saved_head.as_str(), *saved_pr, ci.run, ci.attempt) != (head, pr, run, attempt) {
             return Err("train join differs from the recorded CI attempt".into());
+        }
+        if launcher_claim {
+            self.renew()?;
         }
         self.services.train_join(head, pr, ci)
     }
@@ -548,6 +582,13 @@ pub(in crate::native_writer_host) mod tests {
         tools: &Path,
         base: &str,
     ) -> Services {
+        let claim_path = run.join("batch-steps-claim.json");
+        fs::write(
+            &claim_path,
+            json!({"status":"held","grants": ITEMS.map(|key| json!({"key":key,"epoch":7}))})
+                .to_string(),
+        )
+        .unwrap();
         Services {
             repo: "demo/repo".into(),
             batch: "fixture".into(),
@@ -555,10 +596,9 @@ pub(in crate::native_writer_host) mod tests {
             run_id: "run-fixture".into(),
             repo_dir: root.into(),
             tool_path: format!("{}:/usr/bin:/bin", tools.display()),
-            claim_path: run.join("batch-steps-claim.json"),
+            claim_path,
             ci: tools.join("ci"),
             train: tools.join("train"),
-            adoption: None,
         }
     }
 

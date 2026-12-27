@@ -128,19 +128,36 @@ fn a_planner_cannot_group_the_shared_runner_with_another_file() {
 
 #[test]
 fn the_spawn_server_starts_the_replan_runner() {
-    // Production wiring: both serve entry points (unix and windows `run`) prepare the supervisor,
-    // and that shared step starts the runner before either accepts a client.
-    let source =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/serve.rs")).unwrap();
-    let (_, prepare) = source.split_once("fn prepare_supervisor(").unwrap();
-    let prepare = prepare.split("\n}\n").next().unwrap();
-    assert!(prepare.contains("round_replan_ports::start(state.into(), rss.clone())"));
-    assert_eq!(
-        source
-            .matches("= prepare_supervisor(&state, cfg)?;")
-            .count(),
-        2
-    );
+    // Check both transport entry points without needing an unrestricted socket or named pipe.
+    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/serve.rs"))
+        .unwrap()
+        .replace("\r\n", "\n");
+    let background = source.split_once("fn start_background(").unwrap().1;
+    assert!(background
+        .split("\n}\n")
+        .next()
+        .unwrap()
+        .contains("round_replan_ports::start(state.into(), rss)"));
+    for transport in ["unix", "windows"] {
+        let entry = source
+            .split_once(&format!("#[cfg({transport})]\npub(crate) fn run("))
+            .unwrap()
+            .1;
+        let entry = entry.split("\n}\n").next().unwrap();
+        let recover = entry.find("= prepare_supervisor(").unwrap();
+        let start = entry.find("start_background(").unwrap();
+        let serve = entry.find(&format!("serve_{transport}(")).unwrap();
+        assert!(recover < start && start < serve, "{transport}");
+        let listener = source
+            .split_once(&format!("async fn serve_{transport}("))
+            .unwrap()
+            .1;
+        assert!(listener
+            .split("\n}\n")
+            .next()
+            .unwrap()
+            .contains("spawn_session("));
+    }
 }
 
 /// The bus answering with one fixed reply.

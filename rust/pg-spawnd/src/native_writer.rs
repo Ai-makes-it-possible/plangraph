@@ -52,6 +52,10 @@ pub(crate) trait Driver {
         Ok(())
     }
     fn execute(&mut self, session: Option<&str>, prompt: &str) -> Result<String, String>;
+    /// Read the commit hook's refusal from the turn just completed.
+    fn commit_refusal(&self) -> Result<Option<String>, String> {
+        Ok(None)
+    }
     /// Read the commit hook's Python policy refusal for the turn just completed.
     fn language_refusal(&self) -> Result<Option<String>, String> {
         Ok(None)
@@ -207,7 +211,10 @@ pub(crate) fn infra_cause(failure: &str) -> Option<&'static str> {
 /// Whether a failed check still ran over the change: no stop, busy pool or refusal of the build
 /// infrastructure.
 pub(crate) fn check_ran(failure: &str) -> bool {
-    failure != STOPPED && !failure.starts_with(FAST_CHECKS_BUSY) && infra_cause(failure).is_none()
+    failure != STOPPED
+        && !failure.starts_with(FAST_CHECKS_BUSY)
+        && !failure.starts_with("gate timed out:")
+        && infra_cause(failure).is_none()
 }
 /// The exit of a turn or gate whose Cargo lease wait used up its bound. Nothing retries it.
 pub(super) const LEASE_SPENT: i32 = 12;

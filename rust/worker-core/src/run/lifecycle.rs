@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PAGE_SIZE: u64 = 100;
 
@@ -230,7 +230,15 @@ pub fn recover(state: &Path) -> io::Result<()> {
 
 /// Publish a snapshot, failing a native startup write whose cancellation already settled.
 pub fn publish(state: &Path, path: &Path, record: &Value) -> io::Result<()> {
-    publish_snapshot(state, path, record, None)
+    if super::record::native_supervisor_signalled(record) {
+        let mut orphaned = record.clone();
+        if record["error"].is_null() || record["error"] == record["reason"] {
+            orphaned["error"] = json!("orphaned");
+        }
+        orphaned["reason"] = json!("orphaned");
+        return publish_snapshot(state, path, &orphaned, None, false, None);
+    }
+    publish_snapshot(state, path, record, None, false, None)
 }
 
 /// Apply a recovered outcome only while the published snapshot still matches its evidence.
@@ -240,7 +248,30 @@ pub fn publish_recovered(
     before: &Value,
     after: &Value,
 ) -> io::Result<()> {
-    publish_snapshot(state, path, after, Some(before))
+    publish_snapshot(state, path, after, Some(before), false, None)
+}
+
+/// Apply a recovered snapshot only before the monotonic cutoff, checked under the journal lock.
+pub fn publish_recovered_before(
+    state: &Path,
+    path: &Path,
+    before: &Value,
+    after: &Value,
+    cutoff: Instant,
+) -> io::Result<()> {
+    publish_snapshot(state, path, after, Some(before), false, Some(cutoff))
+}
+
+/// Wake lifecycle consumers when a chain file changed without changing the run's status.
+pub(super) fn chain_changed(state: &Path, run: &str) -> io::Result<()> {
+    let path = super::record::run_dir(state, run)
+        .map_err(io::Error::other)?
+        .join("record.json");
+    match super::record_file::read_json(&path) {
+        Ok(row) => publish_snapshot(state, &path, &row, Some(&row), true, None),
+        Err(super::record_file::ReadError::Missing) => Ok(()),
+        Err(super::record_file::ReadError::Invalid) => Err(invalid("chain run record unreadable")),
+    }
 }
 
 /// Use the journal for native records and serialize legacy cancellation projections in place.
@@ -329,6 +360,8 @@ fn publish_snapshot(
     path: &Path,
     record: &Value,
     expected: Option<&Value>,
+    chain_changed: bool,
+    cutoff: Option<Instant>,
 ) -> io::Result<()> {
     let relative = path
         .strip_prefix(state)
@@ -343,6 +376,9 @@ fn publish_snapshot(
     if expected.is_some() && previous.as_ref() != expected {
         return Ok(());
     }
+    if cutoff.is_some_and(|cutoff| Instant::now() >= cutoff) {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
     if let Some(saved) = previous {
         if settled_stop_wins(&saved, record) {
             return if saved["run_kind"] == "native-codex" {
@@ -354,7 +390,7 @@ fn publish_snapshot(
                 Ok(())
             };
         }
-        if projection(&saved) == projection(record) {
+        if !chain_changed && projection(&saved) == projection(record) {
             return atomic_write_private(path, &serde_json::to_vec_pretty(record)?);
         }
     }
@@ -370,31 +406,10 @@ fn publish_snapshot(
     journal.complete(seq, &entry)
 }
 
-pub fn page(state: &Path, mut cursor: u64) -> io::Result<Value> {
-    if !state.join("run-lifecycle").exists() && cursor == 0 {
-        return Ok(json!({"rows": [], "next_cursor": 0, "more": false, "review_projection": 1}));
-    }
-    let journal = Journal::open(state)?;
-    let published = journal.recover()?;
-    if cursor > published {
-        return Err(invalid("lifecycle cursor is ahead of this host"));
-    }
-    let end = published.min(cursor.saturating_add(PAGE_SIZE));
-    let mut rows = Vec::new();
-    while cursor < end {
-        cursor += 1;
-        let entry = journal
-            .row(cursor)?
-            .ok_or_else(|| invalid("missing lifecycle entry"))?;
-        let mut row = projection(&entry.record);
-        row["seq"] = json!(cursor);
-        rows.push(row);
-    }
-    Ok(
-        json!({"rows": rows, "next_cursor": cursor, "more": cursor < published,
-        "review_projection": 1}),
-    )
-}
+#[path = "lifecycle_page.rs"]
+mod paging;
+pub use paging::page;
+
 #[cfg(test)]
 #[path = "lifecycle_tests.rs"]
 mod tests;

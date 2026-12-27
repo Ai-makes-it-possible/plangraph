@@ -3,7 +3,7 @@
 use crate::errors::ToolError;
 use pg_worker_core::run::record::{run_dir, valid_run_id};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{io, path::Path, time::Duration};
 
 #[path = "records_inventory.rs"]
 mod inventory;
@@ -211,13 +211,60 @@ pub(crate) fn read_record(state: &Path, run_id: &Value) -> Result<Value, ToolErr
         .filter(|id| valid_run_id(id))
         .ok_or_else(|| ToolError::Value("unknown run id".into()))?;
     let record = read_local_record(state, id)?;
-    if (record["run_kind"] == "native-codex" || record["placed_checkout"].is_string())
-        && record["overflow_remote"] == true
-        && (record["status"] == "running" || record["ended"].is_null())
+    if has_remote_receipt(&record)
+        && (record["status"] == "running"
+            || record["ended"].is_null()
+            || (batch_registration_receipt(&record) && record["receipt_outstanding"] == true))
     {
         return crate::placement::owner_control(state, &record, "result");
     }
     Ok(record)
+}
+
+/// Save a new receipt under the record lock, keeping any already published record.
+pub(crate) fn save_initial_receipt(
+    state: &Path,
+    directory: &Path,
+    record: &Value,
+    budget: Duration,
+) -> io::Result<Value> {
+    use pg_worker_core::lockfile::{lock_private, LockError};
+    use pg_worker_core::run::{
+        lifecycle,
+        record_file::{read_json, ReadError},
+        record_io::ensure_private_dir,
+    };
+    let path = directory.join("record.json");
+    ensure_private_dir(directory)?;
+    let _lock =
+        lock_private(&directory.join("record.json.lock"), budget).map_err(|error| match error {
+            LockError::Timeout => io::Error::new(io::ErrorKind::TimedOut, error),
+            LockError::Io(error) => error,
+        })?;
+    match read_json(&path) {
+        Ok(saved) => Ok(saved),
+        Err(ReadError::Missing) => {
+            lifecycle::publish(state, &path, record)?;
+            Ok(record.clone())
+        }
+        Err(ReadError::Invalid) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid run record",
+        )),
+    }
+}
+
+/// Identify a registration receipt, including a remote acknowledgement recovered by run ID.
+pub(crate) fn batch_registration_receipt(record: &Value) -> bool {
+    record["registration_starter_pid"].is_u64() || record["batch_registration_receipt"] == true
+}
+
+/// Runs whose full result is fetched by the overflow adapter.
+pub(crate) fn has_remote_receipt(record: &Value) -> bool {
+    record["overflow_remote"] == true
+        && (record["run_kind"] == "native-codex"
+            || matches!(record["role"].as_str(), Some("review" | "check"))
+            || record["placed_checkout"].is_string())
 }
 
 /// Refresh a local record without contacting the owner of a remote receipt.
@@ -239,6 +286,12 @@ pub(crate) fn supervisor_gone(record: &Value) -> bool {
     supervisors::gone(record).is_some()
 }
 
+/// Give a shell command that waits in the same state as the registered run.
+pub(crate) fn wait_command(state: &Path, run: &str) -> String {
+    let state = state.to_string_lossy().replace('\'', "'\\''");
+    format!("plangraph-spawn --state '{state}' wait {run}")
+}
+
 /// Render an MCP receipt without including the route plan or model output.
 fn mcp_receipt(record: &Value, state: &Path) -> Value {
     let mut receipt = serde_json::Map::new();
@@ -249,7 +302,14 @@ fn mcp_receipt(record: &Value, state: &Path) -> Value {
         ("host", &record["host"]),
         ("leg", &record["chosen_leg"]["id"]),
         ("head_sha", &record["final_head"]),
-        ("reason", &record["reason"]),
+        (
+            "reason",
+            if batch_registration_receipt(record) && record["error"].is_string() {
+                &record["error"]
+            } else {
+                &record["reason"]
+            },
+        ),
         ("fetch_cmd", &record["fetch_cmd"]),
         ("seat_group", &record["seat_group"]),
     ];
@@ -268,14 +328,7 @@ fn mcp_receipt(record: &Value, state: &Path) -> Value {
         }
     }
     if let Some(id) = record["run_id"].as_str().filter(|id| valid_run_id(id)) {
-        let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
-        receipt.insert(
-            "wait_cmd".into(),
-            serde_json::json!(format!(
-                "plangraph-spawn --state {} wait {id}",
-                quote(&state.to_string_lossy())
-            )),
-        );
+        receipt.insert("wait_cmd".into(), json!(wait_command(state, id)));
         receipt.insert(
             "record_path".into(),
             serde_json::json!(state.join("runs").join(id).join("record.json")),

@@ -97,6 +97,7 @@ with tempfile.TemporaryDirectory() as directory:
     );
 }
 
+/// Transfer the exact review head and verify live placement on the receiving host.
 #[cfg(unix)]
 #[test]
 fn repository_review_overflow_launches_at_the_unpublished_head() {
@@ -104,6 +105,31 @@ fn repository_review_overflow_launches_at_the_unpublished_head() {
     let folder = tempfile::tempdir().unwrap();
     let mut python = test_python::command();
     assert!(test_python::use_cargo_binary(&mut python, "pg-spawnd"));
+    let spawnd = test_python::cargo_binary("pg-spawnd").unwrap();
+    let now = pg_worker_core::fleet_collect::now();
+    let ready = folder.path().join(".local/state/plangraph/host-ready");
+    std::fs::create_dir_all(&ready).unwrap();
+    let report = serde_json::json!({"host":"worker", "ok":true, "checked_at":now,
+        "sandbox_ok":true, "tokens_ok":true, "tools_ok":true, "run_root_ok":true,
+        "target_dir_ok":true});
+    std::fs::write(ready.join("worker.json"), report.to_string()).unwrap();
+    let probe = serde_json::json!({"host_id":"worker", "ts_ms":0, "os":"linux", "cpus":4,
+        "load1":0, "load5":0, "mem_total_mb":32768, "mem_available_mb":30000,
+        "swap_total_mb":0, "swap_free_mb":0, "swap_in_pages_per_s":0, "psi_mem_avg10":0,
+        "work_free_bytes":80_u64 << 30, "cargo_free_bytes":80_u64 << 30, "cargo_tools_ok":true,
+        "release":{"launch_protocol":1, "run_record_schema":1, "placement_record_schema":1,
+                   "activation":"active", "installed_at":now, "behind_main":0}});
+    std::fs::write(folder.path().join("worker-probe.json"), probe.to_string()).unwrap();
+    pg_worker_core::executable_test_support::write_script(
+        folder.path(),
+        "pg-spawnd",
+        r#"#!/bin/sh
+if [ "$1" = probe ]; then
+    exec sed "s/\"ts_ms\":0/\"ts_ms\":$(date +%s)000/" "$HOME/worker-probe.json"
+fi
+exec "$PG_FIXTURE_REAL_SPAWND" "$@"
+"#,
+    );
     let executable = python.get_program().to_string_lossy();
     let script = r#"from pathlib import Path
 import asyncio, json, os, subprocess, sys
@@ -167,6 +193,7 @@ sys.exit(result['exit_code'])
     let output = python
         .current_dir(&root)
         .env("PG_FIXTURE_PYTHON_BIN", folder.path())
+        .env("PG_FIXTURE_REAL_SPAWND", spawnd)
         .env("PYTHONPATH", root.join("src"))
         .env("HOME", folder.path())
         .env("XDG_CONFIG_HOME", folder.path().join("config"))

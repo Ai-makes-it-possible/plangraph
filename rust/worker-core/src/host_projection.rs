@@ -7,8 +7,9 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
+#[path = "host_projection_sync.rs"]
 mod sync;
-pub use sync::sync;
+pub use sync::{report, sync};
 
 const PS: &str = "ps-hosts.json";
 const OVERFLOW: &str = "overflow-hosts.json";
@@ -368,16 +369,3 @@ pub fn remote_sources(registry: &Value) -> Result<Value, ProjectionError> {
     }
     Ok(json!({"names": names, "targets": targets}))
 }
-
-/// Print projection changes in the same format as the fleet-sync command.
-pub fn report(changed: &[&str], mut out: impl Write) -> io::Result<()> {
-    write!(out, "{} files differ", changed.len())?;
-    if !changed.is_empty() {
-        write!(out, ": {}", changed.join(", "))?;
-    }
-    writeln!(out)
-}
-
-#[cfg(test)]
-#[path = "host_projection_tests.rs"]
-mod tests;

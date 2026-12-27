@@ -465,39 +465,28 @@ plans. The guest's `plangraph.env` supplies unset Keeper, host and shell default
 #### Live placement
 
 `pg-spawnd place --live --class writer|reviewer|research|session --hosts a,b --run-id RUN`
-returns the chosen host, ranking, refusals, and the inputs used. It probes each
-candidate in parallel through its registry route and writes a private decision
-to `placement/decisions.jsonl` in spawner state. `--log FILE` copies the receipt.
-A journal write error prints a warning and returns the committed choice.
-The session launcher and registered seat launcher use the same chooser.
-The seat adapter preserves public repository, checkout, role and per-leg
-restrictions. Registered worker seats read writer capacity in the live probe.
-The seat adapter checks live placement again after each queue wake.
-When every peer's remote-placement switch is closed or omitted, a seat checks only
-this computer. It uses live CPU, memory and disk measurements and the launcher's
-local startup checks. Forwarded starts verify peer readiness and release evidence.
-A forwarded session checks its own resources and local readiness.
-Live choices and refresh requests honor maintenance and worker liveness holds.
-The probe measures free RAM, CPU and I/O pressure separately, running native
-writers, and free bytes on the selected worktree and Cargo volumes. Existing
-session checkouts use the filesystem that contains their working directory.
-Seat and session probes use the caller's registry and any pinned checkout.
-Seat placement fixtures timestamp each probe reply when it is served and refresh
-the readiness reports read by both admission paths.
-For an unnamed remote seat, the probe previews the destination's
-`host work-disk` selection and reports the chosen drive's free bytes and
-effective floor. Placement compares free space above the floor. The destination checks work disk during admission
-when the probe cannot identify a volume or confirm a policy shortfall.
-The CPU gate uses one-minute load per core and checks CPU pressure when
-available. Host I/O pressure of 40 percent triggers a disk-busy refusal. A
-writer's default load ceiling is 0.85. Host profiles can tighten it with
-`[limits].max_load_per_core` and raise the volume floor with `min_free_gb`.
-Individual drive floors still apply.
-Genconfig validates the effective registry caps. A profile that cannot be read
-or parsed closes its candidate in live placement. The compatibility writer
-cap is configured once in the host profile. Local and SSH probes count runs in the registered local
-`state_dir` unless `PLANGRAPH_SPAWN_STATE` overrides it. Placement receipts,
-reservations and readiness still use the coordinator's state directory.
+returns the host, ranking, refusals and inputs. The chooser probes candidates in parallel
+and journals the choice in `placement/decisions.jsonl`. `--log FILE` copies the receipt.
+A journal error warns and returns the committed choice. Seats and sessions use the same chooser.
+Seats enforce public repository, checkout, role and leg restrictions, measure writer capacity,
+and check placement again after each queue wake.
+When every eligible peer's remote-placement switch is closed or omitted, a start
+on its origin uses the launcher's existing memory, disk and startup checks.
+Forwarded starts sample their destination's live CPU, memory and disk and verify
+readiness and release evidence even when its registry has no routes. Forwarded sessions also
+check their own resources and readiness. Placement and refresh honor maintenance and liveness holds.
+The probe measures free RAM, CPU pressure, I/O pressure, running native writers and free space
+on worktree and Cargo volumes. It uses the caller's registry and the filesystem of any pinned checkout.
+Fixtures timestamp each served probe reply and refresh readiness for both admission paths.
+For an unnamed remote seat, the probe previews `host work-disk` and reports the chosen drive's free
+space and floor. Placement compares space above that floor. Admission checks work disk on the
+destination when the probe cannot identify a volume or confirm a shortfall.
+The CPU gate uses one-minute load per core and CPU pressure when available. I/O pressure at 40 percent
+refuses placement. The default writer load ceiling is 0.85. Profiles can tighten `[limits].max_load_per_core`
+and raise the volume floor with `min_free_gb`. Individual drive floors still apply.
+Genconfig validates registry caps. An unreadable or invalid profile closes its candidate.
+The host profile also supplies the compatibility writer cap. Both probes count runs in the local
+`state_dir` unless `PLANGRAPH_SPAWN_STATE` overrides it. Receipts, reservations and readiness use the coordinator's state.
 
 An SSH probe has five seconds to reply. Placement paths that require a measured
 work volume refuse older replies that omit it. Receive time governs the 120-second reading lifetime,
@@ -506,9 +495,8 @@ after 300 seconds. Within a placement tier, admitted candidates are ordered
 by RAM headroom, measured load per core, and work-disk headroom. With no
 admitted candidate the choice has no host.
 
-Available RAM is measured by the operating system, including pressure from
-work started outside the spawner. Missing or stale measurements refuse a
-start. Swap usage above 90 percent also refuses a start.
+OS memory readings include work started outside the spawner. Missing or stale measurements
+and swap usage above 90 percent refuse a start.
 
 Rust placement accepts up to 16 commits of checkout or installed-release lag when the installed launch protocol and run
 and placement record schemas meet the caller's requirements. It logs
@@ -519,11 +507,28 @@ or interrupted activation refuses placement, as does an install older than
 refuses placement. Readiness still requires
 the host's other capabilities. An unreadable host leaves other candidates usable.
 
-The [fleet placement sweep](fleet-series.md#live-placement-sweep) describes
-the refresh timer, published readings and stale-reading alerts.
+The [fleet placement sweep](fleet-series.md#live-placement-sweep) covers the refresh timer, readings and alerts.
 
 See the [post-merge verification](fleet-sync.md#post-merge-verification) for
 timer installation and writer and review placement checks.
+
+#### Rollout checks
+
+Install matching spawner and `pg-host-readiness` binaries on each host's noninteractive SSH PATH and
+set its registry `self`. `host-sync --install-release` refreshes both projections, installs role-scoped
+user units and installs the `plangraph` binary for the live-page gate and publisher.
+`host-sync --check-release` lists manifest unit members and explicit copies. After a registry-only edit,
+run `python3 -m plangraph.fleet_sync genconfig write` and restart the affected units.
+Host sync, Oversight and flow snapshots resolve roles through `PG_HOST_ROLES`, the `host-roles`
+file, then the local registry's `env.PG_HOST_ROLES`. The registry, roles and projections share
+`${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`, and both projections include a configured `state_dir`.
+Remote `ps` resolves checkout and state with `genconfig sources-or-empty`. Without an explicit helper,
+it checks `PATH`, the user installation and the checkout's release directory.
+On each origin, run `python3 -m plangraph.spawner.host_ready --json` and confirm a trusted checkout,
+matching main SHA, working tools and login, and a successful readiness report. The pre-push interpreter
+needs `pytest` and `xdist` and resolves through `.venv`, `PREFLIGHT_PYTHON`, then `python3` as in the hook.
+The probe umask and session unit `UMask` must clear group and other write bits. Refresh `host_ready`
+within ten minutes and `package-readiness` within 120 seconds.
 
 ### Fleet worker liveness and maintenance
 

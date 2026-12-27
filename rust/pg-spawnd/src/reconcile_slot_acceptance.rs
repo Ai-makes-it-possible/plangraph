@@ -128,6 +128,7 @@ fn the_watcher_releases_the_slot_of_an_adopted_run_that_ends() {
         result
     })
     .unwrap();
+    guard.start_watcher();
     let temp = state.0.join("slots.json.tmp");
     std::fs::create_dir(&temp).unwrap();
     drop(child.0.stdin.take());

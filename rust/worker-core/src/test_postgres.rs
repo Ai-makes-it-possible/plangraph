@@ -163,7 +163,7 @@ pub use requirements::{
 mod managed;
 #[cfg(unix)]
 pub use managed::{check_private_file, private_dir, private_file, read_private_file, Managed};
-pub use managed::{local_status, Status};
+pub use managed::{local_status, local_status_before, Status};
 
 /// Keep both fixture modes listening only on their private Unix socket.
 fn socket_server(command: &mut Command, data: &Path, socket: &Path) {
