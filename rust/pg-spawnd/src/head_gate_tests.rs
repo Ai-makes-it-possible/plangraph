@@ -160,7 +160,7 @@ fn head_gate_accepts_only_assigned_partial_item_trailers() {
     git(cwd, &["init", "-q"]);
     git(cwd, &["commit", "--allow-empty", "-qm", "base"]);
     let base = git(cwd, &["rev-parse", "HEAD"]);
-    git(cwd, &["config", "trailer.separators", "="]);
+    git(cwd, &["config", "trailer.separators", ":="]);
     let keys = ["demo:ASSIGNED".to_owned()];
     let check = |message| {
         git(cwd, &["commit", "--allow-empty", "-qm", message]);
@@ -175,7 +175,7 @@ fn head_gate_accepts_only_assigned_partial_item_trailers() {
     };
     check("fixture\n\nPlan-Item-Part: demo:ASSIGNED").unwrap();
     let error =
-        check("fixture\n\nPlan-Item: demo:ASSIGNED\nPlan-Item-Part: demo:OTHER").unwrap_err();
+        check("fixture\n\nPlan-Item: demo:ASSIGNED\nPlan-Item-Part= demo:OTHER").unwrap_err();
     assert!(
         error.contains("Plan-Item outside writer brief: demo:OTHER"),
         "{error}"

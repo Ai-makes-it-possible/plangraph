@@ -8,7 +8,11 @@ use pg_worker_core::run::{
     record::{run_dir, valid_run_id},
 };
 use serde_json::{json, Value};
-use std::{io::Write, path::Path, process::Command};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 pub(crate) fn execute(argv: &[String], out: &mut dyn Write) -> Result<(), String> {
     pg_worker_core::priority::enter(pg_worker_core::priority::Class::AGENT);
@@ -35,9 +39,14 @@ pub(super) fn start_registered(request: &Value, path: &Path) -> Result<(), Strin
     let record = &request["record"];
     let card = &request["card"];
     let pins = &card["batch_steps"];
-    let directory = path
-        .parent()
-        .ok_or("registered batch has no run directory")?;
+    let state = pg_spawnd::state::resolve_state(request["state_root"].as_str(), |key| {
+        std::env::var_os(key)
+    })?;
+    let path = path.canonicalize().map_err(|error| error.to_string())?;
+    let (state, directory, _) = configured_run(&state, &path)?;
+    if !matches_record_path(request, &directory.join("record.json")) {
+        return Err("registration record is outside the configured native run directory".into());
+    }
     let brief = directory.join("batch-brief.md");
     pg_worker_core::run::record_io::atomic_write_private(
         &brief,
@@ -73,6 +82,7 @@ pub(super) fn start_registered(request: &Value, path: &Path) -> Result<(), Strin
     // This is the detached native process, before its step runner or child commands start.
     std::env::set_var("PATH", text(record, "tool_path")?);
     std::env::set_var("PLANGRAPH_HOST_NAME", text(record, "host")?);
+    std::env::set_var("PLANGRAPH_SPAWN_STATE", state);
     execute(&args, &mut std::io::stdout())
 }
 
@@ -99,6 +109,14 @@ fn text<'a>(value: &'a Value, field: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("native batch request missing {field}"))
 }
 
+fn matches_record_path(request: &Value, expected: &Path) -> bool {
+    request["record_path"]
+        .as_str()
+        .and_then(|path| Path::new(path).canonicalize().ok())
+        .as_deref()
+        == Some(expected)
+}
+
 fn validate_identity(
     request: &Value,
     record: &Value,
@@ -108,7 +126,7 @@ fn validate_identity(
 ) -> Result<(), String> {
     let card = &request["card"];
     let admitted = &request["record"];
-    if request["record_path"] != json!(path)
+    if !matches_record_path(request, path)
         || record["run_id"] != id
         || admitted["run_id"] != id
         || record["run_kind"] != "native-codex"
@@ -147,12 +165,14 @@ fn validate_identity(
     }
 }
 
-/// Validate a bound batch and reserve drives for its first activation.
-fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
-    let state = pg_spawnd::state::resolve_state(None, |key| std::env::var_os(key))?;
+/// Find the request only under the configured state's real local run directory.
+fn configured_run<'a>(
+    state: &Path,
+    request: &'a Path,
+) -> Result<(PathBuf, &'a Path, &'a str), String> {
     let outside = "request is outside the configured native run directory";
     let state = state.canonicalize().map_err(|_| outside)?;
-    let directory = args.request.parent().ok_or(outside)?;
+    let directory = request.parent().ok_or(outside)?;
     let id = directory
         .file_name()
         .and_then(|name| name.to_str())
@@ -161,10 +181,17 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     let expected = run_dir(&state, id).map_err(|_| outside)?;
     if expected != directory
         || directory.canonicalize().ok().as_deref() != Some(directory)
-        || args.request != expected.join("native-request.json")
+        || request != expected.join("native-request.json")
     {
         return Err(outside.into());
     }
+    Ok((state, directory, id))
+}
+
+/// Validate a bound batch and reserve drives for its first activation.
+fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
+    let state = pg_spawnd::state::resolve_state(None, |key| std::env::var_os(key))?;
+    let (state, directory, id) = configured_run(&state, &args.request)?;
     let path = directory.join("record.json");
     let owner = crate::writer_control::supervisor_guard(&path)?;
     let request = commands::read_record(&args.request)?;

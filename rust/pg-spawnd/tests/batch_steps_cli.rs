@@ -92,15 +92,30 @@ fn real_batch_steps_command(fixture: &Fixture) -> Command {
     write_private_executable(
         tools.join("pg"),
         r#"#!/bin/sh
+cd "$B27_FIXTURE_REPO" || exit 94
 if [ "$1" = whoami ]; then printf '%s\n' '{"name":"fixture-claimant"}'; exit 0; fi
+if [ "$1" = release ]; then
+    test "$PG_EPOCH" = 7 && test "$3" = demo:ONE || exit 97
+    test -e fixture-keeper-held || exit 96
+    rm fixture-keeper-held
+    touch fixture-keeper-released
+    printf '{}'
+    exit 0
+fi
 test "$1" = claim-batch || exit 99
 first=
 test -e "$(pwd)/fixture-keeper-calls" || first=1
 printf '%s\n' "$PG_IDEMPOTENCY_KEY" >> "$(pwd)/fixture-keeper-calls"
 if [ "$first" = 1 ]; then
     test "$(readlink -f "/proc/$PPID/exe")" = "$B27_FIXTURE_DAEMON" || exit 98
+    touch fixture-keeper-held
     kill -KILL "$PPID"
     exit 99
+fi
+if [ -e fixture-keeper-held ]; then
+    test "$PG_IDEMPOTENCY_KEY" = "$(head -1 fixture-keeper-calls)" || exit 95
+    printf '%s\n' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"},{"key":"demo:TWO","error":"fixture_refused"}]}'
+    exit 2
 fi
 printf '%s\n' '{"results":[{"key":"demo:ONE","error":"fixture_refused"},{"key":"demo:TWO","error":"fixture_refused"}]}'
 exit 2
@@ -202,6 +217,7 @@ fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
             .env_clear()
             .env("HOME", root)
             .env("B27_FIXTURE_DAEMON", daemon)
+            .env("B27_FIXTURE_REPO", &repo)
             .env("PLANGRAPH_HOST_NAME", "fixture")
             .env(
                 "PATH",
@@ -231,7 +247,10 @@ fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
     );
     assert!(!fixture.steps().exists());
     assert!(fixture.rows().is_empty());
+    assert!(repo.join("fixture-keeper-held").exists());
     let result = launch();
+    assert!(!repo.join("fixture-keeper-held").exists());
+    assert!(repo.join("fixture-keeper-released").exists());
     assert!(!result.status.success(), "{result:?}");
     assert!(
         String::from_utf8_lossy(&result.stderr).contains("fixture_refused"),
@@ -242,10 +261,11 @@ fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
     assert!(String::from_utf8_lossy(&after_refusal.stderr).contains("fixture_refused"));
     let calls = fs::read_to_string(repo.join("fixture-keeper-calls")).unwrap();
     let keys: Vec<_> = calls.lines().collect();
-    assert_eq!(keys.len(), 3);
+    assert_eq!(keys.len(), 4);
     assert_eq!(keys[0].len(), 64);
     assert_eq!(keys[0], keys[1]);
     assert_ne!(keys[1], keys[2]);
+    assert_ne!(keys[2], keys[3]);
     assert!(fixture.rows().is_empty());
     assert!(!repo.join("provider-called").exists());
     assert!(!fixture.request().with_file_name("worktree").exists());
@@ -507,4 +527,124 @@ fn batch_steps_refuses_oversized_saved_records() {
         fixture.run("accept").refusal("record size limit");
         assert_eq!(fixture.calls(), calls, "{name}");
     }
+}
+
+#[test]
+fn native_writer_with_an_explicit_state_reaches_the_first_batch_step() {
+    use pg_worker_core::executable_test_support::write_private_executable;
+    use serde_json::Value;
+    use std::{io::Write, process::Stdio};
+
+    let fixture = Fixture::new();
+    let root = fixture.root();
+    let state = root.join("explicit-state");
+    let daemon_setup = real_batch_steps_command(&fixture);
+    let repo = root.join("repo");
+    let mount = root.join("build-mount");
+    fs::create_dir(&mount).unwrap();
+    let token = root.join("token");
+    fs::write(&token, "fixture-token").unwrap();
+    write_private_executable(
+        root.join("bin/curl"),
+        r#"#!/bin/sh
+for arg do
+    case "$arg" in
+        key=*) key=${arg#key=};;
+    esac
+done
+case "$arg" in
+    */v1/snapshot) printf '%s' "$FIXTURE_SNAPSHOT";;
+    */v1/show)
+        printf '{"key":"%s","state":"claimed","epoch":7,"claimed_by":"fixture-claimant","lease_until":"2099-01-01T00:00:00Z","work_exists":{"lanes":[]}}' "$key";;
+    *) exit 92;;
+esac
+"#,
+    );
+    write_private_executable(
+        root.join("bin/pg"),
+        r#"#!/bin/sh
+case "$1" in
+    whoami) printf '%s' '{"name":"fixture-claimant"}';;
+    show)
+        test "$PLANGRAPH_SPAWN_STATE" = "$FIXTURE_STATE" || exit 94
+        printf '%s\n' "$3" >> first-step
+        exit 93;;
+    *) exit 92;;
+esac
+"#,
+    );
+    let mut request: Value = serde_json::from_slice(&fs::read(fixture.request()).unwrap()).unwrap();
+    request["card"]["repo"] = json!(repo);
+    request["card"]["claim_epochs"] = json!({"demo:ONE":7,"demo:TWO":7});
+    request["record"]["run_id"] = json!("run-explicit");
+    request["launch"] = json!({
+        "record": request["record"], "places": 1, "cargo_build": request["cargo_build"]
+    });
+    request["prompt"] = json!("Fixture work\n\nPlan item: demo:ONE\nPlan item: demo:TWO");
+    let snapshot = json!({"items":ITEMS.map(|key| json!({
+        "key":key, "state":"claimed", "epoch":7, "claimed_by":"fixture-claimant",
+        "lease_until":"2099-01-01T00:00:00Z", "updated_at":"2026-12-26T11:20:30Z"
+    }))});
+    let command = || {
+        let mut command = Command::new(daemon_setup.get_program());
+        command
+            .env_clear()
+            .env("HOME", root)
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", root.join("bin").display()),
+            )
+            .env("PLANGRAPH_HOST_NAME", "fixture")
+            .env("PLANGRAPH_BUILD_MOUNTS", &mount)
+            .env("PG_TEST_BUILD_MOUNT", &mount)
+            .env("PG_URL", "http://127.0.0.1")
+            .env("PG_TOKEN_FILE", &token)
+            .env("FIXTURE_SNAPSHOT", snapshot.to_string())
+            .env("FIXTURE_STATE", &state);
+        command
+    };
+    let register = |mut command: Command| {
+        let mut launch = command
+            .args(["lane-admit", "--state"])
+            .arg(&state)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        launch
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(request.to_string().as_bytes())
+            .unwrap();
+        launch.wait_with_output().unwrap()
+    };
+    let mut expired = command();
+    expired.env("PG_SPAWND_BATCH_ADAPTER_UNTIL", "1");
+    let output = register(expired);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("adapter deadline leaves no time"));
+    assert!(!state.join("runs/run-explicit").exists());
+
+    let output = register(command());
+    assert!(output.status.success(), "{output:?}");
+    let registration: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(registration["registration"][1], true);
+
+    let output = command()
+        .arg("native-writer")
+        .arg(state.join("runs/run-explicit/native-request.json"))
+        .output()
+        .unwrap();
+    let receipt: Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
+    assert_eq!(receipt["step"], "claim");
+    assert_eq!(receipt["step_index"], 0);
+    let trace = fs::read_to_string(repo.join("first-step")).unwrap_or_default();
+    assert_eq!(trace.lines().next(), Some("demo:ONE"), "{output:?}");
+    assert!(
+        !output.status.success(),
+        "fixture should stop in its first claim check"
+    );
 }

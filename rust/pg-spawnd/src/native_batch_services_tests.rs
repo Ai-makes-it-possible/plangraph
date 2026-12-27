@@ -66,22 +66,25 @@ fn native_batch_claim_replays_and_releases_only_acknowledged_epochs() {
     let services = fixture(dir.path());
     let deadline = Instant::now() + Duration::from_secs(45);
     write_private_executable(dir.path().join("pg"), format!(
-        "#!/bin/sh\ncase \"$1\" in\nclaim-batch)\n  test -s claim-attempt || exit 98\n  printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" >> claim-keys\n  if [ ! -e delivered ]; then printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" > delivered; exit 1; fi\n  if [ \"$PG_IDEMPOTENCY_KEY\" = \"$(cat delivered)\" ]; then\n    printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}},{{\"key\":\"demo:TWO\",\"error\":\"denied\"}}]}}'; exit 2\n  fi\n  printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":18,\"lease_until\":\"{LEASE}\"}},{{\"key\":\"demo:TWO\",\"epoch\":19,\"lease_until\":\"{LEASE}\"}}]}}';;\nrelease) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released; printf '{{}}\\n';;\n*) exit 99;;\nesac\n",
+        "#!/bin/sh\ncase \"$1\" in\nclaim-batch)\n  printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" >> claim-keys\n  if [ ! -e delivered ]; then printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" > delivered; exit 1; fi\n  if [ \"$PG_IDEMPOTENCY_KEY\" = \"$(cat delivered)\" ]; then\n    printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}},{{\"key\":\"demo:TWO\",\"error\":\"denied\"}}]}}'; exit 2\n  fi\n  printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":18,\"lease_until\":\"{LEASE}\"}},{{\"key\":\"demo:TWO\",\"epoch\":19,\"lease_until\":\"{LEASE}\"}}]}}';;\nrelease) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released; printf '{{}}\\n';;\n*) exit 99;;\nesac\n",
     ));
-    let attempts = dir.path().join("claim-attempt");
     let items = vec!["demo:ONE".into(), "demo:TWO".into()];
+    let request = Services::new_claim_request();
     assert!(services
-        .claim_new(&items, &attempts, deadline, deadline)
+        .request_claim(&items, &request, deadline)
         .unwrap_err()
         .contains("unknown"));
     assert!(!dir.path().join("released").exists());
-    assert!(services
-        .claim_new(&items, &attempts, deadline, deadline)
-        .unwrap_err()
-        .contains("refused"));
-    let grants = services
-        .claim_new(&items, &attempts, deadline, deadline)
+    let refused = services.request_claim(&items, &request, deadline).unwrap();
+    assert!(matches!(refused.refusal, Some(ClaimRefusal::Denied(_))));
+    for grant in refused.grants {
+        services.release(&grant, Some(deadline)).unwrap();
+    }
+    let granted = services
+        .request_claim(&items, &Services::new_claim_request(), deadline)
         .unwrap();
+    assert!(granted.refusal.is_none());
+    let grants = granted.grants;
     assert_eq!(
         grants.iter().map(|grant| grant.epoch).collect::<Vec<_>>(),
         [18, 19]
@@ -106,14 +109,15 @@ fn batch_claim_collision_identifies_the_holder_without_a_run_receipt() {
     write_private_executable(dir.path().join("pg"), format!(
         "#!/bin/sh\n         case \"$1\" in\n         claim-batch) printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"error\":\"conflict\",\"msg\":\"demo:ONE already claimed\"}}]}}'; exit 2;;\n         show) test \"$3\" = demo:ONE || exit 98; printf '%s\\n' '{{\"key\":\"demo:ONE\",\"state\":\"claimed\",\"claimed_by\":\"fixture-holder\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}}';;\n         *) exit 99;;\n         esac\n",
     ));
-    let error = services
-        .claim_new(
+    let answer = services
+        .request_claim(
             &["demo:ONE".into()],
-            &dir.path().join("claim-attempt"),
-            deadline,
+            &Services::new_claim_request(),
             deadline,
         )
-        .unwrap_err();
+        .unwrap();
+    assert!(answer.grants.is_empty());
+    let error = services.claim_refusal(answer.refusal.unwrap(), deadline);
     assert_eq!(
         error,
         format!(
@@ -133,12 +137,12 @@ fn refused_release_falls_back_to_the_keeper_show_verb_without_flags() {
     let items = vec!["demo:ONE".into()];
     // The epoch already advanced, so `release` refuses; `show` must confirm the release
     // without the `--live` flag the keeper CLI does not have.
-    let attempts = dir.path().join("claim-attempt");
-    assert!(services
-        .claim_new(&items, &attempts, deadline, deadline)
-        .unwrap_err()
-        .contains("refused"));
-    assert_eq!(fs::read_to_string(attempts).unwrap(), "2");
+    let answer = services
+        .request_claim(&items, &Services::new_claim_request(), deadline)
+        .unwrap();
+    assert!(answer.refusal.is_some());
+    assert_eq!(answer.grants[0].epoch, 17);
+    services.release(&answer.grants[0], Some(deadline)).unwrap();
 }
 
 #[test]

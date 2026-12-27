@@ -297,6 +297,8 @@ esac
                 .env("FIXTURE_SNAPSHOT", snapshot.to_string());
         })
     };
+    // Resolve the checkout's CLI before measuring how long either launch waits on Keeper.
+    let _ = binary::spawnd();
     std::thread::scope(|scope| {
         let slow = scope.spawn(|| launch("run-slow", "slow", "SLOW"));
         let deadline = Instant::now() + Duration::from_secs(15);

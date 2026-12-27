@@ -132,6 +132,8 @@ fn relaunch_refresh_preserves_the_first_skipped_item() {
             "item_key":"demo:SECOND", "exit_code":0}))
         .unwrap();
     assert_eq!(finished["items_done"], 1);
+    // The gate reads the separators Git is configured with, so only the readers above ignore them.
+    git(&host, &["config", "--unset", "trailer.separators"]);
     pg_spawnd::head_gate::run(&pg_spawnd::head_gate::Gate {
         cwd: &host.cwd,
         base: &base,

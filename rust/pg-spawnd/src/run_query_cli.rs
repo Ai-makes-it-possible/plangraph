@@ -314,7 +314,10 @@ fn spawn(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
     let state = crate::state::resolve_state(state, |key| std::env::var_os(key))?;
     let mut cmd = adapter::command(true).map_err(message)?;
     cmd.args(forwarded);
-    let launch_budget = Duration::from_secs(if batch { 720 } else { 380 });
+    let launch_budget = crate::lane_admit::spawn_adapter_budget(batch);
+    if batch {
+        adapter::bind_batch_deadline(&mut cmd, launch_budget);
+    }
     let (code, bytes, diagnostic) = adapter::run_command(cmd, launch_budget).map_err(message)?;
     let Ok(mut row) = serde_json::from_slice::<Value>(&bytes) else {
         out.write_all(&bytes).map_err(|error| error.to_string())?;

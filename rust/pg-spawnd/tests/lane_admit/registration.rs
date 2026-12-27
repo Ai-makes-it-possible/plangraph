@@ -215,6 +215,27 @@ fn a_failed_start_returns_the_registered_place() {
     failed["ended"] = json!(2);
     let abort = send(json!({"launch":{"abort":failed}}));
     assert!(abort.status.success(), "{abort:?}");
+    let adapter = state.path().join("adapter");
+    pg_worker_core::executable_test_support::write_private_executable(
+        &adapter,
+        "#!/bin/sh\ncat \"$PLANGRAPH_SPAWN_STATE/runs/run-first/record.json\"\n",
+    );
+    let waited = Command::new(env!("CARGO_BIN_EXE_plangraph-spawn"))
+        .env("PG_SPAWND_ADAPTER", adapter)
+        .env("PLANGRAPH_SPAWN_STATE", state.path())
+        .args(["spawn", "--wait=1"])
+        .output()
+        .unwrap();
+    assert_eq!(waited.status.code(), Some(6), "{waited:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&waited.stderr).trim(),
+        "native worker launch failed"
+    );
+    failed["error"] = failed["reason"].clone();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&waited.stdout).unwrap(),
+        failed
+    );
     assert_eq!(pg_spawnd::record_file::read_json(&path).unwrap(), failed);
     let journal = pg_worker_core::run::lifecycle::page(state.path(), 0).unwrap();
     let rows = journal["rows"].as_array().unwrap();

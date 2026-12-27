@@ -25,6 +25,7 @@ enum Log<'a> {
 /// Bind renewal before serving and install the existing authenticated control extension.
 pub(super) fn install(py: &Python, store: &Object<'_>, config: &Object<'_>) -> Result<()> {
     py.bind_method(store, "_renew_lease", &RENEW)?;
+    spawner_batch::install(py, store)?;
     watchdog::install(py, config)
 }
 
@@ -297,4 +298,132 @@ fn audit<'py>(
             ],
         )
         .map(drop)
+}
+
+mod spawner_batch {
+    //! Admit the spawner login at the two batch lease verbs using Keeper's regular transaction.
+    use super::super::{
+        batch::keywords, delivery::refused, MethodDef, Object, Python, Raw, Result,
+    };
+    use super::{invoke, method};
+    use std::{cell::Cell, ptr};
+
+    static BATCH: MethodDef = method(c"native_spawner_batch", batch);
+    static ROLE: MethodDef = method(c"native_spawner_batch_role", role);
+    static PREPARE: MethodDef = method(c"native_spawner_batch_project", prepare);
+    static CLAIM_GUARD: MethodDef = keywords(c"native_spawner_batch_claim_guard", claim_guard);
+    static HOLDER: MethodDef = method(c"native_spawner_batch_holder", holder);
+
+    thread_local! {
+        static BATCH_PRINCIPAL: Cell<(Raw, bool)> = const { Cell::new((ptr::null_mut(), false)) };
+    }
+
+    pub(super) fn install(py: &Python, store: &Object<'_>) -> Result<()> {
+        for (name, callback) in [
+            ("_claim_batch", &BATCH),
+            ("_heartbeat_batch", &BATCH),
+            ("_prepare_claim", &PREPARE),
+            ("_claim_guard", &CLAIM_GUARD),
+            ("_actor_or_delegate", &HOLDER),
+        ] {
+            py.bind_method(store, name, callback)?;
+        }
+        let gate = py.scoped_callable(&ROLE, &store.attr("_require_role")?)?;
+        let staticmethod = py.module("builtins")?.method("staticmethod", &[&gate])?;
+        store.set("_require_role", &staticmethod)
+    }
+
+    unsafe extern "C" fn batch(original: Raw, args: Raw) -> Raw {
+        invoke(original, args, |py, original, args| {
+            let principal = args.tuple_at(1)?;
+            if py.decode(&principal.attr("role")?)? != "spawner" {
+                return original.forward_keywords(&args, ptr::null_mut());
+            }
+            let previous = BATCH_PRINCIPAL.replace((principal.value, true));
+            original.forward_preserving_error(&args, || {
+                BATCH_PRINCIPAL.set(previous);
+                Ok(())
+            })
+        })
+    }
+
+    /// Extend the one role check at the beginning of this batch call.
+    unsafe extern "C" fn role(original: Raw, args: Raw) -> Raw {
+        invoke(original, args, |py, original, args| {
+            let (principal, unchecked) = BATCH_PRINCIPAL.get();
+            if unchecked
+                && args.tuple_at(0)?.value == principal
+                && py.decode(&args.tuple_at(1)?)? == "l1"
+                && py.decode(&args.tuple_at(2)?)? == "worker"
+            {
+                BATCH_PRINCIPAL.set((principal, false));
+                let none = py.module("builtins")?.attr("None")?;
+                return Ok(Some(none));
+            }
+            original.forward_keywords(&args, ptr::null_mut())
+        })
+    }
+
+    unsafe extern "C" fn prepare(original: Raw, args: Raw) -> Raw {
+        invoke(original, args, |py, original, args| {
+            let principal = args.tuple_at(1)?;
+            if principal.value == BATCH_PRINCIPAL.get().0 {
+                let key = py.decode(&args.tuple_at(2)?)?;
+                let Some((project, _)) = key.split_once(':') else {
+                    return refused(py, "validation", "batch claim requires a project key");
+                };
+                let store = args.tuple_at(0)?;
+                if store
+                    .attr("_require_project")?
+                    .call_preserving_error(&[&principal, &py.text(project)?], || Ok(()))?
+                    .is_none()
+                {
+                    return Ok(None);
+                }
+            }
+            original.forward_keywords(&args, ptr::null_mut())
+        })
+    }
+
+    /// Keep the ordinary claim staleness policy for the spawner's batch preflight.
+    unsafe extern "C" fn claim_guard(original: Raw, args: Raw, kwargs: Raw) -> Raw {
+        invoke(original, args, |py, original, args| {
+            if BATCH_PRINCIPAL.get().0.is_null() || kwargs.is_null() {
+                return original.forward_keywords(&args, kwargs);
+            }
+            unsafe { (py.0.incref)(kwargs) };
+            let kwargs = Object {
+                python: py,
+                value: kwargs,
+            };
+            let scoped = kwargs.method("copy", &[])?;
+            scoped.method(
+                "__setitem__",
+                &[&py.text("stale_checks")?, &py.json(&true)?],
+            )?;
+            original.forward_keywords(&args, scoped.value)
+        })
+    }
+
+    /// A spawner can renew only claims it holds itself. The original verb checks the exact epoch.
+    unsafe extern "C" fn holder(original: Raw, args: Raw) -> Raw {
+        invoke(original, args, |py, original, args| {
+            let principal = args.tuple_at(1)?;
+            if principal.value == BATCH_PRINCIPAL.get().0 {
+                let claimed_by = args
+                    .tuple_at(2)?
+                    .method("__getitem__", &[&py.text("claimed_by")?])?;
+                if claimed_by.decode_json::<Option<String>>()?.as_deref()
+                    != Some(py.decode(&principal.attr("name")?)?.as_str())
+                {
+                    return refused(
+                        py,
+                        "forbidden",
+                        "only the claimant may renew a spawner batch",
+                    );
+                }
+            }
+            original.forward_keywords(&args, ptr::null_mut())
+        })
+    }
 }

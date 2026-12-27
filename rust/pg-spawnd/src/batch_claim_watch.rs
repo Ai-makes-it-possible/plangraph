@@ -1,5 +1,8 @@
 //! Maintain the placed writer's epoch lease from the serving process.
-use super::{batch_services::Services, launch_claim};
+use super::{
+    batch_services::Services,
+    launch_claim::{self, pending},
+};
 use pg_worker_core::{
     lockfile,
     run::{
@@ -122,6 +125,7 @@ fn same_batch<T>(receipt: &Receipt<T>, admission: &Receipt<Admission>) -> bool {
 
 const LANDING_EXPIRED: &str = "successful writer has no landing receipt after 48 hours";
 const INTERRUPTION_EXPIRED: &str = "interrupted writer did not resume within six hours";
+const KEEPER_CLAIM_ENDED: &str = "Keeper no longer holds every saved batch epoch";
 
 #[derive(Clone, Copy)]
 enum WriterState {
@@ -282,7 +286,7 @@ fn maintain(
     services: impl FnOnce(&Receipt<Admission>) -> Services,
 ) -> Result<(), String> {
     if local_admission(state, run)?.is_none() {
-        return Ok(());
+        return pending::maintain_local(state, run, Instant::now() + Duration::from_secs(120));
     }
     // A launcher holds its batch lock through publication, independently of other launches.
     let _registration = if matches!(
@@ -339,7 +343,7 @@ fn maintain(
             || record.as_ref().is_some_and(|row| {
                 matches!(
                     row["status"].as_str(),
-                    Some("running" | "orphaned" | "cancelled")
+                    Some("running" | "orphaned" | "cancelled" | "failed")
                 ) && row["pid"].is_null()
                     && row["supervisor_pid"].is_null()
                     && !path.with_file_name("batch-steps.json").exists()
@@ -351,7 +355,14 @@ fn maintain(
         return Ok(());
     }
     let (items, grants) = authorised_grants(&admission, &service, None)?;
-    service.verify(&items, &grants)
+    let live = service.renewed_grants(&items, &grants)?;
+    if live.len() < grants.len() {
+        for grant in live {
+            service.release(grant, None)?;
+        }
+        save_release(state, admission, KEEPER_CLAIM_ENDED, now)?;
+    }
+    Ok(())
 }
 
 /// Fence release against a concurrent abort or maintenance pass.
@@ -472,6 +483,17 @@ mod tests {
         let now = chrono::Utc::now();
         for (case, status, head, handoff, queue, interrupted, release) in [
             ("live", "running", false, false, None, false, false),
+            ("keeper-closed", "running", false, false, None, false, true),
+            ("keeper-gone", "running", false, false, None, false, true),
+            (
+                "keeper-offline",
+                "running",
+                false,
+                false,
+                None,
+                false,
+                false,
+            ),
             (
                 "merged",
                 "completed",
@@ -537,6 +559,15 @@ mod tests {
                 true,
             ),
             (
+                "borrowed-supervisor-exited",
+                "failed",
+                false,
+                false,
+                None,
+                false,
+                true,
+            ),
+            (
                 "borrowed-start-failed",
                 "failed",
                 false,
@@ -553,7 +584,7 @@ mod tests {
             let path = dir.join("record.json");
             let base = "1".repeat(40);
             let started = now - chrono::TimeDelta::hours(50);
-            let admission = Receipt {
+            let mut admission = Receipt {
                 common: chain_record::Common {
                     schema: 1,
                     batch_id: "fixture".into(),
@@ -582,6 +613,19 @@ mod tests {
                     reserved_head: None,
                 },
             };
+            if case == "keeper-closed" {
+                admission.common.items.push(chain_record::Item {
+                    key: "demo:TWO".into(),
+                    revision: "r2".into(),
+                });
+                admission.detail.epochs.insert("demo:TWO".into(), 8);
+                admission
+                    .detail
+                    .launch_claimed
+                    .as_mut()
+                    .unwrap()
+                    .insert("demo:TWO".into());
+            }
             chain_record::write(state, &admission).unwrap();
             if !status.is_empty() {
                 let reason = if case == "borrowed-start-failed" {
@@ -645,8 +689,39 @@ mod tests {
                 )
                 .unwrap();
             }
-            pg_worker_core::executable_test_support::write_private_executable(state.join("pg"),
-                "#!/bin/sh\nprintf '%s\\n' \"$1\" >> calls\ncase \"$1\" in\nwhoami) printf '%s\\n' '{\"name\":\"fixture\"}';;\nrelease) test \"$PG_EPOCH\" = 7 && printf '%s\\n' '{}';;\nheartbeat-batch) printf '%s\\n' '{\"results\":[{\"key\":\"demo:ONE\",\"epoch\":7,\"lease_until\":\"2099-01-01T00:00:00Z\"}]}';;\n*) exit 99;;\nesac\n");
+            let heartbeat = match case {
+                "keeper-closed" => {
+                    r#"printf '%s\n' '{"results":[{"key":"demo:ONE","error":"locked"},{"key":"demo:TWO","epoch":8,"lease_until":"2099-01-01T00:00:00Z"}]}'; exit 2"#
+                }
+                "keeper-gone" => {
+                    r#"printf '%s\n' '{"results":[{"key":"demo:ONE","error":"epoch_stale"}]}'; exit 2"#
+                }
+                "keeper-offline" => "exit 5",
+                _ => {
+                    r#"printf '%s\n' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}'"#
+                }
+            };
+            pg_worker_core::executable_test_support::write_private_executable(
+                state.join("pg"),
+                format!(
+                    r#"#!/bin/sh
+printf '%s\n' "$1" >> calls
+case "$1" in
+whoami) printf '%s\n' '{{"name":"fixture"}}';;
+release)
+    case "$3:$PG_EPOCH" in
+        demo:ONE:7) printf '%s\n' '{{}}';;
+        demo:TWO:8)
+            grep -q '"state":"admitted"' runs/run-fixture/chain/admission.json || exit 98
+            printf '%s\n' '{{}}';;
+        *) exit 97;;
+    esac;;
+heartbeat-batch) {heartbeat};;
+*) exit 99;;
+esac
+"#
+                ),
+            );
             let service = |_: &Receipt<Admission>| {
                 let mut service = launch_claim::services(
                     "demo/repo".into(),
@@ -668,8 +743,14 @@ mod tests {
                 assert!(!state.join("calls").exists());
             }
             drop(_registration);
-            maintain(state, run, &path, now, service).unwrap();
-            maintain(state, run, &path, now, service).unwrap();
+            for _ in 0..2 {
+                let result = maintain(state, run, &path, now, service);
+                if case == "keeper-offline" {
+                    assert!(result.unwrap_err().contains("heartbeat-batch"));
+                } else {
+                    result.unwrap();
+                }
+            }
             let saved = chain_record::read::<Admission>(state, run)
                 .unwrap()
                 .unwrap();
@@ -682,6 +763,15 @@ mod tests {
                         std::io::ErrorKind::NotFound,
                         "{case}"
                     );
+                } else if matches!(case, "keeper-closed" | "keeper-gone") {
+                    let expected = if case == "keeper-closed" {
+                        "whoami\nheartbeat-batch\nrelease\n"
+                    } else {
+                        "whoami\nheartbeat-batch\n"
+                    };
+                    assert_eq!(calls.unwrap(), expected, "{case}");
+                    assert_eq!(saved.common.reason.as_deref(), Some(KEEPER_CLAIM_ENDED));
+                    assert_eq!(saved.common.attempt, 2);
                 } else {
                     assert_eq!(calls.unwrap(), "whoami\nrelease\n", "{case}");
                 }

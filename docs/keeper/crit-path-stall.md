@@ -34,7 +34,7 @@ starts a new window. Work includes attributed evidence, incidents, definition
 updates, spawner runs and verified `Plan-Item` trailers on lane refs in the
 project and its configured track repository. A writer run token's work counts
 for its bound item and epoch. Each renewal records the lease and observation in
-one transaction. The command follows the Keeper's continuation cursor across
+one transaction. The spawner login claims batches within its project scope and renews only its own exact epochs. Release uses the same claimant and epoch checks. The command follows the Keeper's continuation cursor across
 bounded pages and exits with an error if any claim observation is incomplete.
 
 Keeper's private config accepts an optional `claim_watchdog` object with

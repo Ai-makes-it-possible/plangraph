@@ -1,8 +1,5 @@
 //! Register a native writer on the host that will start its supervisor.
-use crate::{
-    errors::ToolError, native_writer_policy::decision_before, placement::Args,
-    state::writer_admission_lock,
-};
+use crate::{errors::ToolError, native_writer_policy::decision_before, placement::Args};
 use pg_spawnd::lane_launch::ADMISSION_TIMEOUT;
 use pg_worker_core::run::{
     lifecycle,
@@ -43,6 +40,9 @@ pub(super) fn register(
     };
     if let Some(record) = replay(state, args, &request["record"]["run_id"])? {
         return Ok(response(record, false));
+    }
+    if batch && !crate::adapter::batch_launch_fits() {
+        return Err("batch launch adapter deadline leaves no time for registration".into());
     }
     let run = request["record"]["run_id"]
         .as_str()
@@ -217,6 +217,9 @@ fn save_launch(
         "prompt": request["prompt"],
         "record_path": path,
     });
+    if card["admission_run_id"].is_string() {
+        launch["state_root"] = json!(state.canonicalize().map_err(|error| error.to_string())?);
+    }
     if !request["cargo_build"].is_null() {
         launch["cargo_build"] = request["cargo_build"].clone();
     }
@@ -326,11 +329,16 @@ fn scrub_record(record: &mut Value) {
 
 /// Publish a failed supervisor start and return its claim even if publication fails.
 pub(super) fn abort_launch(state: &Path, failure: &Value) -> Result<Value, String> {
+    let deadline = Instant::now() + super::DIRECT_LIMIT;
     let id = failure["run_id"].as_str().ok_or("missing failed run id")?;
     let directory = run_dir(state, id).map_err(|error| error.to_string())?;
     let path = directory.join("record.json");
     let (saved, request) = {
-        let _lock = writer_admission_lock(state).map_err(|error| error.to_string())?;
+        let _lock = crate::state::writer_admission_lock_for(
+            state,
+            deadline.saturating_duration_since(Instant::now()),
+        )
+        .map_err(|error| error.to_string())?;
         let prior = read_json(&path).map_err(|_| "invalid launch run record")?;
         if prior["run_id"] == id && prior["status"] == "cancelled" {
             return Ok(prior);
@@ -345,6 +353,7 @@ pub(super) fn abort_launch(state: &Path, failure: &Value) -> Result<Value, Strin
         let request = read_json(&directory.join("native-request.json"))
             .map_err(|_| "invalid private launch request")?;
         let mut failure = failure.clone();
+        failure["error"] = failure["reason"].clone();
         scrub_record(&mut failure);
         // Compare under the journal lock so a concurrent cancellation keeps its receipt.
         (
@@ -352,13 +361,7 @@ pub(super) fn abort_launch(state: &Path, failure: &Value) -> Result<Value, Strin
             request,
         )
     };
-    let released = release(
-        state,
-        id,
-        &request["card"],
-        START_FAILED,
-        Instant::now() + super::DIRECT_LIMIT,
-    );
+    let released = release(state, id, &request["card"], START_FAILED, deadline);
     saved.map_err(|error| error.to_string())?;
     released?;
     read_json(&path).map_err(|_| "invalid launch run record".into())

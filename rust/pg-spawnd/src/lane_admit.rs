@@ -21,6 +21,12 @@ const USAGE: &str = "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, car
 pub(crate) const NO_WRITER_PLACE: &str = "no_writer_place:";
 const DIRECT_LIMIT: Duration = Duration::from_secs(60);
 
+/// A forwarded batch has an 810-second launch call inside a sequence of staging,
+/// checkout verification and cleanup calls. This budget covers the adapter as a whole.
+pub(crate) fn spawn_adapter_budget(batch: bool) -> Duration {
+    Duration::from_secs(if batch { 2400 } else { 380 })
+}
+
 /// The batch's work cutoff leaves time to return acquired epochs before the hard limit.
 #[derive(Clone, Copy)]
 pub(crate) struct AdmissionDeadline {

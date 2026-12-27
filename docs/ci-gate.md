@@ -598,8 +598,8 @@ that the PR does not fix can also warn and should be checked by the reviewer.
 
 `pg-policy --known-plan-item-keys BASE HEAD` refuses a final `Plan-Item` or
 `Plan-Item-Part` trailer whose full key is absent from the inventory. The managed commit hook uses the same two trailer names when checking the narrower admitted roster. The inventory check prints
-the commit SHA, trailer name and unknown key. Git reads the trailer block with
-a fixed colon separator, and a malformed trailer in the block fails the check. Locally, point
+the commit SHA, trailer name and unknown key. Git reads the trailer block, and
+a malformed trailer in the block fails the check. Locally, point
 `PLANGRAPH_KEEPER_SNAPSHOT` at a trusted keeper JSON snapshot. The local
 new-code policy also runs the membership check when an inventory is configured.
 `PLANGRAPH_KEEPER_KEYS` accepts a configured list with one full key per line.
