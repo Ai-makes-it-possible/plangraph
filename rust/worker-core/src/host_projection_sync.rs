@@ -1,4 +1,4 @@
-//! Publish derived fleet settings without duplicating the state directory.
+//! Compare derived fleet settings with their files and publish the changed ones.
 use super::*;
 
 /// List projection differences and optionally publish each changed file atomically.
@@ -7,24 +7,7 @@ pub fn sync(
     directory: &Path,
     write: bool,
 ) -> Result<Vec<&'static str>, ProjectionError> {
-    let mut generated = generate(registry)?;
-    for row in generated[PS]["hosts"]
-        .as_array_mut()
-        .expect("generated ps routes")
-    {
-        row.as_object_mut()
-            .expect("generated ps route")
-            .remove("state_dir");
-    }
-    for row in generated[OVERFLOW]["hosts"]
-        .as_object_mut()
-        .expect("generated overflow routes")
-        .values_mut()
-    {
-        row.as_object_mut()
-            .expect("generated overflow route")
-            .remove("state_dir");
-    }
+    let generated = generate(registry)?;
     let mut changed = Vec::new();
     for name in [PS, OVERFLOW] {
         let path = directory.join(name);
