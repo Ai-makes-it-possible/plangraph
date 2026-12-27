@@ -1,7 +1,7 @@
 // Disposable graph data and SQL observation for the embedded Keeper tests.
 use pyo3::{
     prelude::*,
-    types::{PyCFunction, PyDict, PyDictMethods},
+    types::{PyCFunction, PyDict, PyDictMethods, PyTuple},
 };
 use serde_json::{json, Value};
 use std::{
@@ -215,33 +215,13 @@ impl<'py> Counted<'py> {
         let observed = Arc::new(Mutex::new(Observed::default()));
         let measurement = Arc::clone(&observed);
         let execute = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
-            let py = args.py();
-            let sql = args.get_item(0)?.extract::<String>()?;
-            let locked = match &lock {
-                Some(lock) => lock.bind(py).call_method0("_is_owned")?.is_truthy()?,
-                None => false,
-            };
-            let control = sql.trim().trim_end_matches(';').to_ascii_uppercase();
-            measure(&measurement, &sql, &control, locked);
-            let started = Instant::now();
-            let result = original.bind(py).call(args, kwargs)?;
-            let (result, statement) = if trace {
-                let (result, rows) = observed_cursor(&result)?;
-                let micros = started.elapsed().as_micros();
-                let source = sql_source(py)?;
-                (result, Some(Statement { sql, rows, micros, locked, source }))
-            } else {
-                (result, None)
-            };
-            let mut observed = measurement.lock().unwrap();
-            observed.statements.extend(statement);
-            if control == "BEGIN IMMEDIATE" {
-                observed.begin = Some(Instant::now());
-            }
-            if control == "COMMIT" {
-                observed.commit = Some(Instant::now());
-            }
-            Ok::<_, PyErr>(result.unbind())
+            observe_execute(
+                &measurement,
+                lock.as_ref(),
+                trace,
+                args.get_item(0)?,
+                || original.bind(args.py()).call(args, kwargs),
+            )
         })?;
         proxy.setattr("execute", execute)?;
         Ok(Self {
@@ -249,6 +229,85 @@ impl<'py> Counted<'py> {
             observed,
         })
     }
+
+    /// Observe the real writer underneath the production hook without changing its identity.
+    /// Install this before the native batch hooks so the observer sees the SQL they send.
+    pub(super) fn observe_postgres(
+        interpreter: &super::Interpreter,
+        conn: &Bound<'py, PyAny>,
+        lock: Option<&Bound<'py, PyAny>>,
+        trace: bool,
+    ) -> PyResult<Self> {
+        let py = conn.py();
+        let class = py
+            .import("plangraph.keeper.db_pg")?
+            .getattr("PgConnection")?;
+        let original = class.getattr("execute")?.unbind();
+        let writer = conn.clone().unbind();
+        let lock = lock.cloned().map(Bound::unbind);
+        let observed = Arc::new(Mutex::new(Observed::default()));
+        let measurement = Arc::clone(&observed);
+        let execute =
+            PyCFunction::new_closure(py, None, None, move |args: &Bound<'_, PyTuple>, kwargs| {
+                let run = || original.bind(args.py()).call(args, kwargs);
+                if args.get_item(0)?.is(writer.bind(args.py())) {
+                    observe_execute(&measurement, lock.as_ref(), trace, args.get_item(1)?, run)
+                } else {
+                    run().map(Bound::unbind)
+                }
+            })?;
+        class.setattr("execute", super::super::descriptor(interpreter, &execute)?)?;
+        Ok(Self {
+            connection: conn.clone(),
+            observed,
+        })
+    }
+}
+
+/// Count the actual statement and preserve the cursor data consumed by the Store.
+fn observe_execute<'py>(
+    measurement: &Mutex<Observed>,
+    lock: Option<&Py<PyAny>>,
+    trace: bool,
+    statement: Bound<'py, PyAny>,
+    run: impl FnOnce() -> PyResult<Bound<'py, PyAny>>,
+) -> PyResult<Py<PyAny>> {
+    let py = statement.py();
+    let sql = statement.extract::<String>()?;
+    let locked = match lock {
+        Some(lock) => lock.bind(py).call_method0("_is_owned")?.is_truthy()?,
+        None => false,
+    };
+    let control = sql.trim().trim_end_matches(';').to_ascii_uppercase();
+    measure(measurement, &sql, &control, locked);
+    let started = Instant::now();
+    let result = run()?;
+    let (result, statement) = if trace {
+        let (result, rows) = observed_cursor(&result)?;
+        let micros = started.elapsed().as_micros();
+        let source = sql_source(py)?;
+        (
+            result,
+            Some(Statement {
+                sql,
+                rows,
+                micros,
+                locked,
+                source,
+            }),
+        )
+    } else {
+        (result, None)
+    };
+    let mut observed = measurement.lock().unwrap();
+    observed.statements.extend(statement);
+    if control == "BEGIN IMMEDIATE" {
+        observed.begin = Some(Instant::now());
+    }
+    if control == "COMMIT" {
+        observed.commit = Some(Instant::now());
+    }
+    Ok(result.unbind())
 }
 
 /// Materialize rows once so iteration, fetchone, and fetchall count the same result.
@@ -257,7 +316,9 @@ fn observed_cursor<'py>(cursor: &Bound<'py, PyAny>) -> PyResult<(Bound<'py, PyAn
     let description = cursor.getattr("description").ok();
     let rows = cursor.call_method0("fetchall")?;
     let count = rows.len()?;
-    let result = py.import("plangraph.keeper.db_pg")?.getattr("PgCursor")?
+    let result = py
+        .import("plangraph.keeper.db_pg")?
+        .getattr("PgCursor")?
         .call1((rows, cursor.getattr("rowcount")?))?;
     if let Some(description) = description {
         result.setattr("description", description)?;
@@ -273,7 +334,10 @@ fn sql_source(py: Python<'_>) -> PyResult<String> {
     };
     let path: String = frame.getattr("f_code")?.getattr("co_filename")?.extract()?;
     let line: usize = frame.getattr("f_lineno")?.extract()?;
-    Ok(format!("{}:{line}", path.rsplit('/').next().unwrap_or(&path)))
+    Ok(format!(
+        "{}:{line}",
+        path.rsplit('/').next().unwrap_or(&path)
+    ))
 }
 
 /// Count reads at the SQL boundary, regardless of which graph reader made them.

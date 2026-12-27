@@ -11,7 +11,10 @@ use super::{
 pub(super) use hooks::postgres_execute;
 #[cfg(test)]
 pub(super) use hooks::proxy_type;
-use pyo3::{prelude::*, types::PyTuple};
+use pyo3::{
+    prelude::*,
+    types::{PyDict, PyTuple},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Mutex,

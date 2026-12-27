@@ -33,7 +33,7 @@ impl<'py> Case<'py> {
     }
 
     /// Run the real batch verb as the fixture's router.
-    fn apply(&self, ops: Value, dry_run: bool) -> PyResult<Bound<'py, PyAny>> {
+    pub(super) fn apply(&self, ops: Value, dry_run: bool) -> PyResult<Bound<'py, PyAny>> {
         let py = self.store.py();
         let kwargs = PyDict::new(py);
         kwargs.set_item("dry_run", dry_run)?;

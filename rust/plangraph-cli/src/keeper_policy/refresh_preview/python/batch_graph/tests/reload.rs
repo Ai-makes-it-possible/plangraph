@@ -12,12 +12,11 @@ use tempfile::tempdir;
 
 /// Exercise item changes, deletions and edge-only changes from a second connection.
 pub(super) fn exercise(interpreter: &Interpreter, postgres: bool) {
-    install(interpreter).unwrap();
-    Python::attach(|py| check_foreign_commit(py, postgres)).unwrap();
+    Python::attach(|py| check_foreign_commit(py, interpreter, postgres)).unwrap();
 }
 
 /// A second writer may change the graph without appending an event.
-fn check_foreign_commit(py: Python<'_>, postgres: bool) -> PyResult<()> {
+fn check_foreign_commit(py: Python<'_>, interpreter: &Interpreter, postgres: bool) -> PyResult<()> {
     let temp = tempdir()?;
     let path = temp.path().join("fixture.db");
     let (foreign, raw) = if postgres {
@@ -35,39 +34,52 @@ fn check_foreign_commit(py: Python<'_>, postgres: bool) -> PyResult<()> {
     };
     let router = fixture::router(&raw)?;
     fixture::seed(&raw, 12, 2)?;
-    let counted = fixture::Counted::new(&raw, None)?;
+    let counted = if postgres {
+        fixture::Counted::observe_postgres(interpreter, &raw, None, false)?
+    } else {
+        fixture::Counted::new(&raw, None)?
+    };
+    install(interpreter).unwrap();
     let store = fixture::store(&counted.connection)?;
 
     let foreign = foreign.unbind();
-    let execute = counted.connection.getattr("execute")?.unbind();
+    let prelock = store.getattr("_prelock")?.unbind();
+    let race = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
+        let py = args.py();
+        let result = prelock.bind(py).call(args, kwargs)?;
+        let foreign = foreign.bind(py);
+        for sql in [
+            "BEGIN IMMEDIATE",
+            "UPDATE items SET state='cancelled' WHERE key='demo:K0004'",
+            "INSERT INTO items (key,project,id) VALUES ('demo:NEW','demo','NEW')",
+            "DELETE FROM items WHERE key='demo:K0005'",
+            "DELETE FROM edges WHERE src IN ('demo:K0003','demo:K0005')",
+            "UPDATE edges SET dst='demo:K0003' WHERE src='demo:K0002'",
+            "INSERT INTO edges(src,dst) VALUES ('demo:K0006','demo:K0001')",
+            "INSERT INTO edges(src,dst) VALUES ('demo:NEW','demo:ROOT')",
+            "COMMIT",
+        ] {
+            foreign.call_method1("execute", (sql,))?;
+        }
+        foreign.call_method0("close")?;
+        Ok::<_, PyErr>(result.unbind())
+    })?;
+    store.setattr("_prelock", race)?;
+
     let refreshed = Arc::new(Mutex::new(Vec::new()));
     let selected = Arc::clone(&refreshed);
-    let race = PyCFunction::new_closure(py, None, None, move |args, _| {
-        let statement = args.get_item(0)?.extract::<String>()?;
-        if statement == "BEGIN IMMEDIATE" {
-            let foreign = foreign.bind(args.py());
-            for sql in [
-                "BEGIN IMMEDIATE",
-                "UPDATE items SET state='cancelled' WHERE key='demo:K0004'",
-                "INSERT INTO items (key,project,id) VALUES ('demo:NEW','demo','NEW')",
-                "DELETE FROM items WHERE key='demo:K0005'",
-                "DELETE FROM edges WHERE src IN ('demo:K0003','demo:K0005')",
-                "UPDATE edges SET dst='demo:K0003' WHERE src='demo:K0002'",
-                "INSERT INTO edges(src,dst) VALUES ('demo:K0006','demo:K0001')",
-                "INSERT INTO edges(src,dst) VALUES ('demo:NEW','demo:ROOT')",
-                "COMMIT",
-            ] {
-                foreign.call_method1("execute", (sql,))?;
-            }
-            foreign.call_method0("close")?;
-        }
-        if statement == "SELECT * FROM items WHERE key=?" {
-            let key = args.get_item(1)?.get_item(0)?.extract::<String>()?;
-            selected.lock().unwrap().push(key);
-        }
-        execute.bind(args.py()).call1(args).map(Bound::unbind)
+    let db_item = store.getattr("_native_batch_db_item")?.unbind();
+    let item = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
+        selected
+            .lock()
+            .unwrap()
+            .push(args.get_item(0)?.extract::<String>()?);
+        db_item
+            .bind(args.py())
+            .call(args, kwargs)
+            .map(Bound::unbind)
     })?;
-    counted.connection.setattr("execute", race)?;
+    store.setattr("_native_batch_db_item", item)?;
     let guarded = store.getattr("_guarded_op")?.unbind();
     let graph = store.getattr("_all_items")?.unbind();
     let inspect = PyCFunction::new_closure(py, None, None, move |args, _| {

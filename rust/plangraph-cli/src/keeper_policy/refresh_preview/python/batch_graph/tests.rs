@@ -9,6 +9,7 @@ mod benchmark;
 mod http;
 mod live_size;
 mod parity;
+mod reader;
 mod reload;
 mod fixture {
     include!(concat!(

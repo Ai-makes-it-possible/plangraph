@@ -1,12 +1,14 @@
 //! Count statements, materialized rows, and graph rows for a representative HTTP batch.
-use super::{fixture, http, install, interpreter, interpreter_with};
+use super::{fixture, http, install, interpreter, interpreter_with, reader::Reader, Interpreter};
 use pyo3::{
     prelude::*,
     types::{PyCFunction, PyDict},
 };
 use serde_json::{json, Value};
 use std::{
-    path::Path,
+    ffi::OsString,
+    ops::Range,
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::Instant,
 };
@@ -16,14 +18,6 @@ const CHANGES: usize = 12;
 const STATEMENTS_PER_CHANGE: usize = 26;
 const ROWS_PER_CHANGE: usize = 128;
 
-type Observations = Arc<Mutex<fixture::Observed>>;
-
-struct Reader<'py> {
-    schema: Bound<'py, PyAny>,
-    open: Bound<'py, PyCFunction>,
-    observed: Arc<Mutex<Option<Observations>>>,
-}
-
 #[test]
 /// Bound both SQL and graph work on the live-size in-process fixture.
 fn live_size_mixed_batch_bounds_locked_work() {
@@ -32,8 +26,7 @@ fn live_size_mixed_batch_bounds_locked_work() {
         return;
     };
     native.bind_store_rules().unwrap();
-    install(&native).unwrap();
-    Python::attach(|py| exercise(py, false)).unwrap();
+    Python::attach(|py| exercise(py, &native, false)).unwrap();
 }
 
 #[test]
@@ -53,8 +46,7 @@ fn postgres_live_size_mixed_batch_bounds_locked_work() {
         return;
     };
     native.bind_store_rules().unwrap();
-    install(&native).unwrap();
-    Python::attach(|py| exercise(py, true)).unwrap();
+    Python::attach(|py| exercise(py, &native, true)).unwrap();
 }
 
 /// Seed reviews, aliases, decision texts, and paths with both dependency and need edges.
@@ -98,17 +90,21 @@ fn operations() -> Vec<Value> {
 
 #[derive(Default)]
 struct OpTrace {
-    first: usize,
-    last: usize,
     graph_rows: usize,
     micros: u128,
 }
 
-/// Attribute graph rows lent to each op, and retain the statement range for that op.
+#[derive(Default)]
+struct BatchTrace {
+    statements: Range<usize>,
+    ops: Vec<OpTrace>,
+}
+
+/// Record the whole operation loop, including SQL outside the guarded calls.
 fn trace_ops(
     store: &Bound<'_, PyAny>,
     writer: &fixture::Counted<'_>,
-) -> PyResult<Arc<Mutex<Vec<OpTrace>>>> {
+) -> PyResult<Arc<Mutex<BatchTrace>>> {
     let py = store.py();
     let graph_rows = Arc::new(Mutex::new(0usize));
     let rows = Arc::clone(&graph_rows);
@@ -119,93 +115,147 @@ fn trace_ops(
         Ok::<_, PyErr>(result.unbind())
     })?;
     store.setattr("_all_items", all)?;
-    let ops = Arc::new(Mutex::new(Vec::new()));
-    let trace = Arc::clone(&ops);
+    let trace = Arc::new(Mutex::new(BatchTrace::default()));
+    let operations = Arc::clone(&trace);
     let observed = Arc::clone(&writer.observed);
+    let execute = store.getattr("_execute_ops")?.unbind();
+    let batch = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
+        let first = observed.lock().unwrap().statements.len();
+        let result = execute.bind(args.py()).call(args, kwargs);
+        let last = observed.lock().unwrap().statements.len();
+        operations.lock().unwrap().statements = first..last;
+        result.map(Bound::unbind)
+    })?;
+    store.setattr("_execute_ops", batch)?;
+    let operations = Arc::clone(&trace);
     let guarded = store.getattr("_guarded_op")?.unbind();
     let op = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
-        let first = observed.lock().unwrap().statements.len();
         *graph_rows.lock().unwrap() = 0;
         let started = Instant::now();
         let result = guarded.bind(args.py()).call(args, kwargs);
-        trace.lock().unwrap().push(OpTrace {
-            first,
-            last: observed.lock().unwrap().statements.len(),
+        operations.lock().unwrap().ops.push(OpTrace {
             graph_rows: *graph_rows.lock().unwrap(),
             micros: started.elapsed().as_micros(),
         });
         result.map(Bound::unbind)
     })?;
     store.setattr("_guarded_op", op)?;
-    Ok(ops)
+    Ok(trace)
 }
 
-/// Supply a read Store independently from the writer for either backend.
-fn reader<'py>(
-    raw: &Bound<'py, PyAny>,
-    lock: &Bound<'py, PyAny>,
-    path: &Path,
-    postgres: bool,
-) -> PyResult<Reader<'py>> {
-    let py = raw.py();
-    let observed = Arc::new(Mutex::new(None));
-    if postgres {
-        let schema = raw.getattr("schema")?;
-        let label = schema.clone().unbind();
-        let path = path.to_owned();
-        let measured = Arc::clone(&observed);
-        let lock = lock.clone().unbind();
-        let open = PyCFunction::new_closure(py, None, None, move |args, _| {
-            let py = args.py();
-            let options = PyDict::new(py);
-            options.set_item("schema", label.bind(py))?;
-            let scope = py.import("plangraph.keeper.db")?.call_method(
-                "read_transaction",
-                (&path,),
-                Some(&options),
-            )?;
-            let manager = py.import("unittest.mock")?.call_method0("MagicMock")?;
-            manager
-                .getattr("__exit__")?
-                .setattr("side_effect", scope.getattr("__exit__")?)?;
-            let enter = scope.getattr("__enter__")?.unbind();
-            let measured = Arc::clone(&measured);
-            let lock = lock.clone_ref(py);
-            let open = PyCFunction::new_closure(py, None, None, move |args, _| {
-                let py = args.py();
-                let read =
-                    fixture::Counted::observe(&enter.bind(py).call0()?, Some(lock.bind(py)), true)?;
-                *measured.lock().unwrap() = Some(read.observed);
-                fixture::store(&read.connection).map(Bound::unbind)
-            })?;
-            manager.getattr("__enter__")?.setattr("side_effect", open)?;
-            Ok::<_, PyErr>(manager.unbind())
-        })?;
-        return Ok(Reader {
-            schema,
-            open,
-            observed,
-        });
+/// Partition the SQL loop by release so every change pays for its transaction control.
+fn work_per_op(trace: &BatchTrace, statements: &[fixture::Statement]) -> (usize, usize) {
+    let mut remaining = &statements[trace.statements.clone()];
+    assert_eq!(trace.ops.len(), CHANGES);
+    let mut maxima = (0, 0);
+    for (index, op) in trace.ops.iter().enumerate() {
+        let release = remaining
+            .iter()
+            .position(|stmt| {
+                stmt.sql
+                    .eq_ignore_ascii_case("RELEASE SAVEPOINT keeper_batch_op")
+            })
+            .expect("change releases its savepoint");
+        let (stmts, rest) = remaining.split_at(release + 1);
+        assert!(stmts
+            .iter()
+            .any(|stmt| stmt.sql.eq_ignore_ascii_case("SAVEPOINT keeper_batch_op")));
+        let sql_rows = stmts.iter().map(|stmt| stmt.rows).sum::<usize>();
+        eprintln!(
+            "op={} us={} statements={} sql_rows={} graph_rows={}",
+            index + 1,
+            op.micros,
+            stmts.len(),
+            sql_rows,
+            op.graph_rows
+        );
+        maxima.0 = maxima.0.max(stmts.len());
+        maxima.1 = maxima.1.max(sql_rows + op.graph_rows);
+        remaining = rest;
     }
-    let read = fixture::connect_sqlite(py, path)?;
-    let read = fixture::Counted::observe(&read, Some(lock), true)?;
-    *observed.lock().unwrap() = Some(read.observed);
-    let view = fixture::store(&read.connection)?.unbind();
-    let open = PyCFunction::new_closure(py, None, None, move |args, _| {
-        args.py()
-            .import("contextlib")?
-            .call_method1("nullcontext", (view.bind(args.py()),))
-            .map(Bound::unbind)
-    })?;
-    Ok(Reader {
-        schema: "fixture".into_pyobject(py)?.into_any(),
-        open,
-        observed,
+    assert!(
+        remaining.is_empty(),
+        "unattributed operation statements: {remaining:?}"
+    );
+    maxima
+}
+
+/// Keep concurrent backend profiles on distinct paths, including non-UTF-8 prefixes.
+fn profile_path(mut prefix: OsString, postgres: bool) -> PathBuf {
+    prefix.push(if postgres { ".postgres" } else { ".sqlite" });
+    prefix.into()
+}
+
+#[test]
+/// An identical user prefix can capture both backends in a single suite.
+fn profile_paths_are_backend_specific() {
+    let prefix = OsString::from("keeper.profile");
+    assert_eq!(
+        profile_path(prefix.clone(), false),
+        PathBuf::from("keeper.profile.sqlite")
+    );
+    assert_eq!(
+        profile_path(prefix, true),
+        PathBuf::from("keeper.profile.postgres")
+    );
+}
+
+#[test]
+/// The real PgConnection class hook adapts SQL even without a database server.
+fn raw_writer_hook_sends_rewritten_update_to_adapter() {
+    let Some(native) = interpreter(
+        module_path!(),
+        "raw_writer_hook_sends_rewritten_update_to_adapter",
+    ) else {
+        return;
+    };
+    Python::attach(|py| -> PyResult<()> {
+        let postgres = py.import("plangraph.keeper.db_pg")?;
+        let raw = postgres
+            .getattr("PgConnection")?
+            .call1((py.None(), "fixture"))?;
+        let cursor = postgres.getattr("PgCursor")?.unbind();
+        let control = PyCFunction::new_closure(py, None, None, move |args, _| {
+            cursor
+                .bind(args.py())
+                .call1((Vec::<String>::new(), 0))
+                .map(Bound::unbind)
+        })?;
+        raw.setattr("_control", control)?;
+        let cursor = postgres.getattr("PgCursor")?.unbind();
+        let run = PyCFunction::new_closure(py, None, None, move |args, _| {
+            cursor
+                .bind(args.py())
+                .call1(([("demo:ROOT",)], 1))
+                .map(Bound::unbind)
+        })?;
+        raw.setattr("_run", run)?;
+        let lock = py.import("threading")?.call_method0("RLock")?;
+        let writer = fixture::Counted::observe_postgres(&native, &raw, Some(&lock), true)?;
+        install(&native).unwrap();
+        let store = fixture::store(&writer.connection)?;
+        let adapter = Arc::new(super::super::BatchConnection::new(
+            raw.clone().unbind(),
+            None,
+        ));
+        let previous = super::super::ACTIVE.replace(Some((store.as_ptr() as usize, adapter)));
+        let result = super::super::request::in_context(&lock, |_| {
+            raw.call_method1("execute", ("BEGIN IMMEDIATE",))?;
+            raw.call_method1(
+                "execute",
+                ("UPDATE items SET priority=? WHERE key=?", (1, "demo:ROOT")),
+            )
+        });
+        super::super::ACTIVE.replace(previous);
+        result?;
+        assert_native_update(&writer.observed.lock().unwrap().statements);
+        Ok(())
     })
+    .unwrap();
 }
 
 /// Run the HTTP request with a committed read view and report all locked statements.
-fn exercise(py: Python<'_>, postgres: bool) -> PyResult<()> {
+fn exercise(py: Python<'_>, native: &Interpreter, postgres: bool) -> PyResult<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("keeper.db");
     let raw = if postgres {
@@ -222,10 +272,15 @@ fn exercise(py: Python<'_>, postgres: bool) -> PyResult<()> {
     let router = fixture::router(&raw)?;
     seed(&raw)?;
     let lock = py.import("threading")?.call_method0("RLock")?;
-    let writer = fixture::Counted::observe(&raw, Some(&lock), true)?;
+    let writer = if postgres {
+        fixture::Counted::observe_postgres(native, &raw, Some(&lock), true)?
+    } else {
+        fixture::Counted::observe(&raw, Some(&lock), true)?
+    };
+    install(native).unwrap();
     let store = fixture::store(&writer.connection)?;
     let trace = trace_ops(&store, &writer)?;
-    let reader = reader(&raw, &lock, &path, postgres)?;
+    let reader = Reader::new(&raw, &lock, &path, postgres)?;
     let handler = http::make_handler(&store, &lock, &reader.schema, reader.open.as_any())?;
     let body = fixture::payload(py, json!({"ops": operations(), "base_seq": 46900}))?;
     let profile = std::env::var_os("BATCH_FIXTURE_PROFILE")
@@ -238,7 +293,7 @@ fn exercise(py: Python<'_>, postgres: bool) -> PyResult<()> {
     let outcome = http::timed_request(&handler, &lock, body, router);
     if let Some((profile, path)) = profile {
         profile.call_method0("disable")?;
-        profile.call_method1("dump_stats", (std::path::PathBuf::from(path),))?;
+        profile.call_method1("dump_stats", (profile_path(path, postgres),))?;
     }
     let reply = outcome?;
     let json: String = py
@@ -248,33 +303,10 @@ fn exercise(py: Python<'_>, postgres: bool) -> PyResult<()> {
     eprintln!("reply={json}");
     raw.call_method0("close")?;
     let observed = writer.observed.lock().unwrap();
-    let ops = trace.lock().unwrap();
-    let mut maxima = (0, 0);
-    for (index, op) in ops.iter().enumerate() {
-        let stmts = &observed.statements[op.first..op.last];
-        let rows = stmts.iter().map(|stmt| stmt.rows).sum::<usize>() + op.graph_rows;
-        eprintln!(
-            "op={} us={} statements={} sql_rows={} graph_rows={}",
-            index + 1,
-            op.micros,
-            stmts.len(),
-            rows - op.graph_rows,
-            op.graph_rows
-        );
-        maxima.0 = maxima.0.max(stmts.len());
-        maxima.1 = maxima.1.max(rows);
-    }
-    let read = reader
-        .observed
-        .lock()
-        .unwrap()
-        .take()
-        .expect("opened the committed reader");
-    let read = read.lock().unwrap();
-    print_statements("reader", &read.statements);
+    let maxima = work_per_op(&trace.lock().unwrap(), &observed.statements);
+    reader.verify(|statements| print_statements("reader", statements));
     print_statements("writer", &observed.statements);
-    assert_eq!(read.counts.items, 1);
-    assert!(read.statements.iter().all(|stmt| !stmt.locked));
+    assert_native_update(&observed.statements);
     let (locked, locked_rows) = observed
         .statements
         .iter()
@@ -288,6 +320,18 @@ fn exercise(py: Python<'_>, postgres: bool) -> PyResult<()> {
         && maxima.1 <= ROWS_PER_CHANGE && locked_rows <= CHANGES * ROWS_PER_CHANGE,
         "measured max statements and rows {maxima:?}, locked statements {locked}, locked SQL rows {locked_rows}; budgets {STATEMENTS_PER_CHANGE}, {ROWS_PER_CHANGE}");
     Ok(())
+}
+
+/// Check a rewrite that only the native writer hook can produce.
+fn assert_native_update(statements: &[fixture::Statement]) {
+    assert!(
+        statements.iter().any(|stmt| {
+            stmt.locked
+                && stmt.sql.starts_with("UPDATE items SET ")
+                && stmt.sql.ends_with(" RETURNING key")
+        }),
+        "writer did not execute a native batch UPDATE with RETURNING"
+    );
 }
 
 /// Print every statement together with its result size and elapsed time.

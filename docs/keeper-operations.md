@@ -311,11 +311,19 @@ compares PostgreSQL row revisions and dependency pairs in SQL and reloads
 affected keys. If the position is unavailable, it reads the graph under the
 lock. The batch uses the verified graph for keyed item reads and lends
 definition checks the rows they inspect. Dependency replacements preserve the
-pairs that stay in the list. A savepoint
-rollback invalidates the rows changed by that operation so the next operation
-reads their restored state. Slice creation's read-only parent lookup keeps
-the held graph available. Final validation runs before commit and reuses the
-original findings when the validation fields and dependency pairs are unchanged.
+pairs that stay in the list. A savepoint rollback invalidates the rows changed
+by that operation so the next operation reads their restored state. Slice
+creation's read-only parent lookup keeps the held graph available. Final
+validation runs before commit. It reuses the prefetched findings for the before
+graph if reconciliation keeps them and for the after graph if the batch also
+leaves validation fields and dependency pairs unchanged. A metadata-only update
+found during reconciliation also discards the prefetched findings, so final
+validation computes them again.
+
+The live-size regression fixture counts each change's savepoint and release
+against its statement budget and aggregates reads across every committed
+reader. Set `BATCH_FIXTURE_PROFILE` to a path prefix to save profiles with
+`.sqlite` and `.postgres` suffixes.
 
 The `request_timing` line for `apply_ops` includes `changes` and
 `whole_item_reads`, plus `final_check_ms` for the pre-commit check. The

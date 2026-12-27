@@ -5,9 +5,105 @@ use super::{
 };
 use pyo3::{
     prelude::*,
-    types::{PyDict, PyList, PyTuple},
+    types::{PyCFunction, PyDict, PyList, PyTuple},
 };
 use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+
+/// Count real validator calls below the native reuse layer.
+#[test]
+fn final_validation_reuses_prepared_and_final_findings() {
+    let Some(native) = interpreter(
+        module_path!(),
+        "final_validation_reuses_prepared_and_final_findings",
+    ) else {
+        return;
+    };
+    Python::attach(|py| -> PyResult<()> {
+        let views = py.import("plangraph.views")?;
+        let validate = views.getattr("validate")?.unbind();
+        let calls = Arc::new(Mutex::new((false, 0usize, 0usize)));
+        let observed = Arc::clone(&calls);
+        let count = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
+            {
+                let mut observed = observed.lock().unwrap();
+                if observed.0 {
+                    observed.2 += 1;
+                } else {
+                    observed.1 += 1;
+                }
+            }
+            validate
+                .bind(args.py())
+                .call(args, kwargs)
+                .map(Bound::unbind)
+        })?;
+        views.setattr("validate", count)?;
+        install(&native).unwrap();
+        for (ops, expected) in [(json!([priority()]), 0), (json!([cancel(), edit()]), 1)] {
+            let case = Case::new(py)?;
+            let final_validation = case.store.getattr("_final_validation")?.unbind();
+            let observed = Arc::clone(&calls);
+            let final_check = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
+                observed.lock().unwrap().0 = true;
+                let result = final_validation.bind(args.py()).call(args, kwargs);
+                observed.lock().unwrap().0 = false;
+                result.map(Bound::unbind)
+            })?;
+            case.store.setattr("_final_validation", final_check)?;
+            *calls.lock().unwrap() = (false, 0, 0);
+            let count = ops.as_array().unwrap().len();
+            let reply = case.apply(ops, false)?;
+            assert_eq!(reply.get_item("applied")?.extract::<usize>()?, count);
+            let (_, outside, inside) = *calls.lock().unwrap();
+            assert_eq!(outside, 1, "prepare the before findings once");
+            assert_eq!(
+                inside, expected,
+                "whole validator calls during final validation"
+            );
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A replacement must leave the retained pair physically untouched.
+#[test]
+fn replacing_dependencies_only_writes_changed_pairs() {
+    let Some(native) = interpreter(
+        module_path!(),
+        "replacing_dependencies_only_writes_changed_pairs",
+    ) else {
+        return;
+    };
+    install(&native).unwrap();
+    Python::attach(|py| -> PyResult<()> {
+        let case = Case::new(py)?;
+        case.raw.call_method1("executescript", (
+            "INSERT INTO edges(src,dst) VALUES ('demo:K0002','demo:K0006'),('demo:K0002','demo:K0007');
+             CREATE TEMP TABLE edge_writes (verb TEXT, target TEXT);
+             CREATE TEMP TRIGGER record_edge_delete AFTER DELETE ON edges WHEN OLD.src='demo:K0002'
+             BEGIN INSERT INTO edge_writes VALUES ('delete', OLD.dst); END;
+             CREATE TEMP TRIGGER record_edge_insert AFTER INSERT ON edges WHEN NEW.src='demo:K0002'
+             BEGIN INSERT INTO edge_writes VALUES ('insert', NEW.dst); END;",
+        ))?;
+        let reply = case.apply(
+            json!([{"op":"edit","key":"demo:K0002","fields":{"depends_on":["K0004","K0006","K0008"]}}]),
+            false,
+        )?;
+        assert_eq!(reply.get_item("applied")?.extract::<usize>()?, 1);
+        let writes = case.raw.call_method1("execute", ("SELECT verb,target FROM edge_writes ORDER BY verb,target",))?;
+        let writes = writes.try_iter()?.map(|row| {
+            let row = row?;
+            Ok((row.get_item(0)?.extract::<String>()?, row.get_item(1)?.extract::<String>()?))
+        }).collect::<PyResult<Vec<_>>>()?;
+        assert_eq!(writes, [
+            ("delete".into(), "demo:K0007".into()),
+            ("insert".into(), "demo:K0008".into()),
+        ]);
+        Ok(())
+    }).unwrap();
+}
 
 /// All accepted and refused fixture cases preserve their original wire and journal data.
 #[test]

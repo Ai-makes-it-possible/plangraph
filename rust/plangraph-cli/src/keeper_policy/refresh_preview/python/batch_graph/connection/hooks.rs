@@ -1,12 +1,13 @@
 //! Bind the writer hook to the original PostgreSQL connection or the in-process fixture.
-use super::{super::ACTIVE, BatchConnection};
+use super::super::ACTIVE;
+#[cfg(test)]
+use super::BatchConnection;
 #[cfg(test)]
 use pyo3::types::{PyCFunction, PyString};
 use pyo3::{
     prelude::*,
     types::{PyDict, PyTuple},
 };
-#[cfg(test)]
 use std::sync::Arc;
 #[cfg(test)]
 impl BatchConnection {

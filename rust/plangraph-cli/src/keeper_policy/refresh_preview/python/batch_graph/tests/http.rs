@@ -1,5 +1,5 @@
 //! Count whole graph reads across the HTTP lock, including the first daemon batch.
-use super::{fixture, install, Interpreter};
+use super::{fixture, install, reader::Reader, Interpreter};
 use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_with;
 use pyo3::{
     prelude::*,
@@ -316,40 +316,12 @@ fn postgres_request(py: Python<'_>) -> PyResult<()> {
     let create = PyDict::new(py);
     create.set_item("create", true)?;
     let raw = db.call_method("open_db", (&path,), Some(&create))?;
-    let schema = raw.getattr("schema")?;
     let router = fixture::router(&raw)?;
     fixture::seed(&raw, 12, 2)?;
     let lock = py.import("threading")?.call_method0("RLock")?;
     let store = fixture::store(&raw)?;
-    let observed = Arc::new(Mutex::new(None));
-    let measurement = Arc::clone(&observed);
-    let unlocked = lock.clone().unbind();
-    let read_db = db.unbind();
-    let read_schema = schema.clone().unbind();
-    let read_store = PyCFunction::new_closure(py, None, None, move |args, _| {
-        let py = args.py();
-        assert!(!unlocked.bind(py).call_method0("_is_owned")?.is_truthy()?);
-        let options = PyDict::new(py);
-        options.set_item("schema", read_schema.bind(py))?;
-        let scope = read_db
-            .bind(py)
-            .call_method("read_transaction", (&path,), Some(&options))?;
-        let manager = py.import("unittest.mock")?.call_method0("MagicMock")?;
-        manager
-            .getattr("__exit__")?
-            .setattr("side_effect", scope.getattr("__exit__")?)?;
-        let enter = scope.getattr("__enter__")?.unbind();
-        let measurement = Arc::clone(&measurement);
-        let open = PyCFunction::new_closure(py, None, None, move |args, _| {
-            let conn = enter.bind(args.py()).call0()?;
-            let counted = fixture::Counted::new(&conn, None)?;
-            *measurement.lock().unwrap() = Some(counted.observed);
-            fixture::store(&counted.connection).map(Bound::unbind)
-        })?;
-        manager.getattr("__enter__")?.setattr("side_effect", open)?;
-        Ok::<_, PyErr>(manager.unbind())
-    })?;
-    let handler = make_handler(&store, &lock, &schema, read_store.as_any())?;
+    let reader = Reader::new(&raw, &lock, &path, true)?;
+    let handler = make_handler(&store, &lock, &reader.schema, reader.open.as_any())?;
     let body = fixture::payload(
         py,
         json!({"ops":[super::behavior::cancel(), super::behavior::edit()]}),
@@ -361,8 +333,7 @@ fn postgres_request(py: Python<'_>) -> PyResult<()> {
     let reply = super::super::request::in_context(&stderr, |_| {
         timed_request(&handler, &lock, body, router)
     })?;
-    let read = observed.lock().unwrap().take().expect("committed read");
-    assert_eq!(read.lock().unwrap().counts.items, 1);
+    reader.verify(|_| {});
     assert_eq!(
         reply
             .get_item(0)?
