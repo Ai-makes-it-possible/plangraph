@@ -141,6 +141,97 @@ fn keeper_handler<'py>(py: &'py Python, fixture: &Fixture<'py>) -> Object<'py> {
     handler
 }
 
+/// Batch verbs use the authenticated claimant and the exact epoch, including across runs
+/// that reuse the same login after a release.
+#[test]
+fn spawner_batch_claim_renewal_and_release_are_fenced_by_owner_and_epoch() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "spawner_batch_claim_renewal_and_release_are_fenced_by_owner_and_epoch",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::unbound(&py);
+    start_daemon_without_serving(&py);
+    let clock = clock(&py, &fixture);
+    let handler = keeper_handler(&py, &fixture);
+    let auth = py.module("plangraph.keeper.auth").unwrap();
+    let login = |name, project| {
+        auth.method(
+            "add_principal",
+            &[
+                &fixture.conn,
+                &py.text(name).unwrap(),
+                &py.text("spawner").unwrap(),
+                &py.json(&[project]).unwrap(),
+            ],
+        )
+        .unwrap()
+    };
+    let first_login = login("launch-one", "demo");
+    let second_login = login("launch-two", "demo");
+    let outside_login = login("launch-outside", "else");
+    let send = |token: &Object<'_>, verb: &str, value: Value| {
+        let principal = auth
+            .method("authenticate", &[&fixture.conn, token])
+            .unwrap();
+        handler
+            .attr("_write")
+            .unwrap()
+            .call_preserving_error(
+                &[
+                    &py.text(verb).unwrap(),
+                    &py.json(&value).unwrap(),
+                    &principal,
+                ],
+                || Ok(()),
+            )
+            .unwrap()
+            .map(|reply| reply.decode_json::<Value>().unwrap())
+            .ok_or_else(|| py.exception_summary().unwrap())
+    };
+    let claim =
+        |login| send(login, "claim_batch", json!({"keys":[KEY]})).unwrap()["results"][0].clone();
+    let heartbeat = |login, epoch| {
+        send(
+            login,
+            "heartbeat_batch",
+            json!({"claims":[{"key":KEY,"epoch":epoch}]}),
+        )
+        .unwrap()["results"][0]
+            .clone()
+    };
+    let release = |login, epoch| send(login, "release", json!({"key":KEY,"epoch":epoch}));
+
+    assert_eq!(claim(&outside_login)["error"], "forbidden");
+    assert!(send(&first_login, "claim", json!({"key":KEY}))
+        .unwrap_err()
+        .contains("forbidden"));
+    let first = claim(&first_login);
+    let first_epoch = first["epoch"].as_u64().unwrap();
+    clock
+        .set("return_value", &py.json(&(START + 180)).unwrap())
+        .unwrap();
+    let renewed = heartbeat(&first_login, first_epoch);
+    assert_eq!(renewed["epoch"], first_epoch);
+    assert!(renewed["lease_until"].as_str() > first["lease_until"].as_str());
+
+    assert_eq!(heartbeat(&second_login, first_epoch)["error"], "forbidden");
+    assert!(release(&second_login, first_epoch)
+        .unwrap_err()
+        .contains("forbidden"));
+    assert_eq!(release(&first_login, first_epoch).unwrap()["key"], KEY);
+    let second = claim(&first_login);
+    let second_epoch = second["epoch"].as_u64().unwrap();
+    assert!(second_epoch > first_epoch);
+    assert_eq!(heartbeat(&first_login, first_epoch)["error"], "epoch_stale");
+    assert!(release(&first_login, first_epoch)
+        .unwrap_err()
+        .contains("epoch_stale"));
+    assert_eq!(heartbeat(&first_login, second_epoch)["epoch"], second_epoch);
+    assert_eq!(release(&first_login, second_epoch).unwrap()["key"], KEY);
+}
+
 /// Verify the alert threshold, cross-lane work, a dated hold, and the atomic idle release.
 #[test]
 fn claim_activity_watchdog_uses_current_epoch_and_commits_one_release_incident() {

@@ -59,3 +59,80 @@ for diff, placement, expected in [
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn lane_adapter_only_gives_batch_registration_the_long_budget() {
+    run_budget_fixture(
+        r#"
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+import subprocess
+from plangraph.spawner import overflow
+
+with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '{}')) as run:
+    for card, launch, expected in [
+        ({}, {'record': {}}, 65),
+        ({'batch_steps': []}, {'record': {}}, 65),
+        ({'batch_steps': {}}, None, 65),
+        ({'batch_steps': {}}, {'abort': {}}, 65),
+        ({'batch_steps': {}}, {'record': {}}, 720),
+    ]:
+        overflow.lane_admit(SimpleNamespace(state=Path('/fixture/state')), card, '', launch)
+        assert run.call_args.kwargs['timeout'] == expected, run.call_args
+"#,
+    );
+}
+
+#[test]
+fn remote_batch_launch_keeps_the_transport_open_past_registration() {
+    run_budget_fixture(
+        r#"
+import json
+import shlex
+import subprocess
+from unittest.mock import patch
+import time
+from plangraph.spawner import overflow
+
+host = {'ssh': 'fixture-ssh', 'repo': '/fixture/repo', 'spawner_src': '/fixture/src',
+        'state_dir': '/fixture/alternate-state'}
+for card, expected, remaining in [({}, 165, 1), ({'batch_steps': {}}, 810, 1100), ({'batch_steps': {}}, None, 900)]:
+    def transport(argv, *, timeout, **kwargs):
+        if argv[0] == 'scp':
+            return subprocess.CompletedProcess(argv, 0, '')
+        command = argv[-1]
+        if command == 'mktemp -d':
+            assert timeout == 165
+            return subprocess.CompletedProcess(argv, 0, '/fixture/staging')
+        markers = [word for word in shlex.split(command) if word.startswith('PLANGRAPH_RECEIPT_')]
+        if markers:
+            assert timeout == expected, timeout
+            assert '--state /fixture/alternate-state spawn' in command, command
+            receipt = json.dumps({'run_id': 'run-fixture', 'status': 'running'})
+            return subprocess.CompletedProcess(argv, 0, '\n'.join((markers[0], receipt, markers[1])))
+        assert timeout == 165
+        return subprocess.CompletedProcess(argv, 0, '')
+
+    with patch.object(subprocess, 'run', transport), patch.object(overflow, 'card_commit', return_value=None), \
+         patch.dict('os.environ', {'PG_SPAWND_BATCH_ADAPTER_UNTIL': str(time.time() + remaining)}):
+        try:
+            result = overflow.remote_spawn('fixture-host', host, card, 'fixture', [], automatic=True)
+        except overflow.RemoteRefusal as refused:
+            assert expected is None and 'no time for SSH' in str(refused), refused
+        else:
+            assert expected is not None and result['status'] == 'running', result
+"#,
+    );
+}
+
+fn run_budget_fixture(script: &str) {
+    let mut python = test_python::command();
+    assert!(test_python::use_cargo_binary(&mut python, "pg-spawnd"));
+    let output = python.args(["-c", script]).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
