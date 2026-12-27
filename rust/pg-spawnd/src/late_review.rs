@@ -11,7 +11,7 @@ use pg_worker_core::{
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::Write,
+    io::{self, Write},
     path::Path,
     process::{Command, Output, Stdio},
     time::Duration,
@@ -143,6 +143,8 @@ pub(crate) fn recover_batch(
                 return wait_or_expire(&request, head, &format!("record unavailable: {error}"));
             }
         };
+        let deadline = batch_review_deadline(batch_deadline(&request)?, &record)?;
+        request["expected_end"] = json!(deadline);
         if response_live(&record) {
             // A different basis cannot use this answer, but the reader still owns the attempt.
             let status = record["status"].as_str().unwrap_or("seat group pending");
@@ -153,7 +155,7 @@ pub(crate) fn recover_batch(
             return Ok(waiting);
         }
         check_batch_completion(
-            batch_deadline(&request)?,
+            deadline,
             &record,
             request["run_id"].as_str().unwrap_or("unknown run"),
         )?;
@@ -244,12 +246,6 @@ fn bind_launch(state: &Path, request: &mut Value) -> Result<(), String> {
     };
     request["group"] = group;
     request["launch_ticket"] = Value::Null;
-    if let (Some(limit), Some(deadline)) = (
-        request["expected_end"].as_f64(),
-        seat["expected_end"].as_f64(),
-    ) {
-        request["expected_end"] = json!(limit.min(deadline));
-    }
     Ok(())
 }
 
@@ -258,6 +254,23 @@ fn batch_deadline(request: &Value) -> Result<f64, String> {
         .as_f64()
         .filter(|deadline| deadline.is_finite())
         .ok_or_else(|| "late review deadline missing".into())
+}
+
+/// Apply the earliest recorded seat deadline within the batch's dispatch limit.
+pub(crate) fn batch_review_deadline(limit: f64, record: &Value) -> Result<f64, String> {
+    Ok(batch_review_seats(record)?
+        .iter()
+        .filter_map(|seat| seat["expected_end"].as_f64())
+        .fold(limit, f64::min))
+}
+
+/// Treat a single review record as the sole seat of its attempt.
+fn batch_review_seats(record: &Value) -> Result<&[Value], String> {
+    if record["seat_group"].is_string() {
+        review_group::seats(record)
+    } else {
+        Ok(std::slice::from_ref(record))
+    }
 }
 
 /// A replay can decide timeliness from the original receipt and the completed reader records.
@@ -272,12 +285,7 @@ pub(crate) fn check_batch_completion(
             .as_f64()
             .map_or(observed >= deadline, |ended| ended > deadline)
     };
-    let late = if record["seat_group"].is_string() {
-        review_group::seats(record)?.iter().any(ended_late)
-    } else {
-        ended_late(record)
-    };
-    if late {
+    if batch_review_seats(record)?.iter().any(ended_late) {
         return Err(format!("review deadline exceeded: late completion ({run})"));
     }
     Ok(())
@@ -425,19 +433,9 @@ pub(crate) fn publish_batch_artifact(
     let file = pending.with_extension(format!("{id}.txt"));
     let artifact = artifact_text(head, result);
     let dir = pending.parent().ok_or("late review directory missing")?;
-    let mut staged = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-    staged
-        .write_all(artifact.as_bytes())
-        .and_then(|()| staged.as_file().sync_all())
-        .map_err(|e| e.to_string())?;
-    if let Err(error) = staged.persist_noclobber(&file) {
-        if error.error.kind() != std::io::ErrorKind::AlreadyExists {
-            return Err(error.error.to_string());
-        }
-        if fs::read(&file).map_err(|e| e.to_string())? != artifact.as_bytes() {
-            return Err("batch review artifact conflicts with saved evidence".into());
-        }
-    }
+    reuse_or_write_artifact(&file, artifact.as_bytes(), || {
+        tempfile::NamedTempFile::new_in(dir)
+    })?;
     result["path"] = json!(file);
     if let Ok(records) = review_group::seats(record) {
         if let Some(results) = result["seats"].as_array_mut() {
@@ -452,7 +450,40 @@ pub(crate) fn publish_batch_artifact(
     Ok(())
 }
 
-fn attach_serving_witness(record: &Value, result: &mut Value) {
+/// Reuse a published artifact or atomically publish it if no other writer has done so.
+fn reuse_or_write_artifact(
+    file: &Path,
+    artifact: &[u8],
+    stage: impl FnOnce() -> io::Result<tempfile::NamedTempFile>,
+) -> Result<(), String> {
+    let verify = |saved: Vec<u8>| {
+        if saved == artifact {
+            Ok(())
+        } else {
+            Err("batch review artifact conflicts with saved evidence".into())
+        }
+    };
+    match fs::read(file) {
+        Ok(saved) => return verify(saved),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    let mut staged = stage().map_err(|e| e.to_string())?;
+    staged
+        .write_all(artifact)
+        .and_then(|()| staged.as_file().sync_all())
+        .map_err(|e| e.to_string())?;
+    match staged.persist_noclobber(file) {
+        Ok(_) => Ok(()),
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+            verify(fs::read(file).map_err(|e| e.to_string())?)
+        }
+        Err(error) => Err(error.error.to_string()),
+    }
+}
+
+/// Copy the served identity and its witness when the final attempt verifies it.
+pub(crate) fn attach_serving_witness(record: &Value, result: &mut Value) {
     result["served_family"] = record["served_family"].clone();
     result["served_model"] = record["served_model"].clone();
     let witness = record["attempts"]
@@ -669,6 +700,23 @@ mod tests {
         }
     }
 
+    /// An existing artifact supplies the bytes even when another staged write would fail.
+    #[test]
+    fn published_batch_artifact_survives_a_staging_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("review.run-fixture.txt");
+        let text = b"HEAD: abc\nVERDICT: ACCEPT\n";
+        let fail_stage = || Err(io::Error::other("fixture staging failed"));
+        assert_eq!(
+            reuse_or_write_artifact(&file, text, fail_stage).unwrap_err(),
+            "fixture staging failed"
+        );
+        reuse_or_write_artifact(&file, text, || tempfile::NamedTempFile::new_in(dir.path()))
+            .unwrap();
+        reuse_or_write_artifact(&file, text, fail_stage).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), text);
+    }
+
     #[test]
     fn replacement_reader_keeps_the_original_acceptance_artifact() {
         let dir = tempfile::tempdir().unwrap();
@@ -692,6 +740,10 @@ mod tests {
         assert_eq!(accepted["verdict"], "ACCEPT");
         let path = accepted["path"].as_str().unwrap();
         let original = fs::read_to_string(path).unwrap();
+        let replayed = recover_batch(dir.path(), &pending, "abc", &basis)
+            .unwrap()
+            .unwrap();
+        assert_eq!(replayed, accepted);
         settle_batch(&pending, Some(&accepted)).unwrap();
         let refreshed = completed("run-replacement", "Replacement review");
         let replacement = refreshed["path"].as_str().unwrap();

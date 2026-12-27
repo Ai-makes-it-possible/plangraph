@@ -740,17 +740,16 @@ impl Host {
         let live = group
             .as_ref()
             .map_or_else(|| late_review::live(&record), review_group::live);
-        let batch_deadline = launch_deadline.map(|limit| {
-            primary["expected_end"]
-                .as_f64()
-                .map_or(limit, |deadline| deadline.min(limit))
-        });
+        let response = group.as_ref().unwrap_or(&record);
+        let batch_deadline = launch_deadline
+            .map(|limit| late_review::batch_review_deadline(limit, response))
+            .transpose()?;
         if live {
             let started = primary["started"]
                 .as_f64()
                 .unwrap_or_else(pg_worker_core::run::finalize::now);
             let limit = started + f64::from(max_min * 60);
-            let expected_end = batch_deadline.map_or(limit, |deadline| deadline.min(limit));
+            let expected_end = batch_deadline.unwrap_or(limit);
             let mut request = json!({"head":head,"run_id":primary["run_id"],"expected_leg":expected_leg,
                 "expected_end":expected_end,"changed_paths":paths});
             if batch {
@@ -793,7 +792,7 @@ impl Host {
         if let Some(deadline) = batch_deadline {
             late_review::check_batch_completion(
                 deadline,
-                group.as_ref().unwrap_or(&record),
+                response,
                 primary["run_id"].as_str().unwrap_or("unknown run"),
             )?;
         }
@@ -822,11 +821,13 @@ impl Host {
             None => review_record_verdict(&self.state, &record, head, &paths, expected_leg)?,
         };
         if batch {
-            let response = group.as_ref().unwrap_or(&record);
             late_review::publish_batch_artifact(&pending, head, response, &mut verdict)?;
             verdict["review_basis"] = checked.clone();
             verdict["batch_review_receipt"] = json!(pending);
         } else {
+            if expected_leg.is_some() {
+                late_review::attach_serving_witness(&record, &mut verdict);
+            }
             let id = verdict["run_id"].as_str().unwrap_or("run-unknown");
             let path = self.reviews.join(format!("{tag}-{id}.txt"));
             let text = verdict["text"].as_str().unwrap_or_default();

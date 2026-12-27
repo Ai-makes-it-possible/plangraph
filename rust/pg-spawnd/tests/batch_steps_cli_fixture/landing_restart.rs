@@ -477,6 +477,7 @@ fn fixture_port() {
             let card: Value = serde_json::from_str(arg(&args, "--card")).unwrap();
             let head = &card["diff_ref"]["head"];
             let record = json!({"run_id":"run-review","role":"review","status":"completed","exit_code":0,
+                "ended":pg_worker_core::run::finalize::now(),
                 "head_sha":head,"host":"fixture","native_writer_run":card["native_writer_run"],"item_keys":[ITEM],
                 "chosen_leg":{"id":"fixture-seat","tool_mode":"tools"},
                 "served_model":"claude-sonnet-5-6","served_family":"anthropic","witness_kind":"native_harness",

@@ -60,6 +60,51 @@ fn batch_review_recovers_a_reader_when_dispatch_loses_its_stdout() {
     );
 }
 
+/// The earlier seat deadline applies whether the CLI returns the group or only saves it.
+#[test]
+fn batch_review_uses_the_same_group_deadline_without_cli_output() {
+    isolated(
+        "batch_review_uses_the_same_group_deadline_without_cli_output",
+        "pair-deadline",
+        |actions| {
+            actions.record["batch_review_pair"] = json!(true);
+            let (head, _, stamp) = first_head(actions);
+            let direct = actions.review_attempt(&head, &stamp);
+            actions.bind_review_attempt(4, 2);
+            let recovered = actions.review_attempt(&head, &stamp);
+            for result in [direct, recovered] {
+                assert!(
+                    matches!(result, Err(ref reason) if reason.contains("deadline exceeded: late completion"))
+                );
+            }
+            assert_eq!(review_starts(actions), 2);
+        },
+    );
+}
+
+/// A process that returns a completed reader after its deadline cannot cast a vote.
+#[test]
+fn native_batch_command_refuses_a_reader_that_already_ended_late() {
+    isolated(
+        "native_batch_command_refuses_a_reader_that_already_ended_late",
+        "late-completion",
+        |actions| {
+            let (head, _, stamp) = first_head(actions);
+            let error = actions.review_attempt(&head, &stamp).err().unwrap();
+            assert!(
+                error.contains("deadline exceeded: late completion"),
+                "{error}"
+            );
+            assert_eq!(review_starts(actions), 1);
+            assert!(
+                chain_record::review_vote(&actions.host.state, &actions.record)
+                    .unwrap()
+                    .is_none()
+            );
+        },
+    );
+}
+
 #[test]
 fn batch_review_reports_a_pinned_executable_spawn_failure() {
     isolated(
@@ -844,12 +889,10 @@ assert proof and proof['diff_base'] == proof['base'], proof
         String::from_utf8_lossy(&output.stderr)
     );
     let case = std::env::var("PG_BATCH_REVIEW_CASE").unwrap();
-    assert_eq!(
-        std::env::var_os("PG_BATCH_REVIEW_SEATS").is_some(),
-        case == "pair"
-    );
+    let pair = matches!(case.as_str(), "pair" | "pair-deadline");
+    assert_eq!(std::env::var_os("PG_BATCH_REVIEW_SEATS").is_some(), pair);
     assert!(std::env::var_os("PG_BATCH_REVIEW_LEG").is_none());
-    assert_eq!(card["required_review_pair"], case == "pair");
+    assert_eq!(card["required_review_pair"], pair);
     use std::io::Write as _;
     let starts = root.join("review-starts");
     let first = !starts.exists();
@@ -888,15 +931,46 @@ assert proof and proof['diff_base'] == proof['base'], proof
     } else {
         "completed"
     };
-    let record = json!({"run_id":id,"role":"review","status":status,"exit_code":0,
+    let now = pg_worker_core::run::finalize::now();
+    let expected_end = now
+        + match case.as_str() {
+            "late-completion" => -1.0,
+            "pending-dead" => 3.0,
+            _ => 60.0,
+        };
+    let mut record = json!({"run_id":id,"role":"review","status":status,"exit_code":0,
         "native_review_ticket":card["native_review_ticket"],
-        "expected_end":pg_worker_core::run::finalize::now() + if case == "pending-dead" { 3.0 } else { 60.0 },
+        "expected_end":expected_end,"ended":(status == "completed").then_some(now),
         "head_sha":head,"host":"fixture","native_writer_run":"run-fixture","item_keys":ITEMS,
         "chosen_leg":{"id":"fixture-leg","tool_mode":"tools"},
         "served_model":"claude-sonnet-5-6","served_family":"anthropic","witness_kind":"native_harness",
         "attempts":[{"status":"completed","served_model":"claude-sonnet-5-6","served_family":"anthropic",
                      "witness_kind":"native_harness","finish_reason":"stop"}],
         "rendered_review_answer":format!("HEAD: {head}\n{text}\n")});
+    if case == "pair-deadline" {
+        let group = format!("seats-{}", "a".repeat(32));
+        let second_id = "run-earlydeadline";
+        record["seat_group"] = json!(group);
+        let mut second = record.clone();
+        second["run_id"] = json!(second_id);
+        second["expected_end"] = json!(now - 1.0);
+        for row in [&record, &second] {
+            let path = root
+                .join("runs")
+                .join(row["run_id"].as_str().unwrap())
+                .join("record.json");
+            crate::late_review::save_pending(&path, row).unwrap();
+        }
+        crate::late_review::save_pending(
+            &root.join("seat-groups").join(format!("{group}.json")),
+            &json!({"seat_group":group,"runs":[id,second_id]}),
+        )
+        .unwrap();
+        if first {
+            println!("{}", json!({"seat_group":group,"seats":[record,second]}));
+        }
+        std::process::exit(0);
+    }
     let folder = root.join("runs").join(id);
     fs::create_dir_all(&folder).unwrap();
     if case == "lost-review-stdout" && first {

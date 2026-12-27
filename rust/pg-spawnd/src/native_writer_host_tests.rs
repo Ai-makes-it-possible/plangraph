@@ -625,6 +625,25 @@ print(json.dumps({'run_id': 'run-rv1', 'status': 'completed', 'host': 'fixture-w
         .review(&head, None)
         .unwrap_err()
         .starts_with("review run returned no record"));
+    let pinned = json!({"run_id":"run-pinned","status":"completed","host":"fixture-worker",
+        "head_sha":head,"stdout_tail":"FILES READ: src/lib.rs\nVERDICT: ACCEPT",
+        "chosen_leg":{"id":"fixture","tool_mode":"tools"},
+        "served_family":"anthropic","served_model":"claude-sonnet-5-6","witness_kind":"native_harness",
+        "attempts":[{"status":"completed","served_family":"anthropic",
+            "served_model":"claude-sonnet-5-6","witness_kind":"native_harness","finish_reason":"stop"}]});
+    host.review_cli = vec![
+        "sh".into(),
+        "-c".into(),
+        "printf '%s\\n' \"$1\"".into(),
+        "fixture-review".into(),
+        pinned.to_string(),
+    ];
+    let pinned = host.review(&head, None).unwrap();
+    assert_eq!(pinned["verdict"], "ACCEPT");
+    crate::native_writer::record_review(&mut writer, pinned);
+    assert_eq!(writer["review"]["served_family"], "anthropic");
+    assert_eq!(writer["review"]["served_model"], "claude-sonnet-5-6");
+    assert_eq!(writer["review"]["serving_witness"], "native_harness");
     super::review_tests::assert_item_trailers_bound_to_brief(&mut host, |args| git(&cwd, args));
 }
 

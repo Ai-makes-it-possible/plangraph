@@ -3,3 +3,4 @@
 - Feeder commit attribution uses the served writer model across native and routed launches.
 - Batch restarts bind reader tickets to their checked basis and recover an unstarted writer turn. Required checks and commit statuses settle CI, and dropped merge groups are matched to the exact reviewed head.
 - Batch review recovery reads the current attempt's bound receipt, rejects verdicts completed after its saved deadline, and preserves each reader's artifact. The land queue reports refusals from either the observed or replacement merge group and surfaces unreadable evidence when neither group supplies a refusal.
+- Pinned reviews retain their serving evidence. Batch dispatch and recovery use the same earliest seat deadline, and replay reuses an identical saved artifact without staging a second copy.

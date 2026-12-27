@@ -280,16 +280,20 @@ head ends the run with the original gate output. A successful push records
 Group independence checks the family of each observed model.
 The review seat follows the current spawner route. A card can pin a seat with
 `review_leg` and an audited `review_override_reason` of at least ten characters.
-The review record includes the selected leg and its harness. Before each
+The review record includes the selected leg and its harness. An immediate
+pinned verdict also records the served family and model and any verified
+serving witness. Before each
 automatic review attempt, the worker checks the host's route for repository-capable seats.
 A deferred review records `review_status: deferred_to_batch_seat`.
 `review_causes` copies skipped legs, reasons and evidence from the review route.
 Quota resets appear as `evidence.reset_at`. Before batch review, the worker runs
 fast checks, verifies the head and records acceptance in `writer_checks_only`.
 Batch review names its receipt by head, step and attempt. The verdict artifact
-also includes the reader run ID, and a replay can reuse only identical saved text.
-On restart the reader's completion time is checked against the deadline in the
-original receipt, even if an interruption prevented saving the failed step.
+also includes the reader run ID. A replay reads the saved artifact first and
+reuses it if its text is identical. Batch review checks every reader's completion
+against the earliest deadline in the seat records and the saved launch limit.
+The same deadline applies when the CLI output is lost or an interruption prevents
+saving the failed step.
 If missing test evidence alone prevents a verdict, single, paired and split
 reviews end after one attempt as `review_setup_gap` and record the head locally.
 Each split scope needs two independently served seats accounted for before a test gap can end the review.
