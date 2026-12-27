@@ -118,7 +118,7 @@ mod hygiene_report {
         #[serde(serialize_with = "serialize_path")]
         pub mount: PathBuf,
         #[serde(skip)]
-        pub(super) observed_at: u64,
+        pub(super) observed_at: Option<u64>,
     }
 
     impl Device {
@@ -134,7 +134,28 @@ mod hygiene_report {
                 projected_bytes: 0,
                 mount: root.clone(),
                 root,
-                observed_at: 0,
+                observed_at: None,
+            }
+        }
+
+        /// Store the outcome of an actual sample, including an unavailable reading.
+        pub(crate) fn observe(&mut self, free: Option<u64>, observed_at: u64) {
+            self.end_free_bytes = free;
+            self.observed_at = Some(observed_at);
+        }
+
+        /// Use the newest sample for apply and include earlier projections in a preview.
+        #[cfg(target_os = "linux")]
+        pub(super) fn reclaim_free_bytes(&self, apply: bool) -> Option<u64> {
+            if apply {
+                if self.observed_at.is_some() {
+                    self.end_free_bytes
+                } else {
+                    self.start_free_bytes
+                }
+            } else {
+                self.start_free_bytes
+                    .map(|free| free.saturating_add(self.projected_bytes))
             }
         }
     }
@@ -242,20 +263,10 @@ mod hygiene_report {
             Ok(report)
         }
 
-        /// Attach the timestamp of the last outer-drive reading to its report row.
-        #[cfg(target_os = "linux")]
-        pub(crate) fn add_outer_drive(&mut self, mut row: Device) {
-            row.observed_at = SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(self.started_at.as_secs(), |time| time.as_secs());
-            self.outer_drives.push(row);
-        }
-
         /// Record a device's final sample. A failed sample contributes no available bytes.
         pub fn sample_end(&mut self, device: u64, free: io::Result<u64>, observed_at: u64) {
             let row = self.devices.get_mut(&device).expect("registered device");
-            row.observed_at = observed_at;
-            row.end_free_bytes = free
+            let free = free
                 .inspect_err(|error| {
                     self.summary.alarm = true;
                     self.summary.error.get_or_insert_with(|| {
@@ -266,6 +277,7 @@ mod hygiene_report {
                     });
                 })
                 .ok();
+            row.observe(free, observed_at);
         }
     }
 }

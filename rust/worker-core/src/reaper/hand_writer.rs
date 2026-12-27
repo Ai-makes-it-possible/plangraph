@@ -125,13 +125,12 @@ pub fn reap_hand_writers(mode: Mode) -> io::Result<Report> {
     }
     match with_cleanup(Duration::from_secs(600), &roots, |cleanup, report| {
         cleanup.hand_writers(&roots, mode, &sweep_facts::origin_branch_pulls, report);
-        if let Err(error) =
-            AutomaticDetails::persist(report, cleanup.state, "hand-writer-reap.json")
-        {
-            report
-                .error
-                .get_or_insert_with(|| format!("hand-writer report unavailable: {error}"));
-        }
+        AutomaticDetails::publish(
+            report,
+            cleanup.state,
+            "hand-writer-reap.json",
+            "hand-writer report",
+        );
     }) {
         Err(error)
             if error

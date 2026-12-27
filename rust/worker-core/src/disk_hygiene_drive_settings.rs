@@ -2,7 +2,7 @@
 use crate::{
     cleanup_policy::in_time,
     disk_hygiene::{display_path, HygieneReport},
-    disk_runtime::{self, DiskSpace},
+    disk_runtime,
     host_profile::expand_home,
 };
 use std::{
@@ -59,12 +59,46 @@ pub(super) fn read_space(
     mount: &Path,
     backing: Option<&Path>,
     end: Instant,
-    sample: impl Fn(&Path) -> io::Result<DiskSpace>,
+    sample: impl Fn(&Path) -> io::Result<u64>,
 ) -> io::Result<u64> {
     in_time(Some(end))?;
-    let space = sample(backing.unwrap_or(mount))?.validate()?;
+    let free = sample(backing.unwrap_or(mount))?;
     in_time(Some(end))?;
-    Ok(space.free)
+    Ok(free)
+}
+
+/// Refresh the measured outer rows once the pass has finished removing output.
+pub fn sample_final(
+    drives: &[DriveLimits],
+    report: &mut HygieneReport,
+    end: Instant,
+    sample: &dyn Fn(&Path) -> io::Result<u64>,
+) {
+    for drive in drives {
+        let Some(row) = report
+            .outer_drives
+            .iter_mut()
+            .find(|row| row.mount == drive.mount)
+        else {
+            continue;
+        };
+        let result = drive.sample_with(end, sample).and_then(|free| {
+            if drive.mount.metadata()?.dev() != row.device {
+                return Err(io::Error::other("configured drive changed during cleanup"));
+            }
+            Ok(free)
+        });
+        row.observe(
+            result.as_ref().ok().copied(),
+            std::time::UNIX_EPOCH
+                .elapsed()
+                .unwrap_or_default()
+                .as_secs(),
+        );
+        if let Err(error) = result {
+            drive.record_error(report, error);
+        }
+    }
 }
 
 impl DriveLimits {
@@ -76,18 +110,24 @@ impl DriveLimits {
 
     /// Read the volume holding the backing file, or the configured native mount.
     pub(super) fn sample(&self, end: Instant) -> io::Result<u64> {
+        self.sample_with(end, &|path| {
+            Ok(disk_runtime::disk_space(path)?.validate()?.free)
+        })
+    }
+
+    /// Sample the configured outer volume through the pass's validated space reader.
+    pub(super) fn sample_with(
+        &self,
+        end: Instant,
+        sample: &dyn Fn(&Path) -> io::Result<u64>,
+    ) -> io::Result<u64> {
         let device = self.device()?;
         let backing = self
             .backing
             .as_ref()
             .map(|path| outer_file(path, end))
             .transpose()?;
-        let free = read_space(
-            &self.mount,
-            backing.as_deref(),
-            end,
-            disk_runtime::disk_space,
-        )?;
+        let free = read_space(&self.mount, backing.as_deref(), end, sample)?;
         if self.device()? != device {
             return Err(io::Error::other(
                 "configured drive changed during measurement",
@@ -105,7 +145,13 @@ impl DriveLimits {
 
     /// Record a failed outer-volume sample without treating it as available space.
     pub fn record_error(&self, report: &mut HygieneReport, error: io::Error) {
-        report.keep_boundary(self.mount.clone(), "drive_size_unavailable");
+        if !report
+            .kept
+            .iter()
+            .any(|row| row.path == self.mount && row.reason == "drive_size_unavailable")
+        {
+            report.keep_boundary(self.mount.clone(), "drive_size_unavailable");
+        }
         report
             .summary
             .error

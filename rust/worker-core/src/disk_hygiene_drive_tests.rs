@@ -1,5 +1,4 @@
 use super::{settings::read_space, *};
-use crate::disk_hygiene::{Budget, ReclaimChecks};
 use std::{
     cell::Cell,
     fs::{self, File},
@@ -70,43 +69,70 @@ fn late_use_restores_and_crash_recovery_keeps_replacement() {
     let end = || Instant::now() + Duration::from_secs(30);
     let id = crate::disk_hygiene::file_identity(&fs::metadata(&target).unwrap());
     let refusal = |_: &Path| Err(io::Error::other("late open"));
-    assert!(parked::remove(&target, id, false, false, end(), &mut None, refusal).is_err());
+    assert!(parked::remove(
+        &target,
+        id,
+        false,
+        false,
+        end(),
+        &mut Default::default(),
+        refusal
+    )
+    .is_err());
     assert!(target.join("old").is_file());
     let saw_renamed = Cell::new(false);
-    assert!(
-        parked::remove(&target, id, false, false, end(), &mut None, |renamed| {
+    assert!(parked::remove(
+        &target,
+        id,
+        false,
+        false,
+        end(),
+        &mut Default::default(),
+        |renamed| {
             saw_renamed.set(renamed.join("old").is_file());
             fs::create_dir(&target)?;
             fs::write(target.join("new"), "new")?;
             refusal(renamed)
-        })
-        .is_err()
-    );
+        }
+    )
+    .is_err());
     assert!(saw_renamed.get());
     assert!(parked::pending(&target)
         .unwrap()
         .unwrap()
         .join("old")
         .is_file());
+    let parked_output = parked::pending(&target).unwrap().unwrap();
+    let drive = DriveLimits {
+        mount: root.clone(),
+        backing: None,
+        alarm: None,
+        cleanup: Some(10),
+    };
+    let run = |report: &mut HygieneReport, handled: &mut BTreeSet<PathBuf>| {
+        reclaim_drive(
+            &drive,
+            [(target.as_path(), false)].into_iter(),
+            report,
+            &root.join("state"),
+            end(),
+            &|_| Ok(HygieneInventory::default()),
+            &|_, _| Ok(None),
+            &|_| Ok(20),
+            &|| true,
+            handled,
+        )
+        .unwrap();
+    };
+    let mut preview = HygieneReport::new(Duration::ZERO, true);
+    run(&mut preview, &mut BTreeSet::new());
+    let replacement = target.join("new");
+    assert!(preview.summary.projected.covers(&parked_output));
+    assert_eq!(preview.summary.projected.project(&replacement, 4096), 4096);
+    assert_eq!(preview.summary.projected.preview().0.len(), 2);
+
     let mut handled = BTreeSet::new();
-    reclaim_drive(
-        &DriveLimits {
-            mount: root.clone(),
-            backing: None,
-            alarm: None,
-            cleanup: Some(10),
-        },
-        [(target.as_path(), false)].into_iter(),
-        &mut HygieneReport::new(Duration::ZERO, false),
-        &root.join("state"),
-        end(),
-        &|_| Ok(HygieneInventory::default()),
-        &|_, _| Ok(None),
-        &|_| Ok(20),
-        &|| true,
-        &mut handled,
-    )
-    .unwrap();
+    run(&mut HygieneReport::new(Duration::ZERO, false), &mut handled);
     assert!(target.join("new").is_file());
     assert!(parked::pending(&target).unwrap().is_none());
     assert!(!handled.contains(&target), "{handled:?}");
@@ -160,13 +186,14 @@ fn review_largest_first_stops_and_logs_measured_space_at_floor() {
         assert_eq!(handled, BTreeSet::from([large.clone()]));
         report
     };
-    let preview = run(true);
+    let mut preview = run(true);
+    assert_eq!(preview.pressure_events().len(), 1);
     assert!(large.exists() && small.exists());
     assert!(preview.summary.alarm, "the preview did not reclaim space");
     assert_eq!(preview.summary.actions.len(), 1);
     assert!(preview.summary.actions[0].starts_with("would-remove"));
     assert!(preview.summary.actions[0].contains("large"));
-    let report = run(false);
+    let mut report = run(false);
     assert!(!large.exists());
     assert!(small.exists());
     let actions = report.summary.actions.join("\n");
@@ -175,6 +202,7 @@ fn review_largest_first_stops_and_logs_measured_space_at_floor() {
         actions.contains("outer_free_before=7 outer_free_after=20"),
         "{actions}"
     );
+    assert!(report.pressure_events().is_empty(), "{report:?}");
     assert!(!report.summary.alarm, "{report:?}");
 }
 
@@ -224,45 +252,6 @@ fn review_failed_final_sample_preserves_drive_credit() {
     assert!(report.summary.actions[0].contains("outer_free_after=unavailable"));
 }
 
-/// A missing outer sample leaves its target eligible for inner-device and cap cleanup.
-#[test]
-fn review_failed_initial_sample_leaves_target_for_ordinary_cleanup() {
-    let fixture = tempfile::tempdir().unwrap();
-    let mount = fixture.path().canonicalize().unwrap();
-    let target = mount.join("cargo-target");
-    fs::create_dir(&target).unwrap();
-    let drives = [DriveLimits {
-        mount: mount.clone(),
-        backing: None,
-        alarm: None,
-        cleanup: Some(20),
-    }];
-    let mut targets = Targets::for_drives(&drives).unwrap();
-    targets.add(target.clone());
-    let mut report = HygieneReport::new(Duration::ZERO, false);
-    let handled = crate::reap_journal::with_inventory(Some(vec![]), || {
-        targets.reclaim(
-            &drives,
-            &mut report,
-            &mount.join("state"),
-            &Budget::new(Instant::now(), &Instant::now),
-            &ReclaimChecks {
-                protection: &|_, _| Ok(None),
-                inventory: &|_| Ok(HygieneInventory::default()),
-                space: &disk_runtime::disk_usage,
-            },
-        )
-    });
-    assert!(target.is_dir());
-    assert!(report
-        .summary
-        .error
-        .as_deref()
-        .unwrap()
-        .contains("outer free space unavailable"));
-    assert!(handled.is_empty(), "{handled:?}");
-}
-
 /// A linked destination failure still credits the parked deletion and refreshes the alarm sample.
 #[test]
 fn review_link_destination_failure_reports_deleted_output() {
@@ -283,6 +272,19 @@ fn review_link_destination_failure_reports_deleted_output() {
         cleanup: Some(20),
     };
     let mut report = HygieneReport::new(Duration::ZERO, false);
+    let device = root.metadata().unwrap().dev();
+    report.devices.insert(
+        device,
+        Device::new(
+            device,
+            root.clone(),
+            Some(7),
+            Thresholds {
+                alarm_free_bytes: 10,
+                cleanup_free_bytes: 30,
+            },
+        ),
+    );
     reclaim_drive(
         &drive,
         std::iter::once((target.as_path(), true)),
@@ -309,11 +311,19 @@ fn review_link_destination_failure_reports_deleted_output() {
     assert_eq!(fs::read_to_string(&target).unwrap(), "replacement");
     let error = io::Error::from_raw_os_error(libc::ENOTDIR).to_string();
     assert!(report.summary.skipped[0].contains(&error), "{report:?}");
-    assert_eq!(report.summary.freed_bytes, credit);
+    assert_eq!(report.devices[&device].freed_bytes, credit);
     assert_eq!(report.outer_drives[0].freed_bytes, credit);
     assert_eq!(report.outer_drives[0].end_free_bytes, Some(20));
-    assert!(report.summary.actions[0].contains("outer_free_before=7 outer_free_after=20"));
-    assert!(report.pressure_events().is_empty());
+    let action = &report.summary.actions[0];
+    assert!(action.starts_with("partially-removed "), "{action}");
+    assert!(action.contains("outer_free_before=7 outer_free_after=20"));
+    report.sample_end(device, Ok(20), 0);
+    let (receipt, queued) =
+        report.persist(&root.join("state"), || panic!("unexpected pressure alert"));
+    assert!(queued.is_ok(), "{queued:?}");
+    assert!(receipt.is_ok(), "{receipt:?}");
+    assert_eq!(report.summary.freed_bytes, credit);
+    assert!(report.summary.error.is_none(), "{report:?}");
 }
 
 /// A concurrent release can reach the floor between ranking and the first removal.

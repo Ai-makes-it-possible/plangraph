@@ -261,6 +261,7 @@ removals can appear alongside hand-writer proposals.
 An unreadable or malformed hand-writer settings file skips hand-writer cleanup.
 Host-sync still checks verified inactive run caches and publishes the cache
 receipt with the settings fault, which also appears in the release log.
+If receipt publication fails too, the release log includes both errors.
 See [scheduled hand-writer cleanup](../../docs/pg-reap.md#scheduled-hand-writer-cleanup).
 A remaining refusal reports the fresh measurements, reclaimed paths and
 bytes, and why candidate targets were retained, including an error when the

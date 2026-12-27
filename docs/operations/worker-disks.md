@@ -156,8 +156,9 @@ kept-path entry. Pressure cleanup preserves the mount directory itself and can
 recover parked Cargo pool slots beneath it. Pressure discovery reads parking
 folders only for pools at or below a configured mount and reports a parking fault
 against its pool while continuing discovery. Interrupted deletion and failed
-link repair preserve the credit for successful unlinks. The drive row shows the
-final reading when available, and a recovered drive clears its pressure alarm.
+link repair preserve the credit for successful unlinks. Ordinary cleanup starts
+with fresh inner-device readings after drive pressure cleanup. The receipt and
+alarms use the inner and outer readings taken after the final cleanup stage.
 
 ### Build admission holds
 

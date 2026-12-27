@@ -20,7 +20,7 @@ use std::{
 mod parked;
 #[path = "disk_hygiene_drive_settings.rs"]
 mod settings;
-pub use settings::{configured, DriveLimits};
+pub use settings::{configured, sample_final, DriveLimits};
 #[path = "disk_hygiene_drive_targets.rs"]
 mod targets;
 pub(crate) use targets::owning_mount;
@@ -166,11 +166,22 @@ fn reclaim_drive<'a>(
                     continue;
                 }
             }
+            let proof = match measure(item.clone(), end) {
+                Ok(proof) => proof,
+                Err(error) => {
+                    report
+                        .summary
+                        .skip_failed(&item.scope, "pressure measurement: ", &error);
+                    continue;
+                }
+            };
             // A parked output and the replacement at its old name are independent.
             handled.insert(item.path.clone());
-            let mut removed = None;
+            let measured = proof.measured_output().0;
+            let mut removed = parked::Progress::default();
             if let Err(error) = reclaim_one(
                 &item,
+                proof,
                 recovery,
                 linked,
                 apply,
@@ -185,37 +196,47 @@ fn reclaim_drive<'a>(
                     .summary
                     .skip_failed(&item.scope, "pressure cleanup: ", &error);
             }
-            let Some((bytes, credit)) = removed else {
+            let Some(credit) = removed.credit else {
                 continue;
             };
-            let before = free;
-            if apply {
+            let (verb, bytes, after) = if apply {
                 row.freed_bytes = row.freed_bytes.saturating_add(credit);
-                report.summary.freed_bytes = report.summary.freed_bytes.saturating_add(credit);
+                let total = report
+                    .devices
+                    .get_mut(&device)
+                    .map_or(&mut report.summary.freed_bytes, |inner| {
+                        &mut inner.freed_bytes
+                    });
+                *total = total.saturating_add(credit);
                 crate::hygiene_watchdog::freed(credit);
-                let after = sample(end);
-                record_action(
-                    report,
-                    &item.scope,
-                    bytes,
-                    recovery,
-                    before,
-                    after.as_ref().ok().copied(),
-                );
-                free = after?;
+                let (verb, bytes) = if removed.complete {
+                    ("removed", measured)
+                } else {
+                    ("partially-removed", credit)
+                };
+                (verb, bytes, sample(end))
             } else {
-                let projected = report.summary.projected.project(&item.scope, credit);
-                free = free.saturating_add(projected);
-                record_action(report, &item.scope, bytes, recovery, before, Some(free));
-            }
+                let projected = report.summary.projected.project(&item.path, credit);
+                if let Some(inner) = report.devices.get_mut(&device) {
+                    inner.projected_bytes = inner.projected_bytes.saturating_add(projected);
+                }
+                ("would-remove", measured, Ok(free.saturating_add(projected)))
+            };
+            record_action(
+                report,
+                verb,
+                &item.scope,
+                bytes,
+                recovery,
+                free,
+                after.as_ref().ok().copied(),
+            );
+            free = after?;
         }
         Ok(if apply { free } else { started })
     })();
     row.end_free_bytes = result.as_ref().ok().copied();
-    report.summary.alarm |= row
-        .end_free_bytes
-        .is_some_and(|free| free < row.alarm_floor_bytes);
-    report.add_outer_drive(row);
+    report.outer_drives.push(row);
     result.map(drop)
 }
 
@@ -264,12 +285,9 @@ fn rank_pressure_targets<'a>(
         }
         match measure(item.clone(), end) {
             Ok(proof) => ready.push((proof.measured_output().0, item, recovery.is_some(), linked)),
-            Err(error) => {
-                report
-                    .summary
-                    .skip_failed(original, "pressure measurement: ", &error);
-                handled.insert(path.to_path_buf());
-            }
+            Err(error) => report
+                .summary
+                .skip_failed(original, "pressure measurement: ", &error),
         }
     }
     ready.sort_by(|(a, first, ..), (b, second, ..)| b.cmp(a).then(first.scope.cmp(&second.scope)));
@@ -280,6 +298,7 @@ fn rank_pressure_targets<'a>(
 #[allow(clippy::too_many_arguments)]
 fn reclaim_one(
     item: &Candidate,
+    proof: FinalProof,
     recovery: bool,
     linked: bool,
     apply: bool,
@@ -288,10 +307,9 @@ fn reclaim_one(
     inventory: &dyn Fn(Instant) -> io::Result<HygieneInventory>,
     protection: &dyn Fn(&Candidate, Instant) -> io::Result<Option<&'static str>>,
     before_unlink: &dyn Fn() -> bool,
-    removed: &mut Option<(u64, u64)>,
+    removed: &mut parked::Progress,
 ) -> io::Result<()> {
     let original = &item.scope;
-    let proof = measure(item.clone(), end)?;
     if crate::cargo_pool_trim::hygiene_slot_leased(original, state, true)? {
         return Err(io::Error::other("target lease record is active"));
     }
@@ -318,13 +336,11 @@ fn reclaim_one(
     if !proof.unchanged(end) {
         return Err(io::Error::other("build output changed since measurement"));
     }
-    let measured = proof.measured_output();
     if !apply {
-        *removed = Some(measured);
+        removed.credit = Some(proof.measured_output().1);
         return Ok(());
     }
-    let mut freed = None;
-    let result = crate::cleanup_policy::remove_until(
+    crate::cleanup_policy::remove_until(
         original,
         None,
         Some(state),
@@ -338,7 +354,7 @@ fn reclaim_one(
                     recovery,
                     linked,
                     end,
-                    &mut freed,
+                    removed,
                     |path| {
                         if !proof.unchanged_after_rename(path, end) {
                             return Err(io::Error::other(
@@ -356,25 +372,19 @@ fn reclaim_one(
                 )
             })
         },
-    );
-    *removed = freed.map(|credit| (if result.is_ok() { measured.0 } else { credit }, credit));
-    result
+    )
 }
 
 /// Report both observed volumes, or the projected free space in a preview.
 fn record_action(
     report: &mut HygieneReport,
+    verb: &str,
     path: &Path,
     bytes: u64,
     recovery: bool,
     before: u64,
     after: Option<u64>,
 ) {
-    let verb = if report.summary.dry_run {
-        "would-remove"
-    } else {
-        "removed"
-    };
     let path = display_path(path);
     let reason = if recovery {
         "parked_build_output"

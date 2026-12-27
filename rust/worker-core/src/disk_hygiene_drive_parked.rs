@@ -106,7 +106,7 @@ pub(super) fn remove(
     recovery: bool,
     linked: bool,
     end: Instant,
-    freed: &mut Option<u64>,
+    progress: &mut Progress,
     check: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
     remove_with(
@@ -115,11 +115,18 @@ pub(super) fn remove(
         recovery,
         linked,
         end,
-        freed,
+        progress,
         check,
         crate::disk_runtime::create_dir_at,
         || in_time(Some(end)),
     )
+}
+
+/// Track successful unlinks and whether the root itself was removed.
+#[derive(Default)]
+pub(super) struct Progress {
+    pub(super) credit: Option<u64>,
+    pub(super) complete: bool,
 }
 
 /// Record completed content and root deletion before attempting later steps that can fail.
@@ -130,7 +137,7 @@ fn remove_with(
     recovery: bool,
     linked: bool,
     end: Instant,
-    freed: &mut Option<u64>,
+    progress: &mut Progress,
     check: impl FnOnce(&Path) -> io::Result<()>,
     create_dir: impl FnOnce(&File, &std::ffi::OsStr) -> io::Result<File>,
     check_unlink_time: impl Fn() -> io::Result<()>,
@@ -201,7 +208,9 @@ fn remove_with(
         write_receipt(&slot, &receipt, end)?;
     }
     let root_bytes = file.metadata()?.blocks().saturating_mul(512);
-    let mut credit = |bytes| *freed = Some(freed.unwrap_or(0).saturating_add(bytes));
+    let mut credit = |bytes| {
+        progress.credit = Some(progress.credit.unwrap_or(0).saturating_add(bytes));
+    };
     remove_contents_until(&file, &check_unlink_time, &mut credit)?;
     if linked {
         // Free space before creating the link destination. Keep the parked leaf and
@@ -218,6 +227,7 @@ fn remove_with(
     checked_directory(&slot, parked, id)?;
     unlink(&slot, parked, libc::AT_REMOVEDIR)?;
     credit(root_bytes);
+    progress.complete = true;
     fs::remove_file(descriptor_path(&slot).join(RECEIPT))
 }
 
@@ -239,7 +249,7 @@ mod tests {
         let expected = target.join("first").metadata().unwrap().blocks() * 512;
         let id = crate::disk_hygiene::file_identity(&target.metadata().unwrap());
         let path = location(&target).unwrap().join(OUTPUT);
-        let mut progress = None;
+        let mut progress = Progress::default();
         let error = remove_with(
             &target,
             id,
@@ -261,7 +271,8 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert_eq!(pending(&target).unwrap(), Some(path.clone()));
         assert_eq!(fs::read_dir(path).unwrap().count(), 1);
-        assert_eq!(progress, Some(expected));
+        assert_eq!(progress.credit, Some(expected));
+        assert!(!progress.complete);
     }
 
     /// Recover a linked output when directory allocation needs space from the parked files.
@@ -279,7 +290,7 @@ mod tests {
         let slot = location(&target).unwrap();
         let artifact = slot.join(OUTPUT).join("artifact");
         let fail = |_: &File, _: &std::ffi::OsStr| Err(io::Error::from_raw_os_error(libc::ENOSPC));
-        let mut freed = None;
+        let mut progress = Progress::default();
         assert_eq!(
             remove_with(
                 &target,
@@ -287,7 +298,7 @@ mod tests {
                 false,
                 true,
                 end(),
-                &mut freed,
+                &mut progress,
                 |_| Ok(()),
                 fail,
                 || Ok(())
@@ -296,20 +307,22 @@ mod tests {
             .raw_os_error(),
             Some(libc::ENOSPC)
         );
-        assert!(freed.is_some_and(|bytes| bytes > 0));
+        assert!(progress.credit.is_some_and(|bytes| bytes > 0));
+        assert!(!progress.complete);
         assert!(!alias.exists());
         assert!(
             !artifact.exists(),
             "unlink must make room for directory allocation"
         );
         assert!(pending(&target).unwrap().is_some());
+        let mut recovered = Progress::default();
         remove_with(
             &target,
             id,
             true,
             true,
             end(),
-            &mut None,
+            &mut recovered,
             |_| Ok(()),
             |parent, name| {
                 if artifact.exists() {
@@ -320,6 +333,7 @@ mod tests {
             || Ok(()),
         )
         .unwrap();
+        assert!(recovered.complete);
         assert!(alias.is_dir());
         assert!(pending(&target).unwrap().is_none());
         assert!(!slot.join(RECEIPT).exists());

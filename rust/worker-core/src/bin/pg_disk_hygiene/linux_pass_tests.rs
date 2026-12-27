@@ -2,6 +2,9 @@
 use super::*;
 use std::{fs, time::Duration};
 
+#[path = "linux_pass_pressure_tests.rs"]
+mod drive_pressure;
+
 #[test]
 fn cli_arguments_sweep_two_roots_even_with_an_offline_mount() {
     let fixture = tempfile::tempdir().unwrap();

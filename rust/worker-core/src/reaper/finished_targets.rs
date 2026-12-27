@@ -46,12 +46,12 @@ pub fn reap_finished_targets() -> io::Result<Report> {
                 report,
             );
         }
-        if let Err(error) = AutomaticDetails::persist(report, cleanup.state, "host-sync-reap.json")
-        {
-            report
-                .error
-                .get_or_insert_with(|| format!("host-sync reap report unavailable: {error}"));
-        }
+        AutomaticDetails::publish(
+            report,
+            cleanup.state,
+            "host-sync-reap.json",
+            "host-sync reap report",
+        );
     })
 }
 

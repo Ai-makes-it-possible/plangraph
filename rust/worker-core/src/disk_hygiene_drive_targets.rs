@@ -177,7 +177,7 @@ impl Targets {
                 end,
                 checks.inventory,
                 checks.protection,
-                &|end| drive.sample(end),
+                &|end| drive.sample_with(end, checks.space),
                 &|| budget.before_unlink(end),
                 &mut handled,
             ) {

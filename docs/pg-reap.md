@@ -279,6 +279,8 @@ in the same directory. The journal's `report_only` and the receipt's
 verified terminal-run caches and report the bytes they freed. Unreadable or
 malformed hand-writer settings skip hand-writer cleanup. The cache receipt
 records the fault alongside the verified run-cache results.
+If either reaper cannot publish its receipt, the journal includes the
+publication error alongside any cleanup error.
 Set `PLANGRAPH_HAND_WRITER_APPLY=1` in the environment file to enable
 deletion on that host. Report-only mode leaves the proposed hand-writer paths
 in place.

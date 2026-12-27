@@ -36,6 +36,24 @@ pub fn hygiene_command(binary: &str, home: &Path) -> Command {
     command
 }
 
+/// Set up a private fixture under an actual writable mount.
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+pub fn mounted_hygiene_fixture() -> Option<(&'static Path, tempfile::TempDir)> {
+    for mount in [Path::new("/dev/shm"), Path::new("/tmp")] {
+        if pg_worker_core::disk_pressure::validate_work_mount(mount).is_err() {
+            continue;
+        }
+        match tempfile::tempdir_in(mount) {
+            Ok(dir) => return Some((mount, dir)),
+            Err(error) if error.raw_os_error() == Some(libc::EROFS) => continue,
+            Err(error) => panic!("fixture on {}: {error}", mount.display()),
+        }
+    }
+    eprintln!("requires a writable mounted /dev/shm or /tmp");
+    None
+}
+
 /// Bind lookup paths and the user manager socket to this fixture's directory.
 #[allow(dead_code)]
 pub fn fixture_environment(command: &mut Command, home: &Path) {

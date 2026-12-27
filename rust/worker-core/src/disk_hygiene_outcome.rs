@@ -154,7 +154,7 @@ mod tests {
             },
         );
         row.end_free_bytes = Some(end);
-        row.observed_at = 123;
+        row.observed_at = Some(123);
         row
     }
 

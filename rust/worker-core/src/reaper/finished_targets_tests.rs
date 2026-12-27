@@ -117,13 +117,38 @@ fn host_sync_reports_the_hand_writer_mode() {
     if let Some(case) = std::env::var_os(CASE) {
         let state = crate::cleanup_policy::site_state().unwrap();
         let receipt = state.join("host-sync-reap.json");
-        if matches!(case.to_str().unwrap(), "invalid" | "unreadable") {
+        if matches!(case.to_str().unwrap(), "invalid" | "unreadable" | "both") {
+            if case == "both" {
+                fs::create_dir(&receipt).unwrap();
+            }
             let report = reap_finished_targets().unwrap();
             assert!(report
                 .error
                 .as_deref()
                 .unwrap()
                 .contains("hand-writer settings unavailable"));
+            assert!(report.freed_bytes > 0, "{report:?}");
+            assert!(!state.join("runs/run-00000001/worktree/target").exists());
+            assert!(state.join("writers/clone/target").is_dir());
+            if case == "both" {
+                let log = crate::automatic_reap::hand_writer_summary(&report);
+                assert!(
+                    log["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("hand-writer settings unavailable"),
+                    "{log:?}"
+                );
+                assert!(
+                    log["kept"][0]
+                        .as_str()
+                        .unwrap()
+                        .contains("host-sync reap report unavailable"),
+                    "{log:?}"
+                );
+                assert!(receipt.is_dir());
+                return;
+            }
             let persisted: serde_json::Value =
                 serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
             assert_eq!(
@@ -131,9 +156,6 @@ fn host_sync_reports_the_hand_writer_mode() {
                 report.error.as_deref().unwrap()
             );
             assert_eq!(persisted["report"]["freed_bytes"], report.freed_bytes);
-            assert!(report.freed_bytes > 0, "{report:?}");
-            assert!(!state.join("runs/run-00000001/worktree/target").exists());
-            assert!(state.join("writers/clone/target").is_dir());
             assert!(
                 report
                     .skipped
@@ -170,6 +192,7 @@ fn host_sync_reports_the_hand_writer_mode() {
         ("report", None),
         ("apply", Some("1")),
         ("invalid", Some("1")),
+        ("both", Some("1")),
         ("unreadable", Some("1")),
     ] {
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
@@ -187,7 +210,7 @@ fn host_sync_reports_the_hand_writer_mode() {
         if let Some(value) = apply {
             command.env("PLANGRAPH_HAND_WRITER_APPLY", value);
         }
-        if matches!(case, "invalid" | "unreadable") {
+        if matches!(case, "invalid" | "unreadable" | "both") {
             let run = root.join("runs/run-00000001");
             fs::create_dir_all(&run).unwrap();
             let tree = run.join("worktree");
@@ -208,7 +231,7 @@ fn host_sync_reports_the_hand_writer_mode() {
             let settings = root.join(".config/plangraph");
             fs::create_dir_all(&settings).unwrap();
             let settings = settings.join("hand-writer-reaper.env");
-            if case == "invalid" {
+            if case != "unreadable" {
                 fs::write(&settings, "invalid\n").unwrap();
             } else {
                 fs::remove_file(&settings).unwrap();
@@ -228,11 +251,17 @@ fn host_sync_reports_the_hand_writer_mode() {
                 .env("PG_PROCESS_INVENTORY", "reader")
                 .env("PG_PROCESS_CWD_READER", reader);
         }
+        if case == "both" {
+            fs::remove_file(root.join("host-sync-reap.json")).unwrap();
+        }
         let output = command.output().unwrap();
         assert!(
             output.status.success()
                 && String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
             "{case}: {output:?}"
         );
+        if case == "both" {
+            fs::remove_dir(root.join("host-sync-reap.json")).unwrap();
+        }
     }
 }

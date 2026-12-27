@@ -66,18 +66,22 @@ while continuing to protect any replacement target. This includes parked pool
 slots whose original names are vacant when the pool directory is at or below a
 configured mount. A parking discovery fault is reported against the affected pool.
 Untouched targets stay eligible for ordinary cleanup and pool-cap checks,
-including replacements at the original names of recovered parked targets.
+including replacements at the original names of recovered parked targets and
+owned build artifacts whose enclosing target could not be measured.
+Ordinary cleanup uses fresh inner free-space readings after pressure cleanup.
 If a configured shared target is a symlink, cleanup frees the parked files
 before creating an empty destination. A failed allocation leaves a receipt
 and the parked directory for a retry.
 
 Each action records the folder, allocated bytes, reason, and outer-drive space
-before and after. Apply credits successful unlinks even when deletion stops
-partway or link repair fails. If the next sample fails, the drive row retains
-the credit and reports its final free space as unavailable. A preview reports
-projected space from the bytes it could reclaim. Outer-drive alarms use the final
-reading and are queued separately for each configured mount. Cleanup targets and paths kept in an
-alert belong to their innermost configured mount, including on a shared device.
+before and after. A `partially-removed` action credits successful unlinks when
+output remains parked for recovery. The outer and inner rows show this progress,
+and the pass total counts it once. A preview accounts for the parked path and
+its replacement separately. After cleanup, both filesystems are sampled again
+for the receipt and pressure alerts. A failed final sample reports free space
+as unavailable while preserving the deletion credit. Outer-drive alarms are
+queued separately for each configured mount. Kept paths and cleanup targets
+belong to their innermost configured mount, including on a shared device.
 
 An apply pass writes `disk-hygiene-scan.json` in its state folder: per measured candidate the
 device, inode, modification time, bytes, whether the measurement was complete and when it was

@@ -172,14 +172,11 @@ cleanup_free_gb = 11
     assert!(!target.exists(), "{report:?}");
 }
 
-/// The CLI clears a fresh idle target with verified foreign inventory gaps and keeps visible references.
-#[test]
-fn review_apply_pass_clears_idle_outer_drive_target() {
-    let mount = Path::new("/dev/shm");
+/// Prepare an isolated applying CLI against a fresh target on the configured mount.
+fn outer_drive_apply_fixture(mount: &Path, output: &Path) -> (tempfile::TempDir, Command, PathBuf) {
     let (fixture, repo, roots) = fixture();
     let home = fixture.path();
-    let output = tempfile::tempdir_in(mount).unwrap();
-    let target = output.path().join("cargo-target");
+    let target = output.join("cargo-target");
     fs::create_dir(&target).unwrap();
     fs::write(target.join("artifact"), [0x5a; 4096]).unwrap();
     let cleanup = pg_worker_core::disk_runtime::disk_space(mount)
@@ -193,11 +190,12 @@ fn review_apply_pass_clears_idle_outer_drive_target() {
         &format!(
             r#"
 [[drives]]
-path = "/dev/shm"
+path = "{}"
 roles = ["cache"]
 order = 1
 cleanup_free_gb = {cleanup}
-"#
+"#,
+            mount.display()
         ),
     );
     let state = home.join("state");
@@ -226,6 +224,17 @@ cleanup_free_gb = {cleanup}
         .arg("--state")
         .arg(state)
         .env("PLANGRAPH_CARGO_TARGET_DIR", &target);
+    (fixture, command, target)
+}
+
+/// The CLI clears a fresh idle target with verified foreign inventory gaps and keeps visible references.
+#[test]
+fn review_apply_pass_clears_idle_outer_drive_target() {
+    let Some((mount, output)) = support::mounted_hygiene_fixture() else {
+        return;
+    };
+    let (fixture, mut command, target) = outer_drive_apply_fixture(mount, output.path());
+    let home = fixture.path();
     for busy in [true, false] {
         let inventory = serde_json::json!({
             "version": 1, "cwds": [home.as_os_str().as_encoded_bytes()],
@@ -245,12 +254,50 @@ cleanup_free_gb = {cleanup}
         let report = support::successful_report(&support::capture(&mut command));
         assert_eq!(report["unreadable_processes"]["1"], "fixture");
         assert_eq!(target.exists(), busy, "{report:?}");
-        let removed = report["actions"].as_array().unwrap().iter().any(|action| {
-            let action = action.as_str().unwrap();
-            action.starts_with("removed ") && action.contains("reason=outer_drive_pressure")
-        });
-        assert_eq!(removed, !busy, "{report:?}");
+        assert_eq!(removed_under_outer_pressure(&report), !busy, "{report:?}");
     }
+}
+
+/// The default unprivileged proc scanner must allow an idle target alongside PID 1.
+#[test]
+#[serial_test::serial(live_hygiene_inventory)]
+fn review_real_proc_pass_clears_idle_outer_drive_target() {
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    if uid == 0 {
+        eprintln!("requires an unprivileged account");
+        return;
+    }
+    let Some((mount, output)) = support::mounted_hygiene_fixture() else {
+        return;
+    };
+    let (_fixture, mut command, target) = outer_drive_apply_fixture(mount, output.path());
+    let status = fs::read_to_string("/proc/1/status").unwrap();
+    let foreign = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))
+        .unwrap()
+        .split_ascii_whitespace()
+        .all(|id| id.parse::<u32>().unwrap() != uid);
+    let hidden_cwd = fs::read_link("/proc/1/cwd")
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied);
+    let report = support::successful_report(&support::capture(&mut command));
+    if foreign && hidden_cwd {
+        assert!(
+            report["unreadable_processes"]["1"].is_string(),
+            "{report:?}"
+        );
+    }
+    assert!(!target.exists(), "{report:?}");
+    assert!(removed_under_outer_pressure(&report), "{report:?}");
+}
+
+/// Check that pressure reclamation was the stage which removed the target.
+fn removed_under_outer_pressure(report: &serde_json::Value) -> bool {
+    report["actions"].as_array().unwrap().iter().any(|action| {
+        let action = action.as_str().unwrap();
+        action.starts_with("removed ") && action.contains("reason=outer_drive_pressure")
+    })
 }
 
 /// A configured sparse drive with no readable backing file produces an alarm and no preview.

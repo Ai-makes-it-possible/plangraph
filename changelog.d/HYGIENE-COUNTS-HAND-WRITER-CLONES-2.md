@@ -3,5 +3,7 @@
 - Drive-limit cleanup stops at the configured floor, leaves ordinary cleanup running when a drive is offline, and reports each mount's final alarm sample. It can reclaim idle output beside unreadable foreign processes and free parked files before recreating a linked destination.
 - Drive-limit cleanup credits removed output and refreshes free space when link repair fails. Alerts assign kept paths to the innermost configured mount.
 - Disk hygiene resumes interrupted Cargo pool cleanup when the pool directory is a configured mount and the parked slot is below it.
+
+- Disk hygiene refreshes inner free space before ordinary cleanup and samples both filesystems after the last cleanup stage. Receipts distinguish partial deletion, attribute progress to both device rows, and project parked output and its replacement separately. Host-sync reports receipt publication failures alongside writer settings errors.
 - Disk hygiene skips pressure parking folders outside configured mounts so an unsafe folder there cannot interrupt discovery for configured drives.
 - Pressure parking faults stay local to their pool. Ordinary cleanup can still consider untouched targets. An interrupted removal credits successful unlinks and preserves the drive row if the final space sample fails.

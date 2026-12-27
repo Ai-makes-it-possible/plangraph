@@ -78,10 +78,7 @@ pub fn reclaim_in_order(
     let mut free: BTreeMap<_, _> = report
         .devices
         .iter()
-        .map(|(&device, row)| {
-            let fresh = row.end_free_bytes.filter(|_| apply);
-            (device, fresh.or(row.start_free_bytes))
-        })
+        .map(|(&device, row)| (device, row.reclaim_free_bytes(apply)))
         .collect();
     let mut others_run = false;
     let mut scanned = Duration::ZERO;

@@ -233,6 +233,9 @@ pub(super) fn execute_with(
         };
         let handled = targets.reclaim(&drives, &mut report, state, budget, &checks);
         candidates.retain(|item| !handled.iter().any(|root| item.path.starts_with(root)));
+        if apply {
+            report.sample_devices(free);
+        }
     }
     let checks = ReclaimChecks {
         protection: &protection,
@@ -266,9 +269,9 @@ pub(super) fn execute_with(
     report
         .stage_durations
         .insert("inventory", inventory_seconds);
-    report.sample_devices(free);
     let end = budget.start + budget.pass_for;
     if usable.get() {
+        report.sample_devices(free);
         stage.maintenance(
             &mut report,
             &repo,
@@ -280,6 +283,8 @@ pub(super) fn execute_with(
             free,
         )?;
     }
+    report.sample_devices(free);
+    disk_hygiene_drive::sample_final(&drives, &mut report, end, &free);
     report.keep_timed_out();
     report.sync_timing(budget);
     report.unreadable_processes = unreadable.into_inner();
