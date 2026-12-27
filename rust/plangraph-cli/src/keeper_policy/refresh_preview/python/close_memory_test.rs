@@ -31,6 +31,114 @@ fn scheduled_close_memory_fixture() {
     fs::write(std::env::var_os(SAMPLE_FILE).unwrap(), samples).unwrap();
 }
 
+#[test]
+/// An unreadable watch incident leaves just its candidate open and records why.
+fn scheduled_close_proof_keeps_scanning_after_an_unreadable_incident() {
+    let home = tempfile::tempdir().unwrap();
+    let Some(py) = interpreter_with(
+        module_path!(),
+        "scheduled_close_proof_keeps_scanning_after_an_unreadable_incident",
+        |child| {
+            pg_worker_core::git_test_support::set_fixture_home(child, home.path());
+            child
+                .env_remove("PG_KEEPER_POLICY_BIN")
+                .env_remove("PG_LANDING_HOSTS")
+                .env_remove("PG_CLOSE_PROOF");
+        },
+    ) else {
+        return;
+    };
+    unreadable_incident(&py).unwrap();
+}
+
+/// Supply prepared watch evidence and drive the real Store and scheduled verb.
+fn unreadable_incident(py: &Python) -> Result<()> {
+    use super::close_proof;
+    use crate::{close_proof::LiveEvidence, keeper_policy::refresh_preview::close_proof::Catalog};
+    use pg_worker_core::run::chain_record::Activation;
+
+    let root = tempfile::tempdir().unwrap();
+    let cursor = root.path().join("merge-close.json");
+    let key = "fixture-a:CARD-0000";
+    let class = py.module("plangraph.keeper.store")?.attr("Store")?;
+    close_proof::bind(py, &class)?;
+    let fixture = fixture::with_history(py, root.path(), &cursor, &["fixture-a"], 9)?;
+    let query = |sql: &str| {
+        fixture
+            .writer
+            .method("execute", &[&py.text(sql)?, &py.json(&[key])?])
+    };
+    query("UPDATE items SET note='no deploy needed: fixture' WHERE key=?")?;
+    query("INSERT INTO events (seq,ts,key,type,payload,hash) VALUES (1,'2026-12-25T09:00:00Z',?,'incident_appended','{','fixture')")?;
+
+    let store = fixture.handler.attr("server")?.attr("store")?;
+    let row: Value = store.method("_item", &[&py.text(key)?])?.decode_json()?;
+    let catalog = Catalog::read(root.path().into(), None, false);
+    let mut prepared = catalog.prepare(row, None, Ok(None), Default::default(), false);
+    let revision = "a".repeat(40);
+    prepared.proofs.live.push(LiveEvidence {
+        receipt_computer: "fixture-host".into(),
+        receipt_activation: "fixture-activation".into(),
+        receipt_revision: revision.clone(),
+        merge_commit: revision.clone(),
+        merged_at_ms: 1,
+        observed_at_ms: 2,
+        watch_secs: 1,
+        incident_during_watch: false,
+        install: Activation::watched(
+            key.into(),
+            revision.clone(),
+            "fixture-host".into(),
+            "fixture-activation".into(),
+            revision,
+            2,
+            "fixture-digest".into(),
+        ),
+    });
+    close_proof::fixture_prepared(key, prepared);
+    fs::write(&cursor, &fixture.seed).unwrap();
+    let reply: Value = fixture
+        .handler
+        .method(
+            "_write",
+            &[
+                &py.text("close_merged_auto")?,
+                &py.json(
+                    &json!({"refresh":{"apply":true,"scheduled":true,"require_seats":false}}),
+                )?,
+                &fixture.principal,
+            ],
+        )?
+        .decode_json()?;
+    assert_eq!(reply["scan"], "ready", "{reply}");
+    let listed = reply["listed"].as_array().unwrap();
+    let item = listed.iter().find(|row| row["key"] == key).unwrap();
+    assert_eq!(item["state"], "in_review");
+    let reason = concat!(
+        "evidence_unverified: proof_missing: install watch incidents are unreadable",
+        " | item repository is unavailable",
+    );
+    assert_eq!(item["reason"], reason, "{reply}");
+    assert!(
+        listed.iter().any(|row| row["key"] == "fixture-a:CARD-0001"),
+        "{reply}"
+    );
+    fixture.drain_audits()?;
+    for (sql, expected) in [
+        ("SELECT state FROM items WHERE key=?", "in_review"),
+        (
+            "SELECT msg FROM audit_log WHERE key=? AND action='close_pending'",
+            reason,
+        ),
+    ] {
+        let recorded = query(sql)?
+            .method("fetchone", &[])?
+            .method("__getitem__", &[&py.int(0)?])?;
+        assert_eq!(py.decode(&recorded)?, expected);
+    }
+    Ok(())
+}
+
 /// Sample each completed request before any forced Python collection or allocator trim.
 fn measure(py: &Python, root: &Path) -> Result<String> {
     let cursor = root.join("merge-close.json");

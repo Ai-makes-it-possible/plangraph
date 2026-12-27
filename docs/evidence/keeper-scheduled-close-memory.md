@@ -9,6 +9,9 @@ over 3,600 items and 4,800 commits in three local repositories. The fixture
 resets the cursor and drains deferred audits between requests. It uses SQLite
 in place of PostgreSQL and needs no live Keeper, dump, credentials, remote
 service, or asynchronous snapshot writer.
+The fixture loads Keeper's alert migration so the applying pass can record
+pending deployments. SQLite's WAL mode lets the writer commit while the
+fixture holds a committed reader open, matching the PostgreSQL apply path.
 
 Run from `rust/` with the Cargo wrapper. These runs used glibc 2.43 and CPython 3.14.4.
 

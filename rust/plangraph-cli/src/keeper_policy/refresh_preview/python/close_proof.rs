@@ -159,13 +159,17 @@ pub(super) fn evaluate(
             return Ok(Some(Refusal(vec![reason.to_owned()]).to_string()));
         };
         let current = prepared.current(&row);
-        let candidate_decision = prepared.proofs.verified_decision;
-        prepared.proofs.verified_decision &= DECISION_WRITE.get();
-        if current {
-            mark_incidents(py, store, key, prepared)?;
-        }
-        let refused = prepared.disposition(&item, current, shadow_until(), Utc::now());
-        prepared.proofs.verified_decision = candidate_decision;
+        let refused = if !current || mark_incidents(py, store, key, prepared, writing)? {
+            let candidate_decision = prepared.proofs.verified_decision;
+            prepared.proofs.verified_decision &= DECISION_WRITE.get();
+            let disposition = prepared.disposition(&item, current, shadow_until(), Utc::now());
+            prepared.proofs.verified_decision = candidate_decision;
+            disposition
+        } else {
+            Disposition::Refuse(Refusal(vec![
+                "install watch incidents are unreadable".into()
+            ]))
+        };
         let explain = |reason: &Refusal| {
             let details: Vec<_> = prepared.details.iter().map(String::as_str).collect();
             let mut message = reason.to_string();
@@ -196,13 +200,46 @@ pub(super) fn evaluate(
     })
 }
 
-fn mark_incidents(py: &Python, store: &Object<'_>, key: &str, p: &mut Prepared) -> Result<()> {
+/// Check incidents on the current Store connection, isolating errors on the shared preview reader.
+fn mark_incidents(
+    py: &Python,
+    store: &Object<'_>,
+    key: &str,
+    p: &mut Prepared,
+    writing: bool,
+) -> Result<bool> {
     if p.proofs.live.is_empty() {
-        return Ok(());
+        return Ok(true);
     }
-    let rows: BTreeMap<String, Vec<Value>> = store
-        .method("_incidents_by_key", &[&py.text(key)?])?
-        .decode_json()?;
+    let conn = store.attr("conn")?;
+    let connection_lost = py
+        .module("plangraph.keeper.errors")?
+        .attr("ConnectionLost")?;
+    let key_arg = py.text(key)?;
+    let preview_savepoint = !writing && conn.attr("in_transaction")?.truth()?;
+    let control = |sql| conn.raising("execute", &[&py.text(sql)?]);
+    if preview_savepoint {
+        control("SAVEPOINT keeper_batch_op")?;
+    }
+    let rows: Result<BTreeMap<String, Vec<Value>>> = store
+        .raising("_incidents_by_key", &[&key_arg])
+        .and_then(|rows| rows.decode_json());
+    if rows.is_err() && py.pending() {
+        if unsafe { (py.0.error_matches)(connection_lost.value) } != 0 {
+            return Err("cannot read install watch incidents on a lost Keeper connection".into());
+        }
+        py.clear_exception();
+    }
+    if preview_savepoint {
+        if rows.is_err() {
+            control("ROLLBACK TO SAVEPOINT keeper_batch_op")?;
+        }
+        control("RELEASE SAVEPOINT keeper_batch_op")?;
+    }
+    // On apply the close loop catches the refusal after Store has rolled back the candidate.
+    let Ok(rows) = rows else {
+        return Ok(false);
+    };
     for proof in &mut p.proofs.live {
         let Some(start) = proof.install.watch_start_ms() else {
             continue;
@@ -216,7 +253,7 @@ fn mark_incidents(py: &Python, store: &Object<'_>, key: &str, p: &mut Prepared) 
                 .is_none_or(|at| (start..=end).contains(&at))
         });
     }
-    Ok(())
+    Ok(true)
 }
 
 unsafe extern "C" fn decision(original: Raw, args: Raw, kwargs: Raw) -> Raw {
