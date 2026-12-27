@@ -181,10 +181,12 @@ listed give no branch lanes.
 
 ### Claim before start
 
+Lane checks bound Git branch reads to ten seconds per command or the remaining registration budget, whichever is shorter.
+
 For a batch launch, lane and Keeper admission precede the locked host capacity check and journaled start. The native writer
 supervisor (manual resume included) and the fleet launch claim every key; the
 Keeper's compare-and-set lets one of two starts win, on one host or two. The refusal
-names the item, claiming login, epoch and lease. When only the Keeper claim is visible, it says `run not known yet`. A key
+names the item, claiming login, epoch and lease. A concurrent batch claim without a run receipt says `run not known yet`. A key
 the Keeper cannot claim (not open, unfinished dependencies, unknown) starts
 unclaimed; any other refusal or an unreadable answer refuses, override or not. A
 request that curl ends before it has read its header counts as unanswered as well.

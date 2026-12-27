@@ -11,8 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The longest one listing of the remote refs may take.
-const GIT_LIMIT: Duration = Duration::from_secs(10);
+/// The longest a Git command may take when reading branch lanes.
+pub(crate) const GIT_LIMIT: Duration = Duration::from_secs(10);
 
 /// The lanes of one writer launch: those of `runs`, and the unmerged remote branches of `repo`
 /// other than the launch's own.
@@ -21,7 +21,7 @@ pub(crate) struct WithBranches<'a> {
     pub repo: Option<&'a Path>,
     /// The full ref the launch pushes to, which never holds its own launch.
     pub push_ref: Option<&'a str>,
-    pub deadline: Instant,
+    pub deadline: Option<Instant>,
 }
 
 impl LaneSource for WithBranches<'_> {
@@ -56,7 +56,7 @@ fn branch_lanes(
     repo: &Path,
     push_ref: Option<&str>,
     keys: &[String],
-    deadline: Instant,
+    deadline: Option<Instant>,
 ) -> Vec<Lane> {
     let mut command = Command::new("git");
     command.arg("-C").arg(repo).args([
@@ -65,7 +65,7 @@ fn branch_lanes(
         "--format=%(refname)",
         "refs/remotes",
     ]);
-    let listed = host_command::capture_before(&mut command, GIT_LIMIT, Some(deadline));
+    let listed = host_command::capture_before(&mut command, GIT_LIMIT, deadline);
     let Some(output) = listed.ok().filter(|output| output.status.success()) else {
         return Vec::new();
     };

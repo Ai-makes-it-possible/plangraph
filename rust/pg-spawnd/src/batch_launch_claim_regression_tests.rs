@@ -180,6 +180,7 @@ fn abandoned(fixture: &Path, state: &Path, expired: bool) {
     } else {
         // A different start tick proves the PID has been reused.
         abandoned["registration_starter_start"] = json!(1);
+        abandoned["supervisor_pid_start"] = json!(1);
     }
     pg_worker_core::run::lifecycle::publish(state, &path, &abandoned).unwrap();
     let supervisor = crate::writer_control::supervisor_guard(&path).unwrap();
@@ -234,14 +235,35 @@ fn supplied_epoch_stays_outside_the_launch_claim_lifecycle() {
     let mut card = card(clone.path());
     card["claim_epochs"] = json!({"demo:ONE":7});
     item(&state, "fixture-holder", 7, LEASE);
-    let registration = register(&state, &card, PROMPT, RUN).unwrap();
-    assert_eq!(registration[1], true);
+    let refusal = register(&state, &card, PROMPT, RUN).unwrap_err();
+    assert!(refusal.contains("requires a Linux batch without supplied epochs"));
     let run = run_dir(&state, RUN).unwrap();
+    assert!(!run.exists());
+    let mut output = Vec::new();
+    crate::lane_admit::execute(
+        &["--state".into(), state.to_str().unwrap().into()],
+        json!({"prompt":PROMPT,"card":card}).to_string().as_bytes(),
+        &mut output,
+    )
+    .unwrap();
+    let admitted: Value = serde_json::from_slice(&output).unwrap();
+    let path = run.join("record.json");
+    let record = json!({"run_id":RUN,"status":"running","run_kind":"native-codex",
+        "host":"fixture-worker","role":"implement","repo":card["repo"]});
     let request = run.join("native-request.json");
+    let write = pg_worker_core::run::record_io::atomic_write_private;
+    ensure_private_dir(&run).unwrap();
+    write(&path, record.to_string().as_bytes()).unwrap();
+    write(
+        &request,
+        json!({"record":record,"card":admitted,"record_path":path,"prompt":PROMPT})
+            .to_string()
+            .as_bytes(),
+    )
+    .unwrap();
     let saved = pg_spawnd::record_file::read_json(&request).unwrap();
     assert_eq!(saved["card"]["claim_epochs"], card["claim_epochs"]);
     assert!(saved["card"].get("admission_run_id").is_none());
-    let path = run.join("record.json");
     let maintenance = || {
         maintain(&state, RUN, &path, chrono::Utc::now(), |_| {
             panic!("a supplied epoch is outside launch claim maintenance")

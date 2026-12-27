@@ -288,6 +288,25 @@ fn native_batch_steps_requires_a_launcher_admission_before_writing() {
     assert!(fixture.rows().is_empty());
 }
 
+/// The direct command cannot run steps while the registration belongs to its starter.
+#[test]
+fn direct_batch_steps_refuses_pending_supervisor_handoff() {
+    let fixture = Fixture::new();
+    let mut command = real_batch_steps_command(&fixture);
+    let path = fixture.request().with_file_name("record.json");
+    let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    record["registration_starter_pid"] = json!(1);
+    record["supervisor_pid"] = json!(1);
+    fs::write(&path, record.to_string()).unwrap();
+
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("writer awaits its supervisor"));
+    assert!(fixture.rows().is_empty());
+    assert!(!fixture.steps().exists());
+    assert_eq!(pg_spawnd::record_file::read_json(&path).unwrap(), record);
+}
+
 /// A direct refusal ends the saved run as soon as its matching grants are returned.
 #[test]
 fn closing_round_refuses_old_supplied_batch_epochs_and_returns_the_saved_grants() {
@@ -756,7 +775,7 @@ esac
     expired.env("PG_SPAWND_BATCH_ADAPTER_UNTIL", "1");
     let output = register(expired);
     assert!(!output.status.success(), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stderr).contains("adapter deadline leaves no time"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("writer admission timed out"));
     assert!(!state.join("runs/run-explicit").exists());
 
     let output = register(command());

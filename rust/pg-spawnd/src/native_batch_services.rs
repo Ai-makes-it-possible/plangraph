@@ -325,7 +325,7 @@ impl Services {
         };
         format!(
             "lane_collision: {item} is held by {}",
-            pg_spawnd::lane_claim::holder(&holder)
+            pg_spawnd::lane_claim::launch_holder(&holder)
         )
     }
 
