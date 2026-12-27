@@ -59,7 +59,10 @@ fn batch_review_citations_preserve_the_witness_policy() {
     chain_record::write(root.path(), &receipt).unwrap();
     let installed = root.path().join(".local/bin/plangraph");
     fs::create_dir_all(installed.parent().unwrap()).unwrap();
-    fs::copy(env!("CARGO_BIN_EXE_plangraph"), &installed).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        &installed,
+        fs::read(env!("CARGO_BIN_EXE_plangraph")).unwrap(),
+    );
     let output = test_python::command()
         .env_remove("PG_KEEPER_POLICY_BIN")
         .env("HOME", root.path())
