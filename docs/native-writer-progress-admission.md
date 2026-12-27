@@ -178,7 +178,7 @@ listed give no branch lanes.
 
 ### Claim before start
 
-The order of a start is: local checks, Keeper claim, start. The native writer
+For a batch launch, lane and Keeper admission precede the locked host capacity check and journaled start. The native writer
 supervisor (manual resume included) and the fleet launch claim every key; the
 Keeper's compare-and-set lets one of two starts win, on one host or two. The refusal
 names the item, claiming login, epoch and lease. When only the Keeper claim is visible, it says `run not known yet`. A key

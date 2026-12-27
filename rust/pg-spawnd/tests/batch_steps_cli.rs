@@ -193,7 +193,8 @@ fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
         serde_json::from_slice(&fs::read(fixture.request()).unwrap()).unwrap();
     request["card"]["repo"] = json!(repo);
     request["card"]["batch_id"] = json!("pick-fixture");
-    request["card"]["_launch_claim"] = json!(true);
+    request["record"]["run_id"] = json!("run-launch");
+    request["launch"] = json!({"record":request["record"], "places":1});
     request["prompt"] = json!("Fixture work\n\nPlan-Item: demo:ONE\nPlan-Item: demo:TWO");
     let input = request.to_string();
     let launch = || {

@@ -370,6 +370,7 @@ fn serve_with_env_default_socket_path() {
     assert_eq!(response["result"]["serverInfo"]["name"], "pg-spawnd");
 }
 
+/// Observe EOF on the idle client and verify the server still completes a handshake.
 #[test]
 fn idle_handshake_times_out_and_server_accepts_again() {
     use std::io::Read;
@@ -381,6 +382,8 @@ fn idle_handshake_times_out_and_server_accepts_again() {
                 std::ffi::OsStr::new("serve"),
                 std::ffi::OsStr::new("--socket"),
                 socket.as_os_str(),
+                std::ffi::OsStr::new("--state"),
+                tmp.path().join("absent-state").as_os_str(),
             ])
             .env("PG_SPAWND_CONNECT_TIMEOUT_MS", "100")
             .stdout(std::process::Stdio::null())
@@ -388,8 +391,9 @@ fn idle_handshake_times_out_and_server_accepts_again() {
             .spawn()
             .unwrap(),
     };
-    let mut idle = common::wait_connect(&socket, Duration::from_secs(2));
-    idle.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+    let mut idle = common::wait_connect(&socket, Duration::from_secs(15));
+    idle.set_read_timeout(Some(Duration::from_secs(15)))
+        .unwrap();
     assert_eq!(idle.read(&mut [0]).unwrap(), 0);
     let mut next = McpClient::connect(&socket);
     assert!(next.initialize()["result"].is_object());

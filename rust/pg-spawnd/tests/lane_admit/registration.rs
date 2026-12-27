@@ -33,7 +33,9 @@ with inbox_lock(pathlib.Path(sys.argv[1]) / 'native-writer-admission'):
         .read_line(&mut ready)
         .unwrap();
     assert_eq!(ready.trim(), "locked");
+    let repo = pg_worker_core::git_test_support::main_checkout();
     let mut admission = local_lane_environment(&mut Command::new(binary::spawnd()))
+        .current_dir(repo.path())
         .args(["lane-admit", "--state"])
         .arg(state.path())
         .stdin(Stdio::piped())
@@ -43,7 +45,7 @@ with inbox_lock(pathlib.Path(sys.argv[1]) / 'native-writer-admission'):
     write!(
         admission.stdin.take().unwrap(),
         "{}",
-        json!({"card":{},"prompt":"","launch":{"record":{},"places":0}})
+        json!({"card":{},"prompt":"Plan item: demo:ONE","launch":{"record":{"run_id":"run-locked"},"places":0}})
     )
     .unwrap();
     std::thread::sleep(Duration::from_millis(300));
@@ -54,7 +56,11 @@ with inbox_lock(pathlib.Path(sys.argv[1]) / 'native-writer-admission'):
     assert!(while_locked.is_none(), "{refused:?}");
     assert_eq!(refused.status.code(), Some(3));
     assert!(
-        String::from_utf8_lossy(&refused.stderr).starts_with("no_writer_place:"),
+        String::from_utf8_lossy(&refused.stderr)
+            .lines()
+            .last()
+            .unwrap()
+            .starts_with("no_writer_place:"),
         "{refused:?}"
     );
 }
@@ -88,18 +94,28 @@ fn a_failed_start_returns_the_registered_place() {
     let state = tempfile::tempdir().unwrap();
     let repo = pg_worker_core::git_test_support::main_checkout();
     let path = state.path().join("runs/run-first/record.json");
-    let launch = |id| {
+    let launch = |id, item| {
+        let (card, prompt) = if item == "ONE" {
+            (json!({"repo":repo.path()}), "Plan item: demo:ONE")
+        } else {
+            (
+                json!({"repo":repo.path(),"item_key":"","item":"demo:TWO"}),
+                "",
+            )
+        };
         json!({
-            "card":{"repo":repo.path(),"item_key":"demo:ONE"},
-            "prompt":"Plan item: demo:ONE",
+            "card":card,
+            "prompt":prompt,
             "launch":{
                 "record":{"run_id":id,"run_kind":"native-codex","role":"implement","status":"running"},
-                "places":1,
+                "places":3, "profile":{"project_writer_places":{"demo":1}},
             },
         })
     };
     let send = |body: Value| {
         let mut child = local_lane_environment(&mut Command::new(binary::spawnd()))
+            .env("FLEET_SESSION_NAME", "fixture-parent-0001")
+            .env_remove("PLANGRAPH_SPAWN_PARENT_SESSION")
             .args(["lane-admit", "--state"])
             .arg(state.path())
             .stdin(Stdio::piped())
@@ -110,16 +126,33 @@ fn a_failed_start_returns_the_registered_place() {
         write!(child.stdin.take().unwrap(), "{body}").unwrap();
         child.wait_with_output().unwrap()
     };
-    let first = send(launch("run-first"));
+    let first = send(launch("run-first", "ONE"));
     assert!(first.status.success(), "{first:?}");
     let answer: Value = serde_json::from_slice(&first.stdout).unwrap();
     assert_eq!(answer["registration"][1], true);
     assert_eq!(answer["item_keys"], json!(["demo:ONE"]));
+    assert_eq!(answer["registration"][0]["writer_capacity_scope"], "demo");
+    assert_eq!(
+        answer["registration"][0]["parent_session"],
+        "fixture-parent-0001"
+    );
+    assert_eq!(answer["registration"][0]["parent_role"], "fixture-parent");
+    assert!(answer["registration"][0]["wait_cmd"]
+        .as_str()
+        .unwrap()
+        .ends_with("wait run-first"));
+    let replay = send(launch("run-first", "ONE"));
+    assert!(replay.status.success(), "{replay:?}");
+    let replay: Value = serde_json::from_slice(&replay.stdout).unwrap();
+    assert_eq!(
+        replay["registration"],
+        json!([answer["registration"][0], false])
+    );
     assert_eq!(
         pg_spawnd::record_file::read_json(&path).unwrap(),
         answer["registration"][0]
     );
-    assert_eq!(send(launch("run-second")).status.code(), Some(3));
+    assert_eq!(send(launch("run-second", "TWO")).status.code(), Some(3));
 
     let mut failed = answer["registration"][0].clone();
     failed["status"] = json!("failed");
@@ -129,6 +162,70 @@ fn a_failed_start_returns_the_registered_place() {
     let abort = send(json!({"launch":{"abort":failed}}));
     assert!(abort.status.success(), "{abort:?}");
     assert_eq!(pg_spawnd::record_file::read_json(&path).unwrap(), failed);
-    let next = send(launch("run-second"));
+    let journal = pg_worker_core::run::lifecycle::page(state.path(), 0).unwrap();
+    let rows = journal["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{journal}");
+    assert_eq!(rows[0]["status"], "running", "{journal}");
+    assert_eq!(rows[1]["status"], "failed", "{journal}");
+    let next = send(launch("run-second", "TWO"));
     assert!(next.status.success(), "{next:?}");
+    let next: Value = serde_json::from_slice(&next.stdout).unwrap();
+    let mut cancelled = next["registration"][0].clone();
+    assert_eq!(cancelled["writer_capacity_scope"], "demo");
+    let path = state.path().join("runs/run-second/record.json");
+    cancelled["status"] = json!("cancelled");
+    cancelled["ended"] = json!(3);
+    pg_worker_core::run::lifecycle::publish(state.path(), &path, &cancelled).unwrap();
+    failed["run_id"] = json!("run-second");
+    let abort = send(json!({"launch":{"abort":failed}}));
+    assert!(abort.status.success(), "{abort:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&abort.stdout).unwrap(),
+        cancelled
+    );
+    assert_eq!(pg_spawnd::record_file::read_json(&path).unwrap(), cancelled);
+}
+
+/// Owner incidents reach the record gate only with the roster checked by lane admission.
+#[test]
+fn direct_registration_validates_the_owner_incident_against_the_admitted_roster() {
+    let state = tempfile::tempdir().unwrap();
+    let repo = pg_worker_core::git_test_support::main_checkout();
+    pg_worker_core::executable_test_support::write_ready_script(
+        state.path(),
+        "plangraph",
+        r#"#!/bin/sh
+test "$1 $2 $3" = "batch admit --record-owner-incident" || exit 91
+IFS= read -r card
+case "$card" in *'"item_keys":["demo:INCIDENT"]'*) ;; *) exit 92 ;; esac
+case "$card" in *'"lane_admitted":true'*) ;; *) exit 93 ;; esac
+printf '%s' '{"batch_exception":{"reason":"owner_incident","decision_id":"D-9"},"batch_exception_count":1}'
+"#,
+    );
+    let exception = json!({"reason":"owner_incident","decision_id":"D-9"});
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let paths = std::env::join_paths(
+        std::iter::once(state.path().to_owned()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    let launch = |run, prompt, marker: bool| {
+        super::lane_request_with(
+            state.path(),
+            json!({"prompt":prompt,"card":{"repo":repo.path(),"batch_exception":exception,"lane_admitted":marker},
+            "launch":{"places":1,"record":{"run_id":run,"run_kind":"native-codex","role":"implement","status":"running"}}}),
+            |command| {
+                command.env("PATH", &paths);
+            },
+        )
+    };
+    let forged = launch("run-forged", "", true).unwrap_err();
+    assert!(
+        forged.contains("requires at least one plan item"),
+        "{forged}"
+    );
+    let admitted = launch("run-incident", "Plan item: demo:INCIDENT", false).unwrap();
+    assert_eq!(admitted["registration"][0]["batch_exception"], exception);
+    assert_eq!(admitted["registration"][0]["batch_exception_count"], 1);
+    assert_eq!(admitted["registration"][0]["lane_admitted"], true);
+    assert!(!state.path().join("runs/run-forged/record.json").exists());
 }

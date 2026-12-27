@@ -141,6 +141,9 @@ fn prepare_supervisor(
     let recovery = crate::reconcile_serve::configured(state, rss.clone())?;
     cfg.slot_bind = daemon_slot_binding(state, recovery.owns_reconciliation())?;
     let supervisor = Arc::new(Supervisor::new(cfg).map_err(|e| e.to_string())?);
+    if !recovery.owns_reconciliation() {
+        crate::records::reconcile_supervisors(state);
+    }
     Ok((recovery, supervisor, rss))
 }
 
