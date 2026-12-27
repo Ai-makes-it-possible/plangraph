@@ -78,13 +78,13 @@ fn main() {
             println!("fleet_launch_parity: test");
             println!("fleet_launch_shadow: test");
             println!("fleet_launch_unresolved_job: test");
-            for (name, _) in compaction::TESTS {
+            for (name, _) in compaction::TESTS.into_iter().chain(resume::CLAIM_TESTS) {
                 println!("{name}: test");
             }
         }
         return;
     }
-    for (name, test) in compaction::TESTS {
+    for (name, test) in compaction::TESTS.into_iter().chain(resume::CLAIM_TESTS) {
         if !flag("--exact") || flag(name) {
             test();
             println!("{name} passed");

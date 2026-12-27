@@ -1,10 +1,13 @@
 //! Bind ordinary spawner lease requests to the run recorded at the claim epoch.
+mod items;
+
 use super::{
     batch::{invoke, keywords, method},
-    claim_activity::{claim_event, previously_claimed},
+    claim_activity::previously_claimed,
     delivery::refused,
     MethodDef, Object, Python, Raw, Result,
 };
+pub(super) use items::{check, legacy_item};
 use pg_worker_core::run::record::{valid_item_key, valid_run_id};
 use std::cell::RefCell;
 
@@ -17,7 +20,6 @@ static ROLE: MethodDef = method(c"native_spawner_lease_role", require_role);
 static PREPARE: MethodDef = method(c"native_spawner_lease_preflight", prepare);
 static COMMIT: MethodDef = keywords(c"native_spawner_lease_commit", commit);
 static APPEND: MethodDef = keywords(c"native_spawner_lease_event", append);
-static RELEASE: MethodDef = method(c"native_spawner_lease_release", release);
 static CLIENT: MethodDef = keywords(c"native_spawner_lease_client", client);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -75,7 +77,7 @@ pub(super) fn install(py: &Python, store: &Object<'_>) -> Result<()> {
     for (name, hook) in [
         ("_commit_claim", &COMMIT),
         ("_append", &APPEND),
-        ("_release_claim", &RELEASE),
+        ("_release_claim", &items::RELEASE),
     ] {
         py.bind_method(store, name, hook)?;
     }
@@ -366,68 +368,11 @@ unsafe extern "C" fn append(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                 else {
                     return Ok(None);
                 };
-                if !legacy_item(py, &store, &item)? {
+                if !items::legacy_journal(py, &store, &item)? {
                     return Ok(None);
                 }
             }
         }
         original.forward_keywords(&args, kwargs)
     })
-}
-
-/// Keep the independently authorized legacy sinks from changing a run-bound item.
-pub(super) fn legacy_item(py: &Python, store: &Object<'_>, item: &Object<'_>) -> Result<bool> {
-    match claim_event(py, store, &item.decode_json()?)? {
-        Some(None) => Ok(true),
-        Some(Some(_)) => {
-            refused(py, "forbidden", LEASE_ONLY)?;
-            Ok(false)
-        }
-        None => Ok(false),
-    }
-}
-
-/// Check the current epoch before the existing release mutation.
-unsafe extern "C" fn release(original: Raw, args: Raw) -> Raw {
-    invoke(original, args, |py, original, args| {
-        if !check(
-            py,
-            &args.tuple_at(0)?,
-            &args.tuple_at(1)?,
-            &args.tuple_at(2)?,
-        )? {
-            return Ok(None);
-        }
-        original.forward_preserving_error(&args, || Ok(()))
-    })
-}
-
-/// Confirm the login and run against the current epoch inside the caller's transaction.
-pub(super) fn check(
-    py: &Python,
-    store: &Object<'_>,
-    principal: &Object<'_>,
-    item: &Object<'_>,
-) -> Result<bool> {
-    if !is_spawner(py, principal)? {
-        return Ok(true);
-    }
-    let claim: crate::keeper_policy::claim_activity::Claim = item.decode_json()?;
-    if let Some(request) = lease(principal) {
-        let name = py.decode(&principal.attr("name")?)?;
-        if claim.claimed_by.as_deref() == Some(name.as_str()) {
-            let Some(recorded) = claim_event(py, store, &claim)? else {
-                return Ok(false);
-            };
-            if recorded.as_deref() == Some(request.run_id.as_str()) {
-                return Ok(true);
-            }
-        }
-    }
-    refused(
-        py,
-        "forbidden",
-        &format!("{}: run_id does not own this claim epoch", claim.key),
-    )?;
-    Ok(false)
 }

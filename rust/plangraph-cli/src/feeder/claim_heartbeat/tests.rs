@@ -68,23 +68,51 @@ impl Transport for Fake {
     }
 }
 
-/// A replacement fleet process proves liveness for the claim acquired by its original run.
+/// PID-less fleet writers prove liveness through their live sessions.
 #[test]
 fn claim_heartbeat_renews_a_respawned_fleet_claim_for_the_original_run() {
-    let mut keeper = Fake::new(vec![claim("demo:A", 1, "plan-order", LEASE)]);
-    keeper.role = "spawner";
-    let mut proof = Proof::default();
-    let mut replacement = run_row("run-replacement", "demo:A", "running");
-    replacement["run_kind"] = json!("fleet-session");
-    replacement["item_keys"] = json!(["demo:A"]);
-    replacement["keeper_owned_epochs"] = json!({"demo:A":1});
-    replacement["keeper_claim_run_id"] = json!("run-original");
-    proof.live_fleet.insert("run-replacement".to_owned());
-    listed_runs(Ok(json!({"runs":[replacement]})), &mut proof);
-    let (report, code) = tick(&keeper, proof, &allowed(), now());
-    assert_eq!(code, 0, "{report}");
-    assert_eq!(*keeper.sent_run_ids.borrow(), [json!("run-original")]);
-    assert_eq!(report["items"][0]["outcome"], "renewed");
+    let root = tempfile::tempdir().unwrap();
+    let env = Env::from([("PATH".into(), root.path().display().to_string())]);
+    let sessions = lanes::sessions_dir(root.path(), &env);
+    std::fs::create_dir_all(&sessions).unwrap();
+    pg_worker_core::executable_test_support::write_ready_script(
+        root.path(),
+        "claude",
+        "#!/bin/sh\nprintf '%s' '[{\"sessionId\":\"live\",\"state\":\"working\"}]'\n",
+    );
+    for (role, batch_admitted) in [
+        ("writer", false),
+        ("implement", false),
+        ("fix", false),
+        ("repair", true),
+    ] {
+        let mut keeper = Fake::new(vec![claim("demo:A", 1, "plan-order", LEASE)]);
+        keeper.role = "spawner";
+        let mut proof = Proof::default();
+        let mut replacement = run_row("run-replacement", "demo:A", "running");
+        replacement["run_kind"] = json!("fleet-session");
+        replacement["role"] = json!(role);
+        replacement["item_keys"] = json!(["demo:A"]);
+        replacement["keeper_owned_epochs"] = json!({"demo:A":1});
+        replacement["keeper_claim_run_id"] = json!("run-original");
+        std::fs::write(
+            sessions.join("replacement.json"),
+            json!({"name":role,"session_name":format!("{role}-0001"),"host":"fixture","batch_admitted":batch_admitted,
+                "session_id":"live","run_id":"run-replacement"})
+            .to_string(),
+        )
+        .unwrap();
+        hand_runs(root.path(), &env, &mut proof);
+        listed_runs(Ok(json!({"runs":[replacement]})), &mut proof);
+        let (report, code) = tick(&keeper, proof, &allowed(), now());
+        assert_eq!(code, 0, "{role}: {report}");
+        assert_eq!(
+            *keeper.sent_run_ids.borrow(),
+            [json!("run-original")],
+            "{role}"
+        );
+        assert_eq!(report["items"][0]["outcome"], "renewed", "{role}");
+    }
 }
 
 /// Renew only epochs from the original live run and group writes by that run.

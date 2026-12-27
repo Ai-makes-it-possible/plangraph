@@ -923,8 +923,9 @@ let the operating system allocate a fixture port without a handoff race.
 
 ## Claim heartbeat
 
-A spawner login can claim and renew a batch with the launch run ID. Release requires the claimant or a router and the current epoch. Keeper also checks the spawner's run ID against the claim event at that epoch. For spawner logins, the heartbeat timer requires a live run whose own claim receipt names the same epoch.
-For a fleet respawn, the timer uses the acquiring run ID from the replacement's verified claim receipt. A fleet registration without a process needs matching live session evidence.
+See the [claim and lease rules](contract/keeper-contract-v1-routes.md#claim-and-lease-rules) for run-bound lease requests.
+For spawner logins, the heartbeat timer requires a live run whose own claim receipt names the same epoch.
+For a fleet respawn, the timer uses the acquiring run ID from the replacement's verified claim receipt. A fleet registration without a process needs matching live session evidence. That evidence includes launcher records for `writer`, `implement`, `fix` and sessions admitted with a batch brief.
 
 `plangraph claim-heartbeat --once` renews the claims that the Keeper shows under the principal of
 `PG_URL` and `PG_TOKEN_FILE` in the projects of its allowlist, and only those with proof of life: a running or queued spawner run

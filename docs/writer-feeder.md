@@ -116,7 +116,8 @@ anonymous writers consume their host slot. Remote scope uses observed run record
 unreachable-host diagnostics do not prove a writer exists.
 Fleet-launch writers also consume a slot on their host and hold every plangraph
 item key on their card. The feeder matches launcher records to spawner rows by
-run ID and counts each run once. A recent working job record, an active Claude
+run ID and counts each run once. It uses the launcher's writer role names and
+recognizes any session with batch admission. A recent working job record, an active Claude
 roster entry or a live PID establishes liveness for sessions absent from ps. On
 Linux, the kernel can confirm a PID even when the feeder's procfs hides its entry.
 The feeder also recognizes its own PID as live.

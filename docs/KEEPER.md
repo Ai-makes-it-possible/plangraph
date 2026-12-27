@@ -557,29 +557,8 @@ Exit codes: 0 ok, 2 refused (stderr `code: msg`), 3 unreachable (CLI then reads 
 
 If `claim`, `claim-batch`, `heartbeat`, `heartbeat-batch`, or `priority` gives an unknown outcome, repeat the same request with the printed `PG_IDEMPOTENCY_KEY` and the same credential. The keeper replies from the receipt written in the mutation's transaction. Run-token heartbeat outbox entries carry that key. The journal records `wait_ms`, `hold_ms`, `query_ms`, `snapshot_write_ms`, and `total_ms` for each timed request. `show`, `ready`, and `snapshot` read from independent committed database transactions. When the writer is busy, Keeper queues their audit rows and writes them after the lock is released. Scoped oversight credentials retain the writer path that charges denied attempts to their budget. The snapshot writer captures Keeper data and host rows under the store lock. Run-record reads, fleet projection (`fleet_ms`), encoding, signing, and publication run outside it. The reaper schedules a publication when a reap changes snapshot data. A review-overdue finding moves to alert history when the item leaves its review round.
 
-Use `pg claim-batch KEY...` to claim up to 200 keys with a shared lease and optional `--force-stale` reason. Use `plangraph keeper --as ROLE heartbeat-batch --claim KEY EPOCH` to renew held claims. `POST /v1/claim_batch` takes `{"keys":[...]}` and `POST /v1/heartbeat_batch` takes `{"claims":[{"key":"project:ID","epoch":1}]}`. Results retain request order. An idle renewal includes `idle_hours` measured in the current work window. The native profile CLI displays `idle N.NNh` on those rows and exits 2 if any key is refused. For the spawner login, send a top-level `run_id` with claim, claim batch, heartbeat, heartbeat batch or release. The claim transaction records the run in the `claimed` event for its new epoch. Renewal and release require the same holder, run and epoch. A review return at the same epoch preserves the binding. A router reopening at a new epoch leaves that claim to the reaper. A run can claim an item only once. An exact retry with the original idempotency key returns its saved reply. Keeper refuses other item and lease writes from the spawner login, including park, submit, delegate and administrative state changes. The existing run journal and configured part-review reconciler can still write on legacy claims. They refuse new mutations on run-bound claims. Keeper audits write refusals by verb and includes the item key when it is valid.
-
-Ready lists stale premises under `needs_reconcile`. Claims, including worker
-leases, refuse a later decision that changes the item's scope. The premise
-watermark uses the newest decision cited in the title, description, done
-criteria, explicitly supplied creation note, or a source that names the item.
-An uncited item uses the decision clock at creation or its last recorded
-premise edit. A rehome inherits that anchor. Definition edits record before and
-after premise values for replay. Later note edits and metadata folded into
-notes can appear in `show` as context.
-
-A router can run `pg reconfirm KEY D-NNN` or post `{"key":"project:ID","decision":"D-NNN"}`
-to `/v1/reconfirm`. Keeper verifies the decision exists, appends a
-`premise_reconfirmed` event, and raises the item's confirmation floor. Ready,
-claims and worker leases accept scope decisions and replacements for retired
-premises through that decision. Later decisions can still block the item.
-
-A clause that says the item stays as planned or its scope is unchanged keeps
-the existing premise. Independent scope changes still count. Keeper handles
-key mentions in `Closes:`, `Waives:` and `Supersedes:` under their own clauses.
-Keeper uses the newest active `Supersedes: KEY` across decision rows to block
-claims on the retired item. A superseded premise needs its replacement cited or confirmed.
-An authorized `--force-stale` claim records the override reason.
+See [claim and lease rules](contract/keeper-contract-v1-routes.md#claim-and-lease-rules)
+for spawner login claims, batch requests, premise checks and preflight budgets.
 
 Ready orders eligible items by descending [effective priority](#effective-priority-priority-inherit-effective)
 before using staleness to break ties and applying the requested limit. An
@@ -587,23 +566,6 @@ untouched blocker with higher inherited priority can still appear first.
 
 See [Keeper delivery evidence](keeper-delivery-evidence.md) for merge hints,
 commit trailers and persisted notes.
-
-The keeper setting `claim_preflight_s` defaults to 30 seconds and accepts a positive
-JSON integer. The daemon applies it at startup to claim, worker claim, and claim
-batch before writing. Overlapping claims share in-flight authority lookups and
-can wait up to the earlier of the leader's deadline and their own deadline. A
-lookup error is shared with waiting claims. A deadline refusal names the
-preflight step that ran out of time. A claim refreshes the item's own
-repository from origin, and in parallel any other repository whose last built
-index is older than ten seconds (or was never built); a recent one is served as
-built. The keys of one `claim-batch` and claims running at the same time share
-those refreshes, so a batch costs one origin refresh per repository; a later
-claim refreshes repository authority again, even when a previous work index is
-recent. Only the item's own repository can refuse its claim or mark its `ready` row unknown for an
-unverified open-PR inventory; a failed fetch in another repository is ignored.
-`GET /v1/health` reports
-`claim_preflight_s`; the CLI bounds `claim` and `claim-batch` by that budget plus
-15 seconds instead of a fixed 15 seconds.
 
 `go_row_read_timeout_s` is a positive JSON integer in seconds, default 130.
 Keeper loads it at startup to bound each decisions read from origin, including

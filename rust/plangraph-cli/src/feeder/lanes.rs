@@ -5,6 +5,7 @@
 use super::deadline::{check_source, source_deadline, SourceExpired};
 use super::{Env, Value};
 use pg_worker_core::host_command;
+use pg_worker_core::writer_start::writer_role;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -111,13 +112,23 @@ pub(super) fn lane_cards(sessions: &Path) -> BTreeMap<String, Vec<String>> {
         .flatten()
         .filter_map(|e| fs::read_to_string(e.path()).ok())
         .filter_map(|t| serde_json::from_str::<Value>(&t).ok())
-        .filter(|r| r["name"].as_str() == Some("writer"))
+        .filter(is_writer_session)
         .filter_map(|r| {
             let id = r["run_id"].as_str().filter(|id| !id.is_empty())?;
             let keys = item_keys(r["card"].as_str()?);
             Some((id.to_owned(), keys.into_iter().map(str::to_owned).collect()))
         })
         .collect()
+}
+
+/// Use the launcher's writer roles and its typed batch admission flag.
+fn is_writer_session(record: &Value) -> bool {
+    record["batch_admitted"] == true
+        || record["name"]
+            .as_str()
+            .and_then(|role| role.rsplit('-').next())
+            .and_then(writer_role)
+            .is_some()
 }
 
 /// The spawner lists a launched session as one run whose `item_key` is the whole card string.
@@ -180,7 +191,7 @@ pub(super) fn live_lane_runs(ev: &Evidence) -> Vec<Value> {
             .as_str()
             .filter(|id| !id.is_empty())
             .map_or_else(|| format!("{LANE_RUN_PREFIX}{name}"), str::to_owned);
-        if record["name"].as_str() != Some("writer") || seen.contains(&id) {
+        if !is_writer_session(&record) || seen.contains(&id) {
             continue;
         }
         let job = record["job_id"]

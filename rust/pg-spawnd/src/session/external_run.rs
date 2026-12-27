@@ -5,7 +5,7 @@ use crate::{
     external_run::Registered,
     lane_claim::{Call, Claims, Held},
 };
-use pg_worker_core::turn_budget::safe_name;
+use pg_worker_core::{turn_budget::safe_name, writer_start::writer_role};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -222,11 +222,11 @@ pub(super) fn register(
     run_id: &str,
 ) -> io::Result<Registered> {
     let state = spawner_state()?;
-    let role = match args.role.rsplit('-').next().unwrap_or_default() {
-        "writer" | "implement" => "implement",
-        role @ ("fix" | "review" | "judge" | "research") => role,
+    let suffix = args.role.rsplit('-').next().unwrap_or_default();
+    let role = writer_role(suffix).unwrap_or(match suffix {
+        "review" | "judge" | "research" => suffix,
         _ => "orchestrate",
-    };
+    });
     let mut record = json!({
         "run_kind":"fleet-session", "fleet_session_name":name, "host":host, "role":role,
         "harness":"claude", "requested_model":args.model, "effort":args.effort,

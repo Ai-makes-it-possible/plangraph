@@ -6,6 +6,9 @@ use crate::keeper_policy::refresh_preview::daemon::test_support::{
 use crate::keeper_policy::refresh_preview::python::claim::tests::keeper_postgres;
 use serde_json::{json, Value};
 
+#[path = "spawner_claims_regressions.rs"]
+mod regressions;
+
 const FIRST: &str = "run-first";
 const SECOND: &str = "run-second";
 
@@ -23,6 +26,11 @@ fn send_body(fixture: &Fixture<'_>, verb: &str, body: &Object<'_>) -> Result<Val
 
 /// Make a scoped login using Keeper authentication.
 fn spawner<'py>(fixture: &Fixture<'py>) -> Object<'py> {
+    spawner_named(fixture, "fixture-spawner")
+}
+
+/// Authenticate a spawner principal by fixture name.
+fn spawner_named<'py>(fixture: &Fixture<'py>, name: &str) -> Object<'py> {
     let py = fixture.py;
     let auth = py.module("plangraph.keeper.auth").unwrap();
     let token = auth
@@ -30,7 +38,7 @@ fn spawner<'py>(fixture: &Fixture<'py>) -> Object<'py> {
             "add_principal",
             &[
                 &fixture.conn,
-                &py.text("fixture-spawner").unwrap(),
+                &py.text(name).unwrap(),
                 &py.text("spawner").unwrap(),
                 &py.json(&["demo"]).unwrap(),
             ],
@@ -74,7 +82,8 @@ fn ready_routes(py: &super::Python, fixture: &Fixture<'_>) {
             "_data",
             &py.json(&json!({
                 "lift":{"owner_login":"fixture-owner"},
-                "part_review_reconciliation":{"dispatcher":"fixture-dispatcher"},
+                "part_review_reconciliation":{"dispatcher":"fixture-dispatcher",
+                    "proof_root":fixture.root.path().join("proof")},
             }))
             .unwrap(),
         )
@@ -268,6 +277,11 @@ fn spawner_login_dispatch_checks_every_registered_write_and_real_reads() {
         let after = send(&verb);
         if let Some(index) = legacy.iter().position(|name| *name == verb) {
             assert_eq!(after, legacy_before[index], "{verb}");
+        } else if verb == "record_run" {
+            assert!(
+                matches!(&after, Err(error) if error.contains("conflict") && error.contains("run-bound")),
+                "{verb}: {after:?}"
+            );
         } else if matches!(
             verb.as_str(),
             "part_review_context" | "part_review_receipts" | "part_review_reconcile"
@@ -305,22 +319,27 @@ fn spawner_login_claims_and_fences_its_run() {
 /// Run the same production dispatch against the disposable PostgreSQL Keeper fixture.
 #[test]
 fn postgres_spawner_login_claims_and_fences_its_run() {
-    with_postgres("postgres_spawner_login_claims_and_fences_its_run", exercise);
+    with_postgres(
+        module_path!(),
+        "postgres_spawner_login_claims_and_fences_its_run",
+        exercise,
+    );
 }
 
 /// Apply the spec and predecessor checks using the production PostgreSQL schema.
 #[test]
 fn postgres_spawner_login_claim_keeps_spec_and_predecessor_gates() {
     with_postgres(
+        module_path!(),
         "postgres_spawner_login_claim_keeps_spec_and_predecessor_gates",
         exercise_guards,
     );
 }
 
 /// Set up a fresh schema and run the requested Store scenario inside its interpreter.
-fn with_postgres(name: &str, scenario: impl FnOnce(&Fixture<'_>)) {
+fn with_postgres(module: &str, name: &str, scenario: impl FnOnce(&Fixture<'_>)) {
     const ENABLED: &str = "PG_SPAWNER_LEASE_POSTGRES_FIXTURE";
-    let Some(py) = interpreter_with(module_path!(), name, |child| {
+    let Some(py) = interpreter_with(module, name, |child| {
         child.env_remove(ENABLED);
         let postgres = keeper_postgres::runtime();
         if let Some(postgres) = &postgres {

@@ -1,5 +1,8 @@
 //! Keep successful renewals and work distinct at the existing lease writer.
+mod bindings;
 mod watchdog;
+
+pub(super) use bindings::{last_claim_binding, previously_claimed};
 
 #[cfg(test)]
 pub(super) use watchdog::evaluate;
@@ -130,7 +133,6 @@ struct Event {
 
 enum Selection {
     WorkWindow,
-    LatestClaim,
     ClaimHistory,
 }
 
@@ -142,20 +144,18 @@ fn events<'py>(
     selection: Selection,
 ) -> Result<Option<Object<'py>>> {
     let key = py.text(key)?;
-    let (filter, params, limit) = match selection {
+    let (filter, params) = match selection {
         Selection::WorkWindow => (
             "seq >= (SELECT MAX(seq) FROM events WHERE key=?
                      AND type IN ('claimed','item_reopened','legacy_state_set'))
              AND type IN ('claimed','item_reopened','legacy_state_set','item_defined',
                           'changes_requested','review_withdrawn')",
             py.arguments(&[&key, &key])?,
-            "",
         ),
-        Selection::LatestClaim => ("type='claimed'", py.arguments(&[&key])?, " LIMIT 1"),
-        Selection::ClaimHistory => ("type='claimed'", py.arguments(&[&key])?, ""),
+        Selection::ClaimHistory => ("type='claimed'", py.arguments(&[&key])?),
     };
     let sql = format!(
-        "SELECT seq,ts,type,payload FROM events WHERE key=? AND {filter} ORDER BY seq DESC{limit}"
+        "SELECT seq,ts,type,payload FROM events WHERE key=? AND {filter} ORDER BY seq DESC"
     );
     store
         .attr("conn")?
@@ -179,55 +179,6 @@ fn next_event(py: &Python, cursor: &Object<'_>) -> Result<Option<Option<Event>>>
         payload: serde_json::from_str(&py.decode(&cell(3)?)?)
             .map_err(|_| "invalid Keeper claim event")?,
     })))
-}
-
-/// Find the run recorded at exactly the current epoch, independent of the work window.
-pub(super) fn claim_event(
-    py: &Python,
-    store: &Object<'_>,
-    claim: &Claim,
-) -> Result<Option<Option<String>>> {
-    // Claim epochs increase monotonically. A reopen or a definition can advance
-    // the epoch without a new claim event.
-    let Some(event) = latest_claim(py, store, &claim.key)? else {
-        return Ok(None);
-    };
-    Ok(Some(
-        event
-            .filter(|event| {
-                event.payload["epoch"] == claim.epoch
-                    && event.payload["claimed_by"].as_str() == claim.claimed_by.as_deref()
-            })
-            .and_then(|event| event.payload["run_id"].as_str().map(str::to_owned)),
-    ))
-}
-
-/// Read the most recent actual acquisition, including one preceding a review reopen.
-fn latest_claim(py: &Python, store: &Object<'_>, key: &str) -> Result<Option<Option<Event>>> {
-    let Some(cursor) = events(py, store, key, Selection::LatestClaim)? else {
-        return Ok(None);
-    };
-    next_event(py, &cursor)
-}
-
-/// Detect earlier claims by this run on this item inside the new claim transaction.
-pub(super) fn previously_claimed(
-    py: &Python,
-    store: &Object<'_>,
-    key: &str,
-    run_id: &str,
-) -> Result<Option<bool>> {
-    let Some(cursor) = events(py, store, key, Selection::ClaimHistory)? else {
-        return Ok(None);
-    };
-    loop {
-        match next_event(py, &cursor)? {
-            Some(Some(event)) if event.payload["run_id"] == run_id => return Ok(Some(true)),
-            Some(Some(_)) => {}
-            Some(None) => return Ok(Some(false)),
-            None => return Ok(None),
-        }
-    }
 }
 
 /// Find the current work window without counting time before a review return or epoch change.

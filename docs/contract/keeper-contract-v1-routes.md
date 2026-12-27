@@ -238,8 +238,72 @@ Errors: `400 validation|cycle|note_would_be_replaced`, `409 conflict`.
 Router. `{key, n}` (integer, `priority` accepted as an alias of `n`).
 `200 {key, priority}` [Priority].
 
+### Claim and lease rules
+
+The spawner login sends a top-level `run_id` with claim, claim batch,
+heartbeat, heartbeat batch and release. The claim transaction records the run
+in the `claimed` event for its new epoch. Renewal and release require the same
+holder, run and epoch. A review return at the same epoch preserves the binding.
+A router reopening at a new epoch leaves that claim to the reaper.
+A run can claim an item only once. An exact retry with the original
+idempotency key returns its saved reply.
+
+Keeper refuses other item and lease writes from the spawner login, including
+park, submit, delegate and administrative state changes. The
+[run journal](#post-v1record_run) and
+[configured part-review reconciler](#post-v1part_review_reconcile) can write
+on legacy claims. Keeper checks the current claimant's last acquisition even
+after a router reopen advanced the epoch. It blocks both paths for run-bound
+claims and spawner-held claims without a binding. Keeper audits refusals by
+verb, with the reason and item key.
+
+Use `pg claim-batch KEY...` to claim up to 200 keys with a shared lease and
+optional `--force-stale` reason. Send `{"keys":[...]}` to `POST /v1/claim_batch`.
+Use `plangraph keeper --as ROLE heartbeat-batch --claim KEY EPOCH` to renew held
+claims. The native profile CLI displays `idle N.NNh` for idle renewals and
+exits 2 if any key is refused.
+
+Ready lists stale premises under `needs_reconcile`. Claims, including worker
+leases, refuse a later decision that changes the item's scope. The premise
+watermark uses the newest decision cited in the title, description, done
+criteria, explicitly supplied creation note, or a source that names the item.
+An uncited item uses the decision clock at creation or its last recorded
+premise edit. A rehome inherits that anchor. Definition edits record before and
+after premise values for replay. Later note edits and metadata folded into
+notes can appear in `show` as context.
+
+A router can run `pg reconfirm KEY D-NNN` or post `{"key":"project:ID","decision":"D-NNN"}`
+to `/v1/reconfirm`. Keeper verifies the decision exists, appends a
+`premise_reconfirmed` event, and raises the item's confirmation floor. Ready,
+claims and worker leases accept scope decisions and replacements for retired
+premises through that decision. Later decisions can still block the item.
+
+A clause that says the item stays as planned or its scope is unchanged keeps
+the existing premise. Independent scope changes still count. Keeper handles
+key mentions in `Closes:`, `Waives:` and `Supersedes:` under their own clauses.
+Keeper uses the newest active `Supersedes: KEY` across decision rows to block
+claims on the retired item. A superseded premise needs its replacement cited or confirmed.
+An authorized `--force-stale` claim records the override reason.
+
+The keeper setting `claim_preflight_s` defaults to 30 seconds and accepts a positive
+JSON integer. The daemon applies it at startup to claim, worker claim, and claim
+batch before writing. Overlapping claims share in-flight authority lookups and
+can wait up to the earlier of the leader's deadline and their own deadline. A
+lookup error is shared with waiting claims. A deadline refusal names the
+preflight step that ran out of time. A claim refreshes the item's own
+repository from origin, and in parallel any other repository whose last built
+index is older than ten seconds (or was never built); a recent one is served as
+built. The keys of one `claim-batch` and claims running at the same time share
+those refreshes, so a batch costs one origin refresh per repository; a later
+claim refreshes repository authority again, even when a previous work index is
+recent. Only the item's own repository can refuse its claim or mark its `ready` row unknown for an
+unverified open-PR inventory; a failed fetch in another repository is ignored.
+`GET /v1/health` reports
+`claim_preflight_s`; the CLI bounds `claim` and `claim-batch` by that budget plus
+15 seconds instead of a fixed 15 seconds.
+
 ### `POST /v1/claim`
-l1 or worker scoped to the project. `{key[, lease_s]}`; `lease_s` is clamped to
+l1, worker or spawner scoped to the project. `{key[, lease_s]}`; `lease_s` is clamped to
 60..86400. `200 {key, epoch, lease_until}` [Claim]. Errors: `400 bad_state`
 (not open, or dependencies unfinished), `409 conflict` (already claimed;
 exactly one of concurrent claimers wins), `403`.
@@ -351,7 +415,10 @@ unlocked dependents are re-pointed. `400 validation|bad_state`, `409 conflict`.
 ### `POST /v1/record_run`
 Spawner. `{key, run:{run_id, phase:"started"|"finished"[, rc, writer:{model,
 family,source}, seats:[{model,verdict,run_id}]]}}` on a `claimed`/`in_review`
-item with a legacy claim. Keeper refuses new journal entries while the item has a run-bound claim. `200 {key, run_id, phase, writer_model, seat_models, run_ids}`
+item with a legacy claim. Keeper returns `409 conflict` when the
+[claim write fence](#claim-and-lease-rules) bars a new journal entry.
+The completion sink marks that delivery refused after the first conflict.
+`200 {key, run_id, phase, writer_model, seat_models, run_ids}`
 [RecordRun]; repeating the same `(run_id, phase)` returns `{..., duplicate:
 true}` and appends nothing.
 
