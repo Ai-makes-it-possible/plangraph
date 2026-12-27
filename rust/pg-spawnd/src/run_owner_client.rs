@@ -48,7 +48,7 @@ struct Snapshot {
     #[serde(default)]
     error: Option<String>,
     #[serde(default)]
-    imports_tracked: bool,
+    imports_version: u32,
 }
 
 #[derive(Default)]
@@ -91,7 +91,10 @@ impl Owner {
     /// Apply a contiguous page, skipping individual rows with unusable metadata.
     fn apply(&mut self, page: &Value, mut skipped: impl FnMut(u64)) -> Option<bool> {
         let (rows, next, more) = self.checked_page(page)?;
-        for row in rows.iter().filter(|row| !is_origin_copy(row)) {
+        for row in rows
+            .iter()
+            .filter(|row| !is_origin_copy(row) && row.get("chain_step").is_none())
+        {
             let Some(id) = row["run_id"].as_str().filter(|id| valid_run_id(id)) else {
                 skipped(row["seq"].as_u64().expect("validated sequence"));
                 continue;

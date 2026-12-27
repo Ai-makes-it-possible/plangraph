@@ -2,6 +2,8 @@
 use super::{binary_dir, executable, object_id, restart_plan, sha256_file, state_path};
 use crate::close_proof::{source::Source, Item, LiveCommand, WatchLanding};
 use pg_worker_core::{
+    host_projection,
+    hosts::HostRegistry,
     live_probe::{run_bound, Spec},
     run::chain_record::{self, Activation, Install, LandingQueue, Receipt, Writer},
 };
@@ -18,7 +20,7 @@ const TICK_BUDGET: Duration = Duration::from_secs(60);
 
 #[cfg(all(test, target_os = "linux"))]
 #[path = "acceptance_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 struct Release<'a> {
     repo: &'a Path,
@@ -76,10 +78,7 @@ pub(super) fn tick(
             ));
         }
     }
-    let state = std::env::var_os("PLANGRAPH_SPAWN_STATE")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or(state);
+    let state = acceptance_state(home, computer, state)?;
     let release = Release {
         repo,
         repository,
@@ -93,6 +92,26 @@ pub(super) fn tick(
         clock: &now_ms,
     };
     release.run_due(&state, selected)
+}
+
+/// Put local watches in the same registered state directory the daemon's peer reads.
+fn acceptance_state(home: &Path, computer: &str, fallback: PathBuf) -> Result<PathBuf, String> {
+    let configured = std::env::var_os("PLANGRAPH_SPAWN_STATE")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let registry = host_projection::config_dir(home).join("hosts.json");
+    match HostRegistry::load(&registry) {
+        Ok(registry) if registry.self_host().id == computer => {
+            Ok(configured.unwrap_or_else(|| PathBuf::from(&registry.self_host().state_dir)))
+        }
+        Ok(_) => Err("host-sync computer differs from the local host registry".into()),
+        Err(pg_worker_core::hosts::HostsError::Io(error))
+            if error.kind() == io::ErrorKind::NotFound =>
+        {
+            Ok(configured.unwrap_or(fallback))
+        }
+        Err(_) => Err("host-sync host registry is unreadable".into()),
+    }
 }
 
 /// Identify one published installation, including when its revision is reactivated.
@@ -279,13 +298,18 @@ impl Release<'_> {
             .unwrap_or_else(|| self.entry(key, merge, plan.digest()));
         let before = entry.clone();
         let checks = self.run_item(&mut entry, &live, watch_secs)?;
-        if entry == before {
-            return Ok(checks);
+        let changed = entry != before;
+        if changed {
+            if let Some(index) = index {
+                record.detail.entries[index] = entry;
+            } else {
+                record.detail.entries.push(entry);
+            }
         }
-        if let Some(index) = index {
-            record.detail.entries[index] = entry;
-        } else {
-            record.detail.entries.push(entry);
+        let previous_len = record.detail.entries.len();
+        self.retain_activations(&mut record.detail, key);
+        if !changed && record.detail.entries.len() == previous_len {
+            return Ok(checks);
         }
         record.common.attempt = record
             .common
@@ -297,6 +321,32 @@ impl Release<'_> {
         record.common.reason = None;
         writer.write(&record).map_err(|error| error.to_string())?;
         Ok(checks)
+    }
+
+    /// Retain the current watch and the most recent completed watch for this item.
+    fn retain_activations(&self, install: &mut Install, key: &str) {
+        let same_item =
+            |entry: &Activation| entry.item_key() == Some(key) && entry.computer == self.computer;
+        let last_proven = install
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                same_item(entry)
+                    && entry.activation != self.activation
+                    && entry.watch_end_ms().is_some()
+                    && !entry.failed()
+            })
+            .max_by_key(|(_, entry)| entry.activated_at_ms())
+            .map(|(index, _)| index);
+        let mut index = 0;
+        install.entries.retain(|entry| {
+            let keep = !same_item(entry)
+                || entry.activation == self.activation
+                || last_proven == Some(index);
+            index += 1;
+            keep
+        });
     }
 
     /// Start a new, empty observation history at the published activation.

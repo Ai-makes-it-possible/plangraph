@@ -32,7 +32,8 @@ from 1 to 300 seconds. Each computer needs its own current result.
 
 Host-sync reads the plan from the activated Git revision. A command starts only
 when its executable matches a current release artifact. The watch records the
-three possible answers in the writer run's private `chain/install.json`.
+three possible answers in that computer's private `chain/install.json` under
+the writer run. The controller imports each computer's receipt independently.
 The manual `close-proof run` reads the current item and refuses a declaration
 whose points are absent or have changed.
 The acceptance file must contain only public values. Output and arguments that

@@ -18,14 +18,23 @@ pub fn page(state: &Path, mut cursor: u64) -> io::Result<Value> {
         let entry = journal
             .row(cursor)?
             .ok_or_else(|| invalid("missing lifecycle entry"))?;
-        let mut row = projection(&entry.record);
-        if let Some(run) = row["run_id"].as_str().filter(|id| valid_run_id(id)) {
-            let controller = super::super::review_signal::is_origin_copy(&entry.record);
-            let chain = super::super::chain_record::owned(state, run, controller);
-            if !chain.is_empty() {
-                row["chain"] = Value::Object(chain);
+        use super::super::chain_record;
+        let mut row = if entry.path.is_some() {
+            let mut row = projection(&entry.record);
+            if let Some(run) = row["run_id"].as_str().filter(|id| valid_run_id(id)) {
+                let controller = super::super::review_signal::is_origin_copy(&entry.record);
+                let chain = chain_record::owned(state, run, controller);
+                if !chain.is_empty() {
+                    row["chain"] = Value::Object(chain);
+                }
             }
-        }
+            row
+        } else {
+            let mut row = entry.record;
+            let chain = chain_record::announced(state, &row);
+            row["chain"] = Value::Object(chain);
+            row
+        };
         row["seq"] = json!(cursor);
         rows.push(row);
     }

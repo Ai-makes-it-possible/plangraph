@@ -73,11 +73,7 @@ impl Catalog {
                     .push(format!("authenticated activation on {host}"));
                 continue;
             };
-            if let Some((install, _)) = p
-                .install
-                .as_ref()
-                .filter(|(_, source)| source.as_deref().or(local) == Some(host.as_str()))
-            {
+            if let Some(install) = p.installs.get(host, local) {
                 if !same_batch(
                     &p.landing.as_ref().ok_or("landing is missing")?.common,
                     &install.common,
@@ -155,7 +151,7 @@ fn remote_activation(repository: &str, computer: &str, receipt: &Value) -> Optio
 /// Install coverage comes from the authenticated fleet receipt even for a remote computer.
 fn close_proof_regression_remote_install_receipt() {
     use pg_worker_core::run::chain_record::{
-        Activation, Common, GoalAnswer, Item as ChainItem, Landing as Merge,
+        Activation, Common, GoalAnswer, Install, Item as ChainItem, Landing as Merge,
     };
     use serde_json::json;
 
@@ -287,7 +283,7 @@ live = { command = ["plangraph", "health"], expected = "ok", timeout_secs = 1, c
         false,
     )
     .unwrap();
-    prepared.install = chain_record::read_with_source(state.path(), "run-writer").unwrap();
+    prepared.installs = chain_record::read_installs(state.path(), "run-writer").unwrap();
     prepared.plan = Ok(Some(plan));
     prepared.landing = Some(Receipt {
         common,
@@ -321,12 +317,10 @@ live = { command = ["plangraph", "health"], expected = "ok", timeout_secs = 1, c
         .unwrap()
         .as_mut()
         .unwrap()["activation"]["published_at_ms"] = json!(2);
-    prepared.install.as_mut().unwrap().1 = Some("another-host".into());
-    catalog
-        .live(&mut prepared, "fixture:CASE", landing, &source)
-        .unwrap();
-    assert!(prepared.proofs.live.is_empty());
-    prepared.install.as_mut().unwrap().1 = Some("node-b".into());
+    assert!(prepared
+        .installs
+        .get("another-host", catalog.local.as_deref())
+        .is_none());
     catalog
         .live(&mut prepared, "fixture:CASE", landing, &source)
         .unwrap();

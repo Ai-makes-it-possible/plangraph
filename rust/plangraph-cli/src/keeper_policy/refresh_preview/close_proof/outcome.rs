@@ -60,7 +60,8 @@ impl Publication {
                                     })
                                     .map(|entry| {
                                         format!(
-                                            "{} {} {}",
+                                            "{} {} {} {}",
+                                            p.install_file(&entry.receipt_computer),
                                             entry.receipt_computer,
                                             entry.receipt_activation,
                                             entry.install.watch_end_ms().unwrap_or_default()
@@ -68,10 +69,7 @@ impl Publication {
                                     })
                                     .collect::<Vec<_>>()
                                     .join(", ");
-                                (
-                                    "initial and final checks passed".into(),
-                                    format!("install.json {answers}"),
-                                )
+                                ("initial and final checks passed".into(), answers)
                             }
                         }
                     }

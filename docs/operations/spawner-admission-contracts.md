@@ -41,4 +41,5 @@ when the cancellation arrives through the legacy projection command. A settled
 startup cancellation keeps its terminal receipt and stops further startup writes.
 
 A change to a run's chain records advances the run list cursor even when the
-run projection is unchanged.
+run projection is unchanged. The journal can also recover landing and install
+notices that carry no run snapshot.

@@ -95,9 +95,8 @@ impl Catalog {
         };
         if let Some(latest) = newest {
             p.landing = Some(latest.record.clone());
-            p.install =
-                chain_record::read_with_source(&p.state, &latest.record.common.writer_run_id)
-                    .map_err(|_| "install journal is unreadable")?;
+            p.installs = chain_record::read_installs(&p.state, &latest.record.common.writer_run_id)
+                .map_err(|_| "install journal is unreadable")?;
             if waiting_for_landing {
                 // A partial migration cannot prove which activation should start the watch.
                 p.details.push("waiting for the landing record".into());

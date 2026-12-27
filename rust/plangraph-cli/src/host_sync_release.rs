@@ -14,6 +14,8 @@ const ARTIFACT_RECEIPT_ENV: &str = "PLANGRAPH_RELEASE_ARTIFACT_RECEIPT";
 #[path = "host_sync_release/acceptance.rs"]
 mod acceptance;
 pub(crate) use acceptance::activation_id;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use acceptance::tests::fixture_watch_on_host;
 pub(crate) use rollout::{acceptance_receipt, run_acceptance, AcceptanceReceipt};
 #[path = "host_sync_release/build.rs"]
 mod build;

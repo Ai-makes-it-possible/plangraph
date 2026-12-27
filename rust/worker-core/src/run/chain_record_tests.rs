@@ -118,8 +118,10 @@ fn chain_record_legacy_payloads_round_trip_through_the_owner() {
     )
     .unwrap();
     assert_eq!(
-        read_with_source(remote.path(), run).unwrap(),
-        Some((install, Some("node-a".into())))
+        read_installs(remote.path(), run)
+            .unwrap()
+            .get("node-a", None),
+        Some(&install)
     );
     assert!(owned(remote.path(), run, false).is_empty());
 
@@ -184,4 +186,51 @@ fn chain_record_outcome_checks_commit_proof_references() {
             .reference = bad;
         assert!(!outcome.valid(&common));
     }
+}
+
+/// An identical retry announces a receipt saved before the journal became writable.
+#[test]
+fn identical_receipt_reannounces_after_interruption() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let run = "run-fixture";
+    let path = state.join("runs/run-fixture/record.json");
+    let row = serde_json::json!({"run_id":run,"status":"running"});
+    super::super::lifecycle::publish(state, &path, &row).unwrap();
+    let receipt = Receipt {
+        common: Common {
+            schema: SCHEMA,
+            batch_id: run.into(),
+            writer_run_id: run.into(),
+            repository: "fixture/repo".into(),
+            items: vec![Item {
+                key: "fixture:ONE".into(),
+                revision: "r1".into(),
+            }],
+            time: "2026-12-26T14:00:00Z".parse().unwrap(),
+            attempt: 1,
+            state: "accepted".into(),
+            reason: None,
+        },
+        detail: Vote {
+            head: "a".repeat(40),
+            basis: Value::Null,
+            seats: vec![],
+            waiting: vec![],
+        },
+    };
+    // Stop at the durable receipt, before the notification.
+    let writer = Writer::lock(state, run).unwrap();
+    writer
+        .publish::<Vote>(&serde_json::to_value(&receipt).unwrap())
+        .unwrap();
+    drop(writer);
+    assert_eq!(
+        super::super::lifecycle::page(state, 1).unwrap()["next_cursor"],
+        1
+    );
+    write(state, &receipt).unwrap();
+    let page = super::super::lifecycle::page(state, 1).unwrap();
+    assert_eq!(page["next_cursor"], 2);
+    assert!(page["rows"][0]["chain"][Vote::FILE].is_object());
 }

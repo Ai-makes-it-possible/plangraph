@@ -15,6 +15,20 @@ fn chain_update_advances_the_lifecycle_cursor() {
     assert_eq!(update["rows"][0]["run_id"], "run-chain");
 }
 
+/// Recovery can skip writing a run snapshot only for a recognized release notice.
+#[test]
+fn an_incomplete_snapshot_cannot_recover_as_a_chain_notice() {
+    let state = tempfile::tempdir().unwrap();
+    let journal = Journal::open(state.path()).unwrap();
+    let entry = Entry {
+        path: None,
+        record: json!({"run_id": "run-fixture", "status": "running"}),
+    };
+    journal.append(0, &entry).unwrap();
+    assert!(journal.recover().is_err());
+    assert_eq!(journal.watermark().unwrap(), 0);
+}
+
 /// Admission timeout owns the final outcome after a successful stop in either publisher.
 #[test]
 fn admission_timeout_survives_a_late_runner_write() {

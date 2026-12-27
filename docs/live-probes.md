@@ -22,11 +22,11 @@ Keeper compares the current item, the pinned main ref, the chain records and
 the local activation before the write. It compares remote observations in the
 controller’s protected run copy with the revision and activation times reported
 by that computer through release receipts. The shared chain stores install
-observations in `install.json` and Keeper results in `outcome.json`. The serving
-daemon imports the writer host's install receipt into the controller's run copy.
-Keeper checks that the authenticated source of an imported receipt matches the
-computer whose activation it proves. The merge-close report lists the watch
-deadline and the checks still due.
+observations in each computer's `install.json` and Keeper results in `outcome.json`.
+The serving daemon carries the controller's landing to the installers and copies
+each installer's receipt back to the controller as `install.<computer>.json`.
+Every computer named by a goal must pass its own watch on its current activation.
+The merge-close report lists the watch deadline and the checks still due.
 For items with several landings, each landing needs green CI and its required
 review coverage. The newest installation anchors the watch, whose length is the
 longest required by any of the item's landings. A newly discovered landing can
@@ -47,6 +47,8 @@ The journal stores the verdict and time. It carries neither command output nor
 stderr. Host-sync holds the run's chain lock from before evaluating which probes
 are due until each changed item is recorded. A failure remains terminal for
 that activation. A watch ends when its checks pass again after the required window.
+For each watched item, host-sync keeps the current activation and its most recent
+previous passing watch.
 
 ## Legacy feature probe service
 
