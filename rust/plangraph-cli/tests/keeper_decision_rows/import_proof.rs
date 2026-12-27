@@ -33,7 +33,7 @@ pub(super) fn reject_unverified_imports() {
     let stale_close = stage(&keeper, &stale, &old);
     let actual = stage(&keeper, &head, &log);
     let mut forged_commit = actual.clone();
-    // A correctly hashed blob sent with a locally known but unprotected commit.
+    // The blob is correctly hashed, but the commit exists only in the writer clone.
     git(&writer, &["commit", "--allow-empty", "-qm", "unmerged"]);
     forged_commit["commit_sha"] = json!(git(&writer, &["rev-parse", "HEAD"]));
     let post = |body: &Value, l1| {

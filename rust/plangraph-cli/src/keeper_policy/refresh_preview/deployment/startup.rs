@@ -52,8 +52,7 @@ pub(in super::super) fn verify_decisions(
         if !keeper && position.seq == 0 {
             return Ok(());
         }
-        let mode = if keeper { ProofMode::KeeperStartup } else { ProofMode::LogStartup };
-        let protected = configured_origin(py, cfg, mode)
+        let protected = configured_origin(py, cfg, ProofMode::Startup)
             .map_err(|reason| format!("cannot read the protected log at startup ({reason}); {IMPORT}"))?
             .map_err(|reason| format!("cannot read the protected log at startup ({reason}); {IMPORT}"))?;
         if keeper {
@@ -75,9 +74,9 @@ pub(in super::super) fn verify_decisions(
         } else {
             let rows: String = store::select(py,&conn,
                 "SELECT to_json(COALESCE(string_agg(line,E'\\n' ORDER BY seq),''))::text FROM decision_rows",&[])?;
-            let missing = store::missing(&rows,&protected.log);
-            if !missing.is_empty() {
-                return Err(format!("decisions log lacks {}; commit the Keeper decision export before switching to log", missing.join(", ")));
+            let mismatches = store::missing(&rows,&protected.log);
+            if !mismatches.is_empty() {
+                return Err(format!("protected decisions log disagrees with Keeper rows for {}; commit the Keeper decision export before switching to log", mismatches.join(", ")));
             }
         }
         Ok(())

@@ -81,7 +81,7 @@ fn premise_scopes<'py>(
 ) -> Result<Object<'py>> {
     let key = py.text("_native_premise_scopes")?;
     let cached = inputs.method("get", &[&key])?;
-    if cached.truth()? {
+    if cached.value != py.module("builtins")?.attr("None")?.value {
         return Ok(cached);
     }
     let encoded: Value = with_connection(py, config, |conn| {

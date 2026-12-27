@@ -7,8 +7,7 @@ use std::{fs, path::PathBuf};
 #[derive(Clone, Copy)]
 pub(in crate::keeper_policy::refresh_preview) enum ProofMode {
     Import,
-    KeeperStartup,
-    LogStartup,
+    Startup,
 }
 
 /// A pinned protected blob and the facts needed to accept it.
@@ -36,7 +35,7 @@ pub(in crate::keeper_policy::refresh_preview) fn configured_origin(
     }
     let timing = py.module("plangraph.keeper.timing")?;
     let limit = timing.method("io_timeout", &[&adapter.attr("_read_timeout_s")?])?;
-    let startup = matches!(mode, ProofMode::KeeperStartup);
+    let startup = matches!(mode, ProofMode::Startup);
     let seconds = limit.decode_json::<f64>()?;
     within(py, &limit, |over| {
         let at = Beside::new(py, &adapter)?;
@@ -117,7 +116,7 @@ impl Beside<'_> {
         .transpose()
     }
 
-    /// Refuse a cache from another origin or a tracking ref moved since the recorded fetch.
+    /// Accept the remembered tip while tracking still preserves its history and log.
     fn cached_tip(&self, origin: &str) -> Result<Option<String>> {
         let Some(path) = self.cache_path()? else {
             return Ok(None);
@@ -131,7 +130,18 @@ impl Beside<'_> {
         if saved_origin != origin || !crate::land::chain::full_sha(head) {
             return Ok(None);
         }
-        Ok(self.tracks_tip(head)?.then(|| head.to_owned()))
+        let Some(tip) = self.tracking_tip()? else {
+            return Ok(None);
+        };
+        if tip != head
+            && (self
+                .git(&["merge-base", "--is-ancestor", head, &tip], 5.0)?
+                .is_none()
+                || !self.same_log(head, &tip)?)
+        {
+            return Ok(None);
+        }
+        Ok(Some(head.to_owned()))
     }
 
     /// Save the last fetched ref together with the effective origin it came from.
@@ -141,18 +151,26 @@ impl Beside<'_> {
             .ok_or("cannot locate protected decision fetch cache")?;
         let _lock =
             atomic::lock(&path).map_err(|_| "cannot lock protected decision fetch cache")?;
-        if self.tracks_tip(head)? {
+        if self.tracking_tip()?.as_deref() == Some(head) {
             atomic::write(&path, format!("{origin} {head}\n").as_bytes())
                 .map_err(|_| "cannot save protected decision fetch cache")?;
         }
         Ok(())
     }
 
-    /// Bind stored fallback proof to the clone's last fetched protected position.
-    fn tracks_tip(&self, head: &str) -> Result<bool> {
-        let Some(tip) = self.git(&["rev-parse", "--verify", TRACKING_MAIN], 5.0)? else {
+    /// Pin the tracking ref once so the ancestry and log checks use the same commit.
+    fn tracking_tip(&self) -> Result<Option<String>> {
+        self.git(&["rev-parse", "--verify", TRACKING_MAIN], 5.0)?
+            .map(|tip| self.py.decode(&tip).map(|tip| tip.trim_end().to_owned()))
+            .transpose()
+    }
+
+    /// Equal Git blob IDs establish byte equality without loading both large logs.
+    fn same_log(&self, saved: &str, tip: &str) -> Result<bool> {
+        let blob_id = |head| self.git(&["rev-parse", "--verify", &self.blob_spec(head)], 5.0);
+        let (Some(saved), Some(current)) = (blob_id(saved)?, blob_id(tip)?) else {
             return Ok(false);
         };
-        Ok(self.py.decode(&tip)?.trim_end() == head)
+        Ok(self.py.decode(&saved)? == self.py.decode(&current)?)
     }
 }

@@ -138,7 +138,7 @@ fn native_startup_refuses_a_ledger_missing_a_protected_row() {
     assert_eq!(keeper.json("decision_document", None)["document"], log);
 }
 
-/// A native merge preview leaves the live adapter and its commit fence registered once.
+/// A new row forces retries after merge preview, and a receipt-only move forces a retry too.
 #[test]
 fn a_row_written_during_a_request_repeats_it() {
     let log = format!("{HEADER}| D-15 | demo | Approve demo:A. | fixture | |\n");

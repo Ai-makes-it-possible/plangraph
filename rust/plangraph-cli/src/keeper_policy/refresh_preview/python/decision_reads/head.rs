@@ -311,8 +311,12 @@ impl<'py> Beside<'py> {
 
     /// Read the configured log byte for byte at the pinned commit.
     fn blob(&self, head: &str) -> Result<Option<Object<'py>>> {
-        let blob = format!("{head}:./{}", self.name);
-        self.git(&["cat-file", "blob", &blob], 30.0)
+        self.git(&["cat-file", "blob", &self.blob_spec(head)], 30.0)
+    }
+
+    /// Address the configured log relative to Git's working directory.
+    fn blob_spec(&self, head: &str) -> String {
+        format!("{head}:./{}", self.name)
     }
 }
 

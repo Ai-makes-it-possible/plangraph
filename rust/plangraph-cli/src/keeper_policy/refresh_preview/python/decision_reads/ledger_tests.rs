@@ -148,4 +148,23 @@ fn premise_inputs_share_authority_without_sharing_project_effects() {
             .unwrap(),
         1
     );
+
+    cursor
+        .attr("fetchone")
+        .unwrap()
+        .set(
+            "return_value",
+            &py.arguments(&[&py.text("[]").unwrap()]).unwrap(),
+        )
+        .unwrap();
+    open.method("reset_mock", &[]).unwrap();
+    let inputs = py.dict().unwrap();
+    for _ in 0..2 {
+        let scopes: Value = premise_scopes(&py, &config, &inputs)
+            .unwrap()
+            .decode_json()
+            .unwrap();
+        assert_eq!(scopes, json!([]));
+    }
+    open.method("assert_called_once", &[]).unwrap();
 }

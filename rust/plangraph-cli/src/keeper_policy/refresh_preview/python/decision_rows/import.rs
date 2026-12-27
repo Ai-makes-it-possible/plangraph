@@ -124,6 +124,9 @@ pub(super) unsafe extern "C" fn receive(config: Raw, args: Raw) -> Raw {
                 Ok(None)
             }
         })?;
+        if reply.is_none() {
+            return Ok(None);
+        }
         let Some(prepared) = prepared else {
             return Ok(reply);
         };

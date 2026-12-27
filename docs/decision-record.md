@@ -112,16 +112,22 @@ OmniRoute accepts a Keeper decision ID only from the router or protected log his
 Keeper startup compares every byte of the protected log and the receipt digest
 with the document reconstructed through the receipt's saved sequence. Later Keeper
 rows appear in the live document. During an origin outage, startup verifies the
-last fetched tip for that origin and logs the commit, receipt and comparison.
-Keep the log-edit refusal active for the entire switch.
+remembered tip for that origin. The tracking ref must still point to that commit
+or a descendant with identical log bytes. Keeper-source startup logs the
+remembered commit, receipt and comparison. Protected fetches require Git 2.41
+or newer for `git fetch --porcelain`. Keep the log-edit refusal active for the
+entire switch.
 
 To return to Git, pause decision writers and drain each shadow collector through
 the exported sequence. Remove the log-edit refusal and land the full Keeper export
 on protected main. Record its commit and sequence in each client's
 `[keeper.decision_rollback]` table with `commit` and `seq`, then fetch that commit
 into each collector's tracking ref. Compare the protected log with the export and
-set the Keeper and clients to `log`. Run one collector scan before downgrading to
-a binary that expects Git bookmarks.
+set the Keeper and clients to `log`. A Keeper restarting on the log source with
+ledger rows needs a reachable origin or the remembered proof described above.
+Run one collector scan before downgrading to a binary that expects Git bookmarks.
+Remove `decision_source` and the `[keeper.decision_rollback]` table from each
+`site.toml` before starting an older program that predates those settings.
 
 Carry-forward keeps the full base and each saved row. If an import refuses
 changed bytes, keep the source on `log` and pause writes during repair. List each

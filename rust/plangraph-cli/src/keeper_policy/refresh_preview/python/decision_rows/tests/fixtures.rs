@@ -136,3 +136,81 @@ pub(super) fn publish(
         "commit_sha":head,"next_id":9001}),
     )
 }
+
+use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
+
+/// A failed COMMIT returns the original exception before reading protected main.
+#[test]
+fn failed_prepare_commit_leaves_the_exception_and_skips_git() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "failed_prepare_commit_leaves_the_exception_and_skips_git",
+    ) else {
+        return;
+    };
+    let log = "| D-42 | demo | Prepared decision. | fixture | |\n";
+    let mock = py.module("unittest.mock").unwrap();
+    let store = mock.method("MagicMock", &[]).unwrap();
+    let write = store.attr("_write").unwrap();
+    let manager = mock.method("MagicMock", &[]).unwrap();
+    write.set("return_value", &manager).unwrap();
+    let exit = manager.attr("__exit__").unwrap();
+    let builtins = py.module("builtins").unwrap();
+    let failure = builtins
+        .method(
+            "RuntimeError",
+            &[&py.text("fixture commit rejected").unwrap()],
+        )
+        .unwrap();
+    exit.set("side_effect", &failure).unwrap();
+    let execute = store.attr("conn").unwrap().attr("execute").unwrap();
+    let cursor = execute.attr("return_value").unwrap();
+    let rows = json!([
+        ["true"],
+        [json!(log).to_string()],
+        [json!({"import_id": null, "seq": 0}).to_string()]
+    ]);
+    cursor
+        .attr("fetchone")
+        .unwrap()
+        .set("side_effect", &py.json(&rows).unwrap())
+        .unwrap();
+    let principal = py
+        .module("types")
+        .unwrap()
+        .attr("SimpleNamespace")
+        .unwrap()
+        .call(
+            &[],
+            &[
+                ("role", &py.text("router").unwrap()),
+                ("name", &py.text("fixture-router").unwrap()),
+                ("projects", &py.json(&json!([])).unwrap()),
+            ],
+        )
+        .unwrap();
+    let outside = mock.method("Mock", &[]).unwrap();
+    py.module("plangraph.keeper.timing")
+        .unwrap()
+        .set("outside_request_lock", &outside)
+        .unwrap();
+    let request = py
+        .json(&json!({
+            "commit_sha": "a".repeat(40), "blob_sha256": digest(log.as_bytes()),
+            "parts": 1, "next_id": 43
+        }))
+        .unwrap();
+    let none = builtins.attr("None").unwrap();
+    let receive = py.scoped_callable(&super::super::IMPORT, &none).unwrap();
+    assert!(receive
+        .call_preserving_error(&[&store, &principal, &request], || Ok(()))
+        .unwrap()
+        .is_none());
+    let (_, error, _) = py.take_exception().unwrap();
+    let message = builtins.method("str", &[&error]).unwrap();
+    assert_eq!(py.decode(&message).unwrap(), "fixture commit rejected");
+    exit.method("assert_called_once_with", &[&none, &none, &none])
+        .unwrap();
+    write.method("assert_called_once", &[]).unwrap();
+    outside.method("assert_not_called", &[]).unwrap();
+}

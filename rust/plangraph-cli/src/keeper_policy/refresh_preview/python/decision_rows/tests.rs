@@ -319,6 +319,10 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
     }
     commit(&repo, &exported);
     verify_decisions(&py, &config).unwrap();
+    let offline = temp.path().join("offline");
+    fs::rename(&remote, &offline).unwrap();
+    verify_decisions(&py, &config).unwrap();
+    fs::rename(&offline, &remote).unwrap();
     let returned = exported.replacen(
         HEADER,
         &format!("{HEADER}| D-9004b | demo | historical letter ID |\n| D-9004 | demo | second Git row |\n| D-9003 | demo | first Git row |\n"),
