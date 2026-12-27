@@ -1,8 +1,13 @@
 //! Adapt the native writer and review seat to the saved batch runner.
 #[path = "native_batch_review.rs"]
 mod batch_review;
+#[cfg(all(test, unix))]
+#[path = "native_batch_chain_tests.rs"]
+mod chain_tests;
 #[path = "native_batch_steps_replay.rs"]
 mod replay;
+#[path = "native_batch_write.rs"]
+mod write_receipt;
 
 use super::{
     batch_services::Services,
@@ -348,6 +353,7 @@ impl StepActions for Actions {
         self.worktree_with_disk(claim, base, Host::disk_free)
     }
 
+    /// Save the committed head of the first native writer turn.
     fn write(&mut self, worktree: &str, _: &str) -> Result<Write, String> {
         self.renew()?;
         let base = self.services.base.clone();
@@ -359,6 +365,7 @@ impl StepActions for Actions {
         let skill = self.host.skill(crate::role_header::skill_name(&brief)).ok();
         let prompt = crate::role_header::compose("codex", &brief, skill.as_deref());
         let (session, head) = self.turn(None, &prompt)?;
+        self.save_written_head(&head, "write")?;
         Ok(Write { head, session })
     }
 
@@ -366,7 +373,7 @@ impl StepActions for Actions {
     fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String> {
         self.renew()?;
         self.clean_head(Some(head))?;
-        let basis = self
+        let mut basis = self
             .host
             .prepare_review(head)?
             .ok_or("native review basis unavailable")?;
@@ -377,19 +384,30 @@ impl StepActions for Actions {
         {
             return Err("native review basis differs from the active batch".into());
         }
+        // One batch vote covers the entire admitted range, including after a fix.
+        if basis.diff_base != basis.base
+            && !pg_worker_core::review_split::needs_review_parts(&self.host.cwd, &basis.base, head)?
+        {
+            basis.diff_base.clone_from(&basis.base);
+        }
         let checked = self.host.fast_checks(head);
         // A check program that ran and failed has ended too: the writer is no longer unbuilt.
         if self.host.check_ended(head) {
             self.record["first_check_ended"] = json!(true);
             self.host.save(&self.record)?;
         }
-        checked?;
+        if let Err(reason) = checked {
+            self.save_failed_checks(head, json!(basis))
+                .map_err(|error| format!("{reason}\nwrite receipt: {error}"))?;
+            return Err(reason);
+        }
         let stamp = self.stamp(head, None)?;
         self.record["review_base"] = json!(basis);
         self.record["final_head"] = json!(head);
         self.record["fast_checks"] = json!({"head":head,"status":"passed","review_base":basis});
         stage::reached(&mut self.record, stage::Reached::GatesPassed, head);
         self.host.save(&self.record)?;
+        self.save_checked_head(head, self.record["review_base"].clone(), &stamp)?;
         Ok(FastChecks { stamp })
     }
 
@@ -419,6 +437,7 @@ impl StepActions for Actions {
         self.host.save(&self.record)
     }
 
+    /// Save the new committed head after applying the previous review's findings.
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String> {
         self.renew()?;
         native_writer::verify_round_head(&mut self.host, &self.record, session, head)
@@ -446,6 +465,7 @@ impl StepActions for Actions {
         if fixed == head {
             return Err("fix left the batch head unchanged".into());
         }
+        self.save_written_head(&fixed, "fix")?;
         Ok(Fix { head: fixed })
     }
 
@@ -845,7 +865,22 @@ pub(in crate::native_writer_host) mod tests {
         let written = actions.write(&repo_text, &brief.to_string_lossy()).unwrap();
         let (head1, session) = (written.head, written.session);
         assert_eq!(session, SESSION);
+        let read_write = |head: &str, state: &str, attempt: u64| {
+            use pg_worker_core::run::chain_record::{read_bound, Write};
+            let saved = read_bound::<Write>(root.path(), "run-fixture", None)
+                .unwrap()
+                .expect("native action did not publish write.json");
+            assert_eq!(saved.detail.head, head);
+            assert_eq!(saved.common.state, state);
+            assert_eq!(saved.common.attempt, attempt);
+            saved.detail
+        };
+        assert_eq!(read_write(&head1, "saved", 1).saved_step, "write");
         let checks = actions.fast_checks(&head1).unwrap();
+        let checked = read_write(&head1, "checked", 2);
+        assert_eq!(checked.check_stamp, checks.stamp);
+        assert_eq!(checked.basis["diff_base"], base);
+        assert!(!checked.gates.is_empty());
         let review = actions.review(&head1, &checks.stamp).unwrap();
         assert!(matches!(review.verdict, Verdict::RequestChanges));
         // The first review reported a changed basis; the retry re-ran fast checks and reviewed again.
@@ -857,6 +892,7 @@ pub(in crate::native_writer_host) mod tests {
         let fixed = actions.fix(&head1, &session, &review.review).unwrap();
         let head2 = fixed.head;
         assert_ne!(head2, head1);
+        assert_eq!(read_write(&head2, "saved", 3).saved_step, "fix");
 
         let saved: BatchSteps = serde_json::from_value(json!({
             "version":1,"repo":"demo/repo","batch_key":"fixture",
@@ -897,6 +933,7 @@ pub(in crate::native_writer_host) mod tests {
         resumed.restore(&saved).unwrap();
         assert_eq!(resumed.record["session_id"], SESSION);
         let checks = resumed.fast_checks(&head2).unwrap();
+        assert_eq!(read_write(&head2, "checked", 4).basis["diff_base"], base);
         let accepted = resumed.review(&head2, &checks.stamp).unwrap();
         assert!(matches!(accepted.verdict, Verdict::Accept));
         assert_eq!(accepted.review, "run-review2");

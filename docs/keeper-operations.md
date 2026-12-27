@@ -201,6 +201,11 @@ The landing, launch and placement adopters name the receipt model's verbs in
 
 ### Seat verdict receipts
 
+Keeper binds a batch review citation to the named seat in the writer-owned vote.
+Each accepted seat carries its serving provenance. Cards that require a witnessed
+seat reject CLI-reported identities, and votes without serving provenance supply
+no Keeper evidence.
+
 The spawner registers the item, claim epoch, review round, verified head, and seat run before
 launch. The reviewer binds its boolean verdict and reason once. Direct delivery and replay
 both check the admission and the payload inside the verdict transaction. The original
@@ -880,6 +885,7 @@ checkout's `origin/main`.
 Keeper. It accepts a JSON request with the state directory, cited run IDs, item
 key and allowed head. The response lists accepted seat witnesses for that item
 and head, is empty when evidence cannot count, or is null for legacy citations.
+Train review requests require a seat citation and credit only that run ID.
 
 The Rust merge-refresh service accepts a `part_review_reconciliation` config
 object with `dispatcher` and `proof_root`. Use a project-scoped spawner

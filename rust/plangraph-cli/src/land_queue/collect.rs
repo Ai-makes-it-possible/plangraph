@@ -81,7 +81,7 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
         &mut unread,
         ctx.home,
         "run-records",
-        votes::read(ctx.home, ctx.slug),
+        votes::read(&ctx.home.join(".local/state/plangraph"), ctx.slug),
     );
     let order = source(&mut unread, ctx.home, "order-file", pace::order(ctx.home));
     let answer = (world.main)();
@@ -209,17 +209,11 @@ fn work(
     read: &Read,
     body: &str,
 ) -> Result<Work, String> {
-    let reviews = sources.records.reviews.get(&read.head);
     let votes = if read.reviewed(&sources.records) {
         let writers: BTreeSet<String> = answers.get(read.check("writers"))?;
-        let reviews = reviews.map(Vec::as_slice).unwrap_or_default();
-        let chain = BTreeSet::new();
-        let approval = if sources.records.chain_heads.contains(&read.head) {
-            &chain
-        } else {
-            &read.approval
-        };
-        votes::count(reviews, approval, &writers, canonical)
+        sources
+            .records
+            .for_head(&read.head, &read.approval, &writers, canonical)?
     } else {
         Default::default()
     };

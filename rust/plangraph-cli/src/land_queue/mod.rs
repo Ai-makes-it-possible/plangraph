@@ -24,6 +24,8 @@ mod stops_tests;
 #[cfg(all(test, unix))]
 mod tests;
 mod votes;
+pub use judge::Votes;
+pub use votes::{read as read_review_records, Records as ReviewRecords};
 
 use crate::{
     ci_watch::github::{self, Gh, Github},

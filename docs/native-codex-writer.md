@@ -44,14 +44,16 @@ reservation. Stale base refusals show the refresh command
 
 ## Saved batch review
 
-For a batch head that fits one review, `pg-spawnd batch-steps` verifies
-`chain/write.json` against the admitted repository, ordered item roster, head
-and green check stamp. It asks for one reviewer outside all writer families.
-Set `required_review_pair` on the admitted card to request a pair. Heads that
-need a split use the existing split dispatch.
+`pg-spawnd batch-steps` saves the committed head of each write or fix in
+`chain/write.json`. Each check attempt adds its basis and gate results. A successful
+check also records its green stamp. For single-scope review, the checked
+range starts at the admitted base on every round. The review verifies the exact
+head, roster and stamp before asking for a reviewer outside all writer families.
+`required_review_pair` takes precedence over a `review_leg` pin. Heads that need
+a split use the existing split dispatch.
 
 The writer's `chain/vote.json` records the covered range, seat identity, verdict,
-finding counts and any guarded-path declaration. An unavailable seat or changed
+finding counts, serving provenance and any guarded-path declaration. An unavailable seat or changed
 base leaves an outcome of `waiting` with a reason and next try. The next
 `batch-steps` invocation starts from the saved review checkpoint and checks for
 the existing pending seat before dispatching.
