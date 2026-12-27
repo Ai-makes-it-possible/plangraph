@@ -258,7 +258,7 @@ fn review_apply_pass_clears_idle_outer_drive_target() {
     }
 }
 
-/// The apply pass uses live proc evidence from the fixture to keep busy output and remove idle output.
+/// An apply pass reports unreadable owners and reclaims output with complete idle evidence.
 #[test]
 #[serial_test::serial(live_hygiene_inventory)]
 fn review_real_proc_pass_clears_idle_outer_drive_target() {
@@ -269,27 +269,28 @@ fn review_real_proc_pass_clears_idle_outer_drive_target() {
     };
     let (fixture, mut command, target) = outer_drive_apply_fixture(mount, output.path());
     let home = fixture.path();
-    let mut apply = || {
-        let artifact = fs::File::open(target.join("artifact")).unwrap();
-        set_command_reader(&mut command, home);
-        let busy = support::successful_report(&support::capture(&mut command));
-        assert!(target.is_dir(), "{busy:?}");
-        assert!(!removed_under_outer_pressure(&busy), "{busy:?}");
-
-        drop(artifact);
-        set_command_reader(&mut command, home);
-        let idle = support::successful_report(&support::capture(&mut command));
-        assert!(!target.exists(), "{idle:?}");
-        assert!(removed_under_outer_pressure(&idle), "{idle:?}");
-    };
     // SAFETY: geteuid has no preconditions.
-    if unsafe { libc::geteuid() } == 0 {
-        apply();
-    } else {
-        let witness = home.join("unreadable-process");
-        fs::write(&witness, "").unwrap();
-        support::with_unreadable_proc(CARGO_FIXTURE, &witness, |_| apply());
+    if unsafe { libc::geteuid() } != 0 {
+        support::with_unreadable_proc(CARGO_FIXTURE, &target.join("artifact"), |pid| {
+            let report = support::successful_report(&support::capture(&mut command));
+            assert_eq!(report["dry_run"], false, "{report:?}");
+            assert_eq!(report["unreadable_processes"][pid.to_string()], "cargo");
+            assert!(target.join("artifact").is_file(), "{report:?}");
+            assert!(!removed_under_outer_pressure(&report), "{report:?}");
+        });
     }
+
+    let artifact = fs::File::open(target.join("artifact")).unwrap();
+    set_command_reader(&mut command, home);
+    let busy = support::successful_report(&support::capture(&mut command));
+    assert!(target.is_dir(), "{busy:?}");
+    assert!(!removed_under_outer_pressure(&busy), "{busy:?}");
+
+    drop(artifact);
+    set_command_reader(&mut command, home);
+    let idle = support::successful_report(&support::capture(&mut command));
+    assert!(!target.exists(), "{idle:?}");
+    assert!(removed_under_outer_pressure(&idle), "{idle:?}");
 }
 
 /// Check that pressure reclamation was the stage which removed the target.

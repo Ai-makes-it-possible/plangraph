@@ -60,7 +60,13 @@ fn drive_pressure_handoff_and_final_samples_follow_cleanup() {
     configure_drive(&home, &repo, mount);
     let pins = fixture.path().join("pins.json");
     fs::write(&pins, "[]").unwrap();
-    for case in ["native", "parked", "floor_met", "pressure_refused"] {
+    for case in [
+        "native",
+        "parked",
+        "floor_met",
+        "pressure_refused",
+        "owner_unreadable",
+    ] {
         let root = tempfile::tempdir_in(mounted.path()).unwrap();
         let tree = root.path().join("checkout");
         support::git(
@@ -71,7 +77,7 @@ fn drive_pressure_handoff_and_final_samples_follow_cleanup() {
         let pressure = root.path().join("pressure-target");
         let (shared, parked_artifact) = match case {
             "parked" => (vec![ordinary.clone()], Some(park(&ordinary))),
-            "pressure_refused" => (vec![ordinary.clone()], None),
+            "pressure_refused" | "owner_unreadable" => (vec![ordinary.clone()], None),
             "floor_met" => {
                 fs::create_dir(&pressure).unwrap();
                 fs::write(pressure.join("artifact"), [0x5a; 16384]).unwrap();
@@ -109,10 +115,15 @@ fn drive_pressure_handoff_and_final_samples_follow_cleanup() {
                 &Budget::new(Instant::now(), &Instant::now),
                 Duration::ZERO,
                 |_| {
-                    if case == "pressure_refused" {
+                    if matches!(case, "pressure_refused" | "owner_unreadable") {
+                        let (complete, name) = if case == "owner_unreadable" {
+                            (false, "cargo")
+                        } else {
+                            (true, "ssh-agent")
+                        };
                         let inventory = serde_json::json!({
                             "version": 1, "cwds": [b"/"], "open_paths": [], "cargo_targets": [],
-                            "own_processes_complete": true, "unreadable_processes": {"17": "ssh-agent"},
+                            "own_processes_complete": complete, "unreadable_processes": {"17": name},
                         });
                         HygieneInventory::decode(inventory.to_string().as_bytes())
                     } else {
@@ -161,7 +172,7 @@ fn drive_pressure_handoff_and_final_samples_follow_cleanup() {
             );
         }
         let mut report = run("--apply");
-        if case == "pressure_refused" {
+        if matches!(case, "pressure_refused" | "owner_unreadable") {
             assert!(
                 report
                     .summary
@@ -170,15 +181,28 @@ fn drive_pressure_handoff_and_final_samples_follow_cleanup() {
                     .any(|row| { row.contains("pressure cleanup: process_inventory_unreadable") }),
                 "{report:?}"
             );
-            assert!(!ordinary.join("debug/output").exists(), "{report:?}");
+            assert_eq!(
+                ordinary.join("debug/output").exists(),
+                case == "owner_unreadable",
+                "{report:?}"
+            );
         }
-        assert_eq!(ordinary.exists(), case == "floor_met", "{case}: {report:?}");
+        assert_eq!(
+            ordinary.exists(),
+            matches!(case, "floor_met" | "owner_unreadable"),
+            "{case}: {report:?}"
+        );
         assert!(!pressure.exists(), "{case}: {report:?}");
         assert!(
             parked_artifact.is_none_or(|path| !path.exists()),
             "{case}: {report:?}"
         );
         let device = mount.metadata().unwrap().dev();
+        if case == "owner_unreadable" {
+            assert_eq!(report.devices[&device].end_free_bytes, Some(GIB / 2));
+            assert_eq!(report.outer_drives[0].end_free_bytes, Some(GIB / 2));
+            continue;
+        }
         assert_eq!(
             report.devices[&device].end_free_bytes,
             Some(3 * GIB),

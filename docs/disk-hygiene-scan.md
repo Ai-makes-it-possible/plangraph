@@ -69,14 +69,17 @@ Untouched targets stay eligible for ordinary cleanup and pool-cap checks,
 including replacements at the original names of recovered parked targets and
 owned build artifacts whose enclosing target failed pressure-specific checks.
 Ordinary cleanup applies its own process and ownership checks to those artifacts.
+When pressure cleanup reports incomplete cleanup-account process evidence for a
+target, ordinary reclamation also keeps that target and its artifacts for the pass.
 Ordinary cleanup uses fresh inner free-space readings after pressure cleanup.
 If a configured shared target is a symlink, cleanup frees the parked files
 before creating an empty destination. A failed allocation leaves a receipt
 and the parked directory for a retry.
 
-The drive-pressure apply fixture scans its own live proc entry through the same
-inventory scanner. It checks that an open artifact keeps its target and that
-closing the descriptor allows the next apply pass to remove the target.
+The drive-pressure apply fixture checks that the default scanner reports an
+unreadable child holding an artifact. With process evidence scoped to the
+fixture, it also checks that an open artifact keeps its target and that closing
+the descriptor allows removal.
 
 Each action records the folder, allocated bytes, reason, and outer-drive space
 before and after. A `partially-removed` action credits successful unlinks when
@@ -85,7 +88,8 @@ and the pass total counts it once. A preview accounts for the parked path and
 its replacement separately. After cleanup, both filesystems are sampled again
 for the receipt and pressure alerts. Final outer probes run independently within
 a shared window of up to three seconds, capped at half the watchdog grace after
-the cleanup deadline. Each failed final probe queues its own alert, and the
+the cleanup deadline. Each worker timestamps its own reading as it is taken.
+Each failed final probe queues its own alert, and the
 journal summary names the affected mounts. The receipt marks a timeout with
 `drive_size_not_sampled` and lists any retained reading and its Unix timestamp
 in `outer_drive_probe_failures`. A timeout leaves the cleanup result intact.

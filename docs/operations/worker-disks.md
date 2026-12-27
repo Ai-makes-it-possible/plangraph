@@ -161,8 +161,10 @@ folders only for pools at or below a configured mount and reports a parking faul
 against its pool while continuing discovery. Interrupted deletion and failed
 link repair preserve the credit for successful unlinks. Ordinary cleanup starts
 with fresh inner-device readings and can reconsider targets that failed
-pressure-specific checks. Final outer-drive reads run independently under one
-deadline. The receipt raises an alarm and names each mount that timed out, and
+pressure-specific checks. A target stays protected when the cleanup account's
+process evidence for it is incomplete. Final outer-drive reads run independently
+under one deadline, with timestamps taken by the workers as they read each
+volume. The receipt raises an alarm and names each mount that timed out, and
 any earlier valid reading for that mount still informs its free-space alert.
 
 ### Build admission holds

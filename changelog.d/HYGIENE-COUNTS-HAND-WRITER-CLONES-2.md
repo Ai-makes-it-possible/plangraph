@@ -10,4 +10,4 @@
 - Final outer-drive probes run independently within the receipt deadline. A timeout raises an alarm and retains the last reading without masking zero cleanup progress. Ordinary cleanup can reconsider targets refused by pressure-only checks.
 - Final outer-drive samples share one deadline so slow drives are marked as unsampled in the normal disk hygiene receipt.
 - Failed final outer-drive probes queue per-mount alerts and name the mounts in the journal summary. Timeouts preserve the last successful reading and its timestamp as historical data.
-- The outer-drive apply test reads the fixture's live process references and verifies that closing the last descriptor allows idle output removal.
+- Ordinary reclamation keeps a pressure target when the cleanup account's process evidence is incomplete. Final outer-drive probes timestamp readings in their workers. The apply fixture asserts that the default scanner reports its unreadable child and verifies that closing the last visible descriptor allows idle output removal with complete evidence.

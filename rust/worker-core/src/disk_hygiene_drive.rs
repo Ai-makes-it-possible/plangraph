@@ -93,8 +93,8 @@ fn candidate(original: &Path, path: &Path, drive: &DriveLimits) -> io::Result<Ca
 /// Require complete local process evidence and honor all visible references to the output.
 fn require_idle(rows: HygieneInventory, path: &Path, protected: &Cell<bool>) -> io::Result<()> {
     if let Some(reason) = rows.pressure_block(path) {
-        // A known reference protects this target in ordinary cleanup as well.
-        protected.set(reason == "busy" || rows.blocks(path));
+        // Carry missing owner evidence and visible references into ordinary cleanup.
+        protected.set(rows.own_processes_complete != Some(true) || rows.blocks(path));
         return Err(io::Error::other(reason));
     }
     Ok(())

@@ -15,7 +15,7 @@ use std::{
         Arc,
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 const SPACE_PROBE_FOR: Duration = Duration::from_secs(3);
@@ -26,6 +26,13 @@ pub struct DriveLimits {
     pub(super) backing: Option<PathBuf>,
     pub(super) alarm: Option<u64>,
     pub(super) cleanup: Option<u64>,
+}
+
+/// Free space observed on the outer volume of a verified inner device.
+struct VolumeReading {
+    device: u64,
+    free: u64,
+    observed_at: u64,
 }
 
 /// Select only local profile drives with opt-in limits.
@@ -125,22 +132,22 @@ pub fn sample_final(
 
 impl DriveLimits {
     /// Record a final reading or mark the earlier sample as historical after a timeout.
-    fn record_final(&self, report: &mut HygieneReport, measured: io::Result<(u64, u64)>) {
+    fn record_final(&self, report: &mut HygieneReport, measured: io::Result<VolumeReading>) {
         let row = report
             .outer_drives
             .iter_mut()
             .find(|row| row.mount == self.mount);
-        let measured = measured.and_then(|(device, free)| {
-            if row.as_ref().is_some_and(|row| device != row.device) {
+        let measured = measured.and_then(|reading| {
+            if row.as_ref().is_some_and(|row| reading.device != row.device) {
                 return Err(io::Error::other("configured drive changed during cleanup"));
             }
-            Ok((device, free))
+            Ok(reading)
         });
-        let (row, free) = match (row, measured) {
-            (Some(row), Ok((_, free))) => (row, free),
-            (None, Ok((device, free))) => {
-                let row = Device::new(device, self.mount.clone(), None, self.thresholds());
-                (report.outer_drives.push_mut(row), free)
+        let (row, reading) = match (row, measured) {
+            (Some(row), Ok(reading)) => (row, reading),
+            (None, Ok(reading)) => {
+                let row = Device::new(reading.device, self.mount.clone(), None, self.thresholds());
+                (report.outer_drives.push_mut(row), reading)
             }
             (row, Err(error)) => {
                 let timed_out = error.kind() == io::ErrorKind::TimedOut;
@@ -161,7 +168,7 @@ impl DriveLimits {
                 return;
             }
         };
-        row.observe_now(free);
+        row.observe(Some(reading.free), reading.observed_at);
     }
 
     /// Identity of the configured inner mount which bounds owned build directories.
@@ -183,15 +190,15 @@ impl DriveLimits {
         end: Instant,
         sample: &dyn Fn(&Path) -> io::Result<u64>,
     ) -> io::Result<u64> {
-        self.sample_volume(end, sample).map(|(_, free)| free)
+        self.sample_volume(end, sample).map(|reading| reading.free)
     }
 
-    /// Pair the reading with the verified identity of the inner mount.
+    /// Timestamp the space reading before checking the inner mount's identity again.
     fn sample_volume(
         &self,
         end: Instant,
         sample: &dyn Fn(&Path) -> io::Result<u64>,
-    ) -> io::Result<(u64, u64)> {
+    ) -> io::Result<VolumeReading> {
         in_time(Some(end))?;
         let device = self.device()?;
         let backing = self
@@ -200,13 +207,18 @@ impl DriveLimits {
             .map(|path| outer_file(path, end))
             .transpose()?;
         let free = read_space(&self.mount, backing.as_deref(), end, sample)?;
+        let observed_at = UNIX_EPOCH.elapsed().unwrap_or_default().as_secs();
         if self.device()? != device {
             return Err(io::Error::other(
                 "configured drive changed during measurement",
             ));
         }
         in_time(Some(end))?;
-        Ok((device, free))
+        Ok(VolumeReading {
+            device,
+            free,
+            observed_at,
+        })
     }
 
     /// Tell the sampler whether this setting needs a real hygiene pass, including on errors.
@@ -349,10 +361,11 @@ mod tests {
         inner.end_free_bytes = Some(4);
         report.devices.insert(device, inner);
 
+        let before = UNIX_EPOCH.elapsed().unwrap().as_secs();
         sample_final(
             &drives,
             &mut report,
-            Instant::now() + Duration::from_secs(1),
+            Instant::now() + Duration::from_secs(2),
             |path| match path.to_str().unwrap() {
                 "/dev" => {
                     thread::sleep(SPACE_PROBE_FOR + Duration::from_secs(1));
@@ -366,6 +379,7 @@ mod tests {
                 mount => panic!("unexpected mount {mount}"),
             },
         );
+        let after = UNIX_EPOCH.elapsed().unwrap().as_secs();
         for (drive, free) in [(middle, Some(31)), (fast, Some(43)), (slow, None)] {
             let row = report
                 .outer_drives
@@ -395,5 +409,18 @@ mod tests {
             report.summary.error.as_deref(),
             Some("disk hygiene zero progress on /dev")
         );
+        for drive in [middle, fast] {
+            let row = report
+                .outer_drives
+                .iter_mut()
+                .find(|row| row.mount == drive.mount)
+                .unwrap();
+            let (_, observed_at) = row.take_observation().unwrap();
+            assert!(
+                (before..after).contains(&observed_at),
+                "{}: {observed_at} must precede collection at {after}",
+                drive.mount.display()
+            );
+        }
     }
 }
