@@ -60,6 +60,7 @@ pub(super) fn fixture_host(dir: &tempfile::TempDir) -> (Host, PathBuf, PathBuf) 
     (host, repo, worktree)
 }
 
+#[cfg(unix)]
 #[test]
 /// A turn starts with an empty hook receipt and can end successfully after a last refusal.
 fn commit_refusal_belongs_to_the_turn_that_wrote_it() {
