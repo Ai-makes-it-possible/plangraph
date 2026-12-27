@@ -171,7 +171,7 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     let (request, request_digest) =
         crate::native_writer_scope::read_request(Path::new(request_path))?;
     #[cfg(target_os = "linux")]
-    if request["card"]["admission_run_id"].is_string() {
+    if super::launch_claim::registered(&request["card"]) {
         return super::batch_steps::start_registered(&request, Path::new(request_path));
     }
     let record_path = PathBuf::from(

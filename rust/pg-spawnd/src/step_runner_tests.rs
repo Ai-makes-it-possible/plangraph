@@ -575,7 +575,9 @@ fn shell_steps_create_the_worktree_check_the_exact_head_and_push_a_draft_pr() {
         "the stamp is the review gate's receipt"
     );
     assert!(Path::new(&checked.stamp).is_file());
-    let pushed = steps.push(&head, &checked.stamp).unwrap();
+    let pushed = steps
+        .push_checked(&head, &checked.stamp, || Ok(()))
+        .unwrap();
     assert_eq!(pushed.pr, 42);
     let log = steps.runner.log.join("\n");
     let designated = pg_worker_core::fast_check_stamp::receipt_ref_for("lane/x");
@@ -623,7 +625,11 @@ fn a_stale_head_a_dirty_tree_or_a_failing_check_leaves_no_stamp_and_blocks_the_p
     assert!(red.fast_checks(HEAD).is_err());
     let stamp = stamp_of(&red, HEAD);
     assert!(!stamp.exists());
-    let err = red.push(HEAD, &stamp.to_string_lossy()).unwrap_err();
+    let err = red
+        .push_checked(HEAD, &stamp.to_string_lossy(), || {
+            panic!("red checks cannot reach publication")
+        })
+        .unwrap_err();
     assert!(err.contains("no fast-checks stamp"));
     assert!(red.runner.log.iter().all(|line| !line.contains("push")));
 }

@@ -1,6 +1,6 @@
 //! Acquire a batch's claim on the placed host before registering or opening the writer.
 use self::pending::PendingClaim;
-use super::batch_services::{Grant, Services};
+use super::batch_services::{launch_owned, Grant, Services};
 use crate::{errors::ToolError, lane_admit::AdmissionDeadline, placement::Args};
 use pg_worker_core::{
     lockfile,
@@ -19,6 +19,11 @@ use std::{
 
 const CLAIM_LIMIT: Duration = Duration::from_secs(10 * 60);
 
+/// Read the launcher binding that only registration can set.
+pub(crate) fn registered(card: &Value) -> bool {
+    card["admission_run_id"].is_string()
+}
+
 /// Admit the roster and claim its epochs while registration holds the per-batch lock.
 pub(crate) fn admit(
     state: &Path,
@@ -29,26 +34,30 @@ pub(crate) fn admit(
     let run = args["registration_run_id"]
         .as_str()
         .ok_or("missing launch run id")?;
-    let batch = batch_id(&args["card"], run)?;
+    let prompt = args["prompt"].as_str().ok_or("missing batch prompt")?;
+    let launch = LaunchKey::from_request(&args["card"], prompt)?;
     let keys = pg_worker_core::writer_batch_input::card_keys(&args["card"], None)?;
-    let items = pg_spawnd::lane_guard::launch_keys(
-        args["prompt"].as_str().ok_or("missing batch prompt")?,
-        &keys,
-    )?;
-    pending::recover_batch(state, batch, deadline.work)?;
+    let items = pg_spawnd::lane_guard::launch_keys(prompt, &keys)?;
+    if items.len() != 1 {
+        return Err("batch-steps requires exactly one item".into());
+    }
+    pending::recover_batch(state, &launch, deadline.end)?;
+    if Instant::now() >= deadline.work {
+        return Err(pg_spawnd::lane_launch::ADMISSION_TIMEOUT.into());
+    }
     let (receipt, admitted) = with_admission(
         state,
-        batch,
+        &launch,
         || {
             let admitted =
                 check(state, args, deadline.work).map_err(crate::lane_admit::admission_message)?;
             if admitted["card"]["item_keys"] != json!(items) {
                 return Err("launcher roster changed during claim admission".into());
             }
-            let receipt = start(state, &admitted["card"], batch, run, &items, deadline)?;
+            let receipt = start(state, &admitted["card"], &launch, run, &items, deadline)?;
             Ok((receipt, admitted))
         },
-        |saved| replayable(state, saved, &args["card"], &items, deadline.work),
+        |saved| replayable(state, saved, &args["card"], &items, deadline.end),
     )?;
     let mut result = admitted.ok_or("batch registered during lane admission")?;
     let card = result.get_mut("card").expect("batch card");
@@ -56,43 +65,69 @@ pub(crate) fn admit(
     Ok(result)
 }
 
-/// Validate an explicit batch ID or use the requested run ID as the implicit batch.
-fn batch_id<'a>(card: &'a Value, run: &'a str) -> Result<&'a str, String> {
-    match card.get("batch_id") {
-        Some(value) => value
-            .as_str()
-            .filter(|id| !id.is_empty() && id.len() <= 160 && !id.chars().any(char::is_control))
-            .ok_or_else(|| "invalid batch_id".into()),
-        None => Ok(run),
+enum LaunchKey<'a> {
+    Batch(&'a str),
+    Implicit(String),
+}
+
+impl<'a> LaunchKey<'a> {
+    fn from_request(card: &'a Value, prompt: &str) -> Result<Self, String> {
+        if let Some(value) = card.get("batch_id") {
+            return value
+                .as_str()
+                .filter(|id| !id.is_empty() && id.len() <= 160 && !id.chars().any(char::is_control))
+                .map(Self::Batch)
+                .ok_or_else(|| "invalid batch_id".into());
+        }
+        // The adapter creates a fresh run ID on each call. The original card and prompt
+        // identify an implicit retry without conflating distinct requests for the same roster.
+        let mut request = json!([card, prompt]);
+        request.sort_all_objects();
+        let digest =
+            Sha256::digest(serde_json::to_vec(&request).map_err(|error| error.to_string())?);
+        Ok(Self::Implicit(format!("{digest:x}")))
+    }
+
+    fn bindings<'b>(&'b self, run: &'b str) -> (&'b str, Option<&'b str>) {
+        match self {
+            Self::Batch(id) => (id, None),
+            Self::Implicit(key) => (run, Some(key)),
+        }
+    }
+
+    fn matches(&self, batch: &str, implicit: Option<&str>) -> bool {
+        match self {
+            Self::Batch(id) => implicit.is_none() && *id == batch,
+            Self::Implicit(key) => implicit == Some(key.as_str()),
+        }
     }
 }
 
 /// Name the lock used before claiming a batch and by maintenance of an unpublished admission.
-pub(super) fn lock_path(state: &Path, batch: &str) -> PathBuf {
-    let digest = Sha256::digest(batch.as_bytes());
-    state
-        .join("run-lifecycle/batch-admission-locks")
-        .join(format!("{digest:x}.lock"))
+pub(super) fn lock_path(state: &Path, batch: &str, implicit: Option<&str>) -> PathBuf {
+    let name = match implicit {
+        Some(key) => format!("implicit-{:x}.lock", Sha256::digest(key.as_bytes())),
+        None => format!("{:x}.lock", Sha256::digest(batch.as_bytes())),
+    };
+    state.join("run-lifecycle/batch-admission-locks").join(name)
 }
 
 /// Fence one batch across its claim transaction, including registration or rollback.
 pub(crate) fn lock_launch(
     state: &Path,
     card: &Value,
-    run: &str,
+    prompt: &str,
     deadline: Instant,
-) -> Result<Option<lockfile::LockGuard>, String> {
-    if !card["batch_steps"].is_object() {
-        return Ok(None);
-    }
-    let path = lock_path(state, batch_id(card, run)?);
+) -> Result<lockfile::LockGuard, String> {
+    let launch = LaunchKey::from_request(card, prompt)?;
+    let (batch, implicit) = launch.bindings("");
+    let path = lock_path(state, batch, implicit);
     ensure_private_dir(path.parent().expect("batch lock directory"))
         .map_err(|error| error.to_string())?;
     lockfile::lock_for(
         &path,
         CLAIM_LIMIT.min(deadline.saturating_duration_since(Instant::now())),
     )
-    .map(Some)
     .map_err(|error| format!("batch admission lock: {error}"))
 }
 
@@ -110,9 +145,6 @@ pub(super) fn bind(
         || pins["base"] != receipt.detail.base_commit
         || card["push_ref"] != receipt.detail.branch
         || !receipt.common.items.iter().map(|item| &item.key).eq(items)
-        || card["claimant"]
-            .as_str()
-            .is_some_and(|name| name != receipt.detail.claimant)
     {
         return Err("saved launcher admission differs from the batch request".into());
     }
@@ -122,11 +154,11 @@ pub(super) fn bind(
 /// Do one claim transaction per batch ID within the writer host's run state.
 fn with_admission<T>(
     state: &Path,
-    batch: &str,
+    launch: &LaunchKey<'_>,
     start: impl FnOnce() -> Result<(Receipt<Admission>, T), String>,
     verify: impl FnOnce(&Receipt<Admission>) -> Result<bool, String>,
 ) -> Result<(Receipt<Admission>, Option<T>), String> {
-    if let Some(receipt) = existing(state, batch)? {
+    if let Some(receipt) = existing(state, launch)? {
         if verify(&receipt)? {
             return Ok((receipt, None));
         }
@@ -166,7 +198,7 @@ fn replayable(
 }
 
 /// Find the one active local admission for this batch.
-fn existing(state: &Path, batch: &str) -> Result<Option<Receipt<Admission>>, String> {
+fn existing(state: &Path, launch: &LaunchKey<'_>) -> Result<Option<Receipt<Admission>>, String> {
     let mut active = None;
     for path in crate::records::run_record_paths(state) {
         let Some(run) = path
@@ -182,15 +214,18 @@ fn existing(state: &Path, batch: &str) -> Result<Option<Receipt<Admission>>, Str
         else {
             continue;
         };
-        if receipt.common.batch_id != batch
-            || receipt.common.state == "released"
+        if !launch.matches(
+            &receipt.common.batch_id,
+            receipt.detail.implicit_launch.as_deref(),
+        ) || receipt.common.state == "released"
+            || !launch_owned(&receipt.detail)
             || !chain_record::owned(state, run, false)
                 .contains_key(<Admission as chain_record::Step>::FILE)
         {
             continue;
         }
         if active.replace(receipt).is_some() {
-            return Err("multiple admissions found for one batch_id".into());
+            return Err("multiple admissions found for one batch launch".into());
         }
     }
     Ok(active)
@@ -202,13 +237,8 @@ pub(crate) fn saved_run(
     card: &Value,
     prompt: &str,
 ) -> Result<Option<String>, String> {
-    let Some(batch) = card["batch_id"]
-        .as_str()
-        .filter(|_| card["batch_steps"].is_object())
-    else {
-        return Ok(None);
-    };
-    let Some(receipt) = existing(state, batch)? else {
+    let launch = LaunchKey::from_request(card, prompt)?;
+    let Some(receipt) = existing(state, &launch)? else {
         return Ok(None);
     };
     let keys = pg_worker_core::writer_batch_input::card_keys(card, None)?;
@@ -221,11 +251,18 @@ pub(crate) fn saved_run(
 fn start(
     state: &Path,
     card: &Value,
-    batch: &str,
+    launch: &LaunchKey<'_>,
     run: &str,
     items: &[String],
     deadline: AdmissionDeadline,
 ) -> Result<Receipt<Admission>, String> {
+    if chain_record::read::<Admission>(state, run)
+        .map_err(|error| error.to_string())?
+        .is_some()
+    {
+        return Err("launch run id already exists; use a new run id".into());
+    }
+    let (batch, implicit) = launch.bindings(run);
     let pins = &card["batch_steps"];
     let text = |value: &Value| {
         value
@@ -281,16 +318,7 @@ fn start(
         .or_else(|| std::env::var("PLANGRAPH_HOST_NAME").ok())
         .unwrap_or_else(pg_spawnd::session::local_hostname);
     let service = services(repo.clone(), batch, base.clone(), run, repository);
-    let presented =
-        pg_spawnd::lane_claim::presented(&card["claim_epochs"]).map_err(|error| error.message)?;
-    let own = presented.is_empty();
     let claimant = service.principal(Some(deadline.work))?;
-    if card["claimant"]
-        .as_str()
-        .is_some_and(|name| name != claimant)
-    {
-        return Err("the authenticated Keeper login differs from the launch claimant".into());
-    }
     let finish = |grants: &[Grant]| {
         let revisions = Services::admission_revisions(items, &claimant, grants, deadline.work)?;
         if Instant::now() >= deadline.work {
@@ -315,11 +343,8 @@ fn start(
             },
             detail: Admission {
                 claimant: claimant.clone(),
-                launch_claimed: Some(if own {
-                    items.iter().cloned().collect()
-                } else {
-                    Default::default()
-                }),
+                implicit_launch: implicit.map(str::to_owned),
+                launch_claimed: Some(items.iter().cloned().collect()),
                 epochs: grants
                     .iter()
                     .map(|grant| (grant.key.clone(), grant.epoch))
@@ -333,35 +358,17 @@ fn start(
         chain_record::write(state, &receipt).map_err(|error| error.to_string())?;
         Ok(receipt)
     };
-    if own {
-        let pending = PendingClaim {
-            batch_id: batch.into(),
-            repository: repo.clone(),
-            base: base.clone(),
-            claimant: claimant.clone(),
-            items: items.to_vec(),
-            request: Services::new_claim_request(),
-            grants: None,
-        };
-        return pending.acquire(state, run, &service, deadline, finish);
-    }
-    if presented.len() != items.len() {
-        return Err("claim epoch handoff differs from the batch roster".into());
-    }
-    let grants = items
-        .iter()
-        .map(|key| {
-            presented
-                .get(key)
-                .copied()
-                .map(|epoch| Grant {
-                    key: key.clone(),
-                    epoch,
-                })
-                .ok_or_else(|| format!("claim epoch handoff is missing {key}"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    finish(&grants)
+    let pending = PendingClaim {
+        batch_id: batch.into(),
+        implicit_launch: implicit.map(str::to_owned),
+        repository: repo.clone(),
+        base: base.clone(),
+        claimant: claimant.clone(),
+        items: items.to_vec(),
+        request: Services::new_claim_request(),
+        grants: None,
+    };
+    pending.acquire(state, run, &service, deadline, finish)
 }
 
 /// Share the Keeper CLI implementation between launch, runner confirmation and daemon renewal.
@@ -384,6 +391,10 @@ pub(super) fn services(
         train: PathBuf::new(),
     }
 }
+
+#[cfg(test)]
+#[path = "batch_launch_claim_regression_tests.rs"]
+mod regression_tests;
 
 #[cfg(test)]
 mod tests {
@@ -436,7 +447,7 @@ mod tests {
         std::fs::write(chain.join("admission.json"), "{").unwrap();
         let refusal = with_admission::<()>(
             state.path(),
-            "pick-fixture",
+            &LaunchKey::Batch("pick-fixture"),
             || panic!("unreadable admission allowed another claim"),
             |_| Ok(true),
         )
@@ -456,13 +467,13 @@ mod tests {
                 let _lock = lock_launch(
                     state.path(),
                     &json!({"batch_steps":{}, "batch_id":"pick-fixture"}),
-                    run,
+                    "fixture",
                     Instant::now() + CLAIM_LIMIT,
                 )
                 .unwrap();
                 with_admission(
                     state.path(),
-                    "pick-fixture",
+                    &LaunchKey::Batch("pick-fixture"),
                     || {
                         calls.fetch_add(1, Ordering::Relaxed);
                         let row = Receipt {
@@ -481,7 +492,8 @@ mod tests {
                                 reason: None,
                             },
                             detail: Admission {
-                                launch_claimed: Default::default(),
+                                launch_claimed: Some(["demo:ONE".into()].into()),
+                                implicit_launch: None,
                                 claimant: "fixture-principal".into(),
                                 epochs: [("demo:ONE".into(), 7)].into(),
                                 computer: "fixture-worker".into(),
@@ -548,7 +560,7 @@ mod tests {
         );
         let (replacement, ()) = with_admission(
             state.path(),
-            "pick-fixture",
+            &LaunchKey::Batch("pick-fixture"),
             || {
                 let mut next = released.clone();
                 next.common.writer_run_id = "run-replacement".into();
@@ -569,7 +581,9 @@ mod tests {
 
 pub(super) mod pending {
     //! Save an unpublished claim request until its result is admitted or its epochs are returned.
-    use super::{services, AdmissionDeadline, Grant, Services, CLAIM_LIMIT};
+    use super::{
+        launch_owned, services, AdmissionDeadline, Grant, LaunchKey, Services, CLAIM_LIMIT,
+    };
     use crate::native_writer_host::batch_services::ClaimAnswer;
     use pg_spawnd::record_file::{read_json, ReadError};
     use pg_worker_core::{
@@ -590,6 +604,8 @@ pub(super) mod pending {
     #[serde(deny_unknown_fields)]
     pub(super) struct PendingClaim {
         pub(super) batch_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub(super) implicit_launch: Option<String>,
         pub(super) repository: String,
         pub(super) base: String,
         pub(super) claimant: String,
@@ -644,13 +660,15 @@ pub(super) mod pending {
             commit: impl FnOnce(&[Grant]) -> Result<T, String>,
         ) -> Result<T, String> {
             self.save(state, run)?;
-            let answer = self.retry_claim(service, deadline.work)?;
-            self.grants = Some(answer.grants);
-            self.save(state, run)?;
-            let result = match answer.refusal {
-                Some(refusal) => Err(service.claim_refusal(refusal, deadline.work)),
-                None => commit(self.grants.as_deref().expect("acknowledged grants")),
-            };
+            let result = (|| {
+                let answer = self.retry_claim(service, deadline.work)?;
+                self.grants = Some(answer.grants);
+                self.save(state, run)?;
+                match answer.refusal {
+                    Some(refusal) => Err(service.claim_refusal(refusal, deadline.work)),
+                    None => commit(self.grants.as_deref().expect("acknowledged grants")),
+                }
+            })();
             match result {
                 Ok(_) => {
                     // Once admission exists, maintenance can safely remove a surviving pending file.
@@ -681,22 +699,21 @@ pub(super) mod pending {
                 chain_record::read::<Admission>(state, run).map_err(|error| error.to_string())?;
             Ok(admission.is_some_and(|row| {
                 row.common.batch_id == self.batch_id
+                    && row.detail.implicit_launch == self.implicit_launch
                     && row.common.repository == self.repository
                     && row.detail.claimant == self.claimant
                     && row.detail.epochs.len() == grants.len()
-                    && row.detail.launch_claimed.as_ref().is_some_and(|owned| {
-                        grants.iter().all(|grant| {
-                            owned.contains(&grant.key)
-                                && row.detail.epochs.get(&grant.key) == Some(&grant.epoch)
-                        })
-                    })
+                    && launch_owned(&row.detail)
+                    && grants
+                        .iter()
+                        .all(|grant| row.detail.epochs.get(&grant.key) == Some(&grant.epoch))
             }))
         }
 
         fn retry_claim(&self, service: &Services, work: Instant) -> Result<ClaimAnswer, String> {
             let end = work.min(Instant::now() + CLAIM_LIMIT);
             while Instant::now() < end {
-                let result = service.request_claim(&self.items, &self.request, end);
+                let result = service.request_claim(&self.items, &self.request, Some(end));
                 if !result.as_ref().is_err_and(|error| {
                     error.contains("timed out") || error.contains("curl_exit=28")
                 }) {
@@ -727,7 +744,7 @@ pub(super) mod pending {
                 );
             }
             if self.grants.is_none() {
-                let answer = service.request_claim(&self.items, &self.request, deadline)?;
+                let answer = service.request_claim(&self.items, &self.request, Some(deadline))?;
                 self.grants = Some(answer.grants);
                 self.save(state, run)?;
             }
@@ -757,7 +774,7 @@ pub(super) mod pending {
     /// Reconcile an interrupted launch before testing its claims for lane collisions.
     pub(super) fn recover_batch(
         state: &Path,
-        batch: &str,
+        launch: &LaunchKey<'_>,
         deadline: Instant,
     ) -> Result<(), String> {
         for path in crate::records::run_record_paths(state) {
@@ -769,8 +786,8 @@ pub(super) mod pending {
             else {
                 continue;
             };
-            if let Some(pending) =
-                PendingClaim::read(state, run)?.filter(|row| row.batch_id == batch)
+            if let Some(pending) = PendingClaim::read(state, run)?
+                .filter(|row| launch.matches(&row.batch_id, row.implicit_launch.as_deref()))
             {
                 recover(state, run, pending, deadline, |row| row.service(state, run))?;
             }
@@ -788,12 +805,12 @@ pub(super) mod pending {
         let Some(pending) = PendingClaim::read(state, run)? else {
             return Ok(());
         };
-        let path = super::lock_path(state, &pending.batch_id);
+        let path = super::lock_path(state, &pending.batch_id, pending.implicit_launch.as_deref());
         let Some(_lock) = lockfile::try_lock(&path).map_err(|error| error.to_string())? else {
             return Ok(());
         };
         let Some(current) =
-            PendingClaim::read(state, run)?.filter(|row| row.batch_id == pending.batch_id)
+            PendingClaim::read(state, run)?.filter(|row| row.request == pending.request)
         else {
             return Ok(());
         };
@@ -850,6 +867,7 @@ pub(super) mod pending {
             chain_record::write(state, &old_admission).unwrap();
             let pending = PendingClaim {
                 batch_id: "fixture".into(),
+                implicit_launch: None,
                 repository: "demo/repo".into(),
                 base: "1".repeat(40),
                 claimant: "fixture".into(),
@@ -895,7 +913,6 @@ pub(super) mod pending {
                 run,
                 deadline.work,
             )
-            .unwrap()
             .unwrap();
             let error = pending
                 .acquire(state, run, &keeper, deadline, |_| {

@@ -20,9 +20,12 @@ fn lock(record: &Path) -> Result<Option<lockfile::LockGuard>, String> {
 }
 
 pub(crate) fn supervisor_guard(record: &Path) -> Result<lockfile::LockGuard, String> {
+    try_supervisor_guard(record)?.ok_or_else(|| "writer supervisor is still active".into())
+}
+
+pub(crate) fn try_supervisor_guard(record: &Path) -> Result<Option<lockfile::LockGuard>, String> {
     lockfile::try_lock(&directory(record)?.join("writer-supervisor.lock"))
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "writer supervisor is still active".into())
+        .map_err(|e| e.to_string())
 }
 
 /// Whether a stop was requested for this writer, read without taking the control lock.

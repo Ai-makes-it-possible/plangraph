@@ -25,12 +25,13 @@ The serving daemon checks the Unix socket or Windows pipe before recovering runs
 Native lane admission and package placement share versioned batch decoding and
 card membership validation. Malformed assigned keys refuse the launch before
 the fixture requirement is evaluated.
-After the sandbox probe, the launcher calls Rust on a worker thread. Rust
-replays a saved registration before admission, then checks the lane and claims
-the batch under its own lock. Under the host lock it checks for replay again,
-counts places using the admitted roster, and publishes the supervisor request
-and journaled run record. A failed registration or supervisor start returns
-only the epochs the launch acquired. A failed supervisor start also saves the reason as `error`
+After the sandbox probe, the launcher calls Rust on a worker thread. A batch
+that takes its own claim replays any live registration under the batch lock.
+With no live registration, it checks the lane and acquires its claim there. Under the host lock
+registration counts places using the admitted roster and publishes the
+supervisor request and journaled run record. A card with positive supplied
+`claim_epochs` uses the existing lane guard. On failure, a self-claiming launch returns its epochs.
+A failed supervisor start also saves the reason as `error`
 so `plangraph-spawn spawn --wait` can print it.
 Direct registration has a 60-second limit. Batch registration has an 11-minute
 limit, including the existing claim retry window of up to 10 minutes and time
@@ -39,6 +40,11 @@ The first receipt includes the session recipient and wait command. Its branches,
 paths and commit identities remain exact while credentials are masked.
 The `lane-admit` verb receives registration in a `launch` object and returns a
 lane-check response when called without it.
+A batch retry checks the original starter's process identity and registration deadline.
+Under the supervisor lock it closes an abandoned registration and returns the epochs.
+A replacement uses a fresh run ID. A retry that reuses the abandoned run ID receives
+a refusal. A live supervisor keeps its registration. A late supervisor reads the
+retirement under the same lock and exits with the stored reason before entering a step.
 
 Native writers and batches publish startup cancellations, drive reservations,
 and startup refusals under the same lifecycle journal lock. This also applies

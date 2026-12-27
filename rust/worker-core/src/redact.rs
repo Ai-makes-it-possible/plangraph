@@ -346,6 +346,16 @@ AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         assert_eq!(out.lines().count(), 3, "{out}");
     }
 
+    /// A public run diagnostic masks an unkeyed credential while keeping surrounding text.
+    #[test]
+    fn run_record_diagnostic_redacts_an_unkeyed_credential() {
+        let mut record = serde_json::json!({
+            "diagnostic": format!("before\n{FAKE_PEM}\nafter"),
+        });
+        crate::run::scrub::Scrubber::from_env(&[]).scrub_record(&mut record);
+        assert_eq!(record["diagnostic"], format!("before\n{REDACTED}\nafter"));
+    }
+
     #[test]
     fn pem_header_without_end_redacts_to_the_end_of_the_text() {
         // The supervised-output cap can cut a block after its header; what
