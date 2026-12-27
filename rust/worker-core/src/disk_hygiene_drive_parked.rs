@@ -108,6 +108,27 @@ pub(super) fn remove(
     end: Instant,
     check: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
+    remove_with(
+        original,
+        id,
+        recovery,
+        linked,
+        end,
+        check,
+        crate::disk_runtime::create_dir_at,
+    )
+}
+
+/// Permit deterministic testing of directory allocation on a full filesystem.
+fn remove_with(
+    original: &Path,
+    id: Identity,
+    recovery: bool,
+    linked: bool,
+    end: Instant,
+    check: impl FnOnce(&Path) -> io::Result<()>,
+    create_dir: impl FnOnce(&File, &std::ffi::OsStr) -> io::Result<File>,
+) -> io::Result<()> {
     let slot_path = location(original)?;
     let parent_path = original.parent().unwrap();
     let leaf = Path::new(original.file_name().unwrap());
@@ -173,16 +194,72 @@ pub(super) fn remove(
         receipt.deleting = true;
         write_receipt(&slot, &receipt, end)?;
     }
+    remove_contents(&file, Some(end))?;
     if linked {
-        // A configured symlink requires a directory to resolve on the next build.
-        match crate::disk_runtime::create_dir_at(&parent, original.file_name().unwrap()) {
+        // Free space before creating the link destination. Keep the parked leaf and
+        // receipt for a retry if directory allocation still fails.
+        require_location(&parent, parent_path)?;
+        in_time(Some(end))?;
+        match create_dir(&parent, original.file_name().unwrap()) {
             Ok(_) => (),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
             Err(error) => return Err(error),
         }
     }
-    remove_contents(&file, Some(end))?;
     checked_directory(&slot, parked, id)?;
     unlink(&slot, parked, libc::AT_REMOVEDIR)?;
     fs::remove_file(descriptor_path(&slot).join(RECEIPT))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{os::unix::fs::symlink, time::Duration};
+
+    /// Recover a linked output when directory allocation needs space from the parked files.
+    #[test]
+    fn review_full_drive_frees_parked_files_before_recreating_link_destination() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let target = root.join("cargo-target");
+        let alias = root.join("pg-target-po");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("artifact"), [0x5a; 4096]).unwrap();
+        symlink(&target, &alias).unwrap();
+        let id = crate::disk_hygiene::file_identity(&target.metadata().unwrap());
+        let end = || Instant::now() + Duration::from_secs(10);
+        let slot = location(&target).unwrap();
+        let artifact = slot.join(OUTPUT).join("artifact");
+        let fail = |_: &File, _: &std::ffi::OsStr| Err(io::Error::from_raw_os_error(libc::ENOSPC));
+        assert_eq!(
+            remove_with(&target, id, false, true, end(), |_| Ok(()), fail)
+                .unwrap_err()
+                .raw_os_error(),
+            Some(libc::ENOSPC)
+        );
+        assert!(!alias.exists());
+        assert!(
+            !artifact.exists(),
+            "unlink must make room for directory allocation"
+        );
+        assert!(pending(&target).unwrap().is_some());
+        remove_with(
+            &target,
+            id,
+            true,
+            true,
+            end(),
+            |_| Ok(()),
+            |parent, name| {
+                if artifact.exists() {
+                    return Err(io::Error::from_raw_os_error(libc::ENOSPC));
+                }
+                crate::disk_runtime::create_dir_at(parent, name)
+            },
+        )
+        .unwrap();
+        assert!(alias.is_dir());
+        assert!(pending(&target).unwrap().is_none());
+        assert!(!slot.join(RECEIPT).exists());
+    }
 }

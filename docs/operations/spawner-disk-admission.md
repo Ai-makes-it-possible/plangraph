@@ -177,6 +177,7 @@ launcher and Rust Cargo pool use POSIX flock on Unix and matching file sharing
 modes on Windows. Runs hold shared leases. Timer ranking takes an exclusive
 lease for each slice, and the selected candidate keeps its lease through the
 final proof and removal. Hygiene reports a held lease and keeps the candidate.
+Build concurrency and hygiene discovery recognize the same shared pool slot names.
 The lock file stays in place after release and after its target directory is removed.
 
 Hygiene resolves `PLANGRAPH_CARGO_TARGET_DIR` with the same home expansion and

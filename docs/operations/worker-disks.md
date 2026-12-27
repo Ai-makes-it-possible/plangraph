@@ -144,10 +144,11 @@ below its alarm limit when both are set.
 For a WSL drive, both limits read the Windows filesystem holding the profile's
 `vhdx` file. The sampler requests the hygiene service when a configured limit is
 crossed or its drive cannot be read. Hygiene reports the failed reading as an
-alarm and an error.
+alarm and an error and continues ordinary cleanup on the other filesystems.
 
 The cleanup limit authorizes an attempt to clear idle configured Cargo output,
-including the shared target and the plan-order test target. The existing dry-run,
+including the shared target and the plan-order test target. Fresh output is
+eligible only while free space is below the cleanup limit. The existing dry-run,
 host release, and apply switches govern deletion.
 
 ### Build admission holds

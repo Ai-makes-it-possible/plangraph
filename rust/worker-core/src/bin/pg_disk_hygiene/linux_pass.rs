@@ -232,9 +232,6 @@ pub(super) fn execute_with(
             space: &free,
         };
         let handled = targets.reclaim(&drives, &mut report, state, budget, &checks);
-        if report.summary.error.is_some() {
-            return Ok(report);
-        }
         candidates.retain(|item| !handled.iter().any(|root| item.path.starts_with(root)));
     }
     let checks = ReclaimChecks {

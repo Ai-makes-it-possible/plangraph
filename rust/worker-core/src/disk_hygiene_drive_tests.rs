@@ -90,9 +90,9 @@ fn late_use_restores_and_crash_recovery_keeps_replacement() {
     assert!(parked::pending(&target).unwrap().is_none());
 }
 
-/// The pressure pass reports the largest first and stops after measuring adequate outer space.
+/// The pressure pass reports the largest first and stops at the exact cleanup floor.
 #[test]
-fn largest_first_stops_and_logs_measured_space() {
+fn review_largest_first_stops_and_logs_measured_space_at_floor() {
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path().canonicalize().unwrap();
     let small = root.join("small");
@@ -119,7 +119,7 @@ fn largest_first_stops_and_logs_measured_space() {
             Instant::now() + Duration::from_secs(30),
             &|_| Ok(HygieneInventory::default()),
             &|_, _| Ok(None),
-            &|_| Ok(if large.exists() { 7 } else { 24 }),
+            &|_| Ok(if large.exists() { 7 } else { 20 }),
             &|| true,
         )
         .unwrap();
@@ -136,7 +136,77 @@ fn largest_first_stops_and_logs_measured_space() {
     let actions = report.summary.actions.join("\n");
     assert!(actions.contains("large") && actions.contains("reason=outer_drive_pressure"));
     assert!(
-        actions.contains("outer_free_before=7 outer_free_after=24"),
+        actions.contains("outer_free_before=7 outer_free_after=20"),
         "{actions}"
+    );
+}
+
+/// A concurrent release can reach the floor between ranking and the first removal.
+#[test]
+fn review_pressure_resamples_at_the_floor_before_removing() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    let target = root.join("cargo-target");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("artifact"), "fixture").unwrap();
+    let drive = DriveLimits {
+        mount: root.clone(),
+        backing: None,
+        alarm: None,
+        cleanup: Some(20),
+    };
+    let mut report = HygieneReport::new(Duration::ZERO, false);
+    let first = Cell::new(true);
+    reclaim_drive(
+        &drive,
+        std::iter::once((target.as_path(), false)),
+        &mut report,
+        &root.join("state"),
+        Instant::now() + Duration::from_secs(30),
+        &|_| Ok(HygieneInventory::default()),
+        &|_, _| Ok(None),
+        &|_| Ok(if first.replace(false) { 7 } else { 20 }),
+        &|| true,
+    )
+    .unwrap();
+    assert!(target.is_dir(), "{report:?}");
+    assert!(report.summary.actions.is_empty(), "{report:?}");
+    assert_eq!(report.outer_drives[0].end_free_bytes, Some(20));
+}
+
+/// A nonregular lease record must return an error without waiting for a writer.
+#[test]
+fn review_pool_lease_rejects_nonregular_record_promptly() {
+    const CHILD: &str = "PG_TEST_PRESSURE_LEASE_FIFO";
+    if let Some(slot) = std::env::var_os(CHILD) {
+        let slot = Path::new(&slot);
+        assert!(crate::cargo_pool_trim::hygiene_slot_leased(slot, slot, true).is_err());
+        return;
+    }
+    let fixture = tempfile::tempdir().unwrap();
+    let slot = fixture.path().join("slot-1");
+    let lease = crate::cargo_pool::lease_file_path(&slot).unwrap();
+    let name = std::ffi::CString::new(lease.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: name is a NUL-terminated path inside the private fixture.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            concat!(
+                module_path!(),
+                "::review_pool_lease_rejects_nonregular_record_promptly"
+            )
+            .trim_start_matches("pg_worker_core::"),
+        ])
+        .env(CHILD, &slot);
+    let output = crate::host_command::capture(&mut command, Duration::from_secs(3)).unwrap();
+    assert!(
+        output.status.success()
+            && output
+                .stdout
+                .windows(b"1 passed".len())
+                .any(|bytes| bytes == b"1 passed"),
+        "{output:?}"
     );
 }

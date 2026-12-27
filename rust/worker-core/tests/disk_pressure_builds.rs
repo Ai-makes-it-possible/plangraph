@@ -286,5 +286,20 @@ fn integration_harness_keeps_sampler_units_in_the_library() {
     assert!(listing.status.success());
     let listing = String::from_utf8(listing.stdout).unwrap();
     assert!(listing.contains("sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build"));
-    assert!(!listing.lines().any(|test| test.starts_with("pressure::")));
+    let sampler_tests = [
+        "samples_a_mount_without_a_worktree_container",
+        "mountpoint_sample_rejects_a_symlink",
+        "changed_build_mount_preserves_the_hold_and_requests_cleanup",
+        "hand_writer_pressure_records_stopped_builds",
+    ];
+    for test in listing
+        .lines()
+        .filter_map(|line| line.strip_suffix(": test"))
+    {
+        let name = test.rsplit("::").next().unwrap();
+        assert!(
+            !sampler_tests.contains(&name),
+            "duplicated sampler test: {test}"
+        );
+    }
 }

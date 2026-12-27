@@ -137,6 +137,34 @@ fn observable_inventory_counts_denied_own_processes() {
     );
 }
 
+/// Pressure requires complete evidence from its own user and keeps readable foreign references.
+#[test]
+fn review_pressure_accepts_verified_foreign_unreadable_processes() {
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    let temp = tempfile::tempdir().unwrap();
+    let busy = temp.path().join("busy");
+    let idle = temp.path().join("idle");
+    let proc = temp.path().join("proc");
+    fixture_process(&proc, "1", if uid == 0 { 1 } else { 0 }, &busy);
+    let inventory =
+        || scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(3)).unwrap();
+    let rows = inventory();
+    assert!(rows.unreadable_processes.contains_key("1"));
+    assert_eq!(rows.pressure_block(&idle), None);
+    assert_eq!(rows.pressure_block(&busy), Some("busy"));
+    let own = fixture_process(&proc, "2", uid, temp.path());
+    assert_eq!(
+        inventory().pressure_block(&idle),
+        Some("process_inventory_unreadable")
+    );
+    fs::write(own.join("comm"), "ssh-agent").unwrap();
+    assert_eq!(
+        inventory().pressure_block(&idle),
+        Some("process_inventory_unreadable")
+    );
+}
+
 /// Exercise the service environment selection without an installed reader.
 #[test]
 fn observable_inventory_is_the_service_default() {

@@ -102,11 +102,8 @@ fn invalid_writer_settings_keep_writer_output_and_ordinary_caches() {
     );
 }
 
-/// A configured sparse drive with no readable backing file produces an alarm and no preview.
-#[test]
-fn unreadable_outer_volume_fails_the_hygiene_preview() {
-    let (fixture, repo, roots) = fixture();
-    let home = fixture.path();
+/// Configure drives through the host profile read by the actual CLI.
+fn drive_profile(home: &Path, repo: &Path, drives: &str) {
     let config = home.join(".config/plangraph");
     let profiles = repo.join("configuration/hosts");
     fs::create_dir_all(&config).unwrap();
@@ -121,10 +118,156 @@ fn unreadable_outer_volume_fails_the_hygiene_preview() {
     .unwrap();
     fs::write(
         profiles.join("fixture.toml"),
-        r#"
-host = "fixture"
+        format!("host = \"fixture\"\n{drives}"),
+    )
+    .unwrap();
+}
+
+/// An offline configured drive fails the pass while unrelated ordinary cleanup proceeds.
+#[test]
+fn review_offline_configured_drive_keeps_ordinary_cleanup_running() {
+    let (fixture, repo, roots) = fixture();
+    let home = fixture.path();
+    let target = aged_rust_target(&roots.join("clean"), 8192);
+    let offline = home.join("offline-drive");
+    drive_profile(
+        home,
+        &repo,
+        &format!(
+            r#"
+[[drives]]
+path = "{}"
+roles = ["cache"]
+order = 1
+cleanup_free_gb = 11
+"#,
+            offline.display()
+        ),
+    );
+    let reader = pg_worker_core::executable_test_support::write_script(
+        home,
+        "reader",
+        "#!/bin/sh\nprintf '%s' '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[],\"own_processes_complete\":true}'\n",
+    );
+    let output = run_pressure_cli(home, &repo, &roots, &reader, "state", "--apply");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let report = support::printed_report(&output);
+    assert_eq!(report["alarm"], true, "{report:?}");
+    assert!(
+        report["error"]
+            .as_str()
+            .unwrap()
+            .contains("outer free space unavailable"),
+        "{report:?}"
+    );
+    assert!(
+        report["kept"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["path"] == offline.to_str().unwrap()
+                && row["reason"] == "drive_size_unavailable"),
+        "{report:?}"
+    );
+    assert!(!target.exists(), "{report:?}");
+}
+
+/// The real process inventory and apply pass clear a fresh idle target while PID 1 is present.
+#[test]
+fn review_real_proc_pass_clears_idle_outer_drive_target() {
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    let mount = Path::new("/dev/shm");
+    if uid == 0 || pg_worker_core::disk_pressure::validate_work_mount(mount).is_err() {
+        eprintln!("requires an unprivileged account and a mounted /dev/shm");
+        return;
+    }
+    let (fixture, repo, roots) = fixture();
+    let home = fixture.path();
+    let output = tempfile::tempdir_in(mount).unwrap();
+    let target = output.path().join("cargo-target");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("artifact"), [0x5a; 4096]).unwrap();
+    let cleanup = pg_worker_core::disk_runtime::disk_space(mount)
+        .unwrap()
+        .total
+        / (1 << 30)
+        + 1;
+    drive_profile(
+        home,
+        &repo,
+        &format!(
+            r#"
 [[drives]]
 path = "/dev/shm"
+roles = ["cache"]
+order = 1
+cleanup_free_gb = {cleanup}
+"#
+        ),
+    );
+    let state = home.join("state");
+    let pins = home.join("pins.json");
+    let scratch = home.join("scratch");
+    fs::write(&pins, "[]").unwrap();
+    fs::create_dir(&scratch).unwrap();
+    let mut command = hygiene_command(home);
+    release_fixture(&mut command, &state);
+    command
+        .args([
+            "--apply",
+            "--alarm-free-bytes",
+            "1",
+            "--cleanup-free-bytes",
+            "2",
+            "--repo",
+        ])
+        .arg(&repo)
+        .arg("--root")
+        .arg(&roots)
+        .arg("--pins")
+        .arg(pins)
+        .arg("--tmp-root")
+        .arg(scratch)
+        .arg("--state")
+        .arg(state)
+        .env("PLANGRAPH_CARGO_TARGET_DIR", &target);
+    let pid_one = fs::read_to_string("/proc/1/status").unwrap();
+    let pid_one_uid = pid_one
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))
+        .unwrap()
+        .split_ascii_whitespace()
+        .nth(1)
+        .unwrap();
+    let report = support::successful_report(&support::capture(&mut command));
+    assert!(!target.exists(), "{report:?}");
+    assert!(
+        report["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|action| action.as_str().unwrap().starts_with("removed ")
+                && action
+                    .as_str()
+                    .unwrap()
+                    .contains("reason=outer_drive_pressure")),
+        "{report:?}"
+    );
+    eprintln!("real outer-drive apply cleared an idle fixture target as UID {uid} with PID 1 present (effective UID {pid_one_uid})");
+}
+
+/// A configured sparse drive with no readable backing file produces an alarm and no preview.
+#[test]
+fn unreadable_outer_volume_fails_the_hygiene_preview() {
+    let (fixture, repo, roots) = fixture();
+    let home = fixture.path();
+    drive_profile(
+        home,
+        &repo,
+        r#"
+[[drives]]
+path = "/proc"
 roles = ["cache"]
 order = 1
 alarm_free_gb = 7
@@ -133,8 +276,7 @@ cleanup_free_gb = 11
 vhdx = 'Q:\example\unavailable.vhdx'
 task = 'example-task'
 "#,
-    )
-    .unwrap();
+    );
     let inventory = serde_json::json!({
         "version": 1, "cwds": [], "open_paths": [], "cargo_targets": [],
         "own_processes_complete": true
@@ -149,7 +291,7 @@ task = 'example-task'
     pg_worker_core::executable_test_support::write_script(
         home,
         "wslpath",
-        "#!/bin/sh\nprintf '/nonexistent-plangraph-fixture.vhdx\\n'\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > wslpath-invocation\nprintf '/nonexistent-plangraph-fixture.vhdx\\n'\n",
     );
     let path = std::iter::once(home.to_path_buf())
         .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))
@@ -157,6 +299,10 @@ task = 'example-task'
     cmd.env("PATH", std::env::join_paths(path).unwrap());
     let output = support::capture(&mut cmd);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(home.join("wslpath-invocation")).unwrap(),
+        "-u\nQ:\\example\\unavailable.vhdx\n"
+    );
     let report = support::printed_report(&output);
     assert_eq!(report["alarm"], true, "{report:?}");
     assert!(

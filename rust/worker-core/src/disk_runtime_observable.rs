@@ -27,11 +27,12 @@ pub(super) fn observable_owner(pid: &Path) -> Option<u32> {
         .ok()
 }
 
-/// Record the PID and the kernel's short process name, if either name source is readable.
+/// Record the unreadable PID, its short name and the evidence that can exempt it.
 pub(super) fn record_unreadable(
     pid: &Path,
     name: Option<String>,
     blocks: bool,
+    foreign: bool,
     row: &mut HygieneInventory,
 ) {
     if let Some(id) = pid.file_name().and_then(OsStr::to_str) {
@@ -52,6 +53,9 @@ pub(super) fn record_unreadable(
         );
         if blocks {
             row.blocking_processes.insert(id.to_owned());
+        }
+        if foreign {
+            row.foreign_unreadable_processes.insert(id.to_owned());
         }
         row.unreadable_processes.insert(id.to_owned(), name);
     }

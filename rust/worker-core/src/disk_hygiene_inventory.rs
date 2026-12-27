@@ -20,6 +20,9 @@ pub struct HygieneInventory {
     /// Process IDs and names that the observable inventory could only partially inspect.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unreadable_processes: BTreeMap<String, String>,
+    /// Unreadable PIDs whose effective user is known to differ from the cleanup user's.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) foreign_unreadable_processes: BTreeSet<String>,
     /// Unreadable processes that prevent certifying the cleanup account's activity.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) blocking_processes: BTreeSet<String>,
@@ -43,6 +46,7 @@ impl Default for HygieneInventory {
             cargo_targets: BTreeSet::new(),
             building: false,
             unreadable_processes: BTreeMap::new(),
+            foreign_unreadable_processes: BTreeSet::new(),
             blocking_processes: BTreeSet::new(),
             own_processes_complete: Some(true),
         }
@@ -50,6 +54,7 @@ impl Default for HygieneInventory {
 }
 
 impl HygieneInventory {
+    /// Fold one process's evidence into the whole inventory.
     pub(crate) fn merge(&mut self, mut row: Self) {
         self.cwds.append(&mut row.cwds);
         self.open_paths.append(&mut row.open_paths);
@@ -61,6 +66,8 @@ impl HygieneInventory {
             .map(|(complete, next)| complete && next);
         self.unreadable_processes
             .append(&mut row.unreadable_processes);
+        self.foreign_unreadable_processes
+            .append(&mut row.foreign_unreadable_processes);
         self.blocking_processes.append(&mut row.blocking_processes);
     }
 
@@ -111,9 +118,14 @@ impl HygieneInventory {
         self.blocking_reason(scope, Path::new(""), &[]).is_some()
     }
 
-    /// Clearing active-day build output requires complete process evidence across users.
+    /// Under the target and build locks, only verified foreign gaps are admissible.
     pub(crate) fn pressure_block(&self, scope: &Path) -> Option<&'static str> {
-        if self.own_processes_complete != Some(true) || !self.unreadable_processes.is_empty() {
+        if self.own_processes_complete != Some(true)
+            || self
+                .unreadable_processes
+                .keys()
+                .any(|pid| !self.foreign_unreadable_processes.contains(pid))
+        {
             return Some("process_inventory_unreadable");
         }
         self.blocking_reason(scope, Path::new(""), &[])

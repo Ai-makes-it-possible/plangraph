@@ -59,16 +59,19 @@ complete pass with zero progress fails.
 
 With a per-drive cleanup limit, the pass ranks eligible Cargo target roots by
 allocated size regardless of modification time. It requires complete process
-evidence and takes the existing target and build locks. It checks for users at
-the original name and at the renamed location. A late user causes restoration
+evidence from the cleanup account and takes the existing target and build locks.
+It checks for users at the original name and at the renamed location. A late user causes restoration
 when the original name is vacant. The next pass revisits interrupted removals
 while continuing to protect any replacement target.
-If a configured shared target is a symlink, successful cleanup provides an
-empty destination when the build has yet to create one.
+If a configured shared target is a symlink, cleanup frees the parked files
+before creating an empty destination. A failed allocation leaves a receipt
+and the parked directory for a retry.
 
 Each action records the folder, allocated bytes, reason, and outer-drive space
 before and after. Apply measures again after each removal. A preview reports
 projected space from the bytes it could reclaim.
+Outer-drive alerts use the final reading and are queued separately for each
+configured mount, including mounts that share a device.
 
 An apply pass writes `disk-hygiene-scan.json` in its state folder: per measured candidate the
 device, inode, modification time, bytes, whether the measurement was complete and when it was

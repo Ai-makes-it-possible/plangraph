@@ -95,7 +95,7 @@ pub(crate) fn enqueue_disk_hygiene(
 }
 
 #[cfg(target_os = "linux")]
-/// Queue an independently acknowledged disk alert for a specific inbox.
+/// Queue an independently acknowledged disk alert for a specific inbox and outer mount.
 pub(crate) fn enqueue_disk_hygiene_to(
     root: &Path,
     started: Duration,
@@ -113,7 +113,10 @@ pub(crate) fn enqueue_disk_hygiene_to(
     let since = started.as_secs();
     let mut identity = format!("disk-hygiene:{rule}:{nanos}:{device}:{host}");
     if event["outer_drive"] == true {
-        identity.push_str(":outer");
+        let mount = event["mount"]
+            .as_str()
+            .ok_or_else(|| io::Error::other("disk hygiene outer mount unavailable"))?;
+        identity.push_str(&format!(":outer:{mount:?}"));
     }
     if recipient != "routing" {
         identity.push(':');

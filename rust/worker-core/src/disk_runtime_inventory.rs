@@ -368,7 +368,7 @@ fn scan_pid(
                     && start.is_some()
                     && session_helper(pid, name.as_deref(), after.flatten(), uid);
                 let blocks = !foreign && !session;
-                record_unreadable(pid, name, blocks, &mut row);
+                record_unreadable(pid, name, blocks, foreign, &mut row);
                 row.own_processes_complete = Some(!blocks);
             }
             Ok(Some(row))

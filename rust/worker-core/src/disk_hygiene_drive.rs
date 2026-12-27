@@ -77,7 +77,7 @@ fn candidate(original: &Path, path: &Path, drive: &DriveLimits) -> io::Result<Ca
     Ok(item)
 }
 
-/// Reuse process inventory to refuse an unreadable process or a reference to this output.
+/// Require complete local process evidence and honor all visible references to the output.
 fn require_idle(rows: HygieneInventory, path: &Path) -> io::Result<()> {
     rows.pressure_block(path)
         .map_or(Ok(()), |reason| Err(io::Error::other(reason)))
@@ -162,13 +162,13 @@ fn reclaim_drive<'a>(
             report.keep_boundary(item.scope, "run_budget");
             continue;
         }
-        if !recovery && free > cleanup {
+        if !recovery && free >= cleanup {
             continue;
         }
         let apply = !report.summary.dry_run;
         if apply {
             free = sample(end)?;
-            if !recovery && free > cleanup {
+            if !recovery && free >= cleanup {
                 continue;
             }
         }

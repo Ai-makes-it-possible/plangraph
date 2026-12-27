@@ -68,12 +68,9 @@ impl HygieneReport {
             .map(|row| (row, false))
             .chain(self.outer_drives.iter().map(|row| (row, true)))
         {
-            let Some(mut free) = row.end_free_bytes else {
+            let Some(free) = row.end_free_bytes else {
                 continue;
             };
-            if outer {
-                free = free.min(row.start_free_bytes.unwrap_or(free));
-            }
             let below_cleanup = free < row.cleanup_floor_bytes;
             let below_alarm = free < row.alarm_floor_bytes;
             self.summary.alarm |= below_alarm;
@@ -89,7 +86,9 @@ impl HygieneReport {
             let mut kept: Vec<_> = self
                 .kept
                 .iter()
-                .filter(|path| path.device == Some(row.device))
+                .filter(|path| {
+                    path.device == Some(row.device) && (!outer || path.path.starts_with(&row.mount))
+                })
                 .collect();
             if kept.is_empty() && (below_cleanup || rule.is_some()) {
                 self.kept.push(KeptPath {
@@ -133,6 +132,65 @@ fn unreached(row: &KeptPath) -> bool {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// An observed outer-drive sample per configured mount, even on one device.
+    #[cfg(target_os = "linux")]
+    fn outer_drive(mount: &str, start: u64, end: u64) -> super::super::Device {
+        let mut row = super::super::Device::new(
+            1,
+            mount.into(),
+            Some(start),
+            super::super::Thresholds {
+                alarm_free_bytes: 10,
+                cleanup_free_bytes: 20,
+            },
+        );
+        row.end_free_bytes = Some(end);
+        row.observed_at = 123;
+        row
+    }
+
+    /// Only final readings still below the alarm floor produce an outer-volume alert.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn review_outer_drive_alert_uses_final_sample() {
+        let mut report = HygieneReport::new(Duration::ZERO, false);
+        report.outer_drives = vec![
+            outer_drive("/recovering", 3, 9),
+            outer_drive("/recovered", 4, 20),
+        ];
+        let alerts = report.pressure_events();
+        assert_eq!(alerts.len(), 1, "{alerts:?}");
+        assert_eq!(alerts[0]["mount"], "/recovering");
+        assert_eq!(alerts[0]["end_free_bytes"], 9);
+        assert_eq!(alerts[0]["observed_at"], 123);
+    }
+
+    /// Two low configured mounts sharing a device each keep a separate outbox receipt.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn review_outer_drive_alerts_persist_for_each_mount() {
+        let state = tempfile::tempdir().unwrap();
+        let mut report = HygieneReport::new(Duration::from_secs(123), true);
+        report.outer_drives = vec![outer_drive("/first", 3, 3), outer_drive("/second", 4, 4)];
+        let persist = || Ok("fixture".to_owned());
+        for _ in 0..2 {
+            let (written, queued) = report.persist(state.path(), persist);
+            written.unwrap();
+            queued.unwrap();
+        }
+        let mut mounts: Vec<_> = std::fs::read_dir(state.path().join("watchdog/outbox"))
+            .unwrap()
+            .map(|file| {
+                let bytes = std::fs::read(file.unwrap().path()).unwrap();
+                let event: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(event["kept"][0]["path"], event["mount"]);
+                event["mount"].as_str().unwrap().to_owned()
+            })
+            .collect();
+        mounts.sort();
+        assert_eq!(mounts, ["/first", "/second"]);
+    }
 
     /// A kept row as a stage leaves it.
     fn kept(path: &str, bytes: Option<u64>, reason: &'static str) -> KeptPath {

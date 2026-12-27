@@ -461,10 +461,18 @@ pub fn lease_file_path(slot: &Path) -> io::Result<PathBuf> {
     Ok(slot.with_file_name(format!("{name}.lease.json")))
 }
 
-fn read_slot_record(path: &Path) -> Option<SlotLeaseRecord> {
-    fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+/// Read one lease record. Missing or malformed records have no holder.
+pub(crate) fn read_slot_record(path: &Path) -> io::Result<Option<SlotLeaseRecord>> {
+    #[cfg(target_os = "linux")]
+    let bytes =
+        crate::run::record_io::read_bounded_regular(path, 64 * 1024).map(String::into_bytes);
+    #[cfg(not(target_os = "linux"))]
+    let bytes = fs::read(path);
+    match bytes {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// The lease record of one slot of the pool at `primary`, and the slot's number (0 is the
@@ -488,7 +496,7 @@ pub fn slot_lease(primary: &Path, slot: &Path) -> io::Result<Option<(usize, Slot
             }
             _ => return Ok(None),
         }
-    } else if let Some(record) = read_slot_record(&lease_file_path(slot)?) {
+    } else if let Some(record) = read_slot_record(&lease_file_path(slot)?).ok().flatten() {
         let pool = crate::cargo_build_target::native_directory(&logical_pool)?;
         let logical = crate::cargo_run_target::run_target_path(primary, &record.run_id)?;
         let alias = pool.join(logical.file_name().expect("run target name"));
@@ -499,7 +507,10 @@ pub fn slot_lease(primary: &Path, slot: &Path) -> io::Result<Option<(usize, Slot
     } else {
         return Ok(None);
     };
-    Ok(read_slot_record(&lease_file_path(slot)?).map(|record| (index, record)))
+    Ok(read_slot_record(&lease_file_path(slot)?)
+        .ok()
+        .flatten()
+        .map(|record| (index, record)))
 }
 
 /// Read each pool slot's lease record in slot order, with missing or unreadable records as None.
@@ -510,7 +521,7 @@ pub fn slot_holders(
     pool_slots(primary, count)?
         .into_iter()
         .enumerate()
-        .map(|(i, slot)| Ok((i, read_slot_record(&lease_file_path(&slot)?))))
+        .map(|(i, slot)| Ok((i, read_slot_record(&lease_file_path(&slot)?).ok().flatten())))
         .collect()
 }
 
@@ -568,6 +579,7 @@ pub fn reap_stale_leases(slots: &[PathBuf], state: Option<&Path>) -> io::Result<
     reap_stale_leases_with(slots, state, &|_| Ok(None))
 }
 
+/// Recheck a stale lease record under the slot lock before unlinking it.
 fn reap_stale_leases_with(
     slots: &[PathBuf],
     state: Option<&Path>,
@@ -588,7 +600,7 @@ fn reap_stale_leases_with(
         let Some(_flock) = try_slot_lease(slot, anchored.as_deref())? else {
             continue;
         };
-        let parsed = read_slot_record(&lease_path);
+        let parsed = read_slot_record(&lease_path).ok().flatten();
         // The lock is held here, so a holder in another process id namespace is gone too.
         if parsed.as_ref().is_some_and(SlotLeaseRecord::foreign)
             || stale_reason(parsed.as_ref(), state)

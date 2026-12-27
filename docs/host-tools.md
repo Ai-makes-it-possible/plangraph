@@ -131,6 +131,8 @@ A pool slot's lease record names the holder's process id and, on Linux, its proc
 A process id from another namespace, for example that of a sandboxed caller, says nothing here,
 so the slot's file lock decides for such a record: while the lock is held the slot stays leased,
 and once it is free the record is removed and hygiene treats the slot as idle.
+Linux hygiene reads the lease from a bounded regular-file descriptor and keeps
+the target if the record cannot be read safely.
 Discovery checks marked `preflight-cargo-*` targets beside the configured
 shared target and recognizable test directories under scratch. The selector's in-directory
 lease protects active affected-test runs.
@@ -145,6 +147,9 @@ process name in `unreadable_processes`, with the total in
 `unreadable_process_count`. The service rechecks process evidence, leases, pins
 and run ownership at removal. Kernel threads and exited tasks have no live
 references.
+Outer-drive cleanup combines target and build locks with inventory evidence.
+It reports unreadable foreign tasks and keeps targets with readable references
+from any user or missing evidence from the cleanup user.
 Hand-writer cleanup reports the PID and name of an unreadable process that
 blocks its account-wide check. It accepts missing fields from recognized
 session helpers and still uses any readable references they supply.
