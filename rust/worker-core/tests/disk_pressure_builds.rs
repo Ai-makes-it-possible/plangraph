@@ -194,8 +194,11 @@ fn sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build() {
     build.wait_for_stop_state(true);
     tick(None);
     build.wait_for_stop_state(false);
+
+    tick(Some("1"));
+    build.wait_for_stop_state(true);
     let requests = fs::read_to_string(&cleanup).unwrap();
-    assert_eq!(requests, "cleanup\n".repeat(3));
+    assert_eq!(requests, "cleanup\n".repeat(4));
 
     let device = root.metadata().unwrap().dev();
     let absent = u64::MAX;
@@ -215,6 +218,7 @@ fn sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build() {
     let output = sample(None);
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("hand-writer settings unavailable"));
+    build.wait_for_stop_state(false);
     assert_eq!(fs::read_to_string(cleanup).unwrap(), requests);
     let snapshot: serde_json::Value =
         serde_json::from_slice(&fs::read(state.join("disk-build-pressure.json")).unwrap()).unwrap();
