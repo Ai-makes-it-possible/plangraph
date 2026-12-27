@@ -21,7 +21,7 @@ const CLAIM_LIMIT: Duration = Duration::from_secs(10 * 60);
 
 /// Read the launcher binding that only registration can set.
 pub(crate) fn registered(card: &Value) -> bool {
-    card["admission_run_id"].is_string()
+    crate::lane_admit::claims_at_launch(card, "linux") && card["admission_run_id"].is_string()
 }
 
 /// Admit the roster and claim its epochs while registration holds the per-batch lock.
@@ -54,7 +54,7 @@ pub(crate) fn admit(
             if admitted["card"]["item_keys"] != json!(items) {
                 return Err("launcher roster changed during claim admission".into());
             }
-            let receipt = start(state, &admitted["card"], &launch, run, &items, deadline)?;
+            let receipt = start(state, &admitted, &launch, run, &items, deadline)?;
             Ok((receipt, admitted))
         },
         |saved| replayable(state, saved, &args["card"], &items, deadline.end),
@@ -250,12 +250,13 @@ pub(crate) fn saved_run(
 /// Resolve the launcher bindings and write the Keeper epochs before any writer is opened.
 fn start(
     state: &Path,
-    card: &Value,
+    args: &Args,
     launch: &LaunchKey<'_>,
     run: &str,
     items: &[String],
     deadline: AdmissionDeadline,
 ) -> Result<Receipt<Admission>, String> {
+    let card = &args["card"];
     if chain_record::read::<Admission>(state, run)
         .map_err(|error| error.to_string())?
         .is_some()
@@ -318,12 +319,15 @@ fn start(
         .or_else(|| std::env::var("PLANGRAPH_HOST_NAME").ok())
         .unwrap_or_else(pg_spawnd::session::local_hostname);
     let service = services(repo.clone(), batch, base.clone(), run, repository);
+    let starter = args.get("registration_starter").unwrap_or(&Value::Null);
+    crate::lane_admit::check_starter(starter)?;
     let claimant = service.principal(Some(deadline.work))?;
     let finish = |grants: &[Grant]| {
         let revisions = Services::admission_revisions(items, &claimant, grants, deadline.work)?;
         if Instant::now() >= deadline.work {
             return Err("writer admission timed out before saving the Keeper revisions".into());
         }
+        crate::lane_admit::check_starter(starter)?;
         let receipt = Receipt {
             common: Common {
                 schema: chain_record::SCHEMA,
@@ -409,7 +413,7 @@ mod tests {
     fn placed_launch_refusals_reach_requeue() {
         let overflow = include_str!("../../../src/plangraph/spawner/overflow.py");
         let launch = overflow.split_once("async def native_spawn(").unwrap().1;
-        let registration = launch.find("await asyncio.to_thread(lane_admit").unwrap();
+        let registration = launch.find("launched = subprocess.run").unwrap();
         let probe_refusal = launch.find("if probe.returncode:").unwrap();
         let sandbox_refusal = launch
             .find("return self.save_refusal(SpawnRefused(reason)")
@@ -418,7 +422,11 @@ mod tests {
         assert!(
             probe_refusal < registration && sandbox_refusal < registration && registration < start
         );
-        assert!(launch[start..].contains("dict(abort=record)"));
+        let rust = include_str!("native_writer_registration.rs");
+        let registered = rust.find("match register_before(").unwrap();
+        let started = rust.find("start_supervisor(&directory)").unwrap();
+        let aborted = rust.find("abort_before(state, &failure").unwrap();
+        assert!(registered < started && started < aborted);
         let queue = overflow
             .split_once("def native_queue_card(")
             .unwrap()

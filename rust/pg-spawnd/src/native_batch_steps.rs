@@ -18,14 +18,23 @@ use std::{
 };
 
 pub(crate) fn execute(argv: &[String], out: &mut dyn Write) -> Result<(), String> {
+    report_exit(dispatch(argv, out))
+}
+
+/// Dispatch a batch while preserving the outcome for its registered supervisor.
+fn dispatch(argv: &[String], out: &mut dyn Write) -> Result<i32, batch_steps_cli::Refusal> {
     pg_worker_core::priority::enter(pg_worker_core::priority::Class::AGENT);
-    let result = batch_steps_cli::dispatch_native(
+    batch_steps_cli::dispatch_native(
         argv,
         crate::round_progress::MAX_ROUNDS,
         admit,
         out,
         &mut || chrono::Utc::now().timestamp_millis(),
-    );
+    )
+}
+
+/// Preserve the command's exit status and error output.
+fn report_exit(result: Result<i32, batch_steps_cli::Refusal>) -> Result<(), String> {
     match result {
         Ok(0) => Ok(()),
         Ok(code) => std::process::exit(code),
@@ -39,9 +48,6 @@ pub(crate) fn execute(argv: &[String], out: &mut dyn Write) -> Result<(), String
 
 /// Hand the placed launcher registration to the existing step runner.
 pub(super) fn start_registered(request: &Value, path: &Path) -> Result<(), String> {
-    let record = &request["record"];
-    let card = &request["card"];
-    let pins = &card["batch_steps"];
     let state = pg_spawnd::state::resolve_state(request["state_root"].as_str(), |key| {
         std::env::var_os(key)
     })?;
@@ -50,6 +56,76 @@ pub(super) fn start_registered(request: &Value, path: &Path) -> Result<(), Strin
     if !matches_record_path(request, &directory.join("record.json")) {
         return Err("registration record is outside the configured native run directory".into());
     }
+    let record_path = directory.join("record.json");
+    take_supervisor(&state, &record_path)?;
+    let result = registered_steps(request, &path, &state, directory);
+    if let Err(error) = &result {
+        // A launch error before the runner takes over still belongs to the returned run.
+        if let Ok(_owner) = crate::writer_control::supervisor_guard(&record_path) {
+            let current = commands::read_record(&record_path)?;
+            if current["status"] == "running" && current["ended"].is_null() {
+                commands::refuse_start(current, &record_path, 6, error.clone())?;
+            }
+        }
+    } else {
+        refill_writer_host();
+    }
+    result
+}
+
+/// Give an active feeder timer an immediate turn after a writer completes.
+fn refill_writer_host() {
+    use std::{process::Stdio, time::Duration};
+    let systemctl = |args: &[&str]| {
+        let mut command = Command::new("systemctl");
+        command.arg("--user").args(args).stdin(Stdio::null());
+        pg_worker_core::host_command::capture_with_environment(&mut command, Duration::from_secs(5))
+            .is_ok_and(|output| output.status.success())
+    };
+    if systemctl(&["is-active", "--quiet", "pg-feeder.timer"])
+        && !systemctl(&["start", "--no-block", "pg-feeder.service"])
+    {
+        eprintln!("native writer finished but the feeder could not be started");
+    }
+}
+
+/// Replace the starter identity before any setup that could outlive its process.
+fn take_supervisor(state: &Path, path: &Path) -> Result<(), String> {
+    let _owner = crate::writer_control::supervisor_guard(path)?;
+    let record = commands::read_record(path)?;
+    if record["registration_starter_pid"].is_null() {
+        return Ok(());
+    }
+    if record["status"] != "running" {
+        return Err(record["reason"]
+            .as_str()
+            .unwrap_or("writer is no longer running")
+            .to_owned());
+    }
+    if !crate::lane_admit::awaiting_supervisor(&record) {
+        return Err("writer already has a supervisor".into());
+    }
+    let pid = std::process::id();
+    let start = pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid)
+        .ok_or("cannot identify the batch supervisor")?;
+    let mut owned = record.clone();
+    owned["supervisor_pid"] = json!(pid);
+    owned["supervisor_pid_start"] = json!(start);
+    owned["supervisor_stderr_path"] = json!(path.with_file_name(crate::lane_admit::SUPERVISOR_LOG));
+    pg_worker_core::run::lifecycle::publish_recovered(state, path, &record, &owned)
+        .map_err(|error| error.to_string())
+}
+
+/// Render the private step inputs and run them on the admitted host.
+fn registered_steps(
+    request: &Value,
+    path: &Path,
+    state: &Path,
+    directory: &Path,
+) -> Result<(), String> {
+    let record = &request["record"];
+    let card = &request["card"];
+    let pins = &card["batch_steps"];
     let brief = directory.join("batch-brief.md");
     pg_worker_core::run::record_io::atomic_write_private(
         &brief,
@@ -86,7 +162,11 @@ pub(super) fn start_registered(request: &Value, path: &Path) -> Result<(), Strin
     std::env::set_var("PATH", text(record, "tool_path")?);
     std::env::set_var("PLANGRAPH_HOST_NAME", text(record, "host")?);
     std::env::set_var("PLANGRAPH_SPAWN_STATE", state);
-    execute(&args, &mut std::io::stdout())
+    let result = dispatch(&args, &mut std::io::stdout());
+    if let Err(error) = &result {
+        return Err(error.to_string());
+    }
+    report_exit(result)
 }
 
 pub(super) fn check_legacy(record: &Value) -> Result<(), String> {

@@ -14,7 +14,7 @@ use std::{
     fs,
     io::{Seek, Write},
     path::Path,
-    process::Command,
+    process::{Command, Stdio},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -64,13 +64,7 @@ pub fn admit(
     override_reason: Option<&str>,
     presented: &BTreeMap<String, u64>,
 ) -> Result<bool, Refusal> {
-    admit_before(
-        keys,
-        repo,
-        override_reason,
-        presented,
-        Instant::now() + Duration::from_secs(60),
-    )
+    admit_before(keys, repo, override_reason, presented, None)
 }
 
 /// Read branch and Keeper state without spending time beyond the launch deadline.
@@ -79,7 +73,7 @@ pub fn admit_before(
     repo: Option<&Path>,
     override_reason: Option<&str>,
     presented: &BTreeMap<String, u64>,
-    deadline: Instant,
+    deadline: Option<Instant>,
 ) -> Result<bool, Refusal> {
     if keys.is_empty() {
         return Ok(false);
@@ -100,17 +94,18 @@ pub fn admit_before(
 }
 
 /// Only the branch checked out in the launch repository is the writer's own lane.
-pub(crate) fn current_branch(repo: &Path, deadline: Instant) -> Option<String> {
-    let output = host_command::capture_before(
-        Command::new("git").arg("-C").arg(repo).args([
-            "symbolic-ref",
-            "--quiet",
-            "--short",
-            "HEAD",
-        ]),
-        Duration::from_secs(60),
-        Some(deadline),
-    )
+pub(crate) fn current_branch(repo: &Path, deadline: Option<Instant>) -> Option<String> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(repo)
+        .args(["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    let output = match deadline {
+        Some(deadline) => {
+            host_command::capture_before(&mut command, Duration::from_secs(60), Some(deadline))
+        }
+        None => command.output(),
+    }
     .ok()?;
     output
         .status
@@ -182,17 +177,24 @@ impl Login {
 }
 
 /// Reads of `show` within one admission.
-fn from_env(deadline: Instant) -> Option<Fetch> {
+fn from_env(deadline: Option<Instant>) -> Option<Fetch> {
     let login = Login::from_env()?;
+    let bounded = deadline.is_some();
     // Leave time for local admission and process overhead within the caller's 60-second limit.
-    let deadline = deadline.min(Instant::now() + Duration::from_secs(45));
+    let local = Instant::now() + Duration::from_secs(45);
+    let deadline = deadline.map_or(local, |deadline| deadline.min(local));
     Some(Box::new(move |key| {
         let (url, token_file) = login.parts()?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining < Duration::from_millis(1) {
+            return Err("keeper lane admission deadline reached".into());
+        }
         show(
             url,
             token_file,
             key,
-            deadline.min(Instant::now() + Duration::from_secs(15)),
+            remaining.min(Duration::from_secs(15)),
+            bounded,
         )
     }))
 }
@@ -202,9 +204,9 @@ pub fn login() -> Option<Call> {
     let login = Login::from_env()?;
     Some(Arc::new(move |verb| {
         let (url, token_file) = login.parts()?;
-        let timeout = Instant::now() + Duration::from_secs(15);
+        let timeout = Duration::from_secs(15);
         match verb {
-            Verb::Show(key) => show(url, token_file, key, timeout),
+            Verb::Show(key) => show(url, token_file, key, timeout, false),
             Verb::Claim(key) => post(url, token_file, "claim", &json!({"key":key}), timeout),
             Verb::Release(key, epoch) => post(
                 url,
@@ -242,19 +244,32 @@ pub fn claim_snapshot(deadline: Instant) -> Result<Value, String> {
         token_file,
         &args,
         "the claim snapshot",
-        deadline.min(Instant::now() + Duration::from_secs(15)),
+        deadline
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_secs(15)),
+        true,
     )
 }
 
 /// Read the existing show endpoint.
-fn show(url: &str, token_file: &OsStr, key: &str, deadline: Instant) -> Result<Value, String> {
+fn show(
+    url: &str,
+    token_file: &OsStr,
+    key: &str,
+    timeout: Duration,
+    bounded: bool,
+) -> Result<Value, String> {
     show_with(
         Command::new("curl"),
         url,
         token_file,
         key,
-        deadline,
-        "--fail",
+        timeout,
+        if bounded {
+            ShowMode::Bounded
+        } else {
+            ShowMode::Legacy
+        },
     )
 }
 
@@ -270,23 +285,34 @@ pub fn live_claim(key: &str, tools: &str) -> Result<Value, String> {
         url,
         token_file,
         key,
-        Instant::now() + Duration::from_secs(15),
-        "--fail-with-body",
+        Duration::from_secs(15),
+        ShowMode::LiveClaim,
     )
 }
 
+enum ShowMode {
+    Legacy,
+    Bounded,
+    LiveClaim,
+}
+
+/// Read a show response with the chosen admission transport.
 fn show_with(
     curl: Command,
     url: &str,
     token_file: &OsStr,
     key: &str,
-    deadline: Instant,
-    failure_mode: &str,
+    timeout: Duration,
+    mode: ShowMode,
 ) -> Result<Value, String> {
     let key_field = format!("key={key}");
     let target = format!("{}/v1/show", url.trim_end_matches('/'));
     let args = [
-        failure_mode,
+        if matches!(mode, ShowMode::LiveClaim) {
+            "--fail-with-body"
+        } else {
+            "--fail"
+        },
         "--get",
         "--data-urlencode",
         &key_field,
@@ -295,7 +321,14 @@ fn show_with(
         "--",
         &target,
     ];
-    request(curl, token_file, &args, key, deadline)
+    request(
+        curl,
+        token_file,
+        &args,
+        key,
+        timeout,
+        !matches!(mode, ShowMode::Legacy),
+    )
 }
 
 /// Send one claim write. A refusal is a JSON answer too (`error`, `msg`), so the HTTP status
@@ -305,7 +338,7 @@ fn post(
     token_file: &OsStr,
     verb: &str,
     body: &Value,
-    deadline: Instant,
+    timeout: Duration,
 ) -> Result<Value, String> {
     let body_text = body.to_string();
     let target = format!("{}/v1/{verb}?fmt=json", url.trim_end_matches('/'));
@@ -318,7 +351,7 @@ fn post(
         &target,
     ];
     let key = body["key"].as_str().unwrap_or_default();
-    request(Command::new("curl"), token_file, &args, key, deadline)
+    request(Command::new("curl"), token_file, &args, key, timeout, false)
 }
 
 /// Run one curl request with the authorization header carried on stdin.
@@ -327,7 +360,8 @@ fn request(
     token_file: &OsStr,
     args: &[&str],
     key: &str,
-    deadline: Instant,
+    timeout: Duration,
+    bounded: bool,
 ) -> Result<Value, String> {
     let token = fs::read_to_string(token_file).map_err(|_| "keeper token file unreadable")?;
     let token = token.trim();
@@ -338,12 +372,7 @@ fn request(
     {
         return Err("invalid keeper token".into());
     }
-    let mut stdin = tempfile::tempfile().map_err(|_| "keeper request failed")?;
-    writeln!(stdin, "header = \"Authorization: Bearer {token}\"")
-        .and_then(|()| stdin.rewind())
-        .map_err(|_| "keeper request failed")?;
-    let timeout = deadline.saturating_duration_since(Instant::now());
-    if timeout < Duration::from_millis(1) {
+    if bounded && timeout < Duration::from_millis(1) {
         return Err(format!("keeper request timed out for {key}"));
     }
     command
@@ -358,8 +387,37 @@ fn request(
             "--config",
             "-",
         ])
-        .args(args)
-        .stdin(stdin);
+        .args(args);
+    let header = format!("header = \"Authorization: Bearer {token}\"\n");
+    if !bounded {
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "cannot execute curl")?;
+        child
+            .stdin
+            .take()
+            .ok_or("curl stdin unavailable")?
+            .write_all(header.as_bytes())
+            .map_err(|_| "keeper request failed")?;
+        let out = child
+            .wait_with_output()
+            .map_err(|_| "keeper request failed")?;
+        return if out.status.success() {
+            serde_json::from_slice(&out.stdout).map_err(|_| "keeper returned invalid JSON".into())
+        } else {
+            Err(format!("keeper unreachable for {key}"))
+        };
+    }
+    let deadline = Instant::now() + timeout;
+    let mut stdin = tempfile::tempfile().map_err(|_| "keeper request failed")?;
+    stdin
+        .write_all(header.as_bytes())
+        .and_then(|()| stdin.rewind())
+        .map_err(|_| "keeper request failed")?;
+    command.stdin(stdin);
     let out = host_command::capture_until(
         &mut command,
         Some((deadline, deadline)),

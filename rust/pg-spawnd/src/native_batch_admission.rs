@@ -112,7 +112,7 @@ pub(crate) fn owner_incident_receipt(
         deadline.map_or(limit, |end| end.min(limit)),
     )
     .map_err(|error| {
-        if error.kind() == std::io::ErrorKind::TimedOut {
+        if deadline.is_some() && error.kind() == std::io::ErrorKind::TimedOut {
             "batch_size: owner_incident admission timed out"
         } else {
             UNAVAILABLE

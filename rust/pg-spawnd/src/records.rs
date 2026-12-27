@@ -211,14 +211,20 @@ pub(crate) fn read_record(state: &Path, run_id: &Value) -> Result<Value, ToolErr
         .filter(|id| valid_run_id(id))
         .ok_or_else(|| ToolError::Value("unknown run id".into()))?;
     let record = read_local_record(state, id)?;
-    if has_remote_receipt(&record)
+    if (record["run_kind"] == "native-codex" || record["placed_checkout"].is_string())
+        && record["overflow_remote"] == true
         && (record["status"] == "running"
             || record["ended"].is_null()
-            || record["receipt_outstanding"] == true)
+            || (batch_registration_receipt(&record) && record["receipt_outstanding"] == true))
     {
         return crate::placement::owner_control(state, &record, "result");
     }
     Ok(record)
+}
+
+/// Identify a registration receipt, including a remote acknowledgement recovered by run ID.
+pub(crate) fn batch_registration_receipt(record: &Value) -> bool {
+    record["registration_starter_pid"].is_u64() || record["batch_registration_receipt"] == true
 }
 
 /// Runs whose full result is fetched by the overflow adapter.
@@ -266,10 +272,11 @@ fn mcp_receipt(record: &Value, state: &Path) -> Value {
         ("head_sha", &record["final_head"]),
         (
             "reason",
-            record
-                .get("error")
-                .filter(|error| error.is_string())
-                .unwrap_or(&record["reason"]),
+            if batch_registration_receipt(record) && record["error"].is_string() {
+                &record["error"]
+            } else {
+                &record["reason"]
+            },
         ),
         ("fetch_cmd", &record["fetch_cmd"]),
         ("seat_group", &record["seat_group"]),

@@ -21,7 +21,7 @@ pub(crate) struct WithBranches<'a> {
     pub repo: Option<&'a Path>,
     /// The full ref the launch pushes to, which never holds its own launch.
     pub push_ref: Option<&'a str>,
-    pub deadline: Instant,
+    pub deadline: Option<Instant>,
 }
 
 impl LaneSource for WithBranches<'_> {
@@ -56,7 +56,7 @@ fn branch_lanes(
     repo: &Path,
     push_ref: Option<&str>,
     keys: &[String],
-    deadline: Instant,
+    deadline: Option<Instant>,
 ) -> Vec<Lane> {
     let mut command = Command::new("git");
     command.arg("-C").arg(repo).args([
@@ -65,7 +65,7 @@ fn branch_lanes(
         "--format=%(refname)",
         "refs/remotes",
     ]);
-    let listed = host_command::capture_before(&mut command, GIT_LIMIT, Some(deadline));
+    let listed = host_command::capture_before(&mut command, GIT_LIMIT, deadline);
     let Some(output) = listed.ok().filter(|output| output.status.success()) else {
         return Vec::new();
     };

@@ -3,6 +3,76 @@ use super::*;
 use pg_worker_core::{executable_test_support::write_private_executable, git_test_support};
 use std::{fs, process::Command};
 
+/// An exhausted caller budget must refuse before checking lanes or writing a claim.
+#[test]
+fn registration_rejects_an_elapsed_caller_deadline() {
+    let state = tempfile::tempdir().unwrap();
+    let request = json!({
+        "record":{"run_id":"run-expired"},
+        "prompt":"Plan item: demo:ONE",
+        "card":{"batch_steps":{}},
+        "admission_until":1,
+    });
+    let args = serde_json::from_value(request.clone()).unwrap();
+    let error = register(state.path(), &request, &args, |_, _, _| {
+        panic!("expired admission reached the lane guard")
+    })
+    .unwrap_err();
+    assert_eq!(error, ADMISSION_TIMEOUT);
+    assert_eq!(fs::read_dir(state.path()).unwrap().count(), 0);
+}
+
+/// Inventory reconciliation must free a registration whose starter has exited.
+#[test]
+fn registration_reaps_a_dead_starter_through_writer_capacity() {
+    const FIXTURE: &str = "PG_REGISTRATION_STARTER_FIXTURE";
+    const CHILD: &str = "PG_REGISTRATION_STARTER_CHILD";
+    let run_child = || {
+        let mut command = Command::new(env::current_exe().unwrap());
+        command.args(["--exact", std::thread::current().name().unwrap()]);
+        command
+    };
+    let Some(path) = env::var_os(FIXTURE) else {
+        let state = tempfile::tempdir().unwrap();
+        let output = run_child().env(FIXTURE, state.path()).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let path = run_dir(state.path(), "run-starter")
+            .unwrap()
+            .join("record.json");
+        let saved = read_json(&path).unwrap();
+        let occupancy =
+            decision_before(&json!({"state":state.path(),"places":1}), "capacity", None).unwrap();
+        assert_eq!(occupancy, json!([0, 1]));
+        assert_eq!(read_json(&path).unwrap()["status"], "failed");
+        assert!(saved["supervisor_pid"].is_u64());
+        assert!(saved["supervisor_pid_start"].is_u64());
+        assert_eq!(
+            saved["supervisor_stderr_path"],
+            json!(state.path().join("starter.log"))
+        );
+        return;
+    };
+    if env::var_os(CHILD).is_none() {
+        let output = run_child().env(CHILD, "1").output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+    let state = Path::new(&path);
+    let directory = run_dir(state, "run-starter").unwrap();
+    let mut record = json!({"run_id":"run-starter","status":"running",
+        "run_kind":"native-codex","role":"implement","started":1,
+        "supervisor_stderr_path":state.join("starter.log")});
+    annotate_starter(&mut record, Instant::now() + Duration::from_secs(60)).unwrap();
+    save_launch(
+        state,
+        &directory,
+        &json!({"prompt":"work"}),
+        &json!({"item_keys":["demo:ONE"]}),
+        record,
+    )
+    .unwrap();
+}
+
 /// A timed-out registration recovers its exact request and returns the acquired epoch.
 #[test]
 fn timed_out_registration_returns_the_claim_when_keeper_answers() {
@@ -86,7 +156,6 @@ esac
             args.get_mut("card").unwrap()["item_keys"] = json!(["demo:ONE"]);
             Ok(args)
         },
-        true,
         deadline,
     )
     .unwrap_err();

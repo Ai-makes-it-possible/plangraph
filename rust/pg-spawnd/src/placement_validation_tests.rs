@@ -1,9 +1,9 @@
 use super::*;
 
-/// Observe the deadline passed to the adapter by both production spawn entry points.
+/// Observe that both spawn entry points let the detached caller start the admission window.
 #[cfg(unix)]
 #[test]
-fn both_spawn_entry_points_bind_the_outer_batch_deadline() {
+fn both_spawn_entry_points_discard_inherited_batch_deadlines() {
     use serde_json::json;
     use std::{ffi::OsString, process::Command};
 
@@ -57,7 +57,6 @@ printf '{"run_id":"run-fixture","status":"completed","deadline":"%s"}' "${PG_SPA
         ]
         .map(OsString::from);
         let request = json!({"card":card,"prompt":"fixture","wait_seconds":1});
-        let start = chrono::Utc::now().timestamp();
         let mut cli = Vec::new();
         assert_eq!(
             crate::run_query_cli::installed(&argv, &mut cli),
@@ -65,16 +64,9 @@ printf '{"run_id":"run-fixture","status":"completed","deadline":"%s"}' "${PG_SPA
         );
         let placed = native_spawn(state, request.as_object().unwrap())
             .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
-        let end = chrono::Utc::now().timestamp();
         for row in [serde_json::from_slice::<Value>(&cli).unwrap(), placed] {
             let deadline = row["deadline"].as_str().unwrap();
-            if batch {
-                let until = deadline.parse::<i64>().unwrap();
-                // The outer deadline covers SSH staging and cleanup as well as registration.
-                assert!((start + 2400..=end + 2400).contains(&until), "{row}");
-            } else {
-                assert!(deadline.is_empty(), "{row}");
-            }
+            assert!(deadline.is_empty(), "{row}");
         }
     }
 }

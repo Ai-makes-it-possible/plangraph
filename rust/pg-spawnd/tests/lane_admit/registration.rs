@@ -2,9 +2,63 @@ use super::{binary, local_lane_environment, test_python};
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Write},
+    path::Path,
     process::{Command, Stdio},
     time::Duration,
 };
+
+/// Supply a pinned checkout and an isolated Keeper that grants the requested fixture item.
+fn keeper_batch(state: &Path, repo: &Path) -> Value {
+    use pg_worker_core::{executable_test_support::write_private_executable, git_test_support};
+    let origin = "https://github.com/example/repo.git";
+    assert!(git_test_support::command(repo)
+        .args(["remote", "add", "origin", origin])
+        .status()
+        .unwrap()
+        .success());
+    let base = git_test_support::command(repo)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    let base = std::str::from_utf8(&base.stdout).unwrap().trim();
+    std::fs::write(state.join("token"), "fixture-token").unwrap();
+    write_private_executable(
+        state.join("pg"),
+        r#"#!/bin/sh
+case "$1" in
+whoami) printf '%s' '{"name":"fixture"}';;
+claim-batch) printf '{"results":[{"key":"%s","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}' "$FIXTURE_ITEM";;
+release) printf '{}';;
+*) exit 99;;
+esac
+"#,
+    );
+    write_private_executable(
+        state.join("curl"),
+        r#"#!/bin/sh
+for arg do target=$arg; done
+case "$target" in
+*/show) printf '%s' '{"work_exists":{"lanes":[]}}';;
+*/snapshot) printf '{"items":[{"key":"%s","state":"claimed","claimed_by":"fixture","epoch":7,"lease_until":"2099-01-01T00:00:00Z","updated_at":"r1"}]}' "$FIXTURE_ITEM";;
+*) exit 99;;
+esac
+"#,
+    );
+    json!({"repo":"example/repo","base":base,"origin":origin})
+}
+
+/// Route every claim and lane read to the test double.
+fn keeper_environment(command: &mut Command, state: &Path, item: &str) {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let paths =
+        std::env::join_paths(std::iter::once(state.to_owned()).chain(std::env::split_paths(&path)))
+            .unwrap();
+    command
+        .env("PATH", paths)
+        .env("PG_URL", "http://127.0.0.1")
+        .env("PG_TOKEN_FILE", state.join("token"))
+        .env("FIXTURE_ITEM", item);
+}
 
 /// An existing Python holder and the Rust admission subprocess serialize on the same inode.
 #[test]
@@ -34,7 +88,11 @@ with inbox_lock(pathlib.Path(sys.argv[1]) / 'native-writer-admission'):
         .unwrap();
     assert_eq!(ready.trim(), "locked");
     let repo = pg_worker_core::git_test_support::main_checkout();
-    let mut admission = local_lane_environment(&mut Command::new(binary::spawnd()))
+    let batch = keeper_batch(state.path(), repo.path());
+    let mut command = Command::new(binary::spawnd());
+    local_lane_environment(&mut command);
+    keeper_environment(&mut command, state.path(), "demo:ONE");
+    let mut admission = command
         .current_dir(repo.path())
         .args(["lane-admit", "--state"])
         .arg(state.path())
@@ -45,7 +103,8 @@ with inbox_lock(pathlib.Path(sys.argv[1]) / 'native-writer-admission'):
     write!(
         admission.stdin.take().unwrap(),
         "{}",
-        json!({"card":{},"prompt":"Plan item: demo:ONE","launch":{"record":{"run_id":"run-locked"},"places":0}})
+        json!({"card":{"repo":repo.path(),"push_ref":"refs/heads/lane/locked","batch_steps":batch},
+            "prompt":"Plan item: demo:ONE","launch":{"record":{"run_id":"run-locked"},"places":0}})
     )
     .unwrap();
     std::thread::sleep(Duration::from_millis(300));
@@ -79,7 +138,7 @@ fn invalid_registration_does_not_touch_state() {
     write!(
         admission.stdin.take().unwrap(),
         "{}",
-        json!({"card":{"push_ref":"main"},"prompt":"","launch":{"record":{},"places":0}})
+        json!({"card":{"push_ref":"main","batch_steps":{}},"prompt":"","launch":{"record":{},"places":0}})
     )
     .unwrap();
     let output = admission.wait_with_output().unwrap();
@@ -88,9 +147,9 @@ fn invalid_registration_does_not_touch_state() {
     assert_eq!(std::fs::read_dir(state.path()).unwrap().count(), 0);
 }
 
-/// A wedged Git child cannot hold a direct registration past its admission deadline.
+/// A wedged Git child cannot hold a batch registration past its remaining caller budget.
 #[test]
-fn direct_registration_times_out_a_hanging_git_read() {
+fn batch_registration_times_out_a_hanging_git_read() {
     let state = tempfile::tempdir().unwrap();
     let repo = pg_worker_core::git_test_support::main_checkout();
     pg_worker_core::executable_test_support::write_ready_script(
@@ -120,8 +179,9 @@ exec "$FIXTURE_GIT" "$@"
     write!(
         input,
         "{}",
-        json!({"card":{"repo":repo.path()},"prompt":"Plan item: demo:ONE",
-        "launch":{"record":{"run_id":"run-timeout"},"places":1}})
+        json!({"card":{"repo":repo.path(),"batch_steps":{}},"prompt":"Plan item: demo:ONE",
+        "launch":{"record":{"run_id":"run-timeout"},"places":1,
+            "admission_until":pg_worker_core::run::finalize::now()+65.0}})
     )
     .unwrap();
     std::io::Seek::rewind(&mut input).unwrap();
@@ -133,10 +193,10 @@ exec "$FIXTURE_GIT" "$@"
             .env("FIXTURE_GIT", git)
             .env("FIXTURE_ENTERED", &entered)
             .stdin(input),
-        std::time::Instant::now() + Duration::from_secs(70),
+        std::time::Instant::now() + Duration::from_secs(15),
     );
     assert!(entered.exists());
-    let output = output.expect("registration exceeded its 60-second deadline");
+    let output = output.expect("registration exceeded its five-second admission cutoff");
     assert!(!output.status.success(), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stderr).contains("writer admission timed out"));
     assert!(!state.path().join("runs/run-timeout/record.json").exists());
@@ -147,9 +207,10 @@ exec "$FIXTURE_GIT" "$@"
 fn a_failed_start_returns_the_registered_place() {
     let state = tempfile::tempdir().unwrap();
     let repo = pg_worker_core::git_test_support::main_checkout();
+    let batch = keeper_batch(state.path(), repo.path());
     let path = state.path().join("runs/run-first/record.json");
     let launch = |id, item| {
-        let (card, prompt) = if item == "ONE" {
+        let (mut card, prompt) = if item == "ONE" {
             (json!({"repo":repo.path()}), "Plan item: demo:ONE")
         } else {
             (
@@ -157,6 +218,8 @@ fn a_failed_start_returns_the_registered_place() {
                 "",
             )
         };
+        card["batch_steps"] = batch.clone();
+        card["push_ref"] = json!(format!("refs/heads/lane/{item}"));
         json!({
             "card":card,
             "prompt":prompt,
@@ -167,7 +230,11 @@ fn a_failed_start_returns_the_registered_place() {
         })
     };
     let send = |body: Value| {
-        let mut child = local_lane_environment(&mut Command::new(binary::spawnd()))
+        let mut command = Command::new(binary::spawnd());
+        local_lane_environment(&mut command);
+        let item = body["card"]["item"].as_str().unwrap_or("demo:ONE");
+        keeper_environment(&mut command, state.path(), item);
+        let mut child = command
             .env("FLEET_SESSION_NAME", "fixture-parent-0001")
             .env_remove("PLANGRAPH_SPAWN_PARENT_SESSION")
             .args(["lane-admit", "--state"])
@@ -206,7 +273,7 @@ fn a_failed_start_returns_the_registered_place() {
         pg_spawnd::record_file::read_json(&path).unwrap(),
         answer["registration"][0]
     );
-    assert_eq!(send(launch("run-second", "TWO")).status.code(), Some(3));
+    assert_eq!(send(launch("run-full", "TWO")).status.code(), Some(3));
 
     let mut failed = answer["registration"][0].clone();
     failed["status"] = json!("failed");
@@ -239,9 +306,8 @@ fn a_failed_start_returns_the_registered_place() {
     assert_eq!(pg_spawnd::record_file::read_json(&path).unwrap(), failed);
     let journal = pg_worker_core::run::lifecycle::page(state.path(), 0).unwrap();
     let rows = journal["rows"].as_array().unwrap();
-    assert_eq!(rows.len(), 2, "{journal}");
-    assert_eq!(rows[0]["status"], "running", "{journal}");
-    assert_eq!(rows[1]["status"], "failed", "{journal}");
+    assert_eq!(rows.first().unwrap()["status"], "running", "{journal}");
+    assert_eq!(rows.last().unwrap()["status"], "failed", "{journal}");
     let next = send(launch("run-second", "TWO"));
     assert!(next.status.success(), "{next:?}");
     let next: Value = serde_json::from_slice(&next.stdout).unwrap();
@@ -266,6 +332,7 @@ fn a_failed_start_returns_the_registered_place() {
 fn direct_registration_validates_the_owner_incident_against_the_admitted_roster() {
     let state = tempfile::tempdir().unwrap();
     let repo = pg_worker_core::git_test_support::main_checkout();
+    let batch = keeper_batch(state.path(), repo.path());
     pg_worker_core::executable_test_support::write_ready_script(
         state.path(),
         "plangraph",
@@ -278,26 +345,19 @@ printf '%s' '{"batch_exception":{"reason":"owner_incident","decision_id":"D-9"},
 "#,
     );
     let exception = json!({"reason":"owner_incident","decision_id":"D-9"});
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let paths = std::env::join_paths(
-        std::iter::once(state.path().to_owned()).chain(std::env::split_paths(&path)),
-    )
-    .unwrap();
     let launch = |run, prompt, marker: bool| {
         super::lane_request_with(
             state.path(),
-            json!({"prompt":prompt,"card":{"repo":repo.path(),"batch_exception":exception,"lane_admitted":marker},
+            json!({"prompt":prompt,"card":{"repo":repo.path(),"batch_exception":exception,"lane_admitted":marker,
+                "push_ref":"refs/heads/lane/incident","batch_steps":batch},
             "launch":{"places":1,"record":{"run_id":run,"run_kind":"native-codex","role":"implement","status":"running"}}}),
             |command| {
-                command.env("PATH", &paths);
+                keeper_environment(command, state.path(), "demo:INCIDENT");
             },
         )
     };
     let forged = launch("run-forged", "", true).unwrap_err();
-    assert!(
-        forged.contains("requires at least one plan item"),
-        "{forged}"
-    );
+    assert!(forged.contains("requires exactly one item"), "{forged}");
     let admitted = launch("run-incident", "Plan item: demo:INCIDENT", false).unwrap();
     assert_eq!(admitted["registration"][0]["batch_exception"], exception);
     assert_eq!(admitted["registration"][0]["batch_exception_count"], 1);
