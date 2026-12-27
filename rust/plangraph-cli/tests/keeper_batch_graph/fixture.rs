@@ -122,12 +122,20 @@ pub(super) fn definition(id: &str) -> Value {
 
 /// Authenticate the fixture's router through Keeper's real auth code.
 pub(super) fn router<'py>(conn: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
-    let auth = conn.py().import("plangraph.keeper.auth")?;
-    let token = auth.call_method1(
-        "add_principal",
-        (conn, "router", "router", Vec::<String>::new()),
-    )?;
-    auth.call_method1("authenticate", (conn, token))
+    conn.py()
+        .import("plangraph.keeper.auth")?
+        .call_method1("authenticate", (conn, router_token(conn)?))
+}
+
+/// Issue a router credential for the HTTP dispatcher to authenticate.
+pub(super) fn router_token(conn: &Bound<'_, PyAny>) -> PyResult<String> {
+    conn.py()
+        .import("plangraph.keeper.auth")?
+        .call_method1(
+            "add_principal",
+            (conn, "router", "router", Vec::<String>::new()),
+        )?
+        .extract()
 }
 
 /// Convert fixture request data into Python without executing fixture source.

@@ -5,7 +5,7 @@ use pyo3::{
     types::{PyCFunction, PyDict},
 };
 use serde_json::Value;
-use std::{path::Path, process::Command};
+use std::process::Command;
 
 mod behavior;
 mod benchmark;
@@ -16,6 +16,7 @@ mod parity;
 mod profile;
 mod reader;
 mod reload;
+mod request_timing;
 use profile::profile_uses_requested_path;
 
 const CHILD: &str = "PG_BATCH_GRAPH_TEST_CHILD";
@@ -47,6 +48,7 @@ pub(super) const LOCAL_TESTS: &[crate::harness::Trial] = crate::harness::trials!
     fixture::statements::counts_equivalent_full_reads_and_ignores_filtered_queries,
     profile_uses_requested_path,
     benchmark::rejects_an_undersized_fixture_before_seeding,
+    request_timing::counts_snapshot_and_response_in_the_dispatch_hold,
 ];
 
 /// Check fixture availability at runtime, including inside the sanitized child.
@@ -57,45 +59,56 @@ pub(super) fn postgres_available() -> bool {
 /// Isolate Python class hooks and require the same explicit DSN as the CI fixture.
 fn postgres(module: &str, name: &str, test: impl FnOnce(Python<'_>)) {
     if std::env::var_os(CHILD).is_none() {
-        let dsn = pg_worker_core::test_postgres::authorized_dsn()
-            .expect("batch graph fixture requires PLANGRAPH_TEST_PG_DSN");
-        let (_, module) = module.split_once("::").unwrap();
-        let selector = format!("{module}::{name}");
-        let python = crate::test_python::command();
-        let mut child = Command::new(std::env::current_exe().unwrap());
-        pg_worker_core::test_postgres::sanitize(&mut child);
-        crate::test_python::copy_command_env(&python, &mut child);
-        child
-            .args(["--exact", &selector, "--include-ignored", "--nocapture"])
-            .env(CHILD, "1")
-            .env("PG_DSN", dsn)
-            .env("PG_KEEPER_BACKEND", "postgres")
-            .env_remove("PG_SCHEMA");
-        let output = child.output().unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        print!("{stdout}");
-        eprint!("{stderr}");
-        assert!(
-            output.status.success()
-                && stdout
-                    .lines()
-                    .any(|line| line.starts_with("test result: ok. 1 passed;")),
-            "{selector} did not complete in the PostgreSQL fixture"
-        );
+        print!("{}", postgres_child(module, name, |_| {}));
         return;
     }
+    with_python(test);
+}
+
+/// Load the embedded Keeper package and its dependencies for socket-free or database trials.
+fn with_python(test: impl FnOnce(Python<'_>)) {
     Python::attach(|py| {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = crate::test_python::cargo_manifest::manifest_dir().join("../..");
         let sys_path = py.import("sys").unwrap().getattr("path").unwrap();
         for directory in ["src", "tests"] {
+            let path = root.join(directory);
             sys_path
-                .call_method1("insert", (0, root.join(directory)))
+                .call_method1("insert", (0, path.to_str().expect("Python import path")))
                 .unwrap();
         }
         super::keeper_snapshot_cache::install_packages(py).unwrap();
         test(py);
     });
+}
+
+/// Run one trial with its own Python class hooks and an optional fixture setting.
+fn postgres_child(module: &str, name: &str, configure: impl FnOnce(&mut Command)) -> String {
+    let dsn = pg_worker_core::test_postgres::authorized_dsn()
+        .expect("batch graph fixture requires PLANGRAPH_TEST_PG_DSN");
+    let (_, module) = module.split_once("::").unwrap();
+    let selector = format!("{module}::{name}");
+    let python = crate::test_python::command();
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    pg_worker_core::test_postgres::sanitize(&mut child);
+    crate::test_python::copy_command_env(&python, &mut child);
+    child
+        .args(["--exact", &selector, "--include-ignored", "--nocapture"])
+        .env(CHILD, "1")
+        .env("PG_DSN", dsn)
+        .env("PG_KEEPER_BACKEND", "postgres")
+        .env_remove("PG_SCHEMA");
+    configure(&mut child);
+    let output = child.output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    eprint!("{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success()
+            && stdout
+                .lines()
+                .any(|line| line.starts_with("test result: ok. 1 passed;")),
+        "{selector} did not complete in the PostgreSQL fixture:\n{stdout}"
+    );
+    stdout
 }
 
 /// Install the bindings by starting the production daemon with a socket-free serve callback.
@@ -189,7 +202,7 @@ pub(crate) fn a_commit_between_reading_and_lock_is_seen() {
 
 /// Allow room for fixture variance while guarding the measured lock hold.
 pub(crate) fn the_lock_hold_stays_within_the_regression_budget() {
-    const REGRESSION_LIMIT_MS: u64 = 6_000;
+    const REGRESSION_LIMIT_MS: f64 = 6_000.0;
     postgres(
         module_path!(),
         "the_lock_hold_stays_within_the_regression_budget",
@@ -206,7 +219,7 @@ pub(crate) fn the_lock_hold_stays_within_the_regression_budget() {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|run| run["hold_ms"].as_u64().unwrap() < REGRESSION_LIMIT_MS),
+                    .any(|run| run["hold_ms"].as_f64().unwrap() < REGRESSION_LIMIT_MS),
                 "stress fixture exceeded the {REGRESSION_LIMIT_MS} ms regression limit: {result}"
             );
         },

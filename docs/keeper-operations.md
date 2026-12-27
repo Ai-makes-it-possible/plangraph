@@ -321,11 +321,13 @@ found during reconciliation also discards the prefetched findings, so final
 validation computes them again.
 
 The batch graph benchmarks count each change's savepoint and release in the
-statement budget and aggregate reads across every committed reader. The
-live-size fixture reports one `lock_hold_ms=<n> before_lock_ms=<n> operations=<n> items=<n>`
-line for 12 mixed changes on 6,721 items. `before_lock_ms` measures preparation
-between releasing the initial HTTP lock and starting to reacquire it for the
-write. The unprofiled run allows at most 1,000 ms of lock hold.
+statement budget and aggregate reads across every committed reader. They run
+through HTTP dispatch with the debounced snapshot writer and encode the reply
+in memory. The live-size fixture reports `lock_hold_ms` for 12 mixed changes on
+6,721 items. It sums `initial_hold_ms` and `reacquired_hold_ms` from the lock
+through final release, including snapshot marking and reply encoding. The
+fixture also reports `snapshot_ms`, `response_ms`, and `before_lock_ms` for the
+gap between those holds. The unprofiled run allows at most 1,000 ms of lock hold.
 `BATCH_FIXTURE_PROFILE` sets the live-size profile path.
 The stress benchmark appends `.lock-hold` to that path.
 

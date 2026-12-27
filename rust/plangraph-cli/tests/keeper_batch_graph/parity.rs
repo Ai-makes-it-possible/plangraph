@@ -10,6 +10,9 @@ use pyo3::{
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
+const BASELINE: &str = "PG_BATCH_PARITY_BASELINE";
+const RECORD: &str = "batch parity record: ";
+
 /// Count real validator calls below the native reuse layer.
 pub(crate) fn final_validation_reuses_prepared_and_final_findings() {
     postgres(
@@ -140,13 +143,55 @@ fn check_changed_pairs(py: Python<'_>) -> PyResult<()> {
 
 /// All accepted and refused fixture cases preserve their original wire and journal data.
 pub(crate) fn answers_equal_the_recorded_ones() {
-    postgres(module_path!(), "answers_equal_the_recorded_ones", |py| {
-        fixture::Counted::install(py).unwrap();
-        let before = record(py).unwrap();
-        install(py).unwrap();
-        let after = record(py).unwrap();
-        assert_eq!(after, before);
+    let name = "answers_equal_the_recorded_ones";
+    if std::env::var_os(super::CHILD).is_some() {
+        postgres(module_path!(), name, |py| {
+            install_for_parity(py, std::env::var_os(BASELINE).is_some()).unwrap();
+            println!("{RECORD}{}", record(py).unwrap());
+        });
+        return;
+    }
+    let before = super::postgres_child(module_path!(), name, |child| {
+        child.env(BASELINE, "1");
     });
+    let after = super::postgres_child(module_path!(), name, |child| {
+        child.env_remove(BASELINE);
+    });
+    let before = parity_record(&before);
+    assert!(
+        before.contains(r#""spec_notices":"#),
+        "baseline lacks spec notices"
+    );
+    assert_eq!(parity_record(&after), before);
+}
+
+/// Start through the same daemon entry while skipping only the batch graph in the baseline.
+fn install_for_parity(py: Python<'_>, baseline: bool) -> PyResult<()> {
+    let store = py.import("plangraph.keeper.store")?.getattr("Store")?;
+    let marker = "_native_batch_graph_installed";
+    assert!(!store.hasattr(marker)?);
+    if baseline {
+        let options = PyDict::new(py);
+        options.set_item("create", true)?;
+        let patch = py.import("unittest.mock")?.getattr("patch")?.call_method(
+            "object",
+            (&store, marker, true),
+            Some(&options),
+        )?;
+        super::in_context(&patch, || install(py))?;
+    } else {
+        install(py)?;
+    }
+    assert_eq!(store.hasattr(marker)?, !baseline);
+    Ok(())
+}
+
+/// Extract the serialized record from one isolated trial.
+fn parity_record(output: &str) -> &str {
+    output
+        .lines()
+        .find_map(|line| line.strip_prefix(RECORD))
+        .expect("parity child returned its replies and journal")
 }
 
 /// Record the same route outcomes for router, a granted lead and oversight.

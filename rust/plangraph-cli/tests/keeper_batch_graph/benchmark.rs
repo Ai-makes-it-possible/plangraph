@@ -3,6 +3,7 @@ use super::{
     fixture, http,
     profile::{lock_hold_profile_path, write_profile},
     reader::Reader,
+    request_timing::{self, milliseconds},
 };
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyCFunction};
 use serde_json::{json, Value};
@@ -69,7 +70,7 @@ fn run_with_database<'py>(
     }
     let database = open()?;
     let raw = &database.conn;
-    let router = fixture::router(raw)?;
+    let token = fixture::router_token(raw)?;
     fixture::seed(raw, n, groups)?;
     let counted = fixture::Counted::observe(raw, None, false)?;
     let store = fixture::store(raw)?;
@@ -87,18 +88,12 @@ fn run_with_database<'py>(
     }
     let changes = phase(&store, "_execute_ops", &counted)?;
     let validation = phase(&store, "_final_validation", &counted)?;
-    let lock = py.import("threading")?.call_method0("RLock")?;
+    let lock = request_timing::lock(py)?;
     let reader = Reader::new(&database, &lock)?;
     let handler = http::make_handler(&store, &lock, &database.schema, reader.open.as_any())?;
-    let body = fixture::payload(py, json!({"ops":ops}))?;
-    let (result, timing) = http::measured_request(&handler, &lock, body, router)?;
-    assert_eq!(
-        result
-            .get_item(0)?
-            .get_item("applied")?
-            .extract::<usize>()?,
-        ops.len()
-    );
+    let body = json!({"ops":ops});
+    let (result, timing) = request_timing::measure(&handler, &lock, &body, &token)?;
+    assert_eq!(result["applied"].as_u64(), Some(ops.len() as u64));
     let read = reader.verify(1, |_| {});
     let observed = counted.observed.lock().unwrap();
     assert!(observed.counts.reconciliations <= 1);
@@ -117,11 +112,11 @@ fn run_with_database<'py>(
         "statements_per_change": [per_change.iter().map(|op| op.statements.len()).min(), per_change.iter().map(|op| op.statements.len()).max()],
         "max_item_reads_per_change": per_change.iter().map(|op| op.items).max(),
         "max_edge_reads_per_change": per_change.iter().map(|op| op.edges).max(),
-        "before_lock_ms": timing.before_lock_ms,
+        "before_lock_ms": milliseconds(timing.before_lock_ns),
         "changes_ms": changes.ms, "final_ms": validation,
         "commit_ms": ms(observed.commit.unwrap(), observed.committing.unwrap()),
         "tx_ms": ms(observed.commit.unwrap(), observed.begin.unwrap()),
-        "hold_ms": timing.lock_hold_ms,
+        "hold_ms": milliseconds(timing.lock_hold_ns),
     }))
 }
 

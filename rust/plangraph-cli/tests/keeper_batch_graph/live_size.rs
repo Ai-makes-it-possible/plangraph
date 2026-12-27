@@ -1,5 +1,10 @@
 //! Count statements, materialized rows, and graph rows for a representative HTTP batch.
-use super::{fixture, http, install, postgres, profile::write_profile, reader::Reader};
+use super::{
+    fixture, http, install, postgres,
+    profile::write_profile,
+    reader::Reader,
+    request_timing::{self, milliseconds},
+};
 use pyo3::{prelude::*, types::PyCFunction};
 use serde_json::{json, Value};
 use std::{
@@ -157,15 +162,15 @@ fn work_per_op(trace: &BatchTrace, observed: &fixture::Observed) -> (usize, usiz
 fn exercise(py: Python<'_>) -> PyResult<()> {
     let database = fixture::Database::new(py)?;
     let raw = &database.conn;
-    let router = fixture::router(raw)?;
+    let token = fixture::router_token(raw)?;
     seed(raw)?;
-    let lock = py.import("threading")?.call_method0("RLock")?;
+    let lock = request_timing::lock(py)?;
     let writer = fixture::Counted::observe(raw, Some(&lock), true)?;
     let store = fixture::store(raw)?;
     let trace = trace_ops(&store, &writer)?;
     let reader = Reader::new(&database, &lock)?;
     let handler = http::make_handler(&store, &lock, &database.schema, reader.open.as_any())?;
-    let body = fixture::payload(py, json!({"ops": operations(), "base_seq": 46900}))?;
+    let body = json!({"ops": operations(), "base_seq": 46900});
     let profile = std::env::var_os("BATCH_FIXTURE_PROFILE")
         .map(|path| -> PyResult<_> {
             let profile = py.import("cProfile")?.getattr("Profile")?.call0()?;
@@ -174,21 +179,22 @@ fn exercise(py: Python<'_>) -> PyResult<()> {
         })
         .transpose()?;
     let unprofiled = profile.is_none();
-    let outcome = http::measured_request(&handler, &lock, body, router);
+    let outcome = request_timing::measure(&handler, &lock, &body, &token);
     if let Some((profile, path)) = profile {
         profile.call_method0("disable")?;
         write_profile(&profile, path)?;
     }
     let (reply, timing) = outcome?;
     println!(
-        "lock_hold_ms={} before_lock_ms={} operations={CHANGES} items={ITEMS}",
-        timing.lock_hold_ms, timing.before_lock_ms,
+        "lock_hold_ms={:.3} initial_hold_ms={:.3} reacquired_hold_ms={:.3} before_lock_ms={:.3} snapshot_ms={:.3} response_ms={:.3} operations={CHANGES} items={ITEMS}",
+        milliseconds(timing.lock_hold_ns),
+        milliseconds(timing.initial_hold_ns),
+        milliseconds(timing.reacquired_hold_ns),
+        milliseconds(timing.before_lock_ns),
+        milliseconds(timing.snapshot_ns),
+        milliseconds(timing.response_ns),
     );
-    let json: String = py
-        .import("json")?
-        .call_method1("dumps", (&reply.get_item(0)?,))?
-        .extract()?;
-    eprintln!("reply={json}");
+    eprintln!("reply={reply}");
     let observed = writer.observed.lock().unwrap();
     let maxima = work_per_op(&trace.lock().unwrap(), &observed);
     reader.verify(1, |statements| print_statements("reader", statements));
@@ -199,18 +205,15 @@ fn exercise(py: Python<'_>) -> PyResult<()> {
         .iter()
         .filter(|stmt| stmt.locked)
         .fold((0, 0), |(count, rows), stmt| (count + 1, rows + stmt.rows));
-    assert_eq!(
-        reply.get_item(0)?.get_item("applied")?.extract::<usize>()?,
-        CHANGES
-    );
+    assert_eq!(reply["applied"].as_u64(), Some(CHANGES as u64));
     assert!(maxima.0 <= STATEMENTS_PER_CHANGE && locked <= CHANGES * STATEMENTS_PER_CHANGE
         && maxima.1 <= ROWS_PER_CHANGE && locked_rows <= CHANGES * ROWS_PER_CHANGE,
         "measured max statements and rows {maxima:?}, locked statements {locked}, locked SQL rows {locked_rows}; budgets {STATEMENTS_PER_CHANGE}, {ROWS_PER_CHANGE}");
     if unprofiled {
         assert!(
-            timing.lock_hold_ms <= LOCK_HOLD_LIMIT_MS,
-            "live-size batch held the HTTP lock for {} ms",
-            timing.lock_hold_ms
+            request_timing::within_limit(timing.lock_hold_ns, LOCK_HOLD_LIMIT_MS),
+            "live-size batch held the HTTP lock for {:.3} ms",
+            milliseconds(timing.lock_hold_ns)
         );
     }
     Ok(())

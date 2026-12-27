@@ -5,10 +5,7 @@ use pyo3::{
     types::{PyCFunction, PyDict},
 };
 use serde_json::{json, Value};
-use std::{
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+use std::sync::Mutex;
 
 #[derive(Clone, Copy)]
 enum Case {
@@ -267,63 +264,6 @@ fn dispatch<'py>(
     super::in_context(timer, || {
         handler.call_method1("_request_write", ("apply_ops", body, principal, ""))
     })
-}
-
-pub(super) struct RequestTiming {
-    pub(super) lock_hold_ms: u64,
-    pub(super) before_lock_ms: u128,
-}
-
-/// Measure the unlocked preparation from release until immediately before writer reacquisition.
-pub(super) fn measured_request<'py>(
-    handler: &Bound<'py, PyAny>,
-    lock: &Bound<'py, PyAny>,
-    body: Bound<'py, PyAny>,
-    principal: Bound<'py, PyAny>,
-) -> PyResult<(Bound<'py, PyAny>, RequestTiming)> {
-    let timer = request_timer(lock)?;
-    let py = timer.py();
-    let released = Arc::new(Mutex::new(None::<Instant>));
-    let before_lock = Arc::new(Mutex::new(None::<Duration>));
-    let release = timer.getattr("release")?.unbind();
-    let start = Arc::clone(&released);
-    let on_release = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
-        let result = release.bind(args.py()).call(args, kwargs)?;
-        start.lock().unwrap().get_or_insert_with(Instant::now);
-        Ok::<_, PyErr>(result.unbind())
-    })?;
-    timer.setattr("release", on_release)?;
-    let acquire = timer.getattr("acquire")?.unbind();
-    let preparation = Arc::clone(&before_lock);
-    let on_acquire = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
-        if let Some(start) = *released.lock().unwrap() {
-            preparation
-                .lock()
-                .unwrap()
-                .get_or_insert_with(|| start.elapsed());
-        }
-        acquire
-            .bind(args.py())
-            .call(args, kwargs)
-            .map(Bound::unbind)
-    })?;
-    timer.setattr("acquire", on_acquire)?;
-    let reply = dispatch(&timer, handler, body, principal);
-    timer.delattr("release")?;
-    timer.delattr("acquire")?;
-    let reply = reply?;
-    let before_lock_ms = before_lock
-        .lock()
-        .unwrap()
-        .expect("batch prepared outside the lock")
-        .as_millis();
-    Ok((
-        reply,
-        RequestTiming {
-            lock_hold_ms: timer.getattr("hold_ms")?.extract()?,
-            before_lock_ms,
-        },
-    ))
 }
 
 /// Verify the committed-read hook and timing on a real PostgreSQL adapter when configured.
