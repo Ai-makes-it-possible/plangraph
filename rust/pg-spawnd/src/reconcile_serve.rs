@@ -67,9 +67,6 @@ impl Guard {
 
     /// Start background maintenance after binding. Each watcher waits for state when needed.
     pub(crate) fn start_watchers(&mut self, root: &Path) {
-        if !self.owns_reconciliation() {
-            crate::records::reconcile_supervisors(root);
-        }
         self.start_watcher();
         self._owner_projection = crate::run_owner_client::Poller::start(root);
         #[cfg(target_os = "linux")]

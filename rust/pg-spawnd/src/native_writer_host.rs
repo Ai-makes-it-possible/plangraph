@@ -868,9 +868,11 @@ mod batch_services;
 #[path = "batch_launch_claim.rs"]
 mod launch_claim;
 #[cfg(target_os = "linux")]
-pub(crate) use launch_claim::admit as admit_batch_launch_claim;
-#[cfg(target_os = "linux")]
 pub(crate) use launch_claim::saved_run as saved_batch_launch;
+#[cfg(target_os = "linux")]
+pub(crate) use launch_claim::{
+    admit as admit_batch_launch_claim, lock_launch as lock_batch_launch,
+};
 #[cfg(target_os = "linux")]
 #[path = "batch_claim_watch.rs"]
 mod claim_watch;

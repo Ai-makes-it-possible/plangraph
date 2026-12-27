@@ -120,12 +120,14 @@ fn same_batch<T>(receipt: &Receipt<T>, admission: &Receipt<Admission>) -> bool {
         && receipt.common.repository == admission.common.repository
 }
 
+const LANDING_EXPIRED: &str = "successful writer has no landing receipt after 48 hours";
 const INTERRUPTION_EXPIRED: &str = "interrupted writer did not resume within six hours";
 
 enum WriterState {
     RegisteringFailed,
     Active,
     Ended,
+    Written(chrono::DateTime<chrono::Utc>),
     Interrupted(chrono::DateTime<chrono::Utc>),
 }
 
@@ -144,20 +146,26 @@ fn release_reason(
             _ => {}
         }
     }
-    if landing.is_some_and(|landing| same_batch(landing, admission)) {
-        return None;
-    }
     match writer {
         WriterState::RegisteringFailed => Some("writer registration did not finish"),
-        WriterState::Active => None,
         WriterState::Ended => Some("writer ended before landing handoff"),
+        WriterState::Active => None,
+        WriterState::Written(last_saved) => {
+            let handed_over = landing.is_some_and(|landing| same_batch(landing, admission))
+                || queue.is_some_and(|queue| same_batch(queue, admission));
+            (!handed_over && now - last_saved >= chrono::TimeDelta::hours(48))
+                .then_some(LANDING_EXPIRED)
+        }
         WriterState::Interrupted(last_saved) => {
+            if landing.is_some_and(|landing| same_batch(landing, admission)) {
+                return None;
+            }
             (now - last_saved >= chrono::TimeDelta::hours(6)).then_some(INTERRUPTION_EXPIRED)
         }
     }
 }
 
-/// The last completed step or activation starts the interrupted run's grace period.
+/// The most recent saved step or activation starts the claim's grace period.
 fn last_saved_step(
     journal: &Value,
     record: &Value,
@@ -178,7 +186,11 @@ fn last_saved_step(
 }
 
 /// Read a decision that reached its last durable batch step before the supervisor disappeared.
-fn saved_decision(path: &Path, journal: Value, admission: &Receipt<Admission>) -> Option<()> {
+fn saved_decision(
+    path: &Path,
+    journal: Value,
+    admission: &Receipt<Admission>,
+) -> Option<pg_spawnd::step_runner::Outcome> {
     use pg_spawnd::step_runner::{Inputs, Runner};
     let request =
         pg_spawnd::record_file::read_json(&path.with_file_name("native-request.json")).ok()?;
@@ -197,10 +209,7 @@ fn saved_decision(path: &Path, journal: Value, admission: &Receipt<Admission>) -
     let steps = serde_json::from_value(journal).ok()?;
     let limits =
         pg_spawnd::batch_steps_cli::review_limits(crate::round_progress::MAX_ROUNDS).ok()?;
-    Runner::resume(inputs, limits, steps)
-        .ok()?
-        .terminal()
-        .map(|_| ())
+    Runner::resume(inputs, limits, steps).ok()?.terminal()
 }
 
 /// Distinguish a saved terminal decision from the supervisor disappearing mid-step.
@@ -208,23 +217,42 @@ fn writer_state(path: &Path, row: Option<&Value>, admission: &Receipt<Admission>
     let Some(row) = row else {
         return WriterState::RegisteringFailed;
     };
+    if row["status"] == "cancelled" {
+        return WriterState::Ended;
+    }
     let interrupted = row["reason"] == "orphaned"
         || row["status"] == "orphaned"
+        || pg_worker_core::run::record::native_supervisor_signalled(row)
         || row["status"] == "running"
             && (crate::records::supervisor_gone(row)
                 || row["pid"].is_null() && row["supervisor_pid"].is_null());
-    if interrupted {
+    let written = row["status"] == "completed"
+        && row["final_head"].as_str().is_some_and(|head| {
+            head != admission.detail.base_commit
+                && matches!(head.len(), 40 | 64)
+                && head.bytes().all(|byte| byte.is_ascii_hexdigit())
+        });
+    if interrupted || written {
         let journal = pg_spawnd::record_file::read_json(&path.with_file_name("batch-steps.json"))
             .unwrap_or_default();
         let last_saved = last_saved_step(&journal, row, admission.common.time);
-        if saved_decision(path, journal, admission).is_some() {
-            return WriterState::Ended;
+        if written {
+            return WriterState::Written(last_saved);
         }
-        return WriterState::Interrupted(last_saved);
+        return match saved_decision(path, journal, admission) {
+            Some(pg_spawnd::step_runner::Outcome::Joined { .. }) => {
+                WriterState::Written(last_saved)
+            }
+            Some(_) => WriterState::Ended,
+            None => WriterState::Interrupted(last_saved),
+        };
     }
     if crate::run_owner_client::settled(row)
         || (row["ended"].is_number()
-            && matches!(row["status"].as_str(), Some("finished" | "blocked")))
+            && matches!(
+                row["status"].as_str(),
+                Some("finished" | "blocked" | "failed")
+            ))
     {
         return WriterState::Ended;
     }
@@ -252,13 +280,18 @@ fn maintain(
     if local_admission(state, run)?.is_none() {
         return Ok(());
     }
-    let record = pg_spawnd::record_file::read_json(path);
-    // The launch keeps this lock from the claim through registration. A missing record
-    // after it is dropped means the request could not be registered.
-    let _registration = if matches!(record, Err(pg_spawnd::record_file::ReadError::Missing)) {
-        let Some(lock) = lockfile::try_lock(&state.join("native-writer-admission.lock"))
-            .map_err(|error| error.to_string())?
-        else {
+    // A launcher holds its batch lock through publication, independently of other launches.
+    let _registration = if matches!(
+        pg_spawnd::record_file::read_json(path),
+        Err(pg_spawnd::record_file::ReadError::Missing)
+    ) {
+        let Some(admission) = local_admission(state, run)? else {
+            return Ok(());
+        };
+        let lock = launch_claim::lock_path(state, &admission.common.batch_id);
+        ensure_private_dir(lock.parent().expect("batch lock directory"))
+            .map_err(|error| error.to_string())?;
+        let Some(lock) = lockfile::try_lock(&lock).map_err(|error| error.to_string())? else {
             return Ok(());
         };
         Some(lock)
@@ -299,7 +332,7 @@ fn maintain(
     if let Some(reason) = release_reason(writer, &admission, landing.as_ref(), queue.as_ref(), now)
     {
         release(state, admission, &service, reason, now)?;
-        if reason == INTERRUPTION_EXPIRED {
+        if matches!(reason, INTERRUPTION_EXPIRED | LANDING_EXPIRED) {
             eprintln!("batch claim alarm for {run}: {reason}");
         }
         return Ok(());
@@ -322,6 +355,7 @@ pub(crate) fn abort(
     card: &Value,
     items: &[String],
     reason: &str,
+    return_grants: bool,
 ) -> Result<(), String> {
     if local_admission(state, run)?.is_none() {
         return Ok(());
@@ -343,7 +377,11 @@ pub(crate) fn abort(
         run,
         state.into(),
     );
-    release(state, admission, &service, reason, chrono::Utc::now())
+    if return_grants {
+        release(state, admission, &service, reason, chrono::Utc::now())
+    } else {
+        save_release(state, admission, reason, chrono::Utc::now())
+    }
 }
 
 /// Verify that the serving Keeper login owns the recorded epochs.
@@ -370,7 +408,7 @@ fn authorised_grants(
 /// Release the recorded epochs and persist the terminal disposition before another pass.
 fn release(
     state: &Path,
-    mut admission: Receipt<Admission>,
+    admission: Receipt<Admission>,
     service: &Services,
     reason: &str,
     now: chrono::DateTime<chrono::Utc>,
@@ -379,6 +417,16 @@ fn release(
     for grant in &grants {
         service.release(grant)?;
     }
+    save_release(state, admission, reason, now)
+}
+
+/// Retire the local admission after releasing its grants or abandoning an unaccepted handoff.
+fn save_release(
+    state: &Path,
+    mut admission: Receipt<Admission>,
+    reason: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(), String> {
     admission.common.state = "released".into();
     admission.common.reason = Some(reason.into());
     admission.common.time = now;
@@ -417,7 +465,28 @@ mod tests {
                 true,
             ),
             ("handed-over", "completed", true, true, None, false, false),
-            ("finished", "completed", true, false, None, false, true),
+            ("finished", "completed", true, false, None, false, false),
+            (
+                "landing-expired",
+                "completed",
+                true,
+                false,
+                None,
+                false,
+                true,
+            ),
+            (
+                "queued",
+                "completed",
+                true,
+                false,
+                Some("queued"),
+                false,
+                false,
+            ),
+            ("no-head", "completed", false, false, None, false, true),
+            ("cancelled", "cancelled", true, true, None, false, true),
+            ("signalled", "failed", false, false, None, true, false),
             ("failed", "failed", true, false, None, false, true),
             ("blocked", "failed", false, false, None, false, true),
             (
@@ -439,7 +508,7 @@ mod tests {
             let dir = run_dir(state, run).unwrap();
             let path = dir.join("record.json");
             let base = "1".repeat(40);
-            let started = now - chrono::TimeDelta::hours(7);
+            let started = now - chrono::TimeDelta::hours(50);
             let admission = Receipt {
                 common: chain_record::Common {
                     schema: 1,
@@ -466,14 +535,16 @@ mod tests {
             };
             chain_record::write(state, &admission).unwrap();
             if !status.is_empty() {
-                fs::write(&path, json!({"run_id":run, "status":status, "host":"fixture",
-                    "started":started.timestamp(), "reason":case, "pid": (status == "running").then_some(std::process::id()),
+                fs::write(&path, json!({"run_id":run, "status":status, "host":"fixture", "run_kind":"native-codex",
+                    "started":started.timestamp(), "reason":case, "exit_code": (case == "signalled").then_some(-9), "pid": (status == "running").then_some(std::process::id()),
                     "ended": (status != "running").then_some(now.timestamp()),
                     "final_head":if head { "2".repeat(40) } else { base.clone() },
                 }).to_string()).unwrap();
             }
-            if interrupted {
-                let step = if case == "expired" {
+            if interrupted || case == "finished" || case == "landing-expired" {
+                let step = if case == "landing-expired" {
+                    now - chrono::TimeDelta::hours(48)
+                } else if case == "expired" {
                     now - chrono::TimeDelta::hours(6)
                 } else {
                     now - chrono::TimeDelta::seconds(31)
@@ -534,9 +605,9 @@ mod tests {
                 service
             };
             let _registration = status.is_empty().then(|| {
-                lockfile::try_lock(&state.join("native-writer-admission.lock"))
-                    .unwrap()
-                    .unwrap()
+                let lock = launch_claim::lock_path(state, "fixture");
+                fs::create_dir_all(lock.parent().unwrap()).unwrap();
+                lockfile::try_lock(&lock).unwrap().unwrap()
             });
             if _registration.is_some() {
                 maintain(state, run, &path, now, service).unwrap();
@@ -552,6 +623,9 @@ mod tests {
             if release {
                 assert_eq!(saved.common.state, "released", "{case}");
                 assert_eq!(calls, "whoami\nrelease\n", "{case}");
+                if case == "landing-expired" {
+                    assert_eq!(saved.common.reason.as_deref(), Some(LANDING_EXPIRED));
+                }
             } else {
                 assert_eq!(saved, admission, "{case}");
                 assert_eq!(
