@@ -108,6 +108,7 @@ pub(super) struct Observed {
     pub(super) begin: Option<Instant>,
     pub(super) committing: Option<Instant>,
     pub(super) commit: Option<Instant>,
+    pub(super) snapshot_moved: Option<bool>,
 }
 
 pub(super) struct Counted<'py> {
@@ -154,16 +155,18 @@ impl<'py> Counted<'py> {
         let measurement = Arc::clone(&observed);
         let execute = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
             let py = args.py();
-            let original = args
-                .get_item(0)?
-                .get_type()
-                .getattr("_batch_test_execute")?;
+            let conn = args.get_item(0)?;
+            let original = conn.get_type().getattr("_batch_test_execute")?;
             let sql = args.get_item(1)?.extract::<String>()?;
             let locked = match &lock {
                 Some(lock) => lock.bind(py).call_method0("_is_owned")?.is_truthy()?,
                 None => false,
             };
             let control = sql.trim().trim_end_matches(';').to_ascii_uppercase();
+            if control == "COMMIT" && conn.hasattr("_batch_test_snapshot")? {
+                let before: String = conn.getattr("_batch_test_snapshot")?.extract()?;
+                measurement.lock().unwrap().snapshot_moved = Some(before != snapshot(&conn)?);
+            }
             measure(&measurement, &sql, &control, locked);
             let result = original.call(args, kwargs)?;
             let mut observed = measurement.lock().unwrap();
@@ -181,6 +184,14 @@ impl<'py> Counted<'py> {
             observed,
         })
     }
+}
+
+/// Probe the cluster position without adding a counted statement.
+pub(super) fn snapshot(conn: &Bound<'_, PyAny>) -> PyResult<String> {
+    let cursor = conn
+        .getattr("_raw")?
+        .call_method1("execute", ("SELECT pg_current_snapshot()::text",))?;
+    cursor.call_method0("fetchone")?.get_item(0)?.extract()
 }
 
 /// Count reads at the SQL boundary, regardless of which graph reader made them.

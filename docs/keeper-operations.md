@@ -321,7 +321,8 @@ found during reconciliation also discards the prefetched findings, so final
 validation computes them again.
 
 The batch fixtures use the explicit test DSN and claim each fresh PostgreSQL
-schema inside its migration transaction. The commit-race test checks the exact
+schema in its migration transaction and disable table autovacuum. A moved cluster
+snapshot triggers a fresh sample, with a five-sample cap. The commit-race test checks the exact
 order of the item lookups that reconcile the second writer's commit. HTTP tests
 check that committed graph reads happen outside the request lock. The 400-change
 fixture requires one full item-table read. `BATCH_FIXTURE_PROFILE` sets the output

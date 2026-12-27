@@ -82,15 +82,23 @@ impl<'py> Database<'py> {
     }
 }
 
-/// Claim the schema inside Keeper's own migration transaction.
+/// Claim the schema and disable its autovacuum before tables become visible.
 fn migrate_schema(pg: &Bound<'_, PyAny>, raw: &Bound<'_, PyAny>, name: &str) -> PyResult<()> {
     let py = raw.py();
     let execute = raw.getattr("execute")?.unbind();
     let create = format!("CREATE SCHEMA {name}");
     let claim = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
         let execute = execute.bind(args.py());
+        let sql = args.get_item(0)?.extract::<String>()?;
+        if sql == "COMMIT" {
+            execute.call1(("DO $$ DECLARE tab regclass; BEGIN
+                FOR tab IN SELECT oid::regclass FROM pg_catalog.pg_class
+                    WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r'
+                LOOP EXECUTE format('ALTER TABLE %s SET (autovacuum_enabled = false, \
+                    toast.autovacuum_enabled = false)', tab); END LOOP; END $$",))?;
+        }
         let cursor = execute.call(args, kwargs)?;
-        if args.get_item(0)?.extract::<String>()? == "BEGIN" {
+        if sql == "BEGIN" {
             // A duplicate name fails here, before Keeper can migrate an existing schema.
             execute.call1((&create,))?;
         }

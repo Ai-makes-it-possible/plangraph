@@ -1,7 +1,7 @@
 //! Measure the mixed batch with counters on the actual SQL calls.
 use super::fixture;
 use pyo3::{
-    exceptions::PyValueError,
+    exceptions::{PyRuntimeError, PyValueError},
     prelude::*,
     types::{PyCFunction, PyDict},
 };
@@ -13,6 +13,46 @@ use std::{
 };
 
 type Phase = Arc<Mutex<Option<f64>>>;
+
+/// A second writer's commit during the first attempt requires a fresh sample.
+pub(super) fn retries_a_foreign_commit() {
+    super::postgres(module_path!(), "retries_a_foreign_commit", |py| {
+        fixture::Counted::install(py).unwrap();
+        for mut inject in [false, true] {
+            let mut quiet = false;
+            retry_disturbed(|| {
+                assert!(!quiet, "repeated an undisturbed sample");
+                let database = fixture::Database::new(py)?;
+                let conn = &database.conn;
+                let counted = fixture::Counted::new(conn, None)?;
+                conn.setattr("_batch_test_snapshot", fixture::snapshot(conn)?)?;
+                conn.call_method1("execute", ("BEGIN IMMEDIATE",))?;
+                conn.call_method1("execute", ("SELECT pg_current_xact_id()",))?;
+                let first = std::mem::take(&mut inject);
+                if first {
+                    let foreign = database.connect()?;
+                    foreign
+                        .call_method1("execute", ("UPDATE schema_migrations SET name = name",))?;
+                }
+                conn.call_method1("execute", ("COMMIT",))?;
+                quiet = !counted.observed.lock().unwrap().snapshot_moved.unwrap();
+                assert!(!first || !quiet, "missed the foreign commit");
+                Ok(quiet.then_some(()))
+            })
+            .unwrap();
+        }
+    });
+}
+
+/// Accept the first sample with an unchanged cluster snapshot.
+fn retry_disturbed<T>(mut sample: impl FnMut() -> PyResult<Option<T>>) -> PyResult<T> {
+    for _ in 0..5 {
+        if let Some(record) = sample()? {
+            return Ok(record);
+        }
+    }
+    Err(PyRuntimeError::new_err("snapshot moved in all 5 samples"))
+}
 
 /// An undersized sample must fail before it opens or seeds a database.
 pub(crate) fn rejects_an_undersized_fixture_before_seeding() {
@@ -40,8 +80,13 @@ fn phase(store: &Bound<'_, PyAny>, name: &str) -> PyResult<Phase> {
     Ok(elapsed)
 }
 
-/// Measure one disposable fixture with enough lanes for all changes.
+/// Measure a batch with a fresh schema for each disturbed attempt.
 pub(super) fn run(py: Python<'_>, path: &Path, n: usize, groups: usize) -> PyResult<Value> {
+    retry_disturbed(|| run_once(py, path, n, groups))
+}
+
+/// Measure one disposable fixture and report whether another transaction moved its snapshot.
+fn run_once(py: Python<'_>, path: &Path, n: usize, groups: usize) -> PyResult<Option<Value>> {
     if groups == 0 || groups > n.saturating_sub(2) / 4 {
         return Err(PyValueError::new_err(format!(
             "batch fixture needs at least one group and 4 lane items per group plus 2 root items (items={n}, groups={groups})"
@@ -83,6 +128,7 @@ pub(super) fn run(py: Python<'_>, path: &Path, n: usize, groups: usize) -> PyRes
     store.setattr("_guarded_op", observe)?;
     let changes = phase(&store, "_execute_ops")?;
     let validation = phase(&store, "_final_validation")?;
+    raw.setattr("_batch_test_snapshot", fixture::snapshot(&raw)?)?;
     let started = Instant::now();
     let lock = py.import("threading")?.call_method0("RLock")?;
     let kwargs = PyDict::new(py);
@@ -101,7 +147,7 @@ pub(super) fn run(py: Python<'_>, path: &Path, n: usize, groups: usize) -> PyRes
     let validation = *validation.lock().unwrap();
     let per_change = per_change.lock().unwrap();
     let ms = |later: Instant, earlier| later.duration_since(earlier).as_secs_f64() * 1000.0;
-    Ok(json!({
+    (!observed.snapshot_moved.unwrap()).then(|| Ok(json!({
         "ops": ops.len(), "sql": observed.counts.sql,
         "items": observed.counts.items, "edges": observed.counts.edges,
         "per_op": observed.counts.sql as f64 / ops.len() as f64,
@@ -113,7 +159,7 @@ pub(super) fn run(py: Python<'_>, path: &Path, n: usize, groups: usize) -> PyRes
         "commit_ms": ms(observed.commit.unwrap(), observed.committing.unwrap()),
         "tx_ms": ms(observed.commit.unwrap(), observed.begin.unwrap()),
         "hold_ms": timer.getattr("hold_ms")?.extract::<u64>()?,
-    }))
+    }))).transpose()
 }
 
 /// Run the large fixture at the default or operator-selected sample size.

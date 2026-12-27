@@ -34,6 +34,7 @@ pub(super) const POSTGRES_TESTS: &[crate::harness::Trial] = crate::harness::tria
     the_number_of_statements_does_not_grow_with_the_graph,
     postgres_a_commit_between_reading_and_lock_is_seen,
     four_hundred_changes_read_the_item_table_once,
+    benchmark::retries_a_foreign_commit,
 ];
 
 pub(super) const OPTIMIZED_TESTS: &[crate::harness::Trial] = crate::harness::trials!["keeper_batch_graph::";
