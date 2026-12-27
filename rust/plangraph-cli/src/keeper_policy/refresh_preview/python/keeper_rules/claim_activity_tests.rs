@@ -216,6 +216,7 @@ fn spawner_batch_claim_renewal_and_release_are_fenced_by_owner_and_epoch() {
     assert_eq!(renewed["epoch"], first_epoch);
     assert!(renewed["lease_until"].as_str() > first["lease_until"].as_str());
 
+    fixture.sql("UPDATE items SET delegate='launch-two' WHERE key='demo:LAMPS'");
     assert_eq!(heartbeat(&second_login, first_epoch)["error"], "forbidden");
     assert!(release(&second_login, first_epoch)
         .unwrap_err()
@@ -230,6 +231,46 @@ fn spawner_batch_claim_renewal_and_release_are_fenced_by_owner_and_epoch() {
         .contains("epoch_stale"));
     assert_eq!(heartbeat(&first_login, second_epoch)["epoch"], second_epoch);
     assert_eq!(release(&first_login, second_epoch).unwrap()["key"], KEY);
+
+    fixture
+        .call(
+            "create_items",
+            "router",
+            &[json!([
+                {"project":"demo","id":"INDEX","kind":"goal","title":"Verify the index","depends_on":["STALE"]},
+                {"project":"demo","id":"STALE","title":"Stale work index","done_criteria":"The index is verified.",
+                 "description":"Why: stale.\nHow: verify."}
+            ])],
+        )
+        .unwrap();
+    let index = py
+        .json(&json!({"demo":{
+            "stale":true,"reason":"fixture index expired","commits":{},"prs":{},"branches":[]
+        }}))
+        .unwrap();
+    let stale_index = py
+        .module("unittest.mock")
+        .unwrap()
+        .attr("Mock")
+        .unwrap()
+        .call(&[], &[("return_value", &index)])
+        .unwrap();
+    fixture.store.set("_work_indexes", &stale_index).unwrap();
+    let refused = send(&first_login, "claim_batch", json!({"keys":["demo:STALE"]})).unwrap();
+    assert_eq!(refused["results"][0]["error"], "bad_state");
+    assert!(refused["results"][0]["msg"]
+        .as_str()
+        .unwrap()
+        .contains("work index unverified: fixture index expired"));
+    let forced = send(
+        &first_login,
+        "claim_batch",
+        json!({
+            "keys":["demo:STALE"],"force_stale":"fixture override"
+        }),
+    )
+    .unwrap();
+    assert!(forced["results"][0]["epoch"].as_u64().is_some(), "{forced}");
 }
 
 /// Verify the alert threshold, cross-lane work, a dated hold, and the atomic idle release.

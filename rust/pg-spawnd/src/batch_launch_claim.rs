@@ -658,7 +658,10 @@ pub(super) mod pending {
                 }
                 Err(ref error) => {
                     // Admission publication can report an error after its rename.
-                    if chain_record::read::<Admission>(state, run).is_ok_and(|row| row.is_none()) {
+                    if self
+                        .admission_published(state, run)
+                        .is_ok_and(|published| !published)
+                    {
                         self.release(state, run, service, deadline.end)
                             .map_err(|cleanup| {
                                 format!("{error}; claim release failed: {cleanup}")
@@ -667,6 +670,27 @@ pub(super) mod pending {
                 }
             }
             result
+        }
+
+        /// A reused run ID can still have the admission for an earlier set of epochs.
+        fn admission_published(&self, state: &Path, run: &str) -> Result<bool, String> {
+            let Some(grants) = &self.grants else {
+                return Ok(false);
+            };
+            let admission =
+                chain_record::read::<Admission>(state, run).map_err(|error| error.to_string())?;
+            Ok(admission.is_some_and(|row| {
+                row.common.batch_id == self.batch_id
+                    && row.common.repository == self.repository
+                    && row.detail.claimant == self.claimant
+                    && row.detail.epochs.len() == grants.len()
+                    && row.detail.launch_claimed.as_ref().is_some_and(|owned| {
+                        grants.iter().all(|grant| {
+                            owned.contains(&grant.key)
+                                && row.detail.epochs.get(&grant.key) == Some(&grant.epoch)
+                        })
+                    })
+            }))
         }
 
         fn retry_claim(&self, service: &Services, work: Instant) -> Result<ClaimAnswer, String> {
@@ -784,6 +808,7 @@ pub(super) mod pending {
         maintain(state, run, deadline, |row| row.service(state, run))
     }
 
+    /// Remove a published attempt's pending receipt, or return its unpublished grants.
     fn recover(
         state: &Path,
         run: &str,
@@ -791,10 +816,7 @@ pub(super) mod pending {
         deadline: Instant,
         service: impl FnOnce(&PendingClaim) -> Services,
     ) -> Result<(), String> {
-        if chain_record::read::<Admission>(state, run)
-            .map_err(|error| error.to_string())?
-            .is_some()
-        {
+        if pending.admission_published(state, run)? {
             return PendingClaim::remove(state, run);
         }
         let service = service(&pending);
@@ -808,11 +830,24 @@ pub(super) mod pending {
         use serde_json::json;
         use std::{fs, process::Command};
 
+        /// A retry can take a new epoch before it replaces the previous run's released admission.
         #[test]
         fn late_keeper_snapshot_and_release_leave_a_recoverable_claim() {
             let root = tempfile::tempdir().unwrap();
             let state = root.path();
             let run = "run-fixture";
+            let mut old_admission: chain_record::Receipt<Admission> = serde_json::from_value(json!({
+                "schema": 1, "batch_id": "fixture", "writer_run_id": run, "repository": "demo/repo",
+                "items": [{"key":"demo:ONE","revision":"r1"}], "time": chrono::Utc::now(),
+                "attempt": 1, "state": "admitted", "claimant": "fixture",
+                "epochs": {"demo:ONE": 6}, "launch_claimed": ["demo:ONE"],
+                "computer": "fixture", "branch": "refs/heads/lane/fixture", "base_commit": "1".repeat(40),
+            })).unwrap();
+            chain_record::write(state, &old_admission).unwrap();
+            old_admission.common.state = "released".into();
+            old_admission.common.reason = Some("writer registration did not finish".into());
+            old_admission.common.attempt = 2;
+            chain_record::write(state, &old_admission).unwrap();
             let pending = PendingClaim {
                 batch_id: "fixture".into(),
                 repository: "demo/repo".into(),
@@ -884,9 +919,10 @@ pub(super) mod pending {
             assert!(state.join("release-request").exists());
             let saved = PendingClaim::read(state, run).unwrap().unwrap();
             assert_eq!(saved.grants.unwrap()[0].epoch, 7);
-            assert!(chain_record::read::<Admission>(state, run)
-                .unwrap()
-                .is_none());
+            assert_eq!(
+                chain_record::read::<Admission>(state, run).unwrap(),
+                Some(old_admission)
+            );
             assert!(!run_dir(state, run).unwrap().join("record.json").exists());
 
             fs::write(state.join("ready"), "").unwrap();

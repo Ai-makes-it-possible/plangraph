@@ -353,6 +353,7 @@ pub(super) fn abort_launch(state: &Path, failure: &Value) -> Result<Value, Strin
         let request = read_json(&directory.join("native-request.json"))
             .map_err(|_| "invalid private launch request")?;
         let mut failure = failure.clone();
+        failure["error"] = failure["reason"].clone();
         scrub_record(&mut failure);
         // Compare under the journal lock so a concurrent cancellation keeps its receipt.
         (

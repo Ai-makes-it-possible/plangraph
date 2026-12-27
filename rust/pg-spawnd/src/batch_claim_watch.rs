@@ -584,7 +584,7 @@ mod tests {
             let path = dir.join("record.json");
             let base = "1".repeat(40);
             let started = now - chrono::TimeDelta::hours(50);
-            let admission = Receipt {
+            let mut admission = Receipt {
                 common: chain_record::Common {
                     schema: 1,
                     batch_id: "fixture".into(),
@@ -613,6 +613,19 @@ mod tests {
                     reserved_head: None,
                 },
             };
+            if case == "keeper-closed" {
+                admission.common.items.push(chain_record::Item {
+                    key: "demo:TWO".into(),
+                    revision: "r2".into(),
+                });
+                admission.detail.epochs.insert("demo:TWO".into(), 8);
+                admission
+                    .detail
+                    .launch_claimed
+                    .as_mut()
+                    .unwrap()
+                    .insert("demo:TWO".into());
+            }
             chain_record::write(state, &admission).unwrap();
             if !status.is_empty() {
                 let reason = if case == "borrowed-start-failed" {
@@ -678,7 +691,7 @@ mod tests {
             }
             let heartbeat = match case {
                 "keeper-closed" => {
-                    r#"printf '%s\n' '{"results":[{"key":"demo:ONE","error":"locked"}]}'; exit 2"#
+                    r#"printf '%s\n' '{"results":[{"key":"demo:ONE","error":"locked"},{"key":"demo:TWO","epoch":8,"lease_until":"2099-01-01T00:00:00Z"}]}'; exit 2"#
                 }
                 "keeper-gone" => {
                     r#"printf '%s\n' '{"results":[{"key":"demo:ONE","error":"epoch_stale"}]}'; exit 2"#
@@ -695,7 +708,14 @@ mod tests {
 printf '%s\n' "$1" >> calls
 case "$1" in
 whoami) printf '%s\n' '{{"name":"fixture"}}';;
-release) test "$PG_EPOCH" = 7 && printf '%s\n' '{{}}';;
+release)
+    case "$3:$PG_EPOCH" in
+        demo:ONE:7) printf '%s\n' '{{}}';;
+        demo:TWO:8)
+            grep -q '"state":"admitted"' runs/run-fixture/chain/admission.json || exit 98
+            printf '%s\n' '{{}}';;
+        *) exit 97;;
+    esac;;
 heartbeat-batch) {heartbeat};;
 *) exit 99;;
 esac
@@ -744,7 +764,12 @@ esac
                         "{case}"
                     );
                 } else if matches!(case, "keeper-closed" | "keeper-gone") {
-                    assert_eq!(calls.unwrap(), "whoami\nheartbeat-batch\n", "{case}");
+                    let expected = if case == "keeper-closed" {
+                        "whoami\nheartbeat-batch\nrelease\n"
+                    } else {
+                        "whoami\nheartbeat-batch\n"
+                    };
+                    assert_eq!(calls.unwrap(), expected, "{case}");
                     assert_eq!(saved.common.reason.as_deref(), Some(KEEPER_CLAIM_ENDED));
                     assert_eq!(saved.common.attempt, 2);
                 } else {
