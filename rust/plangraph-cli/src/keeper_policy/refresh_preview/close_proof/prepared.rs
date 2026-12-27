@@ -15,10 +15,12 @@ use crate::{
     host_sync::release::{fleet, AcceptanceReceipt},
 };
 use chrono::{DateTime, Utc};
+#[cfg(test)]
+use pg_worker_core::run::chain_record::Install;
 use pg_worker_core::{
     hosts::HostRegistry,
     run::{
-        chain_record::{self, same_batch, Install, LandingQueue, Receipt, Vote},
+        chain_record::{self, same_batch, InstallReceipts, LandingQueue, Receipt, Vote},
         record::{valid_run_id, RunRecord},
     },
 };
@@ -56,7 +58,7 @@ pub(in super::super) struct Prepared {
     landing_lookup_failed: bool,
     merge_commits: BTreeSet<String>,
     inactive_installs: Vec<String>,
-    install: Option<(Receipt<Install>, Option<String>)>,
+    installs: InstallReceipts,
     checked_landings: Vec<(Landing, Option<Receipt<Vote>>)>,
     receipt: Option<AcceptanceReceipt>,
     main: Option<MainPin>,
@@ -130,7 +132,7 @@ impl Catalog {
             row,
             state: self.state.clone(),
             landing: None,
-            install: None,
+            installs: InstallReceipts::default(),
             checked_landings: Vec::new(),
             receipt: None,
             main: None,
@@ -235,6 +237,9 @@ impl Prepared {
         landing: Landing,
         install: Receipt<Install>,
     ) -> Self {
+        let installs = chain_record::read_installs(&state, &landing.common.writer_run_id).unwrap();
+        let computer = install.detail.entries[0].computer.as_str();
+        assert_eq!(installs.get(computer, Some(computer)), Some(&install));
         Self {
             row,
             plan: Ok(Some(plan)),
@@ -243,7 +248,7 @@ impl Prepared {
             checked_landings: vec![(landing.clone(), None)],
             landing: Some(landing),
             state,
-            install: Some((install, None)),
+            installs,
             preparation_error: None,
             landing_lookup_failed: false,
             merge_commits: BTreeSet::new(),
@@ -256,6 +261,11 @@ impl Prepared {
     /// Report failures only from an authenticated install entry for the current watch.
     pub fn failed(&self) -> bool {
         self.proofs.live.iter().any(|proof| proof.install.failed())
+    }
+
+    /// Refer to the controller's copy of the receipt that supplied a live proof.
+    pub(super) fn install_file(&self, computer: &str) -> String {
+        self.installs.filename(computer)
     }
 
     /// Enforce when declaration lookup was inconclusive or the prepared evidence changed.
@@ -334,8 +344,8 @@ impl Prepared {
                     && chain_record::read(&self.state, writer).is_ok_and(|current| current == *vote)
             })
             && self.landing.as_ref().is_none_or(|landing| {
-                chain_record::read_with_source(&self.state, &landing.common.writer_run_id)
-                    .is_ok_and(|current| current == self.install)
+                chain_record::read_installs(&self.state, &landing.common.writer_run_id)
+                    .is_ok_and(|current| current == self.installs)
             })
     }
 }

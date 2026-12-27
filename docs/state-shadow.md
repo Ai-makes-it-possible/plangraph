@@ -38,6 +38,7 @@ for the new session ID across Claude project directories. Decision rows are incl
 reference one of its explicitly scoped item keys. Run transitions are included
 when the run's role matches the collector or its item belongs to a project
 authorized by the current keeper identity. A router identity covers every run.
+Release receipt notices advance the lifecycle bookmark without producing run events.
 Only messages addressed to the role or principal are written from the keeper
 message feed.
 

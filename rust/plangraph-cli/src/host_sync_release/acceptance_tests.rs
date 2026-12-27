@@ -20,13 +20,19 @@ fn a_merged_fixture_passes_after_two_ticks_on_one_activation() {
         false,
         "a_merged_fixture_passes_after_two_ticks_on_one_activation",
         false,
+        false,
     );
 }
 
 /// Drive the real watch through a changed probe result and publish its incident.
 #[test]
 fn a_failure_in_the_watch_raises_one_incident() {
-    fixture_watch(true, "a_failure_in_the_watch_raises_one_incident", false);
+    fixture_watch(
+        true,
+        "a_failure_in_the_watch_raises_one_incident",
+        false,
+        false,
+    );
 }
 
 /// A late-arriving older record can extend an already completed short watch.
@@ -36,11 +42,18 @@ fn close_proof_regression_host_watch_uses_all_landings() {
         false,
         "close_proof_regression_host_watch_uses_all_landings",
         true,
+        false,
     );
 }
 
+/// Later releases keep fitting in the chain receipt while an earlier proof is retained.
+#[test]
+fn many_releases_keep_the_current_and_last_proven_activation() {
+    fixture_watch(false, "many_releases", false, true);
+}
+
 /// Run the same watched install to a passing or failing second probe.
-fn fixture_watch(failed: bool, test: &str, longer: bool) {
+fn fixture_watch(failed: bool, test: &str, longer: bool, many: bool) {
     let root = tempfile::tempdir().unwrap();
     let repo = root.path().join("repo");
     let state = root.path().join("state");
@@ -124,7 +137,7 @@ fn fixture_watch(failed: bool, test: &str, longer: bool) {
     let binaries = json!({"probe": sha256_file(&bin.join("probe")).unwrap()});
     let time = Cell::new(merged_ms + 100);
     let clock_reads = Cell::new(0);
-    let release = Release {
+    let mut release = Release {
         repo: &repo,
         repository: "fixture/repo",
         computer: "node-a",
@@ -184,6 +197,44 @@ fn fixture_watch(failed: bool, test: &str, longer: bool) {
         watched.detail.entries[0].watch_end_ms(),
         (!failed).then(|| time.get())
     );
+    if many {
+        for number in 2..=90 {
+            release.activation = format!("activation-{number}");
+            release.activated_at_ms = time.get() + 1;
+            time.set(time.get() + 100);
+            assert_eq!(release.run_due(&state, Some(&item)).unwrap(), 1);
+        }
+        let latest = chain_record::read::<Install>(&state, writer)
+            .unwrap()
+            .unwrap();
+        assert_eq!(latest.detail.entries.len(), 2);
+        assert!(latest
+            .detail
+            .entries
+            .iter()
+            .any(|entry| entry.activation == "activation-1" && entry.watch_end_ms().is_some()));
+        assert!(latest
+            .detail
+            .entries
+            .iter()
+            .any(|entry| entry.activation == "activation-90"));
+        time.set(time.get() + 7_200_000);
+        assert_eq!(release.run_due(&state, Some(&item)).unwrap(), 1);
+        release.activation = "activation-91".into();
+        release.activated_at_ms = time.get() + 1;
+        time.set(time.get() + 100);
+        assert_eq!(release.run_due(&state, Some(&item)).unwrap(), 1);
+        let latest = chain_record::read::<Install>(&state, writer)
+            .unwrap()
+            .unwrap();
+        assert_eq!(latest.detail.entries.len(), 2);
+        assert!(latest
+            .detail
+            .entries
+            .iter()
+            .any(|entry| entry.activation == "activation-90" && entry.watch_end_ms().is_some()));
+        return;
+    }
     if let Some(older) = older {
         let mut earlier = landing.clone();
         earlier.common.writer_run_id = "run-earlier".into();
@@ -297,4 +348,38 @@ fn an_installed_script_is_not_a_native_probe() {
     let path = temp.path().join("script");
     fs::write(&path, b"#!/bin/sh\nexit 0\n").unwrap();
     assert!(!native_binary(&path));
+}
+
+/// Run two real due ticks on a fixture host and return its verified binary digests.
+pub(crate) fn fixture_watch_on_host(
+    repo: &Path,
+    host_state: &Path,
+    computer: &str,
+    revision: &str,
+    activated_at_ms: u64,
+    activation: String,
+) -> Value {
+    let bin = tempfile::tempdir().unwrap();
+    executable_test_support::write_ready_executable(
+        bin.path().join("probe"),
+        fs::read("/usr/bin/true").unwrap(),
+    );
+    let binaries = json!({"probe": sha256_file(&bin.path().join("probe")).unwrap()});
+    let time = Cell::new(activated_at_ms + 10);
+    let release = Release {
+        repo,
+        repository: "fixture/repo",
+        computer,
+        revision,
+        activation,
+        activated_at_ms,
+        binaries: binaries.as_object().unwrap(),
+        bin: bin.path().to_owned(),
+        deadline: Instant::now() + TICK_BUDGET,
+        clock: &|| time.get(),
+    };
+    assert_eq!(release.run_due(host_state, None).unwrap(), 1);
+    time.set(time.get() + 7_200_000);
+    assert_eq!(release.run_due(host_state, None).unwrap(), 1);
+    binaries
 }

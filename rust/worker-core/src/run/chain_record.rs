@@ -204,6 +204,12 @@ macro_rules! step {
 step!(Pick, "pick.json", "picked");
 step!(Write, "write.json", "saved", "checked");
 step!(Vote, "vote.json", "accepted");
+
+/// Release steps travel even when the installer has no writer-run snapshot.
+pub(super) fn is_release_notice(file: &str) -> bool {
+    matches!(file, Install::FILE | LandingQueue::FILE)
+}
+
 impl Step for Landing {
     const FILE: &'static str = "landing.json";
     const GOOD: &'static [&'static str] = &["handed over"];
@@ -349,12 +355,16 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// Publish an entire receipt once. Changes require exactly the next attempt for this run.
+    /// Publish a receipt. Changes require exactly the next attempt for this run.
     pub fn write<T: Step>(&self, receipt: &Receipt<T>) -> io::Result<()> {
         validate(receipt, self.run)?;
         let attempt = if let Some(previous) = self.read::<T>()? {
             if &previous == receipt {
-                return Ok(());
+                return if is_release_notice(T::FILE) {
+                    Ok(()) // These steps persist their notice before the receipt.
+                } else {
+                    super::lifecycle::chain_changed(self.state, self.run)
+                };
             }
             if !same_batch(&previous.common, &receipt.common) {
                 return Err(io::Error::other("chain receipt identity changed"));
@@ -370,7 +380,13 @@ impl<'a> Writer<'a> {
         if receipt.common.attempt != attempt {
             return Err(io::Error::other("chain receipt needs the next attempt"));
         }
-        self.publish::<T>(&serde_json::to_value(receipt)?)?;
+        let value = serde_json::to_value(receipt)?;
+        if is_release_notice(T::FILE) {
+            return super::lifecycle::publish_chain_notice(self.state, self.run, T::FILE, || {
+                self.publish::<T>(&value)
+            });
+        }
+        self.publish::<T>(&value)?;
         super::lifecycle::chain_changed(self.state, self.run)
     }
 }
@@ -385,7 +401,8 @@ pub fn same_batch(a: &Common, b: &Common) -> bool {
 
 #[path = "chain_record_transport.rs"]
 mod transport;
-pub use transport::{import, owned, read_with_source};
+pub(super) use transport::announced;
+pub use transport::{import, owned, read_installs, read_with_source, InstallReceipts};
 
 #[cfg(test)]
 #[path = "chain_record_tests.rs"]

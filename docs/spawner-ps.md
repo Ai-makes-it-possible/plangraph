@@ -77,11 +77,14 @@ only an overflow flag use terminal metadata from the validated owner page.
 Saved ends survive outages and a later round can replace one with a newer
 owner start.
 Dispatcher cancellations keep priority. Wait and active PS recognize legacy exits.
-The daemon also imports chain files, including host-sync's install receipt,
-from the bound writer host. It retains locally written queue and outcome files.
-A failed import keeps the daemon at the
-same page for the next poll. A changed chain receipt advances the owner journal
-even if the run status is unchanged.
+The daemon imports writer chain files from the bound writer host and retains
+locally written queue and outcome files. Lifecycle pages also carry the
+controller's landing to registered installers and carry each installer's own
+install receipt back. These release notices use the same cursor even on hosts
+without a writer-run snapshot. A failed import keeps the daemon on the same
+page for retry. Republishing an identical writer receipt renews its announcement.
+The daemon replays its host cursors once when upgrading from a version that
+could have skipped release notices.
 
 Before a configured RSS replacement, the daemon checks local ownership records
 with admission closed. Any unsettled or unreadable record defers the restart.

@@ -46,12 +46,13 @@ unreadable or oversized output or a failed spawn as unclear. Redact arguments
 and expected output before execution. Refuse a template that needs redaction.
 Publish the verdict and time without raw stdout, stderr or credentials.
 
-Store the protected records in `chain/` under the writer run. Host-sync writes
-`install.json`, including the computer, activation, revision, landing binding,
+Store the protected records in `chain/` under the writer run. On each installer
+host-sync writes `install.json`, including the computer, activation, revision, landing binding,
 acceptance digest, answers and watch times. Keeper writes `outcome.json` with the
 item state, missing goals and their available proof references. The controller
-accepts another computer's records only when the serving daemon has fetched
-them directly from that computer. Controller-owned files retain their ownership
+accepts another computer's watch only from its authenticated lifecycle page and
+keeps its copy in `install.<computer>.json`. The daemon carries the controller's
+landing to installers through the same pages. Controller-owned files retain their ownership
 during a refresh. Record writes are atomic and changing content advances the
 attempt number.
 

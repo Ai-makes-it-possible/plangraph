@@ -52,6 +52,12 @@ esac
     );
     assert!(directory.join(READER_PROJECTION).is_file());
     assert!(!directory.join(DAEMON_PROJECTION).exists());
+    fs::write(
+        directory.join(DAEMON_PROJECTION),
+        json!({"imports_tracked": true, "hosts": {"fixture-owner": {"cursor": 1, "runs": {}}}})
+            .to_string(),
+    )
+    .unwrap();
     let reader = lock(&directory).unwrap().unwrap();
     let _watch = Poller::start(&state).expect("daemon took ownership of polling");
     drop(reader);
@@ -171,4 +177,121 @@ fn daemon_retries_a_chain_import_without_advancing_the_cursor() {
         Some(receipt)
     );
     assert!(!chain_record::owned(origin.path(), run, false).contains_key(Admission::FILE));
+}
+
+/// A non-writer receives the landing and sends only its own install via the same daemon import.
+#[test]
+fn daemon_imports_release_steps_without_a_writer_snapshot() {
+    use pg_worker_core::{
+        hosts::HostRegistry,
+        run::chain_record::{
+            self, Activation, Common, Install, Item, Landing, LandingQueue, Receipt, SCHEMA,
+        },
+    };
+    let host = |id: &str, controller: bool| {
+        json!({
+            "id": id, "aliases": [], "transport": "local", "os": "linux",
+            "state_dir": "/fixture/state", "orchestration_only": controller,
+            "caps": {"max_runs": 1, "max_writers": 1, "max_seats": 1, "max_sessions": 1, "mem_floor_mb": 1},
+            "warmup": {"warmup_s": 1, "ramp_mb": {}}, "session_mb": 1, "roles": ["orchestrate"],
+            "repos": {}
+        })
+    };
+    let registry = |id: &str| {
+        HostRegistry::from_json_str(
+            &json!({
+                "version": 1, "self": id,
+                "hosts": [host("node-a", true), host("node-b", false), host("node-c", false)]
+            })
+            .to_string(),
+        )
+        .map_err(|err| err.to_string())
+    };
+    let controller = tempfile::tempdir().unwrap();
+    let installer = tempfile::tempdir().unwrap();
+    let run = "run-fixture";
+    let merge = "a".repeat(40);
+    let now = chrono::Utc::now();
+    let landing = Receipt {
+        common: Common {
+            schema: SCHEMA,
+            batch_id: run.into(),
+            writer_run_id: run.into(),
+            repository: "fixture/repo".into(),
+            time: now,
+            attempt: 1,
+            state: "merged".into(),
+            items: vec![Item {
+                key: "fixture:ONE".into(),
+                revision: "r1".into(),
+            }],
+            reason: None,
+        },
+        detail: LandingQueue {
+            landing: Landing {
+                number: 1,
+                reviewed_head: merge.clone(),
+                merge_run_id: Some("1".into()),
+                merge_commit: Some(merge.clone()),
+                merge_time: Some(now),
+                since: now,
+            },
+        },
+    };
+    chain_record::write(controller.path(), &landing).unwrap();
+    let page = lifecycle::page(controller.path(), 0).unwrap();
+    import_chain(installer.path(), "node-a", &page, || registry("node-b")).unwrap();
+    assert_eq!(
+        chain_record::read(installer.path(), run).unwrap(),
+        Some(landing.clone())
+    );
+    assert!(!installer
+        .path()
+        .join("runs/run-fixture/record.json")
+        .exists());
+
+    let install = Receipt {
+        common: Common {
+            state: "installed".into(),
+            ..landing.common
+        },
+        detail: Install {
+            entries: vec![Activation::watched(
+                "fixture:ONE".into(),
+                merge.clone(),
+                "node-b".into(),
+                "activation-1".into(),
+                merge,
+                1,
+                "b".repeat(64),
+            )],
+        },
+    };
+    chain_record::write(installer.path(), &install).unwrap();
+    let page = lifecycle::page(installer.path(), 0).unwrap();
+    assert!(
+        import_chain(controller.path(), "node-unknown", &page, || registry(
+            "node-a"
+        ))
+        .is_err()
+    );
+    assert!(import_chain(controller.path(), "node-c", &page, || registry("node-a")).is_err());
+    let mut malformed = page.clone();
+    malformed["rows"][0]["chain"]["install.json"]["entries"][0]["computer"] = json!("../node-b");
+    assert!(
+        import_chain(controller.path(), "node-b", &malformed, || registry(
+            "node-a"
+        ))
+        .is_err()
+    );
+    import_chain(controller.path(), "node-b", &page, || registry("node-a")).unwrap();
+    let copies = chain_record::read_installs(controller.path(), run).unwrap();
+    assert_eq!(copies.get("node-b", Some("node-a")), Some(&install));
+    assert!(copies.get("node-c", Some("node-a")).is_none());
+    let mut view = super::super::Owner::default();
+    assert_eq!(
+        view.apply(&page, |_| panic!("unexpected run row")),
+        Some(false)
+    );
+    assert!(view.runs.is_empty());
 }

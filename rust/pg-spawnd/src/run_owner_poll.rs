@@ -26,6 +26,7 @@ const INTERVAL: Duration = Duration::from_secs(5);
 const FRESH_SECONDS: i64 = 45;
 const DAEMON_PROJECTION: &str = "owner-projection.json";
 const READER_PROJECTION: &str = "owner-reader-projection.json";
+const IMPORTS_VERSION: u32 = 1;
 static POLL_THREADS: Mutex<BTreeMap<PathBuf, thread::Thread>> = Mutex::new(BTreeMap::new());
 
 pub(crate) struct Poller {
@@ -205,10 +206,10 @@ fn collect(state: &Path, directory: &Path, budget: Duration, daemon: bool) -> Vi
         READER_PROJECTION
     });
     let mut snapshot = load(&path);
-    if daemon && !snapshot.imports_tracked {
-        // Cursors from before daemon and reader ownership were separated may have skipped files.
+    if daemon && snapshot.imports_version != IMPORTS_VERSION {
+        // Older cursors may have passed release notices while a peer was already upgraded.
         snapshot.hosts.clear();
-        snapshot.imports_tracked = true;
+        snapshot.imports_version = IMPORTS_VERSION;
     }
     let started = Instant::now();
     let mut rejected = BTreeSet::new();
@@ -330,7 +331,7 @@ fn apply(
         }
         let old = owner.cursor;
         let imported = if daemon && owner.checked_page(page).is_some() {
-            import_chain(state, host, page)
+            import_chain(state, host, page, crate::worker_liveness::registry)
         } else {
             Ok(())
         };
@@ -364,12 +365,19 @@ fn apply(
     (more, changed)
 }
 
-/// Accept writer files from the receipt's bound owner and queue files from the configured controller.
-fn import_chain(state: &Path, host: &str, page: &Value) -> Result<(), String> {
+/// Import writer-owned steps, controller results and release notices from their authenticated pages.
+fn import_chain(
+    state: &Path,
+    host: &str,
+    page: &Value,
+    registry: impl FnOnce() -> Result<pg_worker_core::hosts::HostRegistry, String>,
+) -> Result<(), String> {
     use pg_worker_core::run::{
-        chain_record,
+        chain_record::{self, Install, Step},
         record::{run_dir, valid_run_id},
     };
+    let mut load_registry = Some(registry);
+    let mut registry = None;
     for row in page["rows"].as_array().into_iter().flatten() {
         let Some(files) = row["chain"].as_object() else {
             continue;
@@ -377,6 +385,23 @@ fn import_chain(state: &Path, host: &str, page: &Value) -> Result<(), String> {
         let Some(run) = row["run_id"].as_str().filter(|id| valid_run_id(id)) else {
             continue;
         };
+        if let Some(file) = row["chain_step"].as_str() {
+            if let Some(data) = files.get(file) {
+                if let Some(load) = load_registry.take() {
+                    registry = Some(load()?);
+                }
+                import_release_step(
+                    state,
+                    registry.as_ref().expect("loaded registry"),
+                    host,
+                    run,
+                    file,
+                    data,
+                )
+                .map_err(|error| format!("{run} {file}: {error}"))?;
+            }
+            continue;
+        }
         let Ok(dir) = run_dir(state, run) else {
             continue;
         };
@@ -400,7 +425,7 @@ fn import_chain(state: &Path, host: &str, page: &Value) -> Result<(), String> {
                 && super::owner_label(&local, &BTreeSet::from([host.into()])).is_some()
         };
         if authorised {
-            for (file, data) in files {
+            for (file, data) in files.iter().filter(|(file, _)| *file != Install::FILE) {
                 chain_record::import(state, run, host, file, data, controller)
                     .map_err(|error| format!("{run} {file}: {error}"))?;
             }
@@ -409,19 +434,61 @@ fn import_chain(state: &Path, host: &str, page: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Carry a controller landing to any installer, and an installer's own watch back.
+fn import_release_step(
+    state: &Path,
+    registry: &pg_worker_core::hosts::HostRegistry,
+    source: &str,
+    run: &str,
+    file: &str,
+    data: &Value,
+) -> Result<(), String> {
+    use pg_worker_core::run::chain_record::{self, Install, LandingQueue, Step};
+    let source = registry.resolve(source).ok_or("unknown receipt source")?;
+    let local = registry.self_host();
+    if source.id == local.id {
+        return Ok(());
+    }
+    let Some(controller) = sole_controller(registry) else {
+        return Err("no unique orchestration computer".into());
+    };
+    let from_controller = source.id == controller;
+    match file {
+        LandingQueue::FILE if from_controller => {}
+        Install::FILE if local.id == controller => {
+            if chain_record::read::<LandingQueue>(state, run)
+                .map_err(|error| error.to_string())?
+                .is_none()
+            {
+                return Ok(());
+            }
+        }
+        LandingQueue::FILE | Install::FILE => return Ok(()),
+        _ => return Err("unknown release chain step".into()),
+    }
+    chain_record::import(state, run, &source.id, file, data, from_controller)
+        .map_err(|error| error.to_string())
+}
+
+/// Identify the sole configured orchestration computer.
+fn sole_controller(registry: &pg_worker_core::hosts::HostRegistry) -> Option<&str> {
+    let mut controllers = registry
+        .hosts
+        .iter()
+        .filter(|entry| entry.orchestration_only);
+    let controller = controllers.next()?;
+    controllers
+        .next()
+        .is_none()
+        .then_some(controller.id.as_str())
+}
+
 /// Queue and outcome evidence comes from the unique configured orchestration computer.
 fn is_controller(host: &str) -> bool {
     crate::worker_liveness::registry().is_ok_and(|registry| {
-        let mut controllers = registry
-            .hosts
-            .iter()
-            .filter(|entry| entry.orchestration_only);
-        controllers.next().is_some_and(|controller| {
-            controllers.next().is_none()
-                && registry
-                    .resolve(host)
-                    .is_some_and(|entry| entry.id == controller.id)
-        })
+        registry
+            .resolve(host)
+            .is_some_and(|entry| Some(entry.id.as_str()) == sole_controller(&registry))
     })
 }
 

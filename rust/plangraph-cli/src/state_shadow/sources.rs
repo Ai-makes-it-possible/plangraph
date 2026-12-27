@@ -176,7 +176,7 @@ fn read_runs(
             continue;
         }
         for row in rows(page, "rows")? {
-            if in_scope(config, identity, row) {
+            if row.get("chain_step").is_none() && in_scope(config, identity, row) {
                 let mut event = Event::new(
                     "runs",
                     row["phase"].as_str().ok_or("missing run phase")?,
@@ -299,13 +299,14 @@ mod tests {
         let page = json!({
             "local":{"rows":[
                 {"phase":"ended","status":"failed","run_id":"new-item","item_key":"demo:NEW","role":"review"},
+                {"run_id":"run-release","chain_step":"install.json"},
                 {"phase":"ended","status":"completed","run_id":"private","item_key":"elsewhere:A","role":"review"}
             ]},
             "hosts":{"fixture":{"rows":[
                 {"phase":"started","status":"running","run_id":"role-only","role":"routing"},
                 {"phase":"started","status":"running","run_id":"unknown-scope","role":"review"}
             ]}},
-            "next_cursor":{"local":2,"hosts":{"fixture":2}}
+            "next_cursor":{"local":3,"hosts":{"fixture":2}}
         });
         let execute = |cmd: Command| {
             assert_eq!(cmd.get_program(), "plangraph-spawn");

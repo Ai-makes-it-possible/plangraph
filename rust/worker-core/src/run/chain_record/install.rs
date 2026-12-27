@@ -30,19 +30,29 @@ impl Step for Install {
     /// Watched entries must bind one item and activation to checked observation times.
     fn valid(&self, common: &Common) -> bool {
         let mut identities = BTreeSet::new();
-        self.entries.iter().all(|entry| {
-            entry.watch.as_ref().is_none_or(|watch| {
-                common.items.iter().any(|item| item.key == watch.key)
-                    && identities.insert((&watch.key, &entry.computer, &entry.activation))
-                    && nonblank(&entry.computer)
-                    && nonblank(&entry.activation)
-                    && commit_id(&watch.merge_commit)
-                    && commit_id(&entry.revision)
-                    && entry.acceptance_digest.len() == 64
-                    && commit_id(&entry.acceptance_digest)
-                    && entry.valid_watch(watch)
+        self.computer().is_some()
+            && self.entries.iter().all(|entry| {
+                entry.watch.as_ref().is_none_or(|watch| {
+                    common.items.iter().any(|item| item.key == watch.key)
+                        && identities.insert((&watch.key, &entry.computer, &entry.activation))
+                        && nonblank(&entry.activation)
+                        && commit_id(&watch.merge_commit)
+                        && commit_id(&entry.revision)
+                        && entry.acceptance_digest.len() == 64
+                        && commit_id(&entry.acceptance_digest)
+                        && entry.valid_watch(watch)
+                })
             })
-        })
+    }
+}
+
+impl Install {
+    /// Return the canonical computer named by every entry of this receipt.
+    pub(super) fn computer(&self) -> Option<&str> {
+        let computer = self.entries.first()?.computer.as_str();
+        (crate::hosts::valid_id(computer)
+            && self.entries.iter().all(|entry| entry.computer == computer))
+        .then_some(computer)
     }
 }
 

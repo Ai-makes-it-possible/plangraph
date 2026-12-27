@@ -403,3 +403,236 @@ test = { file = "tests/sample.rs", name = "missing" }
         BTreeMap::from(["1", "2", "3", "later"].map(|call| (call.to_owned(), 1)))
     );
 }
+
+/// Return the queue workflow response for a single successful merge.
+fn green_merge_run(head: &str) -> String {
+    json!({
+        "id": 1, "event": "merge_group", "head_branch": "gh-readonly-queue/main/fixture",
+        "head_repository": {"full_name": REPO}, "status": "completed",
+        "conclusion": "success", "path": ".github/workflows/tests.yml", "head_sha": head,
+    })
+    .to_string()
+}
+
+/// The prepared gate verifies the exact head and the other family's covered commit range.
+#[test]
+fn shared_vote_receipt_proves_review_for_its_exact_head() {
+    use pg_worker_core::run::chain_record::Seat;
+    use std::{env, process::Command, thread};
+
+    const CHILD: &str = "PG_TEST_SHARED_CLOSE_VOTE";
+    if env::var_os(CHILD).is_none() {
+        let python = crate::test_python::command();
+        let mut child = Command::new(env::current_exe().unwrap());
+        crate::test_python::copy_command_env(&python, &mut child);
+        let output = child
+            .env(CHILD, "1")
+            .env("PG_SPAWND_PYTHON", python.get_program())
+            .args(["--exact", thread::current().name().unwrap(), "--nocapture"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+
+    let (repo, basis, _) = tree();
+    let source = Source {
+        repo: repo.path(),
+        deadline: Instant::now() + Duration::from_secs(20),
+    };
+    source
+        .git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--amend",
+            "-qm",
+            "fixture\n\nWriter: gpt-6.2-sol-medium run-fixture",
+        ])
+        .unwrap();
+    let head = source
+        .git(&["rev-parse", "HEAD"])
+        .unwrap()
+        .trim()
+        .to_owned();
+    source
+        .git(&["update-ref", "refs/remotes/origin/main", &head])
+        .unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let writer = "run-voted";
+    let landing = record(state.path(), writer, &head, "2026-12-26T12:00:00Z", 1);
+    let mut vote = Receipt {
+        common: Common {
+            state: "accepted".into(),
+            ..landing.common
+        },
+        detail: Vote {
+            head: head.clone(),
+            basis: json!(basis),
+            waiting: vec![],
+            seats: vec![Seat {
+                computer: "node-b".into(),
+                run_id: "run-seat".into(),
+                served_family: "anthropic".into(),
+                from: basis.clone(),
+                through: head.clone(),
+                verdict: "pass".into(),
+                high: 0,
+                med: 0,
+                low: 0,
+                guarded_paths: String::new(),
+            }],
+        },
+    };
+    let catalog = Catalog::read(state.path().into(), None, false);
+    let valid_vote = vote.detail.clone();
+    let workflow = green_merge_run(&head);
+    github::with_fixture_command(
+        move |_, _| Ok(workflow.clone()),
+        || {
+            for case in 0..5 {
+                vote.common.attempt = case + 1;
+                vote.detail = valid_vote.clone();
+                match case {
+                    1 => vote.detail.head.clone_from(&basis),
+                    2 => vote.detail.seats[0].served_family = "openai".into(),
+                    3 => vote.detail.seats[0].through.clone_from(&basis),
+                    4 => vote.detail.basis = json!(head),
+                    _ => {}
+                }
+                chain_record::write(state.path(), &vote).unwrap();
+                let prepared = catalog.prepare(
+                    json!({"key": KEY, "kind": "lane", "done_criteria": "Reviewed outside every writer family.", "review_tier": "required"}),
+                    Some(repo.path()), Ok(None), BTreeSet::new(), false,
+                );
+                assert_eq!(prepared.checked_landings[0].1.as_ref(), Some(&vote));
+                assert_eq!(prepared.proofs.reviewed, case == 0, "vote case {case}");
+            }
+        },
+    );
+}
+
+/// The controller needs a completed host-sync watch from every computer named by the goal.
+#[cfg(target_os = "linux")]
+#[test]
+fn close_proof_regression_collects_each_installing_computer() {
+    use crate::host_sync::release::{activation_id, fixture_watch_on_host};
+    use pg_worker_core::run::{chain_record::Step, lifecycle};
+
+    for computers in [r#""node-b""#, r#""node-b", "node-c""#] {
+        let (repo, _, merge) = tree_with(|repo| {
+            fs::create_dir_all(repo.join("acceptance.d")).unwrap();
+            let plan = WATCH_PLAN
+                .replace(r#""node-a""#, computers)
+                .replace(r#"expected = "ready""#, r#"expected = """#);
+            fs::write(repo.join("acceptance.d/ITEM.toml"), plan).unwrap();
+            fs::create_dir_all(repo.join("deploy")).unwrap();
+            fs::write(repo.join("deploy/manifest.toml"),
+                "[[binary]]\npackage = 'fixture'\nbin = 'probe'\nhosts = ['all']\nfirst_run = 'probe'\n",
+            ).unwrap();
+        });
+        let state = tempfile::tempdir().unwrap();
+        let writer = "run-writer";
+        let merged_at = (Utc::now() - chrono::Duration::hours(3)).to_rfc3339();
+        let landing = record(state.path(), writer, &merge, &merged_at, 1);
+        let published = landing.common.time.timestamp_millis() as u64 + 1;
+        let installed = published - 1;
+        let mut catalog = Catalog::read(state.path().into(), None, false);
+        catalog.local = Some("node-a".into());
+        let item = Item {
+            key: KEY,
+            kind: "lane",
+            done: "Live: Release reports ready.",
+            evidence_kinds: &[],
+        };
+        let passes = |catalog: &Catalog| {
+            let workflow = green_merge_run(&merge);
+            github::with_fixture_command(
+                move |_, _| Ok(workflow.clone()),
+                || {
+                    let prepared = catalog.prepare(
+                    json!({"key": KEY, "kind": item.kind, "done_criteria": item.done, "review_tier": "none"}),
+                    Some(repo.path()), Ok(None), BTreeSet::new(), false,
+                );
+                    assert!(prepared.current(&prepared.row));
+                    let decision = prepared
+                        .proofs
+                        .decide(&item, prepared.plan.as_ref().unwrap().as_ref());
+                    if decision.is_ok() {
+                        use super::super::outcome::{publish, Publication};
+                        use pg_worker_core::run::chain_record::Outcome;
+                        publish(Publication::from_prepared(&prepared, None).unwrap()).unwrap();
+                        let outcome = chain_record::read::<Outcome>(state.path(), writer)
+                            .unwrap()
+                            .unwrap();
+                        let reference =
+                            &outcome.detail.entries[0].proofs["Release reports ready"].reference;
+                        for host in ["node-b", "node-c"]
+                            .into_iter()
+                            .filter(|host| computers.contains(host))
+                        {
+                            assert!(reference.contains(&format!("install.{host}.json")));
+                        }
+                    }
+                    decision.is_ok()
+                },
+            )
+        };
+        let page = lifecycle::page(state.path(), 0).unwrap();
+        let queued = &page["rows"][0]["chain"][LandingQueue::FILE];
+        let mut watches = Vec::new();
+        for host in ["node-b", "node-c"]
+            .into_iter()
+            .filter(|host| computers.contains(host))
+        {
+            let worker = tempfile::tempdir().unwrap();
+            chain_record::import(
+                worker.path(),
+                writer,
+                "node-a",
+                LandingQueue::FILE,
+                queued,
+                true,
+            )
+            .unwrap();
+            let binaries = fixture_watch_on_host(
+                repo.path(),
+                worker.path(),
+                host,
+                &merge,
+                published,
+                activation_id(published, installed),
+            );
+            catalog.receipts.insert(host.into(), Some(json!({
+                "revision": merge, "binaries": binaries, "installed_at_ms": installed,
+                "activation": {"repository": REPO, "computer": host, "published_at_ms": published},
+            })));
+            let page = lifecycle::page(worker.path(), 0).unwrap();
+            let receipt = page["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find_map(|row| row["chain"].get(Install::FILE))
+                .expect("worker announced its watch");
+            watches.push((host, receipt.clone()));
+        }
+        for (host, receipt) in watches {
+            assert!(!passes(&catalog));
+            assert!(chain_record::import(
+                state.path(),
+                writer,
+                "node-a",
+                Install::FILE,
+                &receipt,
+                false
+            )
+            .is_err());
+            assert!(!passes(&catalog));
+            chain_record::import(state.path(), writer, host, Install::FILE, &receipt, false)
+                .unwrap();
+        }
+        assert!(passes(&catalog));
+    }
+}

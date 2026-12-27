@@ -14,8 +14,25 @@ const PAGE_SIZE: u64 = 100;
 
 #[derive(Deserialize, Serialize)]
 struct Entry {
-    path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path: Option<PathBuf>,
     record: Value,
+}
+
+impl Entry {
+    /// A journal entry without a snapshot must name a supported release step and run.
+    fn decode(bytes: &[u8]) -> io::Result<Self> {
+        let entry: Self = serde_json::from_slice(bytes)?;
+        if entry.path.is_none()
+            && !(entry.record["run_id"].as_str().is_some_and(valid_run_id)
+                && entry.record["chain_step"]
+                    .as_str()
+                    .is_some_and(super::chain_record::is_release_notice))
+        {
+            return Err(invalid("invalid lifecycle chain notice"));
+        }
+        Ok(entry)
+    }
 }
 
 struct Journal<'a> {
@@ -78,8 +95,10 @@ pub fn published_since(state: &Path, cutoff: i64) -> io::Result<Vec<Value>> {
         if i64::try_from(written.as_secs()).is_ok_and(|at| at < cutoff) {
             break;
         }
-        let entry: Entry = serde_json::from_slice(&fs::read(&path)?).map_err(io::Error::other)?;
-        rows.push(projection(&entry.record));
+        let entry = Entry::decode(&fs::read(&path)?)?;
+        if entry.path.is_some() {
+            rows.push(projection(&entry.record));
+        }
     }
     Ok(rows)
 }
@@ -105,7 +124,7 @@ impl<'a> Journal<'a> {
 
     fn row(&self, seq: u64) -> io::Result<Option<Entry>> {
         read_optional(&self.row_path(seq))?
-            .map(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::other))
+            .map(|bytes| Entry::decode(&bytes))
             .transpose()
     }
 
@@ -114,18 +133,23 @@ impl<'a> Journal<'a> {
     }
 
     fn complete(&self, seq: u64, entry: &Entry) -> io::Result<()> {
-        if !valid_relative(&entry.path) {
+        if let Some(path) = &entry.path {
+            self.complete_record(path, &entry.record)?;
+        }
+        durable_write(&self.dir.join("published"), seq.to_string().as_bytes())
+    }
+
+    /// Publish the run projection owed by a run snapshot.
+    fn complete_record(&self, relative: &Path, record: &Value) -> io::Result<()> {
+        if !valid_relative(relative) {
             return Err(invalid("invalid lifecycle record path"));
         }
-        let path = self.state.join(&entry.path);
-        durable_write(&path, &serde_json::to_vec_pretty(&entry.record)?)?;
-        if let Some(id) = entry.record["run_id"]
-            .as_str()
-            .filter(|id| valid_run_id(id))
-        {
-            if entry.record["external_owner"].is_object() {
+        let path = self.state.join(relative);
+        durable_write(&path, &serde_json::to_vec_pretty(record)?)?;
+        if let Some(id) = record["run_id"].as_str().filter(|id| valid_run_id(id)) {
+            if record["external_owner"].is_object() {
                 let active = self.dir.join("external").join(id);
-                if entry.record["ended"].is_null() {
+                if record["ended"].is_null() {
                     durable_write(&active, b"")?;
                 } else {
                     match fs::remove_file(&active) {
@@ -145,7 +169,17 @@ impl<'a> Journal<'a> {
         }
         #[cfg(unix)]
         fs::File::open(self.state)?.sync_all()?;
-        durable_write(&self.dir.join("published"), seq.to_string().as_bytes())
+        Ok(())
+    }
+
+    /// Reserve a durable notification before completing its publication.
+    fn append(&self, published: u64, entry: &Entry) -> io::Result<u64> {
+        let seq = published
+            .checked_add(1)
+            .filter(|seq| *seq < u64::MAX)
+            .ok_or_else(|| invalid("lifecycle sequence exhausted"))?;
+        durable_write(&self.row_path(seq), &serde_json::to_vec(entry)?)?;
+        Ok(seq)
     }
 
     fn recover(&self) -> io::Result<u64> {
@@ -263,6 +297,26 @@ pub(super) fn chain_changed(state: &Path, run: &str) -> io::Result<()> {
     }
 }
 
+/// Carry a release step even on a computer that has no run snapshot for its writer.
+pub(super) fn publish_chain_notice(
+    state: &Path,
+    run: &str,
+    file: &str,
+    save: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    let journal = Journal::open(state)?;
+    let published = journal.recover()?;
+    let entry = Entry {
+        path: None,
+        record: json!({"run_id": run, "chain_step": file}),
+    };
+    // A recovered page looks up the current receipt, so an interruption can
+    // leave an empty notice but cannot lose notification of a saved receipt.
+    let seq = journal.append(published, &entry)?;
+    save()?;
+    journal.complete(seq, &entry)
+}
+
 /// Use the journal for native records and serialize legacy cancellation projections in place.
 pub fn publish_cancellation_projection(path: &Path, record: &Value) -> io::Result<()> {
     if record["run_kind"] == "native-codex" {
@@ -361,11 +415,20 @@ fn publish_snapshot(
     let published = journal.recover()?;
     let previous =
         read_optional(path)?.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-    if expected.is_some() && previous.as_ref() != expected {
-        return Ok(());
-    }
-    if let Some(saved) = previous {
-        if settled_stop_wins(&saved, record) {
+    let record = if chain_changed {
+        // A metadata update can win the race without adding its own journal entry.
+        previous
+            .as_ref()
+            .filter(|saved| saved["run_id"] == record["run_id"])
+            .ok_or_else(|| invalid("chain run record changed during publication"))?
+    } else {
+        if expected.is_some() && previous.as_ref() != expected {
+            return Ok(());
+        }
+        record
+    };
+    if let Some(saved) = &previous {
+        if settled_stop_wins(saved, record) {
             return if saved["run_kind"] == "native-codex" {
                 Err(io::Error::new(
                     io::ErrorKind::Interrupted,
@@ -375,19 +438,15 @@ fn publish_snapshot(
                 Ok(())
             };
         }
-        if !chain_changed && projection(&saved) == projection(record) {
+        if !chain_changed && projection(saved) == projection(record) {
             return atomic_write_private(path, &serde_json::to_vec_pretty(record)?);
         }
     }
     let entry = Entry {
-        path: relative.to_owned(),
+        path: Some(relative.to_owned()),
         record: record.clone(),
     };
-    let seq = published
-        .checked_add(1)
-        .filter(|seq| *seq < u64::MAX)
-        .ok_or_else(|| invalid("lifecycle sequence exhausted"))?;
-    durable_write(&journal.row_path(seq), &serde_json::to_vec(&entry)?)?;
+    let seq = journal.append(published, &entry)?;
     journal.complete(seq, &entry)
 }
 
