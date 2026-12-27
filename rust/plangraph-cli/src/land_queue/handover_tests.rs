@@ -301,6 +301,31 @@ fn a_required_status_on_the_dropped_group_is_final_without_a_failed_workflow() {
     assert_eq!(run_record(&path)["state"], "refused");
 }
 
+#[test]
+fn an_unreadable_replacement_cannot_hide_the_observed_groups_failure() {
+    let mut fixture = Fixture::new();
+    let head = fit(&mut fixture, 7);
+    let path = hand_over(&fixture, 7, &head, true);
+    fixture.forge.queue.push(7);
+    fixture.forge.runs.insert(7, MergeRun::placed(1));
+    fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(run_record(&path)["state"], "queued");
+    fixture.forge.queue.clear();
+    fixture
+        .forge
+        .statuses
+        .insert(format!("{:040}", 7), "failure".into());
+    fixture.forge.broken = Some("merge-runs");
+    let tick = fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(refusals(&tick, 7), ["merge-run-red"]);
+    assert_eq!(tick["pulls"][0]["ci_failure"]["id"], 61);
+    assert_eq!(run_record(&path)["state"], "refused");
+}
+
 /// Confirm a missed red group applies only to its verified pull request head.
 #[test]
 fn a_dropped_group_that_was_never_observed_can_refuse_its_exact_head() {

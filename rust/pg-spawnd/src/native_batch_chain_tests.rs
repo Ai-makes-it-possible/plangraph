@@ -352,6 +352,51 @@ fn native_batch_pending_seat_takes_priority_over_old_invalid_result() {
     );
 }
 
+#[test]
+fn native_batch_restart_recovers_a_reader_saved_before_step_receipts() {
+    isolated(
+        "native_batch_restart_recovers_a_reader_saved_before_step_receipts",
+        "pending-legacy",
+        |actions| {
+            let (head, _, stamp) = first_head(actions);
+            assert!(matches!(
+                actions.review_attempt(&head, &stamp).unwrap(),
+                ReviewAttempt::Waiting(_)
+            ));
+            let pending = fs::read_dir(&actions.host.reviews)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    commands::read_record(path)
+                        .is_ok_and(|request| request["run_id"] == "run-accepted")
+                })
+                .unwrap();
+            let request = commands::read_record(&pending).unwrap();
+            crate::late_review::save_pending(
+                &pending,
+                &json!({"head":head,"run_id":"run-accepted",
+                    "expected_end":request["expected_end"],"changed_paths":request["changed_paths"]}),
+            )
+            .unwrap();
+            let run = actions.host.state.join("runs/run-accepted/record.json");
+            let mut reader = commands::read_record(&run).unwrap();
+            reader["review_base"] = actions.record["review_base"]["diff_base"].clone();
+            crate::late_review::save_pending(&run, &reader).unwrap();
+
+            actions.bind_review_attempt(4, 1);
+            assert!(matches!(
+                actions.review_attempt(&head, &stamp).unwrap(),
+                ReviewAttempt::Waiting(_)
+            ));
+            assert_eq!(review_starts(actions), 1);
+            complete_review(&actions.host.state, "run-accepted");
+            let review = decided(actions.review_attempt(&head, &stamp).unwrap());
+            assert_eq!(review.review, "run-accepted");
+            assert_eq!(review_starts(actions), 1);
+        },
+    );
+}
+
 /// The batch command settles a live review in the process that dispatched it.
 #[test]
 fn native_batch_command_collects_a_running_reviewer() {

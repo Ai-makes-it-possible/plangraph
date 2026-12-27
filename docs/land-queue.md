@@ -159,7 +159,9 @@ with the reviewed head and PR number, and adds the merge commit, merge time
 and merge run when it observes a merge. A saved merge also settles duplicate
 handovers if a fresh pull request read is unavailable. A failed merge group keeps
 its PR out of the queue and reports the available check or workflow evidence.
-The tick looks for replacement groups after a PR leaves the queue. For an
-unobserved group it requires the reviewed head as the group commit's PR-side parent.
+After a PR leaves the queue, the tick classifies its observed group before it
+looks for a replacement. It can record a known failure when replacement
+discovery is unavailable. For an unobserved group it requires the reviewed
+head as the group commit's PR-side parent.
 Sent receipts continue
 to fence the head when a request's outcome is uncertain.

@@ -55,7 +55,8 @@ a split use the existing split dispatch.
 The writer's `chain/vote.json` records the covered range, seat identity, verdict,
 finding counts, serving provenance and any guarded-path declaration. The command saves
 a running review's next try, then checks the same run until it ends or reaches its
-deadline. A restart uses that saved run. An invalid answer consumes an attempt and
+deadline. A restart uses that saved run, including an older per-head receipt
+whose reader record names the checked head and base. An invalid answer consumes an attempt and
 the next attempt dispatches a new reviewer. An unavailable seat or a base that
 still needs preparation yields `waiting` with its reason and next try.
 

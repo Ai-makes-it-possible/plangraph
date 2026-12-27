@@ -65,7 +65,7 @@ pub(super) fn check_late_review_reuses_completed_run(host: &mut Host, head: &str
     );
     let pending = host.reviews.join(format!("late-review-{head}.json"));
     assert!(pending.is_file());
-    assert!(!pending.with_extension("txt").exists());
+    assert!(!pending.with_extension("run-late.txt").exists());
 
     receipt["status"] = json!("completed");
     receipt["head_sha"] = json!(head);
@@ -77,7 +77,7 @@ pub(super) fn check_late_review_reuses_completed_run(host: &mut Host, head: &str
     assert_eq!(reviewed["run_id"], "run-late");
     assert_eq!(reviewed["verdict"], "ACCEPT");
     assert!(!pending.exists());
-    let artifact = fs::read_to_string(pending.with_extension("txt")).unwrap();
+    let artifact = fs::read_to_string(reviewed["path"].as_str().unwrap()).unwrap();
     assert_eq!(
         artifact,
         format!("HEAD: {head}\nTESTS: none: reviewer supplied no test result\nFILES READ: src/lib.rs\nVERDICT: ACCEPT\n")

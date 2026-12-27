@@ -429,15 +429,36 @@ impl Named {
             return Ok(Some(self.row(None, true)));
         }
         let observed = sources.receipts.merge_group(number, self.head());
-        let replacement = match sources.receipts.sent_at(number, self.head()) {
-            Some(sent) => dropped_run(world.gh, number, self.head(), sent, observed)?,
-            None => None,
+        if let Some(group) = observed {
+            if let Some(row) = self.group_failure(ctx, world, sources, group, None)? {
+                return Ok(Some(row));
+            }
+        }
+        let Some(sent) = sources.receipts.sent_at(number, self.head()) else {
+            return Ok(None);
         };
-        let group = replacement
-            .as_ref()
-            .and_then(|run| run["head_sha"].as_str())
-            .or(observed);
-        let Some(group) = group else { return Ok(None) };
+        let replacement = match dropped_run(world.gh, number, self.head(), sent, observed) {
+            // The observed group is already classified, and the sent receipt still fences the head.
+            Err(_) if observed.is_some() => None,
+            result => result?,
+        };
+        let Some(replacement) = replacement else {
+            return Ok(None);
+        };
+        let group = replacement["head_sha"]
+            .as_str()
+            .ok_or("missing merge group commit")?;
+        self.group_failure(ctx, world, sources, group, Some(&replacement))
+    }
+
+    fn group_failure(
+        &self,
+        ctx: &Ctx<'_>,
+        world: &mut World<'_>,
+        sources: &Sources,
+        group: &str,
+        replacement: Option<&Value>,
+    ) -> Result<Option<Value>, String> {
         if !pg_worker_core::lane_delete::valid_sha(group) {
             return Err("invalid merge group commit".into());
         }
@@ -450,21 +471,24 @@ impl Named {
         )?;
         let (run, tests, failure) = if let Gate::Red(context) = gate {
             (
-                replacement.as_ref().map(run_id).transpose()?,
+                replacement.map(run_id).transpose()?,
                 vec![context],
                 evidence,
             )
         } else {
-            let run = match replacement {
-                Some(run) => Some(run),
-                None => merge_run(world.gh, group)?,
+            let queried;
+            let run = if let Some(run) = replacement {
+                Some(run)
+            } else {
+                queried = merge_run(world.gh, group)?;
+                queried.as_ref()
             };
             let Some(run) =
                 run.filter(|run| run["status"] == "completed" && run["conclusion"] == "failure")
             else {
                 return Ok(None);
             };
-            let id = run_id(&run)?;
+            let id = run_id(run)?;
             let jobs = world.gh.pages(
                 &format!("actions/runs/{id}/jobs?per_page=100"),
                 Some("jobs"),

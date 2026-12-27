@@ -22,9 +22,13 @@ for the exact head and the originally checked basis. A rejection proceeds to
 fixes. An acceptance on a stale basis triggers fresh checks before another seat
 is requested.
 The batch runner saves the reader's launch ticket before dispatch and recovers
-the same reader on restart when the receipt matches the checked basis. A launch
-error ends the attempt immediately when the launcher could not start. A head that needs a split review fails the batch
-with an explicit reason, which lets claim maintenance return its epochs.
+the same reader on restart when the receipt matches the checked basis. Older
+receipts use the reader's recorded head and base. A reader on an obsolete basis
+keeps its seat until it finishes. Review artifacts use the reader's run ID, so
+an acceptance continues to cite its own review after checks are refreshed.
+A launch error ends the attempt immediately when the launcher could not start.
+A head that needs a split review fails the batch with an explicit reason,
+which lets claim maintenance return its epochs.
 
 After acceptance, the push step verifies the outgoing head, publishes it with
 the green receipt, and finds or creates one ready pull request against main.

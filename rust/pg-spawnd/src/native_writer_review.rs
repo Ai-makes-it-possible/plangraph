@@ -447,15 +447,15 @@ impl Host {
                 "late-review-{head}-step-{step}-attempt-{attempt}.json"
             ));
         }
-        if !base_stale || batch {
-            if let Some(mut result) =
-                late_review::recover_review(&self.state, &pending, head, batch.then_some(checked))?
-            {
-                if batch {
-                    result["batch_review_receipt"] = json!(pending);
-                }
-                return Ok(result);
-            }
+        let recovered = if batch {
+            late_review::recover_batch(&self.state, &pending, head, checked)?
+        } else if !base_stale {
+            late_review::recover_review(&self.state, &pending, head, None)?
+        } else {
+            None
+        };
+        if let Some(result) = recovered {
+            return Ok(result);
         }
         if base_stale {
             return Ok(json!({"status":"base_stale", "head":head,
