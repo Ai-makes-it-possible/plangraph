@@ -1,7 +1,6 @@
 //! Take the local minute reading once and publish it for bounded SSH reads from peers.
 use super::{Observation, Rss};
 use crate::{
-    admission::source::swap_in_rate,
     disk_runtime::disk_space,
     host_probe,
     hosts::{
@@ -27,6 +26,18 @@ pub(super) fn snapshot_path(host: &HostEntry) -> PathBuf {
 
 /// Measure the local host once and publish the reading without waiting for any peer.
 pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Observation> {
+    collect_local_at(registry, state, super::now(), |id| {
+        host_probe::probe(id).map_err(io::Error::other)
+    })
+}
+
+/// Reuse this minute's reading or publish one new sample from the requested host.
+fn collect_local_at(
+    registry: &HostRegistry,
+    state: &Path,
+    now: u64,
+    probe: impl FnOnce(&str) -> io::Result<host_probe::HostProbe>,
+) -> io::Result<Observation> {
     let host = registry.self_host();
     let path = snapshot_path(host);
     ensure_private_dir(path.parent().expect("snapshot parent"))?;
@@ -42,17 +53,22 @@ pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Observ
     let prior: Option<Observation> = read_json(&path)
         .ok()
         .and_then(|v| serde_json::from_value(v).ok());
-    let now = super::now();
     let prior = match prior.filter(|prior| prior.probe.host_id == host.id) {
         Some(row) if row.probe.ts_ms / 1000 <= now && row.probe.ts_ms / 60_000 == now / 60 => {
             return Ok(row);
         }
         prior => prior,
     };
-    let probe = host_probe::probe(&host.id).map_err(io::Error::other)?;
+    let mut probe = probe(&host.id)?;
+    if probe.host_id != host.id
+        || now.saturating_sub(probe.ts_ms / 1000) > crate::host_readiness::MAX_AGE_SECS
+    {
+        return Err(io::Error::other("missing fresh local host observation"));
+    }
+    probe.release = crate::admission::release::for_local_host(host);
     let swap_in_pages_per_s = prior
         .as_ref()
-        .and_then(|prior| swap_in_rate(&prior.probe, &probe));
+        .and_then(|prior| host_probe::swap_in_rate(&prior.probe, &probe));
     let counts = run_counts(state, registry)?;
     let row = Observation {
         probe,
@@ -268,4 +284,52 @@ fn run_counts_reads_record_files_and_matches_aliases() {
     verify(None);
     write("corrupt", json!({"run_id":"different-id"}));
     verify(Some("runs/run-corrupt/record.json unreadable or invalid"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The minute cache keeps its first sample and derives pressure only from fresh counters.
+    #[test]
+    fn cache_uses_two_readings_for_swap_rate_and_rejects_unknown() {
+        let state = tempfile::tempdir().unwrap();
+        let registry = HostRegistry::from_json_str(&json!({
+            "version":1,"self":"fixture",
+            "hosts":[{"id":"fixture","os":"linux","transport":"local","state_dir":state.path(),
+                "aliases":[],"repos":{},"roles":["implement"],"session_mb":1024,
+                "caps":{"max_runs":4,"max_writers":4,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
+                "warmup":{"warmup_s":120,"ramp_mb":{"implement":1024}}}]
+        }).to_string()).unwrap();
+        let sample = |ts_ms, swap_in_pages| {
+            Ok(serde_json::from_value(json!({
+                "host_id":"fixture","os":"linux","mem_total_mb":8000,"mem_available_mb":6000,
+                "swap_total_mb":4000,"swap_free_mb":0,"cpus":6,"load1":1.0,
+                "ts_ms":ts_ms,"swap_in_pages":swap_in_pages
+            }))
+            .unwrap())
+        };
+        let first =
+            collect_local_at(&registry, state.path(), 120, |_| sample(120_000, 100)).unwrap();
+        assert_eq!(first.swap_in_pages_per_s, None);
+        let hit = collect_local_at(&registry, state.path(), 149, |_| panic!("cache miss")).unwrap();
+        assert_eq!(hit.probe.ts_ms, first.probe.ts_ms);
+        let next =
+            collect_local_at(&registry, state.path(), 180, |_| sample(180_000, 220)).unwrap();
+        assert_eq!(next.swap_in_pages_per_s, Some(2.0));
+        assert!(
+            collect_local_at(&registry, state.path(), 240, |_| Err(io::Error::other(
+                "unavailable"
+            )))
+            .is_err()
+        );
+        assert!(collect_local_at(
+            &registry,
+            state.path(),
+            181 + crate::host_readiness::MAX_AGE_SECS,
+            |_| sample(180_000, 220)
+        )
+        .is_err());
+    }
 }

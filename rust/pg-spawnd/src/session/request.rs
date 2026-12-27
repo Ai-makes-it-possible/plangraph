@@ -220,7 +220,9 @@ pub(super) fn launch(mut args: Vec<String>, paths: &Paths, out: &mut dyn Write) 
     } else {
         None
     };
-    let host = match placement.choose(&request, forwarded) {
+    let host = match paths.registry().and_then(|registry| {
+        placement.choose(&request, forwarded, registry.as_deref(), &paths.home)
+    }) {
         Ok(host) => host,
         Err(error) => {
             eprintln!("fleet-launch: {error}");
@@ -228,7 +230,7 @@ pub(super) fn launch(mut args: Vec<String>, paths: &Paths, out: &mut dyn Write) 
         }
     };
     if !placement.local(&host) {
-        if peer_resume {
+        if forwarded {
             eprintln!(
                 "fleet-launch: forwarded resume refused: {} is not local",
                 host.name()

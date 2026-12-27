@@ -1,6 +1,13 @@
 //! Best-effort diagnostics for a refused exclusive Cargo-cache lease.
 use std::path::Path;
 
+/// Verify a recorded holder directly against the lock inode and its open descriptor.
+#[cfg(target_os = "linux")]
+pub(crate) fn held_by(path: &Path, pid: u32) -> bool {
+    linux::identity(path)
+        .is_some_and(|identity| linux::confirmed(Path::new("/proc"), pid, identity))
+}
+
 /// Describe observed holders without using the diagnostic to authorize reclamation.
 pub(crate) fn preflight_refusal(target: &Path) -> String {
     #[cfg(target_os = "linux")]
@@ -26,16 +33,21 @@ mod linux {
         path::Path,
     };
 
-    type Identity = (u32, u32, u64);
+    pub(super) type Identity = (u32, u32, u64);
+
+    /// Identify the lock inode in procfs's device and inode notation.
+    pub(super) fn identity(path: &Path) -> Option<Identity> {
+        let metadata = fs::metadata(path).ok()?;
+        Some((
+            libc::major(metadata.dev()),
+            libc::minor(metadata.dev()),
+            metadata.ino(),
+        ))
+    }
 
     /// Select live flock owners for the lease's exact device and inode.
     pub(super) fn holder_pids(proc_root: &Path, target: &Path) -> Option<BTreeSet<u32>> {
-        let lease = fs::metadata(lease_lock_path(target).ok()?).ok()?;
-        let identity = (
-            libc::major(lease.dev()),
-            libc::minor(lease.dev()),
-            lease.ino(),
-        );
+        let identity = identity(&lease_lock_path(target).ok()?)?;
         let snapshot = BufReader::new(File::open(proc_root.join("locks")).ok()?);
         Some(
             snapshot
@@ -66,7 +78,7 @@ mod linux {
     }
 
     /// Corroborate the snapshot using a live descriptor and a stable process start time.
-    fn confirmed(proc_root: &Path, pid: u32, identity: Identity) -> bool {
+    pub(super) fn confirmed(proc_root: &Path, pid: u32, identity: Identity) -> bool {
         let Some(start) = proc_start_time(proc_root, pid) else {
             return false;
         };

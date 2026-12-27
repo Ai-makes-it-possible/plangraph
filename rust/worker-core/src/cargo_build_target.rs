@@ -22,7 +22,7 @@ pub const BUILD_SELECTION: &str = "PLANGRAPH_BUILD_MOUNT_SELECTION";
 pub const PIN_ENV: &str = "PLANGRAPH_ADMITTED_CARGO_TARGET";
 const FREE_PERCENT: &str = "PLANGRAPH_DISK_MIN_FREE_PERCENT";
 const PRIMARY: &str = "plangraph/cargo-target";
-pub(crate) const UNAVAILABLE: &str = "work mount unavailable";
+pub(crate) use disks::UNAVAILABLE;
 
 #[path = "cargo_build_mount_probe.rs"]
 mod probe;
@@ -83,6 +83,11 @@ pub trait MountProbe {
     fn writable(&self, path: &Path, directory: bool) -> bool;
     fn sample(&self, path: &Path) -> io::Result<DiskSpace> {
         crate::disk_runtime::disk_space(path)
+    }
+
+    /// Measure the filesystem while retaining the configured folder for admission rules.
+    fn sample_on(&self, _folder: &Path, filesystem: &Path) -> io::Result<DiskSpace> {
+        self.sample(filesystem)
     }
 }
 
@@ -148,7 +153,7 @@ impl Placement {
 
     /// Check a trusted pin at an operation boundary without changing the admission record.
     pub fn revalidate(&self) -> io::Result<()> {
-        self.validate_with(&BuildMountProbe)
+        self.validate_with(&BuildMountProbe).map(drop)
     }
 
     pub fn lost_mount(&self) -> io::Error {
@@ -161,14 +166,16 @@ impl Placement {
     /// Check a pin a request supplied before any drive is chosen: a mount that is gone or
     /// cannot be read refuses.
     pub(crate) fn check_supplied(&self, probe: &impl MountProbe) -> io::Result<()> {
-        self.validate_with(probe)?;
-        if let Some(mount) = &self.mount {
-            probe.sample(mount).map_err(|_| self.lost_mount())?;
+        if let Some((folder, filesystem)) = self.mount.as_ref().zip(self.validate_with(probe)?) {
+            probe
+                .sample_on(folder, &filesystem)
+                .map_err(|_| self.lost_mount())?;
         }
         Ok(())
     }
 
-    fn validate_with(&self, probe: &impl MountProbe) -> io::Result<()> {
+    /// Validate the saved layout and return the filesystem to sample for a mounted pin.
+    fn validate_with(&self, probe: &impl MountProbe) -> io::Result<Option<PathBuf>> {
         if self.schema != 1 || !self.primary.is_absolute() {
             return Err(invalid_pin());
         }
@@ -176,7 +183,7 @@ impl Placement {
             let (Some(device), Some(inode)) = (self.device, self.inode) else {
                 return Err(invalid_pin());
             };
-            if !valid_path(mount)
+            if !disks::valid_mount_path(mount)
                 || mount.join(PRIMARY).as_os_str() != self.primary.as_os_str()
                 || self.samples.is_none()
                 || self.free_bytes.is_none()
@@ -185,9 +192,12 @@ impl Placement {
                 return Err(invalid_pin());
             }
             let points = probe.mount_points();
-            if verify(mount, &points, probe, true).ok() != Some((device, inode)) {
+            let (filesystem, identity) =
+                verify(mount, &points, probe, true).map_err(|_| self.lost_mount())?;
+            if identity != (device, inode) {
                 return Err(self.lost_mount());
             }
+            return Ok(Some(filesystem.to_owned()));
         } else if self.device.is_some()
             || self.inode.is_some()
             || self.samples.is_some()
@@ -197,7 +207,7 @@ impl Placement {
         {
             return Err(invalid_pin());
         }
-        Ok(())
+        Ok(None)
     }
 }
 
@@ -288,14 +298,13 @@ fn resolve_with_policy(
     } = rules;
     let paths = configured_mounts(list);
     if let Some(pin) = pin {
-        pin.validate_with(probe)?;
-        if let Some(mount) = &pin.mount {
+        if let Some((mount, filesystem)) = pin.mount.as_ref().zip(pin.validate_with(probe)?) {
             let listed = paths.as_deref().unwrap_or_default();
             let index = listed.iter().position(|path| path == mount);
             if policy.is_some() && index.is_none() {
                 return Err(pin.lost_mount());
             }
-            let space = probe.sample(mount)?;
+            let space = probe.sample_on(mount, &filesystem)?;
             let share = free_share(percent, policy.is_some(), choice.new_writer)?;
             if !pin_room(share, policy.as_ref(), index, space) {
                 return Err(io::Error::new(
@@ -328,9 +337,9 @@ fn resolve_with_policy(
         disks::select_with_policy(&paths, share, policy.as_ref(), "build", |mount| {
             let result = verify(mount, &points, probe, true)
                 .map_err(io::Error::other)
-                .and_then(|identity| {
+                .and_then(|(filesystem, identity)| {
                     let space = probe
-                        .sample(mount)
+                        .sample_on(mount, filesystem)
                         // A shortage says what the drive has and what was asked.
                         .map_err(|error| match error.kind() {
                             io::ErrorKind::StorageFull => error,
@@ -435,51 +444,35 @@ pub(crate) fn configured_mounts(list: Option<&OsStr>) -> Option<Vec<PathBuf>> {
     })
 }
 
-fn valid_path(path: &Path) -> bool {
-    path.to_str()
-        .and_then(|s| s.strip_prefix('/'))
-        .is_some_and(|rest| {
-            !rest.chars().any(char::is_control)
-                && rest.split('/').all(|part| !matches!(part, "" | "." | ".."))
-        })
-}
-
-pub(crate) fn verify(
-    mount: &Path,
+/// Validate the configured Cargo folder and return its filesystem and directory identity.
+pub(crate) fn verify<'a>(
+    mount: &'a Path,
     points: &io::Result<Vec<PathBuf>>,
     probe: &impl MountProbe,
     writable: bool,
-) -> Result<(u64, u64), String> {
-    if !valid_path(mount) {
-        return Err("invalid mount path".into());
-    }
-    let canonical = mount.canonicalize().map_err(|_| UNAVAILABLE)?;
-    if canonical.as_os_str() != mount.as_os_str() {
-        return Err("invalid mount path".into());
-    }
-    if !fs::symlink_metadata(mount)
-        .map_err(|_| UNAVAILABLE)?
-        .is_dir()
-    {
-        return Err(UNAVAILABLE.into());
-    }
+) -> Result<(&'a Path, (u64, u64)), String> {
+    const SEPARATE: &str = "work mount is not a separate filesystem";
     let points = points.as_ref().map_err(|_| UNAVAILABLE)?;
+    let filesystem = disks::containing_work_mount(mount, |candidate| {
+        Ok(points.iter().any(|point| point == candidate))
+    })
+    .map_err(|error| match error.kind() {
+        io::ErrorKind::NotConnected => SEPARATE.to_owned(),
+        _ => error.to_string(),
+    })?;
     let (device, inode) = probe.identity(mount).map_err(|_| UNAVAILABLE)?;
+    let (filesystem_device, _) = probe.identity(filesystem).map_err(|_| UNAVAILABLE)?;
     let (parent_device, _) = probe
-        .identity(mount.parent().expect("absolute non-root mount"))
+        .identity(filesystem.parent().expect("absolute non-root mount"))
         .map_err(|_| UNAVAILABLE)?;
-    if !points
-        .iter()
-        .any(|point| point.as_os_str() == mount.as_os_str())
-        || parent_device == device
-    {
-        return Err("work mount is not a separate filesystem".into());
+    if device != filesystem_device || filesystem_device == parent_device {
+        return Err(SEPARATE.into());
     }
     if writable && !probe.writable(mount, true) {
         return Err("work mount is not writable".into());
     }
     validate_build_layout(&mount.join(PRIMARY), points, probe, device, writable)?;
-    Ok((device, inode))
+    Ok((filesystem, (device, inode)))
 }
 
 /// Validate mounted Cargo directories, including the destination of relocated pool entries.

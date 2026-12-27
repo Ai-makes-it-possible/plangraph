@@ -144,6 +144,20 @@ after the last, starts the count again. A host that does not answer, or whose sp
 know the command yet, makes the check blind for that pass and clears no finding. A finding
 clears only on a pass in which every host answered and every open finding was measured.
 
+## Placement readings
+
+`plangraph oversight run --check placement.readings` reports the age of the
+latest fleet sweep and the starts and placement inputs recorded per host over
+the past 24 hours. The scheduled check runs every minute on Keeper.
+
+An urgent sweep finding opens when the latest sweep is missing, unreadable,
+more than ten minutes old, or dated in the future. A host gets its own urgent
+finding after three consecutive sweeps with unknown readings. Separate warnings
+open when a start lacked readings for an eligible candidate or a placement
+command failed in the past 24 hours. A finding clears after three complete
+passes in which its condition is absent. An unreadable placement journal
+prevents the check from clearing findings on that pass.
+
 ## Feeder shadow
 
 On each attended pass, read `plangraph oversight run --check feeder.shadow`

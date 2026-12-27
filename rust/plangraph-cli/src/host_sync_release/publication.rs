@@ -46,6 +46,30 @@ impl<'a> InstallHost<'a> {
     }
 }
 
+/// Mark binary-only activation under the install lock before any release files change.
+pub(super) fn activate_locked<T>(
+    state: &Path,
+    direct: bool,
+    install: impl FnOnce() -> io::Result<T>,
+) -> io::Result<T> {
+    use pg_worker_core::admission::release::{begin_direct_activation, finish_direct_activation};
+    if !direct {
+        let installed = install()?;
+        finish_direct_activation(state, true)?;
+        return Ok(installed);
+    }
+    begin_direct_activation(state)?;
+    let result = install();
+    let finish = finish_direct_activation(state, result.is_ok());
+    match (result, finish) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        (Err(error), Err(marker)) => Err(io::Error::other(format!(
+            "{error}; placement activation receipt: {marker}"
+        ))),
+    }
+}
+
 /// Publish both newly compiled and transferred binaries under the same receipt contract.
 pub(super) fn publish_release(
     repo: &Path,

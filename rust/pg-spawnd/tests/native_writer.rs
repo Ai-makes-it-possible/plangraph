@@ -268,7 +268,7 @@ for tool in ('cargo', 'git', 'codex'):
     fs::create_dir_all(&bin).unwrap();
     let home = dir.join("home");
     if !systemd_path {
-        card_fixture::write_local_registry(&home, &repo);
+        card_fixture::write_local_registry(&home, &repo, &build_mount, &base);
     }
     let codex = if systemd_path {
         let node_bin = home.join(".nvm/versions/node/v24.19.0/bin");
@@ -297,7 +297,7 @@ for tool in ('cargo', 'git', 'codex'):
     } else {
         binary::spawnd()
     };
-    std::os::unix::fs::symlink(spawnd, bin.join("pg-spawnd")).unwrap();
+    card_fixture::install_spawnd(&bin, spawnd, !systemd_path);
     // Stub spawner CLI: one review run per call, its verdict in the run's live.log.
     let review_cli = dir.join("review-cli.py");
     fs::write(&review_cli, r#"import json, pathlib, subprocess, sys, time, uuid
@@ -607,9 +607,7 @@ async def check():
     refusal = service.save_refusal(SpawnRefused('base_stale: fixture'))
     assert service.result(refusal['run_id'])['next_step'] == 'git fetch && git merge origin/main'
     card = json.loads(__import__('subprocess').check_output(json.loads(os.environ['FIXTURE_NATIVE_CARD_CMD']), env=dict(os.environ, PG_TEST_NATIVE_CARD='lifecycle')).splitlines()[-1])
-    with patch('plangraph.fleet_snapshot._projection_binary', return_value=os.environ['NATIVE_BINARY']), (
-         patch.object(seat_spawn, 'resources', return_value=(0, 50000))), (
-         patch.object(overflow, 'local_writer_hardware', return_value=(8, 12288))):
+    with patch('plangraph.fleet_snapshot._projection_binary', return_value=os.environ['NATIVE_BINARY']), patch.object(seat_spawn, 'resources', return_value=(0, 50000)):
         prompt = 'brief marker'
         if os.environ['FIXTURE_SYSTEMD_PATH'] == '1':
             # A heading inside an item body looks like an assignment but assigns nothing.
@@ -804,7 +802,7 @@ async def check():
 if os.getenv('FIXTURE_SLICES_CLI'):
     check_slice_handoff()
 else:
-    with patch('asyncio.create_subprocess_exec', side_effect=different_supervisor_path), patch('plangraph.spawner.host_ready.disk_free_gb', return_value=10), patch.object(overflow, 'placement_policy', return_value=('fixture', False)), patch.object(overflow, 'local_limits', return_value=(2048, 3000)), patch('plangraph.spawner.host_ready.local_disk_admission', return_value=(None, None)):
+    with patch('asyncio.create_subprocess_exec', side_effect=different_supervisor_path), patch('plangraph.spawner.host_ready.disk_free_gb', return_value=10), patch.object(overflow, 'placement_policy', return_value=('fixture', False)), patch.object(overflow, 'local_limits', return_value=(2048, 3000)), patch.object(overflow, 'local_writer_hardware', return_value=(8, 12288)), patch('plangraph.spawner.host_ready.local_disk_admission', return_value=(None, None)), patch.dict(os.environ, PLANGRAPH_ADMISSION_WAIT_S='0'):
         asyncio.run(check())
 "#]).output().unwrap();
     assert!(

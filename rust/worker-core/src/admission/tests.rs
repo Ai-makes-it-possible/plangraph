@@ -1,13 +1,13 @@
 use super::*;
-use crate::{host_probe::HostProbe, hosts::HostClass};
+use crate::hosts::HostClass;
 use serde_json::{json, Value};
 
-fn reading(host: &str, total_gib: u64, free_gib: u64, cpus: usize, load: f64) -> Value {
+pub(super) fn reading(host: &str, total_gib: u64, free_gib: u64, cpus: usize, load: f64) -> Value {
     json!({
         "host":host, "ts":1000, "reachable":true, "placement_open":true,
         "mem_total_mb":total_gib * 1024, "mem_available_mb":free_gib * 1024, "mem_floor_mb":2048,
         "cpus":cpus, "load1":load, "load5":load,
-        "swap_used_mb":8192, "swap_in_pages_per_s":0.0, "psi_mem_avg10":0.0, "psi_cpu_avg10":0.0,
+        "swap_used_mb":8192, "swap_total_mb":10240, "swap_in_pages_per_s":0.0, "psi_mem_avg10":0.0, "psi_cpu_avg10":0.0,
         "work_free_bytes":80000000000_u64, "cargo_free_bytes":80000000000_u64,
         "capabilities":{
             "checked_at":1000, "sandbox_ok":true, "tools_ok":true, "tokens_ok":true,
@@ -101,40 +101,6 @@ fn recorded_headroom_replay() {
     assert_eq!(decide(&request).unwrap().host.as_deref(), Some("ctl"));
 }
 
-#[test]
-fn cache_uses_two_readings_for_swap_rate_and_rejects_unknown() {
-    let probe = |ts_ms, swap_in_pages| -> HostProbe {
-        serde_json::from_value(json!({
-            "host_id":"build","os":"fixture","mem_total_mb":8000,"mem_available_mb":6000,
-            "swap_total_mb":4000,"swap_free_mb":0,"cpus":6,"load1":1.0,
-            "ts_ms":ts_ms,"swap_in_pages":swap_in_pages
-        }))
-        .unwrap()
-    };
-    let mut cache = source::ProbeCache::default();
-    assert_eq!(
-        cache
-            .read("build", 100_000, || Some(probe(100_000, 100)))
-            .unwrap()
-            .swap_in_pages_per_s,
-        None
-    );
-    assert!(cache
-        .read("build", 129_000, || panic!("cache miss"))
-        .is_some());
-    assert_eq!(
-        cache
-            .read("build", 130_000, || Some(probe(130_000, 160)))
-            .unwrap()
-            .swap_in_pages_per_s,
-        Some(2.0)
-    );
-    assert!(cache.read("build", 160_000, || None).is_none());
-    assert!(cache
-        .read("build", 251_000, || Some(probe(130_000, 160)))
-        .is_none());
-}
-
 #[cfg(target_os = "linux")]
 #[test]
 fn probe_reads_pressure_and_swap_from_fixture_proc_root() {
@@ -157,11 +123,24 @@ fn probe_reads_pressure_and_swap_from_fixture_proc_root() {
         "some avg10=3.25 avg60=2.00 avg300=1.00 total=5",
     )
     .unwrap();
+    std::fs::write(
+        root.join("pressure/io"),
+        "some avg10=63.00 avg60=50.00 avg300=20.00 total=5",
+    )
+    .unwrap();
     std::fs::write(root.join("vmstat"), "pswpout 99\npswpin 71\n").unwrap();
     let observed = crate::host_probe::probe_load_optional_at("build", root, 8, 5000).unwrap();
     assert_eq!(observed.psi_cpu_avg10, Some(21.0));
     assert_eq!(observed.psi_mem_avg10, Some(3.25));
+    assert_eq!(observed.psi_io_avg10, Some(63.0));
+    assert_eq!(observed.pressure_error, None);
     assert_eq!(observed.swap_in_pages, Some(71));
+    std::fs::write(root.join("pressure/io"), "malformed").unwrap();
+    let bad = crate::host_probe::probe_load_optional_at("build", root, 8, 5000).unwrap();
+    assert_eq!(
+        bad.pressure_error.as_deref(),
+        Some("unknown: malformed I/O pressure")
+    );
     std::fs::write(root.join("vmstat"), "pswpin invalid\n").unwrap();
     assert_eq!(
         crate::host_probe::probe_load_optional_at("build", root, 8, 5000)
@@ -227,10 +206,140 @@ fn committed_reservations_reduce_capacity_until_expiry() {
         }))
         .unwrap()
     };
-    let first = ledger::reserve(state.path(), "run-first", request(1000)).unwrap();
+    let first = ledger::reserve(state.path(), "run-first", request(1000), || Ok(1000)).unwrap();
     assert_eq!(first.host.as_deref(), Some("build"));
-    let blocked = ledger::reserve(state.path(), "run-second", request(1001)).unwrap();
+    let blocked = ledger::reserve(state.path(), "run-second", request(1001), || Ok(1001)).unwrap();
     assert!(blocked.host.is_none());
-    let next = ledger::reserve(state.path(), "run-second", request(1120)).unwrap();
+    let next = ledger::reserve(state.path(), "run-second", request(1120), || Ok(1120)).unwrap();
     assert_eq!(next.host.as_deref(), Some("build"));
+    ledger::release(state.path(), "run-second").unwrap();
+    let retry = ledger::reserve(state.path(), "run-retry", request(1121), || Ok(1121)).unwrap();
+    assert_eq!(retry.host.as_deref(), Some("build"));
 }
+
+/// Load-only hosts prefer available CPU even when memory is identical.
+#[test]
+fn placement_prefers_lower_load_at_equal_ram() {
+    for class in ["writer", "reviewer", "session_attended"] {
+        let request: Request = serde_json::from_value(json!({
+            "now":1000, "class":class, "demand":{"mem_mb":1024,"cores":1.0},
+            "hosts":[reading("busy", 32, 24, 10, 6.0), reading("free", 32, 24, 10, 3.0)]
+        }))
+        .unwrap();
+        assert_eq!(
+            decide(&request).unwrap().ranking,
+            ["free", "busy"],
+            "{class}"
+        );
+    }
+}
+
+/// High I/O pressure closes a disk even when CPU load and pressure leave room.
+#[test]
+fn pressure_separates_io_wait_from_cpu_contention() {
+    let mut host = reading("fixture", 32, 24, 12, 2.0);
+    host["psi_cpu_avg10"] = json!(0.5);
+    host["psi_io_avg10"] = json!(63.0);
+    host["work_drive"] = json!("/fixture/work");
+    let mut request: Request = serde_json::from_value(json!({
+        "now":1000, "class":"writer", "demand":{"mem_mb":1024,"cores":1.0},
+        "hosts":[host]
+    }))
+    .unwrap();
+    let busy = decide(&request).unwrap();
+    assert!(busy.refusals[0].reason.contains("disk busy"), "{busy:?}");
+    request.hosts[0] = serde_json::from_value({
+        host["psi_io_avg10"] = json!(1.0);
+        host
+    })
+    .unwrap();
+    assert_eq!(decide(&request).unwrap().host.as_deref(), Some("fixture"));
+}
+
+/// Each selected volume must meet its own floor even when the other has ample capacity.
+#[test]
+fn writer_checks_work_and_cargo_volumes_separately() {
+    let mut host = reading("fixture", 32, 24, 12, 0.0);
+    host["work_drive"] = json!("/fixture/work");
+    host["cargo_drive"] = json!("/fixture/build");
+    for (low, other, drive) in [
+        ("work_free_bytes", "cargo_free_bytes", "/fixture/work"),
+        ("cargo_free_bytes", "work_free_bytes", "/fixture/build"),
+    ] {
+        host[low] = json!(1 << 30);
+        host[other] = json!(700_u64 << 30);
+        let request: Request = serde_json::from_value(json!({
+            "now":1000, "class":"writer", "demand":{"mem_mb":1024,"cores":1.0},
+            "hosts":[host]
+        }))
+        .unwrap();
+        let choice = decide(&request).unwrap();
+        assert!(choice.host.is_none(), "{choice:?}");
+        assert!(choice.refusals[0].reason.contains(drive), "{choice:?}");
+    }
+}
+
+/// Reading freshness and capability freshness have independent cutoffs.
+#[test]
+fn reading_and_readiness_ages_are_checked_independently() {
+    let mut host = reading("fixture", 32, 24, 12, 0.0);
+    host["live"] = json!(true);
+    host["release"] = json!({
+        "launch_protocol":1,"run_record_schema":1,"placement_record_schema":1,
+        "activation":"active","installed_at":1000,"behind_main":0
+    });
+    let mut request: Request = serde_json::from_value(json!({
+        "now":1300,"class":"reviewer","demand":{"mem_mb":1024,"cores":1},
+        "hosts":[host]
+    }))
+    .unwrap();
+    request.hosts[0].ts = 1180;
+    assert_eq!(decide(&request).unwrap().host.as_deref(), Some("fixture"));
+    request.hosts[0].ts = 1179;
+    assert_eq!(
+        decide(&request).unwrap().refusals[0].reason,
+        "unknown: reading 121 s old"
+    );
+    request.hosts[0].ts = 1300;
+    request.now = 1301;
+    assert_eq!(
+        decide(&request).unwrap().refusals[0].reason,
+        "unknown: readiness 301 s old"
+    );
+}
+
+/// The live and minute publishers retain independent requests across the transition to stale data.
+#[test]
+fn writer_shadow_uses_live_then_minute_without_overwriting_either() {
+    let state = tempfile::tempdir().unwrap();
+    let registry = || {
+        crate::hosts::HostRegistry::from_json_str(&json!({
+        "version":1,"self":"live","hosts": (["live","minute"].map(|id| json!({
+            "id":id,"aliases":[],"os":"linux","transport":"local","roles":["implement"],
+            "state_dir":state.path(),"repos":{},"session_mb":1024,
+            "warmup":{"warmup_s":1,"ramp_mb":{"implement":1024}},
+            "caps":{"max_runs":4,"max_writers":4,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024}
+        })))
+    }).to_string()).map_err(|error| error.to_string())
+    };
+    let request: Request = serde_json::from_value(json!({
+        "now":1000,"class":"writer","demand":{"mem_mb":1024,"cores":1.0},
+        "hosts":[reading("live",32,24,8,0.0)]
+    }))
+    .unwrap();
+    let mut minute: HostReading =
+        serde_json::from_value(reading("minute", 32, 24, 8, 0.0)).unwrap();
+    minute.ts = 1100;
+    shadow::write_live(state.path(), "implement", &request).unwrap();
+    shadow::write_writer(state.path(), 1100, request.demand, &[minute]).unwrap();
+    let chosen = |now| {
+        let request = shadow::read(state.path(), "implement", now, registry)
+            .unwrap()
+            .unwrap();
+        decide(&request).unwrap().host.unwrap()
+    };
+    assert_eq!(chosen(1120), "live");
+    assert_eq!(chosen(1121), "minute");
+}
+
+mod live_limits;

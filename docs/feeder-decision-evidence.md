@@ -21,7 +21,8 @@ Run `plangraph feed placement-report --hours 24` on a feeder host to read its
 event journal. Each host's count includes admitted runs in the chosen window.
 Each run includes the observed placement candidates, including refusal, rank,
 load per core, free memory in MiB, free bytes on the build mount, and occupied
-writer places. A legacy start can lack placement evidence. The report skips
+writer places. `behind_main` records release or checkout lag when measured. Placement refuses lag above the compatibility window documented in [host tools](host-tools.md).
+A legacy start can lack placement evidence. The report skips
 malformed journal lines and returns their count in `skipped_lines`. Starts and
 candidates recorded under a former computer name share the count and placement history of its
 [registry id](writer-feeder.md#one-name-per-computer).
@@ -30,13 +31,19 @@ candidates recorded under a former computer name share the count and placement h
 `placement-shadow/implement.json` in the spawner state directory. It combines
 the minute probes with the existing local or Keeper `host-ready` evidence.
 The request uses the same CPU, RAM and swap readings as fleet history.
-The feeder reads a bounded regular file and never waits for the collector.
-Host load expires after 120 seconds. The existing host-ready limit is 600 seconds
-from the original sweep, covering both the 60-second sweep interval and the
-60-second publication interval. Future timestamps are refused. The chooser
-requires a matching host-ready report with `ok: true` and preserves sweep
-failures in the refusal. Full hosts and hosts with unknown writer occupancy
-have no open writer places. The refusal reports missing occupancy evidence,
+The readiness service's live writer sweep uses
+`placement-shadow/implement-live.json`. The feeder prefers this request
+while fresh and can fall back to the minute collector when the live request is
+stale or unreadable. Both apply the host's configured load ceiling and disk
+floor, and the minute request retains I/O pressure. Both use bounded
+regular files, and a failed reading affects its own host.
+Host load expires after 120 seconds. Readiness expires after 300 seconds
+for live placement and 600 seconds for the minute collector. Future timestamps
+are refused. The chooser preserves sweep failures in the refusal and evaluates
+checkout lag against the [installed release contract](host-tools.md#live-placement).
+The sweep keeps requiring peer evidence. A standalone seat start on a local-only
+registry counts as measured when its live resource readings are complete.
+The minute collector checks the compatibility writer cap. Its refusal reports missing occupancy evidence,
 including the invalid record when the collector can identify it. Stale or
 unreachable load readings supply no load or rank.
 When several names identify the same host, fractional seconds determine which
@@ -44,13 +51,18 @@ readiness measurement is newest. Only single-component names are used to open
 readiness and fleet files.
 The request seeds memory from the largest configured writer warmup across the
 roster, with a 4 GiB default. Readers learn demand from completed native runs.
-The shared chooser ranks and explains every supplied candidate. The automatic
-spawner decision journal waits up to one second for concurrent appends, rotates
+The shared chooser ranks and explains every supplied candidate. Seat decisions
+record when the destination will check the work disk. The automatic spawner
+decision journal waits up to one second for concurrent appends, rotates
 at 4 MiB and keeps one previous segment. The record
 also lists registered writer hosts without readings. An available request
 limits proposals to the ranked winner and refuses when no candidate qualifies.
-A missing request remains visible as unavailable placement evidence, with the
-ordinary local gates still determining the dry decision.
+The feeder applies its ordinary local gates when the request is missing.
+When all receipts have expired, it also uses those gates if the local host
+answered and placement is open there. Active worker holds, a missing local
+response, and known failed or partial activations still block placement in
+that case. A recent sweep with
+only unknown hosts still supplies a shared refusal.
 
 A tick reads work disks before quota: an ordered drive policy stops at the first eligible
 disk, a pinned one reads only the first, else all are read. With none eligible, it ends there.

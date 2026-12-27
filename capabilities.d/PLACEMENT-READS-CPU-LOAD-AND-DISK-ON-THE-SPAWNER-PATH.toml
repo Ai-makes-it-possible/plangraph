@@ -1,0 +1,17 @@
+["pg-spawnd place --live"]
+documentation = "docs/host-tools.md#live-placement"
+
+["pg-spawnd place --refresh"]
+documentation = "docs/host-tools.md#live-placement"
+
+["plangraph oversight run --check placement.readings"]
+documentation = "docs/operations/oversight-inbox.md#placement-readings"
+
+["plangraph work-root --host-run"]
+documentation = "docs/host-tools.md#host-work-root"
+
+["plangraph host-run"]
+documentation = "docs/site-config.md#host-run"
+
+["pg-spawnd place --live --seat"]
+documentation = "docs/placement-rules.md"

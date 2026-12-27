@@ -1,16 +1,13 @@
 use super::{
-    paths::{read_text, shell_quote, var},
-    process::capture,
+    paths::{shell_quote, var},
     Request,
 };
-use serde_json::{json, Value};
-use std::{
-    path::Path,
-    process::{Command, Output},
-    time::Duration,
+use pg_worker_core::{
+    admission::{self, live, RunClass},
+    hosts::HostRegistry,
 };
-
-const WINDOWS_FREE: &str = "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory";
+use serde_json::{json, Value};
+use std::{path::Path, process::Command};
 
 pub(super) struct Placement {
     local: String,
@@ -107,58 +104,6 @@ impl Placement {
         }
     }
 
-    pub fn fallback(
-        &self,
-        explicit: Option<&str>,
-        mut available: impl FnMut(Option<&Host>) -> Result<u64, ()>,
-    ) -> Result<(Host, Vec<String>), String> {
-        if let Some(name) = explicit {
-            return self.named(name).map(|host| (host, Vec::new()));
-        }
-        if self.hosts.is_empty() {
-            return Ok((
-                Host(json!({"name": self.local, "ssh": self.local})),
-                Vec::new(),
-            ));
-        }
-        let pool: Vec<_> = self.hosts.iter().filter(|host| host.enabled()).collect();
-        if pool.is_empty() {
-            return Err("no enabled host (no queue)".into());
-        }
-        let index = pool.iter().position(|host| self.local(host)).unwrap_or(0);
-        let here = pool[index];
-        let floor = here.0["memory_floor_gib"]
-            .as_f64()
-            .filter(|n| *n != 0.0)
-            .unwrap_or(2.0);
-        if available(None).is_ok_and(|bytes| bytes as f64 >= floor * (1u64 << 30) as f64) {
-            return Ok((here.clone(), Vec::new()));
-        }
-        let mut notices = Vec::new();
-        for host in &pool[index + 1..] {
-            let Some(required) = host.0["memory_floor_gib"].as_f64() else {
-                continue;
-            };
-            match available(Some(host)) {
-                Ok(bytes) if bytes as f64 >= required * (1u64 << 30) as f64 => {
-                    notices.push(format!(
-                        "fleet-launch: {} below {floor} GiB floor; selecting {}",
-                        here.name(),
-                        host.name()
-                    ));
-                    return Ok(((*host).clone(), notices));
-                }
-                Err(()) => notices.push(format!("fleet-launch: host {} unreachable", host.name())),
-                Ok(_) => {}
-            }
-        }
-        notices.push(format!(
-            "fleet-launch: ALERT no host above floor; launching here on {} (no queue)",
-            here.name()
-        ));
-        Ok((here.clone(), notices))
-    }
-
     pub fn local(&self, host: &Host) -> bool {
         self.local_name(host.name())
     }
@@ -176,7 +121,14 @@ impl Placement {
         (!self.hosts.is_empty()).then(|| host.name())
     }
 
-    pub fn choose(&self, request: &Request, forwarded: bool) -> Result<Host, String> {
+    /// Select the policy host that live admission chooses before the launcher uses it.
+    pub fn choose(
+        &self,
+        request: &Request,
+        is_forwarded: bool,
+        registry_path: Option<&Path>,
+        home: &Path,
+    ) -> Result<Host, String> {
         let mut explicit = request
             .args
             .option("host")
@@ -187,79 +139,164 @@ impl Placement {
                 "respawn refused: this host is not in the placement policy and the saved spec names no host (set FLEET_LOCAL_HOST to its policy name)"
             )?.name());
         }
-        let host = self.select(explicit)?;
-        if self.worker
-            && explicit.is_some()
-            && host.last_resort()
-            && !forwarded
-            && var("FLEET_LAST_RESORT_REASON").is_none()
-        {
-            if let Ok(other) = self.select(None) {
-                if !other.last_resort() {
-                    let role = &request.args.role;
-                    let other = other.name();
-                    let name = host.name();
-                    return Err(format!("refused: {role} is a worker role and {other} has room; {name} is the last resort. Launch with --host {other} (worktree on that host), or set FLEET_LAST_RESORT_REASON=<why it must run here>"));
+        let Some(registry_path) = registry_path else {
+            if is_forwarded {
+                return Err("host registry is required for forwarded placement".into());
+            }
+            let host = self.named(explicit.unwrap_or(&self.local))?;
+            if !self.local(&host) {
+                return Err("host registry is required for forwarded placement".into());
+            }
+            if !self.hosts.is_empty() {
+                let floor = host.floor()?;
+                let memory = std::fs::read_to_string("/proc/meminfo")
+                    .ok()
+                    .and_then(|text| pg_worker_core::host_probe::parse_meminfo(&text).ok())
+                    .ok_or("local session memory unknown")?
+                    .mem_available_mb;
+                if memory < floor {
+                    return Err(format!(
+                        "{} below memory floor: {memory} MB available, floor {floor} MB (no queue)",
+                        host.name()
+                    ));
+                }
+            }
+            return Ok(host);
+        };
+        if is_forwarded {
+            let target = explicit.unwrap_or(&self.local);
+            if !self.local_name(target) {
+                return Err("forwarded session must use the local host".into());
+            }
+            explicit = Some(target);
+        }
+        let registry = live::registry_at(registry_path, home)?;
+        let class = if matches!(request.args.role.as_str(), "orchestrate" | "orchestrator") {
+            RunClass::SessionOrchestrate
+        } else {
+            RunClass::SessionAttended
+        };
+        let cwd = Path::new(&request.args.cwd);
+        if self.worker && !is_forwarded && var("FLEET_LAST_RESORT_REASON").is_none() {
+            if let Some(name) = explicit {
+                let host = self.named(name)?;
+                if host.last_resort() {
+                    let other = self.select(&registry, registry_path, class, None, cwd, None);
+                    if let Ok(other) = other {
+                        if !other.last_resort() {
+                            let role = &request.args.role;
+                            let other = other.name();
+                            return Err(format!("refused: {role} is a worker role and {other} has room; {name} is the last resort. Launch with --host {other} (worktree on that host), or set FLEET_LAST_RESORT_REASON=<why it must run here>"));
+                        }
+                    }
                 }
             }
         }
-        Ok(host)
+        self.select(
+            &registry,
+            registry_path,
+            class,
+            explicit,
+            cwd,
+            (!request.args.dry).then_some(if is_forwarded {
+                live::Observation::TargetRecheck
+            } else {
+                live::Observation::Start
+            }),
+        )
     }
 
-    fn select(&self, explicit: Option<&str>) -> Result<Host, String> {
-        let mut pool = if explicit.is_some() || self.hosts.is_empty() {
-            let (host, _) = self.fallback(explicit, |_| {
-                unreachable!("no memory read for a named or empty policy")
-            })?;
-            vec![host]
-        } else {
-            self.hosts.clone()
-        };
-        let compare = self.worker && explicit.is_none() && pool.iter().any(Host::last_resort);
-        if compare {
-            pool.sort_by_key(Host::last_resort);
-        } else if let Some(index) = pool.iter().position(|h| self.local(h)) {
-            pool.drain(..index);
+    /// Apply the policy's explicit and disabled host rules before requesting live admission.
+    pub(super) fn pool(&self, explicit: Option<&str>) -> Result<Vec<Host>, String> {
+        if explicit.is_some() || self.hosts.is_empty() {
+            return self
+                .named(explicit.unwrap_or(&self.local))
+                .map(|host| vec![host]);
         }
-        let mut best = None;
-        for host in pool {
-            if explicit.is_none() && !host.enabled() {
-                continue;
-            }
-            if compare && host.last_resort() && best.is_some() {
-                break;
-            }
-            let name = host.name();
-            let floor = match host.floor() {
-                Ok(value) => value,
-                Err(error) => {
-                    eprintln!("skip {name}: {error}");
-                    continue;
+        let pool: Vec<_> = self
+            .hosts
+            .iter()
+            .filter(|host| host.enabled())
+            .cloned()
+            .collect();
+        if pool.is_empty() {
+            return Err("no enabled host (no queue)".into());
+        }
+        Ok(pool)
+    }
+
+    /// Select a target using fresh measurements from the permitted candidates.
+    fn select(
+        &self,
+        registry: &HostRegistry,
+        registry_path: &Path,
+        class: RunClass,
+        explicit: Option<&str>,
+        cwd: &Path,
+        observation: Option<live::Observation>,
+    ) -> Result<Host, String> {
+        let pool = self.pool(explicit)?;
+        let mut candidates = Vec::new();
+        let mut targets = std::collections::BTreeMap::new();
+        for target in pool {
+            let name = target.name();
+            let floor = if self.hosts.is_empty() {
+                None
+            } else {
+                match target.floor() {
+                    Ok(floor) => Some(floor),
+                    Err(error) => {
+                        eprintln!("skip {name}: {error}");
+                        continue;
+                    }
                 }
             };
-            let Some(memory) = self.memory(&host, compare) else {
-                eprintln!("skip {name}: memory unknown");
+            let Some(host) = registry.resolve(name) else {
+                eprintln!("skip {name}: host not registered");
                 continue;
             };
-            if memory < floor {
-                eprintln!("skip {name}: MemAvailable {memory} MB < floor {floor} MB");
-                if explicit.is_some() {
-                    return Err(format!("{name} below memory floor: {memory} MB available, floor {floor} MB (no queue)"));
-                }
-                continue;
-            }
-            if !compare || host.last_resort() {
-                return Ok(host);
-            }
-            if best
-                .as_ref()
-                .is_none_or(|(headroom, _)| memory - floor > *headroom)
+            let local = self.local(&target);
+            if local != (host.id == registry.self_host().id)
+                || (!local && target.ssh() != host.ssh_route().as_deref())
             {
-                best = Some((memory - floor, host));
+                eprintln!("skip {name}: session policy and registry routes disagree");
+                continue;
             }
+            let require_windows_memory = target.0["memory_source"] == "windows";
+            if targets.insert(host.id.as_str(), target).is_some() {
+                return Err("duplicate registered session host".into());
+            }
+            candidates.push(live::Candidate {
+                host,
+                last_resort: self.worker && targets[host.id.as_str()].last_resort(),
+                memory_floor_mb: floor,
+                require_windows_memory,
+            });
         }
-        best.map(|(_, host)| host)
-            .ok_or_else(|| "no host above memory floor (no queue)".to_owned())
+        let state = pg_worker_core::spawn_state::resolve_state(None, |key| std::env::var_os(key))?;
+        let fleet = live::Fleet::new(&state, registry, &candidates);
+        let readings = fleet
+            .read_with_volumes(
+                |_| pg_worker_core::host_probe::ProbeVolumes::Checkout(cwd),
+                |id, volumes| live::local_probe(id, volumes, registry_path),
+            )
+            .map_err(|error| format!("placement_unavailable: {error}"))?;
+        let mut request = readings.request(class);
+        let choice = if let Some(observation) = observation {
+            live::observe(&state, &mut request, observation)
+        } else {
+            admission::ledger::preview(&state, &mut request)
+        }
+        .map_err(|error| error.to_string())?;
+        for refusal in &choice.refusals {
+            eprintln!("skip {}: {}", refusal.host, refusal.reason);
+        }
+        let id = choice
+            .host
+            .ok_or_else(|| format!("placement_unavailable: {} (no queue)", choice.reason))?;
+        targets
+            .remove(id.as_str())
+            .ok_or_else(|| "selected session host was not offered".into())
     }
 
     fn named(&self, name: &str) -> Result<Host, String> {
@@ -274,40 +311,6 @@ impl Placement {
         }
         Err(format!("refused host {name}: unknown host"))
     }
-
-    fn memory(&self, host: &Host, compare: bool) -> Option<u64> {
-        let local = self.local(host);
-        let windows = if host.0["memory_source"] == "windows" && (!local || compare) {
-            let mut command = if local {
-                let mut command = Command::new("powershell.exe");
-                command.env_remove("FLEET_FORWARDED");
-                command.args(["-NoProfile", "-Command", WINDOWS_FREE]);
-                command
-            } else {
-                let mut command = host.ssh_command(5).ok()?;
-                command.arg(format!("powershell -NoProfile -Command \"{WINDOWS_FREE}\""));
-                command
-            };
-            let output = run_probe(&mut command, 10)?.replace('\0', "");
-            Some(output.trim().parse::<u64>().ok()? / 1024)
-        } else {
-            None
-        };
-        let info = if local {
-            read_text(Path::new("/proc/meminfo")).ok()?
-        } else {
-            let mut command = if host.0["shell"] == "bash" {
-                host.bash("cat /proc/meminfo").ok()?
-            } else {
-                let mut command = host.ssh_command(3).ok()?;
-                command.arg("cat /proc/meminfo");
-                command
-            };
-            run_probe(&mut command, 5)?
-        };
-        let memory = meminfo(&info)?;
-        Some(windows.map_or(memory, |windows| memory.min(windows)))
-    }
 }
 
 /// Whether the policy lists `role` in `worker_roles`.
@@ -315,54 +318,6 @@ pub(super) fn is_worker_role(policy: Option<&Value>, role: &str) -> bool {
     policy
         .and_then(|p| p["worker_roles"].as_array())
         .is_some_and(|roles| roles.iter().any(|candidate| candidate == role))
-}
-
-pub(super) fn legacy_host(policy_path: &Path, explicit: Option<&str>) -> Result<String, String> {
-    let policy = crate::host_policy::load(Some(policy_path))?;
-    let placement = Placement::detect(policy.as_ref(), None);
-    let (host, messages) = placement.fallback(explicit, |remote| {
-        let text = if let Some(host) = remote.filter(|host| !placement.local(host)) {
-            run_probe(&mut host.bash("cat /proc/meminfo").map_err(|_| ())?, 5).ok_or(())?
-        } else {
-            let override_path = std::env::var_os("FLEET_MEMINFO");
-            read_text(
-                override_path
-                    .as_deref()
-                    .map_or(Path::new("/proc/meminfo"), Path::new),
-            )
-            .map_err(|_| ())?
-        };
-        text.lines()
-            .find(|line| line.starts_with("MemAvailable:"))
-            .and_then(|line| line.split_whitespace().nth(1))
-            .and_then(|kb| kb.parse::<u64>().ok())
-            .and_then(|kb| kb.checked_mul(1024))
-            .ok_or(())
-    })?;
-    for message in messages {
-        eprintln!("{message}");
-    }
-    Ok(host.name().to_owned())
-}
-
-fn meminfo(info: &str) -> Option<u64> {
-    for line in info.lines() {
-        let mut fields = line.split_whitespace();
-        if fields.next() == Some("MemAvailable:") {
-            let kb = fields.next()?.parse::<u64>().ok()?;
-            return (fields.next() == Some("kB") && fields.next().is_none()).then_some(kb / 1024);
-        }
-    }
-    None
-}
-
-fn run_probe(command: &mut Command, seconds: u64) -> Option<String> {
-    let Output { status, stdout, .. } =
-        capture(command, None, Duration::from_secs(seconds)).ok()?;
-    status
-        .success()
-        .then(|| String::from_utf8(stdout).ok())
-        .flatten()
 }
 
 /// Whether the policy host `name` is the machine called `local`; the shared coding host is

@@ -161,6 +161,49 @@ impl Sandbox {
             "hosts.json",
             json!({"hosts": entries, "worker_roles": ["writer"]}),
         );
+        if self.rust {
+            self.placement_registry("home", LOCAL);
+        }
+    }
+
+    /// Give the Rust launcher a registry bound to the origin or its simulated destination.
+    pub fn placement_registry(&self, home: &str, local: &str) {
+        let probe = self.path("bin/pg-spawnd");
+        if !probe.exists() {
+            symlink(env::current_exe().unwrap(), probe).unwrap();
+        }
+        let policy = self.json("hosts.json");
+        let mut entries = policy["hosts"].as_array().unwrap().clone();
+        if !entries.iter().any(|host| host["name"] == local) {
+            entries.push(json!({"name":local}));
+        }
+        let ready_state = if home == "target" {
+            "target-xdg"
+        } else {
+            "xdg"
+        };
+        let hosts: Vec<_> = entries.iter().map(|entry| {
+            let id = entry["name"].as_str().unwrap();
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+            self.write_json(&format!("{ready_state}/plangraph/host-ready/{id}.json"), json!({
+                "host":id,"checked_at":now.as_secs(),"ok":true,"sandbox_ok":true,"tokens_ok":true,
+                "tools_ok":true,"run_root_ok":true,"keeper_ok":true,"trust_ok":true
+            }));
+            json!({
+                "id":id,"aliases":[],"os":"linux",
+                "transport":if id == local {"local"} else {"ssh"},
+                "ssh_target":entry["ssh"], "state_dir":"/fixture/state",
+                "caps":{"max_runs":64,"max_writers":8,"max_seats":8,"max_sessions":64,"mem_floor_mb":0},
+                "warmup":{"warmup_s":120,"ramp_mb":{"session":1}},
+                "session_mb":1,"roles":["session"],"repos":{}
+            })
+        }).collect();
+        self.write_json(
+            &format!("{home}/.config/plangraph/hosts.json"),
+            json!({
+                "version":1,"self":local,"hosts":hosts
+            }),
+        );
     }
 
     pub fn write_json(&self, path: &str, data: Value) {
@@ -204,10 +247,12 @@ impl Sandbox {
             .join("bin/fleet-launch");
         fs::create_dir_all(target.parent().unwrap()).unwrap();
         self.install_destination(target);
-        symlink(env!("CARGO_BIN_EXE_pg-spawnd"), self.path("bin/pg-spawnd")).unwrap();
     }
 
     pub fn deliver(&self, encoded: &str, payload: &Value) -> Output {
+        if self.rust {
+            self.placement_registry("target", payload["host"].as_str().unwrap());
+        }
         let mut child = self
             .python_command()
             .args([
@@ -216,6 +261,7 @@ impl Sandbox {
                 encoded,
             ])
             .env("HOME", self.path("target"))
+            .env("XDG_STATE_HOME", self.path("target-xdg"))
             .env(
                 "ROUTING_STATE_DIR",
                 self.path("target/.local/state/routing"),
@@ -277,6 +323,9 @@ impl Sandbox {
 
     pub fn direct_launch(&self, role: &str, rust: bool) -> Command {
         let mut cmd = if rust {
+            if !self.path("home/.config/plangraph/hosts.json").exists() {
+                self.placement_registry("home", LOCAL);
+            }
             let mut command = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
             command.arg("session");
             command
@@ -323,8 +372,19 @@ impl Sandbox {
     }
 
     pub fn no_launch(&self) {
-        for path in ["child.json", "state", "oom", "guard", "xdg"] {
+        for path in ["child.json", "state", "oom", "guard"] {
             assert!(!self.path(path).exists(), "{path} was written");
+        }
+        if self.rust {
+            for (directory, expected) in [("xdg", "plangraph"), ("xdg/plangraph", "host-ready")] {
+                let entries: Vec<_> = fs::read_dir(self.path(directory))
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name())
+                    .collect();
+                assert_eq!(entries, [expected], "unexpected state under {directory}");
+            }
+        } else {
+            assert!(!self.path("xdg").exists(), "xdg was written");
         }
     }
 }

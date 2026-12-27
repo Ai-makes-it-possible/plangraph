@@ -77,6 +77,10 @@ pub struct Caps {
     pub max_seats: u64,
     pub max_sessions: u64,
     pub mem_floor_mb: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_load_per_core: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_free_gb: Option<u64>,
 }
 
 /// Warmup seconds and per-role ramp memory (V6).
@@ -180,6 +184,9 @@ pub struct HostEntry {
     /// Explicit native writer limit, including zero to disable admission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub writer_places: Option<u64>,
+    /// A local profile could not supply reliable limits for this candidate.
+    #[serde(skip)]
+    pub placement_profile_error: Option<String>,
     /// Whether the spawner may place work on this host from another host; off unless set.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remote_placement: bool,
@@ -352,6 +359,10 @@ impl HostEntry {
             .or_else(|| (self.transport == Transport::Ssh).then(|| self.id.clone()))
     }
 }
+
+mod placement_limits;
+pub use placement_limits::apply_placement_profiles;
+pub(crate) use placement_limits::valid_placement_limits;
 
 mod validate;
 pub(crate) use validate::{valid_id, valid_repo_id};

@@ -105,23 +105,38 @@ state_files = ["~/work/*/STATE.md"]                   # `*` matches any run of c
 | `plangraph runner waiting` ([CI jobs no runner takes](ci-waiting.md)) | `ci_waiting.owners` | reading the queued runs of each repository by hand |
 | `plangraph oversight run --check sessions.waiting` ([sessions waiting](operations/oversight-inbox.md#sessions-waiting)) | `projects.*`, `sessions_waiting.state_files` | looking by hand for a project that stands still |
 
+### Host-run
+
 Each invocation owns a distinct remote worktree, bundle and temporary Git ref.
 Use `--run-key KEY` to label the worktree. Use `--full-output` to retain the complete command output, including
 fast-check diagnostics and receipt export.
 Inside a Codex workspace-write sandbox, `host-run` exits before SSH. Use the orchestrator or a worker-placed run.
 
+`host-run` uses live build placement before staging the checkout. An explicit
+`--host` or the configured default pins the choice. With neither set, the
+chooser ranks eligible build hosts that register the project. Each candidate
+needs current memory, CPU, work and Cargo disk readings and a compatible
+installed release. Refusals name the host and the missing or exceeded limit.
+
 `host-run` ships HEAD as a git bundle of `base..HEAD` when HEAD is not on `base`, checks
 it out in a disposable worktree beside the host's main checkout, runs each command from
 the worktree root, prints its last `tail_lines` lines and `== rc=N`, removes the worktree
 and exits 1 when any command failed. The executing host needs a version of
-`plangraph` that supports the host-run build step. Each step uses the shared
+`plangraph` that supports the host-run target hold. Each step uses the shared
 Cargo pool budget with `host_run.jobs` as its ceiling and a floor of two.
 Caller-provided `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS` take precedence.
 The disposable worktree uses the suite build settings. Cargo disables
 incremental compilation and uses the host sccache service when configured.
-Host-run commands on Unix are non-interactive. If the client disconnects, the
-remote build step stops its process group and releases the Cargo lease. The
-remote shell cleans up the disposable worktree and any uploaded bundle.
+The destination holds an exclusive OS lock for the selected target across the
+entire command list, including tests that run binaries built by earlier steps.
+A competing host-run prints the holder's commit and start time when it begins
+waiting and every two minutes afterward. After two hours it refuses before
+running any requested command. Set `PLANGRAPH_HOST_RUN_TARGET_WAIT_SECS` on the
+caller to shorten the wait, or use `0` to refuse immediately if busy.
+Host-run commands on Unix are non-interactive. If the client disconnects or
+the destination holder dies, the active step stops its process group. The lock
+is released automatically when its last descriptor closes. The destination
+shell cleans up the disposable worktree and any uploaded bundle.
 When the product checkout holds `configuration/hosts/<host>.toml`
 the host's profile applies: the checkout is the profile's `[checkouts]` entry for the repository the
 local checkout's `origin` names (a head of another repository no longer runs in the default clone),
@@ -135,6 +150,8 @@ On Linux, `env` and `drift` verify that build, worktree, and WSL drives are moun
 using their free-space readings. An unmounted drive appears as missing.
 Host-run reserves a round-robin cursor under the shared drive cursor lock and reports
 a read or write failure before launching work.
+It resolves a relative `target_dir` from the planned worktree before attaching it.
+When a profile selects the build drive, admission uses that drive's Cargo target reading.
 
 `host-run` advances the persisted cursor for a role when its selection rule is
 `round-robin`. Lab writers retain the launcher's model and run ID for managed
@@ -303,8 +320,18 @@ refusal to the supervisor.
 For WSL Windows checkouts, a lab writer's uv project environment is inside its
 confined Linux home.
 
-When the destination host profile has worktree drives, `host-run` uses
-`plangraph work-root` to select the project's `runs` directory. It uses the
-shared linked checkout lifecycle, reports cleanup failures with the command
-result, and updates the checkout row when the work-copy registry is configured.
-`work_dir` supplies the checkout location for hosts without worktree drives.
+The destination runs `plangraph work-root --host-run PROJECT` and selects the
+project's `runs` directory using the worktree drives in its own host profile.
+It finds that profile in the destination's `paths.checkout` using the identity
+from the destination registry.
+The output says `source=host-profile` for that path or `source=site-config` for
+the controller's `work_dir` fallback. The fallback covers hosts without
+configured worktree drives and older releases that do not support the lookup.
+A disk refusal from a configured destination stops the run. The shared linked
+checkout lifecycle reports cleanup failures and updates the checkout row when
+the work-copy registry is configured.
+
+On Linux the profile can name a canonical work folder owned by the worker
+account below a mount. The layout stays under the configured folder and
+admission measures free space on its deepest mounted ancestor. A folder backed
+only by the system root is refused.

@@ -1,1 +1,1 @@
-rust/worker-core/src/admission/mod.rs -> docs/feeder-decision-evidence.md
+rust/worker-core/src/admission/mod.rs -> docs/feeder-decision-evidence.md, docs/host-tools.md

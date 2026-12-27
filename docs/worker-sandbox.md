@@ -146,6 +146,10 @@ from `osrelease`. The worker checks both at startup: on a WSL kernel it reads
 
 ## Host facts
 
+The host registry carries slot and memory limits for sandboxed callers and
+optional load, writer and disk limits for the placement decision. The probe
+and reservation rules are described in [live placement](host-tools.md#live-placement).
+
 The admission policy guard runs exactly three production checks per workspace:
 no default features, defaults, and all named features except test-only features
 and their aliases. Metadata rejects defaults that transitively enable a forbidden

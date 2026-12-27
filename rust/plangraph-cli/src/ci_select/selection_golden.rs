@@ -34,6 +34,7 @@ fn ci_select_selection_golden() {
                 | "deploy/omniroute/clients/litellm/config.yaml"
                 | "deploy/omniroute/combos.json"
                 | "docs/ci-gate.md"
+                | "docs/fleet-sync.md"
                 | "docs/SPAWNER.md"
                 | "docs/operations/spawner-prompt-rules.md"
                 | "docs/contract/keeper-contract-v1-routes.md"

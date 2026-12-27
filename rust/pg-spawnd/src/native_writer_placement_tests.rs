@@ -6,10 +6,25 @@ use crate::test_python;
 #[test]
 fn registry_places_a_review_without_cwd_and_records_the_memory_reason() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let bin = tempfile::tempdir().unwrap();
+    let spawnd = test_python::cargo_binary("pg-spawnd").unwrap();
+    let write_script = pg_worker_core::executable_test_support::write_script;
+    write_script(
+        bin.path(),
+        "ssh",
+        "#!/bin/sh\nfor host do :; done\nexec cat \"$HOME/$host.json\"\n",
+    );
+    write_script(
+        bin.path(),
+        "pg-spawnd",
+        "#!/bin/sh\nif [ \"$1\" = probe ]; then exec cat \"$HOME/local.json\"; fi\nexec \"$FIXTURE_REAL_SPAWND\" \"$@\"\n",
+    );
     let mut command = test_python::command();
     assert!(test_python::use_cargo_binary(&mut command, "pg-spawnd"));
     let output = command
         .current_dir(&root)
+        .env("FIXTURE_BIN", bin.path())
+        .env("FIXTURE_REAL_SPAWND", spawnd)
         .env("PYTHONPATH", root.join("src"))
         .args(["-c", r#"
 from datetime import datetime, timezone
@@ -24,22 +39,39 @@ with tempfile.TemporaryDirectory() as directory:
     config.mkdir(parents=True)
     ready = root / '.local/state/plangraph/host-ready'
     ready.mkdir(parents=True)
+    live_ready = root / 'state/host-ready'
+    live_ready.mkdir(parents=True)
     checkout = str(root / 'public')
     hosts = []
     for name, free, floor in [('local', 30000, 3000), ('worker', 19000, 12000), ('windows-hop', 15000, 4000)]:
-        hosts.append(dict(id=name, transport='local' if name == 'local' else 'ssh', os='linux',
+        hosts.append(dict(id=name, aliases=[], transport='local' if name == 'local' else 'ssh', os='linux',
             placement_fallback=name == 'local', state_dir='/state', roles=['implement', 'review'],
-            repos={'plangraph': {'root': checkout if name == 'local' else '/repo/' + name}},
-            remote_placement=True, caps={'mem_floor_mb': floor}, warmup={'ramp_mb': {'implement': 1024, 'review': 512}}))
+            repos={'plangraph': dict(root=checkout if name == 'local' else '/repo/' + name,
+                  worktrees_root='/work', remote='origin', import_roots=[], cache_env={})},
+            remote_placement=True, caps=dict(mem_floor_mb=floor, max_runs=8, max_writers=8,
+                  max_seats=8, max_sessions=8), session_mb=1024,
+            warmup=dict(warmup_s=120, ramp_mb={'implement': 1024, 'review': 512, 'session': 1024})))
+        now = datetime.now(timezone.utc)
         row = dict(host=name, mem_available_mb=free, live_runs=0, disk_free_gb=20,
-                   ok=True, checked_at=datetime.now(timezone.utc).isoformat())
-        (ready / (name + '.json')).write_text(json.dumps(row))
+                   ok=True, checked_at=now.isoformat(), sandbox_ok=True, tokens_ok=True,
+                   tools_ok=True, trust_ok=True, keeper_ok=True, run_root_ok=True, target_dir_ok=True)
+        for directory_path in (ready, live_ready):
+            (directory_path / (name + '.json')).write_text(json.dumps(row))
+        probe = dict(host_id=name, ts_ms=int(now.timestamp() * 1000), os='linux', cpus=4,
+            load1=0, load5=0, mem_total_mb=32768, mem_available_mb=free, swap_total_mb=0,
+            swap_free_mb=0, swap_in_pages_per_s=0, psi_mem_avg10=0,
+            work_free_bytes=80 << 30, work_drive='/work', cargo_tools_ok=True,
+            release=dict(launch_protocol=1, run_record_schema=1, placement_record_schema=1,
+                         activation='active', installed_at=int(now.timestamp()), behind_main=0))
+        (root / (name + '.json')).write_text(json.dumps(probe))
     hosts[2]['wsl_distro'] = 'Ubuntu'
+    hosts[2]['ssh_target'] = 'windows-hop'
     (config / 'hosts.json').write_text(json.dumps(dict(version=1, self='local',
         hosts=hosts, public_repos=['plangraph'])))
     (config / 'overflow-hosts.json').write_text(json.dumps({'hosts': {'unregistered': {}}}))
     run = dict(run_id='run-review', role='review', status='running')
     with patch.dict(os.environ, HOME=directory, USERPROFILE=directory, XDG_CONFIG_HOME=str(config.parent),
+                    PATH=os.environ['FIXTURE_BIN'] + os.pathsep + os.environ['PATH'],
                     PLANGRAPH_HOST_NAME='local'), patch.object(seat_spawn, 'resources', return_value=(0, 30000)), (
             patch.object(host_ready, 'local_disk_admission', return_value=(None, None))) as disk, (
             patch.object(overflow, 'remote_spawn', return_value=run)) as spawn:
@@ -47,11 +79,14 @@ with tempfile.TemporaryDirectory() as directory:
         card = {'diff_ref': {'repo': checkout, 'base': 'abc', 'head': 'def'}}
         record = service.admit_spawn({'role': 'review', 'prompt': 'fixture'}, card=card)
         disk.assert_called_once_with(pathlib.Path(checkout).resolve(), service, 'review', movable=False)
+        assert spawn.call_args, record
         host, route, sent, *_ = spawn.call_args.args
         assert host == 'windows-hop' and route['wsl_distro'] == 'Ubuntu', spawn.call_args
         assert sent == card and 'cwd' not in sent, sent
         persisted = service.result(record['run_id'])
-        assert persisted['placement'] == dict(host=host, reason='11000 MB above memory floor', free_mb=15000), persisted
+        placement = persisted['placement']
+        assert placement['host'] == host and placement['free_mb'] == 15000, persisted
+        assert placement['reason'].startswith('admitted: 10488 MiB after demand; '), persisted
 "#])
         .output()
         .unwrap();

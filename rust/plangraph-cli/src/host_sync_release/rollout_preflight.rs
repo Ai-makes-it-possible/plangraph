@@ -286,14 +286,8 @@ impl Cycle<'_> {
         }
         self.step = "snapshot";
         let carryover = self.carryover(&shared, &base, prior_good.as_deref());
-        let mut snapshot = restore::Snapshot::start(
-            &pending,
-            config,
-            self.home,
-            &base,
-            &self.sha,
-            &local_receipt,
-        )?;
+        let mut snapshot =
+            restore::Snapshot::start(&pending, config, &base, &self.sha, &local_receipt)?;
         let installed = if let Some(candidate) = &candidate {
             self.step = "candidate-activation";
             let activation = candidate.activate(

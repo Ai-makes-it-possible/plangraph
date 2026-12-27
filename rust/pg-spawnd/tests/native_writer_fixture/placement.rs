@@ -63,7 +63,19 @@ from plangraph.spawner import seat_spawn as s, overflow as o, host_ready as h
 row = dict(ssh='other', ok=True, fresh=True, live_runs=0, mem_available_mb=17000, role_mb=2048, floor_mb=3000, disk_free_gb=6, sandbox_ok=True)
 opts = dict(card={}, prompt='brief')
 card = dict(run_kind='native-codex', base_ref='refs/heads/main')
-with patch.object(o, 'registry_caps', return_value={'self':'primary','hosts':[]}), patch.object(o, 'local_limits', return_value=(2048,3000)), patch.object(s, 'resources', return_value=(0,1000)), patch.object(o, 'ready_records', return_value={'other':row}), patch.object(o, 'repos_public', return_value=True), patch.object(h, 'cargo_target_size_gb', return_value=0.0):
+# The build-target helper needs a registry. The legacy overflow preview uses its own evidence.
+hardware = o.json.loads(o.subprocess.check_output(o.json.loads(o.os.environ['FIXTURE_HARDWARE_CMD'])).splitlines()[-1])
+with (
+    patch.object(o, 'config_dir', return_value=Path.home() / 'no-spawner-registry'),
+    patch.object(o, 'registry_caps', return_value={'self':'primary','hosts':[]}),
+    patch.object(o, 'local_writer_hardware', return_value=hardware),
+    patch.object(o, 'local_limits', return_value=(2048,3000)),
+    patch.object(s, 'resources', return_value=(0,1000)),
+    patch.object(o, 'ready_records', return_value={'other':row}),
+    patch.object(o, 'repos_public', return_value=True),
+    patch.object(h, 'cargo_target_size_gb', return_value=0.0),
+    patch('shutil.disk_usage', return_value=SimpleNamespace(free=20 << 30, total=40 << 30)),
+):
     placed = s.admit(SimpleNamespace(runner=SimpleNamespace(), state=Path('/nonexistent-state'), ps=lambda: {'runs': []}), opts, card=card, preview=True)
     assert placed['host'] == 'other', placed
     row['disk_free_gb'] = 4
@@ -81,7 +93,7 @@ with patch.object(o, 'registry_caps', return_value={'self':'primary','hosts':[]}
         assert row['refusal'] == 'stale readiness', row
         assert refused['host'] is None and refused['reason'] == 'no_ready_host: local host is orchestration-only; refused: other: stale readiness', refused
     # A local host that is not orchestration-only still reports the disk measurement failure.
-    with patch.object(o, 'placement_policy', return_value=('primary',False)), patch('shutil.disk_usage', side_effect=FileNotFoundError), patch.object(o, 'local_writer_hardware', return_value=o.json.loads(o.subprocess.check_output(o.json.loads(o.os.environ['FIXTURE_HARDWARE_CMD'])).splitlines()[-1])):
+    with patch.object(o, 'placement_policy', return_value=('primary',False)), patch('shutil.disk_usage', side_effect=FileNotFoundError):
         refused = s.admit(SimpleNamespace(runner=SimpleNamespace(), state=Path('/nonexistent-state'), ps=lambda: {'runs': []}), opts, card=card, preview=True)
         assert refused['host'] == 'primary' and refused['reason'].startswith('disk_low: measurement or configuration unavailable'), refused
 "#;

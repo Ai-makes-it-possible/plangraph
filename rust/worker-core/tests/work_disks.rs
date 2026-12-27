@@ -2,6 +2,39 @@ use pg_worker_core::disk_runtime::DiskSpace;
 use pg_worker_core::work_disks::{select_with, worktree_disk_with};
 use std::{ffi::OsStr, io, path::Path};
 
+/// Worktree admission measures the containing mount and rejects a root-only path.
+#[cfg(unix)]
+#[test]
+fn worktree_subdirectory_uses_the_containing_mount() {
+    use pg_worker_core::work_disks::{mounted_space_before, worktree_root};
+    let temp = tempfile::tempdir().unwrap();
+    let mount = temp.path().join("drive");
+    let folder = mount.join("storage");
+    let unmounted = temp.path().join("empty-drive/storage");
+    for path in [&folder, &unmounted] {
+        std::fs::create_dir_all(worktree_root(path)).unwrap();
+    }
+    let bin = temp.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    pg_worker_core::executable_test_support::write_ready_script(
+        &bin,
+        "mountpoint",
+        &format!("#!/bin/sh\n[ \"$3\" = '{}' ] || exit 32\n", mount.display()),
+    );
+    let space = mounted_space_before(&folder, None, Some(bin.as_os_str())).unwrap();
+    let expected = pg_worker_core::disk_runtime::disk_space(&mount).unwrap();
+    assert_eq!(space.total, expected.total);
+    assert!(space.free.abs_diff(expected.free) < 64 << 20);
+    let reason = mounted_space_before(&unmounted, None, Some(bin.as_os_str())).unwrap_err();
+    assert_eq!(reason.to_string(), "work mount unavailable");
+    let linked = mount.join("link");
+    std::os::unix::fs::symlink(&folder, &linked).unwrap();
+    for invalid in [&linked, Path::new("storage")] {
+        let error = mounted_space_before(invalid, None, Some(bin.as_os_str())).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod builds {
     use super::*;
@@ -25,7 +58,11 @@ mod builds {
 
         fn identity(&self, path: &Path) -> io::Result<(u64, u64)> {
             let name = path.file_name().and_then(OsStr::to_str).unwrap_or("");
-            let mounted = ["build-a", "build-b", "read-only", "unlisted"].contains(&name);
+            let mounted = self
+                .mounts
+                .iter()
+                .any(|mount| path.starts_with(mount) && !mount.ends_with("bind"))
+                || name == "unlisted";
             Ok((u64::from(mounted), self.inode.get()))
         }
 
@@ -124,6 +161,32 @@ mod builds {
         let full = acquire("full").unwrap_err();
         assert_eq!(full.kind(), std::io::ErrorKind::WouldBlock);
         assert!(!pin.primary.exists());
+    }
+
+    /// Cargo keeps its layout below the configured folder and samples its containing mount.
+    #[test]
+    fn build_target_samples_the_containing_filesystem_for_a_folder_and_its_pin() {
+        let (_temp, mut probe) = fixture();
+        let folder = probe.mounts[1].join("storage");
+        fs::create_dir(&folder).unwrap();
+        let list = join_paths([&folder]).unwrap();
+        let pin = resolve(&probe, Some(&list), None, None).unwrap();
+        assert_eq!(pin.primary, folder.join("plangraph/cargo-target"));
+        assert_eq!(pin.free_bytes, Some(30 * GIB));
+
+        probe.free.set([15 * GIB, 4 * GIB]);
+        assert_eq!(
+            resolve(&probe, Some(&list), None, Some(&pin))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::StorageFull,
+        );
+        probe.mounts.pop();
+        let error = resolve(&probe, Some(&list), None, Some(&pin)).unwrap_err();
+        assert!(
+            error.to_string().contains("pinned work mount unavailable"),
+            "{error}"
+        );
     }
 
     /// Only a measured shortage can trigger the release's cache-reclaim retry.

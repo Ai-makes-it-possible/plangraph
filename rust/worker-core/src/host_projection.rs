@@ -7,6 +7,9 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
+mod sync;
+pub use sync::sync;
+
 const PS: &str = "ps-hosts.json";
 const OVERFLOW: &str = "overflow-hosts.json";
 
@@ -15,6 +18,8 @@ const OVERFLOW: &str = "overflow-hosts.json";
 pub enum ProjectionError {
     #[error("invalid registry field {field}: {value}")]
     Field { field: String, value: String },
+    #[error("{0}")]
+    Profile(String),
     #[error("host registry could not be read")]
     Read(#[source] io::Error),
     #[error("invalid host registry JSON at line {line}, column {column}")]
@@ -246,6 +251,11 @@ fn ssh_routes(
             ),
         ]);
     }
+    for key in ["max_load_per_core", "max_writers", "min_free_gb"] {
+        if let Some(value) = host["caps"].get(key) {
+            overflow.insert(key.into(), value.clone());
+        }
+    }
     if let Some(mounts) = host["env"]["PLANGRAPH_WORK_MOUNTS"]
         .as_str()
         .filter(|s| !s.is_empty())
@@ -357,32 +367,6 @@ pub fn remote_sources(registry: &Value) -> Result<Value, ProjectionError> {
             .push(route);
     }
     Ok(json!({"names": names, "targets": targets}))
-}
-
-/// List projection differences and optionally publish each changed file atomically.
-pub fn sync(
-    registry: &Value,
-    directory: &Path,
-    write: bool,
-) -> Result<Vec<&'static str>, ProjectionError> {
-    let generated = generate(registry)?;
-    let mut changed = Vec::new();
-    for name in [PS, OVERFLOW] {
-        let path = directory.join(name);
-        let current = fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-        if current.as_ref() == Some(&generated[name]) {
-            continue;
-        }
-        changed.push(name);
-        if write {
-            let text = format!("{:#}\n", generated[name]);
-            crate::run::record_io::atomic_write_private(&path, text.as_bytes())
-                .map_err(|error| ProjectionError::Write { file: name, error })?;
-        }
-    }
-    Ok(changed)
 }
 
 /// Print projection changes in the same format as the fleet-sync command.

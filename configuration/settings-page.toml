@@ -134,6 +134,8 @@ setting = [
   { key = "python_env", subject = "Computers", name = "Python environment of the test tools", hidden = true },
   { key = "max_writers", subject = "Places and limits", name = "Writer cap of this computer (older key)" },
   { key = "writer_places", subject = "Places and limits", name = "Writer places of this computer" },
+  { key = "limits.max_load_per_core", subject = "Places and limits", name = "Placement load ceiling per processor" },
+  { key = "limits.min_free_gb", subject = "Places and limits", name = "Free space required for placement, GB" },
   { key = "project_writer_places.*", subject = "Places and limits", name = "Writer places of project {1} on this computer", projects = "{1}" },
   { key = "pool_slots", subject = "Places and limits", name = "Builds at once on this computer" },
   { key = "cpu_load_threshold", subject = "Places and limits", name = "Load per CPU above which no new build starts" },

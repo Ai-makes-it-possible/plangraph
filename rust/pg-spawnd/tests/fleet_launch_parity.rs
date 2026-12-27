@@ -216,6 +216,8 @@ fn check_destination_preview(s: &sandbox::Sandbox, wire: &serde_json::Value) {
     fs::remove_file(s.path("prompt")).unwrap();
     let mut cmd = Command::new(spawnd_env::spawnd_binary());
     s.isolate(&mut cmd);
+    s.placement_registry("target", sandbox::REMOTE);
+    cmd.env("HOME", s.path("target"));
     let mut child = cmd
         .args(["session", "--forwarded-dry-run"])
         .stdin(Stdio::piped())

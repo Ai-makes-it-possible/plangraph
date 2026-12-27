@@ -61,6 +61,7 @@ pub(super) fn bins(items: &[(&str, &str)]) -> BTreeSet<(String, String)> {
         .collect()
 }
 
+/// The keeper unit retains a failing sweep status and refreshes on either exit path.
 #[test]
 fn readiness_followup_unit_runs_readiness_for_registry_hosts() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -78,6 +79,13 @@ fn readiness_followup_unit_runs_readiness_for_registry_hosts() {
     assert!(service
         .lines()
         .any(|line| line == "ExecStart=/usr/bin/python3 -m plangraph.spawner.host_ready"));
+    assert!(service.lines().any(|line| line == "Type=oneshot"));
+    assert!(service
+        .lines()
+        .any(|line| line == "ExecStopPost=%h/.local/bin/pg-spawnd place --refresh"));
+    assert!(!service
+        .lines()
+        .any(|line| line.starts_with("SuccessExitStatus=") || line.starts_with("ExecStartPost=")));
     let timer = read("deploy/host-ready/host-ready.timer");
     let seconds = |text: &str, prefix: &str, suffix: &str| -> u32 {
         text.lines()
@@ -97,6 +105,10 @@ fn readiness_followup_unit_runs_readiness_for_registry_hosts() {
     let accuracy = seconds(&timer, "AccuracySec=", "s");
     let timeout = seconds(&service, "TimeoutStartSec=", "s");
     assert!(interval > 0 && interval + accuracy + timeout < max_age);
+    let docs = read("docs/fleet-sync.md");
+    assert!(docs.contains("[post-merge verification](#post-merge-verification)"));
+    assert!(docs.contains("systemctl --user enable --now host-ready.timer"));
+    assert!(docs.contains("Submit a writer and a review"));
 }
 
 #[test]

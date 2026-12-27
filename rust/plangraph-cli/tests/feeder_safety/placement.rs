@@ -50,7 +50,7 @@ fn feed_command_applies_shared_ranking_and_records_placement() {
     let now = chrono::Utc::now().timestamp();
     let request = |peer_memory| {
         json!({
-            "now":0,"class":"writer","demand":{"mem_mb":4096,"cores":1.0},
+            "now":now,"class":"writer","demand":{"mem_mb":4096,"cores":1.0},
             "hosts":[host("fixture-local",now,0.5,8000),host("fixture-peer",now,3.5,peer_memory),
                      host("fixture-other",now,0.0,64000)]
         })
@@ -110,6 +110,105 @@ fn feed_command_applies_shared_ranking_and_records_placement() {
         serde_json::from_slice(&fs::read(feeder.at(STATE).join("shadow.json")).unwrap()).unwrap();
     assert_eq!(history[1]["placement"], *placement);
 
+    let live = format!("{state}/placement-shadow/implement-live.json");
+    feeder.write(&live, "{");
+    assert_eq!(tick()["placement"]["winner"], "fixture-local");
+    let registry_path = format!("{CONFIG}/hosts.json");
+    let unbounded = fs::read_to_string(feeder.at(&registry_path)).unwrap();
+    for (field, value, reason) in [
+        ("max_load_per_core", json!(0.15), "load/core"),
+        ("min_free_gb", json!(220), "work disk"),
+    ] {
+        let mut registry: Value = serde_json::from_str(&unbounded).unwrap();
+        registry["hosts"][0]["caps"][field] = value;
+        feeder.write(&registry_path, registry.to_string());
+        let row = tick();
+        assert_eq!(row["placement"]["winner"], "fixture-peer", "{row}");
+        let local = &row["placement"]["candidates"]["fixture-local"];
+        assert!(
+            local["refusal"].as_str().unwrap().contains(reason),
+            "{local}"
+        );
+    }
+    feeder.write(&registry_path, unbounded);
+    fs::remove_file(feeder.at(&live)).unwrap();
+
+    let mut pressured = request(7400);
+    pressured["hosts"][0]["psi_io_avg10"] = json!(45.0);
+    feeder.write(&relative, pressured.to_string());
+    assert_eq!(tick()["placement"]["winner"], "fixture-peer");
+
+    let mut delayed = request(7400);
+    delayed["hosts"][1] = json!({"host":"fixture-peer","ts":0,"mem_floor_mb":1024,
+        "reachable":false,"placement_open":true});
+    feeder.write(&relative, delayed.to_string());
+    let partial = tick();
+    assert_eq!(partial["decision"], "would_spawn", "{partial}");
+    assert_eq!(partial["placement"]["winner"], "fixture-local", "{partial}");
+    assert_eq!(
+        partial["placement"]["candidates"]["fixture-peer"]["refusal"],
+        "unknown: host unreachable"
+    );
+
+    delayed["now"] = json!(now - 121);
+    delayed["hosts"][0]["ts"] = json!(now - 121);
+    delayed["hosts"][2]["ts"] = json!(now - 121);
+    feeder.write(&relative, delayed.to_string());
+    let expired = tick();
+    assert_eq!(expired["decision"], "would_spawn", "{expired}");
+    assert_eq!(expired["placement"]["evaluated"], false, "{expired}");
+
+    let mut failed = delayed.clone();
+    failed["now"] = json!(now - 122);
+    failed["hosts"][0]["ts"] = json!(now - 122);
+    failed["hosts"][0]["release"] = json!({
+        "launch_protocol":1,"run_record_schema":1,"placement_record_schema":1,
+        "activation":"failed","installed_at":now-300,"behind_main":0
+    });
+    feeder.write(&live, failed.to_string());
+    let refused = tick();
+    assert_eq!(refused["decision"], "refused", "{refused}");
+    assert_eq!(refused["placement"]["evaluated"], true, "{refused}");
+    let mut unknown = delayed.clone();
+    unknown["hosts"][0]["release"] = failed["hosts"][0]["release"].clone();
+    unknown["hosts"][0]["release"]["activation"] = json!("unknown");
+    feeder.write(&relative, unknown.to_string());
+    let refused = tick();
+    assert_eq!(refused["decision"], "refused", "{refused}");
+    assert_eq!(
+        refused["placement"]["candidates"]["fixture-local"]["refusal"],
+        "failed activation of the installed release"
+    );
+    unknown["hosts"][0]["release"]["activation"] = json!("active");
+    feeder.write(&relative, unknown.to_string());
+    let recovered = tick();
+    assert_eq!(recovered["decision"], "would_spawn", "{recovered}");
+    assert_eq!(recovered["placement"]["evaluated"], false, "{recovered}");
+    feeder.write(&relative, delayed.to_string());
+    fs::remove_file(feeder.at(&live)).unwrap();
+
+    let held = pg_worker_core::worker_host::Store::new(&feeder.at(state), "fixture-local").unwrap();
+    held.set_maintenance(now as u64, now as u64 + 600).unwrap();
+    assert_eq!(tick()["decision"], "refused");
+    fs::remove_file(feeder.at(state).join("worker-hosts/fixture-local.json")).unwrap();
+
+    delayed["hosts"][1] = delayed["hosts"][0].clone();
+    delayed["hosts"][1]["host"] = json!("fixture-peer");
+    delayed["hosts"][0] = json!({"host":"fixture-local","ts":0,"mem_floor_mb":1024,
+        "reachable":false,"placement_open":true});
+    feeder.write(&relative, delayed.to_string());
+    let local_unknown = tick();
+    assert_eq!(local_unknown["decision"], "refused", "{local_unknown}");
+
+    delayed["now"] = json!(now);
+    delayed["hosts"][1] = delayed["hosts"][0].clone();
+    delayed["hosts"][1]["host"] = json!("fixture-peer");
+    feeder.write(&relative, delayed.to_string());
+    let unknown = tick();
+    assert_eq!(unknown["decision"], "refused", "{unknown}");
+    assert_eq!(unknown["placement"]["evaluated"], true, "{unknown}");
+
+    feeder.write(&relative, request(7400).to_string());
     for i in 0..10 {
         let path = format!("{state}/runs/run-sample{i}/record.json");
         fs::create_dir_all(feeder.at(&path).parent().unwrap()).unwrap();

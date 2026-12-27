@@ -1,7 +1,7 @@
 //! Preserve CPU closure between samples when the caller supplies the previous decision.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Watermarks {
     pub reopen_below: f64,

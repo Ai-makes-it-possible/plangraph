@@ -18,9 +18,12 @@ state across turns. See [host compiler cache setup](../host-tools.md).
 Set `PLANGRAPH_BUILD_MOUNTS=/mnt/work-extra` on a worker with one additional
 filesystem. List separate work mounts in preference order, for example
 `PLANGRAPH_BUILD_MOUNTS=/mnt/work-a:/mnt/work-b`. Each entry must be an absolute,
-canonical Linux mount point on a different device from its parent. Spaces in
-names are preserved. The launcher skips missing, read-only and unsafe mounts.
-It never creates the mount directory.
+canonical Linux mount point or an owned folder below it. Its containing mount
+must be on a different device from the mount's parent. Spaces in names are
+preserved. The launcher skips missing, read-only and unsafe paths. It never
+creates the configured directory.
+
+Linux integration tests report fixed capacity for their synthetic build mounts.
 
 Legacy mount lists default to the verified filesystem with the most free bytes.
 The first listed mount wins a tie. An eligible legacy filesystem needs at least
@@ -55,8 +58,9 @@ by leases. At 32 GiB per slot, two full three-slot ordinary pools can retain
 about 192 GiB, plus private outputs, review caches and transient overshoot.
 
 Writers record `cargo_build` with the chosen mount, primary and admission
-samples. Fresh admission rechecks current headroom when it keeps a previewed
-mount. Preview leaves the round-robin placement cursor at its current position.
+samples. Fresh admission rechecks the containing filesystem's headroom when it
+keeps a previewed folder. It uses the configured folder to count demand from
+earlier writers. Preview leaves the round-robin placement cursor at its current position.
 A resume retains its placement and rechecks the filesystem identity
 and admission floor. A running build rechecks identity at managed operations.
 If that identity is lost, it reports `disk_low: pinned work mount unavailable:`
@@ -175,6 +179,8 @@ modes on Windows. Runs hold shared leases. Timer ranking takes an exclusive
 lease for each slice, and the selected candidate keeps its lease through the
 final proof and removal. Hygiene reports a held lease and keeps the candidate.
 The lock file stays in place after release and after its target directory is removed.
+Host-run serializes command lists on a separate target lock. Each active build
+step takes the shared cleanup lease described here.
 
 Hygiene resolves `PLANGRAPH_CARGO_TARGET_DIR` with the same home expansion and
 absolute-path rules as `host_ready.shared_cargo_target`, defaulting to

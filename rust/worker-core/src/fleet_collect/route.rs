@@ -1,7 +1,7 @@
 //! Read published evidence over the same registry SSH/WSL routes used by the spawner.
 use super::{has_deploy_role, local::snapshot_path, Observation, Readiness};
 use crate::{
-    admission::{check_host_ready, Capabilities, HostReadyError},
+    admission::{placement_capabilities, HostReadyError},
     host_command,
     hosts::{HostEntry, HostRegistry},
     run::record_file::{read_json, ReadError},
@@ -110,10 +110,7 @@ fn parse_ready(
     host: &HostEntry,
     now: DateTime<Utc>,
 ) -> Result<Readiness, HostReadyError> {
-    let checked_at = check_host_ready(row, &host.id, now, None)?
-        .timestamp()
-        .try_into()
-        .map_err(|_| HostReadyError::InvalidTime)?;
+    let capabilities = placement_capabilities(row, &host.id, now, false)?;
     let gb_to_bytes = |value: &Value| value.as_u64()?.checked_mul(1 << 30);
     let disk_failed = row["failures"].as_array().is_some_and(|failures| {
         failures.iter().any(|failure| {
@@ -150,18 +147,7 @@ fn parse_ready(
         gb_to_bytes(&row["disk_free_gb"])
     };
     Ok(Readiness {
-        capabilities: Capabilities {
-            checked_at,
-            sandbox_ok: row["sandbox_ok"].as_bool(),
-            tools_ok: row["tools_ok"].as_bool(),
-            tokens_ok: row["tokens_ok"].as_bool(),
-            trust_ok: row["trust_ok"].as_bool(),
-            keeper_ok: row["keeper_ok"].as_bool(),
-            cargo_tools_ok: None,
-            python_ok: row["python_ok"].as_bool(),
-            run_root_ok: row["run_root_ok"].as_bool(),
-            target_dir_ok: row["target_dir_ok"].as_bool(),
-        },
+        capabilities,
         work_free_bytes,
         cargo_free_bytes: row["cargo_build"]["free_bytes"].as_u64(),
     })

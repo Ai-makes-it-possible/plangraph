@@ -598,6 +598,13 @@ checks each roster host's hook bytes, stamped binaries and the `plangraph` its
 configured push-worker `PATH` resolves; a failed step keeps the old hook in
 service, and a retry starts a fresh attempt on the same release head.
 
+Rust placement reads the local release receipt and rollout journal. A rollback
+records the failed activation before retiring its journal. A binary-only
+install records pending activation before replacing binaries. Invalid checkout
+paths and a busy install lock leave the previous activation evidence in place.
+Rollouts refresh journaled telemetry settings after publishing binaries and
+before installing their units. A successful release clears the placement refusal.
+
 Install matching builds of the worker tools before enabling build mounts. In
 the worker service's effective environment, run `pg-spawnd host build-target`
 and export the `primary` from its JSON as `CARGO_TARGET_DIR` before invoking

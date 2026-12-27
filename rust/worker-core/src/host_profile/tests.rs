@@ -346,9 +346,16 @@ fn an_unmounted_build_drive_is_not_sampled_as_the_parent_filesystem() {
         mount.to_str().unwrap(),
     ))
     .unwrap();
-    let drives = p.drift(&|drive| drive.local_free_gb(fixture.path()));
-    assert_eq!(drives.len(), 1);
-    assert!(matches!(&drives[0], Drift::Missing(path) if Path::new(path) == mount));
+    let root = Path::new("/").to_owned();
+    crate::reap_journal::with_inventory(Some(vec![root.clone()]), || {
+        let drives = p.drift(&|drive| drive.local_free_gb(fixture.path()));
+        assert_eq!(drives.len(), 1);
+        assert!(matches!(&drives[0], Drift::Missing(path) if Path::new(path) == mount));
+    });
+    crate::reap_journal::with_inventory(Some(vec![root, fixture.path().to_owned()]), || {
+        let drive = p.drives_for(DriveRole::Build)[0];
+        assert!(drive.local_free_gb(fixture.path()).is_some());
+    });
 }
 
 #[test]

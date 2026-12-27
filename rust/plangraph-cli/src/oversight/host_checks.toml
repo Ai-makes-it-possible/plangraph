@@ -7,3 +7,12 @@ period = 300
 hosts = ["all"]
 dedup = "host.wsl-interop:<host>:<subject>"
 to = ["overseer"]
+
+[[check]]
+id = "placement.readings"
+signal = "fleet placement sweep freshness, missing host readings, and start coverage"
+algorithm = "threshold"
+period = 60
+hosts = ["keeper"]
+dedup = "placement.readings:<host>:<subject>"
+to = ["orchestrator", "overseer"]

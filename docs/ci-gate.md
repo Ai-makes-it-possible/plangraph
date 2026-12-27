@@ -255,8 +255,8 @@ page and its publisher read page files, graph libraries with their licences, the
 `docs/keeper-operations.md` this way, so a change to one of them selects Rust. The route test of `owner-web` reads
 `deploy/keeper-proxy/README.md` the same way, and the setup test of the memory-kill order reads
 `deploy/earlyoom/avoid.regex`.
-The settings-page coverage tests load `configuration/settings-page.toml` from the checkout and the host-profile
-test embeds it, so a change to that file selects Rust.
+The settings-page coverage tests and host-profile fixture read `configuration/settings-page.toml`.
+The host-profile tests also embed `configuration/hosts/example-host.toml`, and the deployment tests read `docs/fleet-sync.md`.
 The `owner-web` profile tests read `capabilities.d/WEB-LOGIN-AND-USER-PROFILES.toml` to check the profile save
 declaration and `docs/specs/WEB-LOGIN-AND-USER-PROFILES.md` to check which files each login can see and how to
 verify a profile save.
@@ -493,7 +493,9 @@ in a job that terminates the tree when its supervisor exits.
 
 The writer publication policy build uses the same unprofiled build-drive floor
 as native writer start and resume. An explicit percentage or generated profile
-still governs the build mount.
+still governs the build mount. Linux build admission accepts an owned folder
+below a separate mounted filesystem and measures headroom on that filesystem.
+The target and its pin still use the configured folder.
 
 Private records are written atomically through the worker-core record helper. A
 caller that manages its own state directory, such as the spawner daemon's RSS

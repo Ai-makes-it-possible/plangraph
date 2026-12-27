@@ -40,6 +40,11 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_brief("brief marker")
+    }
+
+    /// Start a writer whose initial commits match the assignments in the saved brief.
+    fn with_brief(brief: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
         let repo = root.path().join("repo");
         let remote = root.path().join("remote.git");
@@ -97,7 +102,7 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
         });
         let saved = json!({
             "record_path": fixture.directory.join("record.json"),
-            "record": record, "prompt": "brief marker",
+            "record": record, "prompt": brief,
             "card": {
                 "item_key": "demo:FIXTURE",
                 "lane_admitted": true, "item_keys": ["demo:FIXTURE"],

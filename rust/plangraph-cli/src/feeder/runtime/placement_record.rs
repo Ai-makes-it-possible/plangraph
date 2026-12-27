@@ -2,9 +2,9 @@
 use super::{Env, Policy, Run};
 use crate::feeder::{by_current_name, host_id, known_names, names_of, KnownNames};
 use pg_worker_core::{
-    admission::{self, Request},
+    admission::{self, HostReading, Request},
     host_probe::CpuHeadroom,
-    hosts::{HostRegistry, Role},
+    hosts::Role,
 };
 use serde_json::{json, Value};
 use std::{
@@ -14,7 +14,7 @@ use std::{
     path::Path,
 };
 
-/// Scope the collected shared writer readings to the configured fleet.
+/// Scope the shared writer reading to the fleet and leave expired local admission to the feeder.
 pub(super) fn read(
     home: &Path,
     env: &Env,
@@ -25,8 +25,10 @@ pub(super) fn read(
     let path = pg_worker_core::fleet_collect::state_path(home, |key| {
         env.get(key).map(|value| value.as_str().into())
     });
-    let registry = HostRegistry::load(&crate::paths::config_from_env(home, env).join("hosts.json"))
-        .map_err(|_| "fleet host registry unavailable or invalid".to_owned());
+    let registry = admission::live::registry_at(
+        &crate::paths::config_from_env(home, env).join("hosts.json"),
+        home,
+    );
     let roster = registry.as_ref().ok().map(|registry| {
         registry
             .hosts
@@ -34,10 +36,17 @@ pub(super) fn read(
             .filter(|host| host.roles.contains(&Role::Implement))
     });
     let sample = || -> Option<Value> {
+        let registry_self = registry.as_ref().ok()?.self_host();
+        let local = super::super::sources::host_override(env)
+            .map(|name| host_id(name, &policy.host_aliases))
+            .unwrap_or_else(|| registry_self.id.clone());
         let request = admission::shadow::read(&path, "implement", now.try_into().ok()?, || {
             registry.clone()
         })
         .ok()??;
+        if admission::shadow::expired_for_local(&request, &local) {
+            return None;
+        }
         evaluate(&request, runs, policy).ok()
     };
     let mut record = sample().unwrap_or_else(|| {
@@ -154,7 +163,7 @@ fn evaluate(
             .map(|cpu| cpu.load_per_core);
         let refusal = choice.refusals.iter().find(|item| item.host == host.host).map(|item| &item.reason);
         let rank = choice.ranking.iter().position(|id| id == &host.host).map(|index| index + 1);
-        let running_writers = current.and_then(|host| host.running_writers)
+        let running_writers = current.and_then(|host| host.running_writers.or(host.writers_running))
             .or_else(|| {
                 if host.writer_occupancy_refusal.is_some() {
                     return None;
@@ -164,7 +173,7 @@ fn evaluate(
         (host_id(&host.host, known), json!({
             "at":host.ts,"load_per_core":load,"free_memory_mb":current.and_then(|host| host.mem_available_mb),
             "build_free_bytes":current.and_then(|host| host.cargo_free_bytes),"running_writers":running_writers,
-            "rank":rank,"refusal":refusal
+            "rank":rank,"refusal":refusal,"behind_main":current.and_then(HostReading::behind_main)
         }))
     }).collect();
     Ok(

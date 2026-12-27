@@ -62,6 +62,11 @@ impl RunClass {
         self.builds() || self == Self::PytestShard
     }
 
+    /// Writers and build workloads need independent Cargo volume evidence.
+    pub(crate) fn needs_cargo(self) -> bool {
+        self == Self::Writer || self.builds()
+    }
+
     pub(crate) fn uses_harness(self) -> bool {
         self.session()
             || matches!(
@@ -82,7 +87,7 @@ impl RunClass {
     pub fn seed(self, warmup: &crate::hosts::Warmup, cores: f64) -> Option<Demand> {
         let role = match self {
             Self::SessionOrchestrate | Self::SessionAttended => "session",
-            Self::Writer => "implement",
+            Self::Writer | Self::CargoTest => "implement",
             Self::Reviewer | Self::ReviewerBuild => "review",
             Self::Research => "research",
             _ => return None,

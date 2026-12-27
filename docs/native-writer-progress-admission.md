@@ -187,7 +187,8 @@ request that curl ends before it has read its header counts as unanswered as wel
 - A launcher that claimed an item itself passes `claim_epochs` (key to epoch) on the
   card, or releases the claim first. Its claim is used and never released here.
 - A key added to a run by a scope addition starts on the launch parent's claim while
-  the parent holds it; that claim is never released here.
+  the parent holds it; that claim is never released here. The added-item resume test
+  checks completion and the `Plan-Item` trailers on both the existing and new commits.
 - A claim is used again only while its lease runs. A resume gives its own lapsed claim
   back and claims anew; a lapsed claim of a launcher or parent refuses like any other.
 - A failed launch or a run that ends releases the claims the guard took. A stopped

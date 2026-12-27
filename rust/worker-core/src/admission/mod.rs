@@ -4,14 +4,16 @@ mod demand;
 mod hysteresis;
 pub mod learn;
 pub mod ledger;
+pub mod live;
 mod readiness;
 mod reading;
+pub mod release;
 pub mod shadow;
-pub mod source;
 
 pub use decide::{decide, Choice, Policy, Refusal, Request, Reservation};
 pub use demand::{Demand, RunClass};
 pub use hysteresis::Watermarks;
+pub(crate) use readiness::placement_capabilities;
 pub use readiness::{check_host_ready, host_ready_age, Capabilities, HostReadyError};
 pub use reading::HostReading;
 

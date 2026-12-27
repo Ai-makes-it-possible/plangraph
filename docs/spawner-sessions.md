@@ -176,6 +176,15 @@ registration. The Windows watchdog bridge uses the CLI selected by bootstrap,
 even when that executable is outside PATH. The native installer writes the task
 XML and reports Task Scheduler diagnostics when registration fails.
 
+For a forwarded session, the target checks the checkout's filesystem and
+its current memory, CPU, pressure, installed release and local readiness.
+
+The session launcher reads `FLEET_HOST_REGISTRY` when set. Otherwise it uses
+`hosts.json` under the Plangraph configuration directory. If the default
+registry is absent, the local launch uses the existing session host policy.
+A configured registry that cannot be read or parsed produces a placement
+refusal. The local probe uses the registry path selected by the launcher.
+
 ## Compaction window of a launched Claude session
 
 `pg-spawnd session` sets both compaction variables. A role in the host policy's `worker_roles`

@@ -171,7 +171,10 @@ pub fn policy_lease(checkout: &Path, command: &mut Command) -> Result<Lease, Str
             crate::cargo_lease_wait::bound(),
             || cargo_cache::build_writer_lease(&build, &build.primary),
             |holder| {
-                eprintln!("the gate policy build waits for a Cargo lease: {holder}");
+                eprintln!(
+                    "{}",
+                    crate::cargo_lease_wait::waiting_message("the gate policy build", holder)
+                );
                 Ok(())
             },
         )

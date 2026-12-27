@@ -56,16 +56,19 @@ impl Drive {
             return None;
         }
         #[cfg(target_os = "linux")]
-        if (self.wsl.is_some()
+        let path = if self.wsl.is_some()
             || self
                 .roles
                 .iter()
-                .any(|role| matches!(role, super::DriveRole::Build | super::DriveRole::Worktree)))
-            && !crate::reap_journal::mount_points().ok()?.contains(&path)
+                .any(|role| matches!(role, super::DriveRole::Build | super::DriveRole::Worktree))
         {
-            return None;
-        }
-        crate::disk_runtime::disk_usage(&path)
+            crate::disk_pressure::work_mount(&path).ok()?
+        } else {
+            &path
+        };
+        #[cfg(not(target_os = "linux"))]
+        let path = &path;
+        crate::disk_runtime::disk_usage(path)
             .ok()
             .map(|bytes| bytes >> 30)
     }
@@ -243,7 +246,7 @@ pub fn reserve_drive_cursor(path: &Path) -> io::Result<u64> {
 }
 
 /// Read an atomically published cursor, with a new role starting at the first drive.
-fn read_drive_cursor(path: &Path) -> io::Result<u64> {
+pub fn read_drive_cursor(path: &Path) -> io::Result<u64> {
     match fs::read_to_string(path) {
         Ok(value) => value.trim().parse::<u64>().map_err(io::Error::other),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),

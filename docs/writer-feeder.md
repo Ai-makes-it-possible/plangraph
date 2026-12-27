@@ -429,5 +429,9 @@ See <a id="native-codex-quota-observations"></a>[native quota observations](writ
 and <a id="publishing-the-quota-snapshot"></a>[snapshot publishing](writer-feeder-quota.md#publishing-the-quota-snapshot)
 for the quota producers.
 
+The live placement probe checks the build drive against the same unbuilt
+writer demand as the native start. The probe leaves the drive's selection
+cursor in place.
+
 The owner page's [project standstill findings](owner-web.md#project-standstills-on-now)
 use the feeder's recorded model decision when reporting why a project is idle.

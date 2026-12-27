@@ -455,67 +455,75 @@ can then review the bwrap AppArmor profile or the user namespace sysctl.
 
 ### Three-host writer and review rollout
 
-Use `hosts.json` as the source for placement. Give each target its own host
-entry, current main checkout in `repos.plangraph.root`, role-specific
-reservations, and memory floor. List the repository IDs approved for SSH
-transport in the registry's `public_repos` field. A workstation WSL entry uses
-`os: linux`, the Windows SSH endpoint in `ssh_target`, and the distribution in
-`wsl_distro`. Set `env.PATH` to the guest's Linux tool path, including the
-directory where `pg-spawnd` is installed. Placement, readiness and status
-probes carry that PATH through `wsl.exe --exec` and send a JSON step plan on
-stdin. Install the matching `pg-spawnd steps` runner on the guest before using
-the route. When a registry entry sets `env.PATH`, Python WSL step plans fill
-in unset `PG_URL`, `PG_TOKEN_FILE`, `PLANGRAPH_HOST_NAME`, and
-`CLAUDE_CODE_SHELL` from the guest's `plangraph.env`. Set `PG_TOKEN_FILE` to an
-absolute or home-relative path on the guest. Doctor `skip` rows leave readiness
-passing when the remaining checks pass.
+Use `hosts.json` for the three-host rollout. Register each host's current main
+checkout in `repos.plangraph.root`, role reservations and memory floor. List
+public repository IDs under `public_repos`. For WSL use `os: linux`, the SSH
+endpoint in `ssh_target`, the guest in `wsl_distro`, and its tool path in
+`env.PATH`. Install `pg-spawnd steps` for Python readiness and status step
+plans. The guest's `plangraph.env` supplies unset Keeper, host and shell defaults.
 
-Set `placement_fallback: true` on the orchestration host to rank it after ready
-workers. Among ready worker hosts, placement uses free memory above each
-host's floor. The run record includes the selected host and placement reason.
+#### Live placement
 
-After merge, install the matching spawner and `pg-host-readiness` binaries on
-the three hosts and ensure noninteractive SSH can find them. Configure the
-registry on each host so `self` names that host. `host-sync --install-release`
-refreshes both projections and installs role-scoped user units during release
-activation. It installs the `plangraph` binary used by the live-page gate and publisher. `host-sync --check-release` reports manifest unit
-members and explicit unit copies. After a registry-only edit,
-run `python3 -m plangraph.fleet_sync genconfig write` to refresh them immediately.
-Host sync, Oversight, and the flow snapshot share the deploy role resolver.
-It reads `PG_HOST_ROLES`, then the `host-roles` config file, then the local
-registry entry's `env.PG_HOST_ROLES`.
-Role files, the registry, and the generated host projections share
-`${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`.
-Remote `ps` uses `genconfig sources-or-empty` for a bounded checkout lookup.
-The lookup checks `PATH` and the user installation and checkout release
-directories when the installed launcher has supplied no helper path.
-Restart the affected spawner units. Run
-`python3 -m plangraph.spawner.host_ready --json` on each placement origin.
-Confirm each host reports a trusted checkout, matching main SHA, working
-tools and login, a pre-push test interpreter (the checkout's `.venv`, else
-`PREFLIGHT_PYTHON`, else `python3`, resolved as the hook does) with `pytest` and `xdist`, the probe process's umask and the `UMask` of the host's
-session `.service` unit (when it has one) keeping the group and other write bits clear, and no failures. Refresh the `host_ready` readiness record before its
-ten-minute freshness window expires, and the `package-readiness` record before
-its 120-second window expires.
+`pg-spawnd place --live --class writer|reviewer|research|session --hosts a,b --run-id RUN`
+returns the chosen host, ranking, refusals, and the inputs used. It probes each
+candidate in parallel through its registry route and writes a private decision
+to `placement/decisions.jsonl` in spawner state. `--log FILE` copies the receipt.
+A journal write error prints a warning and returns the committed choice.
+The session launcher and registered seat launcher use the same chooser.
+The seat adapter preserves public repository, checkout, role and per-leg
+restrictions. Registered worker seats read writer capacity in the live probe.
+The seat adapter checks live placement again after each queue wake.
+When every peer's remote-placement switch is closed or omitted, a seat checks only
+this computer. It uses live CPU, memory and disk measurements and the launcher's
+local startup checks. Forwarded starts verify peer readiness and release evidence.
+A forwarded session checks its own resources and local readiness.
+Live choices and refresh requests honor maintenance and worker liveness holds.
+The probe measures free RAM, CPU and I/O pressure separately, running native
+writers, and free bytes on the selected worktree and Cargo volumes. Existing
+session checkouts use the filesystem that contains their working directory.
+Seat and session probes use the caller's registry and any pinned checkout.
+Seat placement fixtures timestamp each probe reply when it is served and refresh
+the readiness reports read by both admission paths.
+For an unnamed remote seat, the probe previews the destination's
+`host work-disk` selection and reports the chosen drive's free bytes and
+effective floor. Placement compares free space above the floor. The destination checks work disk during admission
+when the probe cannot identify a volume or confirm a policy shortfall.
+The CPU gate uses one-minute load per core and checks CPU pressure when
+available. Host I/O pressure of 40 percent triggers a disk-busy refusal. A
+writer's default load ceiling is 0.85. Host profiles can tighten it with
+`[limits].max_load_per_core` and raise the volume floor with `min_free_gb`.
+Individual drive floors still apply.
+Genconfig validates the effective registry caps. A profile that cannot be read
+or parsed closes its candidate in live placement. The compatibility writer
+cap is configured once in the host profile. Local and SSH probes count runs in the registered local
+`state_dir` unless `PLANGRAPH_SPAWN_STATE` overrides it. Placement receipts,
+reservations and readiness still use the coordinator's state directory.
 
-The deploy manifest assigns the `host-ready.service` and `host-ready.timer`
-user units to the keeper role. Install the files from `deploy/host-ready/` in
-the orchestration user's `~/.config/systemd/user/`, run `systemctl --user
-daemon-reload`, then enable `host-ready.timer` with `systemctl --user enable
---now host-ready.timer`. The timer starts a sweep 30 seconds after boot and
-60 seconds after the previous sweep ends. Each sweep runs
-`python3 -m plangraph.spawner.host_ready` for all registry readiness candidates
-and writes `~/.local/state/plangraph/host-ready/<host>.json`. Check the schedule
-with `systemctl --user list-timers host-ready.timer` and individual results
-with `journalctl --user -u host-ready.service`. Check each host file's `ok` and
-`checked_at` fields before relying on it for placement.
+An SSH probe has five seconds to reply. Placement paths that require a measured
+work volume refuse older replies that omit it. Receive time governs the 120-second reading lifetime,
+source clocks must be within 30 seconds, and capability evidence expires
+after 300 seconds. Within a placement tier, admitted candidates are ordered
+by RAM headroom, measured load per core, and work-disk headroom. With no
+admitted candidate the choice has no host.
 
-Submit a writer and a review from a placement origin and verify both run types
-land on the remote Linux worker and on the workstation WSL. Record the run IDs
-and selected hosts, then attach a 24-hour sample showing work on all three
-hosts. Review requests send their exact base and head as a `diff_ref`.
-Unpublished commits in approved public repositories are transferred in a
-temporary Git bundle, so testing this path requires no push.
+Available RAM is measured by the operating system, including pressure from
+work started outside the spawner. Missing or stale measurements refuse a
+start. Swap usage above 90 percent also refuses a start.
+
+Rust placement accepts up to 16 commits of checkout or installed-release lag when the installed launch protocol and run
+and placement record schemas meet the caller's requirements. It logs
+`behind by N` and prefers the current release at equal resource headroom.
+A version mismatch identifies the protocol or schema in the refusal. A failed
+or interrupted activation refuses placement, as does an install older than
+24 hours when it is behind main. An unmeasurable installed release lag also
+refuses placement. Readiness still requires
+the host's other capabilities. An unreadable host leaves other candidates usable.
+
+The [fleet placement sweep](fleet-series.md#live-placement-sweep) describes
+the refresh timer, published readings and stale-reading alerts.
+
+See the [post-merge verification](fleet-sync.md#post-merge-verification) for
+timer installation and writer and review placement checks.
 
 ### Fleet worker liveness and maintenance
 
@@ -831,9 +839,13 @@ reserved for unbuilt writers also apply. A feeder question reads the chosen moun
 free space without advancing the round-robin cursor. Native starts prepare the
 checkout parent on the selected mount without choosing another drive.
 
-Host-run uses `plangraph work-root --attach REPO PATH REV` and
-`--detach REPO PATH` for temporary linked checkouts. The commands use the
-repository mutation lock and update the work-copy registry when configured.
+Host-run uses `plangraph work-root --host-run PROJECT` to prepare the checkout
+parent from the destination's profile. Admission measures the filesystems that
+hold this parent and the effective Cargo target, including site-config fallbacks.
+The generic host probe supplies runtime counters and build-tool availability.
+Host-run reads the disk space for its own paths on the destination.
+`--attach REPO PATH REV` and
+`--detach REPO PATH` take the repository lock and update the work-copy registry.
 `--copies` lists registered work copies, `--usage` reports measured bytes and
 copy counts by host and project, and `--reconcile` updates the current host's
 rows against its configured roots.

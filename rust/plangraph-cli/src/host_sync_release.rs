@@ -29,7 +29,7 @@ mod process_reader;
 mod projections;
 #[path = "host_sync_release/publication.rs"]
 mod publication;
-use publication::{install_units, publish_release, InstallHost};
+use publication::{activate_locked, install_units, publish_release, InstallHost};
 #[path = "host_sync_release/readback.rs"]
 mod readback;
 #[path = "host_sync_release/receipt_health.rs"]
@@ -72,11 +72,7 @@ pub(crate) fn stamp_path(state: &Path, keeper: bool) -> PathBuf {
 }
 
 pub(crate) fn state_path(home: &Path) -> PathBuf {
-    env::var_os("XDG_STATE_HOME")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".local/state"))
-        .join("plangraph")
+    pg_worker_core::admission::release::state_path(home)
 }
 
 type Planner = fn(&serde_json::Value, bool) -> Result<Vec<plan::Binary>, String>;
@@ -146,6 +142,9 @@ fn install(repo: &Path, home: &Path, keeper: bool) -> io::Result<()> {
             host.name,
         );
     }
+    let state = state_path(home);
+    fs::create_dir_all(&state)?;
+    let _rollout = crate::atomic::try_lock(&state.join("host-rollout"))?;
     install_with(
         &repo,
         &host,
@@ -194,7 +193,9 @@ fn install_with<T>(
     let stamp = stamp_path(&state, keeper);
     let release = ReleaseStamp::from_repo(&repo)?;
     let explicit = changes.explicit;
-    unit_plan::prepare(&repo, &release, home, explicit, host.systemd())?;
+    let direct = changes.snapshot.is_none();
+    let plan_units = || unit_plan::prepare(&repo, &release, home, explicit, host.systemd());
+    plan_units()?;
     let tree = &release.rust_tree;
     if let Some(source) = source {
         source.receipt.verify(&release)?;
@@ -205,17 +206,19 @@ fn install_with<T>(
         }
         let names: Vec<_> = source.receipt.binaries.keys().cloned().collect();
         changes.capture_binaries(&bin, &names)?;
-        let observation = before_install()?;
-        publish_release(
-            &repo,
-            host,
-            &stamp,
-            &release,
-            source.bin,
-            &names,
-            (Some(&source.receipt), changes.snapshot, explicit),
-        )?;
-        return Ok((names, observation));
+        return activate_locked(&state, direct, || {
+            let observation = before_install()?;
+            publish_release(
+                &repo,
+                host,
+                &stamp,
+                &release,
+                source.bin,
+                &names,
+                (Some(&source.receipt), changes.snapshot, explicit),
+            )?;
+            Ok((names, observation))
+        });
     }
     let cargo = cargo_path(home, env::var_os("PATH").as_deref());
     let metadata = plan::workspace_metadata(&repo, &cargo)?;
@@ -239,18 +242,20 @@ fn install_with<T>(
             ));
         }
         changes.capture_binaries(&bin, &names)?;
-        let observation = before_install()?;
-        projections::refresh(home)?;
-        receipt.units = install_units(&repo, &release, host, explicit, changes.snapshot)?;
-        if ReleaseStamp::from_repo(&repo)? != release {
-            return Err(io::Error::other(
-                "checkout changed during release activation",
-            ));
-        }
-        receipt.activated_head = Some(release.head.clone());
-        receipt.save(&stamp)?;
-        println!("SAME release {tree}");
-        return Ok((names, observation));
+        return activate_locked(&state, direct, || {
+            let observation = before_install()?;
+            projections::refresh(home)?;
+            receipt.units = install_units(&repo, &release, host, explicit, changes.snapshot)?;
+            if ReleaseStamp::from_repo(&repo)? != release {
+                return Err(io::Error::other(
+                    "checkout changed during release activation",
+                ));
+            }
+            receipt.activated_head = Some(release.head.clone());
+            receipt.save(&stamp)?;
+            println!("SAME release {tree}");
+            Ok((names, observation))
+        });
     }
     if !release_inputs_clean(&repo)? {
         return Err(io::Error::other(
@@ -267,17 +272,20 @@ fn install_with<T>(
         let installed: Vec<_> = binaries.iter().map(|(_, name)| name.clone()).collect();
         plan::check_installed(&metadata, &installed, keeper).map_err(io::Error::other)?;
         changes.capture_binaries(&bin, &names)?;
-        let observation = before_install()?;
-        publish_release(
-            &repo,
-            host,
-            &stamp,
-            &release,
-            artifacts,
-            &names,
-            (None, changes.snapshot, explicit),
-        )?;
-        Ok((names, observation))
+        plan_units()?;
+        activate_locked(&state, direct, || {
+            let observation = before_install()?;
+            publish_release(
+                &repo,
+                host,
+                &stamp,
+                &release,
+                artifacts,
+                &names,
+                (None, changes.snapshot, explicit),
+            )?;
+            Ok((names, observation))
+        })
     })
 }
 

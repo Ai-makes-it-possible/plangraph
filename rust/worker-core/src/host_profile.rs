@@ -2,9 +2,14 @@
 //! selection rule, its traits and its python environment. Placement, the build pool, host
 //! readiness and `host-run` read the profile; the unit environment is generated from it.
 use serde::Deserialize;
+
+mod limits;
+pub use limits::PlacementLimits;
 pub(crate) mod drive_policy;
 mod environment;
-pub use drive_policy::{reserve_drive_cursor, Selection, BUILD_POLICY, WORKTREE_POLICY};
+pub use drive_policy::{
+    read_drive_cursor, reserve_drive_cursor, Selection, BUILD_POLICY, WORKTREE_POLICY,
+};
 pub(crate) use environment::expand_home;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -80,6 +85,8 @@ pub struct HostProfile {
     pub python_env: Option<String>,
     /// Configured writer cap, independent of the hardware.
     pub max_writers: Option<u32>,
+    #[serde(default)]
+    pub limits: PlacementLimits,
     /// Fleet limit, taking precedence over the legacy profile key.
     pub writer_places: Option<u32>,
     /// Projects admitted against their own limit rather than the fleet limit.
@@ -161,7 +168,11 @@ impl HostProfile {
 
     /// Resolve the configured fleet limit while accepting profiles in migration.
     pub fn writer_limit(&self) -> Option<u32> {
-        self.writer_places.or(self.max_writers)
+        let existing = self.writer_places.or(self.max_writers);
+        self.limits
+            .max_writers
+            .map(|limit| existing.map_or(limit, |cap| cap.min(limit)))
+            .or(existing)
     }
 
     /// Parse and schema-check a profile. The error names the first problem only.
@@ -183,6 +194,7 @@ impl HostProfile {
     }
 
     fn validate(&self) -> Result<(), String> {
+        self.limits.validate()?;
         if !valid_host(&self.host) {
             return Err(format!(
                 "host profile: host id {:?} is not a registry id",

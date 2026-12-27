@@ -342,6 +342,8 @@ fn four_callers_of_which_one_is_sandboxed_keep_their_order_of_arrival() {
         max_seats: 1,
         max_sessions: 1,
         mem_floor_mb: 0,
+        max_load_per_core: None,
+        min_free_gb: None,
     };
     let turn = |run_id: &str| {
         slots::promote(

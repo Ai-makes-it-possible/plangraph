@@ -3,6 +3,7 @@
 The page `#/settings` shows which settings are in force. Its heading is available while
 the data loads or when `settings.json` is unavailable. The owner's login can request edits to the feeder limits.
 The profile language field controls date and number formatting for the signed-in login.
+Host profiles list the per-processor load ceiling and minimum free disk space used by placement.
 
 ## Edit a setting
 
