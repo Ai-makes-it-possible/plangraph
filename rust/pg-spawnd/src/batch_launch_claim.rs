@@ -328,11 +328,7 @@ fn start(
         );
     }
     git(&["check-ref-format", &branch])?;
-    let host = crate::worker_liveness::registry()
-        .ok()
-        .map(|registry| registry.self_host().id.clone())
-        .or_else(|| std::env::var("PLANGRAPH_HOST_NAME").ok())
-        .unwrap_or_else(pg_spawnd::session::local_hostname);
+    let host = crate::lane_admit::local_batch_host();
     let service = services(repo.clone(), base.clone(), run, repository);
     let starter = args.get("registration_starter").unwrap_or(&Value::Null);
     crate::lane_admit::check_starter(starter)?;

@@ -6,14 +6,16 @@ Registration verifies the card's repository, origin, base and lane on the
 calling computer. A card assigned to another computer is refused before dispatch.
 The supervisor dispatches the batch runner with the admitted item.
 Batch registration requires exactly one item and
-refuses any other roster before claiming it. The spawner's registered launch uses
-its own admission and the supervisor checks the startup cutoff at handoff.
+refuses any other roster before claiming it. The launcher releases the registered
+supervisor through a pipe before the startup cutoff. The daemon resumes a run
+from its saved checkpoint independently of that launch pipe.
 The [chain workflow](../../skills/phase-batch-orchestration/SKILL.md#run-the-chain)
 describes how the launcher calls the runner.
 
 Use the command below to resume a saved, admitted run in the configured state
 directory, including before its first saved step if the pinned starter has
-exited. A direct fresh start is refused with `launcher admission missing`.
+exited and its launcher admission and Keeper grant remain valid. A direct fresh
+start is refused with `launcher admission missing`.
 A local `$HOME/.config/plangraph/feeder.off` hold blocks feeder dispatch and
 direct invocations before they open the request.
 

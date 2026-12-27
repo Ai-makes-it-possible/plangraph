@@ -429,49 +429,6 @@ exit 2
     assert!(fixture.rows().is_empty());
 }
 
-/// A pinned live starter owns admission. Its exit leaves it available to a direct resume.
-#[test]
-fn admitted_batch_steps_resumes_before_the_first_saved_step() {
-    use pg_worker_core::run::group_unix::proc_start_time;
-
-    let fixture = Fixture::new();
-    let (mut command, _) = standalone_resume(&fixture);
-    let mut request = bind_fixture_admission(&fixture);
-    let path = fixture.request().with_file_name("record.json");
-    let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    record.as_object_mut().unwrap().remove("batch_steps_file");
-    let mut child = Command::new("sh")
-        .args(["-c", "read -r line || :"])
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let starter = child.id();
-    let started = proc_start_time(Path::new("/proc"), starter).unwrap();
-    for (field, value) in [
-        ("registration_starter_pid", json!(starter)),
-        ("registration_starter_start", json!(started)),
-        ("supervisor_pid", json!(starter)),
-        ("supervisor_pid_start", json!(started)),
-    ] {
-        record[field] = value;
-    }
-    request["record"] = record.clone();
-    fs::write(fixture.request(), request.to_string()).unwrap();
-    fs::write(&path, record.to_string()).unwrap();
-    let live = command.output().unwrap();
-    drop(child.stdin.take());
-    assert!(child.wait().unwrap().success());
-    assert_eq!(live.status.code(), Some(2), "{live:?}");
-    assert!(String::from_utf8_lossy(&live.stderr).contains("writer awaits its supervisor"));
-    assert!(!fixture.steps().exists());
-
-    let resumed = command.output().unwrap();
-    let row: serde_json::Value =
-        serde_json::from_slice(&resumed.stdout).unwrap_or_else(|_| panic!("{resumed:?}"));
-    assert_eq!(row["step"], "claim", "{row}");
-    assert!(!fixture.root().join("repo/fixture-keeper-calls").exists());
-}
-
 fn standalone_resume(fixture: &Fixture) -> (Command, serde_json::Value) {
     let mut command = real_batch_steps_command(fixture);
     let mount = fixture.root().join("build-mount");

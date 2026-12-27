@@ -12,7 +12,7 @@ use pg_worker_core::run::{
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -61,7 +61,9 @@ pub(crate) fn start_registered(request: &Value, path: &Path) -> Result<(), Strin
     let record_path = directory.join("record.json");
     let registered = commands::read_record(&record_path)?;
     if !registered["batch_steps_file"].is_string() || !restartable(&registered) {
-        take_supervisor(&state, &record_path)?;
+        let mut stdin = std::io::stdin().lock();
+        let gate = (request["start"] == true).then_some(&mut stdin as &mut dyn Read);
+        take_supervisor(&state, &record_path, gate)?;
     }
     let result = registered_steps(request, &path, &state, directory);
     if let Err(error) = &result {
@@ -94,11 +96,18 @@ fn refill_writer_host() {
     }
 }
 
-/// Replace the starter identity before any setup that could outlive its process.
-pub(crate) fn take_supervisor(state: &Path, path: &Path) -> Result<(), String> {
+/// Publish ownership under the supervisor lock and keep it until the launcher decides.
+pub(crate) fn take_supervisor(
+    state: &Path,
+    path: &Path,
+    gate: Option<&mut dyn Read>,
+) -> Result<(), String> {
     let _owner = crate::writer_control::supervisor_guard(path)?;
     let record = commands::read_record(path)?;
     if record["registration_starter_pid"].is_null() {
+        if gate.is_some() {
+            return Err("writer has no registration starter".into());
+        }
         return Ok(());
     }
     if record["status"] != "running" {
@@ -113,10 +122,12 @@ pub(crate) fn take_supervisor(state: &Path, path: &Path) -> Result<(), String> {
     let mut owned = record.clone();
     pin_supervisor(&mut owned)?;
     owned["supervisor_stderr_path"] = json!(path.with_file_name(crate::lane_admit::SUPERVISOR_LOG));
-    // The launcher observes ownership only after this last cutoff check passes.
     let mut matched = false;
     pg_worker_core::run::lifecycle::publish_recovered_checked(state, path, &record, &owned, || {
-        crate::lane_admit::check_supervisor_cutoff(&record).map_err(std::io::Error::other)?;
+        // Registration without a requested start supports the explicit native-writer command.
+        if gate.is_none() {
+            crate::lane_admit::check_supervisor_cutoff(&record).map_err(std::io::Error::other)?;
+        }
         matched = true;
         Ok(())
     })
@@ -124,6 +135,18 @@ pub(crate) fn take_supervisor(state: &Path, path: &Path) -> Result<(), String> {
     // The journal skips the callback and the write when another outcome has already won.
     if !matched {
         return Err("writer no longer awaits its supervisor".into());
+    }
+    if let Some(gate) = gate {
+        let mut byte = [0];
+        if gate.read_exact(&mut byte).is_err() || byte != [crate::lane_admit::START_RELEASE] {
+            crate::lane_admit::give_back_supervisor(
+                state,
+                path,
+                &owned,
+                crate::lane_admit::ABANDONED,
+            )?;
+            return Err(crate::lane_admit::ABANDONED.into());
+        }
     }
     Ok(())
 }
@@ -305,10 +328,9 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
     let path = directory.join("record.json");
     let owner = crate::writer_control::supervisor_guard(&path)?;
     let mut record = commands::read_record(&path)?;
-    if record["status"] == "failed" && record["reason"] == crate::lane_admit::ABANDONED {
-        return Err(crate::lane_admit::ABANDONED.into());
-    }
-    let awaiting_starter = record["status"] == "running"
+    let reconciled =
+        record["status"] == "failed" && record["reason"] == crate::lane_admit::ABANDONED;
+    let awaiting_starter = (record["status"] == "running" || reconciled)
         && record["registration_starter_pid"].is_u64()
         && crate::lane_admit::awaiting_supervisor(&record);
     if awaiting_starter
@@ -324,6 +346,20 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
     {
         return Err("native-request.json changed since batch activation".into());
     }
+    let stale_owner = awaiting_starter.then(|| record.clone());
+    if reconciled && awaiting_starter {
+        record["status"] = json!("running");
+        for field in ["ended", "exit_code", "reason", "error"] {
+            record.as_object_mut().unwrap().remove(field);
+        }
+    }
+    if request["start"] == true
+        && record["batch_steps_file"].is_null()
+        && !awaiting_starter
+        && record["supervisor_pid"] != std::process::id()
+    {
+        return Err("writer awaits its supervisor".into());
+    }
     validate_identity(&request, &record, id, args, &path)?;
 
     let card = &request["card"];
@@ -338,7 +374,7 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
         let reason = "batch-steps cannot resume with caller-supplied claim epochs";
         let matches = matches_supplied_admission(&state, id, card, args, &epochs)
             .map_err(|error| format!("{reason}; {error}"))?;
-        if matches && record["status"] == "running" {
+        if matches && !reconciled && record["status"] == "running" {
             let mut ended = record.clone();
             record_outcome(&mut ended, 2, Some(reason));
             pg_worker_core::run::lifecycle::publish_recovered(&state, &path, &record, &ended)
@@ -351,7 +387,10 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
     }
     let admission = chain_record::read_bound::<Admission>(&state, id, None)
         .map_err(|error| error.to_string())?
-        .filter(|receipt| super::batch_services::launch_owned(&receipt.detail))
+        .filter(|receipt| {
+            super::batch_services::launch_owned(&receipt.detail)
+                && (!awaiting_starter || receipt.common.state == "admitted")
+        })
         .ok_or("launcher admission missing")?;
     super::launch_claim::bind(&admission, card, &args.items)?;
     let placed = record["host"].as_str().ok_or("writer computer missing")?;
@@ -373,7 +412,6 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
     if !resume && args.items.len() != 1 {
         return Err(ONE_ITEM.into());
     }
-    let stale_owner = (resume && awaiting_starter).then(|| record.clone());
     record["native_request_sha256"] = json!(digest);
     let lane = text(card, "push_ref")?;
     let branch = lane
@@ -416,6 +454,14 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
     }
     // Both the API and PR command must address the host validated for origin.
     std::env::set_var("GH_HOST", &destination.host);
+    if let Some(previous) = stale_owner {
+        pin_supervisor(&mut record)?;
+        pg_worker_core::run::lifecycle::publish_recovered(&state, &path, &previous, &record)
+            .map_err(|error| error.to_string())?;
+        if commands::read_record(&path)? != record {
+            return Err("writer registration changed before takeover".into());
+        }
+    }
     // A resumed run stays on its drives; a new one takes the drives that have room for it.
     if resume {
         let placement = commands::cargo_admission(record.get("cargo_build"), true, &record)?;
@@ -435,11 +481,6 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
     record["batch_review_pair"] = json!(card["required_review_pair"] == true);
     record["batch_writer_cap"] = card["writer_cap"].clone();
     pg_spawnd::lane_guard::publish_marker(&request, &mut record);
-    if let Some(previous) = stale_owner {
-        pin_supervisor(&mut record)?;
-        pg_worker_core::run::lifecycle::publish_recovered(&state, &path, &previous, &record)
-            .map_err(|error| error.to_string())?;
-    }
     let mut host = Host::from_request(&request, &record, path)?;
     host.configure(&request)?;
     if host.lab.enabled {

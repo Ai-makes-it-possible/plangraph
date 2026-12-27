@@ -314,17 +314,21 @@ pub(super) fn maintain(
     now: chrono::DateTime<chrono::Utc>,
     services: impl FnOnce(&Receipt<Admission>) -> Services,
 ) -> Result<(), String> {
-    if local_admission(state, run)?.is_none() {
+    let Some(admission) = local_admission(state, run)? else {
         return pending::maintain_local(state, run, Instant::now() + Duration::from_secs(120));
-    }
-    // A launcher holds its batch lock through publication, independently of other launches.
-    let _registration = if matches!(
-        pg_spawnd::record_file::read_json(path),
-        Err(pg_spawnd::record_file::ReadError::Missing)
-    ) {
-        let Some(admission) = local_admission(state, run)? else {
-            return Ok(());
-        };
+    };
+    let read_owner = || match pg_spawnd::record_file::read_json(path) {
+        Ok(record) => Ok(Some(record)),
+        Err(pg_spawnd::record_file::ReadError::Missing) => Ok(None),
+        Err(pg_spawnd::record_file::ReadError::Invalid) => {
+            Err("writer record unreadable".to_owned())
+        }
+    };
+    let starting = |record: &Value| {
+        record["registration_starter_pid"].is_u64() && record["batch_steps_file"].is_null()
+    };
+    // The launcher owns the batch lock through handoff, including after record publication.
+    let registration = if read_owner()?.as_ref().is_none_or(starting) {
         let lock = launch_claim::lock_path(
             state,
             &admission.common.batch_id,
@@ -345,17 +349,10 @@ pub(super) fn maintain(
     let Some(admission) = local_admission(state, run)? else {
         return Ok(());
     };
-    let read_owner = || match pg_spawnd::record_file::read_json(path) {
-        Ok(record) => Ok(Some(record)),
-        Err(pg_spawnd::record_file::ReadError::Missing) => Ok(None),
-        Err(pg_spawnd::record_file::ReadError::Invalid) => {
-            Err("writer record unreadable".to_owned())
-        }
-    };
     let record = read_owner()?;
     let local_owner = |record: Option<&Value>| {
         let Some(record) = record else {
-            return _registration.is_some();
+            return registration.is_some();
         };
         let placed = record["host"].as_str().unwrap_or_default();
         let same_host = admission.detail.computer == placed
@@ -400,6 +397,10 @@ pub(super) fn maintain(
             }
             return Ok(());
         }
+    }
+    // The fresh grant covers startup. Leave a pending handoff or takeover to its owner.
+    if record.as_ref().is_some_and(starting) {
+        return Ok(());
     }
     let grants = admitted_grants(&admission)?;
     let items: Vec<_> = grants.iter().map(|grant| grant.key.clone()).collect();
@@ -637,12 +638,16 @@ mod tests {
             }
             chain_record::write(state, &admission).unwrap();
             if !status.is_empty() {
+                let starter = (case == "resume-owner").then(std::process::id);
+                let stale_start = starter.map(|pid| {
+                    pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid)
+                        .unwrap()
+                        + 1
+                });
                 fs::write(&path, json!({"run_id":run, "status":status, "host":"fixture", "run_kind":"native-codex",
                     "started":started.timestamp(), "reason":case, "exit_code": (case == "signalled").then_some(-9), "pid": (status == "running" && case != "resume-owner").then_some(std::process::id()),
-                    "supervisor_pid": (case == "resume-owner").then_some(1),
-                    "supervisor_pid_start": (case == "resume-owner").then_some(1),
-                    "registration_starter_pid": (case == "resume-owner").then_some(1),
-                    "registration_starter_start": (case == "resume-owner").then_some(1),
+                    "supervisor_pid": starter, "supervisor_pid_start": stale_start,
+                    "registration_starter_pid": starter, "registration_starter_start": stale_start,
                     "ended": (status != "running").then_some(now.timestamp()),
                     "final_head":if head { "2".repeat(40) } else { base.clone() },
                 }).to_string()).unwrap();
@@ -752,16 +757,16 @@ esac
                 service.tool_path = format!("{}:/usr/bin:/bin", state.display());
                 service
             };
-            let _registration = status.is_empty().then(|| {
+            let registration = (status.is_empty() || case == "resume-owner").then(|| {
                 let lock = launch_claim::lock_path(state, "fixture", None);
                 fs::create_dir_all(lock.parent().unwrap()).unwrap();
                 lockfile::try_lock(&lock).unwrap().unwrap()
             });
-            if _registration.is_some() {
+            if registration.is_some() {
                 maintain(state, run, &path, now, service).unwrap();
                 assert!(!state.join("calls").exists());
             }
-            drop(_registration);
+            drop(registration);
             if case == "resume-owner" {
                 let _resume = crate::writer_control::supervisor_guard(&path).unwrap();
                 maintain(state, run, &path, now, service).unwrap();

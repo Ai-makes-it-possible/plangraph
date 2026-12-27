@@ -10,7 +10,10 @@ use pg_worker_core::test_postgres::{
 };
 pub(crate) use registration::awaiting_supervisor;
 #[cfg(target_os = "linux")]
-pub(crate) use registration::{check_starter, check_supervisor_cutoff, ABANDONED, SUPERVISOR_LOG};
+pub(crate) use registration::{
+    check_starter, check_supervisor_cutoff, give_back_supervisor, ABANDONED, START_RELEASE,
+    SUPERVISOR_LOG,
+};
 use serde_json::Value;
 use std::{
     io::{Read, Write},
@@ -43,7 +46,14 @@ pub(crate) fn check_batch_placement(
             "batch card arrived by remote dispatch on {placed}. Please start it on {placed}"
         ));
     }
-    let local = local.unwrap_or("the calling computer");
+    let detected;
+    let local = match local {
+        Some(local) => local,
+        None => {
+            detected = local_batch_host();
+            &detected
+        }
+    };
     for target in [target, card["host"].as_str()].into_iter().flatten() {
         let local_pin = !dispatching
             && (target == local
@@ -60,6 +70,24 @@ pub(crate) fn check_batch_placement(
         }
     }
     Ok(())
+}
+
+/// Resolve the same local computer for the placement probe and launch registration.
+pub(crate) fn local_batch_host() -> String {
+    crate::prompt::local_host()
+        .or_else(|| {
+            std::env::var("PLANGRAPH_HOST_NAME")
+                .ok()
+                .filter(|host| !host.is_empty())
+        })
+        .or_else(|| {
+            #[cfg(target_os = "linux")]
+            let detected = Some(pg_spawnd::session::local_hostname());
+            #[cfg(not(target_os = "linux"))]
+            let detected = std::env::var("COMPUTERNAME").ok();
+            detected.filter(|host| !host.is_empty())
+        })
+        .unwrap_or_else(|| "the calling computer".into())
 }
 
 /// Supply the local adapter's full admission window to registration fixtures.
@@ -144,12 +172,10 @@ fn execute_with(
         return Err("lane-admit input needs a string prompt and an object card".into());
     }
     let placement = &request["placement"];
-    let host = std::env::var("PLANGRAPH_HOST_NAME").ok();
-    let local = placement["local"].as_str().or(host.as_deref());
     let destination = placement["target"].as_str();
-    check_batch_placement(&args["card"], local, destination, destination.is_some())?;
+    check_batch_placement(&args["card"], None, destination, destination.is_some())?;
     if placement.is_object() {
-        return writeln!(out, "{}", args["card"]).map_err(|error| error.to_string());
+        return writeln!(out, r#"["batch-placement-checked"]"#).map_err(|error| error.to_string());
     }
     // The options no host state decides are refused before any run record is read.
     crate::native_writer_host::check_launch_card(&args["card"])?;

@@ -1,24 +1,25 @@
 # Batch step providers
 
-For a Linux writer card with `batch_steps` and no supplied epochs, the local launcher checks its sandbox, admits exactly one item and claims it under its Keeper login. A capacity queue checks ownership and extracts item keys without acquiring claims. Registration checks the roster again and confirms the holder, epoch and lease in a live snapshot. The launcher rechecks local ownership while reserving a writer place under the host admission lock. It acknowledges the start after the supervisor records ownership under the supervisor lock. A nonempty map of positive `claim_epochs` selects the existing lane guard and writer launch. An absent, null or empty map carries no claims. Invalid maps refuse registration.
+For a Linux writer card with `batch_steps` and no supplied epochs, the local launcher checks its sandbox, admits exactly one item and claims it under its Keeper login. A capacity queue checks ownership and extracts item keys without acquiring claims. Registration checks the roster again and confirms the holder, epoch and lease in a live snapshot. The launcher rechecks local ownership while reserving a writer place under the host admission lock. After the supervisor records ownership under the supervisor lock, the launcher releases it with one pipe byte before the work cutoff. A nonempty map of positive `claim_epochs` selects the existing lane guard and writer launch. An absent, null or empty map carries no claims. Invalid maps refuse registration.
 
-A repeated batch ID replays its published registration after any in-progress handoff or rollback. Without a batch ID, the original card and prompt identify the retry. A retry closes an unstarted registration after its starter exits or its deadline passes, then registers a fresh run. The launcher saves a private receipt with the Keeper request key before sending it and saves the returned epochs before reading the revision snapshot. Registration allows up to 155 seconds in all and reserves 45 seconds of that window for rollback. The supervisor must take ownership before the rollback window opens. Rollback reaps a child that failed to take ownership, replays an unanswered request, and returns its acquired epochs. Maintenance or a retry recovers the receipt if Keeper does not answer in time. An unreadable receipt names the run and refuses the launch.
+A repeated batch ID replays its published registration after any in-progress handoff or rollback. Without a batch ID, the original card and prompt identify the retry. A retry closes an unstarted registration after its starter exits or its deadline passes, then registers a fresh run. The launcher saves a private receipt with the Keeper request key before sending it and saves the returned epochs before reading the revision snapshot. Registration allows up to 155 seconds in all and reserves 45 seconds of that window for rollback. Rollback closes the release pipe, reaps the child, replays an unanswered request, and returns its acquired epochs. A supervisor that sees EOF gives ownership back without running steps. Maintenance or a retry recovers the receipt when the launcher dies or Keeper does not answer in time. An unreadable receipt names the run and refuses the launch.
 
 The `claim` step verifies `chain/admission.json` and the current epochs before work on a batch whose launcher took the claim. The serving daemon renews and releases the recorded epochs through Keeper's epoch-fenced operations with an l1 or worker login. A confirmed loss retires the admission and returns any remaining live grants. An unreachable Keeper leaves the admission active. A merged or refused queue receipt releases the claim only if it names the current head. The daemon maintains successful claims for up to 48 hours from the last saved step when no matching landing receipt appears. Interrupted writers have six hours from the last saved step to resume. An expired wait raises a single alarm.
 
 The local adapter supplies a monotonic cutoff for registration, including replays.
 An absent, unreadable or expired cutoff refuses the request before checking
-lanes or taking grants. The supervisor rechecks the cutoff inside the ownership
-publication, and a failed start returns its acquired epochs within the original
-registration deadline. To release a claim based on a writer outcome, maintenance
-rereads the owner and checkpoint under the supervisor lock and checks landing
-receipts against that owner's current head.
+lanes or taking grants. The launcher checks the cutoff before sending the release
+byte. A failed start returns its acquired epochs within the original registration
+deadline. Maintenance defers Keeper calls during startup. To release a claim
+based on a writer outcome, maintenance rereads the owner and checkpoint under
+the supervisor lock and checks landing receipts against that owner's current head.
 
 Direct `batch-steps` calls require a saved run and its launcher admission
 receipt. The supervisor lock protects a direct takeover before the first saved
-step once the pinned starter exits. A resume with caller-supplied batch epochs
-ends the matching local run with the refusal reason and leaves the epochs with
-the caller.
+step once the pinned starter exits, including after a status read closes the run,
+while its launcher admission and grant remain valid. A resume with caller-supplied
+batch epochs ends the matching local run with the refusal reason and leaves the
+epochs with the caller.
 
 The worktree step checks the 5 GB native writer floor before and after creation. It verifies and reuses an existing registered detached worktree, including after interruption before the worktree step was saved. It records the intended head before reserving the lane on the forge with an absence lease and the base's green receipt, and reuses that reservation when the forge still advertises both.
 Reservation reads Git's porcelain report to confirm creation. Routine lane publication pushes the accepted head and receipt atomically. For claims acquired at launch, the runner checks Keeper directly before reserving or pushing a branch, creating its pull request, and storing the merge queue handover. A refusal ends the step with Keeper's reason.

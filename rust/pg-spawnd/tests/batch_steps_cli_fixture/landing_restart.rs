@@ -583,27 +583,34 @@ fn fixture_port() {
             }
             std::process::exit(0);
         }
-        "pg" => {
-            let row = claim_row();
-            match args[0] {
-                "whoami" => json!({"name":"claimant"}),
-                "claim-batch" => {
-                    assert_eq!(args.last(), Some(&ITEM));
-                    append(&home, "claims", "claim");
-                    json!({"results":[row]})
-                }
-                "heartbeat-batch" => json!({"results":[row]}),
-                "show" => row,
-                "release" => json!({}),
-                _ => panic!("{args:?}"),
+        "pg" => match args[0] {
+            "whoami" => json!({"name":"claimant"}),
+            "claim-batch" => {
+                assert_eq!(args.last(), Some(&ITEM));
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(home.join("held-claim"))
+                    .unwrap();
+                append(&home, "claims", "claim");
+                json!({"results":[claim_row(&home)]})
             }
-        }
+            "heartbeat-batch" => json!({"results":[claim_row(&home)]}),
+            "show" => claim_row(&home),
+            "release" => {
+                assert_eq!(args.get(2), Some(&ITEM));
+                assert_eq!(std::env::var("PG_EPOCH").as_deref(), Ok("7"));
+                fs::remove_file(home.join("held-claim")).unwrap();
+                json!({})
+            }
+            _ => panic!("{args:?}"),
+        },
         "curl" => {
             let url = args.iter().find(|arg| arg.starts_with("http://")).unwrap();
             let result = if url.contains("/v1/snapshot") {
-                json!({"items":[claim_row()]})
+                json!({"items":[claim_row(&home)]})
             } else if url.contains("/v1/show") {
-                claim_row()
+                claim_row(&home)
             } else {
                 panic!("{args:?}");
             };
@@ -640,9 +647,16 @@ fn fixture_port() {
     std::process::exit(0);
 }
 
-fn claim_row() -> Value {
-    json!({"key":ITEM,"state":"claimed","epoch":7,"claimed_by":"claimant",
-        "lease_until":"2099-01-01T00:00:00Z","updated_at":"2026-12-26T11:20:30Z","work_exists":{"lanes":[]}})
+fn claim_row(home: &Path) -> Value {
+    let mut row = json!({"key":ITEM,"state":"open","updated_at":"2026-12-26T11:20:30Z",
+        "work_exists":{"lanes":[]}});
+    if home.join("held-claim").is_file() {
+        row["state"] = json!("claimed");
+        row["epoch"] = json!(7);
+        row["claimed_by"] = json!("claimant");
+        row["lease_until"] = json!("2099-01-01T00:00:00Z");
+    }
+    row
 }
 
 fn append(root: &Path, file: &str, text: &str) {
@@ -797,4 +811,86 @@ fn forge(home: &Path, args: &[&str]) -> Value {
         return json!({"workflow_runs":[]});
     }
     panic!("unhandled GitHub call {joined}")
+}
+/// A pinned live starter owns admission. Its exit leaves it available to a direct resume.
+#[test]
+fn admitted_batch_steps_resumes_before_the_first_saved_step() {
+    use super::{bind_fixture_admission, standalone_resume, Fixture};
+    use pg_worker_core::run::group_unix::proc_start_time;
+
+    let fixture = Fixture::new();
+    let (mut command, _) = standalone_resume(&fixture);
+    let mut request = bind_fixture_admission(&fixture);
+    request["start"] = json!(true);
+    let root = fixture.root();
+    let token = root.join("token");
+    fs::write(&token, "fixture-token").unwrap();
+    command
+        .env("PG_URL", "http://127.0.0.1")
+        .env("PG_TOKEN_FILE", token);
+    write_private_executable(
+        root.join("bin/curl"),
+        r#"#!/bin/sh
+case "$*" in
+    *' key=demo:ONE '*'/v1/show') ;;
+    *) exit 99;;
+esac
+printf '%s\n' '{"key":"demo:ONE","state":"claimed","claimed_by":"fixture-claimant","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}'
+"#,
+    );
+    let path = fixture.request().with_file_name("record.json");
+    let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    record.as_object_mut().unwrap().remove("batch_steps_file");
+    let mut child = Command::new("sh")
+        .args(["-c", "read -r line || :"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let starter = child.id();
+    let started = proc_start_time(Path::new("/proc"), starter).unwrap();
+    for (field, value) in [
+        ("registration_starter_pid", json!(starter)),
+        ("registration_starter_start", json!(started)),
+        ("supervisor_pid", json!(starter)),
+        ("supervisor_pid_start", json!(started)),
+    ] {
+        record[field] = value;
+    }
+    request["record"] = record.clone();
+    fs::write(fixture.request(), request.to_string()).unwrap();
+    fs::write(&path, record.to_string()).unwrap();
+    let live = command.output().unwrap();
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+    assert_eq!(live.status.code(), Some(2), "{live:?}");
+    assert!(String::from_utf8_lossy(&live.stderr).contains("writer awaits its supervisor"));
+    assert!(!fixture.steps().exists());
+
+    let status = Command::new(command.get_program())
+        .env_clear()
+        .env("HOME", fixture.root())
+        .env("PLANGRAPH_HOST_NAME", "fixture")
+        .env("PLANGRAPH_SPAWN_STATE", fixture.root())
+        .args(["status", "run-fixture"])
+        .output()
+        .unwrap();
+    let reconciled: serde_json::Value =
+        serde_json::from_slice(&status.stdout).unwrap_or_else(|_| panic!("{status:?}"));
+    assert_eq!(reconciled["status"], "failed", "{reconciled}");
+    assert!(reconciled["reason"]
+        .as_str()
+        .unwrap()
+        .contains("starter exited"));
+
+    let resumed = command.output().unwrap();
+    let steps: serde_json::Value = serde_json::from_slice(
+        &fs::read(fixture.steps()).unwrap_or_else(|_| panic!("{resumed:?}")),
+    )
+    .unwrap();
+    assert_eq!(steps["rows"][0]["step"]["type"], "claim", "{resumed:?}");
+    assert_eq!(
+        steps["rows"][0]["step"]["result"]["status"], "completed",
+        "{steps}"
+    );
+    assert!(!fixture.root().join("repo/fixture-keeper-calls").exists());
 }
