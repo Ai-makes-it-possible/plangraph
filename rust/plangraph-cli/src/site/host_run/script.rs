@@ -22,7 +22,7 @@ pub(super) fn remote_value(key: &str, value: &str) -> Result<String, String> {
 
 #[cfg(all(test, unix))]
 mod drive_probe_tests {
-    use super::super::remote_free_gb;
+    use super::super::remote_cargo_free_bytes;
 
     /// The drive probe rejects an invalid configured path before using the remote shell.
     #[test]
@@ -34,8 +34,11 @@ mod drive_probe_tests {
             "#!/bin/sh\nIFS= read -r script || exit 0\nprintf 'a b c 2097152 d\\n'\n",
         );
         let prefix = [program.to_string_lossy().into_owned()];
-        assert_eq!(remote_free_gb(&prefix, "~/valid drive"), Some(2));
-        assert_eq!(remote_free_gb(&prefix, "~/invalid\"drive"), None);
+        assert_eq!(
+            remote_cargo_free_bytes(&prefix, "~/valid drive"),
+            Some(2 << 30)
+        );
+        assert_eq!(remote_cargo_free_bytes(&prefix, "~/invalid\"drive"), None);
     }
 }
 
@@ -62,8 +65,11 @@ pub(super) fn work_root(cfg: &HostRun, project: &str) -> Result<String, String> 
     let work = remote_value("work_dir", &cfg.work_dir);
     let mut text = format!(
         r#"source=host-profile
-if W=$(PATH="{path}$PATH" plangraph work-root --host-run {project} 2>&1); then
-    :
+work_free=
+if W=$(PLANGRAPH_HOST_RUN_WORK_SPACE=1 PATH="{path}$PATH" plangraph work-root --host-run {project} 2>&1); then
+    case "$W" in
+        *$'\n'*) work_free=${{W##*$'\n'}}; W=${{W%$'\n'*}} ;;
+    esac
 else
     rc=$?
     case "$rc:$W" in
@@ -104,14 +110,17 @@ pub(super) fn checkout_value(root: &str) -> Result<String, String> {
 pub(super) fn script_with_work_root(
     cfg: &HostRun,
     plan: &Plan,
-    work_root: Option<(&str, &str)>,
+    work_root: Option<(&str, &str, &str)>,
 ) -> Result<String, String> {
     let (remote, branch) = cfg
         .base
         .split_once('/')
         .filter(|(r, b)| !r.is_empty() && !b.is_empty())
         .ok_or("site config host_run.base must be REMOTE/BRANCH")?;
-    let target = remote_value("target_dir", &cfg.target_dir)?;
+    let target = match work_root {
+        Some((_, _, target)) => sh_quote(target),
+        None => remote_value("target_dir", &cfg.target_dir)?,
+    };
     let path = tool_path(cfg)?;
     let root = checkout_value(plan.root)?;
     let mut s = String::from("set -e\n");
@@ -137,7 +146,7 @@ pub(super) fn script_with_work_root(
         s += &format!("rm -f {}\n", sh_quote(bundle));
     }
     s += "return \"$cleanup_rc\"\n}\nL=\ncreated=0\ntrap cleanup_host_run EXIT\ntrap 'exit 1' PIPE\n";
-    if let Some((work, source)) = work_root {
+    if let Some((work, source, _)) = work_root {
         s += &format!(
             "W={}\necho {}\n",
             sh_quote(work),

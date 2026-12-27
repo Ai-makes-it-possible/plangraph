@@ -154,6 +154,7 @@ pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
             )?
             .ok_or("no checkout holds the host profiles")?
         }
+        "seat-checkout" => crate::place::dispatch_checkout(request),
         "writer-places" => json!(hardware_writer_places(
             &request["cores"],
             &request["total_mb"]

@@ -44,6 +44,14 @@ fn a_profiled_host_run_uses_the_managed_work_root() {
         root.join("bin/mountpoint"),
         format!("#!/bin/sh\n[ \"$3\" = '{}' ] || exit 32\n", mount.display()),
     );
+    pg_worker_core::executable_test_support::write_executable(
+        root.join("bin/df"),
+        r#"#!/bin/sh
+for dir do :; done
+case "$dir" in "$HOME/drive-a/"*) touch "$HOME/duplicate-work-reading" ;; esac
+printf 'device 100 10 83886080 1%% /\n'
+"#,
+    );
     let local = w.local();
     let request = ["--host", "far", local.to_str().unwrap(), "pwd"];
     let out = w.run(&request);
@@ -62,6 +70,7 @@ fn a_profiled_host_run_uses_the_managed_work_root() {
         "{stdout}"
     );
     assert_eq!(fs::read_dir(&managed).unwrap().count(), 0);
+    assert!(!root.join("duplicate-work-reading").exists());
 
     fs::remove_dir_all(&work).unwrap();
     let refused = w.run(&request);

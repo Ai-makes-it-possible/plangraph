@@ -146,6 +146,8 @@ On Linux, `env` and `drift` verify that build, worktree, and WSL drives are moun
 using their free-space readings. An unmounted drive appears as missing.
 Host-run reserves a round-robin cursor under the shared drive cursor lock and reports
 a read or write failure before launching work.
+It resolves a relative `target_dir` from the planned worktree before attaching it.
+When a profile selects the build drive, admission uses that drive's Cargo target reading.
 
 `host-run` advances the persisted cursor for a role when its selection rule is
 `round-robin`. Lab writers retain the launcher's model and run ID for managed

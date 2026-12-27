@@ -2,6 +2,7 @@
 use super::live::{candidate, print_json};
 use pg_worker_core::{
     admission::{ledger, live, Choice, Refusal, RunClass},
+    host_probe::ProbeVolumes,
     hosts::HostRegistry,
     run::record_file::MAX_RECORD_BYTES,
 };
@@ -11,7 +12,7 @@ use std::{
     collections::BTreeMap,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const SERVED_LEGS_MAX_AGE_SECONDS: f64 = 3600.0;
@@ -119,6 +120,57 @@ fn unserved_leg(row: &Value, leg: &str, now: f64) -> Option<String> {
     Some(format!("leg_not_served: {leg} ({reason})"))
 }
 
+fn repository_identity(path: &str) -> PathBuf {
+    let path = Path::new(path);
+    let path = path
+        .strip_prefix("~")
+        .ok()
+        .and_then(|relative| std::env::home_dir().map(|home| home.join(relative)))
+        .unwrap_or_else(|| path.to_owned());
+    let mut git = pg_worker_core::workspace_resolver::git_command(&path);
+    let common = pg_worker_core::host_command::output(
+        git.args(["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+        Duration::from_secs(2),
+    )
+    .ok();
+    let common = common
+        .as_deref()
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .map(str::trim)
+        .filter(|common| !common.is_empty());
+    let path = common.map_or(path.clone(), |common| path.join(common));
+    path.canonicalize()
+        .or_else(|_| std::path::absolute(&path))
+        .unwrap_or(path)
+}
+
+/// Translate an origin repository to the checkout the registered worker starts in.
+fn registered_checkout<'a>(
+    source: Option<&str>,
+    default: Option<&'a str>,
+    public: &Value,
+    checkout: impl Fn(&str) -> Option<&'a str>,
+) -> Option<&'a str> {
+    let Some(source) = source else { return default };
+    let source = repository_identity(source);
+    public.as_object()?.iter().find_map(|(id, root)| {
+        (source == repository_identity(root.as_str()?))
+            .then(|| checkout(id))
+            .flatten()
+    })
+}
+
+/// Supply the registered route to the existing Python SSH transport.
+pub(crate) fn dispatch_checkout(request: &Value) -> Value {
+    let host = &request[0];
+    json!(registered_checkout(
+        request[1].as_str(),
+        host["repo"].as_str(),
+        &host["public_repo_ids"],
+        |id| host["repos"][id].as_str(),
+    ))
+}
+
 /// Return the chosen host and the reasons used by the existing launch and queue paths.
 pub(super) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
     let [state, registry] = args else {
@@ -175,12 +227,11 @@ fn local_refusal(request: &Request) -> Option<&str> {
         Some(
             "local readiness failed"
             | "local readiness stale"
-            | "local readiness missing or malformed"
-            | "no_writer_place",
+            | "local readiness missing or malformed",
         ) => adapter
             .disk_refusal
             .as_deref()
-            .filter(|reason| !reason.is_empty() && *reason != "no_writer_place")
+            .filter(|reason| !reason.is_empty())
             .or_else(|| {
                 if request.remote_first {
                     adapter.local_health_refusal()
@@ -246,12 +297,34 @@ fn choose(
         }
     }
     let fleet = live::Fleet::new(state, registry, &candidates);
-    let fleet = match request.checkout.as_deref() {
-        Some(checkout) => fleet.with_checkout(checkout),
-        None => fleet,
-    };
+    let source = request.card["diff_ref"]["repo"]
+        .as_str()
+        .filter(|repo| !repo.is_empty())
+        .or_else(|| request.card["repo"].as_str())
+        .or_else(|| request.checkout.as_deref().and_then(Path::to_str));
+    let checkouts: Vec<_> = candidates
+        .iter()
+        .map(|entry| {
+            let host = entry.host;
+            let default = host.repo("plangraph");
+            if host.id == local.id {
+                return request.checkout.as_deref();
+            }
+            registered_checkout(
+                source,
+                default.map(|repo| repo.root.as_str()),
+                &request.remotes.limits["public_repo_ids"],
+                |id| host.repo(id).map(|repo| repo.root.as_str()),
+            )
+            .or_else(|| default.map(|repo| repo.worktrees_root.as_str()))
+            .map(Path::new)
+        })
+        .collect();
     let mut input = fleet
-        .read(|id| live::local_probe(id, request.checkout.as_deref(), registry_path))
+        .read_with_volumes(
+            |index| checkouts[index].map_or(ProbeVolumes::Configured, ProbeVolumes::Checkout),
+            |id, volumes| live::local_probe(id, volumes, registry_path),
+        )
         .map_err(|e| e.to_string())?
         .request(class);
     for reading in &mut input.hosts {

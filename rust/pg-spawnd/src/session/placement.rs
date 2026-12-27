@@ -274,9 +274,12 @@ impl Placement {
             });
         }
         let state = pg_worker_core::spawn_state::resolve_state(None, |key| std::env::var_os(key))?;
-        let fleet = live::Fleet::new(&state, registry, &candidates).with_checkout(cwd);
+        let fleet = live::Fleet::new(&state, registry, &candidates);
         let readings = fleet
-            .read(|id| live::local_probe(id, Some(cwd), registry_path))
+            .read_with_volumes(
+                |_| pg_worker_core::host_probe::ProbeVolumes::Checkout(cwd),
+                |id, volumes| live::local_probe(id, volumes, registry_path),
+            )
             .map_err(|error| format!("placement_unavailable: {error}"))?;
         let mut request = readings.request(class);
         let choice = if let Some(observation) = observation {

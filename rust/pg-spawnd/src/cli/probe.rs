@@ -1,21 +1,24 @@
 use super::{HostProbe, HostProbeError, Write};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+pub(super) use pg_worker_core::host_probe::ProbeVolumes;
 use std::path::Path;
 
 /// Validate a host probe invocation and print one host-bound JSON sample.
 pub(super) fn parse_probe(
     args: std::vec::IntoIter<String>,
     out: &mut dyn Write,
-    reader: impl FnOnce(&str) -> Result<HostProbe, HostProbeError>,
+    reader: impl FnOnce(&str, ProbeVolumes<'_>) -> Result<HostProbe, HostProbeError>,
 ) -> Result<(), String> {
     let mut json = false;
     let mut host_id = None;
     let mut checkout = None;
+    let mut resources_only = false;
     let mut args = args;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" if !json => json = true,
-            "--work-cwd" if checkout.is_none() => {
+            "--resources-only" if !resources_only && checkout.is_none() => resources_only = true,
+            "--work-cwd" if !resources_only && checkout.is_none() => {
                 checkout = args
                     .next()
                     .filter(|value| value.len() <= 8192)
@@ -47,10 +50,16 @@ pub(super) fn parse_probe(
     if !json {
         return Err("missing --json".into());
     }
-    let mut result = reader(&id).map_err(|e| e.to_string())?;
-    if let Some(checkout) = &checkout {
-        result.read_checkout(Path::new(checkout));
-    }
+    let volumes = if resources_only {
+        ProbeVolumes::ResourcesOnly
+    } else {
+        checkout
+            .as_deref()
+            .map_or(ProbeVolumes::Configured, |path| {
+                ProbeVolumes::Checkout(Path::new(path))
+            })
+    };
+    let result = reader(&id, volumes).map_err(|e| e.to_string())?;
     writeln!(
         out,
         "{}",

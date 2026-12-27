@@ -29,7 +29,7 @@ fn install_check_reports_matching_stale_and_unreadable_builds() {
         .map(OsString::from)
         .collect();
         let mut out = Vec::new();
-        super::execute(args, &mut out, |_| panic!("must not probe capacity")).unwrap();
+        super::execute(args, &mut out, |_, _| panic!("must not probe capacity")).unwrap();
         let row: Value = serde_json::from_slice(&out).unwrap();
         assert_eq!(row["host"], "fixture");
         assert_eq!(row["event"], "pg_spawnd_install");

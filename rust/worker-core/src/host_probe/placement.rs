@@ -1,4 +1,4 @@
-use super::{parse_swap_in, HostProbe};
+use super::{parse_swap_in, HostProbe, ProbeVolumes};
 use crate::{
     disk_runtime, work_disks,
     writer_start::{self, Unbuilt},
@@ -16,6 +16,7 @@ impl HostProbe {
     pub fn read_placement(
         &mut self,
         unbuilt: &[Unbuilt],
+        volumes: ProbeVolumes<'_>,
         checkout: Option<&Path>,
         drive_environment: impl FnOnce() -> BTreeMap<String, String>,
     ) {
@@ -34,7 +35,27 @@ impl HostProbe {
                     crate::env_check::find_cli("cargo", Some(dir.as_os_str())).is_some()
                 }),
         );
-        let deadline = Instant::now() + Duration::from_secs(2);
+        if !matches!(volumes, ProbeVolumes::ResourcesOnly) {
+            self.read_disks(unbuilt, volumes, checkout, drive_environment);
+        }
+        if let Some(first) = first {
+            std::thread::sleep(Duration::from_millis(100).saturating_sub(sample.elapsed()));
+            self.swap_in_pages_per_s = fs::read_to_string("/proc/vmstat")
+                .ok()
+                .and_then(|text| parse_swap_in(&text))
+                .and_then(|current| swap_rate(first, current, sample.elapsed()));
+        } else if self.swap_total_mb == 0 {
+            self.swap_in_pages_per_s = Some(0.0);
+        }
+    }
+
+    fn read_disks(
+        &mut self,
+        unbuilt: &[Unbuilt],
+        volumes: ProbeVolumes<'_>,
+        checkout: Option<&Path>,
+        drive_environment: impl FnOnce() -> BTreeMap<String, String>,
+    ) {
         let drive_environment = if work_disks::DRIVE_VARIABLES
             .iter()
             .any(|key| std::env::var_os(key).is_some())
@@ -43,6 +64,29 @@ impl HostProbe {
         } else {
             drive_environment()
         };
+        if let ProbeVolumes::Checkout(path) = volumes {
+            self.read_checkout(path);
+        } else {
+            self.read_configured_work_disk(unbuilt, checkout, &drive_environment);
+        }
+        let lookup = |key: &str| {
+            std::env::var_os(key).or_else(|| drive_environment.get(key).map(Into::into))
+        };
+        if let Ok(Some(build)) = writer_start::preview_build(&lookup, unbuilt, &self.host_id) {
+            if let Some(mount) = build.mount {
+                self.cargo_drive = Some(mount.to_string_lossy().into_owned());
+                self.cargo_free_bytes = build.free_bytes;
+            }
+        }
+    }
+
+    fn read_configured_work_disk(
+        &mut self,
+        unbuilt: &[Unbuilt],
+        checkout: Option<&Path>,
+        drive_environment: &BTreeMap<String, String>,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(2);
         match work_disks::next_writer_drive(
             || drive_environment.clone(),
             unbuilt,
@@ -59,24 +103,6 @@ impl HostProbe {
                 }
             }
             Err(_) => {}
-        }
-        let lookup = |key: &str| {
-            std::env::var_os(key).or_else(|| drive_environment.get(key).map(Into::into))
-        };
-        if let Ok(Some(build)) = writer_start::preview_build(&lookup, unbuilt, &self.host_id) {
-            if let Some(mount) = build.mount {
-                self.cargo_drive = Some(mount.to_string_lossy().into_owned());
-                self.cargo_free_bytes = build.free_bytes;
-            }
-        }
-        if let Some(first) = first {
-            std::thread::sleep(Duration::from_millis(100).saturating_sub(sample.elapsed()));
-            self.swap_in_pages_per_s = fs::read_to_string("/proc/vmstat")
-                .ok()
-                .and_then(|text| parse_swap_in(&text))
-                .and_then(|current| swap_rate(first, current, sample.elapsed()));
-        } else if self.swap_total_mb == 0 {
-            self.swap_in_pages_per_s = Some(0.0);
         }
     }
 

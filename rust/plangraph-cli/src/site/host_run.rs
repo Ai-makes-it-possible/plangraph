@@ -213,15 +213,18 @@ fn feed(mut command: Command, input: &[u8], end: InputEnd) -> Result<i32, String
     Ok(status.code().unwrap_or(1))
 }
 
-/// GiB free on `path` of the host, measured there; `None` when the path is absent or unreadable.
-fn remote_free_gb(prefix: &[String], path: &str) -> Option<u64> {
+/// Bytes free at the configured drive's Cargo target, or `None` when the drive is absent.
+fn remote_cargo_free_bytes(prefix: &[String], path: &str) -> Option<u64> {
     let drive = script::remote_value("drive", &home_form(path)).ok()?;
     let line = remote_read(
         prefix,
-        &format!("df -Pk -- {drive} 2>/dev/null | tail -n 1"),
+        &format!(
+            "D={drive}\n[ -d \"$D\" ] || exit 1\n{}\ndisk \"$D/plangraph/cargo-target\"",
+            placement::DISK_READING
+        ),
     )
     .ok()?;
-    placement::df_free_bytes(&line).map(|bytes| bytes >> 30)
+    placement::df_free_bytes(&line)
 }
 
 /// Read a bounded shell result from the same route that runs the checkout.
@@ -283,6 +286,7 @@ pub fn run(home: &Path, cfg: &SiteConfig, req: &Request) -> Result<Outcome, Stri
         effective,
         work,
         source,
+        target,
         ..
     } = destination;
     let head = git(&req.checkout, &["rev-parse", "HEAD"])?;
@@ -345,7 +349,7 @@ pub fn run(home: &Path, cfg: &SiteConfig, req: &Request) -> Result<Outcome, Stri
             commands: &req.commands,
             full_output: req.full_output,
         },
-        Some((&work, &source)),
+        Some((&work, &source, &target)),
     )?;
     if text.contains('\0') {
         return Err("host-run script contains a NUL byte".into());

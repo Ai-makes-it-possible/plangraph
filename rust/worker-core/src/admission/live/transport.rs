@@ -1,7 +1,10 @@
 use super::{ledger, unix_ms, Choice, Request, RunClass};
 use crate::run::record::valid_run_id;
 use crate::{
-    host_command, host_probe::HostProbe, hosts::HostEntry, lockfile,
+    host_command,
+    host_probe::{HostProbe, ProbeVolumes},
+    hosts::HostEntry,
+    lockfile,
     run::record_io::ensure_private_dir,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -16,7 +19,7 @@ use std::{
 };
 
 /// Sample the local host using the placement caller's registry and optional pinned checkout.
-pub fn local_probe(id: &str, checkout: Option<&Path>, registry_path: &Path) -> Option<HostProbe> {
+pub fn local_probe(id: &str, volumes: ProbeVolumes<'_>, registry_path: &Path) -> Option<HostProbe> {
     let program = crate::env_check::find_cli("pg-spawnd", std::env::var_os("PATH").as_deref())
         .or_else(|| std::env::current_exe().ok())?;
     let mut command = Command::new(program);
@@ -24,9 +27,7 @@ pub fn local_probe(id: &str, checkout: Option<&Path>, registry_path: &Path) -> O
         .stdin(Stdio::null())
         .env("PLANGRAPH_PROBE_REGISTRY", registry_path)
         .args(["probe", "--json"]);
-    if let Some(checkout) = checkout {
-        command.args(["--work-cwd", &URL_SAFE_NO_PAD.encode(checkout.to_str()?)]);
-    }
+    probe_volumes(&mut command, volumes)?;
     command.args(["--host-id", id]);
     let output =
         host_command::capture_with_stdout_limit(&mut command, Duration::from_secs(5), 32 * 1024)
@@ -38,7 +39,7 @@ pub fn local_probe(id: &str, checkout: Option<&Path>, registry_path: &Path) -> O
 }
 
 /// Read a bounded target command. Its own deadline ends it even if the SSH client disappears.
-pub(super) fn remote(host: &HostEntry, checkout: Option<&Path>) -> Option<HostProbe> {
+pub(super) fn remote(host: &HostEntry, volumes: ProbeVolumes<'_>) -> Option<HostProbe> {
     let route = host.ssh_route()?;
     let template = host_command::ssh(&route).ok()?;
     let mut command = Command::new(template.get_program());
@@ -65,9 +66,7 @@ pub(super) fn remote(host: &HostEntry, checkout: Option<&Path>) -> Option<HostPr
         "probe",
         "--json",
     ]);
-    if let Some(checkout) = checkout {
-        command.args(["--work-cwd", &URL_SAFE_NO_PAD.encode(checkout.to_str()?)]);
-    }
+    probe_volumes(&mut command, volumes)?;
     command.args(["--host-id", &host.id]);
     let output =
         host_command::capture_with_stdout_limit(&mut command, Duration::from_secs(5), 32 * 1024)
@@ -77,6 +76,19 @@ pub(super) fn remote(host: &HostEntry, checkout: Option<&Path>) -> Option<HostPr
         .success()
         .then(|| serde_json::from_slice(&output.stdout).ok())
         .flatten()
+}
+
+fn probe_volumes(command: &mut Command, volumes: ProbeVolumes<'_>) -> Option<()> {
+    match volumes {
+        ProbeVolumes::Configured => {}
+        ProbeVolumes::Checkout(path) => {
+            command.args(["--work-cwd", &URL_SAFE_NO_PAD.encode(path.to_str()?)]);
+        }
+        ProbeVolumes::ResourcesOnly => {
+            command.arg("--resources-only");
+        }
+    }
+    Some(())
 }
 
 /// Reserve the confirmed origin choice and attempt to publish its receipt.

@@ -1,6 +1,6 @@
 use super::*;
 
-fn fixture_probe(id: &str) -> Result<HostProbe, HostProbeError> {
+fn fixture_probe(id: &str, _: ProbeVolumes<'_>) -> Result<HostProbe, HostProbeError> {
     Ok(HostProbe {
         host_id: id.into(),
         os: "fixture".into(),
@@ -62,7 +62,7 @@ fn probe_error_exits_two() {
     assert_eq!(
         run(
             ["probe", "--json", "--host-id", "code"].map(OsString::from),
-            |_| { Err(HostProbeError::Invalid("MemTotal:")) }
+            |_, _| { Err(HostProbeError::Invalid("MemTotal:")) }
         ),
         2
     );

@@ -62,3 +62,29 @@ fn the_profile_rule_picks_the_build_drive_by_free_space_on_the_host() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("no build drive with room"));
 }
+
+#[test]
+fn admission_reuses_the_selected_build_drive_reading() {
+    let world = profile_world("pinned");
+    let root = world.dir.path();
+    fs::create_dir(root.join("work")).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        root.join("bin/df"),
+        r#"#!/bin/sh
+for dir do :; done
+printf '%s\n' "${dir#"$HOME/"}" >> "$HOME/volume-reads"
+printf 'device 100 10 83886080 1%% /\n'
+"#,
+    );
+    let output = world.run(&[world.local().to_str().unwrap(), "true"]);
+    assert!(output.status.success(), "{output:?}");
+    let reads = fs::read_to_string(root.join("volume-reads")).unwrap();
+    for path in ["drive-a", "drive-b", "work"] {
+        assert_eq!(
+            reads.lines().filter(|read| *read == path).count(),
+            1,
+            "{reads}"
+        );
+    }
+    assert_eq!(reads.lines().count(), 3, "{reads}");
+}

@@ -22,11 +22,11 @@ host profile. It fixes local hardware at one writer place and supplies a
 build-drive mount on debug Linux or a pinned legacy Cargo target on other
 builds, so disk refusal checks are independent of the runner's setup.
 
-Registered seat spawns and standalone overflow use the [live chooser](host-tools.md#live-placement)
-for CPU, memory and disk admission. Native writer placement also checks the live
-writer-place count. A controller can use its local capacity after the eligible
-workers are full or unavailable. A full fleet returns the per-host reasons to
-the writer queue. A repository build review requires a registered worker with
+Registered seat spawns, including overflow calls forwarded to the seat launcher,
+use the [live chooser](host-tools.md#live-placement) for CPU, memory and disk admission.
+Native writer placement uses the live writer-place count. A controller can use its
+local capacity after the eligible workers are full or unavailable. A full fleet
+returns the per-host reasons to the writer queue. A repository build review requires a registered worker with
 room on both the work and Cargo volumes. Its dry run reports the selected host.
 The legacy local limits apply when the registry is absent.
 Within each placement tier, the live chooser ranks healthy, fresh targets by RAM
@@ -35,8 +35,10 @@ the chooser's candidate order, and host name break remaining ties.
 The overflow routing file supplies `hosts`, the `public_repos` allowlist and
 the orchestration thresholds below; legacy local limit overrides are ignored. A repository absent from the allowlist
 queues without copying. Repository identity is the Git common directory, so a
-linked worktree at any depth of a public checkout is public. Exhausted targets
-produce per-host safe refusal reasons.
+linked worktree at any depth of a public checkout is public. The live seat chooser
+probes the registered checkout the SSH launch will enter. If it cannot identify
+that checkout, it probes the worker's registered work root when available.
+Exhausted targets produce per-host safe refusal reasons.
 A controller listing no development role or with zero run capacity does not take a
 development role while any connected worker admits one; when every worker
 refuses, its local fallback decision names each `host: reason`.

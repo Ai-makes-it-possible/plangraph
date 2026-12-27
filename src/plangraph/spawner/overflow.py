@@ -545,12 +545,9 @@ def target_checkout(host, card):
     other = card.get('repo')
     if source is not None and other is not None and repository_identity(source) != repository_identity(other):
         raise RemoteRefusal('checkout and diff name different repositories')
-    if source is None or not host.get('registry'):
+    if not host.get('registry'):
         return host['repo']
-    identity = repository_identity(source)
-    for name, root in host['public_repo_ids'].items():
-        if identity == repository_identity(root) and name in host['repos']:
-            return host['repos'][name]
+    if checkout := live_native_writers((host, source), 'seat-checkout'): return checkout
     raise RemoteRefusal('public repository checkout unavailable on target')
 
 
@@ -1070,7 +1067,8 @@ def main(argv=None):
     try:
         registry = registry_caps()
         config = placement_config(registry, args.role)
-        if config.get('registry') or placement_policy(registry, config)[1]: return cli.main([*local[:-1], json.dumps({**card, 'repo': str(Path(args.repo).resolve())}) if config.get('registry') and args.role in ('check', 'implement') and not (args.cwd or (card := cli._card(local[-1])).get('cwd') or card.get('repo') or (card.get('diff_ref') or {}).get('repo')) else local[-1], Path(args.prompt).read_text(), *options])
+        if placement_policy(registry, config)[1] or (config.get('registry') and args.role == 'review'):
+            return cli.main([*local, Path(args.prompt).read_text(), *options])
         role_mb, floor_mb = local_limits(registry, args.role)
         _, memory = local_resources(args.state) if args.state is not None else local_resources()
         from .host_ready import local_disk_admission

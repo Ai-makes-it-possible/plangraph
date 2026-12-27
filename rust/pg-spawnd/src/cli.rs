@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::io::Write;
 
 mod probe;
-use probe::parse_probe;
+use probe::{parse_probe, ProbeVolumes};
 
 #[cfg(target_os = "linux")]
 pub(crate) const USAGE: &str =
@@ -67,7 +67,7 @@ fn parse_shim(args: std::vec::IntoIter<String>) -> Result<(), String> {
 pub(crate) fn execute(
     args: Vec<OsString>,
     out: &mut dyn Write,
-    reader: impl FnOnce(&str) -> Result<HostProbe, HostProbeError>,
+    reader: impl FnOnce(&str, ProbeVolumes<'_>) -> Result<HostProbe, HostProbeError>,
 ) -> Result<(), String> {
     if args == ["--version"] {
         return writeln!(out, "pg-spawnd {}", env!("CARGO_PKG_VERSION"))
@@ -372,7 +372,7 @@ fn publish_slowest_snapshot(args: &[String], input: impl std::io::Read) -> Resul
 
 pub(crate) fn run(
     args: impl IntoIterator<Item = OsString>,
-    reader: impl FnOnce(&str) -> Result<HostProbe, HostProbeError>,
+    reader: impl FnOnce(&str, ProbeVolumes<'_>) -> Result<HostProbe, HostProbeError>,
 ) -> i32 {
     let mut out = std::io::stdout();
     if let Err(error) = execute(args.into_iter().collect(), &mut out, reader) {

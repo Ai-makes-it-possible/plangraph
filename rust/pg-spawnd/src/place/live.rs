@@ -142,29 +142,42 @@ pub(super) fn candidate(host: &HostEntry) -> live::Candidate<'_> {
 pub(super) fn local_probe(id: &str, registry: &HostRegistry) -> Option<HostProbe> {
     let mut probe = host_probe::probe(id).ok()?;
     let state = run_state(registry).ok()?;
-    measure(&mut probe, &state, registry);
+    measure(
+        &mut probe,
+        &state,
+        registry,
+        host_probe::ProbeVolumes::Configured,
+    );
     Some(probe)
 }
 
 /// Enrich standalone probe replies only when the supplied ID is this computer's registry ID.
-pub(crate) fn enrich_probe(probe: &mut HostProbe) {
+pub(crate) fn enrich_probe(probe: &mut HostProbe, volumes: host_probe::ProbeVolumes<'_>) {
     let registry = match std::env::var_os("PLANGRAPH_PROBE_REGISTRY") {
         Some(path) => HostRegistry::load(Path::new(&path)).map_err(|error| error.to_string()),
         None => crate::worker_liveness::registry(),
     };
-    let Ok(registry) = registry else {
-        return;
-    };
-    if registry.self_host().id != probe.host_id {
-        return;
+    if let Some(registry) = registry
+        .ok()
+        .filter(|registry| registry.self_host().id == probe.host_id)
+    {
+        if let Ok(state) = run_state(&registry) {
+            measure(probe, &state, &registry, volumes);
+            return;
+        }
     }
-    if let Ok(state) = run_state(&registry) {
-        measure(probe, &state, &registry);
+    if let host_probe::ProbeVolumes::Checkout(path) = volumes {
+        probe.read_checkout(path);
     }
 }
 
 /// Attach local run ownership and the disk selection the next native writer would use.
-fn measure(probe: &mut HostProbe, state: &Path, registry: &HostRegistry) {
+fn measure(
+    probe: &mut HostProbe,
+    state: &Path,
+    registry: &HostRegistry,
+    volumes: host_probe::ProbeVolumes<'_>,
+) {
     let host = registry.self_host();
     probe.release = pg_worker_core::admission::release::for_local_host(host);
     let profile = serde_json::to_value(registry).ok().and_then(|raw| {
@@ -197,7 +210,9 @@ fn measure(probe: &mut HostProbe, state: &Path, registry: &HostRegistry) {
             .repo("plangraph")
             .map(|repo| PathBuf::from(&repo.root))
             .or_else(|| std::env::current_dir().ok());
-        probe.read_placement(&unbuilt, checkout.as_deref(), drive_environment);
+        probe.read_placement(&unbuilt, volumes, checkout.as_deref(), drive_environment);
+    } else if let host_probe::ProbeVolumes::Checkout(path) = volumes {
+        probe.read_checkout(path);
     }
 }
 

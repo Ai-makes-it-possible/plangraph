@@ -2,5 +2,5 @@
 - Refresh placement readings after every readiness sweep. Preserve the sweep exit status, skip inventory-only entries, and honor maintenance, rejoining, and unreachable holds. Oversight reports stale or incomplete readings.
 - Refuse missing or stale resource measurements, swap above 90 percent, and unknown installed release lag. Accept releases within the measured compatibility window and preserve activation evidence during rollout and rollback.
 - Check configured load and disk limits and live native writer places. Keep the controller in the fallback tier and recheck placement when the existing admission queue wakes.
-- Resolve host-run work directories on the destination and measure configured folders on their containing filesystems. Hold the destination Cargo target across its commands and report the holder when admission waits.
-- Require a registry when a forwarded session rechecks placement, and count the origin choice once in the placement journal. Seat placement uses the named checkout and fresh writer counts.
+- Resolve host-run work directories and relative Cargo targets on the destination before attaching the worktree. Measure the launch volumes there. Hold the Cargo target across its commands and report the holder when admission waits.
+- Require a registry when a forwarded session rechecks placement, and count the origin choice once in the placement journal. Seat placement probes the worker's registered checkout and uses fresh writer counts.

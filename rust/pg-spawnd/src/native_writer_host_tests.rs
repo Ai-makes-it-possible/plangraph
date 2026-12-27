@@ -133,7 +133,7 @@ fn ledger_report_sums_runs_per_utc_day_and_marks_unknowns() {
     crate::cli::execute(
         vec!["ledger-report".into(), dir.path().as_os_str().to_owned()],
         &mut out,
-        |_| panic!("report must not probe hosts"),
+        |_, _| panic!("report must not probe hosts"),
     )
     .unwrap();
     let rows: Vec<Value> = String::from_utf8(out)

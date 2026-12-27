@@ -6,6 +6,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 mod placement;
 
+/// Disk measurements to include alongside the live host counters.
+#[derive(Clone, Copy)]
+pub enum ProbeVolumes<'a> {
+    Configured,
+    Checkout(&'a std::path::Path),
+    ResourcesOnly,
+}
+
 /// Default one-minute load per CPU above which a host yields new build jobs.
 pub const DEFAULT_CPU_LOAD_THRESHOLD: f64 = 0.8;
 

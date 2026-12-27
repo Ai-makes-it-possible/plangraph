@@ -832,6 +832,8 @@ checkout parent on the selected mount without choosing another drive.
 Host-run uses `plangraph work-root --host-run PROJECT` to prepare the checkout
 parent from the destination's profile. Admission measures the filesystems that
 hold this parent and the effective Cargo target, including site-config fallbacks.
+The generic host probe supplies runtime counters and build-tool availability.
+Host-run reads the disk space for its own paths on the destination.
 `--attach REPO PATH REV` and
 `--detach REPO PATH` take the repository lock and update the work-copy registry.
 `--copies` lists registered work copies, `--usage` reports measured bytes and

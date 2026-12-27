@@ -54,6 +54,12 @@ fn probe_measures_the_pinned_checkout_filesystem() {
     ]));
     assert_eq!(probe["work_drive"], path);
     assert!(probe["work_free_bytes"].is_u64(), "{probe}");
+
+    let resources =
+        choice(&mut fleet.command(&["probe", "--json", "--resources-only", "--host-id", "origin"]));
+    assert!(resources["cargo_tools_ok"].is_boolean(), "{resources}");
+    assert!(resources["work_free_bytes"].is_null(), "{resources}");
+    assert!(resources["cargo_free_bytes"].is_null(), "{resources}");
 }
 
 /// The local readings and the real probe reply count the same registry-owned runs.
@@ -205,15 +211,20 @@ fn seat_spawn_uses_live_cpu_placement() {
     fs::create_dir(&repo).unwrap();
     let extra = root.join("extra-checkout");
     fs::create_dir(&extra).unwrap();
+    let worker_checkout = root.join("worker-checkout");
+    let worker_probe = base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        worker_checkout.to_str().unwrap(),
+    );
     let checkout = json!({
         "root":repo, "worktrees_root":root.join("work"), "remote":"origin",
         "import_roots":[], "cache_env":{}
     });
-    hosts["public_repos"] = json!(["plangraph"]);
     for index in 0..3 {
         hosts["hosts"][index]["repos"]["plangraph"] = checkout.clone();
         hosts["hosts"][index]["caps"]["min_free_gb"] = json!(0);
     }
+    hosts["hosts"][1]["repos"]["plangraph"]["root"] = json!(worker_checkout);
     for index in [0, 2] {
         hosts["hosts"][index]["repos"]["extra"] = json!({
             "root":extra, "worktrees_root":root.join("extra-work"), "remote":"origin",
@@ -245,13 +256,26 @@ fn seat_spawn_uses_live_cpu_placement() {
         r#"#!/bin/sh
 for arg do previous=$last; last=$arg; done
 case "$previous" in
-  --host-id) exec cat "$FIXTURE_FLEET/$last.json" ;;
+  --host-id)
+    if [ "$last" = worker ] && [ -f "$FIXTURE_FLEET/require-checkout" ]; then
+        case " $* " in
+            *" --work-cwd $FIXTURE_WORKER_PROBE "*) ;;
+            *) exec sed 's/"work_free_bytes":[0-9]*/"work_free_bytes":0/' "$FIXTURE_FLEET/$last.json" ;;
+        esac
+    fi
+    exec cat "$FIXTURE_FLEET/$last.json" ;;
 esac
 case "$last" in
   'mktemp -d')
     if [ "$previous" = worker ] && [ -f "$FIXTURE_FLEET/fail-staging" ]; then exit 1; fi
     printf '%s\n' /fixture/staging ;;
   *PLANGRAPH_RECEIPT_*)
+    if [ -f "$FIXTURE_FLEET/require-checkout" ]; then
+        case "$last" in
+            *"cd $FIXTURE_FLEET/worker-checkout && "*) ;;
+            *) exit 1 ;;
+        esac
+    fi
     begin=$(printf '%s' "$last" | sed -n 's/.*\(PLANGRAPH_RECEIPT_[a-z0-9]*_BEGIN\).*/\1/p')
     end=${begin%_BEGIN}_END
     printf '%s\n' "$previous" >> "$FIXTURE_FLEET/starts"
@@ -268,7 +292,15 @@ esac
         .unwrap();
     pg_worker_core::executable_test_support::write_executable(
         root.join("pg-spawnd"),
-        "#!/bin/sh\nif [ \"$1\" = probe ]; then exec cat \"$FIXTURE_FLEET/origin.json\"; fi\nexec \"$FIXTURE_FLEET/real-spawnd\" \"$@\"\n",
+        r#"#!/bin/sh
+if [ "$1" = probe ]; then exec cat "$FIXTURE_FLEET/origin.json"; fi
+if [ "$1 $2" = 'native-writer-policy capacity' ]; then touch "$FIXTURE_FLEET/cached-capacity"; fi
+if [ "$1 $2" = 'host build-target' ]; then
+    printf '{"schema":1,"primary":"%s/cargo","mount":null,"device":null,"inode":null,"samples":[],"free_bytes":null,"total_bytes":null,"skipped":[]}\n' "$FIXTURE_FLEET"
+    exit 0
+fi
+exec "$FIXTURE_FLEET/real-spawnd" "$@"
+"#,
     );
 
     let spawn = |load, subject: &str| {
@@ -288,16 +320,12 @@ esac
             }
             fs::write(ready.join(filename), report.to_string()).unwrap();
         }
-        let source = if subject == "missing-checkout" {
-            &extra
-        } else {
-            &repo
-        };
-        let via_overflow = subject == "overflow checkout";
-        let card = if via_overflow {
-            json!({"title":subject})
-        } else {
-            json!({"repo":source, "title":subject})
+        let via_overflow = matches!(subject, "overflow checkout" | "check" | "implement");
+        let native = subject == "native capacity";
+        let card = match subject {
+            "check" | "implement" => json!({}),
+            "native capacity" => json!({"repo":repo,"run_kind":"native-codex"}),
+            _ => json!({"repo":repo, "title":subject}),
         }
         .to_string();
         let fixture = fleet.command(&[]);
@@ -312,14 +340,15 @@ esac
             .env("PLANGRAPH_SUPERVISOR_SCOPE", "0")
             .env("PLANGRAPH_DISK_FLOOR_GB", "0")
             .env("PLANGRAPH_ADMISSION_WAIT_S", "0")
-            .args(["-c", SPAWN_FIXTURE, "--state"])
-            .arg(root);
+            .env("FIXTURE_WORKER_PROBE", &worker_probe);
         if via_overflow {
             let card_path = root.join("card.json");
             let prompt = root.join("prompt.txt");
             fs::write(&card_path, &card).unwrap();
             fs::write(&prompt, "fixture").unwrap();
-            command.env("FIXTURE_OVERFLOW", "1").args([
+            command.args([
+                "-m",
+                "plangraph.spawner.overflow",
                 "spawn",
                 "--repo",
                 repo.to_str().unwrap(),
@@ -328,23 +357,34 @@ esac
                 "--prompt",
                 prompt.to_str().unwrap(),
                 "--role",
-                "check",
+                if subject == "implement" {
+                    "implement"
+                } else {
+                    "check"
+                },
                 "--json",
             ]);
         } else {
-            command.args([
-                "spawn",
-                "--json",
-                "--card",
-                &card,
-                "--role",
-                "review",
-                "--leg",
-                "fixture-leg",
-                "fixture",
-            ]);
+            command
+                .args(["-m", "plangraph.spawner.cli", "--state"])
+                .arg(root)
+                .args([
+                    "spawn",
+                    "--json",
+                    "--card",
+                    &card,
+                    "--role",
+                    if native { "implement" } else { "review" },
+                    "--leg",
+                    "fixture-leg",
+                    "fixture",
+                ]);
         }
-        command.output().unwrap()
+        pg_worker_core::host_command::capture_with_environment(
+            &mut command,
+            Duration::from_secs(30),
+        )
+        .unwrap_or_else(|error| panic!("{subject}: {error}"))
     };
 
     let refused = spawn(48.0, "full");
@@ -426,30 +466,29 @@ esac
     );
     fs::remove_file(fail_staging).unwrap();
     fleet.host("backup", 48.0, 0, 0, Some(80 << 30));
+    let native = spawn(0.0, "native capacity");
+    assert!(!native.status.success(), "{native:?}");
+    assert!(
+        String::from_utf8_lossy(&native.stdout).contains("no_writer_place"),
+        "{native:?}"
+    );
+    assert!(!root.join("cached-capacity").exists());
+
+    hosts["hosts"][0]["orchestration_only"] = json!(true);
+    hosts["public_repos"] = json!(["plangraph"]);
+    fs::write(&registry, hosts.to_string()).unwrap();
+    fs::write(root.join("require-checkout"), "").unwrap();
+    for role in ["check", "implement"] {
+        let empty = spawn(0.0, role);
+        assert_eq!(empty.status.code(), Some(2), "{empty:?}");
+        assert!(
+            String::from_utf8_lossy(&empty.stderr).contains("spawn by card; card required"),
+            "{empty:?}"
+        );
+    }
     let checkout = spawn(0.0, "overflow checkout");
     assert!(checkout.status.success(), "{checkout:?}");
     let checkout: Value = serde_json::from_slice(&checkout.stdout).unwrap();
     assert_eq!(checkout["host"], "worker", "{checkout}");
     assert!(!ledger.exists());
 }
-
-const SPAWN_FIXTURE: &str = r#"
-import asyncio
-import faulthandler
-import os
-faulthandler.dump_traceback_later(15, exit=True)
-from unittest.mock import patch
-from plangraph.spawner import cli, host_ready, overflow, seat_spawn
-
-async def local_start(*args, **kwargs):
-    return dict(run_id='run-local', status='completed', role='review', host='origin', exit_code=0)
-
-async def call_inline(function, /, *args, **kwargs):
-    return function(*args, **kwargs)
-
-with patch.object(cli, 'live_runner', return_value=True), \
-     patch.object(asyncio, 'to_thread', call_inline), \
-     patch.object(host_ready, 'local_disk_admission', return_value=(None, None)), \
-     patch.object(seat_spawn, 'fresh_spawn', local_start):
-    raise SystemExit(overflow.main() if os.environ.get('FIXTURE_OVERFLOW') else cli.main())
-"#;

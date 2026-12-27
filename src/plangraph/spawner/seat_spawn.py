@@ -319,18 +319,12 @@ def admit(service, options, *, card=None, preview=False):
     movable = not named  # A run with no checkout named anywhere may be placed on any work drive.
     from .host_ready import NO_BUILD_ROLES, local_disk_admission
     needs_cargo = native or role not in NO_BUILD_ROLES
-    def writer_place_refusal():
-        """Read current local occupancy at each admission attempt."""
-        if native:
-            if overflow.live_native_writers(dict(profile=local_writer_profile, card=card, places=places, state=str(state)), 'capacity')[0] >= places:
-                return overflow.NO_WRITER_PLACE
-
     def disk_admission():
         options.pop('_cargo_build', None)
         if remote_required:
             return None, 'no_ready_host: local host is orchestration-only'
-        if not live_registry and (refusal := writer_place_refusal()):
-            return None, refusal
+        if native and not live_registry and overflow.live_native_writers(dict(profile=local_writer_profile, card=card, places=places, state=str(state)), 'capacity')[0] >= places:
+            return None, overflow.NO_WRITER_PLACE
         if declared_bundle:
             return None, 'declared review bundle needs a registered remote worker'
         refusal = overflow.worker_host_refusal(local, state)
@@ -395,7 +389,7 @@ def admit(service, options, *, card=None, preview=False):
         for row in rows.values():
             if refusal := overflow.startup_refusal(row, needs_cargo):
                 row.setdefault('refusal', refusal)
-        if native:
+        if native and not live_registry:
             for name, row in rows.items():
                 profile = overflow.native_writer_profile(registry, name)
                 controller = row.get('orchestration_only') is True or profile.get('orchestration_only') is True

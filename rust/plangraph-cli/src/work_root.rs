@@ -78,8 +78,27 @@ fn execute(args: &[String]) -> Result<bool, String> {
             Ok(false)
         }
         ["--host-run", project] => {
-            if let Some(root) = host_run_root()? {
-                print_root(&root, project, CheckoutKind::Runs)?;
+            if let Some((root, free)) = host_run_root()? {
+                let path = work_disks::prepare_project_root(&root, project, CheckoutKind::Runs)
+                    .map_err(|error| error.to_string())?;
+                println!(
+                    "{}",
+                    pg_worker_core::workspace_launch::git_worktree_path(&path).display()
+                );
+                #[cfg(unix)]
+                if std::env::var_os("PLANGRAPH_HOST_RUN_WORK_SPACE").is_some() {
+                    use std::os::unix::fs::MetadataExt;
+                    let same_volume = root
+                        .metadata()
+                        .ok()
+                        .zip(path.metadata().ok())
+                        .is_some_and(|(root, path)| root.dev() == path.dev());
+                    if same_volume {
+                        println!("{free}");
+                    }
+                }
+                #[cfg(not(unix))]
+                let _ = free;
             }
             Ok(false)
         }
@@ -101,7 +120,7 @@ fn execute(args: &[String]) -> Result<bool, String> {
 }
 
 /// Resolve the destination's own profile. An unconfigured host prints no path.
-fn host_run_root() -> Result<Option<PathBuf>, String> {
+fn host_run_root() -> Result<Option<(PathBuf, u64)>, String> {
     use pg_worker_core::hosts::{HostRegistry, HostsError};
 
     let home = std::env::var_os("HOME")
@@ -124,7 +143,7 @@ fn host_run_root() -> Result<Option<PathBuf>, String> {
         return Err("local host profile id differs from the host registry".into());
     }
     work_disks::profile_worktree_disk(&profile, &home)
-        .map(|disk| disk.map(|(root, _)| root))
+        .map(|disk| disk.map(|(root, space)| (root, space.free)))
         .map_err(|error| error.to_string())
 }
 

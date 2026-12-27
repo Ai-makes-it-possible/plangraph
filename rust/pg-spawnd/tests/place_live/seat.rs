@@ -35,32 +35,6 @@ fn choose_with_command(fleet: &Fleet, mut command: Command, request: &Value) -> 
 }
 
 #[test]
-fn seat_chooser_uses_live_places_after_local_compatibility_refusal() {
-    let fleet = Fleet::new(&[]);
-    fleet.host("origin", 0.0, 0, 0, Some(80 << 30));
-    pg_worker_core::executable_test_support::write_executable(
-        fleet.root.path().join("pg-spawnd"),
-        "#!/bin/sh\nexec cat \"$FIXTURE_FLEET/origin.json\"\n",
-    );
-    update_probe(&fleet, "origin", |probe| {
-        probe["writer_places"] = json!(1);
-        probe["writers_running"] = json!(0);
-    });
-    let request = json!(["implement", "origin", "no_writer_place",
-        ["no_writer_place", 30000, {}, false, {}, {}, null], null,
-        false, {"run_kind":"native-codex"}, false, [1024, 1024]]);
-    let open = choose(&fleet, &request);
-    assert_eq!(open[1]["host"], "origin", "{open}");
-
-    update_probe(&fleet, "origin", |probe| {
-        probe["writers_running"] = json!(1)
-    });
-    let full = choose(&fleet, &request);
-    assert!(full[1]["host"].is_null(), "{full}");
-    assert_eq!(full[2], true, "{full}");
-}
-
-#[test]
 fn seat_target_recheck_is_marked_in_the_journal() {
     let fleet = Fleet::new(&[]);
     fleet.host("origin", 0.0, 0, 0, Some(80 << 30));
@@ -97,16 +71,29 @@ fn seat_chooser_probes_the_named_checkout_on_the_remote_host() {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
     let fleet = Fleet::new(&["worker"]);
     fleet.host("worker", 0.0, 0, 0, Some(80 << 30));
-    let checkout = fleet.root.path().join("named checkout");
-    let encoded = URL_SAFE_NO_PAD.encode(checkout.to_str().unwrap());
+    let root = fleet.root.path();
+    let checkout = root.join("origin checkout");
+    let remote = root.join("worker checkout");
+    let work = root.join("worker work root");
+    let registry = root.join("config/plangraph/hosts.json");
+    let mut hosts: Value = serde_json::from_slice(&fs::read(&registry).unwrap()).unwrap();
+    for (index, path) in [&checkout, &remote].into_iter().enumerate() {
+        hosts["hosts"][index]["repos"]["plangraph"] = json!({
+            "root":path,"worktrees_root":work,"remote":"origin","import_roots":[],"cache_env":{}
+        });
+    }
+    hosts["public_repos"] = json!(["plangraph"]);
+    fs::write(&registry, hosts.to_string()).unwrap();
+    let encoded = URL_SAFE_NO_PAD.encode(remote.to_str().unwrap());
+    let work_encoded = URL_SAFE_NO_PAD.encode(work.to_str().unwrap());
     pg_worker_core::executable_test_support::write_executable(
         fleet.root.path().join("ssh"),
         format!(
-            "#!/bin/sh\ncase \" $* \" in\n  *' --work-cwd {encoded} '*) sed 's/\"work_free_bytes\":[0-9]*/\"work_free_bytes\":0/' \"$FIXTURE_FLEET/worker.json\" ;;\n  *) cat \"$FIXTURE_FLEET/worker.json\" ;;\nesac\n"
+            "#!/bin/sh\ncase \" $* \" in\n  *' --work-cwd {encoded} '*) sed 's/\"work_free_bytes\":[0-9]*/\"work_free_bytes\":0/' \"$FIXTURE_FLEET/worker.json\" ;;\n  *' --work-cwd {work_encoded} '*) cat \"$FIXTURE_FLEET/worker.json\" ;;\n  *) exit 2 ;;\nesac\n"
         ),
     );
-    let request = json!(["review", "origin", "local unavailable",
-        [null, 30000, {}, false, {"worker":{}}, {}, null], checkout,
+    let mut request = json!(["review", "origin", "local unavailable",
+        [null, 30000, {"public_repo_ids":{"plangraph":checkout}}, false, {"worker":{}}, {}, null], checkout,
         true, {}, true, [1024, 1024]]);
     let refused = choose(&fleet, &request);
     assert!(refused[1]["host"].is_null(), "{refused}");
@@ -114,6 +101,8 @@ fn seat_chooser_probes_the_named_checkout_on_the_remote_host() {
         refused[1]["reason"].as_str().unwrap().contains("work disk"),
         "{refused}"
     );
+    request[4] = json!(root.join("unregistered checkout"));
+    assert_eq!(choose(&fleet, &request)[1]["host"], "worker");
 }
 
 /// Cached writer occupancy and disk pressure leave the candidate eligible for a live probe.

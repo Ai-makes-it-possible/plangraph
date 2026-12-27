@@ -6,7 +6,7 @@ pub use transport::{
 
 use super::{ledger, Capabilities, Choice, Demand, HostReading, Policy, Request, RunClass};
 use crate::{
-    host_probe::HostProbe,
+    host_probe::{HostProbe, ProbeVolumes},
     hosts::{HostEntry, HostRegistry, Role},
     run::record::valid_run_id,
 };
@@ -50,7 +50,6 @@ pub struct Fleet<'a> {
     state: &'a Path,
     registry: &'a HostRegistry,
     candidates: &'a [Candidate<'a>],
-    checkout: Option<&'a Path>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -90,14 +89,7 @@ impl<'a> Fleet<'a> {
             state,
             registry,
             candidates,
-            checkout: None,
         }
-    }
-
-    /// Measure the existing checkout a pinned session will use on each candidate.
-    pub fn with_checkout(mut self, checkout: &'a Path) -> Self {
-        self.checkout = Some(checkout);
-        self
     }
 
     /// Collect fresh measurements concurrently, using the caller's clock on receipt.
@@ -105,18 +97,29 @@ impl<'a> Fleet<'a> {
         &self,
         local: impl Fn(&str) -> Option<HostProbe> + Sync,
     ) -> io::Result<Readings<'_>> {
+        self.read_with_volumes(|_| ProbeVolumes::Configured, |id, _| local(id))
+    }
+
+    /// Collect each host's counters with the volume scope its launcher requires.
+    pub fn read_with_volumes<'p>(
+        &self,
+        volumes: impl Fn(usize) -> ProbeVolumes<'p> + Sync,
+        local: impl Fn(&str, ProbeVolumes<'p>) -> Option<HostProbe> + Sync,
+    ) -> io::Result<Readings<'_>> {
         let self_id = &self.registry.self_host().id;
         let samples = std::thread::scope(|scope| {
             self.candidates
                 .iter()
-                .map(|candidate| {
+                .enumerate()
+                .map(|(index, candidate)| {
                     let local = &local;
+                    let volumes = volumes(index);
                     scope.spawn(move || {
                         let host = candidate.host;
                         let probe = if &host.id == self_id {
-                            local(&host.id)
+                            local(&host.id, volumes)
                         } else {
-                            transport::remote(host, self.checkout)
+                            transport::remote(host, volumes)
                         };
                         Sample::received(&host.id, probe, unix_ms().ok())
                     })

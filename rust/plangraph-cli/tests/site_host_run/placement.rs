@@ -35,6 +35,10 @@ pub(super) fn install(root: &Path) {
         root.join("bin/pg-spawnd"),
         r#"#!/bin/sh
 [ "$1" = probe ] || exit 2
+case " $* " in
+    *' --resources-only '*) ;;
+    *) printf '%s\n' "generic-volume-probe" >> "$HOME/volume-reads" ;;
+esac
 for id do :; done
 sed "s/^{/{\"ts_ms\":$(date +%s)000,/" "$HOME/probe-$id.json"
 "#,
@@ -96,5 +100,71 @@ fn host_run_refuses_each_full_configured_volume() {
             );
             assert_eq!(fs::read_dir(root.join("work")).unwrap().count(), 0);
         }
+    }
+}
+
+#[test]
+fn host_run_measures_the_sibling_target_before_attaching() {
+    for host in ["here", "far"] {
+        let world = World::new();
+        let root = world.dir.path();
+        let site = root.join("site.toml");
+        let config = fs::read_to_string(&site).unwrap();
+        let config = config
+            .lines()
+            .map(|line| {
+                if line.starts_with("target_dir =") {
+                    "target_dir = \"../target\""
+                } else {
+                    line
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&site, config).unwrap();
+        fs::create_dir(root.join("work")).unwrap();
+        fs::create_dir(root.join("work/target")).unwrap();
+        pg_worker_core::executable_test_support::write_executable(
+            root.join("bin/df"),
+            r#"#!/bin/sh
+for dir do :; done
+printf '%s\n' "${dir#"$HOME/"}" >> "$HOME/volume-reads"
+case "$dir" in
+  "$HOME/work/target")
+    if [ -f "$HOME/allow-target" ]; then free=83886080; else free=0; fi ;;
+  *) free=83886080 ;;
+esac
+printf 'device 100 10 %s 1%% /\n' "$free"
+"#,
+        );
+        let result = world.run(&[
+            "--host",
+            host,
+            world.local().to_str().unwrap(),
+            "echo unexpected",
+        ]);
+        assert!(!result.status.success(), "{host}: {result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("cargo disk"),
+            "{host}: {result:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("volume-reads")).unwrap(),
+            "work\nwork/target\n"
+        );
+        assert_eq!(fs::read_dir(root.join("work")).unwrap().count(), 1);
+        fs::write(root.join("allow-target"), "").unwrap();
+        let started = world.run(&[
+            "--host",
+            host,
+            world.local().to_str().unwrap(),
+            "echo $CARGO_TARGET_DIR",
+        ]);
+        assert!(started.status.success(), "{started:?}");
+        assert!(
+            String::from_utf8_lossy(&started.stdout)
+                .contains(root.join("work/target").to_str().unwrap()),
+            "{started:?}"
+        );
     }
 }
