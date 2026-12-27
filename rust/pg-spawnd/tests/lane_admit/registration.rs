@@ -88,6 +88,60 @@ fn invalid_registration_does_not_touch_state() {
     assert_eq!(std::fs::read_dir(state.path()).unwrap().count(), 0);
 }
 
+/// A wedged Git child cannot hold a direct registration past its admission deadline.
+#[test]
+fn direct_registration_times_out_a_hanging_git_read() {
+    let state = tempfile::tempdir().unwrap();
+    let repo = pg_worker_core::git_test_support::main_checkout();
+    pg_worker_core::executable_test_support::write_ready_script(
+        state.path(),
+        "git",
+        r#"#!/bin/sh
+for arg do
+    if [ "$arg" = symbolic-ref ]; then
+        touch "$FIXTURE_ENTERED"
+        exec sleep 90
+    fi
+done
+exec "$FIXTURE_GIT" "$@"
+"#,
+    );
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let git = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|path| pg_worker_core::test_process::executable(path))
+        .unwrap();
+    let paths = std::env::join_paths(
+        std::iter::once(state.path().to_owned()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    let entered = state.path().join("entered");
+    let mut input = tempfile::tempfile().unwrap();
+    write!(
+        input,
+        "{}",
+        json!({"card":{"repo":repo.path()},"prompt":"Plan item: demo:ONE",
+        "launch":{"record":{"run_id":"run-timeout"},"places":1}})
+    )
+    .unwrap();
+    std::io::Seek::rewind(&mut input).unwrap();
+    let output = pg_worker_core::host_command::capture_with_stdin(
+        local_lane_environment(&mut Command::new(binary::spawnd()))
+            .args(["lane-admit", "--state"])
+            .arg(state.path())
+            .env("PATH", paths)
+            .env("FIXTURE_GIT", git)
+            .env("FIXTURE_ENTERED", &entered)
+            .stdin(input),
+        std::time::Instant::now() + Duration::from_secs(70),
+    );
+    assert!(entered.exists());
+    let output = output.expect("registration exceeded its 60-second deadline");
+    assert!(!output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("writer admission timed out"));
+    assert!(!state.path().join("runs/run-timeout/record.json").exists());
+}
+
 /// A failed supervisor start settles the Rust registration before another writer can take its place.
 #[test]
 fn a_failed_start_returns_the_registered_place() {

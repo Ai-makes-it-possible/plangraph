@@ -57,10 +57,11 @@ fn commit_gate_names_unknown_keys_and_accepts_known_keys_from_both_sources() {
             "commit",
             "--allow-empty",
             "-qm",
-            "unknown\n\nPlan-Item: demo:MISSING\nPlan-Item-Part: demo:UNLISTED",
+            "unknown\n\nPlan-Item: demo:KNOWN\nPlan-Item= demo:MISSING\nPlan-Item-Part= demo:UNLISTED",
         ],
     );
     let unknown = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["config", "trailer.separators", ":="]);
     for exported in [false, true] {
         let result = check(&known, exported);
         assert!(result.status.success(), "{result:?}");

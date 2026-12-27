@@ -52,6 +52,7 @@ fn violations(base: &str, head: &str, known: &BTreeSet<String>) -> Result<Vec<St
         let Some(sha) = lines.next() else { continue };
         for line in lines {
             let Some((trailer, key)) = pg_worker_core::writer_publish::plan_item_trailer(line)
+                .map_err(|error| format!("{sha}: {error}"))?
             else {
                 continue;
             };

@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -85,10 +85,46 @@ fn invoke(
     let (code, bytes, diagnostic) =
         crate::adapter::run_command_input(command, Duration::from_secs(timeout), input.as_deref())
             .map_err(|error| format!("{label}: {}", error.into_error_data().message))?;
+    decode_response(code, &bytes, &diagnostic, label)
+}
+
+/// Read a Keeper CLI reply with the operation cap and an optional launch deadline.
+fn invoke_keeper(
+    mut command: Command,
+    timeout: u64,
+    deadline: Option<Instant>,
+    label: &str,
+) -> Result<(i32, Value), String> {
+    let Some(end) = deadline else {
+        return invoke(command, timeout, None, label);
+    };
+    let end = end.min(Instant::now() + Duration::from_secs(timeout));
+    command.stdin(std::process::Stdio::null());
+    let output = pg_worker_core::host_command::capture_with_environment_limit_until(
+        &mut command,
+        end,
+        4 * 1024 * 1024,
+    )
+    .map_err(|error| format!("{label}: {error}"))?;
+    decode_response(
+        output.status.code().unwrap_or(-1),
+        &output.stdout,
+        &pg_worker_core::redact::redact(String::from_utf8_lossy(&output.stderr).trim()),
+        label,
+    )
+}
+
+/// Decode the Keeper or provider response without dropping the refusal diagnostic.
+fn decode_response(
+    code: i32,
+    bytes: &[u8],
+    diagnostic: &str,
+    label: &str,
+) -> Result<(i32, Value), String> {
     if bytes.len() >= 4 * 1024 * 1024 {
         return Err(format!("{label}: response exceeds the record limit"));
     }
-    let value = serde_json::from_slice(&bytes)
+    let value = serde_json::from_slice(bytes)
         .map_err(|_| format!("{label}: invalid JSON response (exit {code}): {diagnostic}"))?;
     Ok((code, value))
 }
@@ -170,7 +206,8 @@ impl Services {
         &self,
         items: &[String],
         attempts: &Path,
-        timeout: u64,
+        deadline: Instant,
+        rollback_deadline: Instant,
     ) -> Result<Vec<Grant>, String> {
         let attempt = claim_attempt(attempts)?;
         let mut command = self.keeper("claim-batch");
@@ -178,7 +215,7 @@ impl Services {
             "PG_IDEMPOTENCY_KEY",
             key(&format!("{}:claim:{attempt}", self.batch)),
         );
-        let (code, answer) = invoke(command, timeout, None, "claim-batch")
+        let (code, answer) = invoke_keeper(command, 45, Some(deadline), "claim-batch")
             .map_err(|reason| format!("{reason}; claim outcome unknown, retaining request key"))?;
         if !matches!(code, 0 | 2) {
             return Err(format!("claim-batch: outcome unknown (exit {code})"));
@@ -204,13 +241,13 @@ impl Services {
             }
         }
         if refused {
-            self.retire_claim(attempts, &grants)?;
+            self.retire_claim(attempts, &grants, rollback_deadline)?;
             if let Some((_, item)) = rows
                 .iter()
                 .zip(items)
                 .find(|(row, _)| pg_spawnd::lane_claim::is_claim_collision(row))
             {
-                return Err(self.claim_collision(item));
+                return Err(self.claim_collision(item, rollback_deadline));
             }
             let reason = rows
                 .iter()
@@ -224,9 +261,14 @@ impl Services {
     }
 
     /// Finish an attempt only after all acknowledged epochs are released.
-    pub(super) fn retire_claim(&self, attempts: &Path, grants: &[Grant]) -> Result<(), String> {
+    pub(super) fn retire_claim(
+        &self,
+        attempts: &Path,
+        grants: &[Grant],
+        deadline: Instant,
+    ) -> Result<(), String> {
         for grant in grants {
-            self.release(grant)?;
+            self.release(grant, Some(deadline))?;
         }
         let next = claim_attempt(attempts)?
             .checked_add(1)
@@ -236,10 +278,10 @@ impl Services {
     }
 
     /// Read the holder when another launcher won between the lane check and the claim.
-    fn claim_collision(&self, item: &str) -> String {
+    fn claim_collision(&self, item: &str, deadline: Instant) -> String {
         let mut show = self.keeper("show");
         show.arg(item);
-        let holder = match invoke(show, 15, None, "show live claim") {
+        let holder = match invoke_keeper(show, 15, Some(deadline), "show live claim") {
             Ok((0, row)) if row["key"] == item && row["state"] == "claimed" => row,
             _ => Value::Null,
         };
@@ -249,17 +291,18 @@ impl Services {
         )
     }
 
-    pub(super) fn release(&self, grant: &Grant) -> Result<(), String> {
+    /// Return one fenced epoch and confirm a release that did not report success.
+    pub(super) fn release(&self, grant: &Grant, deadline: Option<Instant>) -> Result<(), String> {
         let mut command = self.keeper("release");
         command
             .arg(&grant.key)
             .env("PG_EPOCH", grant.epoch.to_string());
-        if invoke(command, 120, None, "release").is_ok_and(|(code, _)| code == 0) {
+        if invoke_keeper(command, 120, deadline, "release").is_ok_and(|(code, _)| code == 0) {
             return Ok(());
         }
         let mut show = self.keeper("show");
         show.arg(&grant.key);
-        let (code, item) = invoke(show, 120, None, "show live claim")?;
+        let (code, item) = invoke_keeper(show, 120, deadline, "show live claim")?;
         if code == 0
             && item["key"] == grant.key
             && item["epoch"].as_u64().is_some_and(|epoch| {

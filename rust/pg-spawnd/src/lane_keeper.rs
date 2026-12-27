@@ -6,14 +6,15 @@ use crate::{
     lane_claim::{holder, leased, Call, Verb},
     lane_guard::{refuse_held, Lane, Refusal},
 };
+use pg_worker_core::host_command;
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
     fs,
-    io::Write,
+    io::{Seek, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -63,14 +64,31 @@ pub fn admit(
     override_reason: Option<&str>,
     presented: &BTreeMap<String, u64>,
 ) -> Result<bool, Refusal> {
+    admit_before(
+        keys,
+        repo,
+        override_reason,
+        presented,
+        Instant::now() + Duration::from_secs(60),
+    )
+}
+
+/// Read branch and Keeper state without spending time beyond the launch deadline.
+pub fn admit_before(
+    keys: &[String],
+    repo: Option<&Path>,
+    override_reason: Option<&str>,
+    presented: &BTreeMap<String, u64>,
+    deadline: Instant,
+) -> Result<bool, Refusal> {
     if keys.is_empty() {
         return Ok(false);
     }
-    let Some(fetch) = from_env() else {
+    let Some(fetch) = from_env(deadline) else {
         eprintln!("lane guard: local-only (PG_URL unset)");
         return Ok(false);
     };
-    let own = repo.and_then(current_branch);
+    let own = repo.and_then(|repo| current_branch(repo, deadline));
     let override_requested = override_reason.is_some_and(|reason| !reason.trim().is_empty());
     match lanes(&fetch, keys, own.as_deref(), override_requested, presented) {
         Err(refusal) if override_requested && refusal.code == "lane_collision" => {
@@ -82,13 +100,18 @@ pub fn admit(
 }
 
 /// Only the branch checked out in the launch repository is the writer's own lane.
-pub(crate) fn current_branch(repo: &Path) -> Option<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .output()
-        .ok()?;
+pub(crate) fn current_branch(repo: &Path, deadline: Instant) -> Option<String> {
+    let output = host_command::capture_before(
+        Command::new("git").arg("-C").arg(repo).args([
+            "symbolic-ref",
+            "--quiet",
+            "--short",
+            "HEAD",
+        ]),
+        Duration::from_secs(60),
+        Some(deadline),
+    )
+    .ok()?;
     output
         .status
         .success()
@@ -159,17 +182,18 @@ impl Login {
 }
 
 /// Reads of `show` within one admission.
-fn from_env() -> Option<Fetch> {
+fn from_env(deadline: Instant) -> Option<Fetch> {
     let login = Login::from_env()?;
     // Leave time for local admission and process overhead within the caller's 60-second limit.
-    let deadline = Instant::now() + Duration::from_secs(45);
+    let deadline = deadline.min(Instant::now() + Duration::from_secs(45));
     Some(Box::new(move |key| {
         let (url, token_file) = login.parts()?;
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining < Duration::from_millis(1) {
-            return Err("keeper lane admission deadline reached".into());
-        }
-        show(url, token_file, key, remaining.min(Duration::from_secs(15)))
+        show(
+            url,
+            token_file,
+            key,
+            deadline.min(Instant::now() + Duration::from_secs(15)),
+        )
     }))
 }
 
@@ -178,7 +202,7 @@ pub fn login() -> Option<Call> {
     let login = Login::from_env()?;
     Some(Arc::new(move |verb| {
         let (url, token_file) = login.parts()?;
-        let timeout = Duration::from_secs(15);
+        let timeout = Instant::now() + Duration::from_secs(15);
         match verb {
             Verb::Show(key) => show(url, token_file, key, timeout),
             Verb::Claim(key) => post(url, token_file, "claim", &json!({"key":key}), timeout),
@@ -195,7 +219,7 @@ pub fn login() -> Option<Call> {
 
 /// Read current claim identities and item update timestamps from the Keeper snapshot.
 #[cfg(target_os = "linux")]
-pub fn claim_snapshot() -> Result<Value, String> {
+pub fn claim_snapshot(deadline: Instant) -> Result<Value, String> {
     let login = Login::from_env().ok_or("PG_URL is required for claim admission")?;
     let (url, token_file) = login.parts()?;
     let target = format!("{}/v1/snapshot", url.trim_end_matches('/'));
@@ -217,12 +241,12 @@ pub fn claim_snapshot() -> Result<Value, String> {
         token_file,
         &args,
         "the claim snapshot",
-        Duration::from_secs(15),
+        deadline.min(Instant::now() + Duration::from_secs(15)),
     )
 }
 
 /// Read the existing show endpoint.
-fn show(url: &str, token_file: &OsStr, key: &str, timeout: Duration) -> Result<Value, String> {
+fn show(url: &str, token_file: &OsStr, key: &str, deadline: Instant) -> Result<Value, String> {
     let key_field = format!("key={key}");
     let target = format!("{}/v1/show", url.trim_end_matches('/'));
     let args = [
@@ -235,7 +259,7 @@ fn show(url: &str, token_file: &OsStr, key: &str, timeout: Duration) -> Result<V
         "--",
         &target,
     ];
-    request(token_file, &args, key, timeout)
+    request(token_file, &args, key, deadline)
 }
 
 /// Send one claim write. A refusal is a JSON answer too (`error`, `msg`), so the HTTP status
@@ -245,7 +269,7 @@ fn post(
     token_file: &OsStr,
     verb: &str,
     body: &Value,
-    timeout: Duration,
+    deadline: Instant,
 ) -> Result<Value, String> {
     let body_text = body.to_string();
     let target = format!("{}/v1/{verb}?fmt=json", url.trim_end_matches('/'));
@@ -258,7 +282,7 @@ fn post(
         &target,
     ];
     let key = body["key"].as_str().unwrap_or_default();
-    request(token_file, &args, key, timeout)
+    request(token_file, &args, key, deadline)
 }
 
 /// Run one curl request with the authorization header carried on stdin.
@@ -266,7 +290,7 @@ fn request(
     token_file: &OsStr,
     args: &[&str],
     key: &str,
-    timeout: Duration,
+    deadline: Instant,
 ) -> Result<Value, String> {
     let token = fs::read_to_string(token_file).map_err(|_| "keeper token file unreadable")?;
     let token = token.trim();
@@ -277,7 +301,16 @@ fn request(
     {
         return Err("invalid keeper token".into());
     }
-    let mut child = Command::new("curl")
+    let mut stdin = tempfile::tempfile().map_err(|_| "keeper request failed")?;
+    writeln!(stdin, "header = \"Authorization: Bearer {token}\"")
+        .and_then(|()| stdin.rewind())
+        .map_err(|_| "keeper request failed")?;
+    let timeout = deadline.saturating_duration_since(Instant::now());
+    if timeout < Duration::from_millis(1) {
+        return Err(format!("keeper request timed out for {key}"));
+    }
+    let mut command = Command::new("curl");
+    command
         .args([
             "-q",
             "--silent",
@@ -290,20 +323,18 @@ fn request(
             "-",
         ])
         .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "cannot execute curl")?;
-    child
-        .stdin
-        .take()
-        .ok_or("curl stdin unavailable")?
-        .write_all(format!("header = \"Authorization: Bearer {token}\"\n").as_bytes())
-        .map_err(|_| "keeper request failed")?;
-    let out = child
-        .wait_with_output()
-        .map_err(|_| "keeper request failed")?;
+        .stdin(stdin);
+    let out = host_command::capture_until(
+        &mut command,
+        Some((deadline, deadline)),
+        &mut false,
+        false,
+        Ok,
+    )
+    .map_err(|error| format!("keeper request for {key}: {error}"))?;
+    if out.status.code() == Some(28) {
+        return Err(format!("keeper request timed out for {key}"));
+    }
     if !out.status.success() {
         return Err(format!("keeper unreachable for {key}"));
     }

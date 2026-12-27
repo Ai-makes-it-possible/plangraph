@@ -6,16 +6,27 @@ use crate::{
     placement::{parameter, Args},
 };
 use pg_worker_core::test_postgres::{
-    local_status, request_bit, request_repo, Requirements, Status, UNAVAILABLE,
+    local_status_before, request_bit, request_repo, Requirements, Status, UNAVAILABLE,
 };
+#[cfg(target_os = "linux")]
+pub(crate) use registration::START_FAILED;
 use serde_json::Value;
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 const USAGE: &str = "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin)";
 pub(crate) const NO_WRITER_PLACE: &str = "no_writer_place:";
+const DIRECT_LIMIT: Duration = Duration::from_secs(60);
+
+/// The batch's work cutoff leaves time to return acquired epochs before the hard limit.
+#[derive(Clone, Copy)]
+pub(crate) struct AdmissionDeadline {
+    pub(crate) work: Instant,
+    pub(crate) end: Instant,
+}
 /// The refusal reasons of the lane guard, as they open a refusal message.
 const REASONS: [&str; 5] = [
     "lane_unreadable",
@@ -49,7 +60,7 @@ fn execute_with(
     args: &[String],
     mut input: impl Read,
     out: &mut dyn Write,
-    admit: impl FnOnce(&Path, &Args) -> Result<Args, ToolError>,
+    admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
 ) -> Result<(), String> {
     let [flag, state] = args else {
         return Err(USAGE.into());
@@ -97,7 +108,8 @@ fn execute_with(
         launch.extend(args.clone());
         registration::register(&state, &Value::Object(launch), &args, admit)?
     } else {
-        admit(&state, &args).map_err(admission_message)?["card"].clone()
+        admit(&state, &args, Instant::now() + DIRECT_LIMIT).map_err(admission_message)?["card"]
+            .clone()
     };
     writeln!(out, "{result}").map_err(|error| error.to_string())
 }
@@ -106,13 +118,14 @@ fn execute_with(
 fn admit_card(
     state: &Path,
     args: &Args,
-    admit: impl FnOnce(&Path, &Args) -> Result<Args, ToolError>,
+    deadline: AdmissionDeadline,
+    admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
 ) -> Result<Args, String> {
     #[cfg(target_os = "linux")]
     if args["card"]["batch_steps"].is_object() {
-        return crate::native_writer_host::admit_batch_launch_claim(state, args, admit);
+        return crate::native_writer_host::admit_batch_launch_claim(state, args, deadline, admit);
     }
-    admit(state, args).map_err(admission_message)
+    admit(state, args, deadline.work).map_err(admission_message)
 }
 
 /// Render an admission refusal without the CLI error envelope.
@@ -122,10 +135,10 @@ pub(super) fn admission_message(error: ToolError) -> String {
 
 /// Refuse a held item with the visible run or Keeper claim. A run whose liveness cannot be
 /// decided refuses with `lane_unreadable`. The admitted keys and mark replace caller values.
-pub(crate) fn admit_lane(state: &Path, args: &Args) -> Result<Args, ToolError> {
-    admit_with(state, args, |keys, repo, reason| {
+pub(crate) fn admit_lane(state: &Path, args: &Args, deadline: Instant) -> Result<Args, ToolError> {
+    admit_with(state, args, deadline, |keys, repo, reason| {
         let presented = pg_spawnd::lane_claim::presented(&args["card"]["claim_epochs"])?;
-        pg_spawnd::lane_keeper::admit(keys, repo, reason, &presented)
+        pg_spawnd::lane_keeper::admit_before(keys, repo, reason, &presented, deadline)
     })
 }
 
@@ -133,6 +146,7 @@ pub(crate) fn admit_lane(state: &Path, args: &Args) -> Result<Args, ToolError> {
 fn admit_with(
     state: &Path,
     args: &Args,
+    deadline: Instant,
     keeper: impl FnOnce(
         &[String],
         Option<&Path>,
@@ -152,7 +166,9 @@ fn admit_with(
         ));
     }
     let repo = request_repo(card).map_err(parameter)?;
-    check_postgres_fixture(repo, card, &keys, local_status)?;
+    check_postgres_fixture(repo, card, &keys, deadline, |project| {
+        local_status_before(project, Some(deadline))
+    })?;
     let reason = card
         .get("lane_override_reason")
         .map(|value| {
@@ -161,12 +177,13 @@ fn admit_with(
                 .ok_or_else(|| parameter("lane override requires a nonblank single-line reason"))
         })
         .transpose()?;
-    let override_used = pg_spawnd::lane_launch::check_writer_lanes(
+    let override_used = pg_spawnd::lane_launch::check_writer_lanes_before(
         state,
         repo,
         card["push_ref"].as_str(),
         &keys,
         reason,
+        deadline,
         keeper,
     )
     .map_err(|refusal| match refusal.code {
@@ -201,12 +218,13 @@ fn check_postgres_fixture(
     repo: Option<&Path>,
     card: &Value,
     keys: &[String],
+    deadline: Instant,
     probe: impl FnOnce(&Path) -> Status,
 ) -> Result<(), ToolError> {
     let explicit = request_bit(card).map_err(parameter)?;
     let repo = repo.unwrap_or(Path::new("."));
     let specs = (!keys.is_empty())
-        .then(|| Requirements::new(repo))
+        .then(|| Requirements::new_before(repo, Some(deadline)))
         .transpose()
         .map_err(parameter)?;
     let pinned = specs
@@ -220,10 +238,14 @@ fn check_postgres_fixture(
         let project = if let Some(specs) = &specs {
             specs.repo()
         } else {
-            checkout = Requirements::checkout_root(repo).map_err(parameter)?;
+            checkout =
+                Requirements::checkout_root_before(repo, Some(deadline)).map_err(parameter)?;
             &checkout
         };
         let status = probe(project);
+        if Instant::now() >= deadline {
+            return Err(parameter(pg_spawnd::lane_launch::ADMISSION_TIMEOUT));
+        }
         if status != Status::Present {
             #[cfg(target_os = "linux")]
             let detected_host = pg_spawnd::session::local_hostname;
@@ -251,7 +273,9 @@ fn check_postgres_fixture(
 /// Admit against fixture run records and a Keeper response with no open lanes.
 #[cfg(test)]
 pub(crate) fn admit_fixture(state: &Path, args: &Args) -> Result<Args, ToolError> {
-    admit_with(state, args, |_, _, _| Ok(false))
+    admit_with(state, args, Instant::now() + DIRECT_LIMIT, |_, _, _| {
+        Ok(false)
+    })
 }
 
 #[cfg(test)]

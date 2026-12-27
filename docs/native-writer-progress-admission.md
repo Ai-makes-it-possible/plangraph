@@ -13,6 +13,8 @@ brief. If both lack an item, it refuses the launch even when the spawning proces
 has `PLANGRAPH_SPAWN_ITEM` set.
 Placed batches record each item's revision from the live Keeper snapshot's
 `updated_at` after verifying the claimant, epoch and lease in that snapshot.
+Each batch admission records which epochs the launcher acquired. Failed
+startup and recovery of an unpublished registration preserve caller epochs.
 
 The first batch launch defaults to `round_cause: initial` and holds the ledger
 while it runs. Numbered fixes start at 1 and share one sequence across causes.

@@ -66,6 +66,9 @@ pub struct Pick {
 pub struct Admission {
     pub claimant: String,
     pub epochs: BTreeMap<String, u64>,
+    /// Keys whose recorded epochs this launch acquired. Older receipts prove no ownership.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_claimed: Option<BTreeSet<String>>,
     pub computer: String,
     pub branch: String,
     pub base_commit: String,
@@ -90,6 +93,10 @@ impl Step for Admission {
                 .as_ref()
                 .is_none_or(|head| head == &self.base_commit)
             && self.epochs.len() == common.items.len()
+            && self
+                .launch_claimed
+                .as_ref()
+                .is_none_or(|keys| keys.iter().all(|key| self.epochs.contains_key(key)))
             && common
                 .items
                 .iter()

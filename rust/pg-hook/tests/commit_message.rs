@@ -625,6 +625,8 @@ fn writer_partial_trailer_requires_an_assigned_item() {
     let attempt = |trailer: &str| {
         pg_worker_core::git_test_support::command(root)
             .args([
+                "-c",
+                "trailer.separators==",
                 "commit",
                 "--allow-empty",
                 "-m",

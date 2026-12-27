@@ -5,7 +5,11 @@
 
 use crate::lane_guard::{Lane, LaneSource};
 use pg_worker_core::host_command;
-use std::{path::Path, process::Command, time::Duration};
+use std::{
+    path::Path,
+    process::Command,
+    time::{Duration, Instant},
+};
 
 /// The longest one listing of the remote refs may take.
 const GIT_LIMIT: Duration = Duration::from_secs(10);
@@ -17,13 +21,14 @@ pub(crate) struct WithBranches<'a> {
     pub repo: Option<&'a Path>,
     /// The full ref the launch pushes to, which never holds its own launch.
     pub push_ref: Option<&'a str>,
+    pub deadline: Instant,
 }
 
 impl LaneSource for WithBranches<'_> {
     fn lanes(&self, keys: &[String]) -> Vec<Lane> {
         let mut lanes = self.runs.lanes(keys);
         if let Some(repo) = self.repo {
-            lanes.extend(branch_lanes(repo, self.push_ref, keys));
+            lanes.extend(branch_lanes(repo, self.push_ref, keys, self.deadline));
         }
         lanes
     }
@@ -47,7 +52,12 @@ fn holds(branch: &[String], key: &str) -> bool {
 
 /// One lane for each remote branch, not merged into `origin/main`, that holds some of `keys`.
 /// The branch checked out in `repo` and the branch of `push_ref` are the launch's own.
-fn branch_lanes(repo: &Path, push_ref: Option<&str>, keys: &[String]) -> Vec<Lane> {
+fn branch_lanes(
+    repo: &Path,
+    push_ref: Option<&str>,
+    keys: &[String],
+    deadline: Instant,
+) -> Vec<Lane> {
     let mut command = Command::new("git");
     command.arg("-C").arg(repo).args([
         "for-each-ref",
@@ -55,12 +65,12 @@ fn branch_lanes(repo: &Path, push_ref: Option<&str>, keys: &[String]) -> Vec<Lan
         "--format=%(refname)",
         "refs/remotes",
     ]);
-    let listed = host_command::capture(&mut command, GIT_LIMIT);
+    let listed = host_command::capture_before(&mut command, GIT_LIMIT, Some(deadline));
     let Some(output) = listed.ok().filter(|output| output.status.success()) else {
         return Vec::new();
     };
     let own = [
-        crate::lane_keeper::current_branch(repo),
+        crate::lane_keeper::current_branch(repo, deadline),
         push_ref
             .and_then(|name| name.strip_prefix("refs/heads/"))
             .map(str::to_owned),

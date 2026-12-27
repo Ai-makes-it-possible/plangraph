@@ -281,9 +281,17 @@ except Exception as exc:
 "#,
     )
     .unwrap();
+    // The launch resolves and probes Codex before it asks for the lane: a host without it works too.
+    let tools = state.join("tools");
+    fs::create_dir(&tools).unwrap();
+    pg_worker_core::executable_test_support::write_private_executable(
+        tools.join("codex"),
+        "#!/bin/sh\nexit 0\n",
+    );
     let python = test_python::command();
     let script = format!(
-        "#!/bin/sh\nPYTHONPATH='{}' NATIVE_BINARY='{}' exec '{}' '{}/adapter.py' \"$@\"\n",
+        "#!/bin/sh\nPATH='{}':\"$PATH\" PYTHONPATH='{}' NATIVE_BINARY='{}' exec '{}' '{}/adapter.py' \"$@\"\n",
+        tools.display(),
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../src")
             .display(),

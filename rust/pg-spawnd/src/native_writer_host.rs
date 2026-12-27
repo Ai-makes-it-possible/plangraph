@@ -297,6 +297,8 @@ impl Host {
             lines = json!(total);
             if record["exit_code"] == 0 {
                 let trailers = self.git(&[
+                    "-c",
+                    pg_worker_core::writer_publish::TRAILER_SEPARATOR_CONFIG,
                     "log",
                     "--no-merges",
                     "--format=%(trailers:key=Plan-Item,valueonly)",

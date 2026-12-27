@@ -29,7 +29,11 @@ After the sandbox probe, the launcher calls Rust on a worker thread. Rust
 replays a saved registration before admission, then checks the lane and claims
 the batch under its own lock. Under the host lock it checks for replay again,
 counts places using the admitted roster, and publishes the supervisor request
-and journaled run record. A failed registration returns the epochs it acquired.
+and journaled run record. A failed registration or supervisor start returns
+only the epochs the launch acquired. Recovery uses the same saved ownership.
+Direct registration has a 60-second limit. Batch registration has an 11-minute
+limit, including the existing claim retry window of up to 10 minutes and time
+for rollback. Its Git and Keeper calls share the registration deadline.
 The first receipt includes the session recipient and wait command. Its branches,
 paths and commit identities remain exact while credentials are masked.
 The `lane-admit` verb receives registration in a `launch` object and returns a
