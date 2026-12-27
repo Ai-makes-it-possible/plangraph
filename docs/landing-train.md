@@ -212,11 +212,11 @@ Run the installed `plangraph land-train go-publish` with the train's verify
 arguments, `--pr`, `--ci-run`, `--attempt`, `--data-repo`, `--accept-dir`,
 `--item` and `--review-run`. The publisher checks the frozen READY receipts,
 the open item keys, the accepted delta, and the exact full CI attempt from
-live sources. It prints the proposed row by default. With `--apply yes`, it
-publishes a row-only PR to the protected decisions branch, checks for evidence
-changes before merging the row, and confirms the exact row on decisions main.
-On retry it reuses an active row. The Keeper source refuses a retired publication
-receipt even when the append returns the original decision ID.
+live sources. With the log source, reads of protected main and of pending or stale row
+branches use the caller's noninteractive Git login and a 60-second deadline per call.
+By default it prints the proposed row. With `--apply yes`, it opens a row-only PR,
+rechecks evidence before merging, and confirms the exact row on decisions main.
+A retry reuses an active row. The Keeper source refuses retired receipts even on replay.
 
 The row carries the repository, PR, effective base, head, tree, manifest
 digest, CI run and attempt. The verifier refuses a computed row when any of

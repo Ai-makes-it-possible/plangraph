@@ -14,7 +14,7 @@ pub(super) fn close(
 ) -> Result<(), String> {
     let pr = evidence.pr;
     let git_repo = &f.data_repo;
-    let listing = git::out(
+    let listing = data_origin(
         git_repo,
         &[
             "ls-remote",
@@ -23,6 +23,7 @@ pub(super) fn close(
             &format!("refs/heads/land/computed-d*-go-{pr}"),
             &format!("refs/heads/land/computed-d*-go-{pr}-*"),
         ],
+        DATA_GIT_TIMEOUT,
     )?;
     for line in listing.lines() {
         let Some((head, reference)) = line.split_once('\t') else {
@@ -42,7 +43,11 @@ pub(super) fn close(
         else {
             continue;
         };
-        git::out(git_repo, &["fetch", "--quiet", "origin", head])?;
+        data_origin(
+            git_repo,
+            &["fetch", "--quiet", "origin", head],
+            DATA_GIT_TIMEOUT,
+        )?;
         let Some(parent) = row_fork(git_repo, tip, head)?.filter(|parent| parent != tip) else {
             continue;
         };
