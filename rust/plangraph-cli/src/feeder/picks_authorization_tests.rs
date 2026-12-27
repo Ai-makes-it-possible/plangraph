@@ -1,17 +1,19 @@
 use super::*;
 
-/// A definitely unsent attempt does not authorize the next start.
-#[test]
-fn retry_has_its_own_authorization() {
-    let state = tempfile::tempdir().unwrap();
-    let at = 1_800_000_000;
+/// Build a stored pick with a matching immutable input.
+fn fixture_pick(id: &str, at: i64) -> Saved {
     let created = now(at).unwrap();
-    let mut saved = Saved {
+    let input = Input {
+        card: json!({}),
+        brief: String::new(),
+    };
+    let (card_digest, brief_digest) = input.digests();
+    Saved {
         receipt: Receipt {
             common: Common {
                 schema: chain_record::SCHEMA,
-                batch_id: "run-pick".into(),
-                writer_run_id: "run-pick".into(),
+                batch_id: id.into(),
+                writer_run_id: id.into(),
                 repository: "demo/project".into(),
                 items: vec![Item {
                     key: "demo:ONE".into(),
@@ -24,8 +26,8 @@ fn retry_has_its_own_authorization() {
             },
             detail: Pick {
                 wish: json!("WISH-TRIAL"),
-                card_digest: String::new(),
-                brief_digest: String::new(),
+                card_digest,
+                brief_digest,
                 created,
                 expires: created + Duration::hours(1),
                 start_given_by: String::new(),
@@ -34,11 +36,16 @@ fn retry_has_its_own_authorization() {
                 previous_unstarted_run: None,
             },
         },
-        input: Input {
-            card: json!({}),
-            brief: String::new(),
-        },
-    };
+        input,
+    }
+}
+
+/// A definitely unsent attempt does not authorize the next start.
+#[test]
+fn retry_has_its_own_authorization() {
+    let state = tempfile::tempdir().unwrap();
+    let at = 1_800_000_000;
+    let mut saved = fixture_pick("run-pick", at);
     write_receipt(state.path(), &saved.receipt).unwrap();
     let steps = json!({"batch_key":"run-pick"});
     saved
@@ -51,4 +58,34 @@ fn retry_has_its_own_authorization() {
     let receipt = saved.record_for_run("run-writer");
     assert_eq!(receipt.detail.start_given_by, "second-giver");
     assert_eq!(receipt.common.time, now(at + 2).unwrap());
+}
+
+/// Only an active pick bars a forwarded dispatch for another ID.
+#[test]
+fn current_pick_requires_live_unsettled_state() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path();
+    let pointer = state.join(CURRENT);
+    let at = Utc::now().timestamp();
+    let write_waiting = |saved: &Saved| {
+        write_receipt(state, &saved.receipt).unwrap();
+        write_json(&file(state, saved.id(), INPUT).unwrap(), &saved.input).unwrap();
+        write_json(&pointer, &saved.id()).unwrap();
+    };
+    write_waiting(&fixture_pick("run-expired", at - 3601));
+    assert!(!has_current_pick(state).unwrap());
+
+    let mut saved = fixture_pick("run-current", at - 1);
+    write_waiting(&saved);
+    assert!(has_current_pick(state).unwrap());
+    saved.begin(state, "fixture-giver", at, &json!({})).unwrap();
+    assert!(has_current_pick(state).unwrap());
+    saved.link(state, "run-writer", "fixture-owner").unwrap();
+    assert!(!has_current_pick(state).unwrap());
+
+    fs::write(&pointer, b"invalid json").unwrap();
+    assert_eq!(
+        has_current_pick(state).unwrap_err(),
+        "waiting pick unreadable"
+    );
 }

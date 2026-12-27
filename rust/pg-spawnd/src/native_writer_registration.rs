@@ -6,12 +6,15 @@ use crate::{
     placement::Args,
 };
 use pg_spawnd::lane_launch::ADMISSION_TIMEOUT;
-use pg_worker_core::run::{
-    chain_record::{Pick, Receipt},
-    lifecycle,
-    record::run_dir,
-    record_file::{read_json, ReadError},
-    record_io::{atomic_write_private, ensure_private_dir},
+use pg_worker_core::{
+    run::{
+        chain_record::{Pick, Receipt},
+        lifecycle,
+        record::run_dir,
+        record_file::{read_json, ReadError},
+        record_io::{atomic_write_private, ensure_private_dir},
+    },
+    workspace_resolver::is_placement_branch,
 };
 use serde_json::{json, Value};
 use std::{
@@ -61,6 +64,10 @@ fn register_before(
     let card = &args["card"];
     let prompt = args["prompt"].as_str().ok_or("missing launch prompt")?;
     let pick = feeder_pick::request(card, prompt)?;
+    let verified = pick
+        .as_ref()
+        .map(|receipt| VerifiedPick::resolve(receipt, card, deadline.work))
+        .transpose()?;
     let batch = cfg!(target_os = "linux") && card["batch_steps"].is_object();
     if let Some(record) = replay(state, args, &request["record"]["run_id"], pick.as_ref())? {
         return Ok(response(record, false));
@@ -72,10 +79,6 @@ fn register_before(
         .as_str()
         .ok_or("missing launch run id")?;
     let directory = run_dir(state, run).map_err(|error| error.to_string())?;
-    let verified = pick
-        .as_ref()
-        .map(|receipt| VerifiedPick::resolve(receipt, card, deadline.work))
-        .transpose()?;
     let mut record = request["record"].clone();
     annotate_provenance(&mut record, deadline.work);
     ensure_private_dir(state).map_err(|error| error.to_string())?;
@@ -166,7 +169,7 @@ fn response(record: Value, start: bool) -> Value {
     })
 }
 
-/// A replay must identify a published launch, never an in-flight Keeper admission.
+/// Identify a published launch using the pick base verified before admission locks.
 fn replay(
     state: &Path,
     args: &Args,
@@ -184,10 +187,7 @@ fn replay(
                 if pick.is_some() {
                     let saved = read_json(&directory.join("native-request.json"))
                         .map_err(|_| "missing saved pick launch request")?;
-                    if ["repo", "base_ref"]
-                        .into_iter()
-                        .any(|key| saved["card"][key] != card[key])
-                    {
+                    if !same_checkout_base(&saved["card"], card, true) {
                         return Err(
                             "pick checkout or base ref differs from the saved launch".into()
                         );
@@ -215,7 +215,8 @@ fn replay(
     if saved["record"]["run_id"] != run
         || saved["prompt"] != prompt
         || saved["card"]["item_keys"] != json!(items)
-        || ["repo", "push_ref", "base_ref", "batch_id", "batch_steps"]
+        || !same_checkout_base(&saved["card"], card, pick.is_some())
+        || ["push_ref", "batch_id", "batch_steps"]
             .into_iter()
             .any(|key| saved["card"][key] != card[key])
     {
@@ -223,6 +224,17 @@ fn replay(
     }
     feeder_pick::check_replay(state, run, pick)?;
     Ok(Some(record))
+}
+
+/// A reforwarded pick can carry a new placement ref for the same verified checkout and pin.
+fn same_checkout_base(saved: &Value, card: &Value, picked: bool) -> bool {
+    saved["repo"] == card["repo"]
+        && (!picked || saved["batch_steps"]["base"] == card["batch_steps"]["base"])
+        && (saved["base_ref"] == card["base_ref"]
+            || (picked
+                && [saved, card]
+                    .into_iter()
+                    .all(|card| card["base_ref"].as_str().is_some_and(is_placement_branch))))
 }
 
 /// Publish the private supervisor request before exposing the admitted run to inventory readers.

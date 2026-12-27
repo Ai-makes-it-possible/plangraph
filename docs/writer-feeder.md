@@ -298,6 +298,9 @@ pick requires exactly one item, even when related items are ready.
 Admission matches the card to the feeder's stored dispatch on the sender and, on the receiving
 computer, verifies the carried pick's dispatch ID, digest, roster and step pins, a distinct sender
 host, and the placement branch at the pinned commit in the receiving checkout.
+A local active pick blocks unrelated forwarded dispatches. Once that pick expires or settles,
+the receiver can admit unrelated dispatches. Unreadable local pick state refuses admission.
+Each forwarded placement branch is checked again when the launcher reuses a registration.
 A session running under the same account can write the feeder state itself, so the one-item
 exception must be removed before the feeder starts by itself.
 Other batch cards require five to twenty items. A card with one to four items

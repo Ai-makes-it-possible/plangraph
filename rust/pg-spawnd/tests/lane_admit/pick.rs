@@ -222,6 +222,7 @@ exec /usr/bin/git "$@"
     let response = launch.register(RUN, &card).unwrap();
     assert_eq!(response["registration"][1], true);
     assert!(launch.state.path().join("base-resolved").is_file());
+    fs::remove_file(launch.state.path().join("git")).unwrap();
     let response = launch.register("run-retry", &card).unwrap();
     assert_eq!(response["registration"][1], false);
     card["base_ref"] = json!(pin);

@@ -159,6 +159,47 @@ pub(super) fn check_placed_pick(state: &Path, launch: &Value) {
     assert!(!state.join("claims").exists());
 }
 
+/// Repeating a transfer with a fresh placement branch reuses the owner's registration.
+#[test]
+fn reforwarded_pick_reuses_registered_run() {
+    let launch = Placed::new();
+    let pin = launch.card["batch_steps"]["base"].as_str().unwrap();
+    let first_ref = placement_ref();
+    let retry_ref = format!("refs/heads/plangraph-placement/{}", "b".repeat(32));
+    let point_at = |branch, commit| {
+        assert!(git_test_support::command(launch.repo.path())
+            .args(["update-ref", branch, commit])
+            .status()
+            .unwrap()
+            .success());
+    };
+    let mut card = launch.card.clone();
+    card["pick_sender_host"] = json!(HOST);
+    point_at(first_ref.as_str(), pin);
+    card["base_ref"] = json!(first_ref);
+    let first = launch.register(RUN, &card).unwrap();
+    assert_eq!(first["registration"][1], true);
+    point_at(retry_ref.as_str(), pin);
+    card["base_ref"] = json!(&retry_ref);
+    let retry = launch.register("run-retry", &card).unwrap();
+    assert_eq!(
+        retry["registration"],
+        json!([first["registration"][0], false])
+    );
+
+    assert!(git_test_support::command(launch.repo.path())
+        .args(["commit", "--allow-empty", "-qm", "another commit"])
+        .status()
+        .unwrap()
+        .success());
+    point_at(retry_ref.as_str(), "HEAD");
+    let error = launch.register("run-retry", &card).unwrap_err();
+    assert!(error.contains("resolves to a different commit"), "{error}");
+    let state = launch.state.path();
+    assert_eq!(fs::read_to_string(state.join("claims")).unwrap(), "claim\n");
+    assert!(!state.join("runs/run-retry/record.json").exists());
+}
+
 /// A stalled base lookup refuses registration before either lock or any Keeper claim.
 #[test]
 fn hanging_pick_base_ref_refuses_before_claim_and_registration() {

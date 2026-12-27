@@ -23,12 +23,15 @@ pub(super) fn state_path(home: &Path) -> std::path::PathBuf {
     home.join(".local/state/plangraph/feeder")
 }
 
-/// Identify a local trial feeder even if its current dispatch receipt is unavailable.
+/// Identify an unsettled local pick whose authorization window has not ended.
 pub(super) fn has_current_pick(state: &Path) -> Result<bool, String> {
-    state
-        .join(CURRENT)
-        .try_exists()
-        .map_err(|_| "waiting pick unreadable".into())
+    let Some(saved) = current(state)? else {
+        return Ok(false);
+    };
+    let settled = saved.answer(state)?.is_some();
+    Ok(!settled
+        && Utc::now() < saved.receipt.detail.expires
+        && !matches!(saved.receipt.common.state.as_str(), "expired" | "refused"))
 }
 
 pub(super) enum PickFailure {

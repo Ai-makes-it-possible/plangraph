@@ -41,7 +41,8 @@ Named feeder picks travel on the card as `chain_pick`, `pick_digest` and
 launcher resolves the base ref under its work deadline. The placed launcher
 checks that commit against the Keeper admission and uses the new run ID when
 it writes `chain/pick.json` before publishing the run. A replay compares the
-saved pick, authorization, checkout and base ref to the incoming values. The
+saved pick, authorization, checkout and pinned commit to the incoming values.
+A new placement branch at the same commit can recover the existing registration. The
 supplied brief stays bound to the pick digest. When the
 runner renders the writer's instructions, it uses the run owner's status file.
 The first receipt includes the session recipient and wait command. Its branches,
