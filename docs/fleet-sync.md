@@ -76,7 +76,7 @@ Check results are selected by completed/started (or status updated/created)
 timestamp, not API response order; equal-time conflicting results fail closed.
 
 `plangraph genconfig write --registry PATH` derives ps-hosts.json and overflow-hosts.json
-under `$XDG_CONFIG_HOME/plangraph` (default `~/.config/plangraph`). Remote state directories live in `hosts.json` and are omitted from both derived files. Each file is
+under `$XDG_CONFIG_HOME/plangraph` (default `~/.config/plangraph`). Each file is
 atomically replaced; the pair is not a transaction. `plangraph genconfig check` exits 1
 on semantic drift, including hand edits. Both print a one-line summary. In-memory callers
 can pass `--registry - --status-json` to read a JSON exit code on standard output.
