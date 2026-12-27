@@ -177,10 +177,15 @@ impl Sandbox {
         if !entries.iter().any(|host| host["name"] == local) {
             entries.push(json!({"name":local}));
         }
+        let ready_state = if home == "target" {
+            "target-xdg"
+        } else {
+            "xdg"
+        };
         let hosts: Vec<_> = entries.iter().map(|entry| {
             let id = entry["name"].as_str().unwrap();
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
-            self.write_json(&format!("xdg/plangraph/host-ready/{id}.json"), json!({
+            self.write_json(&format!("{ready_state}/plangraph/host-ready/{id}.json"), json!({
                 "host":id,"checked_at":now.as_secs(),"ok":true,"sandbox_ok":true,"tokens_ok":true,
                 "tools_ok":true,"run_root_ok":true,"keeper_ok":true,"trust_ok":true
             }));

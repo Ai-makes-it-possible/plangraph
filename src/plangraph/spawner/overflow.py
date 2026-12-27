@@ -823,7 +823,6 @@ def remote_spawn(name, host, card, prompt, options, *, automatic=False, checkout
         if host.get('env_file'):
             spawn_plan['env_file'] = host['env_file']
         spawn_steps = [{'argv': command + options, 'env': env, 'receipt': {'begin': begin, 'end': end}}]
-        if dispatch := host.get('placement_dispatch'): dispatch('arm'); wrapper = ['pg-spawnd', 'place', '--managed-target', 'start', host['placement_attempt']]; spawn_steps[0]['argv'] = wrapper + command + options; commands[-1] = commands[-1].replace(' ' + spawn + '; rc=', ' PATH="$HOME/.local/bin:$PATH" ' + shlex.join(wrapper + command + options) + '; rc=', 1)
         try:
             result = ssh(' && '.join(commands), steps=spawn_steps, plan=spawn_plan)
         except (OSError, subprocess.SubprocessError):
@@ -1071,7 +1070,7 @@ def main(argv=None):
     try:
         registry = registry_caps()
         config = placement_config(registry, args.role)
-        if placement_policy(registry, config)[1] or (config.get('registry') and args.role == 'review'):
+        if config.get('registry') or placement_policy(registry, config)[1]:
             return cli.main([*local, Path(args.prompt).read_text(), *options])
         role_mb, floor_mb = local_limits(registry, args.role)
         _, memory = local_resources(args.state) if args.state is not None else local_resources()

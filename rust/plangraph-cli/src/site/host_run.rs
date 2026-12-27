@@ -7,12 +7,13 @@
 //! selects the work folder, with a fallback in the controller's `[host_run]` table.
 use super::config::{expand, SiteConfig};
 
+mod placement;
 mod script;
 mod target_hold;
 use pg_worker_core::host_profile::{
     home_form, reserve_drive_cursor, Drive, DriveRole::Build, HostProfile, Selection,
 };
-use pg_worker_core::hosts::{HostEntry, HostRegistry, Transport};
+use pg_worker_core::hosts::{HostEntry, Transport};
 use pg_worker_core::run::record::new_run_id;
 use pg_worker_core::{cargo_cache, cargo_pool, host_command};
 use script::script_with_work_root;
@@ -244,17 +245,16 @@ pub struct Outcome {
     pub exit: i32,
 }
 
+/// Select a fit host and run the request in its disposable worktree.
 pub fn run(home: &Path, cfg: &SiteConfig, req: &Request) -> Result<Outcome, String> {
-    let host_name = req
-        .host
-        .clone()
-        .or_else(|| cfg.host_run.host.clone())
-        .ok_or("no host: pass --host or set host_run.host in the site config")?;
     let registry_path = expand(home, &cfg.paths.hosts);
-    let registry = HostRegistry::load(&registry_path).map_err(|e| format!("host registry: {e}"))?;
-    let host = registry
-        .resolve(&host_name)
-        .ok_or_else(|| format!("host {host_name} is not in the host registry"))?;
+    let registry = pg_worker_core::admission::live::registry_at(&registry_path, home)?;
+    let host = placement::choose(
+        &registry,
+        &registry_path,
+        req.host.as_deref().or(cfg.host_run.host.as_deref()),
+        &cfg.host_run.repo,
+    )?;
     let profile = super::host_profile::load_for_host(home, cfg, &host.id)?;
     // The checkout holds the local checkout's history: the profile's checkout of the repository
     // its origin names, else the registry's one repository.

@@ -9,7 +9,7 @@ Submit through `python3 -m plangraph.spawner.cli spawn --card @card.json
 remote forwarding rewrites `repo` to that host's configured repository. Public
 repository allowlisting, fresh readiness and RAM caps still apply. When the
 adapter has a placement registry, admission evaluates live resources and the
-registered worker's release before reserving capacity. Without a placement
+registered worker's release before choosing where to start. Without a placement
 registry, a local writer still waits for a free writer place. Native runs
 require at least 5 GiB free; the target checks again before starting and stops
 Codex under 2 GiB. Targets need the updated Python spawner and `pg-spawnd` binary

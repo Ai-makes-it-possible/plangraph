@@ -176,10 +176,8 @@ registration. The Windows watchdog bridge uses the CLI selected by bootstrap,
 even when that executable is outside PATH. The native installer writes the task
 XML and reports Task Scheduler diagnostics when registration fails.
 
-For a forwarded session, the caller sends the chosen host, readiness, and
-placement ID with the launch arguments. The target checks the checkout's
-filesystem and its current memory, CPU, pressure, and release. It records
-that decision under the caller's placement ID.
+For a forwarded session, the target checks the checkout's filesystem and
+its current memory, CPU, pressure, installed release and local readiness.
 
 The session launcher reads `FLEET_HOST_REGISTRY` when set. Otherwise it uses
 `hosts.json` under the Plangraph configuration directory. If the default

@@ -1,17 +1,5 @@
-- Add live host placement for session starts and the spawner placement CLI, with parallel probes for CPU pressure, I/O pressure, memory, worktree and Cargo storage, and writer occupancy.
-- Reserve capacity across concurrent starts and publish private placement decisions and fleet sweeps. Oversight reports stale or incomplete measurements.
-- Refresh placement after every readiness sweep, retain the sweep exit status, and keep the feeder's local admission active when an entire placement snapshot expires. Honor worker holds, skip inventory-only entries, and use the registered local run directory for probe measurements.
-- Select Rust tests when the example host profile or fleet-sync verification guide changes.
-- Keep compatible, healthy releases eligible while main advances. Record lag in the decision, prefer current hosts at equal headroom, and retain the minute collector as a fallback for the live sweep.
-- Carry placement readiness to forwarded sessions, check the target's resources again, and release unused session reservations on refusal.
-- Apply load and pressure independently, preserve host limits in minute snapshots, and record binary-only activation before publication.
-- Use live placement for registered managed seat spawns, record the reservation with the run and reuse the origin receipt for a repeated card.
-- Retry confirmed managed dispatch refusals on another eligible worker, recover pre-dispatch ownership after an origin exits, and replay failed check receipts. Use the caller's registry and retain local session launch when no registry is configured.
-- Transfer local placement reservations to detached supervisors, recheck live placement after each queue wake, and recover native writer launches that never registered a process ID.
-- Use the same local probe command for managed placement and session placement. Give placement tests fixed fixture probes so the test host's load and disk space cannot change admission.
-- Preserve direct activation evidence and journaled telemetry setup across host releases. Verify that an expanded native writer resume uses its saved brief and commits against the admitted roster.
-- Resolve host-run work directories from the destination's own profile and show when the site fallback is used. Measure work and Cargo folders on their containing mounts and refuse paths backed only by the system root.
-- Hold the destination Cargo target through all commands of a host-run. Report the competing commit and start time while waiting, refuse after a bounded wait, and release the hold when the run ends or disconnects.
-- Preserve local overflow health limits and capacity queues through live admission. Recover lost dispatch replies by attempt and start fresh after a run ends.
-- Bound compatible release and checkout lag, retain the disk-pressure refusal message, and list the placement limits in settings.
-- Check live native writer places and keep the controller as the last resort. Apply build-review disk and worker requirements to dry runs and starts. Preserve the card and reviewed head on early placement refusals.
+- Use one live chooser for registered session, native writer, seat, and host-run placement. Sample CPU load, memory pressure, available memory, swap, work and Cargo storage, writer occupancy, and installed release on each candidate.
+- Refresh placement readings after every readiness sweep. Preserve the sweep exit status, skip inventory-only entries, and honor maintenance, rejoining, and unreachable holds. Oversight reports stale or incomplete readings.
+- Refuse missing or stale resource measurements, swap above 90 percent, and unknown installed release lag. Accept releases within the measured compatibility window and preserve activation evidence during rollout and rollback.
+- Check configured load and disk limits and live native writer places. Keep the controller in the fallback tier and recheck placement when the existing admission queue wakes.
+- Resolve host-run work directories on the destination and measure configured folders on their containing filesystems. Hold the destination Cargo target across its commands and report the holder when admission waits.

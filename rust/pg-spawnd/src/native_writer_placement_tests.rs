@@ -87,9 +87,6 @@ with tempfile.TemporaryDirectory() as directory:
         placement = persisted['placement']
         assert placement['host'] == host and placement['free_mb'] == 15000, persisted
         assert placement['reason'].startswith('admitted: 10488 MiB after demand; '), persisted
-        reservation = placement['reservation_id']
-        ledger = json.loads((service.state / 'admission-ledger.json').read_text())
-        assert ledger[reservation]['reservation']['host'] == host, ledger
 "#])
         .output()
         .unwrap();

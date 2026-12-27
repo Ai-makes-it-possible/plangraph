@@ -108,6 +108,12 @@ Use `--run-key KEY` to label the worktree. Use `--full-output` to retain the com
 fast-check diagnostics and receipt export.
 Inside a Codex workspace-write sandbox, `host-run` exits before SSH. Use the orchestrator or a worker-placed run.
 
+`host-run` uses live build placement before staging the checkout. An explicit
+`--host` or the configured default pins the choice. With neither set, the
+chooser ranks eligible build hosts that register the project. Each candidate
+needs current memory, CPU, work and Cargo disk readings and a compatible
+installed release. Refusals name the host and the missing or exceeded limit.
+
 `host-run` ships HEAD as a git bundle of `base..HEAD` when HEAD is not on `base`, checks
 it out in a disposable worktree beside the host's main checkout, runs each command from
 the worktree root, prints its last `tail_lines` lines and `== rc=N`, removes the worktree

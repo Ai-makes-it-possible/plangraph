@@ -469,28 +469,15 @@ returns the chosen host, ranking, refusals, and the inputs used. It probes each
 candidate in parallel through its registry route and writes a private decision
 to `placement/decisions.jsonl` in spawner state. `--log FILE` copies the receipt.
 A journal write error prints a warning and returns the committed choice.
-The session launcher uses the same chooser and honors disabled and last-resort
-hosts. Session previews read outstanding reservations without taking one or
-reconciling run records. Forwarded sessions carry the origin's placement ID and
-readiness to the target. The target checks its own resources, including Windows
-free physical RAM when required, and records its decision under the same ID.
-Managed seat spawns apply the same live resource checks to the local computer
-and the eligible workers, using the registry file selected by the adapter.
-A staging error or a confirmed refusal returns the reservation and tries the
-next admissible host. The origin records the dispatch owner's PID and process
-start time so another request can recover a claim whose owner exited before
-dispatch. Retries look for a saved run receipt before attempting recovery.
-A dispatch with uncertain delivery keeps its claim until it can be reconciled.
-Receipt settlement errors leave the saved launch result available to the caller.
-The adapter applies the public-repository allowlist, checkout pins and per-leg
-readiness before dispatch. Live choices and refresh requests honor the
-coordinator's worker liveness and maintenance holds.
-
+The session launcher and registered seat launcher use the same chooser.
+The seat adapter preserves public repository, checkout, role and per-leg
+restrictions. It checks live placement again after each queue wake.
+A forwarded session checks its own resources and local readiness.
+Live choices and refresh requests honor maintenance and worker liveness holds.
 The probe measures free RAM, CPU and I/O pressure separately, running native
 writers, and free bytes on the selected worktree and Cargo volumes. Existing
 session checkouts use the filesystem that contains their working directory.
-Managed seat and session placement probe with the caller's registry and any pinned checkout.
-Managed seat starts recheck live placement on every queue wake. A detached supervisor inherits its parent's local reservation.
+Seat and session probes use the caller's registry and any pinned checkout.
 The CPU gate uses one-minute load per core and checks CPU pressure when
 available. Host I/O pressure of 40 percent triggers a disk-busy refusal. A
 writer's default load ceiling is 0.85. Host profiles can tighten it with
@@ -505,25 +492,21 @@ reservations and readiness still use the coordinator's state directory.
 An SSH probe has five seconds to reply. Older probes that omit the work
 volume are refused. Receive time governs the 120-second reading lifetime,
 source clocks must be within 30 seconds, and capability evidence expires
-after 300 seconds. Starts sharing a spawner state reserve demand under the same
-lock for up to 120 seconds. A confirmed launch refusal releases the
-reservation. Local native writer retries recover records without a process ID after a confirmed creation failure or launch owner death. Within a placement tier, admitted candidates are ordered by RAM
-headroom, measured load per core, and work-disk headroom. With no admitted
-candidate the choice has no host.
+after 300 seconds. Within a placement tier, admitted candidates are ordered
+by RAM headroom, measured load per core, and work-disk headroom. With no
+admitted candidate the choice has no host.
 
-Managed spawns apply the local overflow memory and swap limits before
-considering the origin. When the live chooser finds no host, the launcher's
-existing capacity and disk-cleanup queues still apply. A matching request can
-reuse an open run. After that run settles, the next request takes a new
-reservation attempt. On an uncertain remote dispatch, the target reports the
-attempt's run or fences an attempt that never entered its launcher.
+Available RAM is measured by the operating system, including pressure from
+work started outside the spawner. Missing or stale measurements refuse a
+start. Swap usage above 90 percent also refuses a start.
 
 Rust placement accepts up to 16 commits of checkout or installed-release lag when the installed launch protocol and run
 and placement record schemas meet the caller's requirements. It logs
 `behind by N` and prefers the current release at equal resource headroom.
 A version mismatch identifies the protocol or schema in the refusal. A failed
 or interrupted activation refuses placement, as does an install older than
-24 hours when it is behind main or its lag is unknown. Readiness still requires
+24 hours when it is behind main. An unmeasurable installed release lag also
+refuses placement. Readiness still requires
 the host's other capabilities. An unreadable host leaves other candidates usable.
 
 The [fleet placement sweep](fleet-series.md#live-placement-sweep) describes

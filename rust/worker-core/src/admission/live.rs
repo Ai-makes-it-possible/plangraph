@@ -1,6 +1,6 @@
 //! The fleet admission entry point and its read-only sweep.
 mod transport;
-pub use transport::{commit, local_probe, recheck, record_failure};
+pub use transport::{commit, local_probe, observe, record_failure};
 
 use super::{ledger, Capabilities, Choice, Demand, HostReading, Policy, Request, RunClass};
 use crate::{
@@ -49,7 +49,6 @@ pub struct Fleet<'a> {
     registry: &'a HostRegistry,
     candidates: &'a [Candidate<'a>],
     checkout: Option<&'a Path>,
-    readiness: Option<(&'a str, &'a Capabilities)>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -90,19 +89,12 @@ impl<'a> Fleet<'a> {
             registry,
             candidates,
             checkout: None,
-            readiness: None,
         }
     }
 
     /// Measure the existing checkout a pinned session will use on each candidate.
     pub fn with_checkout(mut self, checkout: &'a Path) -> Self {
         self.checkout = Some(checkout);
-        self
-    }
-
-    /// Use the origin's host-bound readiness when collecting target-side measurements.
-    pub fn with_readiness(mut self, host: &'a str, readiness: &'a Capabilities) -> Self {
-        self.readiness = Some((host, readiness));
         self
     }
 
@@ -251,12 +243,6 @@ impl Readings<'_> {
     /// Use the same readiness evidence for the sweep and every role's request.
     fn capabilities(&self, host: &str, sample: &Sample) -> Result<Capabilities, String> {
         let cargo = sample.probe.as_ref().and_then(|probe| probe.cargo_tools_ok);
-        if let Some((_, ready)) = self.fleet.readiness.filter(|(id, _)| *id == host) {
-            ready.fresh(self.now, true)?;
-            let mut ready = ready.clone();
-            ready.cargo_tools_ok = cargo.or(ready.cargo_tools_ok);
-            return Ok(ready);
-        }
         super::readiness::live_capabilities(self.fleet.state, host, cargo, self.readiness_time)
     }
 
@@ -271,7 +257,10 @@ impl Readings<'_> {
             && (host.roles.contains(&role)
                 || class.session() && host.roles.contains(&Role::Orchestrate))
             && (!class.session() || host.caps.max_sessions > 0)
-            && (!remote || host.remote_placement || class.session());
+            && (!remote
+                || host.remote_placement
+                || class.session()
+                || class == RunClass::CargoTest);
         let mut reading = HostReading {
             host: host.id.clone(),
             host_class: host.class,
@@ -355,7 +344,7 @@ impl Readings<'_> {
 /// The managed workload eligibility field in the host registry.
 fn role(class: RunClass) -> Role {
     match class {
-        RunClass::Writer => Role::Implement,
+        RunClass::Writer | RunClass::CargoTest => Role::Implement,
         RunClass::Reviewer | RunClass::ReviewerBuild => Role::Review,
         RunClass::Research => Role::Research,
         _ => Role::Session,

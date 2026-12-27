@@ -3,7 +3,6 @@
 use super::{
     cargo_env, compose_batch, external_run, identity,
     paths::{io_text, normalize, read_text, resolve, shell_quote, var, Paths},
-    placement::Selected,
     policy::Admission,
     process, remote,
     request::{Request, ResumeIdentity},
@@ -22,7 +21,7 @@ pub(super) fn local(
     request: &Request,
     paths: &Paths,
     admission: &Admission,
-    selected: Selected,
+    host: &str,
     resume: Option<&ResumeIdentity>,
     out: &mut dyn Write,
 ) -> io::Result<i32> {
@@ -271,20 +270,11 @@ pub(super) fn local(
             return Ok(2);
         }
     };
-    let host = selected.host.name().to_owned();
-    let mut reservation = match selected.admit() {
-        Ok(reservation) => reservation,
-        Err(error) => {
-            log("refused", None);
-            eprintln!("fleet-launch: {error}");
-            return Ok(2);
-        }
-    };
     if storage::ledger(admission, true, "starting", Some(&name)).is_err() {
         eprintln!("fleet-launch: fallback ledger unavailable; not starting");
         return Ok(2);
     }
-    let mut lifecycle = external_run::register(args, admission, &name, &host, &admitted)?;
+    let mut lifecycle = external_run::register(args, admission, &name, host, &admitted)?;
     let launched_ms = storage::epoch_millis();
     if let Some(pin) = &pin {
         pin.revalidate()?;
@@ -315,9 +305,6 @@ pub(super) fn local(
     // only an acknowledged stop releases its claims.
     if output.status.success() {
         claims.started();
-        if let Some(reservation) = &mut reservation {
-            reservation.started();
-        }
     }
     write!(out, "{stdout}")?;
     io::stderr().write_all(stderr.as_bytes())?;
@@ -347,9 +334,6 @@ pub(super) fn local(
                 .is_ok_and(|output| output.status.success());
                 if stopped {
                     claims.release();
-                    if let Some(reservation) = &mut reservation {
-                        reservation.stopped();
-                    }
                 }
                 lifecycle.save("background_job_id", json!(job))?;
                 lifecycle.save("background_stop_acknowledged", json!(stopped))?;

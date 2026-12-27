@@ -188,13 +188,6 @@ pub fn proc_start_time(root: &Path, pid: u32) -> Option<u64> {
     stat(root, pid).map(|s| s.2)
 }
 
-/// Read the live child's parent PID, tied to the child's start time.
-pub fn proc_parent(root: &Path, pid: u32, start: u64) -> Option<u32> {
-    let text = fs::read_to_string(root.join(pid.to_string()).join("stat")).ok()?;
-    let child = parse_process_stat(&text)?;
-    (child.pid == pid && child.start == start && !child.exited()).then_some(child.parent)
-}
-
 /// Observe a direct child's exit before reaping it, so its process group ID stays reserved.
 pub fn leader_exited(child: &Child) -> io::Result<bool> {
     let text = fs::read_to_string(format!("/proc/{}/stat", child.id()))?;

@@ -57,11 +57,6 @@ pub fn check(launcher: &Launcher) {
     let expected = include_str!("../fixtures/fleet-launch/remote-dry-run.json")
         .trim_end_matches('\n')
         .replace("$ROOT", s.path("").to_str().unwrap().trim_end_matches('/'));
-    let expected = if matches!(launcher, Launcher::Rust(_)) {
-        admission::expected_preview_wire(&s, &expected)
-    } else {
-        expected
-    };
     assert_eq!(
         Value::Object(payload.clone()),
         serde_json::from_str::<Value>(&expected).unwrap()
@@ -339,9 +334,7 @@ fn check_destination(launcher: &Launcher) {
             fs::read_to_string(s.path("target-xdg/plangraph/placement/decisions.jsonl")).unwrap();
         let decision: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
         assert_eq!(decision["decision"]["host"], payload["host"]);
-        let origin = fs::read_to_string(s.path("xdg/plangraph/placement/decisions.jsonl")).unwrap();
-        let origin: Value = serde_json::from_str(origin.lines().last().unwrap()).unwrap();
-        assert_eq!(decision["run_id"], origin["run_id"]);
+        assert!(!s.path("xdg/plangraph/admission-ledger.json").exists());
         assert!(!s
             .path("target-xdg/plangraph/admission-ledger.json")
             .exists());

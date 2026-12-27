@@ -7,7 +7,7 @@ pub(super) fn reading(host: &str, total_gib: u64, free_gib: u64, cpus: usize, lo
         "host":host, "ts":1000, "reachable":true, "placement_open":true,
         "mem_total_mb":total_gib * 1024, "mem_available_mb":free_gib * 1024, "mem_floor_mb":2048,
         "cpus":cpus, "load1":load, "load5":load,
-        "swap_used_mb":8192, "swap_in_pages_per_s":0.0, "psi_mem_avg10":0.0, "psi_cpu_avg10":0.0,
+        "swap_used_mb":8192, "swap_total_mb":10240, "swap_in_pages_per_s":0.0, "psi_mem_avg10":0.0, "psi_cpu_avg10":0.0,
         "work_free_bytes":80000000000_u64, "cargo_free_bytes":80000000000_u64,
         "capabilities":{
             "checked_at":1000, "sandbox_ok":true, "tools_ok":true, "tokens_ok":true,
@@ -308,74 +308,6 @@ fn reading_and_readiness_ages_are_checked_independently() {
     );
 }
 
-/// Only compatible, fully activated releases stay eligible while main advances.
-#[test]
-fn placement_uses_release_contract_instead_of_commit_equality() {
-    let mut behind = reading("behind", 32, 24, 8, 0.0);
-    behind["ts"] = json!(100_000);
-    behind["capabilities"]["checked_at"] = json!(100_000);
-    behind["release"] = json!({
-        "launch_protocol":1, "run_record_schema":1, "placement_record_schema":1,
-        "activation":"active", "installed_at":99_000, "behind_main":16
-    });
-    let mut request: Request = serde_json::from_value(json!({
-        "now":100_000, "class":"writer", "demand":{"mem_mb":1024,"cores":1.0},
-        "hosts":[behind]
-    }))
-    .unwrap();
-    let choice = decide(&request).unwrap();
-    assert_eq!(choice.host.as_deref(), Some("behind"));
-    assert!(choice.observations["behind"].contains("behind by 16"));
-    assert!(choice.inputs["behind"].contains("behind_main=16"));
-
-    let first_refused = super::release::MAX_COMMITS_BEHIND_MAIN + 1;
-    for checkout_lag in [false, true] {
-        let mut old = behind.clone();
-        if checkout_lag {
-            old["capabilities"]["checkout_behind_main"] = json!(first_refused);
-        } else {
-            old["release"]["behind_main"] = json!(first_refused);
-        }
-        request.hosts[0] = serde_json::from_value(old).unwrap();
-        let choice = decide(&request).unwrap();
-        assert!(choice.host.is_none());
-        assert!(choice.refusals[0]
-            .reason
-            .contains(&format!("behind main by {first_refused} commits")));
-    }
-    request.hosts[0] = serde_json::from_value(behind.clone()).unwrap();
-
-    let mut current = behind.clone();
-    current["host"] = json!("current");
-    current["release"]["behind_main"] = json!(0);
-    request.hosts.push(serde_json::from_value(current).unwrap());
-    request.last_host = Some("behind".into());
-    assert_eq!(decide(&request).unwrap().ranking, ["current", "behind"]);
-
-    for (field, value, reason) in [
-        ("launch_protocol", json!(2), "launch protocol mismatch"),
-        ("run_record_schema", json!(2), "run record schema mismatch"),
-        (
-            "placement_record_schema",
-            json!(2),
-            "placement record schema mismatch",
-        ),
-        ("activation", json!("failed"), "failed activation"),
-        ("activation", json!("partial"), "half activation"),
-        ("installed_at", json!(13_599), "install older than 24 hours"),
-    ] {
-        let mut rejected = behind.clone();
-        rejected["release"][field] = value;
-        request.hosts[0] = serde_json::from_value(rejected).unwrap();
-        let choice = decide(&request).unwrap();
-        assert_eq!(choice.host.as_deref(), Some("current"));
-        assert!(
-            choice.refusals[0].reason.contains(reason),
-            "{field}: {choice:?}"
-        );
-    }
-}
-
 /// The live and minute publishers retain independent requests across the transition to stale data.
 #[test]
 fn writer_shadow_uses_live_then_minute_without_overwriting_either() {
@@ -409,3 +341,5 @@ fn writer_shadow_uses_live_then_minute_without_overwriting_either() {
     assert_eq!(chosen(1120), "live");
     assert_eq!(chosen(1121), "minute");
 }
+
+mod live_limits;

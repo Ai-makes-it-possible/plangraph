@@ -157,9 +157,9 @@ fn log_failure_preserves_the_choice() {
     }
 }
 
-/// The managed spawn entry point refuses a full fleet and sends a card only once to a free worker.
+/// The seat launch entry point refuses a full fleet and forwards only to a fit worker.
 #[test]
-fn managed_spawn_uses_live_cpu_placement() {
+fn seat_spawn_uses_live_cpu_placement() {
     let fleet = Fleet::new(&["worker", "backup"]);
     let root = fleet.root.path();
     let registry = root.join("config/plangraph/hosts.json");
@@ -211,21 +211,13 @@ case "$previous" in
   --host-id) exec cat "$FIXTURE_FLEET/$last.json" ;;
 esac
 case "$last" in
-  run-*)
-    if [ -f "$FIXTURE_FLEET/refuse-start" ]; then printf '%s\n' '["worker","Absent"]'; fi
-    ;;
   'mktemp -d')
     if [ "$previous" = worker ] && [ -f "$FIXTURE_FLEET/fail-staging" ]; then exit 1; fi
     printf '%s\n' /fixture/staging ;;
   *PLANGRAPH_RECEIPT_*)
     begin=$(printf '%s' "$last" | sed -n 's/.*\(PLANGRAPH_RECEIPT_[a-z0-9]*_BEGIN\).*/\1/p')
     end=${begin%_BEGIN}_END
-    if [ "$previous" = worker ] && [ -f "$FIXTURE_FLEET/refuse-start" ]; then
-      printf '%s\n%s\n%s\n' "$begin" '{"run_id":"run-declined","status":"refused","reason":"fixture refused"}' "$end"
-      exit 2
-    fi
     printf '%s\n' "$previous" >> "$FIXTURE_FLEET/starts"
-    if [ -f "$FIXTURE_FLEET/lose-receipt" ]; then exit 1; fi
     printf '%s\n%s\n%s\n' "$begin" '{"run_id":"run-fixture","status":"running","role":"review"}' "$end"
     ;;
 esac
@@ -239,7 +231,7 @@ esac
         .unwrap();
     pg_worker_core::executable_test_support::write_executable(
         root.join("pg-spawnd"),
-        "#!/bin/sh\nif [ \"$1\" = probe ]; then exec cat \"$FIXTURE_FLEET/origin.json\"; fi\nif [ \"$5\" = settle ] && [ -f \"$FIXTURE_FLEET/fail-settle\" ]; then echo 'fixture settlement write error' >&2; exit 1; fi\nexec \"$FIXTURE_FLEET/real-spawnd\" \"$@\"\n",
+        "#!/bin/sh\nif [ \"$1\" = probe ]; then exec cat \"$FIXTURE_FLEET/origin.json\"; fi\nexec \"$FIXTURE_FLEET/real-spawnd\" \"$@\"\n",
     );
 
     let spawn = |load, subject: &str| {
@@ -351,24 +343,27 @@ esac
         "{rejected:?}"
     );
     assert!(!root.join("starts").exists());
-    let reservations: Value = serde_json::from_slice(&fs::read(&ledger).unwrap()).unwrap();
-    assert_eq!(reservations, json!({}), "{reservations}");
-    fs::remove_file(fail_staging).unwrap();
+    assert!(!ledger.exists(), "refusal reserved capacity");
+    fs::remove_file(&fail_staging).unwrap();
 
-    for _ in 0..2 {
-        let started = spawn(0.0, "admitted");
-        assert!(started.status.success(), "{started:?}");
-        let record: Value = serde_json::from_slice(&started.stdout).unwrap();
-        assert_eq!(record["host"], "worker", "{record}");
-        assert_eq!(record["placement"]["free_mb"], 30000, "{record}");
-        let reservation = record["placement"]["reservation_id"].as_str().unwrap();
-        let reservations: Value = serde_json::from_slice(&fs::read(&ledger).unwrap()).unwrap();
-        assert_eq!(reservations.as_object().unwrap().len(), 1, "{reservations}");
-        assert_eq!(reservations[reservation]["reservation"]["host"], "worker");
-    }
+    let started = spawn(0.0, "admitted");
+    assert!(started.status.success(), "{started:?}");
+    let record: Value = serde_json::from_slice(&started.stdout).unwrap();
+    assert_eq!(record["host"], "worker", "{record}");
+    assert_eq!(record["placement"]["free_mb"], 30000, "{record}");
     assert_eq!(fs::read_to_string(root.join("starts")).unwrap(), "worker\n");
 
-    super::managed::check_retry_and_settlement(&fleet, &ledger, spawn);
+    fleet.host("backup", 0.0, 0, 0, Some(80 << 30));
+    fs::write(fail_staging, "").unwrap();
+    let retried = spawn(0.0, "retry");
+    assert!(retried.status.success(), "{retried:?}");
+    let record: Value = serde_json::from_slice(&retried.stdout).unwrap();
+    assert_eq!(record["host"], "backup", "{record}");
+    assert_eq!(
+        fs::read_to_string(root.join("starts")).unwrap(),
+        "worker\nbackup\n"
+    );
+    assert!(!ledger.exists());
 }
 
 const SPAWN_FIXTURE: &str = r#"

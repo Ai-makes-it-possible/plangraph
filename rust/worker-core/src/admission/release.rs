@@ -58,8 +58,8 @@ pub struct ReleaseEvidence {
 }
 
 impl ReleaseEvidence {
-    /// Compare versions and check the age of a release while main has newer commits.
-    pub(super) fn require(&self, wanted: ReleaseContract, now: u64) -> Result<(), String> {
+    /// Verify the release and return its installed lag.
+    pub(super) fn require(&self, wanted: ReleaseContract, now: u64) -> Result<u64, String> {
         for (name, actual, expected) in [
             (
                 "launch protocol",
@@ -89,23 +89,21 @@ impl ReleaseEvidence {
             Activation::Partial => return Err("half activation of the installed release".into()),
             Activation::Unknown => return Err("unknown: release activation receipt".into()),
         }
-        if self.behind_main != Some(0) {
+        let lag = self
+            .behind_main
+            .ok_or("unknown: installed release lag behind main")?;
+        if lag > 0 {
             let age = self
                 .installed_at
                 .and_then(|installed| now.checked_sub(installed))
                 .ok_or("unknown: release install time")?;
             if age > MAX_BEHIND_INSTALL_AGE {
-                let lag = if self.behind_main.is_some() {
-                    "main moved"
-                } else {
-                    "installed lag is unknown"
-                };
                 return Err(format!(
-                    "release install older than 24 hours ({age} s) while {lag}"
+                    "release install older than 24 hours ({age} s) while main moved"
                 ));
             }
         }
-        Ok(())
+        Ok(lag)
     }
 }
 

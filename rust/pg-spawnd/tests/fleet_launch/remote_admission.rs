@@ -2,21 +2,6 @@ use super::{placement, Launcher, Sandbox, DRY, LOCAL, REMOTE};
 use serde_json::json;
 use std::fs;
 
-/// Keep the previous preview wire exact and assert the added host-bound readiness.
-pub(super) fn expected_preview_wire(sandbox: &Sandbox, prior: &str) -> String {
-    let readiness: pg_worker_core::admission::Capabilities =
-        serde_json::from_value(sandbox.json(&format!("xdg/plangraph/host-ready/{REMOTE}.json")))
-            .unwrap();
-    let readiness = serde_json::to_string(&readiness).unwrap();
-    let evidence = format!(r#"{{"host":"{REMOTE}","run_id":null,"readiness":{readiness}}}"#);
-    let argument = serde_json::to_string(&evidence).unwrap();
-    prior.replacen(
-        r#"], "spec""#,
-        &format!(r#", "--forwarded-placement", {argument}], "spec""#),
-        1,
-    )
-}
-
 pub(super) fn check_local_memory(launcher: &Launcher) {
     let s = Sandbox::new(launcher);
     s.hosts(json!([

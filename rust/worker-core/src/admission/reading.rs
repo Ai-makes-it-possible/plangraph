@@ -106,6 +106,20 @@ pub(super) fn disk_headroom(
 }
 
 impl HostReading {
+    /// Keep the existing local overflow ceiling for measured swap on every candidate.
+    pub(super) fn require_swap_headroom(&self) -> Result<(), String> {
+        match self.swap_used_mb.zip(self.swap_total_mb) {
+            Some((used, total)) if used <= total => {
+                if u128::from(used) * 10 > u128::from(total) * 9 {
+                    return Err(format!("swap nearly full: {used} of {total} MiB used"));
+                }
+            }
+            _ if self.live => return Err("unknown: swap used or total memory".into()),
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// Tell coverage checks whether this candidate supplied the facts its workload needs.
     pub(super) fn measured(&self, request: &super::Request) -> bool {
         self.reachable
@@ -126,7 +140,10 @@ impl HostReading {
             && nonnegative(self.swap_in_pages_per_s, "swap-in rate").is_ok()
             && self.work_free_bytes.is_some()
             && (!request.class.needs_cargo() || self.cargo_free_bytes.is_some())
-            && self.release.is_some()
+            && self
+                .release
+                .as_ref()
+                .is_some_and(|release| release.behind_main.is_some())
             && self
                 .capabilities
                 .as_ref()
@@ -139,22 +156,26 @@ impl HostReading {
         wanted: super::release::ReleaseContract,
         now: u64,
     ) -> Result<u64, String> {
-        let behind = self.behind_main().unwrap_or(0);
+        let Some(release) = &self.release else {
+            if !self.live
+                && self.behind_main().unwrap_or(0) == 0
+                && wanted == super::release::ReleaseContract::default()
+            {
+                return Ok(0);
+            }
+            return Err(
+                "unknown: installed release attestation (launch protocol and record schemas)"
+                    .into(),
+            );
+        };
+        let installed_lag = release.require(wanted, now)?;
+        let behind = self.behind_main().unwrap_or(installed_lag);
         if behind > super::release::MAX_COMMITS_BEHIND_MAIN {
             return Err(format!(
                 "behind main by {behind} commits exceeds the placement limit"
             ));
         }
-        if let Some(release) = &self.release {
-            release.require(wanted, now)?;
-            return Ok(release.behind_main.unwrap_or(behind));
-        } else if self.live || behind > 0 || wanted != super::release::ReleaseContract::default() {
-            return Err(
-                "unknown: installed release attestation (launch protocol and record schemas)"
-                    .into(),
-            );
-        }
-        Ok(behind)
+        Ok(installed_lag)
     }
 
     /// Apply the coordinator's current hold to this placement candidate.

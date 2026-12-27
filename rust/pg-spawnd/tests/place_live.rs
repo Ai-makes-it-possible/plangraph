@@ -125,11 +125,8 @@ fn decisions(root: &Path) -> Vec<Value> {
 
 #[path = "place_live/evidence.rs"]
 mod evidence;
-#[path = "place_live/managed.rs"]
-mod managed;
-#[cfg(target_os = "linux")]
-#[path = "place_live/managed_policy.rs"]
-mod managed_policy;
+#[path = "place_live/seat.rs"]
+mod seat;
 #[path = "common/spawnd_env.rs"]
 mod spawnd_env;
 #[path = "../../test_support/python.rs"]

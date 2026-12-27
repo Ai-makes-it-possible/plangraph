@@ -86,9 +86,7 @@ fn codex_child() {
         assert_eq!(brief.parent(), Some(run));
         briefing = fs::read_to_string(brief).unwrap();
         let (original, prompt) = briefing.split_once(FOLLOW_UP).unwrap();
-        let expected = if prompt.contains("Authorized by D-1: demo:ADDED.") {
-            "brief marker\nPlan item: demo:FIXTURE"
-        } else if prompt.contains("external fix") {
+        let expected = if prompt.contains("external fix") {
             "brief marker"
         } else if original.contains("client marker") {
             "brief marker client marker"

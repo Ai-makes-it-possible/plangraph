@@ -5,7 +5,6 @@ use super::{
 use pg_worker_core::{
     admission::{self, live, RunClass},
     hosts::HostRegistry,
-    run::record::new_run_id,
 };
 use serde_json::{json, Value};
 use std::{path::Path, process::Command};
@@ -19,9 +18,6 @@ pub(super) struct Placement {
 
 #[derive(Clone)]
 pub(super) struct Host(Value);
-
-mod selection;
-pub(super) use selection::{ForwardedPlacement, Selected};
 
 impl Host {
     pub fn name(&self) -> &str {
@@ -130,10 +126,9 @@ impl Placement {
         &self,
         request: &Request,
         is_forwarded: bool,
-        forwarded: Option<ForwardedPlacement>,
         registry_path: Option<&Path>,
         home: &Path,
-    ) -> Result<Selected, String> {
+    ) -> Result<Host, String> {
         let mut explicit = request
             .args
             .option("host")
@@ -146,7 +141,7 @@ impl Placement {
         }
         let Some(registry_path) = registry_path else {
             let host = self.named(explicit.unwrap_or(&self.local))?;
-            if forwarded.is_some() || !self.local(&host) {
+            if !self.local(&host) {
                 return Err("host registry is required for forwarded placement".into());
             }
             if !self.hosts.is_empty() {
@@ -163,8 +158,15 @@ impl Placement {
                     ));
                 }
             }
-            return Ok(Selected { host, live: None });
+            return Ok(host);
         };
+        if is_forwarded {
+            let target = explicit.unwrap_or(&self.local);
+            if !self.local_name(target) {
+                return Err("forwarded session must use the local host".into());
+            }
+            explicit = Some(target);
+        }
         let registry = live::registry_at(registry_path, home)?;
         let class = if matches!(request.args.role.as_str(), "orchestrate" | "orchestrator") {
             RunClass::SessionOrchestrate
@@ -176,31 +178,25 @@ impl Placement {
             if let Some(name) = explicit {
                 let host = self.named(name)?;
                 if host.last_resort() {
-                    let other = self.select(&registry, registry_path, class, None, cwd, None);
+                    let other = self.select(&registry, registry_path, class, None, cwd, false);
                     if let Ok(other) = other {
-                        if !other.host.last_resort() {
+                        if !other.last_resort() {
                             let role = &request.args.role;
-                            let other = other.host.name();
+                            let other = other.name();
                             return Err(format!("refused: {role} is a worker role and {other} has room; {name} is the last resort. Launch with --host {other} (worktree on that host), or set FLEET_LAST_RESORT_REASON=<why it must run here>"));
                         }
                     }
                 }
             }
         }
-        let mut selected = self.select(
+        self.select(
             &registry,
             registry_path,
             class,
             explicit,
             cwd,
-            forwarded.as_ref(),
-        )?;
-        let live = selected.live.as_mut().expect("registered selection");
-        live.forwarded = is_forwarded;
-        if !request.args.dry && !is_forwarded {
-            live.evidence.run_id = Some(new_run_id());
-        }
-        Ok(selected)
+            !request.args.dry,
+        )
     }
 
     /// Apply the policy's explicit and disabled host rules before requesting live admission.
@@ -222,7 +218,7 @@ impl Placement {
         Ok(pool)
     }
 
-    /// Preview the selected target and retain its original evidence for final admission.
+    /// Select a target using fresh measurements from the permitted candidates.
     fn select(
         &self,
         registry: &HostRegistry,
@@ -230,8 +226,8 @@ impl Placement {
         class: RunClass,
         explicit: Option<&str>,
         cwd: &Path,
-        forwarded: Option<&ForwardedPlacement>,
-    ) -> Result<Selected, String> {
+        report: bool,
+    ) -> Result<Host, String> {
         let pool = self.pool(explicit)?;
         let mut candidates = Vec::new();
         let mut targets = std::collections::BTreeMap::new();
@@ -271,57 +267,26 @@ impl Placement {
             });
         }
         let state = pg_worker_core::spawn_state::resolve_state(None, |key| std::env::var_os(key))?;
-        if let Some(evidence) = forwarded {
-            if candidates.len() != 1
-                || candidates[0].host.id != evidence.host
-                || evidence.host != registry.self_host().id
-            {
-                return Err("forwarded placement does not match the local host".into());
-            }
-        }
         let fleet = live::Fleet::new(&state, registry, &candidates).with_checkout(cwd);
-        let fleet = if let Some(evidence) = forwarded {
-            fleet.with_readiness(&evidence.host, &evidence.readiness)
-        } else {
-            fleet
-        };
         let readings = fleet
             .read(|id| live::local_probe(id, Some(cwd), registry_path))
             .map_err(|error| format!("placement_unavailable: {error}"))?;
         let mut request = readings.request(class);
-        let choice = if let Some(id) = forwarded.and_then(|evidence| evidence.run_id.as_deref()) {
-            live::recheck(&state, &request, id).map_err(|error| error.to_string())?
+        let choice = if report {
+            live::observe(&state, &mut request)
         } else {
-            admission::ledger::preview(&state, &mut request).map_err(|error| error.to_string())?
-        };
+            admission::ledger::preview(&state, &mut request)
+        }
+        .map_err(|error| error.to_string())?;
         for refusal in &choice.refusals {
             eprintln!("skip {}: {}", refusal.host, refusal.reason);
         }
         let id = choice
             .host
             .ok_or_else(|| format!("placement_unavailable: {} (no queue)", choice.reason))?;
-        request.hosts.retain(|host| host.host == id);
-        let readiness = request.hosts[0]
-            .capabilities
-            .clone()
-            .ok_or("unknown: readiness")?;
-        let host = targets
+        targets
             .remove(id.as_str())
-            .ok_or("selected session host was not offered")?;
-        let evidence = ForwardedPlacement {
-            host: id,
-            run_id: forwarded.and_then(|evidence| evidence.run_id.clone()),
-            readiness,
-        };
-        Ok(Selected {
-            host,
-            live: Some(selection::LiveSelection {
-                state,
-                request,
-                evidence,
-                forwarded: forwarded.is_some(),
-            }),
-        })
+            .ok_or_else(|| "selected session host was not offered".into())
     }
 
     fn named(&self, name: &str) -> Result<Host, String> {

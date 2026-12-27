@@ -229,6 +229,7 @@ fn resources(
             "swap-in {swap_in:.2} pages/s, memory pressure {psi_mem:.2}"
         ));
     }
+    host.require_swap_headroom()?;
     let host_disk_floor = host.min_free_gb.unwrap_or(0).saturating_mul(1 << 30);
     let work = disk_headroom(
         host.work_free_bytes,

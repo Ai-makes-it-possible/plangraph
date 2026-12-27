@@ -93,15 +93,11 @@ pub fn commit(
     Ok(choice)
 }
 
-/// Publish the target's fresh evaluation using the origin ID without reserving again.
-pub fn recheck(state: &Path, request: &Request, id: &str) -> io::Result<Choice> {
-    if !valid_run_id(id) {
-        return Err(io::Error::other("invalid placement run id"));
-    }
-    let mut line = evidence(request, id);
-    let choice = crate::admission::decide(request).map_err(io::Error::other)?;
+/// Record a start decision for a launcher that owns its existing dispatch and retry.
+pub fn observe(state: &Path, request: &mut Request) -> io::Result<Choice> {
+    let mut line = evidence(request, &crate::run::record::new_run_id());
+    let choice = ledger::preview(state, request)?;
     line["decision"] = serde_json::to_value(&choice)?;
-    line["target_recheck"] = Value::Bool(true);
     publish_choice(state, None, &line);
     Ok(choice)
 }

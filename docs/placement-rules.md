@@ -22,14 +22,13 @@ host profile. It fixes local hardware at one writer place and supplies a
 build-drive mount on debug Linux or a pinned legacy Cargo target on other
 builds, so disk refusal checks are independent of the runner's setup.
 
-Registered managed seat spawns use the [live chooser](host-tools.md#live-placement)
+Registered seat spawns and standalone overflow use the [live chooser](host-tools.md#live-placement)
 for CPU, memory and disk admission. Native writer placement also checks the live
 writer-place count. A controller can use its local capacity after the eligible
 workers are full or unavailable. A full fleet returns the per-host reasons to
 the writer queue. A repository build review requires a registered worker with
-room on both the work and Cargo volumes. Its dry run reports the selected host
-without reserving capacity.
-The rules below describe standalone overflow and its memory-based fallback.
+room on both the work and Cargo volumes. Its dry run reports the selected host.
+The legacy local limits apply when the registry is absent.
 Healthy, fresh targets are ranked by available RAM above their floor, then name.
 The overflow routing file supplies `hosts`, the `public_repos` allowlist and
 the orchestration thresholds below; legacy local limit overrides are ignored. A repository absent from the allowlist

@@ -12,3 +12,6 @@ documentation = "docs/host-tools.md#host-work-root"
 
 ["plangraph host-run"]
 documentation = "docs/site-config.md#host-run"
+
+["pg-spawnd place --live --seat"]
+documentation = "docs/placement-rules.md"

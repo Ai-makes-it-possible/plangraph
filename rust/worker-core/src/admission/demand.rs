@@ -87,7 +87,7 @@ impl RunClass {
     pub fn seed(self, warmup: &crate::hosts::Warmup, cores: f64) -> Option<Demand> {
         let role = match self {
             Self::SessionOrchestrate | Self::SessionAttended => "session",
-            Self::Writer => "implement",
+            Self::Writer | Self::CargoTest => "implement",
             Self::Reviewer | Self::ReviewerBuild => "review",
             Self::Research => "research",
             _ => return None,

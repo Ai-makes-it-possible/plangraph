@@ -1,0 +1,68 @@
+//! Host-run admission uses fresh readings from every eligible route.
+use super::*;
+use serde_json::Value;
+
+/// Install deterministic launch-tool and probe evidence for the two fixture hosts.
+pub(super) fn install(root: &Path) {
+    let reports = root.join("xdg-state/plangraph/host-ready");
+    fs::create_dir_all(&reports).unwrap();
+    let now = chrono::Utc::now();
+    for id in ["here", "far"] {
+        fs::write(
+            reports.join(format!("{id}.json")),
+            json!({
+                "host":id, "checked_at":now.to_rfc3339(), "ok":true,
+                "run_root_ok":true, "target_dir_ok":true, "cargo_tools_ok":true
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            root.join(format!("probe-{id}.json")),
+            json!({
+                "host_id":id,"os":"linux","cpus":8,"load1":0.0,"load5":0.0,
+                "mem_total_mb":32000,"mem_available_mb":28000,"swap_total_mb":0,"swap_free_mb":0,
+                "swap_in_pages_per_s":0.0,"psi_mem_avg10":0.0,"cargo_tools_ok":true,
+                "work_free_bytes": 80_u64 << 30,"cargo_free_bytes": 80_u64 << 30,
+                "release":{"launch_protocol":1,"run_record_schema":1,"placement_record_schema":1,
+                           "activation":"active","installed_at":now.timestamp(),"behind_main":0}
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+    pg_worker_core::executable_test_support::write_executable(
+        root.join("bin/pg-spawnd"),
+        r#"#!/bin/sh
+[ "$1" = probe ] || exit 2
+for id do :; done
+sed "s/^{/{\"ts_ms\":$(date +%s)000,/" "$HOME/probe-$id.json"
+"#,
+    );
+}
+
+#[test]
+fn host_run_pins_an_explicit_host_and_ranks_the_unpinned_fleet() {
+    let world = World::new();
+    let root = world.dir.path();
+    let site = root.join("site.toml");
+    let config = fs::read_to_string(&site).unwrap();
+    fs::write(&site, config.replace("host = \"here\"\n", "")).unwrap();
+    let local = root.join("probe-here.json");
+    let mut probe: Value = serde_json::from_slice(&fs::read(&local).unwrap()).unwrap();
+    probe["mem_available_mb"] = json!(0);
+    fs::write(local, probe.to_string()).unwrap();
+
+    let checkout = world.local();
+    let path = checkout.to_str().unwrap();
+    let refused = world.run(&["--host", "here", path, "echo unexpected"]);
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("here: mem 0 MiB"));
+    assert!(!root.join("work").exists());
+    let admitted = world.run(&[path, "echo chosen"]);
+    assert!(admitted.status.success(), "{admitted:?}");
+    let journal =
+        fs::read_to_string(root.join("xdg-state/plangraph/placement/decisions.jsonl")).unwrap();
+    let choice: Value = serde_json::from_str(journal.lines().last().unwrap()).unwrap();
+    assert_eq!(choice["decision"]["host"], "far", "{choice}");
+}

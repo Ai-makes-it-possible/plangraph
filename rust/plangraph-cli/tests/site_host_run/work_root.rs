@@ -1,4 +1,5 @@
 //! Exercise destination profile selection with isolated host-run work directories.
+use super::profile_drives::profile_world;
 use super::*;
 
 #[test]

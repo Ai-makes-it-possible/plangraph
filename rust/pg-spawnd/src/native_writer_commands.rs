@@ -193,14 +193,12 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         .ancestors()
         .nth(3)
         .ok_or("record_path has no state root")?;
-    let placement_guard = crate::place::native_start_guard(state, &record)?;
     let pin = request.get("cargo_build");
     if let Err(reason) =
         super::start_drives::reserve_drives(state, &record_path, &mut record, pin, default)
     {
         return refuse_start(record, &record_path, 8, reason);
     }
-    drop(placement_guard);
     execute_request(&request, record)
 }
 
