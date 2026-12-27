@@ -47,7 +47,7 @@ fn telemetry_setup_resolves_the_former_origin() {
     tick_migrates(&fixture, &checkout);
 }
 
-/// An unavailable forge leaves the settings files intact, even if origin agrees.
+/// An unavailable forge preserves the repository and fills the independent settings.
 #[test]
 fn telemetry_setup_leaves_settings_when_the_forge_is_unavailable() {
     let fixture = telemetry_fixture();
@@ -60,13 +60,24 @@ fn telemetry_setup_leaves_settings_when_the_forge_is_unavailable() {
         "#!/bin/sh\nexit 1\n",
     );
     let config = fixture.home.join(".config/plangraph");
-    let before = snapshot(&config);
+    let before = fs::read_to_string(config.join("throughput.env")).unwrap();
     let apply = fixture.run(&["apply", "--component", "telemetry"], None, 1);
     row(
         &apply,
         "telemetry PLANGRAPH_THROUGHPUT_REPO not-checked-forge-access",
     );
-    assert_eq!(snapshot(&config), before);
+    let after = fs::read_to_string(config.join("throughput.env")).unwrap();
+    assert_eq!(
+        after
+            .lines()
+            .find(|row| row.starts_with("PLANGRAPH_THROUGHPUT_REPO=")),
+        before
+            .lines()
+            .find(|row| row.starts_with("PLANGRAPH_THROUGHPUT_REPO=")),
+    );
+    row(&apply, "telemetry PLANGRAPH_THROUGHPUT_RUNS added");
+    row(&apply, "telemetry PLANGRAPH_WEEKLY_EVIDENCE_DIR added");
+    assert!(config.join("five-numbers.env").is_file());
 }
 
 /// Reload the installed environment into the public tick and verify the moved row.
@@ -80,6 +91,21 @@ fn tick_migrates(fixture: &Fixture, checkout: &std::path::Path) {
     ).unwrap();
     let keeper = data.join("plan.snapshot.json");
     fs::write(&keeper, r#"{"items":[]}"#).unwrap();
+    let inventory = fixture
+        .home
+        .join(pg_worker_core::resource_history::harness::INVENTORY);
+    fs::create_dir_all(inventory.parent().unwrap()).unwrap();
+    let at = chrono::Utc::now().timestamp() - 7200;
+    let repository =
+        pg_worker_core::resource_history::harness::repository_tag("github.com", "Former/Repo")
+            .unwrap();
+    fs::write(&inventory, json!({"hosts":[{"host":"sample-node","readable":true,"harness_sessions":{
+        "complete":true,"records":[{
+            "id":"0123456701234567","repository":repository,"role":"implement",
+            "started":at-200,"last":at,"ended":at,
+            "tokens":{"input":3,"cached_input":0,"cache_creation":0,"output":2,"reasoning":0,"total":5}
+        }]
+    }}]}).to_string()).unwrap();
     let refresh = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
         .current_dir(checkout)
         .env_clear()
@@ -96,6 +122,14 @@ fn tick_migrates(fixture: &Fixture, checkout: &std::path::Path) {
         .query_row("SELECT repo FROM landing", [], |row| row.get(0))
         .unwrap();
     assert_eq!(moved, "fixture/repo");
+    let totals: (f64, i64) = db
+        .query_row(
+            "SELECT tokens,samples FROM throughput_harness_daily WHERE repo='fixture/repo'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(totals, (5.0, 1));
 }
 
 /// A verified checkout identity alone does not authorize changing a different configured repository.
@@ -113,11 +147,51 @@ esac
 "#,
     );
     let config = fixture.home.join(".config/plangraph");
-    let before = snapshot(&config);
+    let before = fs::read_to_string(config.join("throughput.env")).unwrap();
     let apply = fixture.run(&["apply", "--component", "telemetry"], None, 1);
     row(
         &apply,
         "telemetry PLANGRAPH_THROUGHPUT_REPO not-checked-forge-access",
     );
-    assert_eq!(snapshot(&config), before);
+    let after = fs::read_to_string(config.join("throughput.env")).unwrap();
+    assert_eq!(
+        after
+            .lines()
+            .find(|row| row.starts_with("PLANGRAPH_THROUGHPUT_REPO=")),
+        before
+            .lines()
+            .find(|row| row.starts_with("PLANGRAPH_THROUGHPUT_REPO=")),
+    );
+    row(&apply, "telemetry PLANGRAPH_THROUGHPUT_RUNS added");
+    row(&apply, "telemetry PLANGRAPH_WEEKLY_EVIDENCE_DIR added");
+    assert!(config.join("five-numbers.env").is_file());
+}
+
+/// Both environment installers can complete the local settings during a forge outage.
+#[test]
+fn telemetry_installers_fill_local_settings_during_a_forge_outage() {
+    for family in ["throughput", "five-numbers"] {
+        let fixture = telemetry_fixture();
+        pg_worker_core::executable_test_support::write_executable(
+            fixture.bin.join("gh"),
+            "#!/bin/sh\nexit 1\n",
+        );
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_host-sync"))
+            .env_clear()
+            .env("HOME", &fixture.home)
+            .env("PATH", &fixture.bin)
+            .args(["--install-env", family])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains("PLANGRAPH_THROUGHPUT_REPO not-checked-forge-access"));
+        let config = fixture.home.join(".config/plangraph");
+        let throughput = fs::read_to_string(config.join("throughput.env")).unwrap();
+        assert!(throughput.contains("PLANGRAPH_THROUGHPUT_REPO=Former/Repo"));
+        assert!(throughput.contains("PLANGRAPH_THROUGHPUT_RUNS="));
+        if family == "five-numbers" {
+            assert!(config.join("five-numbers.env").is_file());
+        }
+    }
 }

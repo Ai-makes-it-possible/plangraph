@@ -9,12 +9,13 @@ pub(crate) fn transfer(to: &mut Value, from: &Value) {
         let records: Vec<_> = rows.iter().take(MAX_RECORDS).filter_map(project).collect();
         to["harness_sessions"] = json!({
             "complete": source["complete"] == true && records.len() == rows.len(),
-            "records": records
+            "records": records,
+            "skipped_lines": source["skipped_lines"].as_u64().unwrap_or_default()
         });
     } else if let Some(reason @ ("missing" | "denied" | "invalid" | "timeout" | "unreadable")) =
         source["reason"].as_str()
     {
-        to["harness_sessions"] = json!({"reason":reason});
+        to["harness_sessions"] = json!({"reason":reason,"complete":false});
     }
 }
 

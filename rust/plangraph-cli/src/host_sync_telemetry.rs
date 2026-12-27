@@ -147,7 +147,7 @@ fn repair_repo(
     Ok(())
 }
 
-/// An unavailable forge must leave both settings files untouched.
+/// Identify repository rows that could not be checked against the forge.
 fn forge_unavailable(status: &str) -> bool {
     status.starts_with("not-checked-forge-")
 }
@@ -198,26 +198,17 @@ pub(crate) fn configure_before(
     let mut throughput_rows = Vec::new();
     let rows = &mut throughput_rows;
     let origin = current_repository(&checkout);
-    if let Err(status) = origin {
-        if status != "checkout-origin-unavailable" {
-            return Ok(vec![(REPO, status, 1)]);
-        }
-    }
     let throughput = file(&path, mode, |text| {
         match &origin {
-            Ok(repo) => {
-                repair_repo(text, repo, mode, rows)?;
-                if rows.iter().any(|(_, status, _)| forge_unavailable(status)) {
+            Ok(repo) => repair_repo(text, repo, mode, rows)?,
+            Err(status) => {
+                rows.push((REPO, status, 1));
+                if *status == "checkout-origin-unavailable"
+                    && setting(text, REPO)?.is_none_or(|(_, _, value)| value.is_empty())
+                {
+                    // This is not a checkout from which the service can be configured.
                     return Ok(());
                 }
-            }
-            Err(_) if setting(text, REPO)?.is_some_and(|(_, _, value)| !value.is_empty()) => {
-                rows.push((REPO, "checkout-origin-unavailable", 1));
-            }
-            Err(_) => {
-                rows.push((REPO, "checkout-origin-unavailable", 1));
-                // The service needs a repository argument before this file can be usable.
-                return Ok(());
             }
         }
         ensure(
@@ -289,9 +280,6 @@ pub(crate) fn configure_before(
         Ok(())
     });
     let mut rows = file_rows("throughput.env", throughput, throughput_rows);
-    if rows.iter().any(|(_, status, _)| forge_unavailable(status)) {
-        return Ok(rows);
-    }
     let mut weekly_rows = Vec::new();
     let weekly = file(&home.join(WEEKLY_ENV), mode, |text| {
         const EVIDENCE: &str = "PLANGRAPH_WEEKLY_EVIDENCE_DIR";
@@ -326,8 +314,8 @@ fn file_rows(name: &'static str, result: io::Result<()>, rows: Vec<Row>) -> Vec<
 }
 
 /// The collector and weekly units can run when the optional quota source is unavailable.
-pub(super) fn required_for_units(name: &str, _status: &str) -> bool {
-    !matches!(name, QUOTA_SOURCE | QUOTA_EXPORT)
+pub(super) fn required_for_units(name: &str, status: &str) -> bool {
+    !matches!(name, QUOTA_SOURCE | QUOTA_EXPORT) && !forge_unavailable(status)
 }
 
 /// Put setting names in the error received by deployment callers that capture stderr.
@@ -365,9 +353,6 @@ pub(super) fn repair_existing_repository(home: &Path, path: &Path) -> io::Result
     })?;
     for (name, status, _) in rows.into_iter().filter(|(_, status, _)| *status != "ok") {
         println!("telemetry {name} {status}");
-        if forge_unavailable(status) {
-            return Err(io::Error::other(format!("{name} {status}")));
-        }
     }
     Ok(())
 }

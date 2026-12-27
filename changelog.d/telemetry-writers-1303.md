@@ -1,3 +1,3 @@
-- Read Codex and Claude session telemetry through the fleet inventory and count hand-started batch writers.
-- Count distinct reviewed heads per merged pull request and identify missing review evidence.
-- Resolve the checkout origin through the forge before repairing collector settings after a repository rename.
+- Read Codex and Claude session telemetry through the fleet inventory, retain repository-scoped daily session totals, and flag incomplete measurements.
+- Count distinct reviewed heads across writer runs for each merged PR and label review history with a missing writer record as partial.
+- Resolve repository renames through the forge while continuing to fill independent collector settings during forge outages.

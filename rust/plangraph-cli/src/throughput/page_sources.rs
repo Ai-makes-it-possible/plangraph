@@ -65,5 +65,37 @@ impl Charts {
                 });
             }
         }
+        let session_reason = sources::reason(
+            db,
+            repo,
+            crate::throughput::run_sessions::SOURCE,
+            "Harness sessions",
+            now,
+        );
+        if let Some(reason) = &session_reason {
+            self.session_gap(reason);
+        }
+        match db.query_row(
+            "SELECT unknown,skipped FROM throughput_harness_coverage WHERE repo=?1",
+            [repo],
+            |row| Ok((row.get::<_, Option<u64>>(0)?, row.get::<_, Option<u64>>(1)?)),
+        ) {
+            Ok((unknown, skipped)) => {
+                if let Some(count) = unknown.filter(|count| *count > 0) {
+                    self.session_gap(&format!(
+                        "Harness sessions omitted with repository not known: {count}."
+                    ));
+                }
+                if let Some(count) = skipped.filter(|count| *count > 0) {
+                    self.session_gap(&format!(
+                        "Oversized harness transcript lines skipped: {count}."
+                    ));
+                }
+            }
+            Err(_) if session_reason.is_none() => {
+                self.session_gap("Harness sessions: no collector reading yet.")
+            }
+            Err(_) => {}
+        }
     }
 }

@@ -227,14 +227,18 @@ fn telemetry_charts_name_the_missing_source() {
         ("keeper_snapshot", "not_set", None),
         ("forge_lookup", "ok", None),
         ("weekly_ci", "empty", None),
+        ("harness_sessions", "unreadable", None),
     ]);
     let charts = read(3 * DAY);
-    for chart in [&charts.duration, &charts.rounds, &charts.tokens] {
-        assert_eq!(
-            chart.reason.as_deref(),
-            Some("Writer records: last record of 1970-01-02.")
-        );
+    for chart in [&charts.duration, &charts.tokens] {
+        let reason = chart.reason.as_deref().unwrap();
+        assert!(reason.contains("Writer records: last record of 1970-01-02."));
+        assert!(reason.contains("Harness sessions: unreadable."));
     }
+    assert_eq!(
+        charts.rounds.reason.as_deref(),
+        Some("Writer records: last record of 1970-01-02.")
+    );
     assert_eq!(
         charts.items.reason.as_deref(),
         Some("Keeper snapshot: no source set.")
@@ -247,7 +251,7 @@ fn telemetry_charts_name_the_missing_source() {
     states(&[("writer_records", "unreadable", None)]);
     assert_eq!(
         read(3 * DAY).duration.reason.as_deref(),
-        Some("Writer records: unreadable.")
+        Some("Writer records: unreadable. Harness sessions: unreadable.")
     );
     db.execute("UPDATE throughput_source SET checked=?1", [3 * DAY])
         .unwrap();

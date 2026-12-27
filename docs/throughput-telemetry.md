@@ -74,7 +74,8 @@ Setup asks the forge for the current name of the checkout's origin, including
 when the saved name and origin still use the former spelling. Check shows
 `renamed`, while apply changes the repository setting and records the former
 name. Specific `not-checked-forge-*` rows distinguish an access failure, time
-limit or malformed response and leave the settings files intact. A configured
+limit or malformed response. The repository setting is preserved, independent
+settings are checked and filled, and release publication continues. A configured
 name different from the origin must independently redirect to the same current
 repository. Setup leaves the Git remote as configured.
 
@@ -108,7 +109,7 @@ but missing, or that is no database, as unreadable.
 
 | Source | Out of date when |
 | --- | --- |
-| `harness_sessions` | the newest unmatched summary is older than 24 hours |
+| `harness_sessions` | the newest in-scope summary, including a joined summary, is older than 24 hours |
 | `writer_records` | the newest record is older than 24 hours |
 | `quota` | the newest observation is older than 3 hours |
 | `keeper_snapshot` | it was generated before the tick's cutoff |
@@ -124,28 +125,31 @@ still give their rows.
 ## Harness sessions and review rounds
 
 Each agents-view collection reads new Codex rollout and Claude transcript lines
-within its time budget. The private cursor file retains offsets and metadata for
-seven days and leaves a partial line for the next pass. The fleet inventory
-carries a session digest, recorded times, model, branch, item, role and numeric
-usage. The checkout path, raw transcript, prompts and answers stay on the
-source computer. Codex supplies a cumulative usage snapshot and an end-of-turn
-marker. Claude supplies usage per assistant message, without a session-end
-marker. Duplicate updates to a Claude message count once.
+within its time budget. The private cursor file retains offsets for seven days.
+The collector checkpoints partial scans and counts lines over 4 MiB that it skips.
+It binds the checkout branch and brief item at the first observation. The fleet
+inventory carries a session digest, a hosted repository digest, recorded times,
+role and numeric usage. Checkout paths and transcript contents stay on the
+source computer. Codex reports cumulative usage and turn ends. Claude's
+per-message usage is deduplicated, and the collector settles it after an idle hour.
 
-A known run role takes precedence over inference from a `codex/batch-*` branch.
-The hourly collector reports the state of the harness inventory beside its run
-records. A matching spawner ledger supplies token usage first, and its session
-summary fills missing accepted-part usage. Remaining session totals use the latest activity day
-and retain its role. A hand-started writer start is attributed only when its
-branch or item identifies one merged PR with a single candidate writer. The five-minute
-writer counts use the running process inventory, including hand-started agents
-on writer branches.
+The hourly collector compares the checkout's repository to the published name
+and its verified former names. It names unreadable inventories and counts
+omissions with unknown repositories on the charts that use sessions. Recorded
+roles take precedence over fallback attribution to batch branches. A spawner
+ledger supplies usage first, with a joined session filling missing accepted-part
+usage. The landing database retains unmatched closed sessions by session ID
+and rolls their usage up by the UTC day of the first closed observation. A later
+increase updates that day's total. The page reads the stored totals after the
+live session summaries expire. A start is attributed only when branch or item
+evidence identifies one merged PR and one candidate writer. Writer counts use
+the running process inventory, including hand-started batch writers.
 
-Review rounds count distinct heads in the recorded review results for each
-merged PR. The accepted landed head anchors native review history, and a
-completed witness can supply the exact landed head. A PR without readable
-results is named below the chart. The Keeper's published review list names
-reviewers and their families without retaining each reviewed head.
+Review rounds count distinct reviewed heads for each merged PR with a writer
+record. The accepted landed head anchors native history and the batch links
+older rounds to the same PR. A completed witness can corroborate its landed
+head. When only a reviewer's record is available, the PR is named as partial
+with its writer computer and model unrecorded and its round count omitted.
 
 ## Time to merge
 

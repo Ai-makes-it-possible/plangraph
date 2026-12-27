@@ -1,51 +1,45 @@
 //! Resolve checkout facts locally and prefer recorded roles over branch inference.
-use super::Cursor;
+use crate::agent_view_processes::{brief_key, metadata_text as text};
 use pg_worker_core::{
-    resource_history::harness::{session_tag, Session},
-    run::{record::valid_item_key, review_signal::is_origin_copy},
+    host_command, lane_repo,
+    resource_history::harness::{repository_tag, session_tag, writer_role, Session},
+    run::record::valid_item_key,
 };
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    fs,
-    io::Read,
     path::{Path, PathBuf},
-    time::Instant,
+    process::Command,
+    time::{Duration, Instant},
 };
 
-/// Read a small metadata file locally.
-fn text(path: &Path, limit: u64) -> Option<String> {
-    if !fs::metadata(path).ok()?.is_file() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    fs::File::open(path)
-        .ok()?
-        .take(limit + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    (bytes.len() as u64 <= limit)
-        .then(|| String::from_utf8(bytes).ok())
-        .flatten()
-}
-
-/// Walk to the checkout root and resolve a linked worktree's own HEAD.
-pub(crate) fn branch(folder: &Path) -> Option<(&Path, String)> {
+/// Find the checkout's own Git directory, including for linked worktrees.
+fn git_dir(folder: &Path) -> Option<(&Path, PathBuf)> {
     let (root, marker) = folder
         .ancestors()
         .take(32)
         .map(|at| (at, at.join(".git")))
         .find(|(_, marker)| marker.exists())?;
-    let git = if marker.is_dir() {
-        marker
+    if marker.is_dir() {
+        Some((root, marker))
     } else {
-        root.join(text(&marker, 4096)?.strip_prefix("gitdir: ")?.trim())
-    };
+        Some((
+            root,
+            root.join(text(&marker, 4096)?.strip_prefix("gitdir: ")?.trim()),
+        ))
+    }
+}
+
+/// Walk to the checkout root and resolve a linked worktree's own HEAD.
+pub(crate) fn branch(folder: &Path) -> Option<(&Path, String)> {
+    let (root, git) = git_dir(folder)?;
+    Some((root, head_branch(&git)?))
+}
+
+/// A detached HEAD has no checkout branch.
+fn head_branch(git: &Path) -> Option<String> {
     let head = text(&git.join("HEAD"), 4096)?;
-    Some((
-        root,
-        head.trim().strip_prefix("ref: refs/heads/")?.to_owned(),
-    ))
+    Some(head.trim().strip_prefix("ref: refs/heads/")?.to_owned())
 }
 
 /// Recognize the operator's batch writer branch convention.
@@ -55,81 +49,83 @@ pub(crate) fn writer_branch(branch: &str) -> bool {
         .is_some_and(|name| !name.is_empty())
 }
 
-/// Only the batch branch and a singular, structured brief key are used for fallback attribution.
-pub(super) fn identify(cwd: &Path, summary: &mut Session) {
-    let Some((root, branch)) = branch(cwd) else {
-        return;
-    };
-    if !writer_branch(&branch) {
-        return;
+/// Resolve the effective fetch origin through Git, within the checkout scan's budget.
+fn repository(root: &Path, until: Instant) -> Option<String> {
+    let mut command = Command::new("git");
+    host_command::isolate_git(&mut command);
+    command
+        .current_dir(root)
+        .args(["remote", "get-url", "origin"]);
+    let output =
+        host_command::output_before(&mut command, Duration::from_millis(80), Some(until)).ok()?;
+    let identity = lane_repo::parse(std::str::from_utf8(&output).ok()?)?;
+    if identity.host.is_empty() {
+        return None;
     }
-    summary.branch = Some(branch);
-    if summary.role.is_none() {
-        summary.role = Some("implement".into());
-    }
-    if let Some(brief) = text(&root.join("BRIEF.md"), 256 * 1024) {
-        let keys = pg_worker_core::test_postgres::brief_keys(&brief);
-        if let [key] = keys.as_slice() {
-            summary.item = Some(key.clone());
-        }
-    }
+    repository_tag(&identity.host, &identity.path)
 }
 
-/// Reuse recorded identities to preserve review and coordination roles and item bindings.
-pub(super) fn roles(state: &Path, cursors: &mut BTreeMap<PathBuf, Cursor>, until: Instant) {
-    if cursors.is_empty() {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(state.join("runs")) else {
+/// Bind checkout facts once, including the absence of a batch branch.
+pub(super) fn identify(
+    cwd: &Path,
+    summary: &mut Session,
+    repositories: &mut BTreeMap<PathBuf, Option<String>>,
+    until: Instant,
+) {
+    let Some((root, git)) = git_dir(cwd) else {
         return;
     };
-    let wanted: std::collections::BTreeSet<_> = cursors
-        .values()
-        .map(|cursor| cursor.summary.id.clone())
-        .collect();
-    let mut known = BTreeMap::new();
-    for entry in entries.flatten() {
-        if Instant::now() >= until {
-            break;
-        }
-        let Some(input) = text(&entry.path().join("record.json"), 1024 * 1024) else {
-            continue;
-        };
-        let Ok(run) = serde_json::from_str::<Value>(&input) else {
-            continue;
-        };
-        if is_origin_copy(&run) {
-            continue;
-        }
+    if let Some(branch) = head_branch(&git).filter(|branch| writer_branch(branch)) {
+        summary.branch = Some(branch);
+        summary.role = Some("implement".into());
+        summary.item =
+            text(&root.join("BRIEF.md"), 256 * 1024).and_then(|brief| brief_key(&brief, false));
+    }
+    summary.repository = repositories
+        .entry(root.into())
+        .or_insert_with(|| repository(root, until))
+        .clone();
+}
+
+#[derive(Default)]
+pub(crate) struct Roles(BTreeMap<String, (String, Option<String>)>);
+
+impl Roles {
+    /// Record session evidence as the agent inventory reads each run.
+    pub(crate) fn observe(&mut self, run: &Value) {
         let Some(id) = run["session_id"]
             .as_str()
-            .map(session_tag)
-            .filter(|id| wanted.contains(id))
+            .or_else(|| run["sessionId"].as_str())
         else {
-            continue;
+            return;
         };
         let Some(role) = run["role"].as_str() else {
-            continue;
+            return;
         };
-        let item = run["item_key"]
-            .as_str()
-            .filter(|key| valid_item_key(key))
-            .map(str::to_owned);
-        let candidate = (role.to_owned(), item);
-        known
-            .entry(id)
-            .and_modify(|found| {
-                if *found != Some(candidate.clone()) {
-                    *found = None;
+        let item = run["item_key"].as_str().filter(|key| valid_item_key(key));
+        self.0
+            .entry(session_tag(id))
+            .and_modify(|(chosen, key)| {
+                if chosen != role {
+                    *chosen = if writer_role(chosen) && writer_role(role) {
+                        "writer"
+                    } else {
+                        "unknown"
+                    }
+                    .into();
+                }
+                if key.as_deref() != item {
+                    *key = None;
                 }
             })
-            .or_insert(Some(candidate));
+            .or_insert_with(|| (role.into(), item.map(str::to_owned)));
     }
-    for cursor in cursors.values_mut() {
-        if let Some(found) = known.get(&cursor.summary.id) {
-            let (role, item) = found.clone().unwrap_or_else(|| ("unknown".into(), None));
-            cursor.summary.role = Some(role);
-            cursor.summary.item = item;
+
+    /// Apply recorded role and item; two writer roles still prove a writer.
+    pub(super) fn apply(&self, row: &mut Session) {
+        if let Some((role, item)) = self.0.get(&row.id) {
+            row.role = Some(role.clone());
+            row.item.clone_from(item);
         }
     }
 }

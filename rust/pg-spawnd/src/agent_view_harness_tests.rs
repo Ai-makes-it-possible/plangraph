@@ -33,14 +33,20 @@ fn codex_offsets_and_partial_lines_keep_only_telemetry() {
     write!(file, "{{\"type\":\"event_msg\",\"timestamp\":\"{AT}\"").unwrap();
     let mut cursor = Cursor::default();
     let deadline = Instant::now() + Duration::from_secs(2);
-    cursor.scan(&path, Harness::Codex, deadline).unwrap();
+    cursor
+        .scan(&path, Harness::Codex, deadline, &mut BTreeMap::new())
+        .unwrap();
     assert!(cursor.offset < file.metadata().unwrap().len());
     assert_eq!(cursor.summary.tokens.unwrap().total, 14);
     let first = cursor.offset;
-    cursor.scan(&path, Harness::Codex, deadline).unwrap();
+    cursor
+        .scan(&path, Harness::Codex, deadline, &mut BTreeMap::new())
+        .unwrap();
     assert_eq!(cursor.offset, first);
     writeln!(file, ",\"payload\":{{\"type\":\"task_complete\"}}}}").unwrap();
-    cursor.scan(&path, Harness::Codex, deadline).unwrap();
+    cursor
+        .scan(&path, Harness::Codex, deadline, &mut BTreeMap::new())
+        .unwrap();
     assert_eq!(cursor.offset, file.metadata().unwrap().len());
     assert_eq!(cursor.summary.ended, cursor.summary.last);
     let public = serde_json::to_string(&cursor.summary).unwrap();
@@ -63,9 +69,13 @@ fn claude_usage_is_counted_once_and_has_no_session_end_marker() {
     append(&mut file, row);
     let mut cursor = Cursor::default();
     let deadline = Instant::now() + Duration::from_secs(2);
-    cursor.scan(&path, Harness::Claude, deadline).unwrap();
+    cursor
+        .scan(&path, Harness::Claude, deadline, &mut BTreeMap::new())
+        .unwrap();
     assert_eq!(cursor.summary.tokens.unwrap().total, 19);
-    cursor.scan(&path, Harness::Claude, deadline).unwrap();
+    cursor
+        .scan(&path, Harness::Claude, deadline, &mut BTreeMap::new())
+        .unwrap();
     assert_eq!(cursor.summary.tokens.unwrap().total, 19);
     assert!(cursor.summary.ended.is_none());
 }
@@ -83,4 +93,33 @@ fn fleet_transfer_accepts_only_the_session_wire_fields() {
     assert!(projected.contains("0123456701234567"));
     assert!(!projected.contains("fixture secret"));
     assert!(!projected.contains("/fixture/private"));
+}
+
+/// A large transcript entry must not strand the usage before or after it.
+#[test]
+fn oversized_harness_line_keeps_following_claude_usage() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("transcript.jsonl");
+    let mut file = File::create(&path).unwrap();
+    let usage = |key| {
+        json!({"type":"assistant","timestamp":AT,"sessionId":ID,
+        "message":{"id":key,"usage":{"input_tokens":2,"output_tokens":1}}})
+    };
+    append(&mut file, usage("first"));
+    file.write_all(&vec![b'x'; MAX_LINE as usize + 100])
+        .unwrap();
+    writeln!(file).unwrap();
+    append(&mut file, usage("second"));
+    let mut cursor = Cursor::default();
+    cursor
+        .scan(
+            &path,
+            Harness::Claude,
+            Instant::now() + Duration::from_secs(2),
+            &mut BTreeMap::new(),
+        )
+        .unwrap();
+    assert_eq!(cursor.offset, file.metadata().unwrap().len());
+    assert_eq!(cursor.summary.tokens.unwrap().total, 6);
+    assert_eq!(cursor.summary.skipped_lines, 1);
 }

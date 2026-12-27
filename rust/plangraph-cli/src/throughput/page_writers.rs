@@ -48,7 +48,11 @@ impl Charts {
             .filter(|record| !pg_worker_core::run::review_signal::is_origin_copy(record))
             .collect();
         for record in &records {
-            if record["run_kind"] != "native-codex" {
+            if record["run_kind"] != "native-codex"
+                || !record["role"]
+                    .as_str()
+                    .is_none_or(pg_worker_core::resource_history::harness::writer_role)
+            {
                 continue;
             }
             let Some(head) = record["final_head"]
@@ -79,45 +83,49 @@ impl Charts {
             }
         }
         let mut missing = Vec::new();
+        let mut partial = Vec::new();
         for (&pr, part) in &cohort.parts {
-            let scoped = records
+            let seat = records
                 .iter()
-                .copied()
-                .filter(|row| row["round_pr"].as_u64() == Some(pr));
-            let anchor = matched.get(part.head.as_str()).copied().flatten();
-            // Older writer runs must belong to the batch whose reviewed head landed.
-            let bound = scoped
-                .clone()
-                .find(|row| row["final_head"] == part.head && row["review"]["head"] == part.head);
-            let history = anchor.into_iter().chain(scoped.filter(|row| {
-                bound.is_some_and(|landed| {
-                    std::ptr::eq(*row, landed)
-                        || landed["batch_key"].is_string()
-                            && row["batch_key"] == landed["batch_key"]
-                })
+                .any(|row| crate::land_queue::votes::decided_head(row) == Some(part.head.as_str()));
+            let Some(anchor) = matched.get(part.head.as_str()).copied().flatten() else {
+                partial.push(pr);
+                if !seat && !matched.contains_key(part.head.as_str()) {
+                    missing.push(pr);
+                }
+                continue;
+            };
+            let history = std::iter::once(anchor).chain(records.iter().copied().filter(|row| {
+                !std::ptr::eq(*row, anchor)
+                    && row["run_kind"] == "native-codex"
+                    && runs::round_pr(anchor).is_none_or(|number| number == pr)
+                    && runs::round_pr(row) == Some(pr)
+                    && anchor["batch_key"].is_string()
+                    && row["batch_key"] == anchor["batch_key"]
             }));
             let mut witnesses = history
                 .flat_map(|row| row["reviews"].as_array().into_iter().flatten())
                 .filter(|row| matches!(row["verdict"].as_str(), Some("ACCEPT" | "REQUEST_CHANGES")))
                 .filter_map(|row| row["head"].as_str().filter(|head| !head.is_empty()))
                 .collect::<BTreeSet<_>>();
-            let seat = records.iter().copied().find(|row| {
-                row["head_sha"] == part.head
-                    && crate::land_queue::votes::decided_head(row).is_some()
-            });
-            if seat.is_some() {
+            if seat {
                 witnesses.insert(&part.head);
             }
-            let source = anchor.or(seat).or(bound);
-            if let Some(source) = source.filter(|_| !witnesses.is_empty()) {
-                self.rounds
-                    .add(dimensions(source), point(part.at, witnesses.len() as f64));
-                note(&mut self.rounds.through, part.at);
-            } else {
+            if witnesses.is_empty() {
                 missing.push(pr);
+            } else {
+                self.rounds
+                    .add(dimensions(anchor), point(part.at, witnesses.len() as f64));
+                note(&mut self.rounds.through, part.at);
             }
         }
         self.review_gaps(missing);
+        if !partial.is_empty() {
+            self.rounds.explain(&format!(
+                "Partial review history for pull requests {}. Writer computer and model: not recorded.",
+                pr_list(&partial)
+            ));
+        }
     }
 
     /// Name unmeasured pull requests even when other pull requests have witnessed reviews.
@@ -126,17 +134,19 @@ impl Charts {
         if gaps.is_empty() {
             return;
         }
-        let prs = gaps
-            .iter()
-            .map(|pr| format!("#{pr}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let gap = format!("No reviewed heads were available for pull requests {prs}.");
-        self.rounds.reason = Some(match self.rounds.reason.take() {
-            Some(reason) => format!("{reason} {gap}"),
-            None => gap,
-        });
+        self.rounds.explain(&format!(
+            "No reviewed heads were available for pull requests {}.",
+            pr_list(&gaps)
+        ));
     }
+}
+
+/// Format the affected pull requests for a chart explanation.
+fn pr_list(prs: &[u64]) -> String {
+    prs.iter()
+        .map(|pr| format!("#{pr}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 #[cfg(test)]
@@ -150,19 +160,50 @@ mod tests {
         let mut cohort = Cohort::default();
         cohort.add(31, 100, "three", &Value::Null);
         cohort.add(32, 101, "missing", &Value::Null);
+        cohort.add(33, 102, "seat-only", &Value::Null);
         let rows = [
-            json!({"run_kind":"native-codex","round_pr":31,"final_head":"three","review":{"head":"three","verdict":"ACCEPT"},
-                "reviews":[{"head":"one","verdict":"REQUEST_CHANGES"},{"head":"two","verdict":"REQUEST_CHANGES"},
-                    {"head":"three","verdict":"ACCEPT"},{"head":"three","verdict":"ACCEPT"}]}),
-            json!({"round_pr":91,"final_head":"unrelated","reviews":[{"head":"outside","verdict":"ACCEPT"}]}),
+            json!({"run_kind":"native-codex","round_pr":"https://forge.example.invalid/demo/repo/pull/31",
+                "batch_key":"demo:batch","final_head":"three","review":{"head":"three","verdict":"ACCEPT"},
+                "reviews":[{"head":"three","verdict":"ACCEPT"},{"head":"three","verdict":"ACCEPT"}]}),
+            json!({"run_kind":"native-codex","round_pr":"31","batch_key":"demo:batch","final_head":"two",
+                "reviews":[{"head":"one","verdict":"REQUEST_CHANGES"},{"head":"two","verdict":"REQUEST_CHANGES"}]}),
+            json!({"round_pr":"31","batch_key":"demo:outside","reviews":[{"head":"outside","verdict":"ACCEPT"}]}),
+            json!({"round_pr":"91","batch_key":"demo:batch","final_head":"unrelated",
+                "reviews":[{"head":"outside","verdict":"ACCEPT"}]}),
+            json!({"head_sha":"seat-only","role":"review","status":"completed","exit_code":0,
+                "served_family":"claude","rendered_review_answer":"VERDICT: PASS","host":"reviewer",
+                "requested_model":"review-model"}),
         ];
         let mut charts = Charts::default();
-        charts.writers(&cohort, rows.iter(), |_| Dimensions::default());
+        assert_eq!(
+            crate::land_queue::votes::decided_head(&rows[4]),
+            Some("seat-only")
+        );
+        let root = tempfile::tempdir().unwrap();
+        for (index, mut row) in rows.into_iter().enumerate() {
+            let run = format!("fixture-{index}");
+            row["run_id"] = json!(run);
+            let path = root.path().join(run);
+            std::fs::create_dir(&path).unwrap();
+            std::fs::write(path.join("record.json"), row.to_string()).unwrap();
+        }
+        let env = Env::from([(
+            "PLANGRAPH_THROUGHPUT_RUNS".into(),
+            root.path().display().to_string(),
+        )]);
+        let heads = cohort.heads.keys().map(String::as_str).collect();
+        let inputs = Inputs::for_heads(&env, &heads).unwrap();
+        charts.writers(&cohort, inputs.records.values(), |row| Dimensions {
+            computer: row["host"].as_str().map(str::to_owned),
+            model: row["requested_model"].as_str().map(str::to_owned),
+            ..Dimensions::default()
+        });
+        assert_eq!(charts.rounds.series.len(), 1);
         assert_eq!(charts.rounds.series[0].values[0].value, 3.0);
         assert_eq!(charts.rounds.series[0].values[0].samples, 1);
-        assert_eq!(
-            charts.rounds.reason.as_deref(),
-            Some("No reviewed heads were available for pull requests #32.")
-        );
+        let reason = charts.rounds.reason.as_deref().unwrap();
+        assert!(reason.contains("#32"));
+        assert!(reason.contains("#33"));
+        assert!(reason.contains("not recorded"));
     }
 }

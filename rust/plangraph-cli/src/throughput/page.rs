@@ -317,42 +317,37 @@ pub(crate) fn read(
                 .map_err(|error| error.to_string())?;
             Ok(connection)
         });
-    let heads = match result.and_then(|mut db| {
+    let (heads, sessions, scope) = match result.and_then(|mut db| {
         let tx = db.transaction().map_err(|error| error.to_string())?;
         let repo = super::repository_move::published_repo(&tx, env, repo)
             .map_err(super::database::database_error)?;
+        let scope = scrub(Dimensions {
+            project: env.get("PLANGRAPH_THROUGHPUT_PROJECT").cloned(),
+            ..Dimensions::default()
+        });
         let heads = charts.ledger(
             &tx,
             repo,
             *window.start(),
             *window.end() + 1,
-            &scrub(Dimensions {
-                project: env.get("PLANGRAPH_THROUGHPUT_PROJECT").cloned(),
-                ..Dimensions::default()
-            }),
+            &scope,
             &scrub,
         );
         if let Some(reason) = page_sources::hourly_empty_reason(&tx, repo) {
             charts.explain_empty(reason);
         }
         charts.read_sources(&tx, repo, chrono::Utc::now().timestamp());
-        Ok(heads)
+        let sessions = charts.stored_sessions(&tx, repo, &window, &scope, &scrub);
+        Ok((heads, sessions, scope))
     }) {
-        Ok(heads) => heads,
+        Ok(cohort) => cohort,
         Err(_) => {
             let mut charts = Charts::unavailable("The landing telemetry database is unavailable.");
             charts.name_source("Landing database: unreadable.");
             return charts;
         }
     };
-    let scope = || {
-        scrub(Dimensions {
-            project: env.get("PLANGRAPH_THROUGHPUT_PROJECT").cloned(),
-            ..Dimensions::default()
-        })
-    };
     let records = Inputs::for_heads(env, &heads.heads.keys().map(String::as_str).collect());
-    let join_unreadable = records.is_err() && !charts.tokens.series.is_empty();
     let inputs = match records {
         Ok(inputs) => {
             charts.writers(&heads, inputs.records.values(), dimensions);
@@ -367,28 +362,15 @@ pub(crate) fn read(
             Inputs::default()
         }
     };
-    if join_unreadable {
-        charts.session_gap(
-            "Harness usage is unavailable because the matching spawner runs could not be read.",
-        );
-    } else if let Ok(sessions) = inputs.sessions(home) {
-        let native_heads = inputs
-            .writers()
-            .filter_map(|run| {
-                run["final_head"].as_str().filter(|head| {
-                    run["review"]["head"] == *head && run["review"]["verdict"] == "ACCEPT"
-                })
+    let native_heads = inputs
+        .writers()
+        .filter_map(|run| {
+            run["final_head"].as_str().filter(|head| {
+                run["review"]["head"] == *head && run["review"]["verdict"] == "ACCEPT"
             })
-            .collect();
-        charts.harness_sessions(
-            &heads,
-            sessions,
-            *window.start()..=*window.end(),
-            scope(),
-            &native_heads,
-            scrub,
-        );
-    }
+        })
+        .collect();
+    charts.harness_durations(&heads, sessions, scope, &native_heads, scrub);
     charts
 }
 

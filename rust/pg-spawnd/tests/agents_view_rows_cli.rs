@@ -293,3 +293,91 @@ fn a_host_that_sends_no_disks_is_named_as_a_failed_source() {
     assert_eq!(far["disks"], Value::Null, "{data}");
     assert!(failed(far, "disks", "unreadable"), "{data}");
 }
+
+/// Real collection discovers both harnesses and keeps the first checkout binding.
+#[test]
+fn collection_publishes_both_harnesses_with_bound_checkout_and_recorded_role() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let checkout = home.join("checkout");
+    let codex = "01234567-0123-4567-8123-0123456789ab";
+    let claude = "01234567-0123-4567-8123-0123456789ac";
+    let hand = "01234567-0123-4567-8123-0123456789ad";
+    let now = chrono::Utc::now().to_rfc3339();
+    let write = |path: &str, lines: &str| {
+        let path = home.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, lines).unwrap();
+    };
+    write("checkout/.git/HEAD", "ref: refs/heads/codex/batch-first\n");
+    fs::create_dir_all(checkout.join(".git/objects")).unwrap();
+    fs::create_dir_all(checkout.join(".git/refs/heads")).unwrap();
+    write(
+        "checkout/.git/config",
+        "[remote \"origin\"]\n\turl = https://github.com/Example/Fixture.git\n",
+    );
+    write("checkout/BRIEF.md", "Plan item: example:FIRST-ITEM\n");
+    write("words.txt", "# none\n");
+    write("overflow.json", r#"{"hosts":{}}"#);
+    for (name, id) in [("recorded", codex), ("hand", hand)] {
+        write(
+            &format!(".codex/sessions/2026/01/01/rollout-{name}.jsonl"),
+            &format!(
+                "{}\n",
+                json!({"type":"session_meta","timestamp":now,"payload":{"id":id,"cwd":checkout}})
+            ),
+        );
+    }
+    write(
+        ".claude/projects/work/session.jsonl",
+        &format!(
+            "{}\n",
+            json!({"type":"assistant","timestamp":now,"sessionId":claude,
+            "cwd":checkout,"message":{"id":"fixture","model":"claude-fixture",
+            "usage":{"input_tokens":2,"output_tokens":1}}})
+        ),
+    );
+    for (run, role, item) in [
+        ("one", "review", "example:REVIEW-ITEM"),
+        ("two", "implement", "example:FIRST-ITEM"),
+        ("three", "fix", "example:SECOND-ITEM"),
+    ] {
+        let id = if role == "review" { claude } else { codex };
+        write(
+            &format!("state/runs/{run}/record.json"),
+            &json!({"run_id":run,"session_id":id,"role":role,"item_key":item,
+                "status":"completed","exit_code":0})
+            .to_string(),
+        );
+    }
+    let collect = || {
+        let search = std::env::var("PATH").unwrap();
+        let data = agents_view_support::view(home, &search, &["--local", "--json"]);
+        data["hosts"][0]["harness_sessions"].clone()
+    };
+    let check = |snapshot: &Value| {
+        assert_eq!(snapshot["complete"], true, "{snapshot}");
+        let rows = snapshot["records"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        let row = |id| {
+            rows.iter()
+                .find(|row| row["id"] == pg_worker_core::resource_history::harness::session_tag(id))
+                .unwrap()
+        };
+        assert_eq!(row(codex)["role"], "writer");
+        assert!(row(codex)["item"].is_null());
+        assert_eq!(row(hand)["item"], "example:FIRST-ITEM");
+        assert_eq!(row(claude)["role"], "review");
+        assert_eq!(row(claude)["item"], "example:REVIEW-ITEM");
+        assert_eq!(row(claude)["tokens"]["total"], 3);
+        for entry in rows {
+            assert_eq!(entry["branch"], "codex/batch-first");
+            assert!(entry["repository"].is_string());
+            assert!(!entry.to_string().contains(&checkout.display().to_string()));
+        }
+    };
+    check(&collect());
+    write("checkout/.git/HEAD", "ref: refs/heads/codex/batch-second\n");
+    write("checkout/BRIEF.md", "Plan item: example:SECOND-ITEM\n");
+    check(&collect());
+}

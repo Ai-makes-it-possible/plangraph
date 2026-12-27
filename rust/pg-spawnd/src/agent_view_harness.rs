@@ -19,6 +19,8 @@ use std::{
 
 #[path = "agent_view_harness_checkout.rs"]
 pub(super) mod checkout;
+#[path = "agent_view_harness_events.rs"]
+mod events;
 #[cfg(test)]
 #[path = "agent_view_harness_tests.rs"]
 mod tests;
@@ -40,142 +42,26 @@ struct Cursor {
     cwd: Option<PathBuf>,
     summary: Session,
     claude_usage: BTreeMap<String, Tokens>,
+    #[serde(default = "already_seen")]
+    identified: bool,
+    #[serde(default)]
+    skipping: bool,
 }
 
-/// The UTC timestamp of a harness event.
-fn stamp(row: &Value) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(row.as_str()?)
-        .ok()
-        .map(|at| at.timestamp())
-}
-
-/// A session id is only accepted from the harness's UUID field.
-fn id(value: &Value) -> Option<String> {
-    let value = value.as_str()?;
-    if value.len() != 36
-        || !value.bytes().enumerate().all(|(index, byte)| {
-            if matches!(index, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
-    {
-        return None;
-    }
-    Some(session_tag(value))
-}
-
-/// Claude reports independent per-message counts. Codex reports cumulative counters.
-fn tokens(value: &Value, harness: Harness) -> Option<Tokens> {
-    let input = value["input_tokens"].as_u64()?;
-    let output = value["output_tokens"].as_u64()?;
-    let cached_input = match harness {
-        Harness::Codex => value["cached_input_tokens"].as_u64(),
-        Harness::Claude => value["cache_read_input_tokens"].as_u64(),
-    }
-    .unwrap_or_default();
-    let cache_creation = value["cache_creation_input_tokens"]
-        .as_u64()
-        .unwrap_or_default();
-    let reasoning = value["reasoning_output_tokens"]
-        .as_u64()
-        .unwrap_or_default();
-    let total = match harness {
-        Harness::Codex => value["total_tokens"].as_u64()?,
-        Harness::Claude => input
-            .saturating_add(cached_input)
-            .saturating_add(cache_creation)
-            .saturating_add(output),
-    };
-    Some(Tokens {
-        input,
-        cached_input,
-        cache_creation,
-        output,
-        reasoning,
-        total,
-    })
+/// Older cursors already had their checkout observed.
+fn already_seen() -> bool {
+    true
 }
 
 impl Cursor {
-    /// Fold only named metadata, discarding the rest of the decoded line.
-    fn event(&mut self, row: &Value, harness: Harness) {
-        let Some(at) = stamp(&row["timestamp"]) else {
-            return;
-        };
-        match harness {
-            Harness::Codex => self.codex(row, at),
-            Harness::Claude => self.claude(row, at),
-        }
-    }
-
-    /// Codex provides the turn boundaries and a cumulative usage object.
-    fn codex(&mut self, row: &Value, at: i64) {
-        let body = &row["payload"];
-        match (row["type"].as_str(), body["type"].as_str()) {
-            (Some("session_meta"), _) => {
-                let Some(id) = id(&body["id"]) else { return };
-                self.summary.id = id;
-                self.summary.started = Some(stamp(&body["timestamp"]).unwrap_or(at));
-                self.cwd = body["cwd"].as_str().map(PathBuf::from);
-            }
-            (Some("turn_context"), _) => {
-                self.summary.model = body["model"]
-                    .as_str()
-                    .map(str::to_owned)
-                    .or(self.summary.model.take());
-                self.summary.ended = None;
-            }
-            (Some("event_msg"), Some("task_started")) => self.summary.ended = None,
-            (Some("event_msg"), Some("task_complete" | "turn_aborted")) => {
-                self.summary.ended = Some(at)
-            }
-            (Some("event_msg"), Some("token_count")) => {
-                if let Some(usage) = tokens(&body["info"]["total_token_usage"], Harness::Codex) {
-                    self.summary.tokens = Some(usage);
-                }
-            }
-            _ => return,
-        }
-        self.summary.last = Some(self.summary.last.unwrap_or(at).max(at));
-    }
-
-    /// Claude assistant entries can repeat the same message with updated usage.
-    fn claude(&mut self, row: &Value, at: i64) {
-        if row["isSidechain"] == true || !matches!(row["type"].as_str(), Some("user" | "assistant"))
-        {
-            return;
-        }
-        let Some(id) = id(&row["sessionId"]) else {
-            return;
-        };
-        self.summary.id = id;
-        self.summary.started = Some(self.summary.started.unwrap_or(at).min(at));
-        self.summary.last = Some(self.summary.last.unwrap_or(at).max(at));
-        if let Some(path) = row["cwd"].as_str() {
-            self.cwd = Some(path.into());
-        }
-        let msg = &row["message"];
-        if row["type"] != "assistant" {
-            return;
-        }
-        if let Some(model) = msg["model"]
-            .as_str()
-            .filter(|model| !model.starts_with('<'))
-        {
-            self.summary.model = Some(model.into());
-        }
-        if let Some((key, usage)) = msg["id"]
-            .as_str()
-            .zip(tokens(&msg["usage"], Harness::Claude))
-        {
-            self.claude_usage.insert(key.to_owned(), usage);
-        }
-    }
-
     /// Open a regular file without following a link or waiting on a named pipe.
-    fn scan(&mut self, path: &Path, harness: Harness, deadline: Instant) -> io::Result<()> {
+    fn scan(
+        &mut self,
+        path: &Path,
+        harness: Harness,
+        deadline: Instant,
+        repositories: &mut BTreeMap<PathBuf, Option<String>>,
+    ) -> io::Result<()> {
         let mut options = OpenOptions::new();
         options.read(true);
         #[cfg(unix)]
@@ -207,20 +93,39 @@ impl Cursor {
         let mut reader = BufReader::new(file);
         let mut line = Vec::new();
         while Instant::now() < deadline {
+            if self.skipping {
+                let pending = reader.fill_buf()?;
+                if pending.is_empty() {
+                    break;
+                }
+                let end = pending.iter().position(|byte| *byte == b'\n');
+                let count = end.map_or(pending.len(), |at| at + 1);
+                reader.consume(count);
+                self.offset += count as u64;
+                self.skipping = end.is_none();
+                continue;
+            }
             line.clear();
             let count = reader
                 .by_ref()
                 .take(MAX_LINE + 1)
                 .read_until(b'\n', &mut line)?;
-            if count as u64 > MAX_LINE && line.last() != Some(&b'\n') {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
-            if count == 0 || line.last() != Some(&b'\n') {
+            let ended = line.last() == Some(&b'\n');
+            if count as u64 > MAX_LINE {
+                self.summary.skipped_lines = self.summary.skipped_lines.saturating_add(1);
+                self.skipping = !ended;
+                self.offset += count as u64;
+            } else if ended {
+                self.offset += count as u64;
+                if let Ok(row) = serde_json::from_slice::<Value>(&line) {
+                    self.event(&row, harness);
+                    if let Some(cwd) = self.cwd.as_ref().filter(|_| !self.identified) {
+                        checkout::identify(cwd, &mut self.summary, repositories, deadline);
+                        self.identified = true;
+                    }
+                }
+            } else {
                 break;
-            }
-            self.offset += count as u64;
-            if let Ok(row) = serde_json::from_slice::<Value>(&line) {
-                self.event(&row, harness);
             }
         }
         if !self.claude_usage.is_empty() {
@@ -274,8 +179,46 @@ fn discover(
     Ok(())
 }
 
-/// Atomically save local offsets and emit only the validated summaries from those offsets.
-fn collect(home: &Path, state: &Path, now: i64, until: Instant) -> io::Result<Value> {
+struct Snapshot {
+    rows: Vec<Session>,
+    incomplete: bool,
+    skipped: u64,
+}
+
+impl Snapshot {
+    /// Attach roles from the existing inventory read, then bound and sanitize the wire rows.
+    fn publish(self, roles: &checkout::Roles) -> Value {
+        let mut sessions: BTreeMap<String, Session> = BTreeMap::new();
+        for mut row in self.rows {
+            roles.apply(&mut row);
+            if row.branch.is_none() && row.role.is_none() {
+                continue;
+            }
+            let Some(row) = project(&json!(row)) else {
+                continue;
+            };
+            let current = sessions
+                .entry(row.id.clone())
+                .or_insert_with(|| row.clone());
+            if row.last > current.last {
+                *current = row;
+            }
+        }
+        let mut rows: Vec<_> = sessions.into_values().collect();
+        rows.sort_unstable_by(|a, b| b.last.cmp(&a.last).then(a.id.cmp(&b.id)));
+        let complete = !self.incomplete && self.skipped == 0 && rows.len() <= MAX_RECORDS;
+        rows.truncate(MAX_RECORDS);
+        json!({"records":rows,"complete":complete,"skipped_lines":self.skipped})
+    }
+}
+
+/// Scan both harnesses with room left to save local offsets and return a usable snapshot.
+fn collect(
+    home: &Path,
+    now: i64,
+    until: Instant,
+    publish: impl FnOnce(Snapshot),
+) -> io::Result<()> {
     let cache = home.join(".local/state/plangraph");
     ensure_private_dir(&cache)?;
     let path = cache.join("agents-harness-cursors.json");
@@ -293,20 +236,15 @@ fn collect(home: &Path, state: &Path, now: i64, until: Instant) -> io::Result<Va
     let codex = std::env::var_os("CODEX_HOME").map_or_else(|| home.join(".codex"), PathBuf::from);
     let claude =
         std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from);
-    discover(
-        &codex.join("sessions"),
-        3,
-        Harness::Codex,
-        until,
-        &mut paths,
-    )?;
-    discover(
-        &claude.join("projects"),
-        1,
-        Harness::Claude,
-        until,
-        &mut paths,
-    )?;
+    let remaining = until.saturating_duration_since(Instant::now());
+    let mut incomplete = false;
+    for (root, levels, harness) in [
+        (codex.join("sessions"), 3, Harness::Codex),
+        (claude.join("projects"), 1, Harness::Claude),
+    ] {
+        let discovery_end = Instant::now() + remaining / 8;
+        incomplete |= discover(&root, levels, harness, discovery_end, &mut paths).is_err();
+    }
     let cutoff = now - RETAIN;
     let mut paths: Vec<_> = paths
         .into_iter()
@@ -322,55 +260,58 @@ fn collect(home: &Path, state: &Path, now: i64, until: Instant) -> io::Result<Va
         })
         .collect();
     paths.sort_unstable_by_key(|row| std::cmp::Reverse(row.0));
-    let mut incomplete = false;
+    let mut repositories = BTreeMap::new();
     for (_, file, harness) in paths {
         if Instant::now() >= until {
             incomplete = true;
             break;
         }
         let cursor = cursors.entry(file.clone()).or_default();
-        incomplete |= cursor.scan(&file, harness, until).is_err();
-        if let Some(cwd) = &cursor.cwd {
-            checkout::identify(cwd, &mut cursor.summary);
-        }
+        incomplete |= cursor
+            .scan(&file, harness, until, &mut repositories)
+            .is_err();
     }
     cursors.retain(|_, cursor| cursor.modified >= cutoff);
-    checkout::roles(state, &mut cursors, until);
     incomplete |= Instant::now() >= until;
-    atomic_write_private(&path, &serde_json::to_vec(&cursors)?)?;
-    let mut sessions: BTreeMap<String, Session> = BTreeMap::new();
-    for cursor in cursors.values() {
-        if cursor.summary.branch.is_none() && cursor.summary.role.is_none() {
-            continue;
-        }
-        if let Some(row) = project(&json!(cursor.summary)) {
-            let current = sessions
-                .entry(row.id.clone())
-                .or_insert_with(|| row.clone());
-            if row.last > current.last {
-                *current = row;
-            }
-        }
-    }
-    let mut rows: Vec<_> = sessions.into_values().collect();
-    rows.sort_unstable_by(|a, b| b.last.cmp(&a.last).then(a.id.cmp(&b.id)));
-    incomplete |= rows.len() > MAX_RECORDS;
-    rows.truncate(MAX_RECORDS);
-    Ok(json!({"records":rows,"complete":!incomplete}))
+    publish(Snapshot {
+        skipped: cursors.values().fold(0_u64, |total, cursor| {
+            total.saturating_add(cursor.summary.skipped_lines)
+        }),
+        rows: cursors
+            .values()
+            .map(|cursor| cursor.summary.clone())
+            .collect(),
+        incomplete,
+    });
+    atomic_write_private(&path, &serde_json::to_vec(&cursors)?)
 }
 
-/// Keep slow or inaccessible local storage within the inventory budget.
-pub(super) fn start(home: &Path, state: &Path, now: i64) -> impl FnOnce() -> Value {
+/// Budget the transcript scan separately from checkpointing and receiving its partial answer.
+pub(super) fn start(home: &Path, now: i64) -> impl FnOnce(checkout::Roles) -> Value {
     let limit = super::agent_view_measure::budget() / 3;
-    let end = Instant::now() + limit;
+    let start = Instant::now();
+    let end = start + limit;
+    let scan_end = start + limit / 2;
     let (sender, receiver) = mpsc::channel();
-    let (home, state) = (home.to_owned(), state.to_owned());
+    let (finished, saved) = mpsc::channel();
+    let home = home.to_owned();
     std::thread::spawn(move || {
-        let _ = sender.send(collect(&home, &state, now, end));
+        let result = collect(&home, now, scan_end, |snapshot| {
+            let _ = sender.send(snapshot);
+        });
+        let _ = finished.send(result);
     });
-    move || match receiver.recv_timeout(end.saturating_duration_since(Instant::now())) {
-        Ok(Ok(value)) => value,
-        Ok(Err(error)) => json!({"reason":super::agent_view::why(&error)}),
-        Err(_) => json!({"reason":"timeout"}),
+    move |roles| {
+        let left = || end.saturating_duration_since(Instant::now());
+        if let Ok(mut snapshot) = receiver.recv_timeout(left()) {
+            snapshot.incomplete |= !matches!(saved.recv_timeout(left()), Ok(Ok(())));
+            snapshot.publish(&roles)
+        } else {
+            let reason = match saved.recv_timeout(left()) {
+                Ok(Err(error)) => super::agent_view::why(&error),
+                _ => "timeout",
+            };
+            json!({"reason":reason,"complete":false})
+        }
     }
 }

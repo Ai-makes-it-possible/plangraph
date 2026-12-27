@@ -1,6 +1,7 @@
 //! The rows of one computer: its records, joined with its running agent processes.
 use super::{read, why};
-use crate::agent_view_liveness::{ended, life, Found, Life, Roster, Source};
+use crate::agent_view_harness::checkout::Roles;
+use crate::agent_view_liveness::{ended, life, Claim, Found, Life, Roster, Source};
 use crate::agent_view_processes::Running;
 use crate::agent_view_projection::project;
 use crate::agent_view_signs::{limit_of, mark, newer, record_age};
@@ -18,38 +19,6 @@ fn children(path: &Path) -> io::Result<Vec<PathBuf>> {
         .map(|entry| entry.map(|entry| entry.path()))
         .collect()
 }
-/// What a record says of the processes that are it.
-struct Claim {
-    /// Its row; a record that is over has none.
-    row: Option<usize>,
-    pids: Vec<(u32, u64)>,
-    session: Option<String>,
-}
-impl Claim {
-    fn of(record: &Value, row: Option<usize>) -> Self {
-        let pids = [
-            (&record["proc"], "pid", "start_time"),
-            (record, "pid", "pid_start"),
-            (record, "supervisor_pid", "supervisor_pid_start"),
-            (&record["external_child"], "pid", "start"),
-        ]
-        .into_iter()
-        .filter_map(|(at, pid, start)| {
-            Some((u32::try_from(at[pid].as_u64()?).ok()?, at[start].as_u64()?))
-        })
-        .collect();
-        // A session that is over may be taken up again by hand.
-        let session = row
-            .and(
-                record["session_id"]
-                    .as_str()
-                    .or_else(|| record["sessionId"].as_str()),
-            )
-            .map(str::to_owned);
-        Self { row, pids, session }
-    }
-}
-
 pub(super) struct Inventory<'a> {
     host: &'a str,
     now: f64,
@@ -62,6 +31,7 @@ pub(super) struct Inventory<'a> {
     joined: HashMap<String, String>,
     /// The role of each run id.
     roles: HashMap<String, String>,
+    harness_roles: Roles,
     /// The stall limit of each row that a record gave, and the measured table that widens them.
     limits: HashMap<usize, f64>,
     table: Option<Value>,
@@ -79,6 +49,7 @@ impl<'a> Inventory<'a> {
             claims: vec![],
             joined: HashMap::new(),
             roles: HashMap::new(),
+            harness_roles: Roles::default(),
             limits: HashMap::new(),
             table: std::env::var_os("PLANGRAPH_SPAWN_P90_TABLE")
                 .and_then(|path| read(Path::new(&path)).ok()),
@@ -122,6 +93,9 @@ impl<'a> Inventory<'a> {
         // A mirror of another host's run is listed by the host that runs it.
         if pg_worker_core::run::review_signal::is_origin_copy(&record) {
             return None;
+        }
+        if matches!(kind, Source::Run | Source::Session) {
+            self.harness_roles.observe(&record);
         }
         let life = life(kind, &record, folder(&path), &self.roster);
         if life == Life::Dead {
@@ -333,8 +307,8 @@ impl<'a> Inventory<'a> {
 fn folder(path: &Path) -> Option<&str> {
     path.parent()?.file_name()?.to_str()
 }
-/// The rows of this computer: one per live record and one per agent process without one.
-/// `running` is what a scan of the process table found, `None` where there was no scan.
+/// Return the agent rows from the normal inventory scan for process and liveness tests.
+#[cfg(test)]
 pub(crate) fn local(
     home: &Path,
     state: &Path,
@@ -342,6 +316,18 @@ pub(crate) fn local(
     now: f64,
     running: Option<io::Result<Vec<Running>>>,
 ) -> Value {
+    collect(home, state, host, now, running).0
+}
+
+/// The rows of this computer: one per live record and one per agent process without one.
+/// `running` is what a scan of the process table found, `None` where there was no scan.
+pub(crate) fn collect(
+    home: &Path,
+    state: &Path,
+    host: &str,
+    now: f64,
+    running: Option<io::Result<Vec<Running>>>,
+) -> (Value, Roles) {
     let (roster, roster_error) = Roster::read(home);
     let mut inventory = Inventory::new(host, now, roster);
     if let Some(error) = roster_error {
@@ -394,7 +380,10 @@ pub(crate) fn local(
         .iter()
         .map(|(source, reason)| json!({"source":source,"reason":reason}))
         .collect();
-    json!({"host":host,"readable":inventory.read,
+    (
+        json!({"host":host,"readable":inventory.read,
         "reason":(!inventory.read).then_some("source_unreadable"),
-        "agents":inventory.agents,"failed_sources":failed,"collected_at":null,"stale":false})
+        "agents":inventory.agents,"failed_sources":failed,"collected_at":null,"stale":false}),
+        inventory.harness_roles,
+    )
 }

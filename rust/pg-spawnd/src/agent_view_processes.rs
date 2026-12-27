@@ -52,12 +52,45 @@ struct Process {
     wait: Option<Wait>,
 }
 
-/// The first bytes of a regular file or of a process table entry, as text.
-fn text(path: &Path) -> Option<String> {
+/// Read at most the requested bytes, without waiting for a pipe to open.
+fn read_text(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
     let mut bytes = Vec::new();
-    let file = fs::File::open(path).ok()?;
-    file.take(BYTES).read_to_end(&mut bytes).ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    file.take(limit).read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+/// The first bytes of a process table entry, as text.
+fn text(path: &Path) -> Option<String> {
+    Some(String::from_utf8_lossy(&read_text(path, BYTES)?).into_owned())
+}
+
+/// Read bounded checkout metadata only when the entire file fits.
+pub(super) fn metadata_text(path: &Path, limit: u64) -> Option<String> {
+    let bytes = read_text(path, limit + 1)?;
+    (bytes.len() as u64 <= limit)
+        .then(|| String::from_utf8(bytes).ok())
+        .flatten()
+}
+
+/// Resolve one structured brief assignment. Stdin may also name an item in plain prose.
+pub(super) fn brief_key(brief: &str, stdin: bool) -> Option<String> {
+    let keys = pg_worker_core::test_postgres::brief_keys(brief);
+    match keys.as_slice() {
+        [key] => Some(key.clone()),
+        [] if stdin => item_key(brief).map(str::to_owned),
+        _ => None,
+    }
 }
 
 /// Parent and start time of one process; a process that has exited is none.
@@ -131,7 +164,7 @@ fn boot(proc: &Path) -> Option<f64> {
 fn brief_item(folder: &Path) -> Option<String> {
     let input = folder.join("fd/0");
     fs::metadata(&input).ok().filter(|found| found.is_file())?;
-    item_key(&text(&input)?).map(str::to_owned)
+    brief_key(&text(&input)?, true)
 }
 
 /// The last part of the checked-out branch, when it has the shape of an item.

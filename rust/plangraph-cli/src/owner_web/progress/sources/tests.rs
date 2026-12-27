@@ -257,7 +257,7 @@ fn project_sources_projected_writer_ends_a_standstill() {
     let writer = fixture.read(Some(run("implement", "running", Some("plangraph:A"))));
     assert!(state.observe(NOW, &writer.readings).is_empty());
     assert!(writer.readings[0].writer);
-    assert!(unlocated.unread.contains("Project of an active writer"));
-    assert_eq!(unlocated.readings[0].ready, None);
-    assert!(uncertain.observe(NOW, &unlocated.readings).is_empty());
+    assert_eq!(unlocated.unknown_writer_projects, 1);
+    assert_eq!(unlocated.readings[0].ready, Some(true));
+    assert_eq!(uncertain.observe(NOW, &unlocated.readings), alarms);
 }

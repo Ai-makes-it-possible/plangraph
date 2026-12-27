@@ -20,6 +20,7 @@ const MAX_AGE: i64 = 600;
 pub(super) struct Projects {
     pub readings: Vec<Reading>,
     pub inventory_readable: bool,
+    pub unknown_writer_projects: usize,
     pub unread: BTreeSet<String>,
     pub unread_projects: BTreeSet<(String, &'static str)>,
 }
@@ -165,7 +166,8 @@ fn sample(
             .unread
             .insert(format!("Writer inventory source {source}"));
     }
-    let writers = fleet
+    let mut writers = BTreeSet::new();
+    for project in fleet
         .into_iter()
         .flatten()
         .filter(|host| host_fresh(host))
@@ -177,9 +179,12 @@ fn sample(
                     .is_some_and(pg_worker_core::run::record::releases_ownership)
         })
         .map(writer_project)
-        .collect::<BTreeSet<_>>();
-    if writers.contains(&None) {
-        result.unread.insert("Project of an active writer".into());
+    {
+        if let Some(project) = project {
+            writers.insert(project);
+        } else {
+            result.unknown_writer_projects += 1;
+        }
     }
     let no_computer = fleet.and_then(|hosts| {
         hosts.iter().try_fold(true, |all_full, host| {
@@ -199,7 +204,7 @@ fn sample(
         let paused = groups.iter().any(|group| {
             group["project"] == project && (group["paused"] == true || group["paused"].is_string())
         });
-        let writer = writers.contains(&Some(project));
+        let writer = writers.contains(project);
         let last_close = items
             .iter()
             .filter_map(|item| {
@@ -258,7 +263,7 @@ fn sample(
             continue;
         };
         row.last_commit = last_commit.filter(|at| *at <= now);
-        if !runs_readable || writers.contains(&None) {
+        if !runs_readable {
             result.readings.push(row);
             continue;
         }

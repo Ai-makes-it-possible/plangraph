@@ -68,6 +68,18 @@ impl Chart {
         }
     }
 
+    /// Add a coverage explanation beside any existing source diagnosis.
+    pub(super) fn explain(&mut self, explanation: &str) {
+        if let Some(reason) = &mut self.reason {
+            if !reason.contains(explanation) {
+                reason.push(' ');
+                reason.push_str(explanation);
+            }
+        } else {
+            self.reason = Some(explanation.into());
+        }
+    }
+
     /// Keep one daily aggregate per set of dimensions, with its observation count.
     pub(crate) fn add(&mut self, dimensions: Dimensions, point: Point) {
         let index = self

@@ -154,9 +154,7 @@ pub(super) fn run(db: &Db, old: &str, new: &str) -> Result<Value, String> {
         );
     }
 
-    // The write reservation blocks other writers while VACUUM copies the committed snapshot,
-    // including committed WAL pages. Sync the backup before changing any key and
-    // keep its cleanup guard until the move commits.
+    // Sync the committed snapshot, including WAL pages, before changing any key.
     let parent =
         db.0.parent()
             .filter(|path| !path.as_os_str().is_empty())
@@ -226,6 +224,9 @@ pub(super) fn run(db: &Db, old: &str, new: &str) -> Result<Value, String> {
             return Err(format!("could not move former repository rows in {table}"));
         }
         counts.insert(table, json!({"moved":moved,"collisions":collisions}));
+    }
+    if counts.contains_key("throughput_harness_session") {
+        super::session_store::roll_up(&transaction, new, None).map_err(database_error)?;
     }
     transaction.commit().map_err(database_error)?;
     let (_, backup_path) = backup

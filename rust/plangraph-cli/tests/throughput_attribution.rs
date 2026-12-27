@@ -9,7 +9,6 @@ mod sources;
 use fixture::Queue;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-
 /// Pin both original heads, retain missing check coverage, and expose conflicting replay.
 #[test]
 fn queue_merges_and_squashes_retain_exact_pr_heads() {
@@ -245,7 +244,7 @@ fn report_refuses_non_object_landing_membership() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("invalid stored landing membership"));
 }
 
-/// A digest from an older JSON object ordering does not conflict with equivalent evidence.
+/// An older JSON order and the absence of a branch do not contradict a new forge receipt.
 #[test]
 fn membership_replay_preserves_equivalent_legacy_serialization() {
     let queue = Queue::new();
@@ -258,7 +257,12 @@ fn membership_replay_preserves_equivalent_legacy_serialization() {
             |row| row.get(0),
         )
         .unwrap();
-    let original: serde_json::Value = serde_json::from_str(&stored).unwrap();
+    let mut original: serde_json::Value = serde_json::from_str(&stored).unwrap();
+    let branch = original["parts"][0]["source_receipt"]
+        .as_object_mut()
+        .unwrap()
+        .remove("head_branch");
+    assert_eq!(branch, Some(json!("codex/batch-12")));
     let reordered = original
         .as_object()
         .unwrap()
@@ -282,7 +286,6 @@ fn membership_replay_preserves_equivalent_legacy_serialization() {
         .iter()
         .any(|row| row["landed_sha"] == queue.merge && row["reason"] == "membership_conflict"));
 }
-
 /// Proved queue PRs do not add a second batch for the same legacy landing.
 #[test]
 fn queue_batches_keep_legacy_summary_separate() {
@@ -303,10 +306,8 @@ fn queue_batches_keep_legacy_summary_separate() {
         "membership_unknown"
     );
 }
-
 #[path = "throughput_attribution/repository_move.rs"]
 mod repository_move;
-
 /// The production collector consolidates legacy keys before rebuilding historical totals.
 #[test]
 fn collector_migrates_case_variant_history() {

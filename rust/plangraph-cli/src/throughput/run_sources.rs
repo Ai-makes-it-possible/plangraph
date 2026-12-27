@@ -1,10 +1,10 @@
 //! Diagnose the configured writer and quota inputs on each collector tick.
 use super::runs::{roots, seconds, Inputs};
-use super::Env;
 use super::{
     read_input,
     sources::{Source, State},
 };
+use super::{run_sessions, Env};
 use crate::feeder::quota::{observed, stamp_ns};
 use serde_json::Value;
 use std::path::Path;
@@ -14,6 +14,7 @@ impl Inputs {
     /// with the age of the newest record as of `now`.
     pub(in crate::throughput) fn load_for_tick(
         env: &Env,
+        repo: &str,
         now: i64,
         quota_failed: bool,
     ) -> (Self, [Source; 3]) {
@@ -63,8 +64,14 @@ impl Inputs {
                 _ => Source::new(QUOTA, State::Unreadable),
             },
         };
-        let harness = match super::run_sessions::home(env) {
-            Some(home) => match inputs.sessions(home) {
+        inputs.native_sessions = inputs.session_ids();
+        let name = run_sessions::SOURCE;
+        let harness = match run_sessions::home(env) {
+            Some(home) => match run_sessions::read(
+                home,
+                &inputs.native_sessions,
+                &run_sessions::repositories(env, repo),
+            ) {
                 Ok(sessions) => {
                     let latest = sessions
                         .rows
@@ -74,19 +81,21 @@ impl Inputs {
                         .filter_map(|row| row.last)
                         .max();
                     inputs.joined_usage = sessions.joined;
+                    inputs.harness_rows = sessions.rows;
+                    inputs.harness_coverage = Some((sessions.unknown, sessions.skipped));
                     if sessions.incomplete {
-                        let mut source = Source::new("harness_sessions", State::Unreadable);
+                        let mut source = Source::new(name, State::Unreadable);
                         source.last = latest;
                         source
-                    } else if latest.is_none() {
-                        Source::new("harness_sessions", State::Empty)
+                    } else if latest.is_none() && sessions.unknown == 0 {
+                        Source::new(name, State::Empty)
                     } else {
-                        Source::aged("harness_sessions", latest, now, 86_400)
+                        Source::aged(name, latest, now, 86_400)
                     }
                 }
-                Err(_) => Source::new("harness_sessions", State::Unreadable),
+                Err(_) => Source::new(name, State::Unreadable),
             },
-            None => Source::new("harness_sessions", State::NotSet),
+            None => Source::new(name, State::NotSet),
         };
         (inputs, [records, quota, harness])
     }

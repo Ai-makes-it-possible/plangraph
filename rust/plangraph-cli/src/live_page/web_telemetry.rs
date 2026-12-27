@@ -310,6 +310,17 @@ mod tests {
         assert_eq!(run.computer.as_deref(), Some("fixture-node"));
         assert_eq!(run.model.as_deref(), Some("anthropic/claude-sonnet-5"));
 
+        for (computer, expected) in [
+            ("fixture-node", Some("fixture-node")),
+            ("unpublished-node", None),
+        ] {
+            let dimensions = labels.scrub(Dimensions {
+                computer: Some(computer.into()),
+                ..Dimensions::default()
+            });
+            assert_eq!(dimensions.computer.as_deref(), expected);
+        }
+
         let mut more = inventory.clone();
         more["hosts"][0]["resources"]["cores"]["used"] = json!(6);
         more["hosts"][0]["resources"]["memory_gb"]["used"] = json!(12);

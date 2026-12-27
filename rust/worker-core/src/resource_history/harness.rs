@@ -20,6 +20,11 @@ pub struct Session {
     pub started: Option<i64>,
     pub last: Option<i64>,
     pub ended: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub claude: bool,
+    pub repository: Option<String>,
+    #[serde(default)]
+    pub skipped_lines: u64,
     pub model: Option<String>,
     pub branch: Option<String>,
     pub item: Option<String>,
@@ -35,15 +40,36 @@ pub fn session_tag(id: &str) -> String {
     format!("{:x}", Sha256::digest(id.as_bytes()))[..16].to_owned()
 }
 
+/// Match a hosted checkout to a configured forge repository without exporting its URL.
+pub fn repository_tag(host: &str, name: &str) -> Option<String> {
+    let (owner, repo) = name.split_once('/')?;
+    [owner, repo]
+        .into_iter()
+        .all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        })
+        .then(|| {
+            session_tag(&format!(
+                "{}:{}",
+                host.to_ascii_lowercase(),
+                name.to_ascii_lowercase()
+            ))
+        })
+}
+
 /// Only a known writing role counts toward writer telemetry.
 pub fn writer_role(role: &str) -> bool {
-    matches!(role, "implement" | "fix")
+    matches!(role, "implement" | "fix" | "writer")
 }
 
 /// Accept only bounded identifiers and scalar counters at the remote inventory boundary.
 pub fn project(value: &serde_json::Value) -> Option<Session> {
     let mut row: Session = serde_json::from_value(value.clone()).ok()?;
-    if row.id.len() != 16 || !row.id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    let digest = |text: &str| text.len() == 16 && text.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if !digest(&row.id) {
         return None;
     }
     let identifier = |text: &str, extra: &[u8]| {
@@ -53,6 +79,12 @@ pub fn project(value: &serde_json::Value) -> Option<Session> {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || extra.contains(&byte))
     };
+    row.repository = row.repository.filter(|tag| digest(tag));
+    row.started = row.started.filter(|at| *at >= 0);
+    row.last = row.last.filter(|at| *at >= row.started.unwrap_or_default());
+    row.ended = row
+        .ended
+        .filter(|at| row.last.is_some_and(|last| (0..=last).contains(at)));
     row.model = row.model.filter(|text| identifier(text, b"._-"));
     row.branch = row.branch.filter(|text| {
         text.strip_prefix("codex/batch-")
@@ -66,6 +98,7 @@ pub fn project(value: &serde_json::Value) -> Option<Session> {
             role.as_str(),
             "implement"
                 | "fix"
+                | "writer"
                 | "review"
                 | "coordinator"
                 | "orchestrate"

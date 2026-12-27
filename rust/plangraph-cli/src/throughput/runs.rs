@@ -10,6 +10,9 @@ use std::{
 pub(super) struct Inputs {
     pub(super) records: BTreeMap<String, Value>,
     pub(super) quota: Option<Value>,
+    pub(super) harness_rows: Vec<(String, pg_worker_core::resource_history::harness::Session)>,
+    pub(super) harness_coverage: Option<(usize, u64)>,
+    pub(super) native_sessions: std::collections::BTreeSet<String>,
     pub(super) joined_usage: BTreeMap<String, pg_worker_core::resource_history::harness::Session>,
 }
 
@@ -33,6 +36,18 @@ pub(super) fn seconds(value: &Value) -> Option<i64> {
         .filter(|n| n.is_finite())
         .map(|n| n as i64)
         .or_else(|| value.as_str().and_then(|text| timestamp(text).ok()))
+}
+
+/// Read a spawner's textual PR reference, in number or forge-address form.
+pub(super) fn round_pr(record: &Value) -> Option<u64> {
+    let text = record["round_pr"].as_str()?.trim();
+    let number = if let Some((address, number)) = text.rsplit_once("/pull/") {
+        pg_worker_core::remote_auth::TokenAddress::parse(address)?;
+        number
+    } else {
+        text.strip_prefix('#').unwrap_or(text)
+    };
+    number.parse().ok().filter(|number| *number > 0)
 }
 
 /// The run folders the setting names; an empty value or an empty place in the list names none.
@@ -157,7 +172,7 @@ impl Inputs {
                     || record["head_sha"]
                         .as_str()
                         .is_some_and(|head| heads.contains(head))
-                    || record["round_pr"].is_u64()
+                    || round_pr(record).is_some()
             },
             false,
             Err,

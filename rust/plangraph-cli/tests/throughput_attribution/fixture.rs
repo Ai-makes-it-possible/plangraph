@@ -145,7 +145,8 @@ impl Queue {
             json!({"number":number,"mergedAt":at,"baseRefName":"main",
                 "createdAt":opened,"timelineItems":{"nodes":ready},
                 "baseRepository":{"nameWithOwner":REPO},"mergeCommit":{"oid":sha},
-                "headRefOid":head,"commits":{"totalCount":linear_commits}})
+                "headRefOid":head,"headRefName":format!("codex/batch-{number}"),
+                "headRepository":{"nameWithOwner":REPO},"commits":{"totalCount":linear_commits}})
         };
         let mut associations = [
             (

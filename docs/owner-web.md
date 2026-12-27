@@ -282,6 +282,8 @@ refs of the project's checkout in the host registry. It uses the
 existing `PG_TOKEN_FILE` read login and `PLANGRAPH_WEB_GROUPS` setting.
 The Git read does not fetch. Projects whose checkout is unavailable are marked
 unread. Source names appear directly on Now when their data cannot be read.
+The owner also sees how many active writers have no known project. Readings
+for projects with known evidence continue.
 
 A finding can name exhausted writer model budgets, no writer session,
 no free computer, or that all ready items wait for the owner. The publisher

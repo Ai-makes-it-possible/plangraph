@@ -27,6 +27,7 @@ pub(crate) fn publish(state: &Path, env: &Env, files: &mut BTreeMap<String, Vec<
         inventory_readable,
         mut unread,
         unread_projects,
+        unknown_writer_projects,
     } = sources::read(env, plan.as_ref(), groups.as_ref(), agents.as_ref(), now);
     // Only a readable plan and group list can show that a project has left the page.
     let alarms = if inventory_readable {
@@ -37,6 +38,11 @@ pub(crate) fn publish(state: &Path, env: &Env, files: &mut BTreeMap<String, Vec<
     } else {
         Vec::new()
     };
+    if unknown_writer_projects > 0 {
+        unread.insert(format!(
+            "Active writers with project not known: {unknown_writer_projects}"
+        ));
+    }
     write_data(files, &alarms, &unread, &unread_projects);
 }
 

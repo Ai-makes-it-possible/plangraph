@@ -1,5 +1,5 @@
 //! Read harness summaries already transported by agents-view and suppress native duplicates.
-use super::{runs::Inputs, Env};
+use super::{repository_move, runs::Inputs, Env};
 use pg_worker_core::resource_history::harness::{self, Session};
 use serde_json::Value;
 use std::{
@@ -9,19 +9,21 @@ use std::{
     path::Path,
 };
 
+pub(super) const SOURCE: &str = "harness_sessions";
 const MAX_INVENTORY: u64 = 8 * 1024 * 1024;
 
 pub(super) struct Sessions {
     pub rows: Vec<(String, Session)>,
     pub incomplete: bool,
+    pub unknown: usize,
+    pub skipped: u64,
     pub joined: BTreeMap<String, Session>,
 }
 
 impl Inputs {
     /// A session known to a non-mirrored native run belongs to that run's usage history.
-    pub(super) fn sessions(&self, home: &Path) -> Result<Sessions, String> {
-        let known: BTreeSet<_> = self
-            .records
+    pub(super) fn session_ids(&self) -> BTreeSet<String> {
+        self.records
             .values()
             .filter(|run| {
                 run["run_kind"] == "native-codex"
@@ -33,9 +35,20 @@ impl Inputs {
                     .into_iter()
                     .filter_map(|key| run[key].as_str().map(harness::session_tag))
             })
-            .collect();
-        read(home, &known)
+            .collect()
     }
+}
+
+/// Use the collector's GitHub identity and its verified former names.
+pub(super) fn repositories(env: &Env, repo: &str) -> BTreeSet<String> {
+    std::iter::once(repo)
+        .chain(
+            env.get(repository_move::FORMER)
+                .into_iter()
+                .flat_map(|names| repository_move::former_names(names)),
+        )
+        .filter_map(|name| harness::repository_tag("github.com", name))
+        .collect()
 }
 
 /// Load the same collector inventory in manual collection and in the installed tick.
@@ -46,7 +59,11 @@ pub(super) fn home(env: &Env) -> Option<&Path> {
 }
 
 /// Admit one copy of each session across host entries, choosing its most recent observation.
-fn read(home: &Path, known: &BTreeSet<String>) -> Result<Sessions, String> {
+pub(super) fn read(
+    home: &Path,
+    known: &BTreeSet<String>,
+    repositories: &BTreeSet<String>,
+) -> Result<Sessions, String> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -75,8 +92,10 @@ fn read(home: &Path, known: &BTreeSet<String>) -> Result<Sessions, String> {
     let hosts = value["hosts"].as_array().ok_or("inventory has no hosts")?;
     let mut distinct: BTreeMap<String, (String, Session)> = BTreeMap::new();
     let mut incomplete = hosts.is_empty();
+    let mut skipped = 0_u64;
     for host in hosts {
-        let source = &host["harness_sessions"];
+        let source = &host[SOURCE];
+        skipped = skipped.saturating_add(source["skipped_lines"].as_u64().unwrap_or_default());
         let Some((name, rows)) = host["host"].as_str().zip(source["records"].as_array()) else {
             incomplete = true;
             continue;
@@ -91,24 +110,41 @@ fn read(home: &Path, known: &BTreeSet<String>) -> Result<Sessions, String> {
             let entry = distinct
                 .entry(row.id.clone())
                 .or_insert_with(|| (name.to_owned(), row.clone()));
-            if row.last > entry.1.last {
+            if (
+                row.last,
+                row.repository.is_some(),
+                row.tokens.map(|tokens| tokens.total),
+            ) > (
+                entry.1.last,
+                entry.1.repository.is_some(),
+                entry.1.tokens.map(|tokens| tokens.total),
+            ) {
                 *entry = (name.to_owned(), row);
             }
         }
     }
     let mut rows = Vec::new();
     let mut joined = BTreeMap::new();
+    let mut unknown = 0;
     for (id, (host, row)) in distinct {
-        if known.contains(&id) {
-            joined.insert(id, row);
-        } else {
-            rows.push((host, row));
+        match &row.repository {
+            Some(tag) if repositories.contains(tag) => {
+                if known.contains(&id) {
+                    joined.insert(id, row);
+                } else {
+                    rows.push((host, row));
+                }
+            }
+            Some(_) => {}
+            None => unknown += 1,
         }
     }
     Ok(Sessions {
         rows,
         joined,
         incomplete,
+        unknown,
+        skipped,
     })
 }
 
@@ -125,10 +161,11 @@ mod tests {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         let id = harness::session_tag("fixture session");
         let other = harness::session_tag("different fixture session");
+        let repo = harness::repository_tag("github.com", "Fixture/Repo").unwrap();
         let summaries = |host| {
             json!({"host":host,"readable":true,"harness_sessions":{"complete":true,"records":[
-                {"id":id,"started":1,"last":2},
-                {"id":other,"started":2,"last":3,"role":"review"}
+                {"id":id,"started":1,"last":2,"repository":repo},
+                {"id":other,"started":2,"last":3,"role":"review","repository":repo}
             ]}})
         };
         std::fs::write(
@@ -143,7 +180,7 @@ mod tests {
         );
         input.records.insert("review".into(),
             json!({"run_kind":"fleet-session","role":"review","session_id":"different fixture session"}));
-        let sessions = input.sessions(home.path()).unwrap();
+        let sessions = read(home.path(), &input.session_ids(), &BTreeSet::from([repo])).unwrap();
         assert_eq!(sessions.rows.len(), 1);
         assert_eq!(sessions.rows[0].1.id, other);
         assert_eq!(sessions.rows[0].1.role.as_deref(), Some("review"));

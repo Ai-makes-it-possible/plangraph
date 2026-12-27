@@ -15,6 +15,7 @@ pub(crate) mod repository_move;
 mod run_sessions;
 mod run_sources;
 mod runs;
+mod session_store;
 pub(crate) mod sources;
 mod subscriptions;
 mod tick;
@@ -330,7 +331,7 @@ fn collect(
     // Hours that get their item count only now also get the releases observed in them.
     let from = items.older.keys().next().map_or(start, |hour| *hour);
     let live = completions::releases(&snapshot, project, from..end);
-    let (inputs, records) = runs::Inputs::load_for_tick(env, end, quota_failed);
+    let (inputs, records) = runs::Inputs::load_for_tick(env, repo, end, quota_failed);
     let mut sources = Vec::from(records);
     sources.push(keeper_source);
     sources.push(landings::state(reference, &queue));

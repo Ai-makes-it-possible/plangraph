@@ -134,15 +134,10 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     let me = Computer::read(&config, host);
     // The measurement runs while the rows are collected, here and on the other hosts.
     let measurement = super::agent_view_measure::start(&state);
-    let sessions = super::agent_view_harness::start(&home, &state, now as i64);
+    let sessions = super::agent_view_harness::start(&home, now as i64);
     let running = super::agent_view_processes::running(&home);
-    let mut hosts = vec![inventory::local(
-        &home,
-        &state,
-        &me.name,
-        now,
-        Some(running),
-    )];
+    let (local, roles) = inventory::collect(&home, &state, &me.name, now, Some(running));
+    let mut hosts = vec![local];
     let listed = std::thread::scope(|scope| {
         // Only a run that lists the configured hosts reads the configuration, once.
         let others = scope.spawn(|| {
@@ -155,7 +150,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         });
         let (numbers, drive, late) = measurement.finish();
         super::agent_view_measure::enter(&mut hosts[0], numbers, drive, late);
-        hosts[0]["harness_sessions"] = sessions();
+        hosts[0]["harness_sessions"] = sessions(roles);
         hosts[0]["last_contact_at"] = json!(stamp(clock()?)?);
         others
             .join()
