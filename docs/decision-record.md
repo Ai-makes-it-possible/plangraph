@@ -97,6 +97,8 @@ in a withdrawal retires every named earlier decision, including live feeder
 grants, named merge-close grants, and idle-claim holds. A scoped writer needs
 authority over each decision in the list. An L1 can record plain decisions, scoped GOs,
 `Closes:` for its own items and retirement of local decisions that carry no router authority.
+The Keeper reserves every `Waives:` spelling recognized by the decision reader for the router,
+including when an L1 tries to retire a waiver in the imported log.
 Claim and ready use the newest retirement that applies to the item's project.
 A scoped retirement can also apply in the cited decision's project when the writer
 serves that project, even if the retirement row names another project.

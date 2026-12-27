@@ -119,8 +119,8 @@ pub(super) fn local_retirements(
             let [text, author, why] = std::array::from_fn(|_| physical.next().unwrap_or_default());
             if privileged_by(py, &runs, by)?
                 || privileged_by(py, &runs, author)?
-                || router_effect([cell("decision"), by, cell("why")]).is_some()
-                || router_effect([text, author, why]).is_some()
+                || router_effect(py, adapter, [cell("decision"), by, cell("why")])?.is_some()
+                || router_effect(py, adapter, [text, author, why])?.is_some()
             {
                 return Ok(false);
             }

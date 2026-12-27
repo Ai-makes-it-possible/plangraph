@@ -1,4 +1,32 @@
-use super::{append_header, router_authorship, Row};
+use super::{append_header, router_authorship, router_effect, Row};
+use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
+
+/// Reserve every waiver spelling recognized by the live decision reader.
+#[test]
+fn router_effect_reserves_reader_waiver_spellings() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "router_effect_reserves_reader_waiver_spellings",
+    ) else {
+        return;
+    };
+    let adapter = py.module("plangraph.keeper.evidence_decisions").unwrap();
+    for text in [
+        "Waives: demo:ITEM",
+        "Waıves: demo:ITEM",
+        "WAİVES: demo:ITEM",
+    ] {
+        assert_eq!(
+            router_effect(&py, &adapter, [text, "fixture-holder", ""]).unwrap(),
+            Some("Waives:"),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        router_effect(&py, &adapter, ["A local decision.", "fixture-holder", ""]).unwrap(),
+        None
+    );
+}
 
 /// Router aliases require an ASCII digit immediately after the case-insensitive prefix.
 #[test]

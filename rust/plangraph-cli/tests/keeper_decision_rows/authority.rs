@@ -36,6 +36,18 @@ fn decision_effects_require_the_expected_authority() {
         ),
         ("Waives", "Waives: demo:ITEM", "Waives: other:ITEM", false),
         (
+            "Waives with dotless i",
+            "Waıves: demo:ITEM",
+            "Waıves: other:ITEM",
+            false,
+        ),
+        (
+            "Waives with dotted I",
+            "WAİVES: demo:ITEM",
+            "WAİVES: other:ITEM",
+            false,
+        ),
+        (
             "Waives-seats",
             "Waives-seats: demo:ITEM",
             "Waives-seats: other:ITEM",
@@ -306,7 +318,8 @@ fn scoped_decisions_cannot_affect_existing_foreign_items_or_operator_rows() {
          | D-15 | demo | Local operator decision. | operator | |\n\
          | D-16 | demo | Local holder decision. | fixture-holder | |\n\
          | D-13 | demo | decision | fixture-holder | by |\n\
-         | D-17 | demo | Imported operator decision. | operator | |\n"
+         | D-17 | demo | Imported operator decision. | operator | |\n\
+         | D-18 | demo | WAİVES: demo:ITEM | fixture-holder | |\n"
     );
     let (root, head) = log_repo(log.as_bytes());
     let Some(keeper) = ledger(root.path(), "keeper", Some((&head, &log))) else {
@@ -335,6 +348,7 @@ fn scoped_decisions_cannot_affect_existing_foreign_items_or_operator_rows() {
         ("withdraws D-14", 403),
         ("withdraws D-15", 403),
         ("withdraws D-17", 403),
+        ("withdraws D-18", 403),
         ("withdraws D-16", 200),
         ("`HOLD idle-claim demo:ITEM 1 2027-03-01T00:00:00Z`", 403),
         ("`HOLD idle-claim other:ITEM 1 2027-03-01T00:00:00Z`", 403),

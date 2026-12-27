@@ -86,8 +86,12 @@ impl Row {
     }
 }
 
-/// Identify fields reserved for the router. Direct CLOSE scans the entire physical row.
-fn router_effect(cells: [&str; 3]) -> Option<&'static str> {
+/// Identify fields reserved for the router, including the reader's Unicode waiver spellings.
+fn router_effect(
+    py: &Python,
+    adapter: &Object<'_>,
+    cells: [&str; 3],
+) -> Result<Option<&'static str>> {
     const EFFECTS: [(&str, &str); 15] = [
         (
             "Source: operator",
@@ -115,13 +119,16 @@ fn router_effect(cells: [&str; 3]) -> Option<&'static str> {
     });
     for cell in cells {
         if let Some(index) = PATTERNS.matches(cell).iter().next() {
-            return Some(EFFECTS[index].0);
+            return Ok(Some(EFFECTS[index].0));
         }
     }
     if hold_fields(cells[0]).is_some() {
-        return Some("HOLD idle-claim");
+        return Ok(Some("HOLD idle-claim"));
     }
-    None
+    let waiver = adapter
+        .attr("_WAIVES_RE")?
+        .method("search", &[&py.text(cells[0])?])?;
+    Ok(waiver.truth()?.then_some("Waives:"))
 }
 
 /// Check the scoped effects granted to L1 and refuse every other authority-bearing field.
@@ -136,11 +143,11 @@ fn scoped_effects(
     if privileged_by(py, &runs, &row.by)? {
         return Ok(Some("operator authorship"));
     }
-    if let Some(effect) = router_effect([&row.text, &row.by, &row.why]) {
+    let adapter = py.module("plangraph.keeper.evidence_decisions")?;
+    if let Some(effect) = router_effect(py, &adapter, [&row.text, &row.by, &row.why])? {
         return Ok(Some(effect));
     }
 
-    let adapter = py.module("plangraph.keeper.evidence_decisions")?;
     let cell = py.text(row.text.trim())?;
     let list = py.module("builtins")?.attr("list")?;
     let closes: Vec<String> = list
