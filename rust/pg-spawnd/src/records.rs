@@ -3,7 +3,7 @@
 use crate::errors::ToolError;
 use pg_worker_core::run::record::{run_dir, valid_run_id};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{io, path::Path, time::Duration};
 
 #[path = "records_inventory.rs"]
 mod inventory;
@@ -225,27 +225,32 @@ pub(crate) fn read_record(state: &Path, run_id: &Value) -> Result<Value, ToolErr
 pub(crate) fn save_initial_receipt(
     state: &Path,
     directory: &Path,
-    record: Value,
-) -> Result<Value, String> {
+    record: &Value,
+    budget: Duration,
+) -> io::Result<Value> {
+    use pg_worker_core::lockfile::{lock_private, LockError};
     use pg_worker_core::run::{
         lifecycle,
         record_file::{read_json, ReadError},
         record_io::ensure_private_dir,
     };
-    use std::time::Duration;
-
     let path = directory.join("record.json");
-    ensure_private_dir(directory).map_err(|error| error.to_string())?;
+    ensure_private_dir(directory)?;
     let _lock =
-        pg_worker_core::lockfile::lock_private(&directory.join("record.json.lock"), Duration::ZERO)
-            .map_err(|error| error.to_string())?;
+        lock_private(&directory.join("record.json.lock"), budget).map_err(|error| match error {
+            LockError::Timeout => io::Error::new(io::ErrorKind::TimedOut, error),
+            LockError::Io(error) => error,
+        })?;
     match read_json(&path) {
         Ok(saved) => Ok(saved),
         Err(ReadError::Missing) => {
-            lifecycle::publish(state, &path, &record).map_err(|error| error.to_string())?;
-            Ok(record)
+            lifecycle::publish(state, &path, record)?;
+            Ok(record.clone())
         }
-        Err(ReadError::Invalid) => Err("invalid run record".into()),
+        Err(ReadError::Invalid) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid run record",
+        )),
     }
 }
 

@@ -23,6 +23,7 @@ use std::{
 };
 
 const INTERVAL: Duration = Duration::from_secs(5);
+const IDLE_INTERVAL: Duration = Duration::from_secs(25);
 const FRESH_SECONDS: i64 = 45;
 const DAEMON_PROJECTION: &str = "owner-projection.json";
 const READER_PROJECTION: &str = "owner-reader-projection.json";
@@ -70,12 +71,12 @@ impl Poller {
             while !stopping.load(Ordering::Acquire) {
                 let started = Instant::now();
                 let view = collect(&state, &directory, QUERY_BUDGET, true);
-                settle_mirrors(
+                let local_open = settle_mirrors(
                     &state,
                     &view,
                     QUERY_BUDGET.saturating_sub(started.elapsed()),
                 );
-                thread::park_timeout(INTERVAL);
+                thread::park_timeout(poll_interval(local_open, &view));
             }
         });
         POLL_THREADS
@@ -87,6 +88,19 @@ impl Poller {
             stop,
             thread: Some(thread),
         })
+    }
+}
+
+fn poll_interval(local_open: bool, view: &View) -> Duration {
+    let remote_open = view
+        .snapshot
+        .hosts
+        .values()
+        .any(|owner| owner.runs.values().any(|row| !settled(row)));
+    if local_open || remote_open {
+        INTERVAL
+    } else {
+        IDLE_INTERVAL
     }
 }
 
@@ -263,26 +277,31 @@ fn collect(state: &Path, directory: &Path, budget: Duration, daemon: bool) -> Vi
     View::from_snapshot(snapshot)
 }
 
-/// Settle local copies against the observations verified by this poll.
-fn settle_mirrors(state: &Path, view: &View, budget: Duration) {
+/// Settle local copies and check whether any local record still needs polling.
+fn settle_mirrors(state: &Path, view: &View, budget: Duration) -> bool {
     let started = Instant::now();
+    let mut open = false;
     for path in records::run_record_paths(state) {
         let remaining = budget.saturating_sub(started.elapsed());
-        if remaining.is_zero() {
-            break;
-        }
         if let Ok(record) = records::read_record_file(&path) {
-            if is_origin_copy(&record) {
+            let row = if !remaining.is_zero() && is_origin_copy(&record) {
                 settle(
                     state,
                     &path,
                     &record,
                     view.project(record.clone()),
                     remaining,
-                );
-            }
+                )
+            } else {
+                record
+            };
+            open |= !settled(&row);
+        }
+        if open && remaining.is_zero() {
+            break;
         }
     }
+    open
 }
 
 /// Ask the trusted adapter with a budget and surface its actual top-level refusal.

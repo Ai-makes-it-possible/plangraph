@@ -69,8 +69,10 @@ carry their reported reason in PS and the daemon log.
 Installed queries and MCP read this projection while the daemon owns it.
 An immediate result can show `unknown` until the daemon publishes a valid page.
 A standalone query uses its own cursor within a 15-second ceiling. The daemon
-waits for any current standalone reader to release the polling lock. An
-in-process wait for an unsettled run wakes the daemon poller for a new page.
+waits for the polling lock, then leaves 5 seconds between rounds with an open
+run and 25 seconds when its records and projection are idle. An in-process
+wait for an unsettled run wakes the daemon poller immediately. Concurrent waits
+can share a continuation binding within their own wait budgets.
 Origin receipts remain quarantined while awaiting valid owner evidence.
 For native writers and explicitly bound overflow receipts, the result reader
 and daemon fetch the full receipt before saving its end, including review

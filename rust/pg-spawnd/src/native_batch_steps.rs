@@ -113,7 +113,11 @@ fn take_supervisor(state: &Path, path: &Path) -> Result<(), String> {
     owned["supervisor_pid_start"] = json!(start);
     owned["supervisor_stderr_path"] = json!(path.with_file_name(crate::lane_admit::SUPERVISOR_LOG));
     pg_worker_core::run::lifecycle::publish_recovered(state, path, &record, &owned)
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    if commands::read_record(path)?["supervisor_pid"] != pid {
+        return Err("writer no longer awaits its supervisor".into());
+    }
+    Ok(())
 }
 
 /// Render the private step inputs and run them on the admitted host.

@@ -989,7 +989,7 @@ async def native_spawn(self, card, options):
     if batch:
         launched = await asyncio.to_thread(subprocess.run, [binary, 'lane-admit', '--state', str(self.state)], input=json.dumps(dict(card=card, prompt=options.get('prompt', ''), launch=dict(record=record, profile=profile, places=places, cargo_build=CARGO_BUILD.get(), start=True, starter_pid=os.getpid(), admission_until=time.time() + ADMISSION_TIMEOUT - (time.monotonic() - (time.monotonic() if options.get('_writer_queue') else ADMISSION_STARTED.get() or time.monotonic()))))), capture_output=True, text=True, env=cargo_child_env(os.environ))
         if launched.returncode: raise (WriterPlaceUnavailable if launched.returncode == 3 else SpawnRefused)(launched.stderr.strip())
-        return record if (record := json.loads(launched.stdout)['registration'][0]) and options.get('wait_seconds') == 0 else await self.wait(record['run_id'], options.get('wait_seconds'))
+        reply = json.loads(launched.stdout); record = reply['registration'][0]; getattr(self, '_report_writer_queue', lambda _: None)(record) if reply.get('handed_off') and options.get('wait_seconds') == 0 else None; return record if options.get('wait_seconds') == 0 else await self.wait(record['run_id'], options.get('wait_seconds'))
     # The target's run records are authoritative. Readiness is only a placement hint.
     with inbox_lock(self.state / 'native-writer-admission'):
         active, places = live_native_writers(dict(profile=profile, card=card, places=places, state=str(self.state)), 'capacity')

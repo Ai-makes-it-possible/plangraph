@@ -3,6 +3,44 @@ use super::*;
 use pg_worker_core::{executable_test_support::write_private_executable, git_test_support};
 use std::{fs, process::Command};
 
+#[test]
+fn startup_abort_and_supervisor_handoff_have_one_winner() {
+    for handoff_first in [true, false] {
+        let state = tempfile::tempdir().unwrap();
+        let state = state.path();
+        let directory = run_dir(state, "run-handoff").unwrap();
+        let path = directory.join("record.json");
+        let pending = json!({"run_id":"run-handoff","run_kind":"native-codex","status":"running",
+            "registration_starter_pid":1,"supervisor_pid":1});
+        lifecycle::publish(state, &path, &pending).unwrap();
+        write(&directory.join("native-request.json"), &json!({"card":{}})).unwrap();
+        let mut owned = pending.clone();
+        owned["supervisor_pid"] = json!(2);
+        if handoff_first {
+            lifecycle::publish_recovered(state, &path, &pending, &owned).unwrap();
+        }
+        let mut stopped = false;
+        let result = abort_start(
+            state,
+            &path,
+            &pending,
+            ADMISSION_TIMEOUT,
+            Instant::now() + Duration::from_secs(1),
+            || stopped = true,
+        )
+        .unwrap();
+        if handoff_first {
+            assert_eq!(result, owned);
+            assert!(!stopped);
+        } else {
+            assert!(stopped);
+            assert_eq!(result["status"], "failed");
+            lifecycle::publish_recovered(state, &path, &pending, &owned).unwrap();
+            assert_eq!(read_json(&path).unwrap(), result);
+        }
+    }
+}
+
 /// An exhausted caller budget must refuse before checking lanes or writing a claim.
 #[test]
 fn registration_rejects_an_elapsed_caller_deadline() {

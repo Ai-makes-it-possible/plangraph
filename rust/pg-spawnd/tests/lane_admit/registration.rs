@@ -27,7 +27,9 @@ fn keeper_batch(state: &Path, repo: &Path) -> Value {
         r#"#!/bin/sh
 case "$1" in
 whoami) printf '%s' '{"name":"fixture"}';;
-claim-batch) printf '{"results":[{"key":"%s","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}' "$FIXTURE_ITEM";;
+claim-batch)
+    printf '%s\n' "$FIXTURE_ITEM" >> "$PG_TOKEN_FILE.claimed"
+    printf '{"results":[{"key":"%s","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}' "$FIXTURE_ITEM";;
 release)
     printf '%s\n' "$3" >> "$PG_TOKEN_FILE.released"
     test -z "$FIXTURE_FAIL_RELEASE" || exit 91
@@ -275,6 +277,7 @@ fn start_true_hands_off_or_returns_the_stored_rollback() {
     let (directory, answer) = launch("run-first", "demo:ONE", true, false);
     let failed = &answer["registration"][0];
     assert_eq!(failed["status"], "failed", "{answer}");
+    assert_eq!(answer["handed_off"], false);
     assert_eq!(failed["exit_code"], 6);
     assert_eq!(*failed, read_json(&directory.join("record.json")).unwrap());
     assert_eq!(
@@ -296,6 +299,7 @@ fn start_true_hands_off_or_returns_the_stored_rollback() {
         .unwrap()
         .ends_with("wait run-second"));
     assert!(record["supervisor_pid"].is_u64(), "{record}");
+    assert_eq!(answer["handed_off"], true);
     assert_ne!(
         record["supervisor_pid"], record["registration_starter_pid"],
         "{record}"
@@ -322,6 +326,160 @@ fn start_true_hands_off_or_returns_the_stored_rollback() {
     assert!(std::fs::read_to_string(state.path().join("token.released"))
         .unwrap()
         .ends_with("demo:THREE\n"));
+}
+
+/// The detached CLI returns the real claim and run while its Rust writer is still preparing.
+#[test]
+fn detached_batch_acknowledges_before_slow_base_admission() {
+    use pg_worker_core::{
+        executable_test_support::write_private_executable, lockfile::lock_private,
+    };
+
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let repo = pg_worker_core::git_test_support::main_checkout();
+    let mut batch = keeper_batch(state, repo.path());
+    for name in ["ci_class_command", "train_join_command"] {
+        batch[name] = json!(state.join("pg"));
+    }
+    let git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join("git"))
+        .find(|path| pg_worker_core::test_process::executable(path))
+        .unwrap();
+    write_private_executable(
+        state.join("git"),
+        r#"#!/bin/sh
+case "$(tr '\000' ' ' < "/proc/$PPID/cmdline")" in
+    *' native-writer '*) touch "$FIXTURE_GATE.entered"; flock "$FIXTURE_GATE" true; exit 92;;
+esac
+exec "$FIXTURE_GIT" "$@"
+"#,
+    );
+    let gate = state.join("base-gate");
+    let hold = lock_private(&gate, Duration::ZERO).unwrap();
+    let card = json!({"repo":repo.path(),"run_kind":"native-codex","push_ref":"refs/heads/lane/slow",
+        "batch_steps":batch});
+    let tool_path = std::env::join_paths(std::iter::once(state.to_owned()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    let launched = super::lane_request_with(
+        state,
+        json!({
+            "prompt":"Plan item: demo:SLOW", "card":card,
+            "launch":{"start":true,"starter_pid":std::process::id(),"places":1,
+                "record":{"run_id":"run-slow","run_kind":"native-codex","status":"running",
+                    "host":"fixture-host","role":"implement","repo":repo.path(),
+                "tool_path":tool_path.to_str().unwrap(),"started":pg_worker_core::run::finalize::now()}},
+        }),
+        |command| {
+            keeper_environment(command, state, "demo:SLOW");
+            command
+                .env("FIXTURE_GIT", &git)
+                .env("FIXTURE_GATE", &gate)
+                .env("PLANGRAPH_HOST_NAME", "fixture-host")
+                .env("XDG_CONFIG_HOME", state.join("config"))
+                .env_remove("PG_SPAWND_BATCH_ADAPTER_UNTIL")
+                .env_remove("PG_SPAWND_BATCH_RUN_ID");
+        },
+    )
+    .unwrap();
+    assert_eq!(launched["handed_off"], true, "{launched}");
+    let launch_reply = state.join("launch-reply");
+    std::fs::write(&launch_reply, launched.to_string()).unwrap();
+    let mut python = test_python::command();
+    local_lane_environment(&mut python);
+    let script = r#"
+import asyncio, os, subprocess
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+from plangraph.spawner import base_fresh, cli, overflow
+from plangraph.spawner.service import SpawnService
+
+async def spawn(service, card, prompt, wait_seconds):
+    return await overflow.native_spawn(service, card, dict(prompt=prompt, wait_seconds=wait_seconds))
+
+probe = AsyncMock(returncode=0)
+probe.communicate.return_value = (b'{"tool_path":"fixture","sandbox_ok":true}', b'')
+reply = Path(os.environ['FIXTURE_LAUNCH_RECEIPT']).read_text()
+
+def register(argv, **kwargs):
+    assert argv[1] == 'lane-admit', argv
+    return subprocess.CompletedProcess(argv, 0, reply, '')
+
+with patch.object(base_fresh, 'ADMISSION_TIMEOUT', 5), \
+     patch.object(SpawnService, 'spawn', spawn), \
+     patch.object(asyncio, 'create_subprocess_exec', return_value=probe), \
+     patch.object(subprocess, 'run', register), \
+     patch('plangraph.fleet_snapshot._projection_binary', return_value='fixture'), \
+     patch('plangraph.spawner.exit_outcome.native_harness_fields', return_value={}), \
+     patch('plangraph.spawner.host_ready.cargo_child_env', dict), \
+     patch.object(overflow, 'registry_caps', return_value={}), \
+     patch.object(overflow, 'placement_config', return_value={}), \
+     patch.object(overflow, 'placement_policy', return_value=('fixture-host', False)), \
+     patch.object(overflow, 'native_writer_profile', return_value={'writer_places': 1}):
+    raise SystemExit(cli.main(['--supervise']))
+"#;
+    let mut input = tempfile::tempfile().unwrap();
+    writeln!(
+        input,
+        "{}",
+        json!({
+            "state":state,"prompt":"Plan item: demo:SLOW","card":card,
+        })
+    )
+    .unwrap();
+    std::io::Seek::rewind(&mut input).unwrap();
+    python
+        .args(["-c", script])
+        .env("FIXTURE_LAUNCH_RECEIPT", launch_reply)
+        .env("FIXTURE_GIT", git)
+        .env("PATH", tool_path)
+        .env("PLANGRAPH_HOST_NAME", "fixture-host")
+        .env("XDG_CONFIG_HOME", state.join("config"))
+        .env_remove("PG_SPAWND_BATCH_ADAPTER_UNTIL")
+        .env_remove("PG_SPAWND_BATCH_RUN_ID")
+        .current_dir(repo.path())
+        .stdin(input);
+    let stdout = state.join("detach.stdout");
+    let stderr = state.join("detach.stderr");
+    let mut command = python
+        .stdout(std::fs::File::create(&stdout).unwrap())
+        .stderr(std::fs::File::create(&stderr).unwrap())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(7));
+    let _ = command.kill();
+    command.wait().unwrap();
+    let run = state.join("runs/run-slow");
+    let path = run.join("record.json");
+    let saved = pg_spawnd::record_file::read_json(&path).unwrap();
+    let base_blocked = gate.with_extension("entered").is_file();
+    drop(hold);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while pg_spawnd::record_file::read_json(&path).unwrap()["status"] == "running" {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "fixture writer did not finish"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let diagnostics = std::fs::read_to_string(stderr).unwrap();
+    let receipt: Value = serde_json::from_slice(&std::fs::read(stdout).unwrap())
+        .unwrap_or_else(|error| panic!("invalid detached receipt ({error}): {diagnostics}"));
+    assert_eq!(receipt["status"], "running", "{receipt}\n{diagnostics}");
+    assert_eq!(receipt["run_id"], saved["run_id"]);
+    assert_eq!(receipt["supervisor_pid"], saved["supervisor_pid"]);
+    assert_eq!(saved["status"], "running", "{saved}");
+    assert!(receipt["base_admitted"].is_null() && saved["base_admitted"].is_null());
+    assert!(base_blocked);
+    assert_eq!(std::fs::read_dir(state.join("runs")).unwrap().count(), 1);
+    assert!(run.join("chain/admission.json").is_file());
+    assert_eq!(
+        std::fs::read_to_string(state.join("token.claimed")).unwrap(),
+        "demo:SLOW\n"
+    );
+    assert!(!diagnostics.contains("base_admission_timeout"));
 }
 
 /// A queued batch has a guarded roster and no launch claim.
