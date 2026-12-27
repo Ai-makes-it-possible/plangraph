@@ -41,6 +41,8 @@ Host load expires after 120 seconds. Readiness expires after 300 seconds
 for live placement and 600 seconds for the minute collector. Future timestamps
 are refused. The chooser preserves sweep failures in the refusal and evaluates
 checkout lag against the [installed release contract](host-tools.md#live-placement).
+The sweep keeps requiring peer evidence. A standalone seat start on a local-only
+registry counts as measured when its live resource readings are complete.
 The minute collector checks the compatibility writer cap. Its refusal reports missing occupancy evidence,
 including the invalid record when the collector can identify it. Stale or
 unreachable load readings supply no load or rank.

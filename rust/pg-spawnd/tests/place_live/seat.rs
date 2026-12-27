@@ -1,6 +1,9 @@
 use super::*;
 use std::{io::Write, process::Stdio};
 
+#[path = "seat/registry.rs"]
+mod registry;
+
 /// Change the probe without changing the last readiness report.
 fn update_probe(fleet: &Fleet, host: &str, change: impl FnOnce(&mut Value)) {
     let path = fleet.root.path().join(format!("{host}.json"));
@@ -137,38 +140,6 @@ fn probe_measures_seat_work_root_and_confirms_shortfall() {
         .as_str()
         .unwrap()
         .starts_with("work disk: disk_low: no work mount"));
-}
-
-#[test]
-fn seat_target_recheck_is_marked_in_the_journal() {
-    let fleet = Fleet::new(&[]);
-    fleet.host("origin", 0.0, 0, 0, Some(80 << 30));
-    pg_worker_core::executable_test_support::write_executable(
-        fleet.root.path().join("pg-spawnd"),
-        "#!/bin/sh\nexec cat \"$FIXTURE_FLEET/origin.json\"\n",
-    );
-    let request = json!([
-        "review",
-        "origin",
-        null,
-        [null, 30000, {}, false, {}, {}, null],
-        null,
-        false,
-        {},
-        false,
-        [1024, 1024]
-    ]);
-    assert_eq!(choose(&fleet, &request)[1]["host"], "origin");
-    let mut command = fleet.command(&[]);
-    command.env("PLANGRAPH_PLACED_HOST", "origin");
-    assert_eq!(
-        choose_with_command(&fleet, command, &request)[1]["host"],
-        "origin"
-    );
-    let decisions = decisions(fleet.root.path());
-    assert_eq!(decisions.len(), 2);
-    assert_ne!(decisions[0]["target_recheck"], true);
-    assert_eq!(decisions[1]["target_recheck"], true);
 }
 
 #[test]

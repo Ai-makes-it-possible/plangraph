@@ -15,6 +15,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+pub(super) mod registry;
+
 const SERVED_LEGS_MAX_AGE_SECONDS: f64 = 3600.0;
 
 #[derive(Deserialize)]
@@ -179,9 +181,11 @@ pub(super) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
     let request: Request = serde_json::from_reader(io::stdin().lock().take(MAX_RECORD_BYTES + 1))
         .map_err(|_| "invalid seat placement request")?;
     let home = std::env::home_dir().ok_or("missing home for placement profile lookup")?;
+    let state = Path::new(state);
     let registry_path = Path::new(registry);
-    let choice = live::registry_at(registry_path, &home)
-        .and_then(|registry| choose(Path::new(state), &request, &registry, registry_path));
+    let choice = registry::load(registry_path, &home).and_then(|(registry, local_only)| {
+        choose(state, &request, &registry, registry_path, local_only)
+    });
     let result = match choice {
         Ok(choice) => {
             let wait = request.card["run_kind"] == "native-codex"
@@ -249,6 +253,7 @@ fn choose(
     request: &Request,
     registry: &HostRegistry,
     registry_path: &Path,
+    local_only: bool,
 ) -> Result<Choice, String> {
     let workspace = request.role == "review"
         && (request.card["review_workspace"] == true
@@ -266,7 +271,11 @@ fn choose(
     if Some(local.id.as_str()) != request.local.as_deref() {
         return Err("seat placement origin does not match the local registry".into());
     }
-    let remotes = request.remotes.refusals();
+    let remotes = if local_only {
+        BTreeMap::new()
+    } else {
+        request.remotes.refusals()
+    };
     if remotes.keys().any(|id| registry.resolve(id).is_none()) {
         return Err("unknown seat placement candidate".into());
     }
@@ -336,7 +345,9 @@ fn choose(
         )
         .map_err(|e| e.to_string())?
         .request(class);
+    let target_recheck = std::env::var("PLANGRAPH_PLACED_HOST").as_deref() == Ok(local.id.as_str());
     for reading in &mut input.hosts {
+        reading.local_seat = local_only && !target_recheck;
         reading.defer_work_disk =
             source.is_none() && reading.host != local.id && reading.work_free_bytes.is_none();
         // The registry's local ramp may cover a controller's last-resort work.
@@ -372,12 +383,11 @@ fn choose(
     let mut choice = if request.preview {
         ledger::preview(state, &mut input)
     } else {
-        let observation =
-            if std::env::var("PLANGRAPH_PLACED_HOST").as_deref() == Ok(local.id.as_str()) {
-                live::Observation::TargetRecheck
-            } else {
-                live::Observation::Start
-            };
+        let observation = if target_recheck {
+            live::Observation::TargetRecheck
+        } else {
+            live::Observation::Start
+        };
         live::observe(state, &mut input, observation)
     }
     .map_err(|e| e.to_string())?;
@@ -386,33 +396,4 @@ fn choose(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The seat adapter keeps dispatch refusals and bypasses only general cached readiness.
-    #[test]
-    fn adapter_refusal_precedence() {
-        let request: Request = serde_json::from_value(json!([
-            "implement", "origin", "local readiness stale",
-            ["disk refused", 6000, {}, false,
-                {"remote": {"dispatch_refusal": "target refused"}},
-                {"remote": "earlier lane refusal"}, "selected-leg"],
-            null, false, {}, true, [1024, 1024]
-        ]))
-        .unwrap();
-        assert_eq!(local_refusal(&request), Some("disk refused"));
-        assert_eq!(
-            request.remotes.refusals()["remote"].as_deref(),
-            Some("target refused")
-        );
-        let row = json!({
-            "served_legs_checked_at": 10.0,
-            "served_legs": {"selected-leg": {"served": false, "reason": "model unavailable"}}
-        });
-        assert_eq!(
-            unserved_leg(&row, "selected-leg", 20.0).as_deref(),
-            Some("leg_not_served: selected-leg (model unavailable)")
-        );
-        assert_eq!(unserved_leg(&row, "selected-leg", 3610.0), None);
-    }
-}
+mod tests;

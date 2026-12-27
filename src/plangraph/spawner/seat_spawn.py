@@ -274,7 +274,7 @@ def admit(service, options, *, card=None, preview=False):
     remote_first = orchestration_only or development_last_resort
     state = getattr(service, 'state', None)
     local_host = overflow.host_config(registry, local)
-    places = overflow.live_native_writers(dict(profile=(local_writer_profile := dict(overflow.native_writer_profile(registry, local), orchestration_only=orchestration_only)), card=card, places=overflow.local_writer_places(local_writer_profile)), 'limit') if (not (live_registry := role is not None and state is not None and config.get('registry', config == {'hosts': {}, 'public_repos': []}) and os.path.lexists(registry_path := overflow.config_dir() / 'hosts.json')) or orchestration_only) and native else None
+    places = overflow.live_native_writers(dict(profile=(local_writer_profile := dict(overflow.native_writer_profile(registry, local), orchestration_only=orchestration_only)), card=card, places=overflow.local_writer_places(local_writer_profile)), 'limit') if (not (live_registry := role is not None and state is not None and registry.get('hosts') and config.get('registry', config == {'hosts': {}, 'public_repos': []}) and os.path.lexists(registry_path := overflow.config_dir() / 'hosts.json')) or orchestration_only) and native else None
     remote_required = native and orchestration_only and places == 0
     placed = bool(local) and os.environ.get('PLANGRAPH_PLACED_HOST') == local
     local_repository_review = (role == 'review' and (card or {}).get('repository_review_required') is True

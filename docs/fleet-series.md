@@ -11,6 +11,8 @@ seek to that bounded tail. Oversized new samples leave history intact.
 Lost sessions require adjacent reachable samples with an increasing OOM counter.
 Terminal runs get a host-specific `oom_kill_delta` when both ends are covered.
 The same observations feed the [placement request](feeder-decision-evidence.md#placement-report).
+An explicit probe for a local-only legacy seat registry can resolve the local run
+inventory even when its closed peers lack complete route metadata.
 The probe carries I/O pressure, the installed release contract, and activation state. The chooser
 combines that evidence with the readiness report and records commit lag per host.
 The minute request remains available when the live readiness sweep expires.

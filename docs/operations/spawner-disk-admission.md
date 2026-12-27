@@ -23,6 +23,8 @@ must be on a different device from the mount's parent. Spaces in names are
 preserved. The launcher skips missing, read-only and unsafe paths. It never
 creates the configured directory.
 
+Linux integration tests report fixed capacity for their synthetic build mounts.
+
 Legacy mount lists default to the verified filesystem with the most free bytes.
 The first listed mount wins a tie. An eligible legacy filesystem needs at least
 5 GiB and 10 percent free by default. Writer starts, resumes and publication cap

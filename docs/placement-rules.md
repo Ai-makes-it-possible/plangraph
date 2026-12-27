@@ -29,6 +29,8 @@ local capacity after the eligible workers are full or unavailable. A full fleet
 returns the per-host reasons to the writer queue. A repository build review requires a registered worker with
 room on both the work and Cargo volumes. Its dry run reports the selected host.
 The legacy local limits apply when the registry is absent.
+When the registry is readable and every peer's remote-placement switch is closed
+or omitted, seat placement applies the live resource checks to the local host.
 Within each placement tier, the live chooser ranks healthy, fresh targets by RAM
 headroom, lower load per core, and higher work-disk headroom. Lower release lag,
 the chooser's candidate order, and host name break remaining ties.

@@ -257,13 +257,14 @@ fn seat_spawn_uses_live_cpu_placement() {
 for arg do previous=$last; last=$arg; done
 case "$previous" in
   --host-id)
+    timestamp="s/\"ts_ms\":[0-9]*/\"ts_ms\":$(date +%s)000/"
     if [ "$last" = worker ] && [ -f "$FIXTURE_FLEET/require-checkout" ]; then
         case " $* " in
             *" --work-cwd $FIXTURE_WORKER_PROBE "*) ;;
-            *) exec sed 's/"work_free_bytes":[0-9]*/"work_free_bytes":0/' "$FIXTURE_FLEET/$last.json" ;;
+            *) exec sed -e "$timestamp" -e 's/"work_free_bytes":[0-9]*/"work_free_bytes":0/' "$FIXTURE_FLEET/$last.json" ;;
         esac
     fi
-    exec cat "$FIXTURE_FLEET/$last.json" ;;
+    exec sed "$timestamp" "$FIXTURE_FLEET/$last.json" ;;
 esac
 case "$last" in
   'mktemp -d')
@@ -293,7 +294,7 @@ esac
     pg_worker_core::executable_test_support::write_executable(
         root.join("pg-spawnd"),
         r#"#!/bin/sh
-if [ "$1" = probe ]; then exec cat "$FIXTURE_FLEET/origin.json"; fi
+if [ "$1" = probe ]; then exec sed "s/\"ts_ms\":[0-9]*/\"ts_ms\":$(date +%s)000/" "$FIXTURE_FLEET/origin.json"; fi
 if [ "$1 $2" = 'native-writer-policy capacity' ]; then touch "$FIXTURE_FLEET/cached-capacity"; fi
 if [ "$1 $2" = 'host build-target' ]; then
     printf '{"schema":1,"primary":"%s/cargo","mount":null,"device":null,"inode":null,"samples":[],"free_bytes":null,"total_bytes":null,"skipped":[]}\n' "$FIXTURE_FLEET"
@@ -318,7 +319,9 @@ exec "$FIXTURE_FLEET/real-spawnd" "$@"
                 report["served_legs"] =
                     json!({"fixture-leg":{"served":false,"reason":"fixture harness unavailable"}});
             }
-            fs::write(ready.join(filename), report.to_string()).unwrap();
+            let report = report.to_string();
+            fs::write(root.join("host-ready").join(&filename), &report).unwrap();
+            fs::write(ready.join(filename), report).unwrap();
         }
         let via_overflow = matches!(subject, "overflow checkout" | "check" | "implement");
         let native = subject == "native capacity";

@@ -18,13 +18,20 @@ pub(crate) fn test_build_mount() -> Option<PathBuf> {
 }
 
 impl crate::cargo_build_target::MountProbe for BuildMountProbe {
-    /// Read real headroom, with fixed readings for the isolated publication test mount.
-    #[cfg(all(test, target_os = "linux"))]
+    /// Sample the mounted filesystem, or the fixed headroom of an isolated test mount.
     fn sample(&self, path: &Path) -> io::Result<crate::disk_runtime::DiskSpace> {
+        #[cfg(all(test, target_os = "linux"))]
         if std::env::var_os("PG_TEST_POLICY_FLOOR_MOUNT").as_deref() == Some(path.as_os_str()) {
             return Ok(crate::disk_runtime::DiskSpace {
                 free: 100_000_000_000,
                 total: 2_000_000_000_000,
+            });
+        }
+        #[cfg(all(target_os = "linux", debug_assertions, feature = "test-support"))]
+        if test_build_mount().as_deref() == Some(path) {
+            return Ok(crate::disk_runtime::DiskSpace {
+                free: 800_000_000_000,
+                total: 1_000_000_000_000,
             });
         }
         crate::disk_runtime::disk_space(path)

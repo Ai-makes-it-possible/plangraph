@@ -26,16 +26,17 @@ pub struct Candidate<'a> {
     pub require_windows_memory: bool,
 }
 
-/// Load the origin's typed registry with the same profile caps as genconfig.
-pub fn registry(home: &Path) -> Result<HostRegistry, String> {
-    let path = crate::host_projection::config_dir(home).join("hosts.json");
-    registry_at(&path, home)
-}
-
 /// Load placement profiles for a caller with an explicit config directory.
 pub fn registry_at(path: &Path, home: &Path) -> Result<HostRegistry, String> {
-    let mut registry =
-        crate::host_projection::read_file(path).map_err(|error| error.to_string())?;
+    let registry = crate::host_projection::read_file(path).map_err(|error| error.to_string())?;
+    registry_from_document(registry, home)
+}
+
+/// Apply placement profiles to a caller's registry document and validate its typed form.
+pub fn registry_from_document(
+    mut registry: serde_json::Value,
+    home: &Path,
+) -> Result<HostRegistry, String> {
     let mut errors = crate::hosts::apply_placement_profiles(&mut registry, home)?;
     let mut registry = HostRegistry::from_json_str(&registry.to_string())
         .map_err(|_| "fleet host registry unavailable or invalid")?;
@@ -296,6 +297,7 @@ impl Readings<'_> {
             psi_io_avg10: None,
             work_free_bytes: None,
             defer_work_disk: false,
+            local_seat: false,
             cargo_free_bytes: None,
             cargo_slots_free: None,
             work_drive: None,

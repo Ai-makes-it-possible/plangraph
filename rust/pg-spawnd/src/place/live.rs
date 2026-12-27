@@ -125,7 +125,8 @@ pub(super) fn refresh(out: &mut dyn Write) -> Result<(), String> {
 /// Read the same profile overlay that genconfig projects into the spawner's route views.
 pub(super) fn placement_registry() -> Result<HostRegistry, String> {
     let home = std::env::home_dir().ok_or("missing home for placement profile lookup")?;
-    live::registry(&home)
+    let path = pg_worker_core::host_projection::config_dir(&home).join("hosts.json");
+    live::registry_at(&path, &home)
 }
 
 /// Use the registered host's default candidate restrictions.
@@ -151,10 +152,19 @@ pub(super) fn local_probe(id: &str, registry: &HostRegistry) -> Option<HostProbe
     Some(probe)
 }
 
-/// Enrich standalone probe replies only when the supplied ID is this computer's registry ID.
+/// Enrich probe replies only for this computer, including a legacy local-only seat.
 pub(crate) fn enrich_probe(probe: &mut HostProbe, volumes: host_probe::ProbeVolumes<'_>) {
     let registry = match std::env::var_os("PLANGRAPH_PROBE_REGISTRY") {
-        Some(path) => HostRegistry::load(Path::new(&path)).map_err(|error| error.to_string()),
+        Some(path) => HostRegistry::load(Path::new(&path)).or_else(|error| {
+            let home = std::env::home_dir().ok_or_else(|| error.to_string())?;
+            super::seat::registry::load(Path::new(&path), &home).and_then(
+                |(registry, local_only)| {
+                    local_only
+                        .then_some(registry)
+                        .ok_or_else(|| error.to_string())
+                },
+            )
+        }),
         None => crate::worker_liveness::registry(),
     };
     if let Some(registry) = registry

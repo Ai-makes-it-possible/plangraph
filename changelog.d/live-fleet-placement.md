@@ -5,3 +5,5 @@
 - Resolve host-run work directories and relative Cargo targets on the destination before attaching the worktree. Measure the launch volumes there. Hold the Cargo target across its commands and report the holder when admission waits.
 - Require a registry when a forwarded session rechecks placement, and count the origin choice once in the placement journal. Seat placement probes the worker's registered checkout and uses fresh writer counts.
 - Rank unnamed remote seats using the free space above the selected work drive's floor. Run compatibility placement only for seats without live placement, and try the next target when the registered checkout lookup fails.
+- Keep seat admission local when peer switches are closed or omitted, with live CPU, memory and disk checks. When the registry cannot be read or parsed, keep the existing local admission defaults.
+- Give native writer fixtures fixed build headroom and refresh seat placement fixture evidence at the point of use.

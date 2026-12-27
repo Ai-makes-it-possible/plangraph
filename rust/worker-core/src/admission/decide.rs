@@ -158,19 +158,26 @@ fn resources(
     if host.controller && class.heavy() {
         return Err("heavy command refused on controller".into());
     }
-    let behind = host.require_release(policy.release_contract, request.now)?;
+    let behind = if host.local_seat {
+        0
+    } else {
+        host.require_release(policy.release_contract, request.now)?
+    };
     reading_age(request.now, host.ts)?;
-    if let Some(reason) = &host.readiness_refusal {
-        return Err(reason.clone());
+    if !host.local_seat {
+        if let Some(reason) = &host.readiness_refusal {
+            return Err(reason.clone());
+        }
     }
     if host.live && host.work_free_bytes.is_none() && !host.defer_work_disk {
         return Err("unknown: work disk free bytes".into());
     }
-    host.capabilities
-        .as_ref()
-        .ok_or("unknown: readiness")?
-        .require(class, request.now, host.live)?;
-
+    if !host.local_seat {
+        host.capabilities
+            .as_ref()
+            .ok_or("unknown: readiness")?
+            .require(class, request.now, host.live)?;
+    }
     let total = host
         .mem_total_mb
         .filter(|&n| n > 0)

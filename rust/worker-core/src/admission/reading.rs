@@ -54,6 +54,9 @@ pub struct HostReading {
     /// The destination will measure the unnamed seat's work disk during admission.
     #[serde(skip)]
     pub defer_work_disk: bool,
+    /// The standalone seat has already applied local startup checks at the launch boundary.
+    #[serde(skip)]
+    pub local_seat: bool,
     pub cargo_free_bytes: Option<u64>,
     pub cargo_slots_free: Option<usize>,
     #[serde(default)]
@@ -127,7 +130,6 @@ impl HostReading {
     pub(super) fn measured(&self, request: &super::Request) -> bool {
         self.reachable
             && self.probe_error.is_none()
-            && self.readiness_refusal.is_none()
             && super::reading_age(request.now, self.ts).is_ok()
             && self
                 .mem_total_mb
@@ -143,14 +145,15 @@ impl HostReading {
             && nonnegative(self.swap_in_pages_per_s, "swap-in rate").is_ok()
             && self.work_free_bytes.is_some()
             && (!request.class.needs_cargo() || self.cargo_free_bytes.is_some())
-            && self
-                .release
-                .as_ref()
-                .is_some_and(|release| release.behind_main.is_some())
-            && self
-                .capabilities
-                .as_ref()
-                .is_some_and(|ready| ready.require(request.class, request.now, self.live).is_ok())
+            && (self.local_seat
+                || self.readiness_refusal.is_none()
+                    && self
+                        .release
+                        .as_ref()
+                        .is_some_and(|release| release.behind_main.is_some())
+                    && self.capabilities.as_ref().is_some_and(|ready| {
+                        ready.require(request.class, request.now, self.live).is_ok()
+                    }))
     }
 
     /// Compare the installed release with the caller's contract and return its measured lag.

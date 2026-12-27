@@ -473,12 +473,17 @@ The session launcher and registered seat launcher use the same chooser.
 The seat adapter preserves public repository, checkout, role and per-leg
 restrictions. Registered worker seats read writer capacity in the live probe.
 The seat adapter checks live placement again after each queue wake.
+When every peer's remote-placement switch is closed or omitted, a seat checks only
+this computer. It uses live CPU, memory and disk measurements and the launcher's
+local startup checks. Forwarded starts verify peer readiness and release evidence.
 A forwarded session checks its own resources and local readiness.
 Live choices and refresh requests honor maintenance and worker liveness holds.
 The probe measures free RAM, CPU and I/O pressure separately, running native
 writers, and free bytes on the selected worktree and Cargo volumes. Existing
 session checkouts use the filesystem that contains their working directory.
 Seat and session probes use the caller's registry and any pinned checkout.
+Seat placement fixtures timestamp each probe reply when it is served and refresh
+the readiness reports read by both admission paths.
 For an unnamed remote seat, the probe previews the destination's
 `host work-disk` selection and reports the chosen drive's free bytes and
 effective floor. Placement compares free space above the floor. The destination checks work disk during admission
