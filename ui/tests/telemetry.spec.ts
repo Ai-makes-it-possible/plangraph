@@ -17,6 +17,42 @@ const charts = [
   ["writers", "Writers at work", 3],
 ] as const
 
+test("address filters can be cleared after their telemetry source fails", async ({ app, page }) => {
+  app.files["telemetry.json"] = {
+    today,
+    charts: [
+      { id: "tokens", title: "Tokens", unit: "tokens", source: "Writers", reason: "Source unavailable.", series: [] },
+      { id: "items", title: "Items done", unit: "items", source: "Keeper",
+        series: [{ values: [{ at: today, value: 4, samples: 1 }] }] },
+    ],
+  }
+  const filters = [["Project", "harbour"], ["Computer", "node-one"], ["Model", "model-one"]] as const
+  const items = page.getByRole("region", { name: /^Items done/ }).getByRole("img")
+  for (const [name, value] of filters) {
+    const key = name.toLowerCase()
+    await app.open(`#/telemetry?range=30&${key}=${value}`)
+    await expect(page.getByText("2 charts without data", { exact: true })).toBeVisible()
+    const filter = page.getByRole("combobox", { name, exact: true })
+    await expect(filter).toBeVisible()
+    await expect(filter).toHaveValue(value)
+    await filter.selectOption({ label: "All" })
+    await expect(page).toHaveURL(/#\/telemetry\?range=30$/)
+    await expect(items).toBeVisible()
+    await expect(filter).toHaveCount(0)
+  }
+
+  delete app.files["telemetry.json"]
+  await app.open("#/telemetry?project=harbour&computer=node-one&model=model-one")
+  await page.reload()
+  await expect(page.getByText("The publication could not be read.", { exact: false })).toBeVisible()
+  for (const [name, value] of filters) {
+    const filter = page.getByRole("combobox", { name, exact: true })
+    await expect(filter).toHaveValue(value)
+    await filter.selectOption({ label: "All" })
+  }
+  await expect(page).toHaveURL(/#\/telemetry$/)
+})
+
 test("Telemetry reads on entry and gives data, gaps, missing states and CSV for every chart", async ({ app, page }) => {
   app.files["telemetry.json"] = {
     today,

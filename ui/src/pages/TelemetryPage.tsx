@@ -40,11 +40,13 @@ export function TelemetryPage({ groups }: { groups: GroupsFile }) {
       <PageTitle controls={<TelemetrySpans value={span} select={(value) => setOptions({ range: value })} />}>Telemetry</PageTitle>
       {!file && <Note>Loading telemetry…</Note>}
       {file && !file.ok && <Note>Telemetry is not measured yet. The publication could not be read.</Note>}
+      {span === "own" && measured && <TelemetryDates from={from ?? utcInput(measured.range.from)}
+        to={to ?? utcInput(measured.range.to)} change={setOptions} />}
+      {(data || project || computer || model) && (
+        <TelemetryFilters charts={data?.charts ?? []} grouping={grouping} filters={{ project, computer, model }} select={setOptions} />
+      )}
       {data && measured && (
         <>
-          {span === "own" && <TelemetryDates from={from ?? utcInput(measured.range.from)}
-            to={to ?? utcInput(measured.range.to)} change={setOptions} />}
-          <TelemetryFilters charts={data.charts} grouping={grouping} filters={{ project, computer, model }} select={setOptions} />
           {!(measured.range.from < measured.range.to) ? <p className="text-sm text-warn">Enter a start and an end after it.</p> : (
             <>
               {measured.view.sections.map(([name, cards]) => (

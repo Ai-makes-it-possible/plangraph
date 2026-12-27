@@ -125,6 +125,13 @@ Links of the old page still work: `#sel=<item key>`, `?sel=<item key>` and its o
 the item, else the project they name, else the page of the old tab, and the address takes its new
 form without a history entry.
 
+Select the last breadcrumb to read its full text when the path shortens it.
+
+## Telemetry
+
+Project, computer and model filters saved in a telemetry address remain visible if their source
+becomes unavailable. Choose **All** to clear a filter from the address.
+
 ## Tests
 
 ```sh

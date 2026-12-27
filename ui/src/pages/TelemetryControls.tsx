@@ -33,9 +33,9 @@ export function TelemetryDates({ from, to, change, bounds }: {
   )
 }
 
-/** Offer only the dimensions present anywhere in this publication. */
+/** Show published dimensions and keep active address filters clearable. */
 export function TelemetryFilters({ charts, grouping, filters, select }: {
-  charts: Chart[]; grouping: TelemetryGroup; filters: Filters; select: (change: Record<string, string>) => void
+  charts: Chart[]; grouping: TelemetryGroup; filters: Filters; select: (change: Record<string, string | null>) => void
 }) {
   return (
     <div className="flex flex-wrap items-end gap-2">
@@ -43,11 +43,11 @@ export function TelemetryFilters({ charts, grouping, filters, select }: {
         select={(value) => select({ group: value })} />
       {DIMENSIONS.map((key) => {
         const available = options(charts, key)
-        if (!available.length) return null
         const selected = filters[key]
+        if (!available.length && !selected) return null
         const choices = selected && !available.includes(selected) ? [selected, ...available] : available
         return <Picker key={key} label={FILTER_NAMES[key]} value={selected}
-          choices={[["", "All"], ...choices.map((value) => [value, value] as const)]} select={(value) => select({ [key]: value })} />
+          choices={[["", "All"], ...choices.map((value) => [value, value] as const)]} select={(value) => select({ [key]: value || null })} />
       })}
     </div>
   )

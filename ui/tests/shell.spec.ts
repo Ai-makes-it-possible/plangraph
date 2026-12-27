@@ -140,3 +140,32 @@ test("each page has one visible title", async ({ app, page }) => {
     await noSidewaysOverflow(page)
   }
 })
+
+test("long current breadcrumbs fit and can show their full text", async ({ app, page }, info) => {
+  const name = "LONG-BREADCRUMB-".repeat(12) + "END"
+  app.files = { "plan.json": plan(harbourItems()), "groups.json": harbourGroups }
+  for (const address of [`#/decisions/${name}`, `#/questions/harbour%3A${name}`, `#/project/harbour?item=${name}`]) {
+    await app.open(address)
+    const path = page.getByRole("navigation", { name: "Path", exact: true })
+    const current = path.locator('[aria-current="location"]')
+    const label = current.getByText(name, { exact: true })
+    await expect(label).toBeVisible()
+    await expect.poll(() => label.evaluate((element) => ({
+      ellipsis: getComputedStyle(element).textOverflow,
+      clipped: element.scrollWidth > element.clientWidth && element.clientWidth > 0,
+      inside: element.getBoundingClientRect().right <= element.closest("nav")!.getBoundingClientRect().right,
+    }))).toEqual({ ellipsis: "ellipsis", clipped: true, inside: true })
+    const trigger = current.getByRole("button", { name })
+    if (info.project.name === "phone") await trigger.tap()
+    else {
+      await trigger.focus()
+      await page.keyboard.press("Enter")
+    }
+    const disclosed = page.locator("[popover]:popover-open")
+    await expect(disclosed.getByText(name, { exact: true })).toBeVisible()
+    await expect.poll(() => disclosed.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await page.keyboard.press("Escape")
+    await expect(disclosed).toHaveCount(0)
+    await noSidewaysOverflow(page)
+  }
+})
