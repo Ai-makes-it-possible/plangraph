@@ -236,9 +236,9 @@ pub fn publish(state: &Path, path: &Path, record: &Value) -> io::Result<()> {
             orphaned["error"] = json!("orphaned");
         }
         orphaned["reason"] = json!("orphaned");
-        return publish_snapshot(state, path, &orphaned, None, false);
+        return publish_snapshot(state, path, &orphaned, None, false, None);
     }
-    publish_snapshot(state, path, record, None, false)
+    publish_snapshot(state, path, record, None, false, None)
 }
 
 /// Apply a recovered outcome only while the published snapshot still matches its evidence.
@@ -248,7 +248,18 @@ pub fn publish_recovered(
     before: &Value,
     after: &Value,
 ) -> io::Result<()> {
-    publish_snapshot(state, path, after, Some(before), false)
+    publish_snapshot(state, path, after, Some(before), false, None)
+}
+
+/// Apply a recovered snapshot only before the UTC cutoff, checked under the journal lock.
+pub fn publish_recovered_before(
+    state: &Path,
+    path: &Path,
+    before: &Value,
+    after: &Value,
+    cutoff_ms: i64,
+) -> io::Result<()> {
+    publish_snapshot(state, path, after, Some(before), false, Some(cutoff_ms))
 }
 
 /// Wake lifecycle consumers when a chain file changed without changing the run's status.
@@ -257,7 +268,7 @@ pub(super) fn chain_changed(state: &Path, run: &str) -> io::Result<()> {
         .map_err(io::Error::other)?
         .join("record.json");
     match super::record_file::read_json(&path) {
-        Ok(row) => publish_snapshot(state, &path, &row, Some(&row), true),
+        Ok(row) => publish_snapshot(state, &path, &row, Some(&row), true, None),
         Err(super::record_file::ReadError::Missing) => Ok(()),
         Err(super::record_file::ReadError::Invalid) => Err(invalid("chain run record unreadable")),
     }
@@ -350,6 +361,7 @@ fn publish_snapshot(
     record: &Value,
     expected: Option<&Value>,
     chain_changed: bool,
+    cutoff_ms: Option<i64>,
 ) -> io::Result<()> {
     let relative = path
         .strip_prefix(state)
@@ -363,6 +375,9 @@ fn publish_snapshot(
         read_optional(path)?.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
     if expected.is_some() && previous.as_ref() != expected {
         return Ok(());
+    }
+    if cutoff_ms.is_some_and(|cutoff| chrono::Utc::now().timestamp_millis() >= cutoff) {
+        return Err(io::ErrorKind::TimedOut.into());
     }
     if let Some(saved) = previous {
         if settled_stop_wins(&saved, record) {

@@ -3,22 +3,33 @@ use super::*;
 use pg_worker_core::{executable_test_support::write_private_executable, git_test_support};
 use std::{fs, process::Command};
 
+/// Publish a starter record and a request the real supervisor can open.
+fn pending_start(state: &Path, cutoff: i64) -> (std::path::PathBuf, Value) {
+    let directory = run_dir(state, "run-handoff").unwrap();
+    let path = directory.join("record.json");
+    let pending = json!({"run_id":"run-handoff","run_kind":"native-codex","status":"running",
+        "registration_starter_pid":1,"supervisor_pid":1,"registration_work_deadline_ms":cutoff});
+    lifecycle::publish(state, &path, &pending).unwrap();
+    write(
+        &directory.join("native-request.json"),
+        &json!({"card":{},"state_root":state,"record_path":path,"prompt":"Plan item: demo:ONE"}),
+    )
+    .unwrap();
+    (path, pending)
+}
+
+/// A saved abort refuses the real supervisor, and an earlier handoff keeps its owner.
 #[test]
 fn startup_abort_and_supervisor_handoff_have_one_winner() {
+    use crate::native_writer_host::take_supervisor;
     for handoff_first in [true, false] {
         let state = tempfile::tempdir().unwrap();
         let state = state.path();
-        let directory = run_dir(state, "run-handoff").unwrap();
-        let path = directory.join("record.json");
-        let pending = json!({"run_id":"run-handoff","run_kind":"native-codex","status":"running",
-            "registration_starter_pid":1,"supervisor_pid":1});
-        lifecycle::publish(state, &path, &pending).unwrap();
-        write(&directory.join("native-request.json"), &json!({"card":{}})).unwrap();
-        let mut owned = pending.clone();
-        owned["supervisor_pid"] = json!(2);
-        if handoff_first {
-            lifecycle::publish_recovered(state, &path, &pending, &owned).unwrap();
-        }
+        let (path, pending) = pending_start(state, chrono::Utc::now().timestamp_millis() + 5_000);
+        let owned = handoff_first.then(|| {
+            take_supervisor(state, &path).unwrap();
+            read_json(&path).unwrap()
+        });
         let mut stopped = false;
         let result = abort_start(
             state,
@@ -29,16 +40,73 @@ fn startup_abort_and_supervisor_handoff_have_one_winner() {
             || stopped = true,
         )
         .unwrap();
-        if handoff_first {
+        if let Some(owned) = owned {
             assert_eq!(result, owned);
             assert!(!stopped);
         } else {
             assert!(stopped);
             assert_eq!(result["status"], "failed");
-            lifecycle::publish_recovered(state, &path, &pending, &owned).unwrap();
+            assert_eq!(
+                take_supervisor(state, &path).unwrap_err(),
+                result["reason"].as_str().unwrap()
+            );
+            // Leave the abort journaled with its projection still pending, as after a crash.
+            let watermark = state.join("run-lifecycle/published");
+            let completed: u64 = fs::read_to_string(&watermark).unwrap().parse().unwrap();
+            fs::write(watermark, (completed - 1).to_string()).unwrap();
+            write(&path, &pending).unwrap();
+            assert_eq!(
+                take_supervisor(state, &path).unwrap_err(),
+                "writer no longer awaits its supervisor"
+            );
             assert_eq!(read_json(&path).unwrap(), result);
         }
     }
+}
+
+/// The work cutoff fences batch steps even if rollback has yet to touch the record.
+#[test]
+fn startup_cutoff_refuses_late_supervisor_before_steps() {
+    let state = tempfile::tempdir().unwrap();
+    let (path, pending) = pending_start(state.path(), 0);
+    let request = path.with_file_name("native-request.json");
+    let error =
+        crate::native_writer_host::start_registered(&read_json(&request).unwrap(), &request)
+            .unwrap_err();
+    assert_eq!(error, ADMISSION_TIMEOUT);
+    assert!(!path.with_file_name("batch-brief.md").exists());
+    assert_eq!(read_json(&path).unwrap(), pending);
+}
+
+/// A lock held through the rollback budget must still leave the child reaped.
+#[test]
+fn startup_abort_reaps_child_when_admission_lock_times_out() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let (path, pending) = pending_start(state, 0);
+    let lock = crate::state::writer_admission_lock_for(state, Duration::ZERO).unwrap();
+    let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+    let result = abort_start(
+        state,
+        &path,
+        &pending,
+        ADMISSION_TIMEOUT,
+        Instant::now() + Duration::from_millis(50),
+        || {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        },
+    );
+    let reaped = child.try_wait().unwrap().is_some();
+    if !reaped {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+    drop(lock);
+    assert!(reaped);
+    assert_eq!(result.unwrap(), pending);
+    assert!(crate::native_writer_host::take_supervisor(state, &path).is_err());
+    assert!(!path.with_file_name("batch-brief.md").exists());
 }
 
 /// An exhausted caller budget must refuse before checking lanes or writing a claim.
@@ -100,7 +168,15 @@ fn registration_reaps_a_dead_starter_through_writer_capacity() {
     let mut record = json!({"run_id":"run-starter","status":"running",
         "run_kind":"native-codex","role":"implement","started":1,
         "supervisor_stderr_path":state.join("starter.log")});
-    annotate_starter(&mut record, Instant::now() + Duration::from_secs(60)).unwrap();
+    let work = Instant::now() + Duration::from_secs(15);
+    annotate_starter(
+        &mut record,
+        crate::lane_admit::AdmissionDeadline {
+            work,
+            end: work + BATCH_ROLLBACK_WINDOW,
+        },
+    )
+    .unwrap();
     save_launch(
         state,
         &directory,

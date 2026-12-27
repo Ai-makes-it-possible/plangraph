@@ -359,39 +359,11 @@ exec "$FIXTURE_GIT" "$@"
     let hold = lock_private(&gate, Duration::ZERO).unwrap();
     let card = json!({"repo":repo.path(),"run_kind":"native-codex","push_ref":"refs/heads/lane/slow",
         "batch_steps":batch});
-    let tool_path = std::env::join_paths(std::iter::once(state.to_owned()).chain(
-        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
-    ))
-    .unwrap();
-    let launched = super::lane_request_with(
-        state,
-        json!({
-            "prompt":"Plan item: demo:SLOW", "card":card,
-            "launch":{"start":true,"starter_pid":std::process::id(),"places":1,
-                "record":{"run_id":"run-slow","run_kind":"native-codex","status":"running",
-                    "host":"fixture-host","role":"implement","repo":repo.path(),
-                "tool_path":tool_path.to_str().unwrap(),"started":pg_worker_core::run::finalize::now()}},
-        }),
-        |command| {
-            keeper_environment(command, state, "demo:SLOW");
-            command
-                .env("FIXTURE_GIT", &git)
-                .env("FIXTURE_GATE", &gate)
-                .env("PLANGRAPH_HOST_NAME", "fixture-host")
-                .env("XDG_CONFIG_HOME", state.join("config"))
-                .env_remove("PG_SPAWND_BATCH_ADAPTER_UNTIL")
-                .env_remove("PG_SPAWND_BATCH_RUN_ID");
-        },
-    )
-    .unwrap();
-    assert_eq!(launched["handed_off"], true, "{launched}");
-    let launch_reply = state.join("launch-reply");
-    std::fs::write(&launch_reply, launched.to_string()).unwrap();
     let mut python = test_python::command();
     local_lane_environment(&mut python);
+    keeper_environment(&mut python, state, "demo:SLOW");
     let script = r#"
-import asyncio, os, subprocess
-from pathlib import Path
+import asyncio, json, os
 from unittest.mock import AsyncMock, patch
 from plangraph.spawner import base_fresh, cli, overflow
 from plangraph.spawner.service import SpawnService
@@ -399,19 +371,19 @@ from plangraph.spawner.service import SpawnService
 async def spawn(service, card, prompt, wait_seconds):
     return await overflow.native_spawn(service, card, dict(prompt=prompt, wait_seconds=wait_seconds))
 
+async def local_call(call, *args, **kwargs):
+    # The sandbox can stall asyncio's thread wakeup, including during executor shutdown.
+    return call(*args, **kwargs)
+
 probe = AsyncMock(returncode=0)
-probe.communicate.return_value = (b'{"tool_path":"fixture","sandbox_ok":true}', b'')
-reply = Path(os.environ['FIXTURE_LAUNCH_RECEIPT']).read_text()
+probe.communicate.return_value = (json.dumps(dict(tool_path=os.environ['PATH'], sandbox_ok=True)).encode(), b'')
 
-def register(argv, **kwargs):
-    assert argv[1] == 'lane-admit', argv
-    return subprocess.CompletedProcess(argv, 0, reply, '')
-
-with patch.object(base_fresh, 'ADMISSION_TIMEOUT', 5), \
+with patch.object(base_fresh, 'ADMISSION_TIMEOUT', 20), \
      patch.object(SpawnService, 'spawn', spawn), \
      patch.object(asyncio, 'create_subprocess_exec', return_value=probe), \
-     patch.object(subprocess, 'run', register), \
-     patch('plangraph.fleet_snapshot._projection_binary', return_value='fixture'), \
+     patch.object(asyncio, 'to_thread', local_call), \
+     patch('plangraph.fleet_snapshot._projection_binary', return_value=os.environ['FIXTURE_SPAWND']), \
+     patch('plangraph.spawner.notify.KeeperSink.identity', return_value={'name': 'fixture'}), \
      patch('plangraph.spawner.exit_outcome.native_harness_fields', return_value={}), \
      patch('plangraph.spawner.host_ready.cargo_child_env', dict), \
      patch.object(overflow, 'registry_caps', return_value={}), \
@@ -432,9 +404,9 @@ with patch.object(base_fresh, 'ADMISSION_TIMEOUT', 5), \
     std::io::Seek::rewind(&mut input).unwrap();
     python
         .args(["-c", script])
-        .env("FIXTURE_LAUNCH_RECEIPT", launch_reply)
+        .env("FIXTURE_SPAWND", binary::spawnd())
         .env("FIXTURE_GIT", git)
-        .env("PATH", tool_path)
+        .env("FIXTURE_GATE", &gate)
         .env("PLANGRAPH_HOST_NAME", "fixture-host")
         .env("XDG_CONFIG_HOME", state.join("config"))
         .env_remove("PG_SPAWND_BATCH_ADAPTER_UNTIL")
@@ -448,11 +420,31 @@ with patch.object(base_fresh, 'ADMISSION_TIMEOUT', 5), \
         .stderr(std::fs::File::create(&stderr).unwrap())
         .spawn()
         .unwrap();
-    std::thread::sleep(Duration::from_secs(7));
-    let _ = command.kill();
-    command.wait().unwrap();
-    let run = state.join("runs/run-slow");
+    let startup_limit = std::time::Instant::now() + Duration::from_secs(15);
+    let mut handoff_limit = None;
+    let caller_status = loop {
+        if let Some(status) = command.try_wait().unwrap() {
+            break Some(status);
+        }
+        if gate.with_extension("entered").is_file() {
+            handoff_limit.get_or_insert_with(|| std::time::Instant::now() + Duration::from_secs(3));
+        }
+        if std::time::Instant::now() >= handoff_limit.unwrap_or(startup_limit) {
+            command.kill().unwrap();
+            command.wait().unwrap();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let diagnostics = std::fs::read_to_string(stderr).unwrap();
+    let receipt: Value = serde_json::from_slice(&std::fs::read(stdout).unwrap())
+        .unwrap_or_else(|error| panic!("invalid detached receipt ({error}): {diagnostics}"));
+    let run = state.join("runs").join(receipt["run_id"].as_str().unwrap());
     let path = run.join("record.json");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !gate.with_extension("entered").is_file() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let saved = pg_spawnd::record_file::read_json(&path).unwrap();
     let base_blocked = gate.with_extension("entered").is_file();
     drop(hold);
@@ -464,10 +456,12 @@ with patch.object(base_fresh, 'ADMISSION_TIMEOUT', 5), \
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    let diagnostics = std::fs::read_to_string(stderr).unwrap();
-    let receipt: Value = serde_json::from_slice(&std::fs::read(stdout).unwrap())
-        .unwrap_or_else(|error| panic!("invalid detached receipt ({error}): {diagnostics}"));
-    assert_eq!(receipt["status"], "running", "{receipt}\n{diagnostics}");
+    assert!(
+        caller_status.is_some_and(|status| status.success()),
+        "{caller_status:?}: receipt status {}: {diagnostics}",
+        receipt["status"]
+    );
+    assert_eq!(receipt["status"], "queued", "{receipt}\n{diagnostics}");
     assert_eq!(receipt["run_id"], saved["run_id"]);
     assert_eq!(receipt["supervisor_pid"], saved["supervisor_pid"]);
     assert_eq!(saved["status"], "running", "{saved}");

@@ -57,4 +57,4 @@ startup cancellation keeps its terminal receipt and stops further startup writes
 A change to a run's chain records advances the run list cursor even when the
 run projection is unchanged.
 
-A queued native batch checks ownership and records its roster before waiting for capacity. The supervisor handoff and startup abort compete for the same journal record. Only a saved abort can stop the waiting child. The detached command returns the saved run at handoff, and the run record reports base admission when it finishes.
+A queued native batch checks ownership and records its roster before waiting for capacity. The supervisor must claim ownership before the stored work cutoff. Rollback stops and reaps a child that failed to take ownership even if the admission lock remains busy. A saved handoff lets the detached caller exit successfully with a queued receipt while the Rust supervisor prepares the base. The saved run tracks actual base admission and execution.

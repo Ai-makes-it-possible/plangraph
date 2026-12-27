@@ -861,6 +861,8 @@ pub(crate) use commands::{execute, resume, resume_saved};
 mod batch_steps;
 #[cfg(target_os = "linux")]
 pub(crate) use batch_steps::execute as execute_batch_steps;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use batch_steps::{start_registered, take_supervisor};
 #[path = "native_writer_base.rs"]
 mod base;
 #[cfg(target_os = "linux")]

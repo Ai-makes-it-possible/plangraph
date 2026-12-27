@@ -101,12 +101,14 @@ pub(super) fn register(
     }
     #[cfg(target_os = "linux")]
     if request["start"] == true {
-        let record = &response["registration"][0];
-        response["handed_off"] = json!(
-            record["registration_starter_pid"].is_u64()
-                && record["supervisor_pid"].is_u64()
-                && !awaiting_supervisor(record)
-        );
+        let record = &mut response["registration"][0];
+        let handed_off = record["registration_starter_pid"].is_u64()
+            && record["supervisor_pid"].is_u64()
+            && !awaiting_supervisor(record);
+        if handed_off && record["status"] == "running" && record["base_admitted"] != true {
+            record["status"] = json!("queued");
+        }
+        response["handed_off"] = json!(handed_off);
     }
     Ok(response)
 }
@@ -183,7 +185,7 @@ fn register_before(
     let mut seed = request["record"].clone();
     #[cfg(target_os = "linux")]
     {
-        annotate_starter(&mut seed, deadline.end)?;
+        annotate_starter(&mut seed, deadline)?;
         if !seed["supervisor_stderr_path"].is_string() {
             seed["supervisor_stderr_path"] = json!(directory.join(SUPERVISOR_LOG));
         }
@@ -329,7 +331,7 @@ pub(crate) const SUPERVISOR_LOG: &str = "native-supervisor.stderr.log";
 
 /// Publish the starter as owner until the native writer records its own process.
 #[cfg(target_os = "linux")]
-fn annotate_starter(record: &mut Value, end: Instant) -> Result<(), String> {
+fn annotate_starter(record: &mut Value, deadline: super::AdmissionDeadline) -> Result<(), String> {
     // SAFETY: getppid reads the process's current parent without accessing memory.
     let parent = unsafe { libc::getppid() } as u32;
     let pid = record["registration_starter_pid"]
@@ -361,11 +363,37 @@ fn annotate_starter(record: &mut Value, end: Instant) -> Result<(), String> {
     {
         record["supervisor_stderr_path"] = json!(log);
     }
+    let now = chrono::Utc::now();
+    let elapsed_clock = Instant::now();
+    record["registration_work_deadline_ms"] = json!(
+        now.timestamp_millis()
+            + deadline
+                .work
+                .saturating_duration_since(elapsed_clock)
+                .as_millis() as i64
+    );
     record["registration_deadline"] = json!(
-        chrono::Utc::now().timestamp()
-            + end.saturating_duration_since(Instant::now()).as_secs() as i64
+        now.timestamp()
+            + deadline
+                .end
+                .saturating_duration_since(elapsed_clock)
+                .as_secs() as i64
     );
     Ok(())
+}
+
+/// Read the takeover cutoff, including registrations saved before it had its own field.
+#[cfg(target_os = "linux")]
+pub(crate) fn supervisor_cutoff(record: &Value) -> i64 {
+    record["registration_work_deadline_ms"]
+        .as_i64()
+        .or_else(|| {
+            record["registration_deadline"]
+                .as_i64()?
+                .checked_sub(BATCH_ROLLBACK_WINDOW.as_secs() as i64)?
+                .checked_mul(1000)
+        })
+        .unwrap_or_default()
 }
 
 /// Whether ownership still belongs to the starter rather than a native writer.
@@ -461,6 +489,7 @@ fn await_supervisor(
     }
 }
 
+/// Stop an unowned child even when rollback could not change the saved record.
 #[cfg(target_os = "linux")]
 fn abort_start(
     state: &Path,
@@ -475,10 +504,21 @@ fn abort_start(
     failure["ended"] = json!(pg_worker_core::run::finalize::now());
     failure["exit_code"] = json!(6);
     failure["reason"] = json!(format!("{START_FAILED}: {error}"));
-    if let Err(cleanup) = abort_before(state, &failure, START_FAILED, deadline, stop) {
+    let mut stop = Some(stop);
+    if let Err(cleanup) = abort_before(state, &failure, START_FAILED, deadline, || {
+        stop.take().expect("startup stop called once")();
+    }) {
         eprintln!("batch launch rollback for {}: {cleanup}", record["run_id"]);
     }
     // Publication and Keeper release can fail independently.
+    if let Some(stop) = stop {
+        if let Ok(owned) = read_json(path) {
+            if !awaiting_supervisor(&owned) {
+                return Ok(owned);
+            }
+        }
+        stop();
+    }
     read_json(path).map_err(|_| "invalid launch run record".into())
 }
 

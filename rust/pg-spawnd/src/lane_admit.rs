@@ -12,7 +12,7 @@ use pg_worker_core::test_postgres::{
 };
 pub(crate) use registration::awaiting_supervisor;
 #[cfg(target_os = "linux")]
-pub(crate) use registration::{check_starter, ABANDONED, SUPERVISOR_LOG};
+pub(crate) use registration::{check_starter, supervisor_cutoff, ABANDONED, SUPERVISOR_LOG};
 use serde_json::Value;
 use std::{
     io::{Read, Write},

@@ -47,7 +47,7 @@ fn report_exit(result: Result<i32, batch_steps_cli::Refusal>) -> Result<(), Stri
 }
 
 /// Hand the placed launcher registration to the existing step runner.
-pub(super) fn start_registered(request: &Value, path: &Path) -> Result<(), String> {
+pub(crate) fn start_registered(request: &Value, path: &Path) -> Result<(), String> {
     let state = pg_spawnd::state::resolve_state(request["state_root"].as_str(), |key| {
         std::env::var_os(key)
     })?;
@@ -90,7 +90,7 @@ fn refill_writer_host() {
 }
 
 /// Replace the starter identity before any setup that could outlive its process.
-fn take_supervisor(state: &Path, path: &Path) -> Result<(), String> {
+pub(crate) fn take_supervisor(state: &Path, path: &Path) -> Result<(), String> {
     let _owner = crate::writer_control::supervisor_guard(path)?;
     let record = commands::read_record(path)?;
     if record["registration_starter_pid"].is_null() {
@@ -112,8 +112,17 @@ fn take_supervisor(state: &Path, path: &Path) -> Result<(), String> {
     owned["supervisor_pid"] = json!(pid);
     owned["supervisor_pid_start"] = json!(start);
     owned["supervisor_stderr_path"] = json!(path.with_file_name(crate::lane_admit::SUPERVISOR_LOG));
-    pg_worker_core::run::lifecycle::publish_recovered(state, path, &record, &owned)
-        .map_err(|error| error.to_string())?;
+    pg_worker_core::run::lifecycle::publish_recovered_before(
+        state,
+        path,
+        &record,
+        &owned,
+        crate::lane_admit::supervisor_cutoff(&record),
+    )
+    .map_err(|error| match error.kind() {
+        std::io::ErrorKind::TimedOut => pg_spawnd::lane_launch::ADMISSION_TIMEOUT.into(),
+        _ => error.to_string(),
+    })?;
     if commands::read_record(path)?["supervisor_pid"] != pid {
         return Err("writer no longer awaits its supervisor".into());
     }
