@@ -9,6 +9,8 @@ pub(in crate::feeder) fn options(home: &Path, args: &[String]) -> Result<Options
         dry: false,
         readback: false,
         record_shadow: false,
+        trial_pick: false,
+        start_pick: None,
         started: None,
         live: false,
         policy: "deploy/feeder/policy.toml".into(),
@@ -37,12 +39,15 @@ pub(in crate::feeder) fn options(home: &Path, args: &[String]) -> Result<Options
             "--readback" => o.readback = true,
             "--record-shadow" => o.record_shadow = true,
             "--live-facts" => o.live = true,
+            "--start-pick" if o.start_pick.is_none() => {
+                o.start_pick = Some(args.next().ok_or("--start-pick requires an id")?.clone());
+            }
             "--policy" | "--facts" | "--house-rules" | "--repo" => {
                 let value = PathBuf::from(args.next().ok_or("option requires a path")?);
                 match arg.as_str() { "--policy" => { o.policy=value; o.policy_by_hand = true; }, "--facts" => { o.facts=value; explicit_facts = true; },
                     "--house-rules" => o.rules=value, _ => o.repo=value }
             }
-            _ => return Err("usage: plangraph feed --once [--dry-run | --readback] [--record-shadow] [--live-facts | --facts PATH] [--policy PATH] [--house-rules PATH] [--repo PATH]".into()),
+            _ => return Err("usage: plangraph feed --once [--start-pick ID | --dry-run | --readback] [--record-shadow] [--live-facts | --facts PATH] [--policy PATH] [--house-rules PATH] [--repo PATH]".into()),
         }
     }
     if !once {
@@ -54,10 +59,19 @@ pub(in crate::feeder) fn options(home: &Path, args: &[String]) -> Result<Options
     if !o.repo.is_absolute() {
         return Err("repo must be an absolute checkout path".into());
     }
+    if o.start_pick.is_some() {
+        if o.dry || o.readback || o.record_shadow || explicit_facts || o.policy_by_hand {
+            return Err("--start-pick requires the shipped policy and live facts".into());
+        }
+        // A named start first uses the read-only decision path.
+        o.dry = true;
+        o.live = true;
+    }
     o.dry |= o.readback;
     if o.record_shadow && o.readback {
         return Err("--record-shadow cannot be used with --readback".into());
     }
+    o.trial_pick = o.live && o.dry && o.record_shadow;
     Ok(o)
 }
 
@@ -134,6 +148,12 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
         }
     };
     let state = home.join(".local/state/plangraph/feeder");
+    if o.start_pick.is_some() {
+        o.setting = live::Setting::read(home).ok();
+    }
+    if let Some(id) = o.start_pick.as_deref() {
+        return pick_command::run(home, env, &o, &state, id);
+    }
     // The tick's lock comes first, so that every reading of the tick is taken under it.
     let held_lock = (!o.dry).then(|| {
         fs::create_dir_all(&state)
@@ -149,7 +169,7 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
         _ => decision(home, env, &o, &state),
     };
     let held_on_error = result.is_err() && feeder_off(home);
-    let (mut row, code) = match result {
+    let (mut row, mut code) = match result {
         Ok(row) => {
             let code = exit_code(&row);
             (row, code)
@@ -167,6 +187,15 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
             )
         }
     };
+    if o.readback {
+        match super::super::picks::waiting(&state, (o.clock)()) {
+            Ok(pick) => row["waiting_pick"] = pick,
+            Err(error) => row["pick_state_error"] = json!(error),
+        }
+    }
+    if row["pick_state_error"].is_string() {
+        code = 2;
+    }
     raise_no_progress(&mut row);
     // Registry lookup is best-effort here so it cannot replace the tick's original error.
     let mut names = Policy::default();

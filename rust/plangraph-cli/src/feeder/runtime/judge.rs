@@ -81,7 +81,7 @@ pub(in crate::feeder) fn principal_refusal(
     keeper: &dyn Transport,
     end: Option<Instant>,
 ) -> Result<Option<String>, String> {
-    if !o.readback && !o.record_shadow {
+    if !o.readback && !o.record_shadow && o.start_pick.is_none() {
         return Ok(None);
     }
     // The login that would claim, which a live computer keeps apart from the reading one.
@@ -335,7 +335,7 @@ pub(in crate::feeder) fn judge(
     }
     let placement = placement_record::read(home, env, now, Some(runs), policy);
     match placement["winner"].as_str() {
-        Some(winner) if !same_host(winner, &facts.host, policy) => {
+        Some(winner) if o.start_pick.is_none() && !same_host(winner, &facts.host, policy) => {
             reasons.push("another_host_ranked_first".into());
         }
         None if placement["evaluated"] == true => reasons.push("shared_placement_refused".into()),

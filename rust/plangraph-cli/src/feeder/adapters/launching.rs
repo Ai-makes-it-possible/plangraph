@@ -3,10 +3,17 @@ use super::*;
 use crate::feeder::{
     backoff,
     deadline::{release_until, Deadlines},
-    launch, live, receipts,
+    launch, live,
+    picks::{PickFailure, Saved},
+    receipts,
 };
 use std::fs::OpenOptions;
 use std::path::PathBuf;
+
+enum Start<'a> {
+    Live(&'a BTreeMap<String, u64>),
+    Pick(&'a Path),
+}
 
 pub(super) fn pin_local(cmd: &mut Command, dir: &Path) -> io::Result<()> {
     let path = dir.join("placement.json");
@@ -253,7 +260,7 @@ impl<T: Transport> Launch for Adapters<'_, T> {
                 error
             }
         })
-        .and_then(|()| self.launch(card, brief, claims, &mut spawner_ran));
+        .and_then(|()| self.launch(card, brief, Start::Live(claims), &mut spawner_ran));
         if result.is_err() && !spawner_ran {
             if let Some(path) = card["writer_status_path"].as_str() {
                 let _ = fs::remove_file(path);
@@ -308,7 +315,7 @@ impl<T: Transport> Adapters<'_, T> {
         &self,
         card: &Value,
         brief: &str,
-        claims: &BTreeMap<String, u64>,
+        start: Start<'_>,
         spawner_ran: &mut bool,
     ) -> io::Result<Value> {
         if deadlines().is_some_and(|d| Instant::now() >= d.launch) {
@@ -320,11 +327,17 @@ impl<T: Transport> Adapters<'_, T> {
             .map_err(|_| io::Error::other("cannot create launch directory"))?;
         let card_path = dir.path().join("card.json");
         let prompt_path = dir.path().join("brief.md");
-        fs::write(&card_path, launch::launch_card(card, claims).to_string())
+        let sent = match start {
+            Start::Live(claims) => launch::launch_card(card, claims),
+            Start::Pick(_) => card.clone(),
+        };
+        fs::write(&card_path, sent.to_string())
             .map_err(|_| io::Error::other("cannot write card"))?;
         fs::write(&prompt_path, brief).map_err(|_| io::Error::other("cannot write brief"))?;
         let mut cmd = python(self.env, &self.repo);
-        pin_local(&mut cmd, dir.path())?;
+        if matches!(start, Start::Live(_)) {
+            pin_local(&mut cmd, dir.path())?;
+        }
         cmd.args([
             "-m",
             "plangraph.spawner.cli",
@@ -353,10 +366,19 @@ impl<T: Transport> Adapters<'_, T> {
         if let Some(reason) = self.gate.as_ref().and_then(live::Gate::stop_before_spawn) {
             return Err(io::Error::other(receipts::NotSent(reason)));
         }
+        if matches!(start, Start::Pick(home) if pg_worker_core::host_launch::feeder_off(home)) {
+            return Err(io::Error::other(receipts::NotSent("kill_switch".into())));
+        }
+        if matches!(start, Start::Pick(_)) && !self.time_left() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         let window = deadlines().map(|d| (d.launch, d.launch));
         let receipt = capture_until(cmd.stdin(Stdio::null()), window, spawner_ran, true, |out| {
             receipts::parse_launch(&out.stdout, out.status.code())
         });
+        let Start::Live(claims) = start else {
+            return receipt;
+        };
         let mut run = match receipt {
             Ok(run) => run,
             Err(error) if *spawner_ran && !receipts::definitive(&error) => {
@@ -380,5 +402,78 @@ impl<T: Transport> Adapters<'_, T> {
         }
         let _ = dir.keep();
         Ok(run)
+    }
+}
+impl<T: Transport> Adapters<'_, T> {
+    /// Send an explicitly authorized pick through the same spawn command as a live tick.
+    pub(in crate::feeder) fn launch_pick(
+        &self,
+        home: &Path,
+        card: &Value,
+        brief: &str,
+    ) -> Result<Value, PickFailure> {
+        let mut sent = false;
+        self.launch(card, brief, Start::Pick(home), &mut sent)
+            .map_err(|error| {
+                if receipts::definitive(&error) {
+                    PickFailure::Refused(receipts::outcome(&error).1)
+                } else if sent {
+                    PickFailure::Uncertain
+                } else {
+                    PickFailure::Unsent(command_error(error))
+                }
+            })
+    }
+
+    /// Bind the batch registration pins to the current checkout and the named pick.
+    pub(in crate::feeder) fn pick_card(&self, pick: &Saved) -> Result<Value, String> {
+        use pg_worker_core::{lane_repo, workspace_resolver::git_command};
+        let end = work_deadline();
+        let git = |args: &[&str]| {
+            let output = capture_output(git_command(&self.repo).args(args), end)
+                .map_err(|_| "pick repository unavailable")?;
+            if !output.status.success() {
+                return Err("pick repository unavailable");
+            }
+            String::from_utf8(output.stdout)
+                .map(|text| text.trim().to_owned())
+                .map_err(|_| "pick repository unavailable")
+        };
+        let repository = &pick.receipt.common.repository;
+        if lane_repo::destination_before(&self.repo, "origin", end)
+            .map_err(|_| "pick repository unavailable")?
+            .path
+            != *repository
+        {
+            return Err("pick_digest_changed".into());
+        }
+        let origin = git(&["remote", "get-url", "origin"])?;
+        if pg_worker_core::redact::redact(&origin) != origin {
+            return Err("touches_secrets".into());
+        }
+        let provider = |name| {
+            self.env
+                .get(name)
+                .filter(|path| {
+                    Path::new(path).is_absolute() && pg_worker_core::redact::redact(path) == **path
+                })
+                .ok_or("pick_batch_provider_unavailable")
+        };
+        if pick.input.card["run_kind"] != "native-codex" {
+            return Err("pick_writer_has_no_claiming_launch_path".into());
+        }
+        let mut card = pick.input.card.clone();
+        card["item_keys"] = json!(pick.keys().collect::<Vec<_>>());
+        card["batch_id"] = json!(pick.id());
+        card["pick_digest"] = json!(pick.digest());
+        card["batch_steps"] = json!({
+            "base": card["base_ref"],
+            "batch_key": pick.id(),
+            "repo": repository,
+            "origin": origin,
+            "ci_class_command": provider("PLANGRAPH_BATCH_CI_CLASS_COMMAND")?,
+            "train_join_command": provider("PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND")?,
+        });
+        Ok(card)
     }
 }

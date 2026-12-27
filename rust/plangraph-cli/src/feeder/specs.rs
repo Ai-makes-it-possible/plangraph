@@ -117,6 +117,10 @@ fn has_open_approval(repo: &Path, bare: &str) -> bool {
     let Ok(card) = pg_worker_core::test_postgres::parse_card(&text) else {
         return true;
     };
+    open_approvals(&card)
+}
+
+fn open_approvals(card: &saphyr::Yaml) -> bool {
     let approvals = card
         .as_mapping_get("spec_facts")
         .and_then(|facts| facts.as_mapping_get("open_approvals"));
@@ -290,4 +294,66 @@ fn an_open_approval_in_the_card_holds_a_tier_high_item() {
         assert!(admit("standard").is_ok(), "{card}");
         assert_eq!(admit("high").is_err(), open, "{card}");
     }
+}
+
+/// A trial pick can authorize only work that already has its inputs and approvals.
+pub(super) fn pick_refusal(repo: &Path, row: &Value) -> Result<(), &'static str> {
+    let key = row["key"]
+        .as_str()
+        .and_then(spec_stem)
+        .ok_or("item_changed")?;
+    let text = read_spec(repo, &key).map_err(|_| "item_changed")?;
+    if pg_worker_core::redact::redact(&text) != text {
+        return Err("touches_secrets");
+    }
+    if has_open_question(&text) {
+        return Err("waits_for_owner");
+    }
+    let path = repo.join("docs/specs").join(format!("{key}.card.yaml"));
+    let text = std::fs::read_to_string(path).map_err(|_| "item_changed")?;
+    let card = pg_worker_core::test_postgres::parse_card(&text).map_err(|_| "item_changed")?;
+    if open_approvals(&card) {
+        return Err("waits_for_owner");
+    }
+    let entry = card
+        .as_mapping_get("cards")
+        .and_then(|cards| cards.as_mapping_get(key.as_str()))
+        .ok_or("item_changed")?;
+    let card_tags = entry
+        .as_mapping_get("risk_tags")
+        .map(|tags| tags.as_sequence().ok_or("item_risk_unreadable"))
+        .transpose()?;
+    let tags = card_tags.into_iter().flatten().map(saphyr::Yaml::as_str);
+    let keeper_tags = row["risk_tags"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(Value::as_str);
+    for tag in tags.chain(keeper_tags) {
+        match tag.ok_or("item_risk_unreadable")? {
+            "secrets" => return Err("touches_secrets"),
+            "auth" | "access" | "public-contract" => return Err("touches_access"),
+            "network" => return Err("touches_network"),
+            "permissions" => return Err("touches_permissions"),
+            "money" | "live-step" => return Err("waits_for_owner"),
+            _ => {}
+        }
+    }
+    for token in entry
+        .as_mapping_get("write_set")
+        .and_then(saphyr::Yaml::as_sequence)
+        .into_iter()
+        .flatten()
+        .filter_map(saphyr::Yaml::as_str)
+        .flat_map(|path| path.split(|c: char| !c.is_ascii_alphanumeric()))
+    {
+        match token {
+            "secret" | "secrets" | "credentials" => return Err("touches_secrets"),
+            "auth" | "authz" | "access" => return Err("touches_access"),
+            "network" | "firewall" => return Err("touches_network"),
+            "permission" | "permissions" | "sudoers" => return Err("touches_permissions"),
+            _ => {}
+        }
+    }
+    Ok(())
 }

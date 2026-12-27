@@ -81,6 +81,8 @@ It is for readers that only choose or count work, since the Keeper refuses a
 stale choice at the claim. The feeder sends `max_age=60` for its ready-review
 count and its inventory read. The inventory read stays strict while a granted
 start has no settled outcome, because its reconcile can release a claim.
+Starting a named feeder pick uses a strict snapshot to validate its saved item
+revisions before dispatch.
 
 After the deployment migration, a changed deployment row also starts a new
 generation at the same head, so the next HTTP request serves it. The signed

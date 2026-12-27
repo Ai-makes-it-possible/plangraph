@@ -3,6 +3,16 @@ use super::*;
 
 /// Read the ready work and the runs, decide, and add the rows the reads held back.
 pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Result<Value, String> {
+    decision_for_pick(home, env, o, state, None)
+}
+
+pub(super) fn decision_for_pick(
+    home: &Path,
+    env: &Env,
+    o: &Options,
+    state: &Path,
+    named: Option<&picks::Saved>,
+) -> Result<Value, String> {
     let off = feeder_off(home);
     let mut policy = load_policy(&o.policy)?;
     if !(1..TICK_LAUNCH_SECS).contains(&policy.tick_budget_seconds) {
@@ -45,7 +55,24 @@ pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Res
     )?;
     let claiming = claim_env(env);
     let keeper = Logins::new(env, &claiming);
-    let parked = selection::prepare_prerequisites(&mut ready, &snapshot, "plangraph")?;
+    let picking = o.trial_pick;
+    let snapshot = if named.is_some() {
+        keeper.call("snapshot?fmt=json", None)?
+    } else {
+        snapshot
+    };
+    let inventory = selection::Prerequisites::read(&snapshot)?;
+    if let Some(pick) = named {
+        pick.validate(&o.repo, &inventory)?;
+        ready["items"]
+            .as_array_mut()
+            .expect("validated items")
+            .retain(|row| pick.keys().any(|key| row["key"] == key));
+        if !pick.matches_ready(&ready) {
+            return Err("item_changed".into());
+        }
+    }
+    let parked = inventory.filter(&mut ready, "plangraph");
     let (admitted, no_spec) = super::with_spec_write_sets(&ready, &o.repo);
     let mut row = decide(
         home,
@@ -69,6 +96,14 @@ pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Res
         let mut all = row["parked"].as_array().cloned().unwrap_or_default();
         all.extend(parked);
         row["parked"] = json!(all);
+    }
+    if picking {
+        match picks::record(state, &o.repo, (o.clock)(), &ready, &inventory, &row) {
+            Ok(pick) => row["waiting_pick"] = pick,
+            Err(error) => row["pick_state_error"] = json!(error),
+        }
+        // The timer journals stdout, so only the private pick retains the launch inputs.
+        picks::omit_inputs(&mut row);
     }
     Ok(row)
 }

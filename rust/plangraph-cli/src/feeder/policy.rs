@@ -39,6 +39,9 @@ pub struct Policy {
     /// Set by a tick of a computer that may start: it starts one batch and no more.
     #[serde(skip)]
     pub one_start: bool,
+    /// Give the launcher an explicit roster even for a one-item pick.
+    #[serde(skip)]
+    pub pick_input: bool,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -72,6 +75,7 @@ impl Default for Policy {
             live_host: None,
             dry_starts: None,
             one_start: false,
+            pick_input: false,
         }
     }
 }

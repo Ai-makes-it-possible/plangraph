@@ -272,6 +272,44 @@ pub(super) fn associations(
     Ok(found)
 }
 
+/// Verify the launcher's claim-backed admission against the immutable pick.
+pub(super) fn picked_admission(
+    pick: &pg_worker_core::run::chain_record::Receipt<pg_worker_core::run::chain_record::Pick>,
+    card: &Value,
+    admission: &pg_worker_core::run::chain_record::Receipt<
+        pg_worker_core::run::chain_record::Admission,
+    >,
+    run: &str,
+) -> bool {
+    use pg_worker_core::run::{
+        chain_record::{Step, SCHEMA},
+        record::valid_run_id,
+    };
+    let row = &admission.common;
+    let keys = pick.common.items.iter().map(|item| item.key.as_str());
+    row.schema == SCHEMA
+        && valid_run_id(run)
+        && row.writer_run_id == run
+        && row.batch_id == pick.common.batch_id
+        && row.repository == pick.common.repository
+        && card["base_ref"] == admission.detail.base_commit
+        && card["push_ref"] == admission.detail.branch
+        && matches!(row.state.as_str(), "admitted" | "released")
+        && admission.detail.valid(row)
+        && row
+            .items
+            .iter()
+            .map(|item| item.key.as_str())
+            .eq(keys.clone())
+        && admission
+            .detail
+            .launch_claimed
+            .as_ref()
+            .is_some_and(|claimed| {
+                claimed.len() == row.items.len() && keys.clone().all(|key| claimed.contains(key))
+            })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

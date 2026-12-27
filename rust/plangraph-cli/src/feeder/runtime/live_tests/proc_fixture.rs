@@ -44,6 +44,8 @@ impl Live {
             dry: true,
             readback: false,
             record_shadow: false,
+            trial_pick: false,
+            start_pick: None,
             started: None,
             live: true,
             policy: at("policy.toml"),

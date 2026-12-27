@@ -17,7 +17,8 @@ pub(super) use command::options;
 pub use command::{run, run_mechanical_tick};
 mod placement_record;
 mod reads;
-use reads::decision;
+use reads::{decision, decision_for_pick};
+mod pick_command;
 mod state;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -27,6 +28,8 @@ pub(super) struct Options {
     pub(super) dry: bool,
     pub(super) readback: bool,
     pub(super) record_shadow: bool,
+    trial_pick: bool,
+    start_pick: Option<String>,
     started: Option<Instant>,
     live: bool,
     pub(super) policy: PathBuf,
@@ -82,7 +85,9 @@ fn decide(
     let fleet = match keeper {
         Some(keeper) => {
             // A start needs the whole history, for the host pause as for a token budget.
-            let complete = policy.token_budget_per_hour.is_some() || o.setting.is_some();
+            let complete = policy.token_budget_per_hour.is_some()
+                || o.setting.is_some()
+                || o.start_pick.is_some();
             let history = attempts::fetch(keeper, None, complete)?;
             check_source()?;
             // Judged at the clock of this read, so an attempt that ended during the earlier
@@ -188,6 +193,7 @@ fn decide(
     let writer_report = selection.as_ref().map(writer_order::Selection::report);
     // A tick decides once, so it starts one batch; a dry one proposes what a real one starts.
     policy.one_start = o.setting.is_some();
+    policy.pick_input = o.trial_pick || o.start_pick.is_some();
     // A dry decision proposes no more than a real one may still start this hour.
     policy.dry_starts = o
         .setting

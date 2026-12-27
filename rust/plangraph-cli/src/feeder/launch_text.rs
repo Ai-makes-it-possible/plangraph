@@ -157,7 +157,14 @@ pub(super) fn launch_text(
         let rules = rules.replace("{{writer_trailer}}", &native);
         return (
             card,
-            batch_brief(items, &rules, status, &native, &writer.family),
+            batch_brief(
+                items,
+                &rules,
+                status,
+                &native,
+                &writer.family,
+                policy.pick_input,
+            ),
         );
     }
     let trailer = writer.trailer();
@@ -190,8 +197,15 @@ pub(super) fn launch_text(
 /// The shared batch writer input (`PLANGRAPH-BATCH-INPUT-V1`) that pg-spawnd renders into the
 /// `# Items` and `# Run values` sections, so a batch gets the batch-writer skill. The native
 /// worker enforces its own fast-check and review policy. `trailer` identifies the card's route.
-fn batch_brief(items: &[Task], rules: &str, status: &str, trailer: &str, family: &str) -> String {
-    if items.len() == 1 {
+fn batch_brief(
+    items: &[Task],
+    rules: &str,
+    status: &str,
+    trailer: &str,
+    family: &str,
+    pick_input: bool,
+) -> String {
+    if items.len() == 1 && !pick_input {
         return format!(
             "{}\nLane branch: lane/{} - the native worker pushes your accepted head there; commit on the run worktree's detached HEAD and push nothing yourself.\n",
             brief(&items[0], rules).trim_end(),

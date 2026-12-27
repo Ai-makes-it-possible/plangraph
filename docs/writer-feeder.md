@@ -356,6 +356,27 @@ ignores that switch, makes no claims, checks the Keeper principal for role
 `l1` or `worker`, and reports live Windows RAM probe failures even when cached
 RAM is usable. An eligible tick prints `would_spawn`. See [feeder decision evidence](feeder-decision-evidence.md) for prerequisite holds, placement and start budgets. The [attended inbox](operations/oversight-inbox.md#feeder-shadow) shows shadow coverage.
 
+### Starting a trial pick
+
+The trial timer keeps one waiting pick from its proposed batches. A pick binds
+the ordered Keeper item keys and revisions to their shared wish and to the exact
+card and brief. The feeder's private state keeps the inputs. The timer logs the
+decision summary. It replaces the waiting pick after one hour or when Keeper
+shows that a member changed or was claimed.
+
+`plangraph feed --once --readback` shows the waiting pick's ID, items, wish,
+reason and age. Give the start for that ID with
+`plangraph feed --once --start-pick ID`. The feeder reads Keeper and checks the
+live gates again. The spawner receives the named batch and owns placement and
+claims. Its native batch card uses the absolute provider paths from
+`PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`.
+
+Repeat the same command if the launch reply is lost. The feeder checks the
+run-owner lifecycle pages for the pick's admission across the fleet. Once a
+dispatch is in doubt, repeating its ID only checks for the existing admission.
+The writer's `chain/pick.json` carries the pick ID and the start giver and time.
+The feeder's pick keeps the admitted run ID.
+
 The feeder reads one day of ended writer attempts from Keeper. Until that
 history includes a successful writer on the host, the feeder admits one writer
 at a time and reports `canary_in_progress` while the slot is occupied. By default
