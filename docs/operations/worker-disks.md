@@ -151,8 +151,9 @@ including the shared target and the plan-order test target. Fresh output is
 eligible only while free space is below the cleanup limit. The existing dry-run,
 host release, and apply switches govern deletion.
 When mounts are nested, the innermost configured mount owns each target and its
-kept-path entry. A failed link repair leaves cleanup's deletion credit and new
-free-space reading in the report alongside the error.
+kept-path entry. Pressure cleanup preserves the mount directory itself and can
+recover parked Cargo pool slots beneath it. A failed link repair leaves cleanup's
+deletion credit and new free-space reading in the report alongside the error.
 
 ### Build admission holds
 

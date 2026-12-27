@@ -92,7 +92,7 @@ impl Targets {
         Ok(())
     }
 
-    /// Discover interrupted cleanup of pool slots whose original names are vacant.
+    /// Discover interrupted cleanup of pool slots, including beneath a pool mounted at its root.
     pub(crate) fn recover_from_pool(
         &mut self,
         primary: &Path,
@@ -103,9 +103,6 @@ impl Targets {
             return Ok(());
         }
         let pool = crate::cargo_pool::pool_root(primary)?;
-        if !self.participates(&pool) {
-            return Ok(());
-        }
         let folder = pool.join(parked::PARK);
         match folder.symlink_metadata() {
             Ok(meta) if meta.is_dir() && folder.canonicalize()? == folder => (),
@@ -178,7 +175,109 @@ impl Targets {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use crate::disk_hygiene::{HygieneInventory, Layout, StatedThresholds};
+    use std::{
+        os::unix::fs::symlink,
+        time::{Duration, Instant},
+    };
+
+    /// Pool discovery recovers a vacant slot below a configured mount at the pool root.
+    #[test]
+    fn pressure_recovers_parked_pool_slot_below_nested_mount() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let repo = root.join("repo");
+        crate::git::git(&root, &["init", "--quiet", "repo"]).unwrap();
+        let primary = root.join("cargo-target");
+        let pool = crate::cargo_pool::pool_root(&primary).unwrap();
+        let slot = pool.join("slot-1");
+        fs::create_dir_all(&slot).unwrap();
+        let id = crate::disk_hygiene::file_identity(&slot.metadata().unwrap());
+        let end = Instant::now() + Duration::from_secs(30);
+        assert!(std::panic::catch_unwind(|| {
+            parked::remove(&slot, id, false, false, end, &mut None, |_| {
+                panic!("interrupt after parking")
+            })
+        })
+        .is_err());
+        assert!(!slot.exists());
+        assert!(parked::pending(&slot).unwrap().is_some());
+
+        let drives = [root.clone(), pool.clone()].map(|mount| DriveLimits {
+            mount,
+            backing: None,
+            alarm: None,
+            cleanup: Some(1),
+        });
+        let mut targets = Targets::for_drives(&drives).unwrap();
+        let layout = Layout {
+            repo: &repo,
+            roots: &[],
+            scratch: &[],
+            shared: &[primary.clone(), pool.clone()],
+            home: &root,
+            cache: None,
+            shm: None,
+            cap: 1,
+        };
+        layout
+            .discover_with_build_mounts(
+                &mut HygieneReport::new(Duration::ZERO, true),
+                &Budget::new(Instant::now(), &Instant::now),
+                StatedThresholds::default(),
+                crate::disk_runtime::disk_space,
+                None,
+                (&[], &[]),
+                Some(&primary),
+                None,
+                &[],
+                Some(&mut targets),
+            )
+            .unwrap();
+        assert!(!targets.paths.contains_key(&pool));
+        assert_eq!(targets.paths.get(&slot), Some(&false));
+    }
+
+    /// Under pressure, a mount shared as a target stays while its nested target is removed.
+    #[test]
+    fn pressure_keeps_shared_nested_mount_and_reclaims_its_child_target() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let mount = root.join("nested-mount");
+        let target = mount.join("cargo-target");
+        fs::create_dir_all(&target).unwrap();
+        let sentinel = mount.join("keep");
+        fs::write(&sentinel, "mount data").unwrap();
+        fs::write(target.join("artifact"), [0x5a; 4096]).unwrap();
+        let drives = [root.clone(), mount.clone()].map(|mount| DriveLimits {
+            mount,
+            backing: None,
+            alarm: None,
+            cleanup: Some(u64::MAX),
+        });
+        let mut targets = Targets::for_drives(&drives).unwrap();
+        targets.include_shared(&[mount.clone(), target.clone()], &[], &[]);
+        let mut report = HygieneReport::new(Duration::ZERO, false);
+        let handled = crate::reap_journal::with_inventory(Some(vec![root.clone(), mount]), || {
+            targets.reclaim(
+                &drives,
+                &mut report,
+                &root.join("state"),
+                &Budget::new(Instant::now(), &Instant::now),
+                &ReclaimChecks {
+                    protection: &|_, _| Ok(None),
+                    inventory: &|_| Ok(HygieneInventory::default()),
+                    space: &crate::disk_runtime::disk_usage,
+                },
+            )
+        });
+        assert_eq!(fs::read_to_string(sentinel).unwrap(), "mount data");
+        assert!(!target.exists(), "{report:?}");
+        assert_eq!(handled, BTreeSet::from([target]));
+        assert!(report.summary.skipped.is_empty(), "{report:?}");
+        assert_eq!(report.outer_drives[0].freed_bytes, 0);
+        assert!(report.outer_drives[1].freed_bytes > 0);
+    }
 
     /// Deduplicating the mounted primary must preserve a separately linked test target.
     #[test]

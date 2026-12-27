@@ -62,7 +62,9 @@ allocated size regardless of modification time. It requires complete process
 evidence from the cleanup account and takes the existing target and build locks.
 It checks for users at the original name and at the renamed location. A late user causes restoration
 when the original name is vacant. The next pass revisits interrupted removals
-while continuing to protect any replacement target.
+while continuing to protect any replacement target. This includes parked pool
+slots whose original names are vacant when the pool directory is a configured
+mount.
 If a configured shared target is a symlink, cleanup frees the parked files
 before creating an empty destination. A failed allocation leaves a receipt
 and the parked directory for a retry.

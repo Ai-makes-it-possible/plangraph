@@ -92,6 +92,16 @@ fn late_use_restores_and_crash_recovery_keeps_replacement() {
     assert!(parked::pending(&target).unwrap().is_none());
 }
 
+/// Simulate a space increase only when the artifact is gone from both locations.
+fn sample_artifact_space(target: &Path) -> io::Result<u64> {
+    let present = (target.is_dir() && target.join("artifact").try_exists()?)
+        || match parked::pending(target)? {
+            Some(path) => path.join("artifact").try_exists()?,
+            None => false,
+        };
+    Ok(if present { 7 } else { 20 })
+}
+
 /// The pressure pass reports the largest first and stops at the exact cleanup floor.
 #[test]
 fn review_largest_first_stops_and_logs_measured_space_at_floor() {
@@ -121,7 +131,7 @@ fn review_largest_first_stops_and_logs_measured_space_at_floor() {
             Instant::now() + Duration::from_secs(30),
             &|_| Ok(HygieneInventory::default()),
             &|_, _| Ok(None),
-            &|_| Ok(if large.exists() { 7 } else { 20 }),
+            &|_| sample_artifact_space(&large),
             &|| true,
         )
         .unwrap();
@@ -169,12 +179,13 @@ fn review_link_destination_failure_reports_deleted_output() {
         &|_| Ok(HygieneInventory::default()),
         &|item, _| {
             if item.path != target {
+                assert_eq!(sample_artifact_space(&target)?, 7);
                 // A regular file at the original name prevents reopening it as a directory.
                 fs::write(&target, "replacement")?;
             }
             Ok(None)
         },
-        &|_| Ok(if artifact.exists() { 7 } else { 20 }),
+        &|_| sample_artifact_space(&target),
         &|| true,
     )
     .unwrap();
