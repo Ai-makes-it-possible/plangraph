@@ -2,8 +2,8 @@
 use crate::{
     cleanup_policy::{in_time, Policy},
     hand_writer_output::{
-        checked_directory, descriptor_path, directory_at, open_owned_directory, remove_contents,
-        rename, require_location, unlink,
+        checked_directory, descriptor_path, directory_at, open_owned_directory,
+        remove_contents_until, rename, require_location, unlink,
     },
     private_targets::open_at,
     run::record_io,
@@ -106,7 +106,7 @@ pub(super) fn remove(
     recovery: bool,
     linked: bool,
     end: Instant,
-    retained_root_bytes: &mut Option<u64>,
+    freed: &mut Option<u64>,
     check: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
     remove_with(
@@ -115,9 +115,10 @@ pub(super) fn remove(
         recovery,
         linked,
         end,
-        retained_root_bytes,
+        freed,
         check,
         crate::disk_runtime::create_dir_at,
+        || in_time(Some(end)),
     )
 }
 
@@ -129,9 +130,10 @@ fn remove_with(
     recovery: bool,
     linked: bool,
     end: Instant,
-    retained_root_bytes: &mut Option<u64>,
+    freed: &mut Option<u64>,
     check: impl FnOnce(&Path) -> io::Result<()>,
     create_dir: impl FnOnce(&File, &std::ffi::OsStr) -> io::Result<File>,
+    check_unlink_time: impl Fn() -> io::Result<()>,
 ) -> io::Result<()> {
     let slot_path = location(original)?;
     let parent_path = original.parent().unwrap();
@@ -199,8 +201,8 @@ fn remove_with(
         write_receipt(&slot, &receipt, end)?;
     }
     let root_bytes = file.metadata()?.blocks().saturating_mul(512);
-    remove_contents(&file, Some(end))?;
-    *retained_root_bytes = Some(root_bytes);
+    let mut credit = |bytes| *freed = Some(freed.unwrap_or(0).saturating_add(bytes));
+    remove_contents_until(&file, &check_unlink_time, &mut credit)?;
     if linked {
         // Free space before creating the link destination. Keep the parked leaf and
         // receipt for a retry if directory allocation still fails.
@@ -212,9 +214,10 @@ fn remove_with(
             Err(error) => return Err(error),
         }
     }
+    in_time(Some(end))?;
     checked_directory(&slot, parked, id)?;
     unlink(&slot, parked, libc::AT_REMOVEDIR)?;
-    *retained_root_bytes = Some(0);
+    credit(root_bytes);
     fs::remove_file(descriptor_path(&slot).join(RECEIPT))
 }
 
@@ -222,6 +225,44 @@ fn remove_with(
 mod tests {
     use super::*;
     use std::{os::unix::fs::symlink, time::Duration};
+
+    /// A timeout after the first successful unlink reports that progress and leaves recovery intact.
+    #[test]
+    fn review_timed_out_parked_unlink_reports_progress() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let target = root.join("cargo-target");
+        fs::create_dir(&target).unwrap();
+        for name in ["first", "second"] {
+            fs::write(target.join(name), [0x5a; 4096]).unwrap();
+        }
+        let expected = target.join("first").metadata().unwrap().blocks() * 512;
+        let id = crate::disk_hygiene::file_identity(&target.metadata().unwrap());
+        let path = location(&target).unwrap().join(OUTPUT);
+        let mut progress = None;
+        let error = remove_with(
+            &target,
+            id,
+            false,
+            false,
+            Instant::now() + Duration::from_secs(30),
+            &mut progress,
+            |_| Ok(()),
+            crate::disk_runtime::create_dir_at,
+            || {
+                if path.join("first").exists() && path.join("second").exists() {
+                    Ok(())
+                } else {
+                    Err(io::ErrorKind::TimedOut.into())
+                }
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(pending(&target).unwrap(), Some(path.clone()));
+        assert_eq!(fs::read_dir(path).unwrap().count(), 1);
+        assert_eq!(progress, Some(expected));
+    }
 
     /// Recover a linked output when directory allocation needs space from the parked files.
     #[test]
@@ -238,7 +279,7 @@ mod tests {
         let slot = location(&target).unwrap();
         let artifact = slot.join(OUTPUT).join("artifact");
         let fail = |_: &File, _: &std::ffi::OsStr| Err(io::Error::from_raw_os_error(libc::ENOSPC));
-        let mut retained_root_bytes = None;
+        let mut freed = None;
         assert_eq!(
             remove_with(
                 &target,
@@ -246,15 +287,16 @@ mod tests {
                 false,
                 true,
                 end(),
-                &mut retained_root_bytes,
+                &mut freed,
                 |_| Ok(()),
-                fail
+                fail,
+                || Ok(())
             )
             .unwrap_err()
             .raw_os_error(),
             Some(libc::ENOSPC)
         );
-        assert!(retained_root_bytes.is_some());
+        assert!(freed.is_some_and(|bytes| bytes > 0));
         assert!(!alias.exists());
         assert!(
             !artifact.exists(),
@@ -275,6 +317,7 @@ mod tests {
                 }
                 crate::disk_runtime::create_dir_at(parent, name)
             },
+            || Ok(()),
         )
         .unwrap();
         assert!(alias.is_dir());

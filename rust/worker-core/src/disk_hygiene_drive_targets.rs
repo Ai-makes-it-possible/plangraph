@@ -2,7 +2,7 @@
 use super::{parked, reclaim_drive, DriveLimits};
 use crate::{
     cargo_build_target::{BuildRoot, Sample},
-    disk_hygiene::{Budget, HygieneReport, ReclaimChecks},
+    disk_hygiene::{Budget, HygieneReport, ReclaimChecks, Report},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -85,11 +85,14 @@ impl Targets {
     }
 
     /// Keep a configured target on the list if its original name was vacated by parking.
-    pub(crate) fn recover_target(&mut self, original: &Path) -> io::Result<()> {
-        if self.participates(original) && parked::pending(original)?.is_some() {
-            self.add(original.to_path_buf());
+    pub(crate) fn recover_target(&mut self, original: &Path, report: &mut Report) {
+        if self.participates(original) {
+            match parked::pending(original) {
+                Ok(Some(_)) => self.add(original.to_path_buf()),
+                Ok(None) => (),
+                Err(error) => report.skip_failed(original, "pressure parking: ", &error),
+            }
         }
-        Ok(())
     }
 
     /// Discover interrupted cleanup of pool slots when a configured mount owns the pool root.
@@ -98,14 +101,33 @@ impl Targets {
         primary: &Path,
         pool: bool,
         reviews_only: bool,
-    ) -> io::Result<()> {
+        report: &mut Report,
+    ) {
         if !pool {
-            return Ok(());
+            return;
         }
-        let pool = crate::cargo_pool::pool_root(primary)?;
+        let pool = match crate::cargo_pool::pool_root(primary) {
+            Ok(pool) => pool,
+            Err(error) => {
+                report.skip_failed(primary, "pressure pool: ", &error);
+                return;
+            }
+        };
         if owning_mount(&pool, self.mounts.iter().map(PathBuf::as_path)).is_none() {
-            return Ok(());
+            return;
         }
+        if let Err(error) = self.recover_pool_slots(&pool, reviews_only, report) {
+            report.skip_failed(&pool, "pressure parking: ", &error);
+        }
+    }
+
+    /// Recover slots only through the pool's real parking directory.
+    fn recover_pool_slots(
+        &mut self,
+        pool: &Path,
+        reviews_only: bool,
+        report: &mut Report,
+    ) -> io::Result<()> {
         let folder = pool.join(parked::PARK);
         match folder.symlink_metadata() {
             Ok(meta) if meta.is_dir() && folder.canonicalize()? == folder => (),
@@ -114,12 +136,18 @@ impl Targets {
             Ok(_) => return Err(io::Error::other("unsafe pressure parking folder")),
         }
         for entry in fs::read_dir(folder)? {
-            let entry = entry?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    report.skip_failed(pool, "pressure parking: ", &error);
+                    continue;
+                }
+            };
             let original = pool.join(entry.file_name());
             if crate::cargo_pool::pool_slot_name(&entry.file_name())
                 && (!reviews_only || crate::cargo_pool::is_review_slot(&original))
             {
-                self.recover_target(&original)?;
+                self.recover_target(&original, report);
             }
         }
         Ok(())
@@ -141,11 +169,9 @@ impl Targets {
                 owning_mount(path, self.mounts.iter().map(PathBuf::as_path))
                     == Some(drive.mount.as_path())
             });
-            let result = reclaim_drive(
+            if let Err(error) = reclaim_drive(
                 drive,
-                matching
-                    .clone()
-                    .map(|(path, linked)| (path.as_path(), *linked)),
+                matching.map(|(path, linked)| (path.as_path(), *linked)),
                 report,
                 state,
                 end,
@@ -153,21 +179,9 @@ impl Targets {
                 checks.protection,
                 &|end| drive.sample(end),
                 &|| budget.before_unlink(end),
-            );
-            match result {
-                Ok(()) => {
-                    let row = report.outer_drives.last().unwrap();
-                    if row
-                        .start_free_bytes
-                        .is_some_and(|free| free < row.cleanup_floor_bytes)
-                    {
-                        handled.extend(matching.map(|(path, _)| path.clone()));
-                    }
-                }
-                Err(error) => {
-                    handled.extend(matching.map(|(path, _)| path.clone()));
-                    drive.record_error(report, error);
-                }
+                &mut handled,
+            ) {
+                drive.record_error(report, error);
             }
         }
         report.outer_drive_mounts = self.mounts;
@@ -176,213 +190,5 @@ impl Targets {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::disk_hygiene::{HygieneInventory, Layout, StatedThresholds};
-    use std::{
-        os::unix::fs::symlink,
-        time::{Duration, Instant},
-    };
-
-    /// An unsafe parking folder on an unconfigured drive leaves other targets discoverable.
-    #[test]
-    fn pressure_ignores_parking_outside_configured_mounts() {
-        let fixture = tempfile::tempdir().unwrap();
-        let root = fixture.path().canonicalize().unwrap();
-        let repo = root.join("repo");
-        crate::git::git(&root, &["init", "--quiet", "repo"]).unwrap();
-        let primary = root.join("cargo-target");
-        let pool = crate::cargo_pool::pool_root(&primary).unwrap();
-        let slot = pool.join("slot-1");
-        fs::create_dir_all(&slot).unwrap();
-        symlink(&slot, pool.join(parked::PARK)).unwrap();
-
-        let mount = root.join("configured");
-        let target = mount.join("cargo-target");
-        fs::create_dir_all(&target).unwrap();
-        let mut targets = Targets::for_drives(&[DriveLimits {
-            mount,
-            backing: None,
-            alarm: None,
-            cleanup: Some(1),
-        }])
-        .unwrap();
-        let layout = Layout {
-            repo: &repo,
-            roots: &[],
-            scratch: &[],
-            shared: &[primary.clone(), target.clone()],
-            home: &root,
-            cache: None,
-            shm: None,
-            cap: 1,
-        };
-        layout
-            .discover_with_build_mounts(
-                &mut HygieneReport::new(Duration::ZERO, true),
-                &Budget::new(Instant::now(), &Instant::now),
-                StatedThresholds::default(),
-                crate::disk_runtime::disk_space,
-                None,
-                (&[], &[]),
-                Some(&primary),
-                None,
-                &[],
-                Some(&mut targets),
-            )
-            .unwrap();
-        assert_eq!(targets.paths, BTreeMap::from([(target, false)]));
-    }
-
-    /// Pool discovery recovers a vacant slot below a configured mount at the pool root.
-    #[test]
-    fn pressure_recovers_parked_pool_slot_below_nested_mount() {
-        let fixture = tempfile::tempdir().unwrap();
-        let root = fixture.path().canonicalize().unwrap();
-        let repo = root.join("repo");
-        crate::git::git(&root, &["init", "--quiet", "repo"]).unwrap();
-        let primary = root.join("cargo-target");
-        let pool = crate::cargo_pool::pool_root(&primary).unwrap();
-        let slot = pool.join("slot-1");
-        fs::create_dir_all(&slot).unwrap();
-        let id = crate::disk_hygiene::file_identity(&slot.metadata().unwrap());
-        let end = Instant::now() + Duration::from_secs(30);
-        assert!(std::panic::catch_unwind(|| {
-            parked::remove(&slot, id, false, false, end, &mut None, |_| {
-                panic!("interrupt after parking")
-            })
-        })
-        .is_err());
-        assert!(!slot.exists());
-        assert!(parked::pending(&slot).unwrap().is_some());
-
-        let drives = [root.clone(), pool.clone()].map(|mount| DriveLimits {
-            mount,
-            backing: None,
-            alarm: None,
-            cleanup: Some(1),
-        });
-        let mut targets = Targets::for_drives(&drives).unwrap();
-        let layout = Layout {
-            repo: &repo,
-            roots: &[],
-            scratch: &[],
-            shared: &[primary.clone(), pool.clone()],
-            home: &root,
-            cache: None,
-            shm: None,
-            cap: 1,
-        };
-        layout
-            .discover_with_build_mounts(
-                &mut HygieneReport::new(Duration::ZERO, true),
-                &Budget::new(Instant::now(), &Instant::now),
-                StatedThresholds::default(),
-                crate::disk_runtime::disk_space,
-                None,
-                (&[], &[]),
-                Some(&primary),
-                None,
-                &[],
-                Some(&mut targets),
-            )
-            .unwrap();
-        assert!(!targets.paths.contains_key(&pool));
-        assert_eq!(targets.paths.get(&slot), Some(&false));
-    }
-
-    /// Under pressure, a mount shared as a target stays while its nested target is removed.
-    #[test]
-    fn pressure_keeps_shared_nested_mount_and_reclaims_its_child_target() {
-        let fixture = tempfile::tempdir().unwrap();
-        let root = fixture.path().canonicalize().unwrap();
-        let mount = root.join("nested-mount");
-        let target = mount.join("cargo-target");
-        fs::create_dir_all(&target).unwrap();
-        let sentinel = mount.join("keep");
-        fs::write(&sentinel, "mount data").unwrap();
-        fs::write(target.join("artifact"), [0x5a; 4096]).unwrap();
-        let drives = [root.clone(), mount.clone()].map(|mount| DriveLimits {
-            mount,
-            backing: None,
-            alarm: None,
-            cleanup: Some(u64::MAX),
-        });
-        let mut targets = Targets::for_drives(&drives).unwrap();
-        targets.include_shared(&[mount.clone(), target.clone()], &[], &[]);
-        let mut report = HygieneReport::new(Duration::ZERO, false);
-        let handled = crate::reap_journal::with_inventory(Some(vec![root.clone(), mount]), || {
-            targets.reclaim(
-                &drives,
-                &mut report,
-                &root.join("state"),
-                &Budget::new(Instant::now(), &Instant::now),
-                &ReclaimChecks {
-                    protection: &|_, _| Ok(None),
-                    inventory: &|_| Ok(HygieneInventory::default()),
-                    space: &crate::disk_runtime::disk_usage,
-                },
-            )
-        });
-        assert_eq!(fs::read_to_string(sentinel).unwrap(), "mount data");
-        assert!(!target.exists(), "{report:?}");
-        assert_eq!(handled, BTreeSet::from([target]));
-        assert!(report.summary.skipped.is_empty(), "{report:?}");
-        assert_eq!(report.outer_drives[0].freed_bytes, 0);
-        assert!(report.outer_drives[1].freed_bytes > 0);
-    }
-
-    /// Deduplicating the mounted primary must preserve a separately linked test target.
-    #[test]
-    fn mounted_shared_also_keeps_the_linked_test_target() {
-        let home = tempfile::tempdir().unwrap();
-        let mount = home.path().canonicalize().unwrap().join("work");
-        let primary = mount.join("cargo-target");
-        let test = mount.join("test-output");
-        fs::create_dir_all(&primary).unwrap();
-        fs::create_dir(&test).unwrap();
-        let link = home.path().join("pg-target-po");
-        symlink(&test, &link).unwrap();
-        let mut targets = Targets::for_drives(&[DriveLimits {
-            mount: mount.clone(),
-            backing: None,
-            alarm: None,
-            cleanup: Some(23),
-        }])
-        .unwrap();
-        targets.include_shared(
-            &[primary.clone(), link.clone()],
-            &[BuildRoot {
-                mount,
-                primary: primary.clone(),
-                device: 0,
-                inode: 0,
-                writable: true,
-            }],
-            &[],
-        );
-        assert_eq!(
-            targets.paths,
-            BTreeMap::from([(primary, false), (test.clone(), true)])
-        );
-        let id = crate::disk_hygiene::file_identity(&test.metadata().unwrap());
-        let end = || std::time::Instant::now() + std::time::Duration::from_secs(30);
-        assert!(std::panic::catch_unwind(|| {
-            parked::remove(&test, id, false, true, end(), &mut None, |_| {
-                panic!("interrupt after parking")
-            })
-        })
-        .is_err());
-        assert!(!link.exists());
-        assert_eq!(
-            targets.pending_shared_destination(&link),
-            Some(test.clone())
-        );
-        parked::remove(&test, id, true, true, end(), &mut None, |_| Ok(())).unwrap();
-        assert!(
-            link.is_dir(),
-            "the next build must be able to resolve the configured alias"
-        );
-        assert!(parked::pending(&test).unwrap().is_none());
-    }
-}
+#[path = "disk_hygiene_drive_targets_tests.rs"]
+mod tests;

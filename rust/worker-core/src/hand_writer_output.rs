@@ -302,13 +302,22 @@ fn owned(meta: &Metadata) -> bool {
 
 /// Remove entries through their held parent without following links or crossing mounts.
 pub(crate) fn remove_contents(dir: &File, end: Option<Instant>) -> io::Result<()> {
-    in_time(end)?;
+    remove_contents_until(dir, &|| in_time(end), &mut |_| {})
+}
+
+/// Report successful unlinks as they happen, crediting only the final link of each file.
+pub(crate) fn remove_contents_until(
+    dir: &File,
+    check_time: &impl Fn() -> io::Result<()>,
+    progress: &mut impl FnMut(u64),
+) -> io::Result<()> {
+    check_time()?;
     let meta = dir.metadata()?;
     if meta.mode() & 0o700 != 0o700 {
         dir.set_permissions(fs::Permissions::from_mode(meta.mode() | 0o700))?;
     }
     for entry in fs::read_dir(descriptor_path(dir))? {
-        in_time(end)?;
+        check_time()?;
         let name = entry?.file_name();
         let name = Path::new(&name);
         crate::automatic_reap::reject_protected(name)?;
@@ -326,11 +335,18 @@ pub(crate) fn remove_contents(dir: &File, end: Option<Instant>) -> io::Result<()
         }
         if meta.is_dir() {
             let child = checked_directory(dir, name, identity(&meta))?;
-            remove_contents(&child, end)?;
+            remove_contents_until(&child, check_time, progress)?;
+            check_time()?;
             checked_directory(dir, name, identity(&meta))?;
             unlink(dir, name, libc::AT_REMOVEDIR)?;
+            progress(meta.blocks().saturating_mul(512));
         } else {
             unlink(dir, name, 0)?;
+            progress(if meta.nlink() == 1 {
+                meta.blocks().saturating_mul(512)
+            } else {
+                0
+            });
         }
     }
     Ok(())

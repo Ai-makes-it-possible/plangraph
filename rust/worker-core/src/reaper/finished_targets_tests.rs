@@ -110,21 +110,37 @@ fn finished_run_targets_reap_only_verified_inactive_caches() {
     );
 }
 
-/// Host-sync reports the writer mode and declines all reclamation on a settings fault.
+/// Host-sync reports the writer mode and still reclaims verified caches on a settings fault.
 #[test]
 fn host_sync_reports_the_hand_writer_mode() {
     const CASE: &str = "PG_TEST_FINISHED_TARGETS_MODE";
     if let Some(case) = std::env::var_os(CASE) {
         let state = crate::cleanup_policy::site_state().unwrap();
         let receipt = state.join("host-sync-reap.json");
-        if case == "invalid" {
-            let previous = fs::read(&receipt).unwrap();
-            let error = reap_finished_targets().unwrap_err();
-            assert!(error
-                .to_string()
+        if matches!(case.to_str().unwrap(), "invalid" | "unreadable") {
+            let report = reap_finished_targets().unwrap();
+            assert!(report
+                .error
+                .as_deref()
+                .unwrap()
                 .contains("hand-writer settings unavailable"));
-            assert_eq!(fs::read(receipt).unwrap(), previous);
-            assert!(state.join("runs/run-00000001/worktree/target").is_dir());
+            let persisted: serde_json::Value =
+                serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
+            assert_eq!(
+                persisted["report"]["error"],
+                report.error.as_deref().unwrap()
+            );
+            assert_eq!(persisted["report"]["freed_bytes"], report.freed_bytes);
+            assert!(report.freed_bytes > 0, "{report:?}");
+            assert!(!state.join("runs/run-00000001/worktree/target").exists());
+            assert!(state.join("writers/clone/target").is_dir());
+            assert!(
+                report
+                    .skipped
+                    .iter()
+                    .all(|line| !line.contains("/writers/")),
+                "{report:?}"
+            );
             return;
         }
         let report = reap_finished_targets().unwrap();
@@ -154,6 +170,7 @@ fn host_sync_reports_the_hand_writer_mode() {
         ("report", None),
         ("apply", Some("1")),
         ("invalid", Some("1")),
+        ("unreadable", Some("1")),
     ] {
         let mut command = std::process::Command::new(std::env::current_exe().unwrap());
         command
@@ -170,14 +187,18 @@ fn host_sync_reports_the_hand_writer_mode() {
         if let Some(value) = apply {
             command.env("PLANGRAPH_HAND_WRITER_APPLY", value);
         }
-        if case == "invalid" {
+        if matches!(case, "invalid" | "unreadable") {
             let run = root.join("runs/run-00000001");
             fs::create_dir_all(&run).unwrap();
             let tree = run.join("worktree");
-            git(
-                &seed,
-                &["worktree", "add", "--detach", tree.to_str().unwrap()],
-            );
+            if !tree.exists() {
+                git(
+                    &seed,
+                    &["worktree", "add", "--detach", tree.to_str().unwrap()],
+                );
+                fs::create_dir_all(root.join("writers/clone")).unwrap();
+                cache(&root.join("writers/clone"));
+            }
             cache(&tree);
             fs::write(
                 run.join("record.json"),
@@ -186,7 +207,13 @@ fn host_sync_reports_the_hand_writer_mode() {
             .unwrap();
             let settings = root.join(".config/plangraph");
             fs::create_dir_all(&settings).unwrap();
-            fs::write(settings.join("hand-writer-reaper.env"), "invalid\n").unwrap();
+            let settings = settings.join("hand-writer-reaper.env");
+            if case == "invalid" {
+                fs::write(&settings, "invalid\n").unwrap();
+            } else {
+                fs::remove_file(&settings).unwrap();
+                fs::create_dir(&settings).unwrap();
+            }
             let inventory = serde_json::json!({
                 "version": 1, "cwds": [root.as_os_str().as_encoded_bytes()],
                 "open_paths": [], "cargo_targets": []
@@ -197,6 +224,7 @@ fn host_sync_reports_the_hand_writer_mode() {
                 &format!("#!/bin/sh\nprintf '%s' '{inventory}'\n"),
             );
             command
+                .env("PLANGRAPH_HAND_WRITER_ROOTS", root.join("writers"))
                 .env("PG_PROCESS_INVENTORY", "reader")
                 .env("PG_PROCESS_CWD_READER", reader);
         }

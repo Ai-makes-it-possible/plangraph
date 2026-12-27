@@ -346,7 +346,7 @@ fn hand_writer_gate_protection_refuses_error_and_empty() {
     }
 }
 
-/// A partial reply is only usable outside configured writer roots.
+/// Empty inventories are refused and writer output requires complete owner evidence.
 #[test]
 fn hand_writer_gate_refuses_empty_inventory_and_accepts_partial_replies() {
     const CHILD: &str = "PG_TEST_HAND_WRITER_PROCESS_ERRORS";
@@ -356,6 +356,7 @@ fn hand_writer_gate_refuses_empty_inventory_and_accepts_partial_replies() {
         for case in [
             "error",
             "empty",
+            "empty-explicit",
             "partial",
             "partial-incomplete",
             "writer-partial",
@@ -369,11 +370,11 @@ fn hand_writer_gate_refuses_empty_inventory_and_accepts_partial_replies() {
                 "open_paths": [],
                 "cargo_targets": [],
             });
-            if !matches!(case, "error" | "empty") {
+            if !matches!(case, "error" | "empty" | "empty-explicit") {
                 reply["cwds"] = serde_json::json!([temp.path().as_os_str().as_encoded_bytes()]);
                 reply["unreadable_processes"] = serde_json::json!({ "17": "fixture" });
             }
-            if case != "partial" {
+            if !matches!(case, "empty" | "partial") {
                 reply["own_processes_complete"] = serde_json::json!(case == "writer-complete");
                 reply["blocking_processes"] = if case == "writer-partial" {
                     serde_json::json!(["17"])
@@ -449,7 +450,7 @@ fn hand_writer_gate_refuses_empty_inventory_and_accepts_partial_replies() {
     let report = result.unwrap();
     let reason = match case.as_str() {
         "error" => "process inventory unavailable",
-        "empty" => {
+        "empty" | "empty-explicit" => {
             "process inventory unavailable: empty process inventory (no working directories)"
         }
         "writer-partial" => {

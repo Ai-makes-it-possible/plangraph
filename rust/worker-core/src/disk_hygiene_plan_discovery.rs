@@ -588,7 +588,7 @@ impl Layout<'_> {
         }
         for (primary, role) in &pools {
             if let Some(targets) = pressure_targets.as_deref_mut() {
-                targets.recover_from_pool(primary, *role != 0, *role == 1)?;
+                targets.recover_from_pool(primary, *role != 0, *role == 1, summary);
             }
             let (mut ordinary, review) = if *role != 0 {
                 pool_slot_sets(primary, summary)
@@ -608,7 +608,7 @@ impl Layout<'_> {
                     }
                     let Some(root) = trusted_slot(primary, slot)? else {
                         if let Some(targets) = pressure_targets.as_deref_mut() {
-                            targets.recover_target(slot)?;
+                            targets.recover_target(slot, summary);
                         }
                         continue;
                     };

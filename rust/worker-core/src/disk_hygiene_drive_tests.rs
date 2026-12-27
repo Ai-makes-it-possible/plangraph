@@ -1,4 +1,5 @@
 use super::{settings::read_space, *};
+use crate::disk_hygiene::{Budget, ReclaimChecks};
 use std::{
     cell::Cell,
     fs::{self, File},
@@ -58,7 +59,7 @@ fn fresh_output_requires_all_process_and_lock_evidence() {
     assert!(proof.build_locks().is_ok());
 }
 
-/// An open after rename restores the original, or saves the parked tree for the next pass.
+/// A late open restores the output or leaves its replacement eligible for ordinary cleanup.
 #[test]
 fn late_use_restores_and_crash_recovery_keeps_replacement() {
     let fixture = tempfile::tempdir().unwrap();
@@ -87,9 +88,28 @@ fn late_use_restores_and_crash_recovery_keeps_replacement() {
         .unwrap()
         .join("old")
         .is_file());
-    parked::remove(&target, id, true, false, end(), &mut None, |_| Ok(())).unwrap();
+    let mut handled = BTreeSet::new();
+    reclaim_drive(
+        &DriveLimits {
+            mount: root.clone(),
+            backing: None,
+            alarm: None,
+            cleanup: Some(10),
+        },
+        [(target.as_path(), false)].into_iter(),
+        &mut HygieneReport::new(Duration::ZERO, false),
+        &root.join("state"),
+        end(),
+        &|_| Ok(HygieneInventory::default()),
+        &|_, _| Ok(None),
+        &|_| Ok(20),
+        &|| true,
+        &mut handled,
+    )
+    .unwrap();
     assert!(target.join("new").is_file());
     assert!(parked::pending(&target).unwrap().is_none());
+    assert!(!handled.contains(&target), "{handled:?}");
 }
 
 /// Simulate a space increase only when the artifact is gone from both locations.
@@ -121,6 +141,7 @@ fn review_largest_first_stops_and_logs_measured_space_at_floor() {
     };
     let run = |preview| {
         let mut report = HygieneReport::new(Duration::ZERO, preview);
+        let mut handled = BTreeSet::new();
         reclaim_drive(
             &drive,
             [&small, &large]
@@ -133,12 +154,15 @@ fn review_largest_first_stops_and_logs_measured_space_at_floor() {
             &|_, _| Ok(None),
             &|_| sample_artifact_space(&large),
             &|| true,
+            &mut handled,
         )
         .unwrap();
+        assert_eq!(handled, BTreeSet::from([large.clone()]));
         report
     };
     let preview = run(true);
     assert!(large.exists() && small.exists());
+    assert!(preview.summary.alarm, "the preview did not reclaim space");
     assert_eq!(preview.summary.actions.len(), 1);
     assert!(preview.summary.actions[0].starts_with("would-remove"));
     assert!(preview.summary.actions[0].contains("large"));
@@ -151,6 +175,92 @@ fn review_largest_first_stops_and_logs_measured_space_at_floor() {
         actions.contains("outer_free_before=7 outer_free_after=20"),
         "{actions}"
     );
+    assert!(!report.summary.alarm, "{report:?}");
+}
+
+/// A failed reading after removal leaves the drive's credit in the receipt.
+#[test]
+fn review_failed_final_sample_preserves_drive_credit() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    let target = root.join("cargo-target");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("artifact"), [0x5a; 4096]).unwrap();
+    let drive = DriveLimits {
+        mount: root.clone(),
+        backing: None,
+        alarm: Some(10),
+        cleanup: Some(20),
+    };
+    let mut report = HygieneReport::new(Duration::ZERO, false);
+    let error = reclaim_drive(
+        &drive,
+        [(target.as_path(), false)].into_iter(),
+        &mut report,
+        &root.join("state"),
+        Instant::now() + Duration::from_secs(30),
+        &|_| Ok(HygieneInventory::default()),
+        &|_, _| Ok(None),
+        &|_| {
+            if sample_artifact_space(&target)? == 7 {
+                Ok(7)
+            } else {
+                Err(io::ErrorKind::TimedOut.into())
+            }
+        },
+        &|| true,
+        &mut BTreeSet::new(),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert!(!target.exists());
+    assert!(report.summary.freed_bytes > 0);
+    let [row] = report.outer_drives.as_slice() else {
+        panic!("{report:?}");
+    };
+    assert_eq!(row.start_free_bytes, Some(7));
+    assert_eq!(row.end_free_bytes, None);
+    assert_eq!(row.freed_bytes, report.summary.freed_bytes);
+    assert!(report.summary.actions[0].contains("outer_free_after=unavailable"));
+}
+
+/// A missing outer sample leaves its target eligible for inner-device and cap cleanup.
+#[test]
+fn review_failed_initial_sample_leaves_target_for_ordinary_cleanup() {
+    let fixture = tempfile::tempdir().unwrap();
+    let mount = fixture.path().canonicalize().unwrap();
+    let target = mount.join("cargo-target");
+    fs::create_dir(&target).unwrap();
+    let drives = [DriveLimits {
+        mount: mount.clone(),
+        backing: None,
+        alarm: None,
+        cleanup: Some(20),
+    }];
+    let mut targets = Targets::for_drives(&drives).unwrap();
+    targets.add(target.clone());
+    let mut report = HygieneReport::new(Duration::ZERO, false);
+    let handled = crate::reap_journal::with_inventory(Some(vec![]), || {
+        targets.reclaim(
+            &drives,
+            &mut report,
+            &mount.join("state"),
+            &Budget::new(Instant::now(), &Instant::now),
+            &ReclaimChecks {
+                protection: &|_, _| Ok(None),
+                inventory: &|_| Ok(HygieneInventory::default()),
+                space: &disk_runtime::disk_usage,
+            },
+        )
+    });
+    assert!(target.is_dir());
+    assert!(report
+        .summary
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("outer free space unavailable"));
+    assert!(handled.is_empty(), "{handled:?}");
 }
 
 /// A linked destination failure still credits the parked deletion and refreshes the alarm sample.
@@ -163,6 +273,9 @@ fn review_link_destination_failure_reports_deleted_output() {
     let artifact = target.join("artifact");
     fs::write(&artifact, [0x5a; 4096]).unwrap();
     let credit = artifact.metadata().unwrap().blocks() * 512;
+    let shared = root.join("shared-artifact");
+    fs::write(&shared, [0x2a; 4096]).unwrap();
+    fs::hard_link(&shared, target.join("shared-artifact")).unwrap();
     let drive = DriveLimits {
         mount: root.clone(),
         backing: None,
@@ -187,10 +300,12 @@ fn review_link_destination_failure_reports_deleted_output() {
         },
         &|_| sample_artifact_space(&target),
         &|| true,
+        &mut BTreeSet::new(),
     )
     .unwrap();
     let parked = parked::pending(&target).unwrap().unwrap();
     assert!(!parked.join("artifact").exists());
+    assert_eq!(fs::read(shared).unwrap(), [0x2a; 4096]);
     assert_eq!(fs::read_to_string(&target).unwrap(), "replacement");
     let error = io::Error::from_raw_os_error(libc::ENOTDIR).to_string();
     assert!(report.summary.skipped[0].contains(&error), "{report:?}");
@@ -217,6 +332,7 @@ fn review_pressure_resamples_at_the_floor_before_removing() {
     };
     let mut report = HygieneReport::new(Duration::ZERO, false);
     let first = Cell::new(true);
+    let mut handled = BTreeSet::new();
     reclaim_drive(
         &drive,
         std::iter::once((target.as_path(), false)),
@@ -227,9 +343,11 @@ fn review_pressure_resamples_at_the_floor_before_removing() {
         &|_, _| Ok(None),
         &|_| Ok(if first.replace(false) { 7 } else { 20 }),
         &|| true,
+        &mut handled,
     )
     .unwrap();
     assert!(target.is_dir(), "{report:?}");
+    assert!(handled.is_empty(), "{handled:?}");
     assert!(report.summary.actions.is_empty(), "{report:?}");
     assert_eq!(report.outer_drives[0].end_free_bytes, Some(20));
 }

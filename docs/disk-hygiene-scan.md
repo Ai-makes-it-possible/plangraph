@@ -64,17 +64,19 @@ It checks for users at the original name and at the renamed location. A late use
 when the original name is vacant. The next pass revisits interrupted removals
 while continuing to protect any replacement target. This includes parked pool
 slots whose original names are vacant when the pool directory is at or below a
-configured mount.
+configured mount. A parking discovery fault is reported against the affected pool.
+Untouched targets stay eligible for ordinary cleanup and pool-cap checks,
+including replacements at the original names of recovered parked targets.
 If a configured shared target is a symlink, cleanup frees the parked files
 before creating an empty destination. A failed allocation leaves a receipt
 and the parked directory for a retry.
 
 Each action records the folder, allocated bytes, reason, and outer-drive space
-before and after. Apply credits deleted output and measures again even if
-creating the linked destination or clearing the receipt fails. The failure is
-reported alongside the removal. A preview reports projected space from the
-bytes it could reclaim. Outer-drive alerts use the final reading and are queued
-separately for each configured mount. Cleanup targets and paths kept in an
+before and after. Apply credits successful unlinks even when deletion stops
+partway or link repair fails. If the next sample fails, the drive row retains
+the credit and reports its final free space as unavailable. A preview reports
+projected space from the bytes it could reclaim. Outer-drive alarms use the final
+reading and are queued separately for each configured mount. Cleanup targets and paths kept in an
 alert belong to their innermost configured mount, including on a shared device.
 
 An apply pass writes `disk-hygiene-scan.json` in its state folder: per measured candidate the

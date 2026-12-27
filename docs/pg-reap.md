@@ -240,8 +240,8 @@ of canonical absolute directories in the user configuration file
 `plangraph/hand-writer-reaper.env`. Each root contains the writer clones as
 immediate children. With the setting absent, the scheduled pass has no candidates.
 An unreadable or malformed settings file stops the scheduled hand-writer pass
-and reports the fault. Host-sync and disk hygiene can still reclaim independently
-verified caches.
+and the disk hygiene apply or preview pass. Host-sync can still reclaim
+independently verified run caches.
 See [the environment example](../deploy/systemd/hand-writer-reaper.env.example).
 The timer runs `pg-worktree-sweep --reap-hand-writers` before the worktree
 approval report. Unavailable hand-writer safety evidence fails this pre-start
@@ -277,8 +277,8 @@ Host-sync writes its separate complete cache report to `host-sync-reap.json`
 in the same directory. The journal's `report_only` and the receipt's
 `dry_run` describe the hand-writer gate. Host-sync can still remove
 verified terminal-run caches and report the bytes they freed. Unreadable or
-malformed hand-writer settings stop the cache pass before reclamation or receipt
-publication.
+malformed hand-writer settings skip hand-writer cleanup. The cache receipt
+records the fault alongside the verified run-cache results.
 Set `PLANGRAPH_HAND_WRITER_APPLY=1` in the environment file to enable
 deletion on that host. Report-only mode leaves the proposed hand-writer paths
 in place.

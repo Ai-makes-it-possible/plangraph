@@ -143,8 +143,9 @@ below its alarm limit when both are set.
 
 For a WSL drive, both limits read the Windows filesystem holding the profile's
 `vhdx` file. The sampler requests the hygiene service when a configured limit is
-crossed or its drive cannot be read. Hygiene reports the failed reading as an
-alarm and an error and continues ordinary cleanup on the other filesystems.
+crossed or its drive cannot be read, even when all inner filesystems are healthy.
+Hygiene reports a failed reading as an alarm and an error. Untouched targets
+remain eligible for ordinary cleanup under inner-drive and Cargo pool limits.
 
 The cleanup limit authorizes an attempt to clear idle configured Cargo output,
 including the shared target and the plan-order test target. Fresh output is
@@ -153,9 +154,10 @@ host release, and apply switches govern deletion.
 When mounts are nested, the innermost configured mount owns each target and its
 kept-path entry. Pressure cleanup preserves the mount directory itself and can
 recover parked Cargo pool slots beneath it. Pressure discovery reads parking
-folders only for pools at or below a configured mount. A failed link repair
-leaves cleanup's deletion credit and new free-space reading in the report
-alongside the error.
+folders only for pools at or below a configured mount and reports a parking fault
+against its pool while continuing discovery. Interrupted deletion and failed
+link repair preserve the credit for successful unlinks. The drive row shows the
+final reading when available, and a recovered drive clears its pressure alarm.
 
 ### Build admission holds
 

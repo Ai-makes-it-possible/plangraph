@@ -172,16 +172,10 @@ cleanup_free_gb = 11
     assert!(!target.exists(), "{report:?}");
 }
 
-/// The real process inventory and apply pass clear a fresh idle target while PID 1 is present.
+/// The CLI clears a fresh idle target with verified foreign inventory gaps and keeps visible references.
 #[test]
-fn review_real_proc_pass_clears_idle_outer_drive_target() {
-    // SAFETY: geteuid has no preconditions.
-    let uid = unsafe { libc::geteuid() };
+fn review_apply_pass_clears_idle_outer_drive_target() {
     let mount = Path::new("/dev/shm");
-    if uid == 0 || pg_worker_core::disk_pressure::validate_work_mount(mount).is_err() {
-        eprintln!("requires an unprivileged account and a mounted /dev/shm");
-        return;
-    }
     let (fixture, repo, roots) = fixture();
     let home = fixture.path();
     let output = tempfile::tempdir_in(mount).unwrap();
@@ -232,29 +226,31 @@ cleanup_free_gb = {cleanup}
         .arg("--state")
         .arg(state)
         .env("PLANGRAPH_CARGO_TARGET_DIR", &target);
-    let pid_one = fs::read_to_string("/proc/1/status").unwrap();
-    let pid_one_uid = pid_one
-        .lines()
-        .find_map(|line| line.strip_prefix("Uid:"))
-        .unwrap()
-        .split_ascii_whitespace()
-        .nth(1)
-        .unwrap();
-    let report = support::successful_report(&support::capture(&mut command));
-    assert!(!target.exists(), "{report:?}");
-    assert!(
-        report["actions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|action| action.as_str().unwrap().starts_with("removed ")
-                && action
-                    .as_str()
-                    .unwrap()
-                    .contains("reason=outer_drive_pressure")),
-        "{report:?}"
-    );
-    eprintln!("real outer-drive apply cleared an idle fixture target as UID {uid} with PID 1 present (effective UID {pid_one_uid})");
+    for busy in [true, false] {
+        let inventory = serde_json::json!({
+            "version": 1, "cwds": [home.as_os_str().as_encoded_bytes()],
+            "open_paths": busy.then(|| target.join("artifact").into_os_string().into_encoded_bytes())
+                .into_iter().collect::<Vec<_>>(),
+            "cargo_targets": [], "own_processes_complete": true,
+            "unreadable_processes": {"1": "fixture"}, "foreign_unreadable_processes": ["1"]
+        });
+        let reader = pg_worker_core::executable_test_support::write_script(
+            home,
+            if busy { "busy-reader" } else { "idle-reader" },
+            &format!("#!/bin/sh\nprintf '%s' '{inventory}'\n"),
+        );
+        command
+            .env("PG_PROCESS_INVENTORY", "reader")
+            .env("PG_PROCESS_CWD_READER", reader);
+        let report = support::successful_report(&support::capture(&mut command));
+        assert_eq!(report["unreadable_processes"]["1"], "fixture");
+        assert_eq!(target.exists(), busy, "{report:?}");
+        let removed = report["actions"].as_array().unwrap().iter().any(|action| {
+            let action = action.as_str().unwrap();
+            action.starts_with("removed ") && action.contains("reason=outer_drive_pressure")
+        });
+        assert_eq!(removed, !busy, "{report:?}");
+    }
 }
 
 /// A configured sparse drive with no readable backing file produces an alarm and no preview.

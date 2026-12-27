@@ -8,10 +8,11 @@ use crate::{
     disk_runtime,
 };
 use std::{
+    collections::BTreeSet,
     fs::OpenOptions,
     io,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::Path,
+    path::{Path, PathBuf},
     time::{Instant, SystemTime},
 };
 
@@ -117,7 +118,7 @@ fn protect_nested_runs(
     Ok(())
 }
 
-/// Credit completed deletions and carry pressure sample errors back to the pass.
+/// Credit each deletion and preserve the drive row when a follow-up sample fails.
 #[allow(clippy::too_many_arguments)]
 fn reclaim_drive<'a>(
     drive: &DriveLimits,
@@ -129,110 +130,150 @@ fn reclaim_drive<'a>(
     protection: &dyn Fn(&Candidate, Instant) -> io::Result<Option<&'static str>>,
     sample: &dyn Fn(Instant) -> io::Result<u64>,
     before_unlink: &dyn Fn() -> bool,
+    handled: &mut BTreeSet<PathBuf>,
 ) -> io::Result<()> {
-    let mut free = sample(end)?;
-    let started = free;
-    let mut credited = 0u64;
+    let device = drive.mount.metadata()?.dev();
+    let started = sample(end)?;
+    let limits = Thresholds {
+        alarm_free_bytes: drive.alarm.unwrap_or(0),
+        cleanup_free_bytes: drive.cleanup.unwrap_or(0),
+    };
+    let mut row = Device::new(device, drive.mount.clone(), Some(started), limits);
+    let ready = rank_pressure_targets(
+        drive,
+        roots,
+        started < limits.cleanup_free_bytes,
+        report,
+        end,
+        protection,
+        handled,
+    );
+    let apply = !report.summary.dry_run;
+    let result = (|| {
+        let mut free = started;
+        for (_, item, recovery, linked) in ready {
+            if !recovery && free >= limits.cleanup_free_bytes {
+                continue;
+            }
+            if Instant::now() >= end {
+                handled.insert(item.path.clone());
+                report.keep_boundary(item.scope, "run_budget");
+                continue;
+            }
+            if apply {
+                free = sample(end)?;
+                if !recovery && free >= limits.cleanup_free_bytes {
+                    continue;
+                }
+            }
+            // A parked output and the replacement at its old name are independent.
+            handled.insert(item.path.clone());
+            let mut removed = None;
+            if let Err(error) = reclaim_one(
+                &item,
+                recovery,
+                linked,
+                apply,
+                state,
+                end,
+                inventory,
+                protection,
+                before_unlink,
+                &mut removed,
+            ) {
+                report
+                    .summary
+                    .skip_failed(&item.scope, "pressure cleanup: ", &error);
+            }
+            let Some((bytes, credit)) = removed else {
+                continue;
+            };
+            let before = free;
+            if apply {
+                row.freed_bytes = row.freed_bytes.saturating_add(credit);
+                report.summary.freed_bytes = report.summary.freed_bytes.saturating_add(credit);
+                crate::hygiene_watchdog::freed(credit);
+                let after = sample(end);
+                record_action(
+                    report,
+                    &item.scope,
+                    bytes,
+                    recovery,
+                    before,
+                    after.as_ref().ok().copied(),
+                );
+                free = after?;
+            } else {
+                let projected = report.summary.projected.project(&item.scope, credit);
+                free = free.saturating_add(projected);
+                record_action(report, &item.scope, bytes, recovery, before, Some(free));
+            }
+        }
+        Ok(if apply { free } else { started })
+    })();
+    row.end_free_bytes = result.as_ref().ok().copied();
+    report.summary.alarm |= row
+        .end_free_bytes
+        .is_some_and(|free| free < row.alarm_floor_bytes);
+    report.add_outer_drive(row);
+    result.map(drop)
+}
+
+/// Rank whole outputs, leaving candidates outside the outer pressure rule for ordinary cleanup.
+fn rank_pressure_targets<'a>(
+    drive: &DriveLimits,
+    roots: impl Iterator<Item = (&'a Path, bool)>,
+    under_pressure: bool,
+    report: &mut HygieneReport,
+    end: Instant,
+    protection: &dyn Fn(&Candidate, Instant) -> io::Result<Option<&'static str>>,
+    handled: &mut BTreeSet<PathBuf>,
+) -> Vec<(u64, Candidate, bool, bool)> {
     let mut ready = Vec::new();
-    let alarm = drive.alarm.unwrap_or(0);
-    let cleanup = drive.cleanup.unwrap_or(0);
-    report.summary.alarm |= started < alarm;
     for (original, linked) in roots {
-        let recovery = parked::pending(original)?;
-        if recovery.is_none() && free >= cleanup {
+        let recovery = match parked::pending(original) {
+            Ok(recovery) => recovery,
+            Err(error) => {
+                report
+                    .summary
+                    .skip_failed(original, "pressure parking: ", &error);
+                continue;
+            }
+        };
+        if recovery.is_none() && !under_pressure {
             continue;
         }
         let path = recovery.as_deref().unwrap_or(original);
         let Ok(item) = candidate(original, path, drive) else {
             continue;
         };
-        if let Some(reason) = protection(&item, end)? {
-            report.keep_boundary(original.to_path_buf(), reason);
-            continue;
-        }
-        match measure(item.clone(), end) {
-            Ok(proof) => ready.push((proof.measured_output().0, item, recovery.is_some(), linked)),
-            Err(error) => report
-                .summary
-                .skip_failed(original, "pressure measurement: ", &error),
-        }
-    }
-    ready.sort_by(|(a, first, ..), (b, second, ..)| b.cmp(a).then(first.scope.cmp(&second.scope)));
-    for (_, item, recovery, linked) in ready {
-        if Instant::now() >= end {
-            report.keep_boundary(item.scope, "run_budget");
-            continue;
-        }
-        if !recovery && free >= cleanup {
-            continue;
-        }
-        let apply = !report.summary.dry_run;
-        if apply {
-            free = sample(end)?;
-            if !recovery && free >= cleanup {
+        match protection(&item, end) {
+            Ok(None) => (),
+            Ok(Some(reason)) => {
+                report.keep_boundary(original.to_path_buf(), reason);
+                handled.insert(path.to_path_buf());
+                continue;
+            }
+            Err(error) => {
+                report
+                    .summary
+                    .skip_failed(original, "pressure protection: ", &error);
+                handled.insert(path.to_path_buf());
                 continue;
             }
         }
-        let mut removed = None;
-        if let Err(error) = reclaim_one(
-            &item,
-            recovery,
-            linked,
-            apply,
-            state,
-            end,
-            inventory,
-            protection,
-            before_unlink,
-            &mut removed,
-        ) {
-            report
-                .summary
-                .skip_failed(&item.scope, "pressure cleanup: ", &error);
-        }
-        let Some((bytes, credit)) = removed else {
-            continue;
-        };
-        let before = free;
-        if apply {
-            credited = credited.saturating_add(credit);
-            report.summary.freed_bytes = report.summary.freed_bytes.saturating_add(credit);
-            crate::hygiene_watchdog::freed(credit);
-            // Keep the action visible even when the follow-up probe fails.
-            let after = sample(end);
-            record_action(
-                report,
-                &item.scope,
-                bytes,
-                recovery,
-                before,
-                after.as_ref().ok().copied(),
-            );
-            free = after?;
-        } else {
-            let projected = report.summary.projected.project(&item.scope, credit);
-            free = free.saturating_add(projected);
-            record_action(report, &item.scope, bytes, recovery, before, Some(free));
+        match measure(item.clone(), end) {
+            Ok(proof) => ready.push((proof.measured_output().0, item, recovery.is_some(), linked)),
+            Err(error) => {
+                report
+                    .summary
+                    .skip_failed(original, "pressure measurement: ", &error);
+                handled.insert(path.to_path_buf());
+            }
         }
     }
-    let id = drive.mount.metadata()?.dev();
-    let mut row = Device::new(
-        id,
-        drive.mount.clone(),
-        Some(started),
-        Thresholds {
-            alarm_free_bytes: alarm,
-            cleanup_free_bytes: cleanup,
-        },
-    );
-    row.freed_bytes = credited;
-    row.end_free_bytes = Some(if report.summary.dry_run {
-        started
-    } else {
-        free
-    });
-    report.add_outer_drive(row);
-    Ok(())
+    ready.sort_by(|(a, first, ..), (b, second, ..)| b.cmp(a).then(first.scope.cmp(&second.scope)));
+    ready
 }
 
 /// Revalidate under the target and build locks and report deletion independently of later errors.
@@ -277,12 +318,12 @@ fn reclaim_one(
     if !proof.unchanged(end) {
         return Err(io::Error::other("build output changed since measurement"));
     }
-    let (bytes, credit) = proof.measured_output();
+    let measured = proof.measured_output();
     if !apply {
-        *removed = Some((bytes, credit));
+        *removed = Some(measured);
         return Ok(());
     }
-    let mut retained_root_bytes = None;
+    let mut freed = None;
     let result = crate::cleanup_policy::remove_until(
         original,
         None,
@@ -297,7 +338,7 @@ fn reclaim_one(
                     recovery,
                     linked,
                     end,
-                    &mut retained_root_bytes,
+                    &mut freed,
                     |path| {
                         if !proof.unchanged_after_rename(path, end) {
                             return Err(io::Error::other(
@@ -316,12 +357,7 @@ fn reclaim_one(
             })
         },
     );
-    if let Some(retained) = retained_root_bytes {
-        *removed = Some((
-            bytes.saturating_sub(retained),
-            credit.saturating_sub(retained),
-        ));
-    }
+    *removed = freed.map(|credit| (if result.is_ok() { measured.0 } else { credit }, credit));
     result
 }
 
