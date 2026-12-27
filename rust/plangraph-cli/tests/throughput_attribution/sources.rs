@@ -1,5 +1,5 @@
 //! Every missing source is named while the others still give their rows.
-use super::fixture::Queue;
+use super::fixture::{Queue, PROJECT, REPO};
 use serde_json::{json, Value};
 use std::{fs, process::Command};
 
@@ -20,6 +20,63 @@ fn collect(queue: &Queue, window: [&str; 2], env: &[(&str, &str)]) -> Value {
 /// The sum of one column of the hourly rows.
 fn sum(queue: &Queue, query: &str) -> i64 {
     queue.db().query_row(query, [], |row| row.get(0)).unwrap()
+}
+
+/// Keep the complete legacy hour when the tick moves two spellings of the former repository.
+#[test]
+fn repository_move_keeps_complete_hour_in_either_insert_order() {
+    let partial = ("Former/Repo", 1800, 2, 1);
+    let complete = ("former/repo", 3600, 4, 3);
+    for rows in [[partial, complete], [complete, partial]] {
+        let queue = Queue::new();
+        let db = queue.db();
+        // The released schema has a case-sensitive key. Seed a later watermark so the
+        // tick collects new hours without rewriting the hour whose move we are checking.
+        db.execute_batch(
+            "CREATE TABLE throughput_hourly(
+                repo TEXT NOT NULL, bucket INTEGER NOT NULL, through INTEGER NOT NULL,
+                commits INTEGER NOT NULL, items_closed INTEGER NOT NULL, PRIMARY KEY(repo,bucket));",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO throughput_hourly VALUES (?1,3600,7200,0,0)",
+            [REPO],
+        )
+        .unwrap();
+        for (repo, through, commits, items_closed) in rows {
+            db.execute(
+                "INSERT INTO throughput_hourly VALUES (?1,0,?2,?3,?4)",
+                rusqlite::params![repo, through, commits, items_closed],
+            )
+            .unwrap();
+        }
+
+        let tick = queue
+            .cli()
+            .env("PLANGRAPH_THROUGHPUT_FORMER_REPO", "former/repo")
+            .args(["tick", REPO, PROJECT, "main", "keeper.json"])
+            .output()
+            .unwrap();
+        assert!(tick.status.success(), "{tick:?}");
+
+        let stored = db
+            .prepare(
+                "SELECT repo,through,commits,items_closed FROM throughput_hourly WHERE bucket=0",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(stored, [(REPO.to_owned(), 3600, 4, 3)], "{rows:?}");
+    }
 }
 
 #[test]

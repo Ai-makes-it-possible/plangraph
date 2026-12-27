@@ -239,7 +239,7 @@ fn keyed_remote_run_preserves_output_and_cleans_its_ref() {
 fn a_pushed_head_runs_without_a_bundle_over_ssh() {
     let w = World::new();
     let local = w.local();
-    let out = w.run(&["--host", "far", local.to_str().unwrap(), "cat a.txt"]);
+    let out = w.run(&["--host", "far", local.to_str().unwrap(), "cat a.txt", "pwd"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         out.status.success(),
@@ -247,6 +247,14 @@ fn a_pushed_head_runs_without_a_bundle_over_ssh() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(stdout.contains("== cat a.txt\nbase\n== rc=0\n"), "{stdout}");
+    assert!(
+        stdout.contains("host-run work root source=site-config"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("{}/work/host-run-", w.dir.path().display())),
+        "{stdout}"
+    );
     let log =
         fs::read_to_string(w.dir.path().join("xdg-state/plangraph/site-commands.jsonl")).unwrap();
     assert!(

@@ -602,8 +602,8 @@ Rust placement reads the local release receipt and rollout journal. A rollback
 records the failed activation before retiring its journal. A binary-only
 install records pending activation before replacing binaries. Invalid checkout
 paths and a busy install lock leave the previous activation evidence in place.
-A later successful
-release receipt clears the placement refusal.
+Rollouts refresh journaled telemetry settings after publishing binaries and
+before installing their units. A successful release clears the placement refusal.
 
 Install matching builds of the worker tools before enabling build mounts. In
 the worker service's effective environment, run `pg-spawnd host build-target`
@@ -704,8 +704,11 @@ It verifies that `storage.sqlite` can supply quota snapshots and reports the
 searched paths on failure. The service opens the selected file read-only.
 
 
-On the orchestration host, run `host-sync --install-env throughput`. The
-installer derives the lander's repository identity from the `origin`
+On the orchestration host, setup component telemetry prepares the collector and
+weekly report environments. Host sync previews any missing settings files even
+when a candidate release needs its own manifest parser. It applies this step after
+publishing the release binaries and records settings in the rollout restore set. The collector
+waits while that journal is active. The installer derives the lander's repository identity from the `origin`
 remote of `~/code/plangraph` and sets the project to `plangraph`. The unit
 reads the keeper reader's default published snapshot at
 `~/.local/share/plangraph/plan.snapshot.json`. The checkout's

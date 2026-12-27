@@ -483,9 +483,8 @@ dispatch. Retries look for a saved run receipt before attempting recovery.
 A dispatch with uncertain delivery keeps its claim until it can be reconciled.
 Receipt settlement errors leave the saved launch result available to the caller.
 The adapter applies the public-repository allowlist, checkout pins and per-leg
-readiness before dispatch.
-Live choices and refresh requests
-apply the coordinator's worker liveness and maintenance holds.
+readiness before dispatch. Live choices and refresh requests honor the
+coordinator's worker liveness and maintenance holds.
 
 The probe measures free RAM, CPU and I/O pressure separately, running native
 writers, and free bytes on the selected worktree and Cargo volumes. Existing
@@ -493,11 +492,10 @@ session checkouts use the filesystem that contains their working directory.
 Managed seat and session placement use the same local probe command with the
 registry selected by the caller and the pinned checkout, when supplied.
 The CPU gate uses one-minute load per core and checks CPU pressure when
-available. Host I/O pressure of
-40 percent triggers a disk-busy refusal. A writer’s default
-load ceiling is 0.85. Host profiles can tighten it with
-`[limits].max_load_per_core` and raise the
-volume floor with `min_free_gb`. Individual drive floors still apply.
+available. Host I/O pressure of 40 percent triggers a disk-busy refusal. A
+writer's default load ceiling is 0.85. Host profiles can tighten it with
+`[limits].max_load_per_core` and raise the volume floor with `min_free_gb`.
+Individual drive floors still apply.
 Genconfig validates the effective registry caps. A profile that cannot be read
 or parsed closes its candidate in live placement. The compatibility writer
 cap is configured once in the host profile. Local and SSH probes count runs in the registered local
@@ -518,9 +516,8 @@ and placement record schemas meet the caller's requirements. It logs
 `behind by N` and prefers the current release at equal resource headroom.
 A version mismatch identifies the protocol or schema in the refusal. A failed
 or interrupted activation refuses placement, as does an install older than
-24 hours when its installed revision is behind main or its lag is unknown.
-Readiness still requires the host's
-other capabilities, and an unreadable host leaves other candidates usable.
+24 hours when it is behind main or its lag is unknown. Readiness still requires
+the host's other capabilities. An unreadable host leaves other candidates usable.
 
 The keeper's `host-ready.timer` starts 30 seconds after boot and 60 seconds
 after the previous sweep ends. After every readiness sweep, including one
@@ -619,13 +616,13 @@ the response supplies an applied version. The quota hold check reads
 `quota-pause` from the configured spawner state directory.
 Repository checks use `PG_REPO` or `~/code/plangraph` independently of the service directory.
 
-The keeper host's `ci.variables` check reads the GitHub Actions repository
-variable names for the checkout's `origin` every 30 minutes. The oversight
-inbox gets one finding for each missing variable among `LAND_CREATOR_ID`,
-`CI_SELF_HOSTED`, and `CI_SELF_HOSTED_WIN`. The check reports a blind finding
-if the probe cannot resolve `origin` or list its variables. Run
-`plangraph oversight run --check ci.variables` from the
-repository to refresh the check. Variable values are excluded from the observation.
+The keeper host's `ci.variables` check reads the GitHub Actions repository variables for the
+checkout's `origin` every 30 minutes. It reports each missing variable among `LAND_CREATOR_ID`,
+`CI_SELF_HOSTED`, and `CI_SELF_HOSTED_WIN`. It reports a blind finding if it cannot read the
+origin or list its variables. With `CI_SELF_HOSTED=1`, it reports the age of an expired queue
+pool offer or a missing offer when a publisher is configured. The observation records presence
+and age. Run `plangraph oversight run --check ci.variables` from the repository to refresh the
+check.
 
 To link a fix, copy the finding's `evidence.signature` from the JSON inbox into
 the open keeper item's description or note on a line beginning
@@ -851,9 +848,9 @@ reserved for unbuilt writers also apply. A feeder question reads the chosen moun
 free space without advancing the round-robin cursor. Native starts prepare the
 checkout parent on the selected mount without choosing another drive.
 
-Host-run uses `plangraph work-root --attach REPO PATH REV` and
-`--detach REPO PATH` for temporary linked checkouts. The commands use the
-repository mutation lock and update the work-copy registry when configured.
+Host-run uses `plangraph work-root --host-run PROJECT` to prepare the checkout
+parent from the destination's profile. `--attach REPO PATH REV` and
+`--detach REPO PATH` take the repository lock and update the work-copy registry.
 `--copies` lists registered work copies, `--usage` reports measured bytes and
 copy counts by host and project, and `--reconcile` updates the current host's
 rows against its configured roots.
@@ -993,8 +990,11 @@ GitHub tool for it: the site config's `land_app.issuer` and the App's private ke
 ## Settings files and pages
 
 - `plangraph settings-export` writes the settings in force; see [the page Settings](settings-page.md).
-- `host-sync --install-env throughput` writes `~/.config/plangraph/throughput.env`, including the run
-  folder of the spawner's state folder. A file that exists gets only the run folder, and only when the
-  name is missing. See [throughput telemetry](throughput-telemetry.md).
+- Controller host sync refreshes the hourly collector and weekly report settings
+  after publishing the release binaries. The preview names settings files it
+  would prepare, including during a candidate rollout. The five-numbers family
+  reports required-setting failures on stderr and reports quota availability
+  separately. Settings file I/O failures roll back the release, including its
+  [telemetry settings](throughput-telemetry.md).
 - `plangraph-cli` checks a web address of the [owner web settings](owner-web.md#configuration) with the
   `url` crate, by the rules that a browser applies to it.

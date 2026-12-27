@@ -26,6 +26,7 @@ struct Fake {
     /// Head a review run reports instead of the requested one.
     review_head: Option<&'static str>,
     head_after_review: Option<&'static str>,
+    head_after_refresh: Option<&'static str>,
     dirty_after_review: bool,
     blocked_root: Option<std::path::PathBuf>,
     /// Fast-check runs that fail before the first green one.
@@ -50,7 +51,7 @@ struct Fake {
     review_test_gap: bool,
     group_review_reason: Option<&'static str>,
     pushed: Vec<String>,
-    alpha_heads: Vec<String>,
+    no_push_target: bool,
     push_failures: usize,
     push_error: Option<&'static str>,
     /// The step, `turn` or `gates`, whose Cargo lease wait uses up its bound.
@@ -68,6 +69,7 @@ struct Fake {
     /// The last saved record, and its `nav_index` as saved when each turn started.
     last_saved: serde_json::Value,
     turn_indexes: Vec<serde_json::Value>,
+    turn_progress: Vec<serde_json::Value>,
     slice_refusal: Option<&'static str>,
 }
 impl Driver for Fake {
@@ -117,6 +119,8 @@ impl Driver for Fake {
     }
     fn execute(&mut self, session: Option<&str>, prompt: &str) -> Result<String, String> {
         self.turn_indexes.push(self.last_saved["nav_index"].clone());
+        self.turn_progress
+            .push(self.last_saved["pipeline_progress"].clone());
         self.calls.push(session.map(str::to_owned));
         self.prompts.push(prompt.into());
         #[cfg(unix)]
@@ -153,6 +157,9 @@ impl Driver for Fake {
     }
     fn head(&mut self) -> Result<String, String> {
         self.heads += 1;
+        if let Some(head) = self.head_after_refresh.filter(|_| self.refreshes > 0) {
+            return Ok(head.into());
+        }
         if let Some(head) = self.head_after_review.filter(|_| !self.reviews.is_empty()) {
             return Ok(head.into());
         }
@@ -188,10 +195,6 @@ impl Driver for Fake {
         _record: &'a serde_json::Value,
     ) -> Option<&'a std::path::Path> {
         self.blocked_root.as_deref()
-    }
-    fn collect_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
-        self.alpha_heads.push(head.into());
-        Ok(Some(json!({"writer": head, "state": "integrated"})))
     }
     fn fast_checks(&mut self, head: &str) -> Result<(), String> {
         if self.fast_failures > 0 {
@@ -301,6 +304,9 @@ impl Driver for Fake {
         }
     }
     fn push(&mut self, head: &str) -> Result<Option<String>, String> {
+        if self.no_push_target {
+            return Ok(None);
+        }
         self.pushed.push(head.into());
         if self.pushed.len() <= self.push_failures {
             return Err(self

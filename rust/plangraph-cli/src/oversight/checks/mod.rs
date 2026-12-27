@@ -67,6 +67,7 @@ mod sessions_tests;
 pub(super) mod sessions_waiting;
 #[cfg(test)]
 mod sessions_waiting_tests;
+mod telemetry;
 pub(super) mod units;
 #[cfg(test)]
 mod units_tests;
@@ -134,6 +135,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     ci_waiting::ID,
     merged_open::ID,
     sessions_waiting::ID,
+    telemetry::ID,
 ];
 #[cfg(test)]
 pub(super) const META_IDS: &[&str] = &["oversight.blind"];
@@ -176,6 +178,7 @@ pub(super) struct Observation {
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     match ctx.check.id.as_str() {
         friction::ID => friction::evaluate(ctx),
+        telemetry::ID => telemetry::evaluate(ctx),
         run_failures::ID => run_failures::evaluate(ctx),
         ready::ID => ready::evaluate(ctx),
         cargo_queue::ID => cargo_queue::evaluate(ctx),
@@ -233,6 +236,7 @@ pub(super) fn known_absences<'a>(id: &str, data: &'a Value) -> Vec<&'a str> {
         feeder_shadow::ID => feeder_shadow::known_absences(data),
         "feeder.error" => feeder_error_absences(data),
         sessions_waiting::ID => sessions_waiting::absences(data),
+        telemetry::ID => telemetry::absences(data),
         _ => Vec::new(),
     }
 }

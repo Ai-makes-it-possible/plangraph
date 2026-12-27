@@ -1,11 +1,15 @@
 //! Resolve the selected host's checkout directory and inspect legacy locations.
 use pg_worker_core::work_copies::{self, local_host, project_usage, Owner, Registry, WorkCopy};
 use pg_worker_core::work_disks::{self, CheckoutKind};
-use std::path::PathBuf;
+use plangraph_cli::site::config::{expand, SiteConfig};
+use std::{
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
-const USAGE: &str = "usage: plangraph work-root --project ID --kind runs|clones|trains|review | --outside DIRECTORY... | --copies | --reconcile | --usage | --attach REPO PATH REV | --detach REPO PATH";
+const USAGE: &str = "usage: plangraph work-root --project ID --kind runs|clones|trains|review | --host-run PROJECT | --outside DIRECTORY... | --copies | --reconcile | --usage | --attach REPO PATH REV | --detach REPO PATH";
 
-/// Print a managed checkout directory or list work copies outside it in the supplied inventory.
+/// Print or manage a checkout on the host that runs this command.
 pub(crate) fn run(args: &[String]) -> i32 {
     match execute(args) {
         Ok(outside) => i32::from(outside),
@@ -16,6 +20,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
     }
 }
 
+/// Dispatch a work-root operation and report whether an inventory found drift.
 fn execute(args: &[String]) -> Result<bool, String> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let selected = || work_disks::required_work_root().map_err(|error| error.to_string());
@@ -69,12 +74,13 @@ fn execute(args: &[String]) -> Result<bool, String> {
         }
         ["--project", project, "--kind", kind] => {
             let kind = CheckoutKind::parse(kind).ok_or(USAGE)?;
-            let root = work_disks::prepare_project_root(&selected()?, project, kind)
-                .map_err(|error| error.to_string())?;
-            println!(
-                "{}",
-                pg_worker_core::workspace_launch::git_worktree_path(&root).display()
-            );
+            print_root(&selected()?, project, kind)?;
+            Ok(false)
+        }
+        ["--host-run", project] => {
+            if let Some(root) = host_run_root()? {
+                print_root(&root, project, CheckoutKind::Runs)?;
+            }
             Ok(false)
         }
         ["--outside", dirs @ ..] if !dirs.is_empty() => {
@@ -92,6 +98,45 @@ fn execute(args: &[String]) -> Result<bool, String> {
         }
         _ => Err(USAGE.into()),
     }
+}
+
+/// Resolve the destination's own profile. An unconfigured host prints no path.
+fn host_run_root() -> Result<Option<PathBuf>, String> {
+    use pg_worker_core::hosts::{HostRegistry, HostsError};
+
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .ok_or("home directory unavailable")?;
+    let cfg = SiteConfig::load(&home)?;
+    let registry = match HostRegistry::load(&expand(&home, &cfg.paths.hosts)) {
+        Ok(registry) => registry,
+        Err(HostsError::Io(error)) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("host registry: {error}")),
+    };
+    let host = registry.self_host();
+    let Some(profile) = plangraph_cli::site::host_profile::load_for_host(&home, &cfg, &host.id)?
+    else {
+        return Ok(None);
+    };
+    if profile.host != host.id {
+        return Err("local host profile id differs from the host registry".into());
+    }
+    work_disks::profile_worktree_disk(&profile, &home)
+        .map(|disk| disk.map(|(root, _)| root))
+        .map_err(|error| error.to_string())
+}
+
+/// Prepare and print the checkout parent using the spelling Git expects.
+fn print_root(root: &Path, project: &str, kind: CheckoutKind) -> Result<(), String> {
+    let root =
+        work_disks::prepare_project_root(root, project, kind).map_err(|error| error.to_string())?;
+    println!(
+        "{}",
+        pg_worker_core::workspace_launch::git_worktree_path(&root).display()
+    );
+    Ok(())
 }
 
 /// Require an explicitly configured registry for fleet inventory commands.

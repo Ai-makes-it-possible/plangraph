@@ -453,8 +453,6 @@ def admit(service, options, *, card=None, preview=False):
                                                     (orchestration_only and explicit_cwd and role == 'implement'))
                                        and not local_repository_review,
                                        remote_required=remote_required, leg=selected_leg)
-            if orchestration_only and explicit_cwd and decision.host is None and not public:
-                decision = overflow.Decision(None, decision.reason + '; explicit cwd cannot be placed: repository is not public')
             placement = dict(host=decision.host or (None if remote_required else local), reason=decision.reason,
                              free_mb=rows[decision.host]['mem_available_mb'] if decision.host else memory)
             if live: decision, placement, compare_local = overflow.Decision(live['host'] if live['host'] != local else None, live['reason']), live, True

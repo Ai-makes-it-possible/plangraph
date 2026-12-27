@@ -493,7 +493,9 @@ in a job that terminates the tree when its supervisor exits.
 
 The writer publication policy build uses the same unprofiled build-drive floor
 as native writer start and resume. An explicit percentage or generated profile
-still governs the build mount.
+still governs the build mount. Linux build admission accepts an owned folder
+below a separate mounted filesystem and measures headroom on that filesystem.
+The target and its pin still use the configured folder.
 
 Private records are written atomically through the worker-core record helper. A
 caller that manages its own state directory, such as the spawner daemon's RSS

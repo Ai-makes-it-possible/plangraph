@@ -5,4 +5,7 @@ documentation = "docs/host-tools.md#live-placement"
 documentation = "docs/host-tools.md#live-placement"
 
 ["plangraph oversight run --check placement.readings"]
-documentation = "docs/host-tools.md#live-placement"
+documentation = "docs/operations/oversight-inbox.md#placement-readings"
+
+["plangraph work-root --host-run"]
+documentation = "docs/host-tools.md#host-work-root"

@@ -15,7 +15,10 @@ pub fn load_for_host(
     host: &str,
 ) -> Result<Option<HostProfile>, String> {
     let path = HostProfile::path_in(&expand(home, &cfg.paths.checkout), host);
-    if !path.is_file() {
+    if !path
+        .try_exists()
+        .map_err(|error| format!("host profile: {error}"))?
+    {
         return Ok(None);
     }
     HostProfile::load(&path).map(Some)

@@ -5,6 +5,8 @@ use super::Env;
 mod quota;
 #[path = "host_sync_shadow.rs"]
 mod shadow;
+#[path = "host_sync_telemetry.rs"]
+pub(crate) mod telemetry;
 use std::{
     ffi::OsString,
     fs,
@@ -86,38 +88,46 @@ fn add_missing(path: &Path, name: &str, line: &str) -> io::Result<()> {
         println!("SAME {}", path.display());
         return Ok(());
     }
-    if !text.is_empty() && !text.ends_with('\n') {
-        contents.push(b'\n');
-    }
-    // A last line that ends in a backslash would otherwise continue into the new one.
-    let last = text.lines().last().unwrap_or_default();
-    if (last.len() - last.trim_end_matches('\\').len()) % 2 == 1 {
-        contents.push(b'\n');
-    }
+    let separator = assignment_separator(&text);
+    contents.extend_from_slice(separator.as_bytes());
     contents.extend_from_slice(line.as_bytes());
-    let parent = target.parent().expect("unit environment has a parent");
-    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    staged.write_all(&contents)?;
-    staged
-        .as_file()
-        .set_permissions(fs::metadata(&target)?.permissions())?;
-    staged.as_file().sync_all()?;
-    staged.persist(&target).map_err(|error| error.error)?;
+    crate::atomic::write_keeping_permissions(&target, &contents)?;
     println!("UPDATED {}", path.display());
     Ok(())
+}
+
+/// Separate an appended assignment from a partial line or a shell continuation.
+fn assignment_separator(text: &str) -> &'static str {
+    let last = text.lines().last().unwrap_or_default();
+    let continuation = (last.len() - last.trim_end_matches('\\').len()) % 2 == 1;
+    match (!text.is_empty() && !text.ends_with('\n'), continuation) {
+        (true, true) => "\n\n",
+        (true, false) | (false, true) => "\n",
+        (false, false) => "",
+    }
+}
+
+/// Serialize telemetry file edits without adding files to the settings directory.
+fn throughput_settings_lock(home: &Path) -> io::Result<fs::File> {
+    let state = home.join(".local/state/plangraph");
+    pg_worker_core::run::record_io::ensure_private_dir(&state)?;
+    crate::atomic::lock_for(
+        &state.join("throughput-settings"),
+        std::time::Duration::from_secs(40),
+    )
 }
 
 /// Create the environment used by the throughput units and the web publisher, or add the run
 /// folder to one that lacks its name.
 fn install_throughput(home: &Path, env_file: &Path) -> io::Result<()> {
+    let _lock = throughput_settings_lock(home)?;
     let runs = run_folder(home)?;
     if exists(env_file)? {
+        telemetry::repair_existing_repository(home, env_file)?;
         return add_missing(env_file, RUNS, &runs);
     }
     let repo = home.join("code/plangraph");
-    let origin = super::release::git(&repo, &["remote", "get-url", "origin"])
-        .map_err(|_| io::Error::other(format!("cannot read origin for {}", repo.display())))?;
-    let repo_id = crate::ci_watch::github::repository(&origin).map_err(io::Error::other)?;
+    let repo_id = telemetry::origin(&repo)?;
     let mut contents = assignment("PLANGRAPH_THROUGHPUT_REPO", Path::new(&repo_id))?;
     contents.push_str(&format!(
         "PLANGRAPH_THROUGHPUT_PROJECT={}\n",
@@ -191,6 +201,13 @@ pub(crate) fn install(family: &str, home: &Path, args: &[OsString]) -> io::Resul
             create(&env_file, content.as_bytes())
         }
         ("worktree-sweep", []) => install_worktree_sweep(home, &config),
+        ("five-numbers", []) => {
+            let rows = telemetry::configure(home, crate::setup::Mode::Apply)?;
+            for (setting, status, _) in &rows {
+                println!("telemetry {setting} {status}");
+            }
+            telemetry::require_settings(&rows, telemetry::required_for_units)
+        }
         ("throughput", []) => install_throughput(home, &home.join(crate::throughput::ENV_FILE)),
         ("quota-alarms", []) => quota::install(home, &config.join("quota-alarms.env")),
         ("keeper-backup", []) => create(

@@ -1,0 +1,5 @@
+["POST /next/api/setting"]
+documentation = "docs/owner-web.md#settings-requests"
+
+["plangraph live-page publish-settings"]
+documentation = "docs/settings-page.md#edit-a-setting"

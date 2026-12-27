@@ -8,3 +8,5 @@
 - Use live placement for registered managed seat spawns, record the reservation with the run and reuse the origin receipt for a repeated card.
 - Retry confirmed managed dispatch refusals on another eligible worker, recover pre-dispatch ownership after an origin exits, and replay failed check receipts. Use the caller's registry and retain local session launch when no registry is configured.
 - Use the same local probe command for managed placement and session placement. Give placement tests fixed fixture probes so the test host's load and disk space cannot change admission.
+- Preserve direct activation evidence and journaled telemetry setup across host releases. Verify that an expanded native writer resume uses its saved brief and commits against the admitted roster.
+- Resolve host-run work directories from the destination's own profile and show when the site fallback is used. Measure work and Cargo folders on their containing mounts and refuse paths backed only by the system root.

@@ -5,7 +5,14 @@ use pg_worker_core::{
     hosts::HostRegistry,
 };
 use serde::Serialize;
-use std::{collections::BTreeMap, env, path::PathBuf};
+use std::{collections::BTreeMap, env, path::PathBuf, time::Instant};
+
+/// Remote load sampling shares the publisher's deadline and returns its diagnostics.
+#[derive(Default)]
+pub(super) struct Sampling {
+    pub(super) deadline: Option<Instant>,
+    pub(super) notes: Vec<String>,
+}
 
 pub(super) struct LoadReading {
     load_per_cpu: f64,
@@ -45,17 +52,20 @@ pub(super) fn rejection(reading: Option<&LoadReading>) -> Option<LoadRejection> 
 
 /// Sample the computers behind `labels` through the site host list. `None` means that this
 /// computer has no host list at all, so its refresh cannot judge load and must not act on it.
-pub(super) fn read(labels: &[&str]) -> Option<BTreeMap<String, LoadReading>> {
+pub(super) fn read(
+    labels: &[&str],
+    sampling: &mut Sampling,
+) -> Option<BTreeMap<String, LoadReading>> {
     let path = crate::site::config::resolve_hosts_path(&|name| env::var(name).ok())?;
     if !path.try_exists().unwrap_or(true) {
         return None;
     }
     Some(match HostRegistry::load(&path) {
-        Ok(registry) => readings(registry, labels, |registry| {
-            crate::fast_checks::fleet::registry_capacity(registry)
+        Ok(registry) => readings(registry, labels, &mut sampling.notes, |registry| {
+            crate::fast_checks::fleet::load::registry_capacity_before(registry, sampling.deadline)
         }),
         Err(_) => {
-            eprintln!("queue pool refresh: the host list cannot be read");
+            sampling.notes.push("the host list cannot be read".into());
             BTreeMap::new()
         }
     })
@@ -65,13 +75,14 @@ pub(super) fn read(labels: &[&str]) -> Option<BTreeMap<String, LoadReading>> {
 pub(super) fn readings(
     mut registry: HostRegistry,
     labels: &[&str],
+    notes: &mut Vec<String>,
     probe: impl FnOnce(&HostRegistry) -> Result<Vec<(String, Option<HostProbe>)>, String>,
 ) -> BTreeMap<String, LoadReading> {
     let mut hosts = BTreeMap::new();
     for &label in labels {
         match registry.resolve(label) {
             Some(host) => drop(hosts.insert(label, host.id.clone())),
-            None => eprintln!("queue pool refresh: no host list entry has the alias {label}"),
+            None => notes.push(format!("no host list entry has the alias {label}")),
         }
     }
     if hosts.is_empty() {
@@ -87,7 +98,7 @@ pub(super) fn readings(
         .retain(|host| host.id == local_id || hosts.values().any(|id| *id == host.id));
     let sampled: BTreeMap<_, _> = probe(&registry)
         .unwrap_or_else(|reason| {
-            eprintln!("queue pool refresh: {reason}");
+            notes.push(reason);
             Vec::new()
         })
         .into_iter()

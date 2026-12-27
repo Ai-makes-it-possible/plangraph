@@ -16,19 +16,44 @@ const MAX_SAMPLE_GAP_S: u64 = 60;
 /// Host-link rule for changes in build pressure.
 pub const RULE: &str = "disk-build-pressure";
 
-/// Check an actual mounted filesystem independently of any Cargo or worktree directory.
+/// Check that a configured work path belongs to a live, non-root mount.
 #[cfg(target_os = "linux")]
 pub fn validate_work_mount(path: &Path) -> io::Result<()> {
-    if path.parent().is_none() || path.canonicalize()? != path || !path.is_dir() {
-        return Err(io::Error::other("invalid work mount"));
+    work_mount(path).map(drop)
+}
+
+/// Resolve the configured path against the kernel's mount inventory.
+#[cfg(target_os = "linux")]
+pub(crate) fn work_mount(path: &Path) -> io::Result<&Path> {
+    let points = crate::reap_journal::mount_points()?;
+    crate::work_disks::containing_work_mount(path, |candidate| {
+        Ok(points.iter().any(|point| point == candidate))
+    })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod work_mount_tests {
+    use super::*;
+
+    /// Pressure sampling can read an owned folder on a mount before worktrees are prepared.
+    #[test]
+    fn work_folder_requires_a_non_root_mount() {
+        let temp = tempfile::tempdir().unwrap();
+        let mount = temp.path().join("drive");
+        let folder = mount.join("owned");
+        fs::create_dir_all(&folder).unwrap();
+        let root = std::path::PathBuf::from("/");
+        crate::reap_journal::with_inventory(Some(vec![root.clone(), mount.clone()]), || {
+            assert_eq!(work_mount(&folder).unwrap(), mount);
+            validate_work_mount(&folder).unwrap();
+        });
+        crate::reap_journal::with_inventory(Some(vec![root]), || {
+            assert_eq!(
+                validate_work_mount(&folder).unwrap_err().to_string(),
+                "work mount unavailable"
+            );
+        });
     }
-    if crate::reap_journal::mount_points()?
-        .iter()
-        .any(|mount| mount == path)
-    {
-        return Ok(());
-    }
-    Err(io::Error::other("work mount unavailable"))
 }
 
 #[derive(Clone, Copy)]

@@ -7,10 +7,10 @@ use super::{
     reading::drive_rules,
     select_with_policy, worktree_root, CheckoutKind, DiskSpace, Selection, DRIVE_VARIABLES,
 };
-use crate::host_profile::drive_policy::Choice;
+use crate::host_profile::{drive_policy::Choice, HostProfile};
 use std::{
     env,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     io,
     path::{Path, PathBuf},
 };
@@ -95,7 +95,25 @@ pub(super) fn runtime_disk(
     for_spawn: bool,
     probe: impl Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
-    let [mounts, policy, selection, percent] = DRIVE_VARIABLES.map(env::var_os);
+    runtime_disk_with(for_spawn, probe, DRIVE_VARIABLES.map(env::var_os))
+}
+
+/// Select the worktree disk using the local profile rather than inherited drive variables.
+pub fn profile_worktree_disk(
+    profile: &HostProfile,
+    home: &Path,
+) -> io::Result<Option<(PathBuf, DiskSpace)>> {
+    let mut generated = profile.env(&home.to_string_lossy(), 0, &|_| None);
+    let variables = DRIVE_VARIABLES.map(|key| generated.remove(key).map(OsString::from));
+    runtime_disk_with(false, mounted_space, variables)
+}
+
+/// Apply the same chooser to process or profile settings.
+fn runtime_disk_with(
+    for_spawn: bool,
+    probe: impl Fn(&Path) -> io::Result<DiskSpace>,
+    [mounts, policy, selection, percent]: [Option<OsString>; 4],
+) -> io::Result<Option<(PathBuf, DiskSpace)>> {
     let choice = Choice {
         new_writer: for_spawn,
         ..Choice::of_process()

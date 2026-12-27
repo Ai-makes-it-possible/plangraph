@@ -3,21 +3,19 @@
 //! bundle of base..HEAD; the host checks it out in a disposable worktree beside its main
 //! checkout, runs every command from the worktree root, prints each command's last lines and
 //! exit code, removes the worktree and exits nonzero when any command failed. Host route,
-//! WSL distribution and checkout root come from the host registry; the rest from the
-//! `[host_run]` table of the site config.
+//! WSL distribution and checkout root come from the host registry. The destination
+//! selects the work folder, with a fallback in the controller's `[host_run]` table.
 use super::config::{expand, SiteConfig};
 
 mod script;
 use pg_worker_core::host_profile::{
-    home_form, reserve_drive_cursor, Drive,
-    DriveRole::{Build, Worktree},
-    HostProfile, Selection,
+    home_form, reserve_drive_cursor, Drive, DriveRole::Build, HostProfile, Selection,
 };
 use pg_worker_core::hosts::{HostEntry, HostRegistry, Transport};
 use pg_worker_core::run::record::new_run_id;
 use pg_worker_core::{cargo_cache, cargo_pool, host_command};
+use script::script_with_work_root;
 pub use script::{script, sh_quote, Plan};
-use script::{script_with_work_root, ManagedRoot};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -273,45 +271,27 @@ pub fn run(home: &Path, cfg: &SiteConfig, req: &Request) -> Result<Outcome, Stri
     };
     let prefix = route(host)?;
     let root = home_form(&root);
-    let env = profile
-        .as_ref()
-        .map(|profile| profile.env("$HOME", 0, &|_| None));
     let project = origin
         .as_deref()
         .and_then(HostProfile::repo_of_origin)
         .unwrap_or(&cfg.host_run.repo);
-    let managed = env
-        .as_ref()
-        .and_then(|env| ManagedRoot::from_env(project, env));
     let mut effective = cfg.host_run.clone();
     if let Some(profile) = &profile {
         if let Some(bin) = profile.python_bin() {
             effective.path_prepend.insert(0, home_form(&bin));
         }
-        // Each role takes the profile's rule over the drives as they measure on that host now.
-        let free = |drive: &Drive| remote_free_gb(&prefix, &drive.path);
-        for (role, tail) in [(Build, "plangraph/cargo-target"), (Worktree, "plangraph")] {
-            if (role == Worktree && managed.is_some()) || profile.drives_for(role).is_empty() {
-                continue;
-            }
-            let cursor = if profile.rule(role) == Selection::RoundRobin {
-                next_cursor(home, &host.id, role.name())?
+        if !profile.drives_for(Build).is_empty() {
+            let cursor = if profile.rule(Build) == Selection::RoundRobin {
+                next_cursor(home, &host.id, Build.name())?
             } else {
                 0
             };
-            let drive = profile.pick(role, cursor, &free).ok_or_else(|| {
-                format!(
-                    "host profile: no {} drive with room on {}",
-                    role.name(),
-                    host.id
-                )
-            })?;
+            let free = |drive: &Drive| remote_free_gb(&prefix, &drive.path);
+            let drive = profile
+                .pick(Build, cursor, &free)
+                .ok_or_else(|| format!("host profile: no build drive with room on {}", host.id))?;
             let path = home_form(&drive.path);
-            let dir = format!("{}/{tail}", path.trim_end_matches('/'));
-            match role {
-                Build => effective.target_dir = dir,
-                _ => effective.work_dir = dir,
-            }
+            effective.target_dir = format!("{}/plangraph/cargo-target", path.trim_end_matches('/'));
         }
     }
     let head = git(&req.checkout, &["rev-parse", "HEAD"])?;
@@ -376,7 +356,7 @@ pub fn run(home: &Path, cfg: &SiteConfig, req: &Request) -> Result<Outcome, Stri
             commands: &req.commands,
             full_output: req.full_output,
         },
-        managed,
+        Some(project),
     )?;
     if text.contains('\0') {
         return Err("host-run script contains a NUL byte".into());

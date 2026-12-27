@@ -2,7 +2,7 @@
 
 The `pg-oversight.timer` user unit runs `plangraph oversight run --due` each
 minute. The host's role determines which checks run. Each check follows its cadence in
-`rust/plangraph-cli/src/oversight/checks.toml`. The runner updates
+`rust/plangraph-cli/src/oversight/checks.toml` and its runtime checks fragment. The runner updates
 `heartbeat.json` and appends check results to `runs.jsonl` under
 `~/.local/state/plangraph/oversight/`.
 The user service allows up to 90 seconds for each invocation. The oversight
@@ -39,6 +39,14 @@ To inspect one signal, run `plangraph oversight run --check ID`.
 Urgent transitions notify the configured recipient roles through
 `fleet-msg`. Delivery failures appear in the runner journal and the
 finding remains readable from the inbox.
+
+The `telemetry.freshness` check withholds new merge-chart findings during quiet
+coverage or while a recent hour is waiting for the collector. A recorded
+landing only counts as activity once its hour has been collected. Future
+publication or source times are invalid at the time each input is read.
+A chart finding clears on a fresh
+observation. SQLite lock contention defers that reading. If coverage is unreadable,
+chart and source freshness are assessed from the evidence that was read.
 
 ## Sessions waiting
 
@@ -88,6 +96,12 @@ reading that saw it. It is answered by `ANSWER:` on the line or on an indented l
 A question that is unanswered for an hour is reported with its file and line. With no state file
 configured the check stays blind and names that.
 
+## Queue runner offer
+
+The `ci.variables` finding for `CI_QUEUE_LINUX_POOL` gives the age of an expired
+offer. A missing offer from a configured publisher has an unknown age. Check
+the [publisher settings](ci-runners.md#merge-queue-canary-and-pool).
+
 ## Why a computer is loaded
 
 The scheduled oversight run reads load counters from every work host of the registry each five
@@ -129,6 +143,20 @@ at least three times in each of two readings. A missed reading, or one more than
 after the last, starts the count again. A host that does not answer, or whose spawner does not
 know the command yet, makes the check blind for that pass and clears no finding. A finding
 clears only on a pass in which every host answered and every open finding was measured.
+
+## Placement readings
+
+`plangraph oversight run --check placement.readings` reports the age of the
+latest fleet sweep and the starts and placement inputs recorded per host over
+the past 24 hours. The scheduled check runs every minute on Keeper.
+
+An urgent sweep finding opens when the latest sweep is missing, unreadable,
+more than ten minutes old, or dated in the future. A host gets its own urgent
+finding after three consecutive sweeps with unknown readings. Separate warnings
+open when a start lacked readings for an eligible candidate or a placement
+command failed in the past 24 hours. A finding clears after three complete
+passes in which its condition is absent. An unreadable placement journal
+prevents the check from clearing findings on that pass.
 
 ## Feeder shadow
 

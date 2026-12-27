@@ -21,7 +21,8 @@ pub(crate) use demand::{gigabytes, FreeShare};
 pub use demand::{start_demand, HIGH_WATER_FREE_PERCENT, UNBUILT_WRITER_BYTES};
 use placement::runtime_disk;
 pub use placement::{
-    below_high_water, checkout_tempdir, repository_directory, repository_directory_with_probe,
+    below_high_water, checkout_tempdir, profile_worktree_disk, repository_directory,
+    repository_directory_with_probe,
 };
 pub(crate) use placement::{placement_space, resolve_worktree};
 pub use reading::{manager_drive_variables, next_writer_drive, DriveReading, DRIVE_VARIABLES};
@@ -179,7 +180,7 @@ pub fn build_inventory_with(
     let points = probe.mount_points();
     for mount in mounts {
         match verify(&mount, &points, probe, false) {
-            Ok((device, inode)) => roots.push(BuildRoot {
+            Ok((_, (device, inode))) => roots.push(BuildRoot {
                 primary: mount.join("plangraph/cargo-target"),
                 writable: verify(&mount, &points, probe, true).is_ok(),
                 mount,
@@ -200,6 +201,54 @@ pub fn mounted_space(mount: &Path) -> io::Result<DiskSpace> {
     mounted_space_before(mount, None, None)
 }
 
+pub(crate) const UNAVAILABLE: &str = "work mount unavailable";
+
+/// Check the spelling separately from resolving a live Unix filesystem.
+pub(crate) fn valid_mount_path(path: &Path) -> bool {
+    path.to_str()
+        .and_then(|s| s.strip_prefix('/'))
+        .is_some_and(|rest| {
+            !rest.chars().any(char::is_control)
+                && rest.split('/').all(|part| !matches!(part, "" | "." | ".."))
+        })
+}
+
+/// Find the deepest mounted ancestor without treating the system root as a work drive.
+pub(crate) fn containing_work_mount(
+    path: &Path,
+    mut is_mount: impl FnMut(&Path) -> io::Result<bool>,
+) -> io::Result<&Path> {
+    if !valid_mount_path(path) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid mount path",
+        ));
+    }
+    let canonical = path
+        .canonicalize()
+        .map_err(|error| io::Error::new(error.kind(), UNAVAILABLE))?;
+    if canonical.as_os_str() != path.as_os_str() || !path.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid mount path",
+        ));
+    }
+    for candidate in path.ancestors().take_while(|path| path.parent().is_some()) {
+        if is_mount(candidate)? {
+            #[cfg(unix)]
+            if candidate != path && !crate::private_targets::owned(path)? {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "work folder has a different owner",
+                ));
+            }
+            return Ok(candidate);
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::NotConnected, UNAVAILABLE))
+}
+
+/// Measure the configured folder's filesystem only after validating the managed root there.
 #[cfg(unix)]
 pub fn mounted_space_before(
     mount: &Path,
@@ -217,27 +266,31 @@ pub fn mounted_space_before(
             "work mount deadline",
         ));
     }
-    if !mount.is_absolute()
-        || mount.parent().is_none()
-        || mount.canonicalize()?.as_os_str() != mount.as_os_str()
-    {
-        return Err(io::Error::other("expected a canonical absolute mount path"));
-    }
-    let mut command = Command::new("mountpoint");
-    if let Some(path) = command_path {
-        command.env("PATH", path);
-    }
-    crate::host_command::output_before(
-        command.args(["-q", "--"]).arg(mount),
-        Duration::from_secs(5),
-        deadline,
-    )
-    .map_err(|_| io::Error::other("work mount unavailable"))?;
+    let limit = Duration::from_secs(5);
+    let cutoff = Instant::now() + limit;
+    let cutoff = deadline.map_or(cutoff, |end| end.min(cutoff));
+    let filesystem = containing_work_mount(mount, |candidate| {
+        let mut command = Command::new("mountpoint");
+        if let Some(path) = command_path {
+            command.env("PATH", path);
+        }
+        let output = crate::host_command::capture_before(
+            command.args(["-q", "--"]).arg(candidate),
+            limit,
+            Some(cutoff),
+        )
+        .map_err(|error| io::Error::new(error.kind(), UNAVAILABLE))?;
+        match output.status.code() {
+            Some(0) => Ok(true),
+            Some(32) => Ok(false),
+            _ => Err(io::Error::other(UNAVAILABLE)),
+        }
+    })?;
     let root = worktree_root(mount);
     let metadata = root.metadata()?;
     if !metadata.is_dir()
         || root.canonicalize()? != root
-        || metadata.dev() != mount.metadata()?.dev()
+        || metadata.dev() != filesystem.metadata()?.dev()
     {
         return Err(io::Error::other(
             "worktree root is outside its work filesystem",
@@ -250,7 +303,7 @@ pub fn mounted_space_before(
             return Err(io::Error::other("worktree root is not writable"));
         }
     }
-    crate::disk_runtime::disk_space(&root)
+    crate::disk_runtime::disk_space(filesystem)
 }
 
 #[cfg(windows)]

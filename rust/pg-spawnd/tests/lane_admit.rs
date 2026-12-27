@@ -77,6 +77,34 @@ mod claim;
 #[path = "lane_admit/keeper.rs"]
 mod keeper;
 
+/// Refuse an unassigned launch even when the launching process has its own item.
+#[test]
+fn an_inherited_item_cannot_assign_a_native_writer() {
+    let state = tempfile::tempdir().unwrap();
+    let admit = |prompt, card| {
+        lane_admit_with(state.path(), prompt, card, |command| {
+            command.env("PLANGRAPH_SPAWN_ITEM", "demo:INHERITED");
+        })
+    };
+    let error = admit("A brief without an item statement", json!({})).unwrap_err();
+    assert_eq!(
+        error,
+        "native writer requires at least one plan item in the card or brief"
+    );
+    assert_eq!(fs::read_dir(state.path()).unwrap().count(), 0);
+
+    let from_brief = admit("### demo:BRIEF | fixture", json!({})).unwrap();
+    assert_eq!(from_brief["item_keys"], json!(["demo:BRIEF"]));
+    assert_eq!(from_brief["item_key"], "demo:BRIEF");
+    let from_card = admit(
+        "A brief without an item statement",
+        json!({"item":"demo:CARD"}),
+    )
+    .unwrap();
+    assert_eq!(from_card["item_keys"], json!(["demo:CARD"]));
+    assert!(pg_spawnd::lane_guard::record_keys(&from_card).contains("demo:CARD"));
+}
+
 /// What the spawner and the supervisor publish for an admitted launch: the record the production
 /// `annotate_item` writes from the card, then the mark and the saved brief the supervisor adds.
 fn register(state: &Path, id: &str, prompt: &str, card: &Value) {

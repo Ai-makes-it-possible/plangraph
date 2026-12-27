@@ -65,6 +65,7 @@ Request to the owner of the login proxy, for the vhost of the page (`plan.exampl
   `POST /next/api/undo`, `POST /next/api/later`, `POST /next/api/more` and `POST /next/api/profile` to the sidecar
   (`https://keeper.example.invalid:8788`, the mutual TLS client of step PG-PROXY-VHOST), after the login check
   with second factor. Keep the request's `Host`.
+- Do not forward yet: `POST /next/api/setting` until its owner approves it.
 - Remove any `Remote-User` the browser sends before the login check; set it only from the login check.
 - Pass the request's `Plangraph-Login` header on unchanged. The page names there the login it made a write
   for, and also sends it on state reads before it knows the login. The state flag `login_header`
@@ -76,9 +77,13 @@ Request to the owner of the login proxy, for the vhost of the page (`plan.exampl
 Until the login proxy passes `history`, `later`, `more` and `profile`, it answers them 404. The page then says that the
 function is not switched on yet and keeps the text of the reader; answers are saved as before.
 
+The settings write route needs the owner's login, a matching `Plangraph-Login` header and the page's origin.
+Saving a setting stays switched off until the owner approves forwarding the route through the login proxy.
+Until then the proxy returns 404 and the page says saving a setting is “not switched on yet”.
+
 Live checks after the step. The routes are `GET /next/api/state`, `GET /next/api/history`,
 `POST /next/api/answer`, `POST /next/api/order`, `POST /next/api/undo`, `POST /next/api/later`,
-`POST /next/api/more` and `POST /next/api/profile`. Each of the writes, the `POST` ones, must be refused:
+`POST /next/api/more`, `POST /next/api/profile` and `POST /next/api/setting`. Each of the writes, the `POST` ones, must be refused:
 1. without a login;
 2. with another login than `owner_login`. A reader can save its own `profile` by naming its login in
    `Plangraph-Login`;
@@ -102,8 +107,8 @@ Live checks after the step. The routes are `GET /next/api/state`, `GET /next/api
      The next state read enables the corresponding controls on the open page.
 
 Evidence that nothing was written is the keeper's raw message list, the same before and after:
-`GET /v1/messages?trace_id=owner-answer` and the same with `owner-order`, `owner-later`, `owner-more` and
-`owner-profile` (past
+`GET /v1/messages?trace_id=owner-answer` and the same with `owner-order`, `owner-later`, `owner-more`,
+`owner-profile` and `owner-setting` (past
 1000 rows go on with `since=`). `plangraph owner answers` shows only the answers in effect and is no such evidence.
 
 The successful checks show that the routes answer, through the proxy and as the owner: `GET /next/api/state` returns

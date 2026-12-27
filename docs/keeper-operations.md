@@ -300,6 +300,25 @@ these refusals and exit 2. Other validation failures still refuse atomically;
 `kp check` prints `CANCELLED-GATE-DEP <gate> -> <dependency>` for gates and goals,
 including frozen ones. JSON exposes `cancelled_gate_deps`; `--strict` exits 1.
 
+### Batch graph reads
+
+The native Keeper installs the batch hooks before accepting HTTP requests.
+An eligible `apply_ops` reads the committed graph while the HTTP request lock
+is free. The first oversight check confirms a prefetched refusal once against
+current rows before recording a denial. The write transaction checks the
+snapshot position before the second oversight check. If it changed, the daemon
+compares item values and dependency pairs in SQL and reloads affected keys. If the
+position is unavailable, it reads the graph under the lock. The batch
+refreshes affected item and dependency rows as writes occur. A savepoint
+rollback invalidates the rows changed by that operation so the next operation
+reads their restored state. Slice creation's read-only parent lookup keeps
+the held graph available. The final validation still runs before commit.
+
+The `request_timing` line for `apply_ops` includes `changes` and
+`whole_item_reads`. The read count includes a discarded snapshot and any
+other whole item reads during that request. An unsupported `Idempotency-Key`
+is refused before the graph reader opens.
+
 ### Claude Code review witnesses
 
 Install the Rust `pg-seat-evidence` binary alongside the keeper. Attach evidence
@@ -393,6 +412,9 @@ one result. The fetch phase is capped at 45 seconds. Each fetch uses at most
 time carried forward. Indexing and candidate evidence use bounded windows
 afterward. A default-ref failure or an exhausted index deadline skips that
 repository while Keeper publishes the verified indexes for its peers.
+
+GitHub repository identity is compared without regard to case when verifying
+merge associations. Branch names and immutable commit identities must still match.
 
 The Keeper journal records `merged_default_ref_refreshed` or
 `merged_default_ref_refresh_failed` with the project, Git exit code and
@@ -625,10 +647,10 @@ pin or warmed index stays eligible for bootstrap on the next scheduled pass.
 Applying reports expose initial seeds in `seeded_from` and retain evaluated
 pending keys. The journal reports partial deliveries as `merged-part`.
 
-Throughput collection uses the same bounded forge association reader for
-first-parent commits on main. Its membership report keeps the merged PR's
-original head and landed commit separately. A single-parent landing requires
-a forge-proved single-commit PR to attribute that commit to the PR.
+Throughput uses the same bounded forge reader for first-parent commits on main.
+The ledger keeps the original PR head and landed commit separately. Single-parent
+attribution requires a forge-proved single-commit PR. The collector distinguishes
+redirects, access errors, deadlines and invalid answers while requiring the exact repository.
 
 `plangraph pull-requests [--json] [--out PATH]` lists every open pull request with the one reason it waits for, and
 `plangraph-pull-requests.timer` writes that list every two minutes. It changes no Keeper state; see the

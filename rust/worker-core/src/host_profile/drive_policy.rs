@@ -56,16 +56,19 @@ impl Drive {
             return None;
         }
         #[cfg(target_os = "linux")]
-        if (self.wsl.is_some()
+        let path = if self.wsl.is_some()
             || self
                 .roles
                 .iter()
-                .any(|role| matches!(role, super::DriveRole::Build | super::DriveRole::Worktree)))
-            && !crate::reap_journal::mount_points().ok()?.contains(&path)
+                .any(|role| matches!(role, super::DriveRole::Build | super::DriveRole::Worktree))
         {
-            return None;
-        }
-        crate::disk_runtime::disk_usage(&path)
+            crate::disk_pressure::work_mount(&path).ok()?
+        } else {
+            &path
+        };
+        #[cfg(not(target_os = "linux"))]
+        let path = &path;
+        crate::disk_runtime::disk_usage(path)
             .ok()
             .map(|bytes| bytes >> 30)
     }

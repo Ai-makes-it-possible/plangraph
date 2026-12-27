@@ -21,7 +21,7 @@ mod review_record;
 pub(crate) mod rounds;
 pub(crate) use review_record::{record_head_acceptance, record_review};
 #[path = "native_writer_stage.rs"]
-mod stage;
+pub(crate) mod stage;
 #[path = "native_writer_timing.rs"]
 mod timing;
 use timing::resume_review_fix;
@@ -70,10 +70,6 @@ pub(crate) trait Driver {
         record["review_dir"].as_str().map(std::path::Path::new)
     }
     fn has_commits_beyond(&mut self, base: &str, head: &str) -> Result<bool, String>;
-    /// Preserve a terminal writer head and hand it to alpha intake.
-    fn collect_alpha(&mut self, _head: &str) -> Result<Option<Value>, String> {
-        Ok(None)
-    }
     /// Run the fast checks on `head`; success writes that head's stamp.
     fn fast_checks(&mut self, head: &str) -> Result<(), String>;
     /// Count the failed check steps for this head.
@@ -231,9 +227,9 @@ use checks::{
 pub(crate) use checks::{high_med, round_stop};
 #[path = "native_writer_lifecycle.rs"]
 mod lifecycle;
+pub(super) use lifecycle::admit_disk;
 #[cfg(test)]
 use lifecycle::finish;
-pub(super) use lifecycle::{admit_disk, collect_terminal_head};
 pub(crate) use lifecycle::{
     clear_ended, run, run_recheck, run_resume, DiskSample, RESUME_REOPEN_FIELDS,
     SAVED_REOPEN_FIELDS,

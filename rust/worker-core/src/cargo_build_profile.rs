@@ -132,7 +132,8 @@ pub(crate) fn start_build(
     let mut full = false;
     if let Some((pin, mount)) = pin.and_then(|pin| Some((pin, pin.mount.as_ref()?))) {
         if let Some(index) = listed.iter().position(|path| path == mount) {
-            full = match probe.sample(mount) {
+            let filesystem = pin.validate_with(probe)?.ok_or_else(|| pin.lost_mount())?;
+            full = match probe.sample_on(mount, &filesystem) {
                 Err(error) if error.kind() == io::ErrorKind::StorageFull => true,
                 Err(error) => return Err(error),
                 Ok(space) => {

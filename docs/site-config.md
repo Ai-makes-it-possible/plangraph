@@ -299,8 +299,18 @@ refusal to the supervisor.
 For WSL Windows checkouts, a lab writer's uv project environment is inside its
 confined Linux home.
 
-When the destination host profile has worktree drives, `host-run` uses
-`plangraph work-root` to select the project's `runs` directory. It uses the
-shared linked checkout lifecycle, reports cleanup failures with the command
-result, and updates the checkout row when the work-copy registry is configured.
-`work_dir` supplies the checkout location for hosts without worktree drives.
+The destination runs `plangraph work-root --host-run PROJECT` and selects the
+project's `runs` directory using the worktree drives in its own host profile.
+It finds that profile in the destination's `paths.checkout` using the identity
+from the destination registry.
+The output says `source=host-profile` for that path or `source=site-config` for
+the controller's `work_dir` fallback. The fallback covers hosts without
+configured worktree drives and older releases that do not support the lookup.
+A disk refusal from a configured destination stops the run. The shared linked
+checkout lifecycle reports cleanup failures and updates the checkout row when
+the work-copy registry is configured.
+
+On Linux the profile can name a canonical work folder owned by the worker
+account below a mount. The layout stays under the configured folder and
+admission measures free space on its deepest mounted ancestor. A folder backed
+only by the system root is refused.

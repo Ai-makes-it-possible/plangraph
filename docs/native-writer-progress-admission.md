@@ -8,6 +8,10 @@ fixes for different members. The batch ledger governs admission, and each
 review verdict belongs to the member that was reviewed. This gate covers
 native-spawner implement runs with an item identity.
 
+Native Codex lane admission derives the writer roster from the launch card and
+brief. If both lack an item, it refuses the launch even when the spawning process
+has `PLANGRAPH_SPAWN_ITEM` set.
+
 The first batch launch defaults to `round_cause: initial` and holds the ledger
 while it runs. Numbered fixes start at 1 and share one sequence across causes.
 Subsequent cards default to `review_finding`. The other fix causes, `red_ci`,
@@ -70,7 +74,7 @@ directory. Admission counts numbered implement rounds and skips prompt-only
 directories, dry runs, refusals, and voided attempts. Malformed existing
 records refuse admission.
 
-The stop rule lives in `rust/pg-spawnd/src/round_progress.rs`. A count must be
+The coordinating session applies the [batch writer repair limit](../skills/batch-writer/SKILL.md#when-all-items-are-committed), while the native admission backstop in `rust/pg-spawnd/src/round_progress.rs` allows up to eight rounds. A count must be
 strictly below the earlier best to reset the miss streak. Round 1 counts as
 a miss. Three consecutive misses trigger `no_progress`. From round 3 at the
 initial level, a count above half the round-1 count triggers `slow_progress`.

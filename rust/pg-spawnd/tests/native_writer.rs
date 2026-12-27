@@ -276,18 +276,20 @@ for tool in ('cargo', 'git', 'codex'):
         let node = node_bin.join("node");
         pg_worker_core::executable_test_support::write_executable(
             &node,
-            "#!/bin/sh\nexec /usr/bin/env python3 \"$@\"\n",
+            "#!/bin/sh\nexec /bin/bash \"$@\"\n",
         );
         let codex = node_bin.join("codex");
-        let (_, script) = codex_fixture::CODEX.split_once('\n').unwrap();
         pg_worker_core::executable_test_support::write_executable(
             &codex,
-            format!("#!/usr/bin/env node\n{script}"),
+            codex_fixture::script("/usr/bin/env node"),
         );
         codex
     } else {
         let codex = bin.join("codex");
-        pg_worker_core::executable_test_support::write_executable(&codex, codex_fixture::CODEX);
+        pg_worker_core::executable_test_support::write_executable(
+            &codex,
+            codex_fixture::script("/bin/bash"),
+        );
         codex
     };
     let spawnd = if systemd_path {
@@ -461,7 +463,7 @@ printf '{{"index_identity":"fixture-index","index_commit":"%s","index":"fixture-
         .env("FIXTURE_WAIT", wait_fixture::command())
         .env("PG_TEST_BUILD_MOUNT", build_mount)
         .env("PLANGRAPH_NATIVE_REVIEW_CLI", serde_json::json!(["python3", review_cli]).to_string())
-        .env("FIXTURE_DIR", &dir).env("FIXTURE_BASE", &base).env("PLANGRAPH_HOST_NAME", "fixture").env("PLANGRAPH_ADMISSION_WAIT_S", "0")
+        .env("FIXTURE_DIR", &dir).env("FIXTURE_BASE", &base).env("PLANGRAPH_HOST_NAME", "fixture")
         .args(["-c", r#"
 import asyncio, json, os, pathlib, time
 from unittest.mock import patch
@@ -800,7 +802,7 @@ async def check():
 if os.getenv('FIXTURE_SLICES_CLI'):
     check_slice_handoff()
 else:
-    with patch('asyncio.create_subprocess_exec', side_effect=different_supervisor_path), patch('plangraph.spawner.host_ready.disk_free_gb', return_value=10), patch.object(overflow, 'placement_policy', return_value=('fixture', False)), patch.object(overflow, 'local_limits', return_value=(2048, 3000)), patch.object(overflow, 'local_writer_hardware', return_value=(8, 12288)), patch('plangraph.spawner.host_ready.local_disk_admission', return_value=(None, None)):
+    with patch('asyncio.create_subprocess_exec', side_effect=different_supervisor_path), patch('plangraph.spawner.host_ready.disk_free_gb', return_value=10), patch.object(overflow, 'placement_policy', return_value=('fixture', False)), patch.object(overflow, 'local_limits', return_value=(2048, 3000)), patch.object(overflow, 'local_writer_hardware', return_value=(8, 12288)), patch('plangraph.spawner.host_ready.local_disk_admission', return_value=(None, None)), patch.dict(os.environ, PLANGRAPH_ADMISSION_WAIT_S='0'):
         asyncio.run(check())
 "#]).output().unwrap();
     assert!(

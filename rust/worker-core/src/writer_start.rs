@@ -300,9 +300,10 @@ impl<P: MountProbe> MountProbe for StartProbe<'_, P> {
     fn writable(&self, path: &Path, directory: bool) -> bool {
         self.inner.writable(path, directory)
     }
-    fn sample(&self, path: &Path) -> io::Result<DiskSpace> {
-        let writers = writers_on(self.unbuilt, &self.work, path, Role::Build);
-        work_disks::placement_space(self.inner.sample(path)?, writers)
+    /// Account for saved writer placements by configured folder while measuring its mount.
+    fn sample_on(&self, folder: &Path, filesystem: &Path) -> io::Result<DiskSpace> {
+        let writers = writers_on(self.unbuilt, &self.work, folder, Role::Build);
+        work_disks::placement_space(self.inner.sample_on(folder, filesystem)?, writers)
     }
 }
 

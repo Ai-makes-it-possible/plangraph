@@ -2,8 +2,6 @@
 
 use super::super::config::HostRun;
 use super::CLIENT_STREAM_FD;
-use pg_worker_core::{host_profile::WORKTREE_POLICY, work_disks::WORKTREE_MOUNTS};
-use std::collections::BTreeMap;
 
 /// Single-quoted for a POSIX shell.
 pub fn sh_quote(value: &str) -> String {
@@ -51,34 +49,16 @@ pub struct Plan<'a> {
     pub full_output: bool,
 }
 
-/// A profile's worktree configuration passed to the checkout resolver on the destination host.
-pub(super) struct ManagedRoot<'a> {
-    project: &'a str,
-    mounts: &'a str,
-    policy: &'a str,
-}
-
-impl<'a> ManagedRoot<'a> {
-    /// Extract the same ordered mount list and policy used by the host units.
-    pub(super) fn from_env(project: &'a str, env: &'a BTreeMap<String, String>) -> Option<Self> {
-        Some(Self {
-            project,
-            mounts: env.get(WORKTREE_MOUNTS)?,
-            policy: env.get(WORKTREE_POLICY)?,
-        })
-    }
-}
-
 /// The script the host's shell reads on stdin.
 pub fn script(cfg: &HostRun, plan: &Plan) -> Result<String, String> {
     script_with_work_root(cfg, plan, None)
 }
 
-/// Render remote checkout creation using the host resolver when a worktree profile is available.
+/// Render remote checkout creation using the destination's own work-root resolver.
 pub(super) fn script_with_work_root(
     cfg: &HostRun,
     plan: &Plan,
-    managed: Option<ManagedRoot<'_>>,
+    project: Option<&str>,
 ) -> Result<String, String> {
     let (remote, branch) = cfg
         .base
@@ -88,7 +68,7 @@ pub(super) fn script_with_work_root(
     let work = remote_value(
         "work_dir",
         &format!("{}/host-run-{}", cfg.work_dir, plan.name),
-    )?;
+    );
     let target = remote_value("target_dir", &cfg.target_dir)?;
     let mut path = String::new();
     for dir in &cfg.path_prepend {
@@ -125,16 +105,31 @@ pub(super) fn script_with_work_root(
         s += &format!("rm -f {}\n", sh_quote(bundle));
     }
     s += "return \"$cleanup_rc\"\n}\nL=\ncreated=0\ntrap cleanup_host_run EXIT\ntrap 'exit 1' PIPE\n";
-    if let Some(managed) = managed {
-        let mounts = remote_value("profile worktree mounts", managed.mounts)?;
-        let policy = sh_quote(managed.policy);
-        let project = sh_quote(managed.project);
+    if let Some(project) = project {
+        let project = sh_quote(project);
         let name = sh_quote(&format!("host-run-{}", plan.name));
+        // An older resolver rejects the new mode with its usage. Other failures must
+        // survive, especially disk admission refusals on a configured destination.
         s += &format!(
-            "W=$(PATH=\"{path}$PATH\" {WORKTREE_MOUNTS}={mounts} {WORKTREE_POLICY}={policy} plangraph work-root --project {project} --kind runs)/{name}\n"
+            r#"if W=$(PATH="{path}$PATH" plangraph work-root --host-run {project} 2>&1); then
+    if [ -n "$W" ]; then W="$W"/{name}; echo 'host-run work root source=host-profile'; fi
+else
+    rc=$?
+    case "$rc:$W" in
+        '2:plangraph work-root: usage: plangraph work-root --project '*) W= ;;
+        *) printf '%s\n' "$W" >&2; exit "$rc" ;;
+    esac
+fi
+if [ -z "$W" ]; then
+"#
         );
+        match work {
+            Ok(work) => s += &format!("W={work}\necho 'host-run work root source=site-config'\n"),
+            Err(error) => s += &format!("printf '%s\\n' {} >&2; exit 2\n", sh_quote(&error)),
+        }
+        s += "fi\n";
     } else {
-        s += &format!("W={work}\n");
+        s += &format!("W={}\n", work?);
     }
     s += &format!(
         "PATH=\"{path}$PATH\" plangraph work-root --attach {root} \"$W\" {}\ncreated=1\ncd \"$W\"\nset +e\n",

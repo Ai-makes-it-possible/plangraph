@@ -1,8 +1,8 @@
 use super::*;
 
-/// A seat without test evidence leaves one setup gap and sends the terminal head to intake.
+/// A seat without test evidence leaves one setup gap and keeps the terminal head local.
 #[test]
-fn native_writer_publishes_the_head_after_one_review_test_gap() {
+fn native_writer_keeps_the_head_local_after_one_review_test_gap() {
     let mut driver = Fake {
         review_test_gap: true,
         ..fake()
@@ -16,8 +16,8 @@ fn native_writer_publishes_the_head_after_one_review_test_gap() {
         record["reason"],
         "review_setup_gap: review_tests_unavailable on final-head"
     );
-    assert_eq!(driver.alpha_heads, ["final-head"]);
-    assert_eq!(record["alpha"]["writer"], "final-head");
+    assert_eq!(record["final_head"], "final-head");
+    assert!(record["alpha"].is_null());
     assert!(driver.pushed.is_empty());
 }
 
@@ -42,24 +42,32 @@ fn native_writer_handles_the_default_review_pairs_missing_vote() {
             record["terminal_outcome"] == "review_setup_gap",
             attempts == 1
         );
-        assert_eq!(driver.alpha_heads, ["final-head"]);
+        assert!(record["alpha"].is_null());
+        assert!(driver.pushed.is_empty());
     }
 }
 
 #[test]
-fn native_writer_collects_a_committed_head_on_success_and_failure() {
-    for (result, expected_exit) in [(Ok(0), 0), (Err((7, "failed after commit".into())), 7)] {
+/// Record the observed terminal head for reviewed, unreviewed, and failed runs.
+fn writer_launch_policy_retains_terminal_heads_without_alpha_publication() {
+    let heads = [
+        (json!({"final_head": "writer"}), Ok(0), 0),
+        (json!({}), Ok(0), 7),
+        (json!({}), Err((7, "failed after commit".into())), 7),
+    ]
+    .map(|(mut record, result, expected_exit)| {
         let mut driver = Fake {
             head_script: vec!["writer"],
             ..Default::default()
         };
-        let record = finish(
-            &mut driver,
-            json!({"admitted_base_sha": "base", "final_head": "writer"}),
-            result,
-        );
+        record["admitted_base_sha"] = json!("base");
+        let mut record = finish(&mut driver, record, result);
         assert_eq!(record["exit_code"], expected_exit);
-        assert_eq!(driver.alpha_heads, ["writer"]);
-        assert_eq!(record["alpha"]["writer"], "writer");
-    }
+        assert!(record["alpha"].is_null());
+        record["final_head"].take()
+    });
+    assert_eq!(
+        heads,
+        ["writer", "writer", "writer"].map(|head| json!(head))
+    );
 }

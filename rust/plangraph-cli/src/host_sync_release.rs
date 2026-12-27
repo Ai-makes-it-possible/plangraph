@@ -29,7 +29,7 @@ mod process_reader;
 mod projections;
 #[path = "host_sync_release/publication.rs"]
 mod publication;
-use publication::{activate_locked, publish_release, InstallHost};
+use publication::{activate_locked, install_units, publish_release, InstallHost};
 #[path = "host_sync_release/readback.rs"]
 mod readback;
 #[path = "host_sync_release/receipt_health.rs"]
@@ -195,7 +195,7 @@ fn install_with<T>(
     let explicit = changes.explicit;
     let direct = changes.snapshot.is_none();
     let plan_units = || unit_plan::prepare(&repo, &release, home, explicit, host.systemd());
-    let unit_plan = plan_units()?;
+    plan_units()?;
     let tree = &release.rust_tree;
     if let Some(source) = source {
         source.receipt.verify(&release)?;
@@ -215,7 +215,7 @@ fn install_with<T>(
                 &release,
                 source.bin,
                 &names,
-                (Some(&source.receipt), changes.snapshot, unit_plan),
+                (Some(&source.receipt), changes.snapshot, explicit),
             )?;
             Ok((names, observation))
         });
@@ -245,7 +245,7 @@ fn install_with<T>(
         return activate_locked(&state, direct, || {
             let observation = before_install()?;
             projections::refresh(home)?;
-            receipt.units = units::install(unit_plan, host, changes.snapshot)?;
+            receipt.units = install_units(&repo, &release, host, explicit, changes.snapshot)?;
             if ReleaseStamp::from_repo(&repo)? != release {
                 return Err(io::Error::other(
                     "checkout changed during release activation",
@@ -272,7 +272,7 @@ fn install_with<T>(
         let installed: Vec<_> = binaries.iter().map(|(_, name)| name.clone()).collect();
         plan::check_installed(&metadata, &installed, keeper).map_err(io::Error::other)?;
         changes.capture_binaries(&bin, &names)?;
-        let unit_plan = plan_units()?;
+        plan_units()?;
         activate_locked(&state, direct, || {
             let observation = before_install()?;
             publish_release(
@@ -282,7 +282,7 @@ fn install_with<T>(
                 &release,
                 artifacts,
                 &names,
-                (None, changes.snapshot, unit_plan),
+                (None, changes.snapshot, explicit),
             )?;
             Ok((names, observation))
         })
