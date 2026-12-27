@@ -29,6 +29,8 @@ pub(super) struct Config {
     pub(super) checkout_mirrors: mirrors::Checkouts,
     #[serde(default)]
     pub(super) checkout_search_dirs: Vec<PathBuf>,
+    /// Opt in to the checked same-schema Keeper renewal using this deploy config.
+    pub(super) keeper_renewal: Option<PathBuf>,
 }
 
 impl Config {
@@ -93,6 +95,13 @@ impl Config {
             .any(|root| !root.is_absolute())
         {
             return Err("checkout_search_dirs need absolute paths".into());
+        }
+        if self
+            .keeper_renewal
+            .as_ref()
+            .is_some_and(|path| !path.is_absolute())
+        {
+            return Err("keeper_renewal needs an absolute Keeper deploy config path".into());
         }
         mirrors::validate(&self.checkout_mirrors, &self.repo, safe)
     }

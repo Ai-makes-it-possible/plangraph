@@ -15,21 +15,38 @@ use std::{
 
 #[path = "live_limit.rs"]
 mod limit;
+#[path = "live_protected.rs"]
+mod managed;
+pub(super) use managed::pending;
+use managed::{protected_stale, protected_units};
+#[path = "live_systemd.rs"]
+mod manager;
 #[path = "live_process.rs"]
 pub(in crate::host_sync::release) mod process;
 #[path = "live_sightings.rs"]
 mod sightings;
 #[path = "live_spawnd.rs"]
 pub(super) mod spawnd;
+use manager::{main_pid, output, settle, systemctl, systemctl_within, Settled};
 #[path = "live_verdict.rs"]
 mod verdict;
 use limit::{rest, wait, Limit, QUERY_LIMIT};
 use process::{file_name, replaced, work};
-use sightings::overdue;
 use spawnd::SPAWND;
 
-/// Keeper has its own restart rule, so it is only reported here.
-const KEEPER: &str = "plangraph-keeper.service";
+use crate::keeper_deploy::KEEPER;
+
+/// These service processes participate in the close gate and the shorter incident deadline.
+fn protected(unit: &str) -> bool {
+    unit == KEEPER || (unit.starts_with("plangraph-state-shadow@") && unit.ends_with(".service"))
+}
+
+pub(super) struct SweepReport {
+    pub checked: bool,
+    pub error: Option<String>,
+    pub incident: Option<String>,
+}
+
 /// List services on replaced files and, with `restarts`, restart the idle ones. Fails on an unready
 /// spawner, on a service that cannot be checked and, with `restarts`, on one stale past the limit;
 /// one service's error does not end the sweep. A dry run only reports. Returns false when this host
@@ -40,11 +57,17 @@ pub(super) fn sweep(
     host: &str,
     dry_run: bool,
     restarts: bool,
-) -> Result<bool, String> {
+    keeper_renewal: Option<&Path>,
+    allow_renewal: bool,
+) -> Result<SweepReport, String> {
     let manifest = Manifest::load_from_repo(repo)?;
     let dir = unit_dir(home);
     if !has_shipped_unit_file(&manifest, &dir)? {
-        return Ok(false);
+        return Ok(SweepReport {
+            checked: false,
+            error: None,
+            incident: None,
+        });
     }
     let mut found = Sweep {
         repo,
@@ -52,23 +75,52 @@ pub(super) fn sweep(
         dir,
         manifest,
         dry_run,
-        restarts,
+        restarts: restarts && allow_renewal,
         spawner_disabled: false,
         spawner: None,
         not_live: BTreeMap::new(),
         errors: Vec::new(),
     };
-    if !dry_run {
+    let seen = sightings::read(home)?;
+    let mut keeper_refusal = None;
+    if shipped(&found.manifest, KEEPER) && installed(&found.dir, KEEPER) {
+        if let Err(reason) = found.keeper(
+            keeper_renewal,
+            allow_renewal && !dry_run,
+            seen.contains_key(KEEPER),
+        ) {
+            found.not_live.insert(KEEPER.into(), reason.clone());
+            keeper_refusal = Some(reason);
+            found.restarts = false;
+        }
+    }
+    if !dry_run && allow_renewal && keeper_refusal.is_none() {
         if let Err(error) = spawnd::resume(home, &found.dir, &found.manifest) {
             found.errors.push(format!("{SPAWND}: {error}"));
         }
     }
-    let (units, enabled) = candidates(&found.manifest, home, &found.dir)?;
+    let (mut units, enabled) = candidates(&found.manifest, home, &found.dir)?;
+    units.extend(
+        protected_units(&found.dir, &seen)?
+            .into_iter()
+            .filter(|unit| shipped(&found.manifest, unit)),
+    );
+    units.remove(KEEPER);
     found.spawner_disabled = matches!(enabled, Some(Ok(false)));
     let unread = enabled.and_then(Result::err);
     for unit in &units {
+        if protected(unit) && seen.contains_key(unit) && main_pid(unit) == Ok(0) {
+            found
+                .not_live
+                .insert(unit.clone(), "has no main process".into());
+            continue;
+        }
         if let Err(error) = found.unit(unit) {
-            found.errors.push(format!("{unit}: {error}"));
+            if !protected(unit) {
+                found.errors.push(format!("{unit}: {error}"));
+            } else {
+                keeper_refusal.get_or_insert_with(|| format!("{unit}: {error}"));
+            }
             found.not_live.entry(unit.clone()).or_insert(error);
         }
     }
@@ -82,17 +134,20 @@ pub(super) fn sweep(
     for (unit, why) in &found.not_live {
         println!("installed, not live: {unit} ({why})");
     }
-    // Only a host that restarts holds a replaced file against the limit.
-    if restarts {
-        found
-            .errors
-            .extend(overdue(home, &found.not_live, kept, dry_run)?);
-    }
-    if found.errors.is_empty() {
-        Ok(true)
-    } else {
-        Err(found.errors.join("; "))
-    }
+    found.errors.extend(sightings::overdue(
+        home,
+        seen,
+        &found.not_live,
+        kept,
+        dry_run,
+        restarts,
+    )?);
+    let incident = (!found.errors.is_empty()).then(|| found.errors.join("; "));
+    Ok(SweepReport {
+        checked: true,
+        error: keeper_refusal.or_else(|| incident.clone()),
+        incident,
+    })
 }
 
 /// One sweep over the services, and what it has learned so far.
@@ -117,7 +172,13 @@ impl Sweep<'_> {
         let asked = unit == SPAWND && verdict::held(self.restarts, self.spawner_disabled, true);
         let transient = unit == SPAWND && spawnd::transient_now()?;
         let stale = (pid != 0)
-            .then(|| replaced(pid, self.home, &self.manifest))
+            .then(|| {
+                if protected(unit) {
+                    protected_stale(pid, self.home, &self.manifest)
+                } else {
+                    replaced(pid, self.home, &self.manifest)
+                }
+            })
             .transpose()?
             .flatten();
         let replaced = stale.as_ref().map(|(_, why)| why.clone());
@@ -127,11 +188,6 @@ impl Sweep<'_> {
             None if asked => return self.settle(unit, None, ""),
             None => return Ok(()),
         };
-        if unit == KEEPER {
-            self.not_live
-                .insert(unit.into(), format!("{why}; it restarts itself"));
-            return Ok(());
-        }
         self.not_live.insert(unit.into(), why);
         if self.restart(unit, transient)? {
             println!("RESTARTED {unit}");
@@ -171,7 +227,9 @@ impl Sweep<'_> {
                 self.spawner = answer.map(|answer| answer.version).or(self.spawner.take());
             }
             Settled::Unready(why) | Settled::Absent(why) => {
-                self.errors.push(format!("{unit}{when}: {why}"));
+                if !protected(unit) {
+                    self.errors.push(format!("{unit}{when}: {why}"));
+                }
                 self.not_live.insert(unit.into(), why);
             }
         }
@@ -263,6 +321,17 @@ fn candidates(
     home: &Path,
     dir: &Path,
 ) -> Result<(BTreeSet<String>, Enablement), String> {
+    let mut units = running_units()?;
+    let enabled = dir.join(SPAWND).exists().then(|| spawner_enabled(home));
+    if matches!(enabled, Some(Ok(true))) {
+        units.insert(SPAWND.into());
+    }
+    units.retain(|unit| shipped(manifest, unit) && installed(dir, unit));
+    Ok((units, enabled))
+}
+
+/// Read the running set in one systemd user manager request.
+fn running_units() -> Result<BTreeSet<String>, String> {
     let listed = systemctl(&[
         "list-units",
         "--type=service",
@@ -270,17 +339,11 @@ fn candidates(
         "--plain",
         "--no-legend",
     ])?;
-    let mut units: BTreeSet<String> = listed
+    Ok(listed
         .lines()
         .filter_map(|line| line.split_whitespace().next())
         .map(str::to_owned)
-        .collect();
-    let enabled = dir.join(SPAWND).exists().then(|| spawner_enabled(home));
-    if matches!(enabled, Some(Ok(true))) {
-        units.insert(SPAWND.into());
-    }
-    units.retain(|unit| shipped(manifest, unit) && installed(dir, unit));
-    Ok((units, enabled))
+        .collect())
 }
 
 fn spawner_enabled(home: &Path) -> Result<bool, String> {
@@ -300,86 +363,4 @@ fn spawner_enabled(home: &Path) -> Result<bool, String> {
     let beside =
         || state == "transient" && spawnd::enabled_beside_transient(&RealSys, home, SPAWND);
     Ok(enabled(state) || beside())
-}
-
-fn main_pid(unit: &str) -> Result<u32, String> {
-    main_pid_within(unit, QUERY_LIMIT)
-}
-
-fn main_pid_within(unit: &str, limit: Duration) -> Result<u32, String> {
-    Ok(
-        systemctl_within(&["show", unit, "--property=MainPID"], limit)?
-            .lines()
-            .find_map(|line| line.strip_prefix("MainPID="))
-            .and_then(|pid| pid.trim().parse().ok())
-            .unwrap_or(0),
-    )
-}
-
-enum Settled {
-    Live(Option<verdict::Answer>),
-    /// A main process is there, but it is not current or not ready.
-    Unready(String),
-    /// No main process of the installed program, no daemon that answers, or an unknown state.
-    Absent(String),
-}
-
-/// Wait for a restarted service to execute the installed file; the spawner also has to be ready.
-/// `binary` is the installed program a restart has to bring up: until it does, the main process
-/// may still be the manager's launcher. No query of the wait runs past `limit`.
-fn settle(
-    unit: &str,
-    binary: Option<&str>,
-    home: &Path,
-    manifest: &Manifest,
-    restarts: bool,
-    limit: &mut Limit,
-) -> Settled {
-    // A failed query leaves the state unknown: it is asked again while the limit lasts.
-    wait(limit, |end| {
-        let absent = |why: String| ControlFlow::Continue(Settled::Absent(why));
-        let pid = match main_pid_within(unit, rest(end)) {
-            Ok(0) => return absent("has no main process".to_owned()),
-            Ok(pid) => pid,
-            Err(why) => return absent(why),
-        };
-        let launching = binary.is_some_and(|binary| {
-            fs::read_link(format!("/proc/{pid}/exe")).map_or(true, |exe| file_name(&exe) != binary)
-        });
-        match replaced(pid, home, manifest) {
-            // It ended between the two readings, so nothing of it runs.
-            Err(why) if !is_pid_alive(pid, None).unwrap_or(true) => absent(why),
-            Err(why) | Ok(Some((_, why))) => ControlFlow::Continue(Settled::Unready(why)),
-            Ok(None) if launching => absent("has not started the installed program".to_owned()),
-            Ok(None) if unit != SPAWND => ControlFlow::Break(Settled::Live(None)),
-            Ok(None) => match verdict::ready(home, pid, end, restarts) {
-                Ok(answer) => ControlFlow::Break(Settled::Live(Some(answer))),
-                Err(unready) if unready.absent => absent(unready.why),
-                Err(unready) => ControlFlow::Break(Settled::Unready(unready.why)),
-            },
-        }
-    })
-}
-
-fn output(command: &mut Command, limit: Duration) -> Result<Output, String> {
-    let program = command.get_program().to_string_lossy().into_owned();
-    pg_worker_core::host_command::capture(command.stdin(Stdio::null()), limit)
-        .map_err(|error| format!("{program}: {error}"))
-}
-
-fn systemctl(args: &[&str]) -> Result<String, String> {
-    systemctl_within(args, QUERY_LIMIT)
-}
-
-fn systemctl_within(args: &[&str], limit: Duration) -> Result<String, String> {
-    let mut command = Command::new("systemctl");
-    let reply = output(command.arg("--user").args(args), limit)?;
-    if !reply.status.success() {
-        return Err(format!(
-            "systemctl --user {} {}",
-            args.join(" "),
-            reply.status
-        ));
-    }
-    Ok(String::from_utf8_lossy(&reply.stdout).into_owned())
 }

@@ -127,7 +127,7 @@ hang() {
   exec /usr/bin/sleep 170
 }
 case "$*" in
-  *list-units*--state=running*)
+  *list-units*--state=running*|*list-units*--all*)
     for file in "$units"/*.pid; do
       name=${file##*/}; name=${name%.pid}
       if alive "$name"; then echo "$name loaded active running fixture"; fi

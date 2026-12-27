@@ -31,6 +31,8 @@ extend a watch that ended early.
 The report says “waiting for the landing record” if the newest landing or an
 older landing that extends the watch lacks its record.
 The close-proof shadow may end only after the landing-record writer is on main.
+Host-sync waits to run acceptance probes while Keeper or a state-shadow
+instance is reported as installed but not live.
 The Keeper service, spawner, feeder and landing units require a 24-hour watch,
 including changes that touch only their unit files.
 

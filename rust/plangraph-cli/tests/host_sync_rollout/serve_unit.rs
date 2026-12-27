@@ -5,6 +5,8 @@ use super::*;
 mod host;
 #[path = "serve_wait.rs"]
 mod limit;
+#[path = "serve_protected.rs"]
+mod protected;
 #[path = "serve_recovery.rs"]
 mod recovery;
 #[path = "serve_restart.rs"]

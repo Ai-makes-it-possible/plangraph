@@ -42,7 +42,8 @@ pub(super) fn run_without_setting(host: &Host) -> Output {
 /// failure and no sighting, also past the limit; a dry run still shows the restart.
 #[test]
 fn host_sync_lists_replaced_files_without_restarting_on_a_host_that_has_not_opted_in() {
-    let units = [(SPAWND, "pg-spawnd"), (IDLE, "plangraph")];
+    const ORDINARY: &str = "plangraph-projector.service";
+    let units = [(SPAWND, "pg-spawnd"), (ORDINARY, "plangraph")];
     let host = running_host(&units, &[]);
     host.install("plangraph");
     host.install("pg-spawnd");
@@ -53,11 +54,11 @@ fn host_sync_lists_replaced_files_without_restarting_on_a_host_that_has_not_opte
             .fixture
             .command_with(extra, &["host-sync", "run", &config]);
         assert!(run.status.success(), "{run:?}");
-        assert_eq!(not_live(&run), [SPAWND, IDLE]);
+        assert_eq!(not_live(&run), [SPAWND, ORDINARY]);
         assert_eq!(units.map(|(unit, _)| host.pid(unit)), before);
         assert!(!host.sightings().exists());
     }
-    let old_sighting = json!({ IDLE: 1 }).to_string();
+    let old_sighting = json!({ ORDINARY: 1 }).to_string();
     fs::write(host.sightings(), &old_sighting).unwrap();
     let later = run_without_setting(&host);
     assert!(later.status.success(), "{later:?}");
@@ -67,7 +68,7 @@ fn host_sync_lists_replaced_files_without_restarting_on_a_host_that_has_not_opte
         .fixture
         .command_with(&[], &["host-sync", "run", "--dry-run", &config]);
     let log = text(&preview.stdout);
-    assert!(log.contains(&format!("PLAN restart {IDLE}")), "{log}");
+    assert!(log.contains(&format!("PLAN restart {ORDINARY}")), "{log}");
 }
 
 /// Without the host's setting an enabled spawner that is not ready still fails the run with its

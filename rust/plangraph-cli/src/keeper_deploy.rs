@@ -10,13 +10,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(unix)]
+mod migration;
+mod native;
+mod probes;
 mod registry;
+#[cfg(unix)]
+pub use migration::verify_migration_startup;
 mod startup;
 
 pub(crate) const KEEPER: &str = "plangraph-keeper.service";
 const STEP_LIMIT: Duration = Duration::from_secs(30);
-#[cfg(unix)]
-const MIGRATION_START_LIMIT: Duration = Duration::from_secs(180);
 // Full snapshots contain item descriptions and evidence as well as claim state.
 const SNAPSHOT_STDOUT_LIMIT: usize = 64 * 1024 * 1024;
 
@@ -99,13 +103,13 @@ impl Deploy {
         }
         let _lock = atomic::try_lock(&self.drop_in).map_err(|error| error.to_string())?;
         let saved = self.drop_in.with_extension("before-deploy");
+        let native = native::Native::new(self);
         if saved.try_exists().map_err(|error| error.to_string())? {
-            self.restore(&saved, true)?;
+            self.restore(&saved, &native, native.recorded()?.as_ref(), true)?;
             return Err(
                 "restored a Keeper deployment interrupted before smoke confirmation".into(),
             );
         }
-        self.require_tree(&self.previous_checkout)?;
         let python = || crate::base_fresh::python_command(None);
         if keeper_schema::at(&self.previous_checkout, "HEAD", &python)?
             != keeper_schema::at(&self.checkout, &revision, &python)?
@@ -114,13 +118,32 @@ impl Deploy {
         }
         let registry = registry::render(&self.checkout, &revision, landed.is_some())?;
         self.require_idle(&self.previous_checkout)?;
+        let previous_program = native.save()?;
+        let candidate_digest = if previous_program.is_some() {
+            Some(native.candidate()?)
+        } else {
+            self.require_tree(&self.previous_checkout)?;
+            None
+        };
         atomic::copy(&self.drop_in, &saved).map_err(|error| error.to_string())?;
         let mut restart_attempted = false;
         let result: Result<_, String> = (|| {
             self.publish_drop_in(registry.as_deref())?;
-            self.reload_checkout(&self.checkout)?;
+            if previous_program.is_some() {
+                native.clear_override()?;
+                ctl(&["daemon-reload"], "reload Keeper drop-in")?;
+                native.require_candidate_launcher()?;
+            } else {
+                self.reload_checkout(&self.checkout)?;
+            }
             self.require_idle(&self.previous_checkout)?;
             let previous = startup::invocation(STEP_LIMIT)?;
+            if let Some(program) = &previous_program {
+                program.verify()?;
+                if candidate_digest.as_deref() != Some(native.candidate()?.as_str()) {
+                    return Err("installed Keeper program changed before restart".into());
+                }
+            }
             restart_attempted = true;
             restart_keeper()?;
             let started = startup::invocation(STEP_LIMIT)?
@@ -129,15 +152,24 @@ impl Deploy {
             self.restart_spawner()?;
             self.smoke(Instant::now() + Duration::from_secs(60))?;
             startup::verify(&started, Instant::now() + STEP_LIMIT)?;
+            if let Some(digest) = &candidate_digest {
+                native::verify(digest)?;
+            }
             Ok(started)
         })();
         match result {
             Ok(invocation) => {
                 fs::remove_file(saved).map_err(|error| error.to_string())?;
+                native.complete(true)?;
                 eprintln!("KEEPER DEPLOY SMOKE ok");
                 Ok(invocation)
             }
-            Err(reason) => match self.restore(&saved, restart_attempted) {
+            Err(reason) => match self.restore(
+                &saved,
+                &native,
+                previous_program.as_ref(),
+                restart_attempted,
+            ) {
                 Ok(()) => Err(format!(
                     "{reason}; restored previous Keeper checkout and drop-in"
                 )),
@@ -161,14 +193,32 @@ impl Deploy {
     }
 
     /// Restore the previous configuration even if the candidate cannot serve requests.
-    fn restore(&self, saved: &Path, restart_attempted: bool) -> Result<(), String> {
+    fn restore(
+        &self,
+        saved: &Path,
+        native: &native::Native,
+        program: Option<&native::Previous>,
+        restart_attempted: bool,
+    ) -> Result<(), String> {
         atomic::copy(saved, &self.drop_in).map_err(|error| error.to_string())?;
-        self.reload_checkout(&self.previous_checkout)?;
+        if let Some(program) = program {
+            native.restore(program, restart_attempted)?;
+            ctl(&["daemon-reload"], "reload Keeper drop-in")?;
+            if restart_attempted {
+                native.require_rollback_launcher()?;
+            }
+        } else {
+            self.reload_checkout(&self.previous_checkout)?;
+        }
         if restart_attempted {
             restart_keeper()?;
+            if let Some(program) = program {
+                program.verify_rollback()?;
+            }
             self.restart_spawner()?;
         }
-        fs::remove_file(saved).map_err(|error| error.to_string())
+        fs::remove_file(saved).map_err(|error| error.to_string())?;
+        native.complete(false)
     }
 
     /// Reload the drop-in and verify which checkout the next start would use.
@@ -200,121 +250,6 @@ impl Deploy {
         if Path::new(directory.trim()).canonicalize().ok().as_ref() != Some(&expected) {
             return Err("Keeper unit does not name the expected deployment checkout".into());
         }
-        Ok(())
-    }
-
-    /// Require an all-project live read before restarting a Keeper that serves claims.
-    fn require_idle(&self, checkout: &Path) -> Result<(), String> {
-        let read = |verb| {
-            let mut command = Command::new(&self.client);
-            command.current_dir(checkout).args([
-                "keeper",
-                "--as",
-                &self.close_role,
-                verb,
-                "--json",
-            ]);
-            let step = format!("Keeper restart {verb}");
-            let output = if verb == "snapshot" {
-                host_command::capture_with_stdout_limit(
-                    &mut command,
-                    STEP_LIMIT,
-                    SNAPSHOT_STDOUT_LIMIT,
-                )
-            } else {
-                host_command::capture(&mut command, STEP_LIMIT)
-            };
-            let output = checked_output(output, &step)?;
-            // The snapshot CLI reports its offline fallback on stderr.
-            if !output.stderr.is_empty() {
-                return Err(format!("{step}: cannot verify a live response"));
-            }
-            serde_json::from_slice::<Value>(&output.stdout)
-                .map_err(|_| format!("{step}: invalid response"))
-        };
-        let identity = read("whoami")?;
-        if !matches!(identity["role"].as_str(), Some("router" | "system"))
-            || identity["projects"] != serde_json::json!([])
-        {
-            return Err("Keeper restart requires an unscoped router or system reader".into());
-        }
-        let snapshot = read("snapshot")?;
-        if !snapshot["head_seq"].is_u64() || snapshot.get("filter").is_some() {
-            return Err("Keeper restart requires a complete snapshot".into());
-        }
-        let items = snapshot["items"]
-            .as_array()
-            .ok_or("Keeper restart snapshot omitted items")?;
-        let now = chrono::Utc::now();
-        for item in items {
-            let state = item["state"]
-                .as_str()
-                .ok_or("Keeper restart snapshot omitted item state")?;
-            if state == "claimed"
-                && item["lease_until"]
-                    .as_str()
-                    .and_then(|lease| chrono::DateTime::parse_from_rfc3339(lease).ok())
-                    .is_none_or(|lease| lease > now)
-            {
-                return Err("Keeper restart held while there are live claims".into());
-            }
-        }
-        Ok(())
-    }
-
-    /// Exercise a real claim/release, the origin decisions source, and the dry-run Keeper route.
-    fn smoke(&self, deadline: Instant) -> Result<(), String> {
-        let client = |role: &str| {
-            let mut command = Command::new(&self.client);
-            command
-                .current_dir(&self.checkout)
-                .args(["keeper", "--as", role]);
-            command
-        };
-        let probe = |command: &mut Command, step| {
-            checked(
-                command,
-                deadline.saturating_duration_since(Instant::now()),
-                step,
-            )
-        };
-        probe(
-            client(&self.claim_role).args(["claim", &self.probe_item, "--lease", "2m"]),
-            "claim probe",
-        )?;
-        probe(
-            client(&self.claim_role).args(["release", &self.probe_item]),
-            "release probe",
-        )?;
-        let repo = self.decisions_repo.as_deref().unwrap_or(&self.checkout);
-        probe(
-            Command::new("git").current_dir(repo).args([
-                "fetch",
-                "--no-tags",
-                "origin",
-                "+refs/heads/main:refs/remotes/origin/main",
-            ]),
-            "fetch origin decisions",
-        )?;
-        let origin = format!("refs/remotes/origin/main:{}", self.decisions_path.display());
-        let decisions = probe(
-            Command::new("git")
-                .current_dir(repo)
-                .args(["cat-file", "blob", &origin]),
-            "read origin decisions",
-        )?;
-        if decisions.trim().is_empty() {
-            return Err("read origin decisions: empty document".into());
-        }
-        probe(
-            client(&self.close_role).args([
-                "close-merged",
-                &self.close_item,
-                &self.decision,
-                "--from-open",
-            ]),
-            "close_merged dry-run probe",
-        )?;
         Ok(())
     }
 }
@@ -362,75 +297,19 @@ pub(crate) fn run_landed(config: &Path, revision: &str) -> Result<String, String
     load(config)?.run(Some(revision))
 }
 
+/// A checked deployment remains pending until its smoke or rollback commits.
+#[cfg(target_os = "linux")]
+pub(crate) fn pending(config: &Path) -> Result<bool, String> {
+    load(config)?
+        .drop_in
+        .with_extension("before-deploy")
+        .try_exists()
+        .map_err(|error| error.to_string())
+}
+
 /// Read deployment inputs before contacting the user manager.
 fn load(config: &Path) -> Result<Deploy, String> {
     let file = fs::File::open(config)
         .map_err(|error| format!("Keeper deployment configuration: {error}"))?;
     serde_json::from_reader(file).map_err(|error| error.to_string())
-}
-
-/// Verify the new invocation's native startup signal after the protected migration.
-#[cfg(unix)]
-pub fn verify_migration_startup() -> Result<(), String> {
-    wait_for_migration_start(
-        Instant::now,
-        startup::invocation,
-        startup::verify,
-        std::thread::sleep,
-    )
-}
-
-/// Observe the original invocation and its startup record within one deadline.
-#[cfg(unix)]
-fn wait_for_migration_start(
-    now: impl Fn() -> Instant,
-    invocation: impl Fn(Duration) -> Result<Option<String>, String>,
-    verify: impl Fn(&str, Instant) -> Result<(), String>,
-    pause: impl Fn(Duration),
-) -> Result<(), String> {
-    let deadline = now() + MIGRATION_START_LIMIT;
-    let started = invocation(MIGRATION_START_LIMIT)?
-        .ok_or("Keeper migration startup did not report an invocation")?;
-    loop {
-        match verify(&started, deadline) {
-            Ok(()) => return Ok(()),
-            Err(reason) if now() >= deadline => return Err(reason),
-            Err(_) => {
-                if invocation(deadline.saturating_duration_since(now()))?.as_deref()
-                    != Some(started.as_str())
-                {
-                    return Err("Keeper invocation changed before migration startup smoke".into());
-                }
-                pause(Duration::from_millis(200).min(deadline.saturating_duration_since(now())));
-            }
-        }
-    }
-}
-
-#[cfg(all(test, unix))]
-mod migration_startup_tests {
-    use super::*;
-    use std::cell::Cell;
-
-    /// Accept a native startup record once a simulated minute has elapsed.
-    #[test]
-    fn migration_wait_accepts_startup_after_sixty_seconds() {
-        let started = Instant::now();
-        let elapsed = Cell::new(Duration::ZERO);
-        let result = wait_for_migration_start(
-            || started + elapsed.get(),
-            |_| Ok(Some("fixture-invocation".into())),
-            |invocation, _| {
-                assert_eq!(invocation, "fixture-invocation");
-                if elapsed.get() >= Duration::from_secs(60) {
-                    Ok(())
-                } else {
-                    Err("startup record pending".into())
-                }
-            },
-            |delay| elapsed.set(elapsed.get() + delay),
-        );
-        assert_eq!(result, Ok(()));
-        assert_eq!(elapsed.get(), Duration::from_secs(60));
-    }
 }

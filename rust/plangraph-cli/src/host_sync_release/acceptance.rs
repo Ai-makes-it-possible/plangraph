@@ -66,6 +66,16 @@ pub(super) fn tick(
         .map_err(|_| "release install lock is unavailable")?;
     lock.try_lock_shared()
         .map_err(|_| "release installation is changing")?;
+    #[cfg(target_os = "linux")]
+    {
+        let pending = super::live_services::pending(repo, home)?;
+        if !pending.is_empty() {
+            return Err(format!(
+                "installed, not live: {}",
+                pending.into_keys().collect::<Vec<_>>().join(", ")
+            ));
+        }
+    }
     let state = std::env::var_os("PLANGRAPH_SPAWN_STATE")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)

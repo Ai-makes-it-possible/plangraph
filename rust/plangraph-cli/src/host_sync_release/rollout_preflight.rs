@@ -73,6 +73,7 @@ impl Cycle<'_> {
         self.step = "bad-release";
         match fs::read_to_string(prefix.with_extension("bad")) {
             Ok(reason) if reason == markers::SCHEMA_HOLD => {
+                self.step = "schema";
                 return Err("fleet has held this Keeper schema change".into());
             }
             Ok(_) => {
@@ -97,6 +98,7 @@ impl Cycle<'_> {
             .try_exists()
             .map_err(|e| e.to_string())?
         {
+            self.step = "schema";
             return Err("fleet has held this Keeper schema change".into());
         }
         self.trace(

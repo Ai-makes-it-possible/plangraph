@@ -600,7 +600,11 @@ starting at midnight UTC the next day, or immediately if the date is missing or 
 An item can use the previous rule during shadow only when Keeper confirms that
 its current main tree has no acceptance file. An unavailable declaration lookup
 refuses that item, and Keeper continues preparing the other items in the request.
-An inconclusive search for older landings also refuses the affected item.
+An inconclusive search for older landings holds a code close. A verified owner
+decision remains usable when that search fails or the item has no registered
+repository. A direct default-branch commit carrying the item's trailer supplies
+landing evidence. Passing verdicts delivered through `write_receipt` and
+`replay` prepare the enclosed item's evidence before the Store writes.
 The watched state file carries shadow `would refuse` rows under `close_proof_shadow`.
 For watch incidents the Keeper service takes `PG_URL` and
 `PG_CLOSE_PROOF_INCIDENT_TOKEN_FILE` from its optional `close-proof-incident.env`.

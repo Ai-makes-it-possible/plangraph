@@ -31,6 +31,16 @@ impl Catalog {
             }) else {
                 continue;
             };
+            if let Some(units) = receipt["installed_not_live"]
+                .as_object()
+                .filter(|units| !units.is_empty())
+            {
+                p.inactive_installs.push(format!(
+                    "installed, not live on {host}: {}",
+                    units.keys().cloned().collect::<Vec<_>>().join(", ")
+                ));
+                continue;
+            }
             let activation = if local == Some(host) {
                 let Some(identity) = release::acceptance_receipt(repository, host, receipt) else {
                     continue;
@@ -175,6 +185,40 @@ fn close_proof_regression_remote_install_receipt() {
         )
         .unwrap();
     assert!(prepared.proofs.current_installs.contains("node-b"));
+    let receipt = catalog
+        .receipts
+        .get_mut("node-b")
+        .unwrap()
+        .as_mut()
+        .unwrap();
+    receipt["installed_not_live"] = json!({"plangraph-keeper.service": "runs a deleted plangraph"});
+    let mut stale = catalog.prepare(prepared.row.clone(), None, Ok(None), BTreeSet::new(), true);
+    stale.proofs.required_installs.insert("node-b".into());
+    catalog
+        .live(
+            &mut stale,
+            "fixture:CASE",
+            ("fixture/repo", revision, 0, Some(7200)),
+            &source,
+        )
+        .unwrap();
+    let decision = Item {
+        key: "fixture:CASE",
+        kind: "question",
+        done: "",
+        evidence_kinds: &["decision".into()],
+    };
+    assert!(!stale.proofs.current_installs.contains("node-b"));
+    assert!(matches!(
+        stale.disposition(&decision, true, Some(Utc::now() + chrono::Duration::days(1)), Utc::now()),
+        crate::close_proof::Disposition::Refuse(reason) if reason.to_string().contains("installed, not live")
+    ));
+    catalog
+        .receipts
+        .get_mut("node-b")
+        .unwrap()
+        .as_mut()
+        .unwrap()["installed_not_live"] = json!({});
 
     let plan = Acceptance::parse("CASE", br#"
 key = "fixture:CASE"

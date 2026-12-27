@@ -112,8 +112,10 @@ fn collect(registry: &HostRegistry, deadline: Instant) -> BTreeMap<&str, Option<
                 report[key] = json!(current);
             }
         }
-        if result["unit_health"].is_object() {
-            report["unit_health"] = result["unit_health"].clone();
+        for key in ["unit_health", "installed_not_live"] {
+            if result[key].is_object() {
+                report[key] = result[key].clone();
+            }
         }
         Some(report)
     })

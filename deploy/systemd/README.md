@@ -338,11 +338,11 @@ an operator investigates a missing drive or an environment mismatch.
 
 #### Installed is what runs
 
-Only a host whose `host-sync.env` sets `PLANGRAPH_RESTART_STALE_SERVICES=1`
-restarts a service because its executable was replaced, and replaces a
-hand-started spawner unit. Every other host lists such a service without failing
-for it or recording it; `host-sync run --dry-run` there still shows what the
-setting would restart. On every host the spawner is checked for readiness and an
+Set `PLANGRAPH_RESTART_STALE_SERVICES=1` in `host-sync.env` to renew idle
+services on replaced executables, including `plangraph-state-shadow@*.service`,
+and to replace a hand-started spawner unit. With renewal off, host-sync reports
+replaced executables. Dry runs show the ordinary restarts available with the
+setting enabled. On every host the spawner is checked for readiness and an
 interrupted replacement of its unit is finished. Without the setting, one spawner
 fault is listed and is no failure: a daemon whose only fault is that it runs a
 replaced program, under that program's own version. A spawner whose
@@ -369,7 +369,10 @@ on a host with the setting through the apply step of
   fails with all of them. The result is written while the rollout lock is held.
   A spawner whose enablement cannot be read keeps its first sighting, also when
   it runs and answers ready.
-- `plangraph-keeper.service` is never restarted here; it is only reported.
+- Keeper renewal uses the absolute `keeper_renewal` deploy config path in
+  `host-sync.json`. The setting defaults to off. Host-sync uses
+  `plangraph keeper-restart --deploy CONFIG` for a stale Keeper and stops the
+  renewal pass on refusal or rollback, preserving the command's message.
 - Oneshot services are not listed: their next start reads the new file.
   System-scope units are out of reach of the user timer.
 
@@ -377,12 +380,12 @@ The first rollout of this behaviour still runs in the old program; the next
 timer run does the readiness check and, with the setting, the restarts.
 
 Each service left on a replaced file is printed as `installed, not live: <unit>`.
-On a host with the setting its first sighting is kept in
-`~/.local/state/plangraph/installed-not-live.json`, and after 60 minutes the run
-fails. `host-sync run --dry-run` lists the same without restarting or recording.
-A failing run holds one `installed-not-live` finding open until a passing run
-closes it. On a host, `readlink /proc/<MainPID>/exe` shows the file a service
-runs.
+Keeper and the state-shadow instances keep their first sighting in
+`~/.local/state/plangraph/installed-not-live.json` even with renewal off.
+More than 30 minutes in that state opens one host incident. Other services
+retain their 60-minute deadline with ordinary renewal enabled. A verified
+recovery clears the incident. Dry runs report without persisting sightings.
+The fleet receipt carries the live process observation used by the close gate.
 
 `pg-spawnd-serve.service` is also checked for readiness on every run, also while
 its restart waits for the daemon to be idle. A spawner enabled with or without

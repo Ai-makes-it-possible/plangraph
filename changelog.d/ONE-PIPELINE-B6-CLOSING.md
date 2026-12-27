@@ -6,3 +6,5 @@
 - Verify running service executables against the installed release before counting their receipts.
 - Use the longest watch across an item's landings, refuse unknown acceptance lookups during shadow, reuse CI reports, and attest declared service launchers by process start time.
 - List Keeper's optional close-proof incident environment file in the release inventory.
+- Add opt-in checked Keeper renewal with native executable rollback, hold close while Keeper or a state-shadow instance is installed but not live, and raise one host incident after 30 minutes.
+- Prepare outbox verdicts, recognize direct landings, accept verified owner decisions without a project repository, and preserve valid automatic close proofs across the pending-probe note.

@@ -126,6 +126,15 @@ fn readback_with(
     let activation = matches!(scope, Readback::Artifacts)
         .then(|| super::rollout::observed_activation(repo, home, receipt.activated_head()))
         .flatten();
+    let installed_not_live = matches!(scope, Readback::Artifacts).then(|| {
+        #[cfg(target_os = "linux")]
+        {
+            super::live_services::pending(repo, home)
+                .unwrap_or_else(|reason| BTreeMap::from([("systemd".into(), reason)]))
+        }
+        #[cfg(not(target_os = "linux"))]
+        BTreeMap::<String, String>::new()
+    });
     Ok(serde_json::json!({
         "status": "current",
         "schema": 1,
@@ -139,6 +148,7 @@ fn readback_with(
         "process_reader_artifact_current": process_reader_artifact_current,
         "units": receipt.units,
         "unit_health": unit_health,
+        "installed_not_live": installed_not_live,
         "controller": controller,
         "binaries": receipt.binaries.into_iter().map(|(name, artifact)| (name, artifact.sha256)).collect::<BTreeMap<_, _>>(),
     }))

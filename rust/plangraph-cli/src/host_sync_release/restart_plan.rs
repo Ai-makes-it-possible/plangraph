@@ -43,7 +43,11 @@ trait Restarter {
 struct SystemctlUser;
 
 impl Restarter for SystemctlUser {
+    /// Keep Keeper out of ordinary restart plans, including supplied inventories.
     fn restart(&mut self, unit: &str) -> Result<(), String> {
+        if unit == crate::keeper_deploy::KEEPER {
+            return Err("Keeper requires plangraph keeper-restart --deploy CONFIG".into());
+        }
         let output = std::process::Command::new("systemctl")
             .args(["--user", "restart", "--", unit])
             .output()
@@ -143,6 +147,9 @@ fn plan(
             Ok(checkout) if checkout != repo => "refuse_checkout",
             Ok(_) if process.started_at_ms > installed_at_ms => "keep",
             Ok(_) if process.started_at_ms == installed_at_ms => "hold_ambiguous_start",
+            Ok(_) if process.unit.as_deref() == Some(crate::keeper_deploy::KEEPER) => {
+                "hold_checked_keeper_deploy"
+            }
             Ok(_) => work_action(&process.active_runs),
         };
         rows.push(PlanRow {

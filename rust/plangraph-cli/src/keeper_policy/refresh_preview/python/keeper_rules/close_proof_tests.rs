@@ -8,6 +8,9 @@ use crate::keeper_policy::refresh_preview::daemon::test_support::{
 mod incident_test;
 #[path = "close_proof_shadow_test.rs"]
 mod shadow_test;
+#[cfg(target_os = "linux")]
+#[path = "close_proof_write_tests.rs"]
+mod write_tests;
 
 #[test]
 fn direct_review_write_refuses_missing_close_proof() {

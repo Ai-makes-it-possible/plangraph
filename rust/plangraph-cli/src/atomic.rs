@@ -172,22 +172,21 @@ pub(crate) fn publish_executable_with(
 ) -> io::Result<()> {
     replace_with(path, |file| {
         write(file)?;
-        #[cfg(unix)]
-        {
-            set_executable(file)
-        }
-        #[cfg(not(unix))]
-        {
-            Ok(())
-        }
+        set_executable(file)
     })
 }
 
 /// Set the executable mode on a staged file before publication.
 #[cfg(unix)]
-fn set_executable(file: &File) -> io::Result<()> {
+pub(crate) fn set_executable(file: &File) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     file.set_permissions(fs::Permissions::from_mode(0o755))
+}
+
+/// Leave permissions unchanged on platforms without Unix executable modes.
+#[cfg(not(unix))]
+pub(crate) fn set_executable(_file: &File) -> io::Result<()> {
+    Ok(())
 }
 
 fn write_with(

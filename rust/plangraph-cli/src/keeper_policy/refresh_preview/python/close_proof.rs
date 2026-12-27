@@ -1,4 +1,5 @@
 //! Route every Keeper close through the native proof gate at the existing Store write boundary.
+mod landings;
 mod output;
 mod request;
 use super::super::close_proof::{publish, Catalog, Prepared, Publication};
@@ -71,6 +72,7 @@ pub(super) fn bind(py: &Python, store: &Object<'_>) -> Result<()> {
         ("close_on_decision", &DECISION),
         ("_close_on_decision", &DECISION),
         ("answer", &DECISION),
+        ("_merged_auto_proofs", &landings::MERGED),
     ] {
         py.bind_method(store, name, hook)?;
     }

@@ -42,6 +42,12 @@ pub(crate) use cli::run_acceptance;
 pub(super) use markers::observed_activation;
 pub(crate) use release_acceptance::{acceptance_receipt, AcceptanceReceipt};
 
+/// Read an opted-in Keeper deployment only from the current host's rollout policy.
+#[cfg(target_os = "linux")]
+pub(super) fn renewal_config(home: &Path) -> Option<PathBuf> {
+    cli::configured_rollout(home).ok()?.keeper_renewal
+}
+
 #[path = "rollout_config.rs"]
 mod config;
 pub(super) use config::check_mirrors;

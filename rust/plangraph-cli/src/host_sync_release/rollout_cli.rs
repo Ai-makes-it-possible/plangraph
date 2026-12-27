@@ -203,21 +203,30 @@ fn run_cycle(
             1
         }
     };
-    code.max(cycle.sweep_services())
+    code.max(cycle.sweep_services(code == 0 || cycle.step != "schema"))
 }
 
 impl Cycle<'_> {
     /// Check what runs, also after a run that installed nothing. Every host lists replaced files,
     /// finishes an interrupted spawner switch and checks the spawner; only one that opts in restarts
     /// what runs a replaced file.
-    fn sweep_services(&mut self) -> i32 {
+    fn sweep_services(&mut self, _allow_renewal: bool) -> i32 {
         #[cfg(target_os = "linux")]
         let opted_in = std::env::var("PLANGRAPH_RESTART_STALE_SERVICES").is_ok_and(|v| v == "1");
         #[cfg(target_os = "linux")]
         if self.config.validate().is_ok() {
             let sweep = |dry_run| {
                 let (repo, host) = (&self.config.repo, &self.config.host);
-                super::super::live_services::sweep(repo, self.home, host, dry_run, opted_in)
+                super::super::live_services::sweep(
+                    repo,
+                    self.home,
+                    host,
+                    dry_run,
+                    opted_in,
+                    self.config.keeper_renewal.as_deref(),
+                    _allow_renewal,
+                )
+                .map(Some)
             };
             // A dry run only reads, so it takes no lock.
             let mut _held = None;
@@ -227,7 +236,7 @@ impl Cycle<'_> {
                 let state = super::super::state_path(self.home);
                 match self.lock(&state, "host-rollout") {
                     // Another rollout on this host sweeps when it ends.
-                    Ok((false, _)) => Ok(false),
+                    Ok((false, _)) => Ok(None),
                     Ok((true, lock)) => {
                         // Held until the result is written, so an older one cannot follow it.
                         _held = lock;
@@ -237,11 +246,18 @@ impl Cycle<'_> {
                 }
             };
             match swept {
-                Ok(checked) => {
-                    if checked && !self.dry_run {
-                        self.installed_live(None);
+                Ok(Some(report)) => {
+                    if report.checked && !self.dry_run {
+                        self.installed_live(report.incident.as_deref());
+                    }
+                    if let Some(error) = report.error {
+                        if self.dry_run || report.incident.as_ref() != Some(&error) {
+                            eprintln!("FAIL host-sync installed-not-live: {error}");
+                        }
+                        return 1;
                     }
                 }
+                Ok(None) => {}
                 Err(error) => {
                     if self.dry_run {
                         eprintln!("FAIL dry-run installed-not-live: {error}");

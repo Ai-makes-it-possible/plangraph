@@ -34,6 +34,11 @@ item, reads the origin decisions document, and asks Keeper to preview
 pass, the smoke step has 30 seconds to check the user journal for
 `keeper: native merge refresh installed` and verify the invocation is still current.
 A missing record fails with `keeper_native_refresh_missing`.
-A failed step restores the previous drop-in and restarts the previous
-checkout even when the candidate is unavailable or the probe still holds its lease.
+A failed step restores the previous drop-in and restarts the previous deployment
+even when the candidate is unavailable or the probe still holds its lease.
+For the fixed native launcher, the deploy saves the running executable from
+`/proc/<MainPID>/exe`, verifies its digest, and retains its actual arguments.
+Rollback installs an override in the Keeper drop-in directory and verifies the
+restored process against the saved digest. A successful later deploy removes
+the rollback override and its saved executable.
 A schema change requires the protected migration command.

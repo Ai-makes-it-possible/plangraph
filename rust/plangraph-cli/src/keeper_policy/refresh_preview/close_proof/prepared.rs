@@ -56,6 +56,7 @@ pub(in super::super) struct Prepared {
     preparation_error: Option<String>,
     landing_lookup_failed: bool,
     merge_commits: BTreeSet<String>,
+    inactive_installs: Vec<String>,
     install: Option<ChainRecord<Install>>,
     checked_landings: Vec<(Landing, Option<ChainRecord<Vote>>)>,
     receipt: Option<AcceptanceReceipt>,
@@ -144,6 +145,7 @@ impl Catalog {
             preparation_error: None,
             landing_lookup_failed: fallback.is_err(),
             merge_commits: BTreeSet::new(),
+            inactive_installs: Vec::new(),
         };
         if let Err(reason) = self.fill(&mut prepared, repo, fallback, named_hosts) {
             if prepared.main.is_none() {
@@ -173,7 +175,14 @@ impl Catalog {
             done: row["done_criteria"].as_str().unwrap_or_default(),
             evidence_kinds: &declared,
         };
-        let repo = repo.ok_or("item repository is unavailable")?;
+        let owner_decision = p.proofs.verified_decision && item.accepts_decision();
+        let Some(repo) = repo else {
+            if owner_decision {
+                p.plan = Ok(None);
+                return Ok(());
+            }
+            return Err("item repository is unavailable".into());
+        };
         let source = Source {
             repo,
             deadline: Instant::now() + Duration::from_secs(12),
@@ -210,7 +219,11 @@ impl Catalog {
                 }
             }
         }
-        self.prepare_merges(p, &item, &source, main, fallback?.as_ref())
+        let fallback = match fallback {
+            Err(_) if owner_decision => None,
+            other => other?,
+        };
+        self.prepare_merges(p, &item, &source, main, fallback.as_ref())
     }
 }
 
@@ -236,6 +249,7 @@ impl Prepared {
             preparation_error: None,
             landing_lookup_failed: false,
             merge_commits: BTreeSet::new(),
+            inactive_installs: Vec::new(),
             receipt: None,
             main: None,
         }
@@ -267,19 +281,29 @@ impl Prepared {
                 "item, release receipt or chain evidence changed during close".into(),
             ]));
         }
+        if !self.inactive_installs.is_empty() {
+            return Disposition::Refuse(Refusal(self.inactive_installs.clone()));
+        }
         let plan = match &self.plan {
             Ok(plan) => plan.as_ref(),
             Err(reason) => return Disposition::Refuse(Refusal(vec![reason.clone()])),
         };
+        let shadow_until = shadow_until.filter(|_| self.allows_shadow());
         let Some(error) = &self.preparation_error else {
             return self.proofs.close_proof(item, plan, shadow_until, now);
         };
-        let reason = self
-            .proofs
-            .decide(item, plan)
+        let decision = self.proofs.decide(item, plan);
+        if decision.is_ok()
+            && self.proofs.verified_decision
+            && item.accepts_decision()
+            && plan.is_none()
+        {
+            return Disposition::Admit;
+        }
+        let reason = decision
             .err()
             .unwrap_or_else(|| Refusal(vec![error.clone()]));
-        if self.allows_shadow() && shadow_until.is_some_and(|until| now < until) {
+        if shadow_until.is_some_and(|until| now < until) {
             Disposition::WouldRefuse(reason)
         } else {
             Disposition::Refuse(reason)
@@ -289,17 +313,28 @@ impl Prepared {
     /// Allow shadow only for a current tree without a declaration and a conclusive landing lookup.
     pub fn allows_shadow(&self) -> bool {
         !self.landing_lookup_failed
+            && self.inactive_installs.is_empty()
             && matches!(self.plan, Ok(None))
             && self.main.as_ref().is_some_and(MainPin::current)
     }
 
     /// Compare exact records and the local activation again without running a command.
     pub fn current(&self, row: &Value) -> bool {
-        self.row.as_object().is_some_and(|original| {
-            original
-                .iter()
-                .all(|(key, value)| row.get(key) == Some(value))
-        }) && self.main.as_ref().is_none_or(MainPin::current)
+        [
+            "key",
+            "project",
+            "kind",
+            "done_criteria",
+            "evidence_kinds",
+            "review_tier",
+            "state",
+            "epoch",
+            "round",
+        ]
+        .into_iter()
+        .all(|key| self.row[key] == row[key])
+            && proof_directives(&self.row).eq(proof_directives(row))
+            && self.main.as_ref().is_none_or(MainPin::current)
             && self.receipt.as_ref().is_none_or(AcceptanceReceipt::current)
             && self.checked_landings.iter().all(|(landing, vote)| {
                 let writer = &landing.common.writer_run_id;
@@ -315,6 +350,21 @@ impl Prepared {
                 .is_ok_and(|current| current == self.install)
             })
     }
+}
+
+/// Only deployment and repository directives in free text participate in proof.
+fn proof_directives(row: &Value) -> impl Iterator<Item = &str> {
+    ["description", "note"]
+        .into_iter()
+        .filter_map(|field| row[field].as_str())
+        .flat_map(str::lines)
+        .filter(|line| {
+            let line = line.trim_start();
+            line.starts_with("Merge-Repo:")
+                || line
+                    .get(..13)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case("Deploy-Hosts:"))
+        })
 }
 
 fn optional<T: pg_worker_core::run::chain_record::Step>(
