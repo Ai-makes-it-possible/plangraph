@@ -704,8 +704,7 @@ def remote_spawn(name, host, card, prompt, options, *, automatic=False, checkout
         remote, body = invocation(host, command, steps, **(plan or {}))
         if body is not None:
             kwargs['input'] = body if binary else body.decode('utf-8')
-        if batch and steps and ('receipt' in steps[0] or (plan or {}).get('keep_going')):
-            return subprocess.run([__import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'lane-admit', '--forward'], input=json.dumps(dict(alias=alias, command=remote, body=kwargs.get('input'), step=steps[0])), capture_output=True, **encoding)
+        if batch and steps and ('receipt' in steps[0] or (plan or {}).get('keep_going')): return subprocess.run([__import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'lane-admit', '--forward'], input=json.dumps(dict(alias=alias, command=remote, body=kwargs.get('input'), step=steps[0])), capture_output=True, **encoding)
         return subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5',
                                '--', alias, remote], capture_output=True,
                               timeout=165, **encoding, **kwargs)
@@ -987,7 +986,7 @@ async def native_spawn(self, card, options):
         profile = dict(profile, orchestration_only=True)
     places = local_writer_places(profile)
     if batch:
-        launched = await asyncio.to_thread(subprocess.run, [binary, 'lane-admit', '--state', str(self.state)], input=json.dumps(dict(card=card, prompt=options.get('prompt', ''), launch=dict(record=record, profile=profile, places=places, cargo_build=CARGO_BUILD.get(), start=True, starter_pid=os.getpid(), wait_seconds=options.get('wait_seconds'), admission_until=time.time() + ADMISSION_TIMEOUT - (time.monotonic() - (time.monotonic() if options.get('_writer_queue') else ADMISSION_STARTED.get() or time.monotonic()))))), capture_output=True, text=True, encoding='utf-8', errors='replace', env=cargo_child_env(os.environ))
+        launched = await asyncio.to_thread(subprocess.run, [binary, 'lane-admit', '--state', str(self.state)], input=json.dumps(dict(card=card, prompt=options.get('prompt', ''), launch=dict(record=record, profile=profile, places=places, cargo_build=CARGO_BUILD.get(), start=True, starter_pid=os.getpid(), wait_seconds=options.get('wait_seconds'), admission_until=ADMISSION_TIMEOUT + (time.monotonic() if options.get('_writer_queue') else ADMISSION_STARTED.get() or time.monotonic())))), capture_output=True, text=True, encoding='utf-8', errors='replace', env=cargo_child_env(os.environ))
         if launched.returncode: raise (WriterPlaceUnavailable if launched.returncode == 3 else SpawnRefused)(launched.stderr.strip())
         return record if (record := json.loads(launched.stdout)['registration'][0]) and options.get('wait_seconds') is not None else await self.wait(record['run_id'])
     # The target's run records are authoritative. Readiness is only a placement hint.

@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use std::{
     env,
     path::Path,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 #[cfg(target_os = "linux")]
@@ -46,15 +46,19 @@ pub(super) fn register(
     let remaining = if forwarded {
         let budget = env::var(super::forward::UNTIL).map_err(|_| ADMISSION_TIMEOUT)?;
         super::forward::target_remaining(&budget).ok_or(ADMISSION_TIMEOUT)?
-    } else if let Some(until) = request["admission_until"].as_f64() {
-        // The local Python parent supplied this timestamp on this host's clock.
-        let wall = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        let local = (until - wall.as_secs_f64()).clamp(0.0, 180.0);
-        Duration::from_secs_f64(local).saturating_sub(Duration::from_secs(15))
     } else {
-        BATCH_REGISTRATION_LIMIT
+        #[cfg(target_os = "linux")]
+        {
+            let until = request["admission_until"]
+                .as_f64()
+                .ok_or(ADMISSION_TIMEOUT)?;
+            let monotonic = Duration::from_nanos(monotonic_nanos()?).as_secs_f64();
+            super::forward::seconds(until - monotonic)
+                .ok_or(ADMISSION_TIMEOUT)?
+                .saturating_sub(Duration::from_secs(15))
+        }
+        #[cfg(not(target_os = "linux"))]
+        return Err(ADMISSION_TIMEOUT.into());
     }
     .min(BATCH_REGISTRATION_LIMIT);
     let work = remaining
@@ -417,7 +421,7 @@ fn boot_id() -> Result<String, String> {
 
 /// Sample the Linux monotonic clock shared by the launcher and its supervisor.
 #[cfg(target_os = "linux")]
-fn monotonic_nanos() -> Result<u64, String> {
+pub(super) fn monotonic_nanos() -> Result<u64, String> {
     let mut time = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,

@@ -557,6 +557,7 @@ def admit(service, options, *, card=None, preview=False):
                     # A matching source cwd has served its purpose. The worker uses its registered repo.
                     forwarded = dict(forwarded, review_workspace=True)
                     forwarded.pop('cwd', None)
+                if queued is not None: overflow.ADMISSION_STARTED.set(time.monotonic())
                 result = overflow.remote_spawn(name, target, forwarded,
                                                options.get('prompt', ''), flags, automatic=True,
                                                **({'checkout_head': checkout_head} if checkout_head else {}))

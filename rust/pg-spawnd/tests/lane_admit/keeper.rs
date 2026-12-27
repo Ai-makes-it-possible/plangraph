@@ -161,7 +161,7 @@ esac
         let request = json!({"prompt":format!("Plan item: demo:{item}"),
             "card":{"repo":repo.path(),"batch_id":batch,"push_ref":format!("refs/heads/lane/{batch}"),
                 "batch_steps":{"repo":"fixture/repo","base":base,"origin":origin}},
-            "launch":{"places":1,"record":{"run_id":run,"run_kind":"native-codex",
+            "launch":{"places":1,"admission_until":super::local_cutoff(180.0),"record":{"run_id":run,"run_kind":"native-codex",
                 "role":"implement","status":"running","repo":repo.path()}}});
         lane_request_with(state.path(), request, |cmd| {
             cmd.env("PATH", &paths)

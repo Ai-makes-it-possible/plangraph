@@ -262,7 +262,7 @@ fn run_owner_wait_follows_a_remote_only_child() {
         let root = tempfile::tempdir().unwrap();
         pg_worker_core::executable_test_support::write_executable(
             root.path().join("ssh"),
-            "#!/bin/sh\ncase \"$7\" in cat\\ *) printf '%s\\n' '00000000-0000-0000-0000-000000000000' '123.45 0.00'; exit 0;; esac\nexit 255\n",
+            "#!/bin/sh\ncase \"$7\" in 'pg-spawnd lane-admit --clock') printf '%s\\n' '00000000-0000-0000-0000-000000000000' '123.45 0.00'; exit 0;; esac\nexit 255\n",
         );
         let path = std::env::var_os("PATH").unwrap_or_default();
         let path = std::env::join_paths(
@@ -298,9 +298,11 @@ fn run_owner_wait_follows_a_remote_only_child() {
     let text = String::from_utf8(result).unwrap();
     let mut record: Value = serde_json::from_str(text.lines().nth(1).unwrap()).unwrap();
     assert_eq!(record["status"], "unknown", "{record}");
+    assert!(
+        record["started"].as_f64().is_some_and(|start| start > 2.0),
+        "{record}"
+    );
     let fields = record.as_object_mut().unwrap();
-    // Apply the origin's defaults exactly as the dispatch path does after a lost SSH reply.
-    fields.entry("started").or_insert(json!(70));
     fields.insert("host".into(), json!("fixture-owner"));
     fields.insert("role".into(), json!("implement"));
     fields.insert("overflow_remote".into(), json!(true));

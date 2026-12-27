@@ -32,14 +32,22 @@ probe. A replay returns the existing run. A fresh registration checks lanes
 and acquires the claim under the batch lock, then counts places and publishes
 the private supervisor request and run record under the host lock.
 The detached caller shares its 180-second admission window with the registration.
+When a queued request is placed remotely, its window starts anew as forwarding
+begins. Requests forwarded without queuing keep their original start time.
+For a local launch, `launch.admission_until` is required and is expressed in
+seconds on the host's `CLOCK_MONOTONIC` clock. The cutoff must fall within the
+next 180 seconds.
 Git and Keeper calls stop early enough to replay and return a late grant. The
 final SSH hop carries the remaining seconds, a target uptime sample, and a run ID.
-Programs that read `PG_SPAWND_BATCH_ADAPTER_UNTIL` on the target require
-`boot-id:uptime-seconds:remaining-seconds` and refuse unreadable values, while
-programs without this admission step ignore the variable and admit as usual.
+The relay samples the target with `pg-spawnd lane-admit --clock`. The command
+prints the boot ID and uptime in seconds on two lines. A failed or unreadable
+probe produces a finished receipt on the dispatcher before any launch is sent.
+The target reads `PG_SPAWND_BATCH_ADAPTER_UNTIL` as
+`boot-id:uptime-seconds:remaining-seconds` and refuses unreadable values.
 The target checks its boot identity and counts the time spent opening the final
-SSH channel against the budget. If the reply is lost, the origin returns the run ID
-and obtains the start time from the target with the run's state.
+SSH channel against the budget. If the reply is lost, the origin records when it
+sent the launch and returns the run ID. The target's record supplies the writer's
+actual start time when the origin adopts it.
 The private request carries the state selected by `--state`.
 After publication, the receipt identifies the durable run while the supervisor
 prepares the checkout.

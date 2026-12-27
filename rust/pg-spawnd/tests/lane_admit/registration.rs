@@ -109,7 +109,7 @@ with inbox_lock(pathlib.Path(sys.argv[1]) / 'native-writer-admission'):
         admission.stdin.take().unwrap(),
         "{}",
         json!({"card":{"repo":repo.path(),"push_ref":"refs/heads/lane/locked","batch_steps":batch},
-            "prompt":"Plan item: demo:ONE","launch":{"record":{"run_id":"run-locked"},"places":0}})
+            "prompt":"Plan item: demo:ONE","launch":{"record":{"run_id":"run-locked"},"places":0,"admission_until":super::local_cutoff(180.0)}})
     )
     .unwrap();
     std::thread::sleep(Duration::from_millis(300));
@@ -191,7 +191,7 @@ fn batch_registration_times_out_a_hanging_git_read() {
         "{}",
         json!({"card":{"repo":repo.path(),"batch_steps":{}},"prompt":"Plan item: demo:ONE",
         "launch":{"record":{"run_id":"run-timeout"},"places":1,
-            "admission_until":pg_worker_core::run::finalize::now()+65.0}})
+            "admission_until":super::local_cutoff(65.0)}})
     )
     .unwrap();
     std::io::Seek::rewind(&mut input).unwrap();
@@ -234,14 +234,14 @@ fn forwarded_batch_uses_the_target_monotonic_budget() {
         let wall = pg_worker_core::run::finalize::now() + f64::from(skew);
         let target = json!({"card":{"repo":repo.path(),"batch_steps":batch,
             "push_ref":"refs/heads/lane/skew"},"prompt":"Plan item: demo:SKEW",
-            "launch":{"start":true,"starter_pid":314159,"places":1,"admission_until":wall+65.0,
+            "launch":{"start":true,"starter_pid":314159,"places":1,"admission_until":0,
             "record":{"run_id":"run-forwarded","run_kind":"native-codex","role":"implement",
                 "status":"running","repo":repo.path(),"started":wall}}});
         write_script(
             state,
             "ssh",
             r#"#!/bin/sh
-case "$7" in cat\ *) exec sh -c "$7";; esac
+case "$7" in 'pg-spawnd lane-admit --clock') exec "$FIXTURE_SPAWND" lane-admit --clock;; esac
 test "$FIXTURE_SLOW" = 0 || sleep 2
 touch "$PG_TOKEN_FILE.connected"
 exec sh -c "$7"
@@ -357,7 +357,7 @@ fn probe_forwarded_budget(budget: &str, probe: &str) -> (Value, bool, Duration) 
     pg_worker_core::executable_test_support::write_script(
         state.path(),
         "ssh",
-        &format!("#!/bin/sh\ncase \"$7\" in\ncat\\ *) touch \"$PG_TOKEN_FILE.probed\"; {probe};;\n*) touch \"$PG_TOKEN_FILE.launched\";;\nesac\n"),
+        &format!("#!/bin/sh\ncase \"$7\" in\n'pg-spawnd lane-admit --clock') touch \"$PG_TOKEN_FILE.probed\"; {probe};;\n*) touch \"$PG_TOKEN_FILE.launched\";;\nesac\n"),
     );
     let request = json!({"alias":"fixture",
         "command":format!("PG_SPAWND_BATCH_ADAPTER_UNTIL={budget} fixture-launch"),
@@ -472,7 +472,7 @@ fn start_true_hands_off_or_returns_the_stored_rollback() {
         let request = json!({
             "card":{"repo":repo.path(),"push_ref":format!("refs/heads/lane/{}", item.split_once(':').unwrap().1),"batch_steps":batch},
             "prompt":format!("Plan item: {item}"),
-            "launch":{"start":true,"starter_pid":std::process::id(),"places":3,
+            "launch":{"start":true,"starter_pid":std::process::id(),"places":3,"admission_until":super::local_cutoff(180.0),
                 "profile":{"project_writer_places":{"demo":1}},
                 "record":{"run_id":id,"run_kind":"native-codex","role":"implement",
                     "status":"running","repo":repo.path(),"started":pg_worker_core::run::finalize::now()}},
@@ -828,7 +828,7 @@ printf '%s' '{"batch_exception":{"reason":"owner_incident","decision_id":"D-9"},
             state.path(),
             json!({"prompt":prompt,"card":{"repo":repo.path(),"batch_exception":exception,"lane_admitted":marker,
                 "push_ref":"refs/heads/lane/incident","batch_steps":batch},
-            "launch":{"places":1,"record":{"run_id":run,"run_kind":"native-codex","role":"implement","status":"running"}}}),
+            "launch":{"places":1,"admission_until":super::local_cutoff(180.0),"record":{"run_id":run,"run_kind":"native-codex","role":"implement","status":"running"}}}),
             |command| {
                 keeper_environment(command, state.path(), "demo:INCIDENT");
             },
@@ -859,7 +859,7 @@ fn owner_incident_timeout_leaves_no_writer_or_claim() {
         state,
         json!({"prompt":"Plan item: demo:INCIDENT","card":{"repo":repo.path(),
             "batch_exception":{"reason":"owner_incident","decision_id":"D-9"},"batch_steps":batch,
-            "push_ref":"refs/heads/lane/incident"},"launch":{"places":1,"admission_until":pg_worker_core::run::finalize::now()+63.0,
+            "push_ref":"refs/heads/lane/incident"},"launch":{"places":1,"admission_until":super::local_cutoff(63.0),
             "record":{"run_id":"run-incident","run_kind":"native-codex","role":"implement","status":"running"}}}),
         |command| keeper_environment(command, state, "demo:INCIDENT"),
     )

@@ -121,22 +121,32 @@ fn startup_abort_reaps_child_when_admission_lock_times_out() {
     assert!(!path.with_file_name("batch-brief.md").exists());
 }
 
-/// An exhausted caller budget must refuse before checking lanes or writing a claim.
+/// Missing, invalid or exhausted caller budgets refuse before checking lanes or writing a claim.
 #[test]
 fn registration_rejects_an_elapsed_caller_deadline() {
     let state = tempfile::tempdir().unwrap();
-    let request = json!({
+    let mut request = json!({
         "record":{"run_id":"run-expired"},
         "prompt":"Plan item: demo:ONE",
         "card":{"batch_steps":{}},
-        "admission_until":1,
     });
-    let args = serde_json::from_value(request.clone()).unwrap();
-    let error = register(state.path(), &request, &args, |_, _, _| {
-        panic!("expired admission reached the lane guard")
-    })
-    .unwrap_err();
-    assert_eq!(error, ADMISSION_TIMEOUT);
+    let far_future = Duration::from_nanos(monotonic_nanos().unwrap()).as_secs_f64() + 190.0;
+    for cutoff in [
+        None,
+        Some(json!("unreadable")),
+        Some(json!(0)),
+        Some(json!(far_future)),
+    ] {
+        if let Some(cutoff) = cutoff {
+            request["admission_until"] = cutoff;
+        }
+        let args = serde_json::from_value(request.clone()).unwrap();
+        let error = register(state.path(), &request, &args, |_, _, _| {
+            panic!("invalid admission reached the lane guard")
+        })
+        .unwrap_err();
+        assert_eq!(error, ADMISSION_TIMEOUT);
+    }
     assert_eq!(fs::read_dir(state.path()).unwrap().count(), 0);
 }
 

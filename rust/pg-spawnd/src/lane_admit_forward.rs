@@ -1,4 +1,5 @@
 //! Send the last batch placement hop with the detached caller's deadline and run identity.
+use pg_worker_core::run::finalize::now;
 use serde_json::{json, Value};
 use std::{
     io::Write,
@@ -33,14 +34,16 @@ impl PreparationError {
             }
             Self::ProbeFailed => (
                 "remote_admission_probe_failed",
-                "SSH admission clock probe failed",
+                "the target cannot bound a forwarded start",
             ),
             Self::UnreadableProbe => (
                 "remote_admission_probe_unreadable",
-                "SSH admission clock probe returned an unreadable answer",
+                "the target cannot bound a forwarded start: unreadable SSH admission clock sample",
             ),
         };
-        json!({"run_id":run,"status":"failed","exit_code":2,"reason":reason,"error":error})
+        let ended = now();
+        json!({"run_id":run,"run_kind":"native-codex","status":"failed","exit_code":2,
+            "started":ended,"ended":ended,"reason":reason,"error":error})
     }
 }
 
@@ -54,6 +57,14 @@ pub(super) fn seconds(value: f64) -> Option<Duration> {
 /// Parse the first field of Linux's boot-relative, monotonic uptime.
 fn uptime(text: &str) -> Option<Duration> {
     Duration::try_from_secs_f64(text.split_whitespace().next()?.parse().ok()?).ok()
+}
+
+/// Advertise bounded forwarding and read the clock used to validate its deadline.
+pub(super) fn write_clock_sample(out: &mut dyn Write) -> Result<(), String> {
+    let boot = std::fs::read_to_string(BOOT_ID_PATH).map_err(|error| error.to_string())?;
+    let tick = std::fs::read_to_string(UPTIME_PATH).map_err(|error| error.to_string())?;
+    let tick = uptime(&tick).ok_or("target uptime is unreadable")?;
+    writeln!(out, "{}\n{}", boot.trim(), tick.as_secs_f64()).map_err(|error| error.to_string())
 }
 
 /// Count from the target's own clock sample, including time spent opening the launch channel.
@@ -88,14 +99,14 @@ fn launch_payload(
     ssh: impl Fn(&str) -> Command,
 ) -> Result<(String, Option<String>), PreparationError> {
     let budget = launch_budget(deadline)?;
-    let probe = format!("cat {BOOT_ID_PATH} {UPTIME_PATH}");
+    let probe = "pg-spawnd lane-admit --clock";
     let probe = if body.is_some() {
         let runner = remote
             .strip_suffix(" pg-spawnd steps")
             .ok_or(PreparationError::InvalidRequest)?;
         format!("{runner} {probe}")
     } else {
-        probe
+        probe.into()
     };
     let reply = crate::adapter::run_command_input(ssh(&probe), budget.min(PROBE_TIMEOUT), None);
     // The target sampled before this reply arrived. Charging the next connection to that
@@ -225,12 +236,13 @@ fn forward_with(
     let row = if budget <= TRANSPORT_MARGIN {
         PreparationError::Expired.receipt(run)
     } else {
+        let started = now();
         if let Ok((_, bytes, _)) = hop() {
             if valid_receipt(&String::from_utf8_lossy(&bytes), begin, end) {
                 return out.write_all(&bytes).map_err(|error| error.to_string());
             }
         }
-        json!({"run_id":run,"run_kind":"native-codex","status":"unknown","started":null,"receipt_outstanding":true,"batch_registration_receipt":true,
+        json!({"run_id":run,"run_kind":"native-codex","status":"unknown","started":started,"receipt_outstanding":true,"batch_registration_receipt":true,
             "acknowledged_unknown":true,"reason":"remote_launch_uncertain"})
     };
     write_receipt(out, begin, end, &row)
@@ -315,7 +327,7 @@ mod tests {
         let body =
             json!({"cwd":"/fixture","steps":[{"env":{(UNTIL):"90"},"argv":["spawn"]}]}).to_string();
         let (command, body) = launch_payload(remote, Some(&body), "90", Instant::now() + Duration::from_secs(90), |probe| {
-            assert_eq!(probe, format!("wsl.exe --distribution fixture --exec /usr/bin/env PATH=/usr/bin cat {BOOT_ID_PATH} {UPTIME_PATH}"));
+            assert_eq!(probe, "wsl.exe --distribution fixture --exec /usr/bin/env PATH=/usr/bin pg-spawnd lane-admit --clock");
             let mut reply = Command::new("printf");
             reply.args(["%s\n", "00000000-0000-0000-0000-000000000000", "12.34 2.34"]);
             reply
