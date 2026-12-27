@@ -162,6 +162,7 @@ fn check_lifecycle(py: Python<'_>, enter: bool) -> PyResult<()> {
     let options = PyDict::new(py);
     options.set_item("schema", "k_fixture")?;
     options.set_item("dsn", "unused")?;
+    rejects_locked_callback(&lock, &options, &connect, &driver, enter)?;
     let reader = Reader::watch(&lock, PathBuf::from("keeper.db"), options)?;
     let manager = enter.then(|| reader.open.call0()).transpose()?;
     let timing = py.import("plangraph.keeper.timing")?;
@@ -181,5 +182,52 @@ fn check_lifecycle(py: Python<'_>, enter: bool) -> PyResult<()> {
     );
     reader.verify_opens(1);
     reader.verify(0, |_| {});
+    Ok(())
+}
+
+/// Reject each lifecycle call while the HTTP lock is still owned.
+fn rejects_locked_callback(
+    lock: &Bound<'_, PyAny>,
+    options: &Bound<'_, PyDict>,
+    connect: &Bound<'_, PyAny>,
+    driver: &Bound<'_, PyAny>,
+    enter: bool,
+) -> PyResult<()> {
+    let py = lock.py();
+    let db = py.import("plangraph.keeper.db")?;
+    let mock = py.import("unittest.mock")?;
+    let wraps = PyDict::new(py);
+    wraps.set_item("wraps", db.getattr("read_transaction")?)?;
+    let factory = mock.call_method("Mock", (), Some(&wraps))?;
+    let patch = mock
+        .getattr("patch")?
+        .call_method1("object", (&db, "read_transaction", &factory))?;
+    let reader = Reader::watch(lock, PathBuf::from("keeper.db"), options.clone())?;
+    let error = super::in_context(&patch, || {
+        let manager = enter.then(|| reader.open.call0()).transpose()?;
+        super::in_context(connect, || {
+            super::in_context(lock, || {
+                assert!(lock.call_method0("_is_owned")?.is_truthy()?);
+                match &manager {
+                    Some(manager) => super::in_context(manager, || Ok(())),
+                    None => reader.open.call0().map(drop),
+                }
+            })
+        })
+    })
+    .expect_err("reader callback accepted the held HTTP lock");
+    let violation = if enter {
+        "entered under the HTTP lock"
+    } else {
+        "opened under the HTTP lock"
+    };
+    assert!(error.is_instance_of::<PyAssertionError>(py), "{error}");
+    assert_eq!(error.value(py).str()?.to_str()?, violation);
+    assert_eq!(reader.lifecycle.lock().unwrap().locked, [violation]);
+    assert_eq!(
+        factory.getattr("call_count")?.extract::<usize>()?,
+        usize::from(enter)
+    );
+    driver.call_method0("assert_not_called")?;
     Ok(())
 }

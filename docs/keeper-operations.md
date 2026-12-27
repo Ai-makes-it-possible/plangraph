@@ -323,10 +323,12 @@ validation computes them again.
 The batch graph benchmarks count each change's savepoint and release in the
 statement budget and aggregate reads across every committed reader. They run
 through HTTP dispatch with the debounced snapshot writer and encode the reply
-in memory. The batch fixtures use the explicit test DSN and create a fresh
-PostgreSQL schema for each graph. The commit-race check observes point reads
-on the writer, and the reader checks lock ownership before opening and before
-entering its transaction. The live-size fixture reports `lock_hold_ms` for 12 mixed changes on
+in memory. The batch fixtures use the explicit test DSN and claim each fresh
+PostgreSQL schema inside its migration transaction so an interrupted migration
+rolls back schema creation. The commit-race check accounts for every writer
+SELECT on items or edges, with the set comparison counted separately. Reader
+trials check that opening and entering both refuse a held HTTP lock before
+database access. The live-size fixture reports `lock_hold_ms` for 12 mixed changes on
 6,721 items. It sums `initial_hold_ms` and `reacquired_hold_ms` from the lock
 through final release, including snapshot marking and reply encoding. The
 fixture reports `snapshot_ms` and `response_ms` inside the final hold and `before_lock_ms` for the first unlocked

@@ -49,8 +49,20 @@ impl ChangeMeter {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct GraphSelects {
+    pub(crate) tables: (usize, usize),
+    pub(crate) full: (usize, usize),
+    pub(crate) reconciliation: bool,
+}
+
 /// Count unrestricted table reads while excluding keyed lookups and delta subqueries.
 pub(crate) fn full_reads(sql: &str) -> (usize, usize) {
+    graph_selects(sql).full
+}
+
+/// Count graph table references in SELECTs before deciding which fetch complete tables.
+pub(crate) fn graph_selects(sql: &str) -> GraphSelects {
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r#"(?s)--[^\n]*|/\*.*?\*/|'(?:''|[^'])*'|"(?:""|[^"])*"|[a-zA-Z_][\w$]*|[0-9]+|\S"#,
@@ -74,25 +86,65 @@ pub(crate) fn full_reads(sql: &str) -> (usize, usize) {
             depth += 1;
         }
     }
-    let mut reads = (0, 0);
+    let mut reads = GraphSelects::default();
     for (i, token) in tokens.iter().enumerate() {
-        if !matches!(token.as_str(), "FROM" | "JOIN") {
+        if !matches!(token.as_str(), "FROM" | "JOIN" | ",") {
             continue;
         }
-        let depth = levels[i];
+        let Some(scope) = select_scope(&tokens, &levels, i) else {
+            continue;
+        };
+        let depth = levels[scope];
         let here = |j: usize| levels[j] == depth;
-        let select = (0..i)
-            .rev()
-            .filter(|&j| here(j))
-            .find(|&j| matches!(tokens[j].as_str(), "SELECT" | "DELETE" | "UPDATE" | ";"));
-        if select.is_none_or(|j| tokens[j] != "SELECT") {
+        if token == ","
+            && (0..i)
+                .rev()
+                .filter(|&j| here(j))
+                .find(|&j| {
+                    matches!(
+                        tokens[j].as_str(),
+                        "SELECT"
+                            | "FROM"
+                            | "WHERE"
+                            | "GROUP"
+                            | "HAVING"
+                            | "ORDER"
+                            | "WINDOW"
+                            | "LIMIT"
+                            | "FETCH"
+                            | "FOR"
+                    )
+                })
+                .is_none_or(|j| tokens[j] != "FROM")
+        {
             continue;
         }
+        let mut tail = &tokens[i + 1..];
+        if tail.first().is_some_and(|token| token == "ONLY") {
+            tail = &tail[1..];
+        }
+        while tail.first().is_some_and(|token| token == "(") {
+            tail = &tail[1..];
+        }
+        while tail.get(1).is_some_and(|token| token == ".") {
+            tail = &tail[2..];
+        }
+        let full = match tail.first().map(|token| token.trim_matches('"')) {
+            Some("ITEMS") => {
+                reads.tables.0 += 1;
+                &mut reads.full.0
+            }
+            Some("EDGES") => {
+                reads.tables.1 += 1;
+                &mut reads.full.1
+            }
+            _ => continue,
+        };
         // EXCEPT and INTERSECT return a comparison result for the whole
         // compound query, including when a graph table is in its last arm.
         let boundary = |j: usize| levels[j] < depth || (here(j) && tokens[j] == ";");
-        let start = (0..i).rev().find(|&j| boundary(j)).map_or(0, |j| j + 1);
-        let end = (i + 1..tokens.len())
+        let start = (0..scope).rev().find(|&j| boundary(j)).map_or(0, |j| j + 1);
+        let end = (scope + 1..tokens.len())
             .find(|&j| boundary(j))
             .unwrap_or(tokens.len());
         if (start..end)
@@ -101,43 +153,70 @@ pub(crate) fn full_reads(sql: &str) -> (usize, usize) {
         {
             continue;
         }
-        let arm_end = (i + 1..end)
+        let arm_end = (scope + 1..end)
             .find(|&j| here(j) && tokens[j] == "UNION")
             .unwrap_or(end);
-        let filtered = (i + 1..arm_end)
-            .filter(|&j| here(j))
-            .any(|j| match tokens[j].as_str() {
-                "LIMIT" | "FETCH" => true,
-                "WHERE" => {
-                    let predicate_end = (j + 1..arm_end)
-                        .filter(|&k| here(k))
-                        .find(|&k| {
-                            matches!(
-                                tokens[k].as_str(),
-                                "GROUP" | "ORDER" | "WINDOW" | "LIMIT" | "FETCH" | "FOR"
-                            )
-                        })
-                        .unwrap_or(arm_end);
-                    !literal_true(&tokens[j + 1..predicate_end])
-                }
-                _ => false,
-            });
-        if filtered {
-            continue;
-        }
-        let tail = &tokens[i + 1..];
-        let table = if tail.get(1).is_some_and(|token| token == ".") {
-            tail.get(2)
-        } else {
-            tail.first()
-        };
-        match table.map(|token| token.trim_matches('"')) {
-            Some("ITEMS") => reads.0 += 1,
-            Some("EDGES") => reads.1 += 1,
-            _ => {}
+        let filtered =
+            (scope + 1..arm_end)
+                .filter(|&j| here(j))
+                .any(|j| match tokens[j].as_str() {
+                    "LIMIT" | "FETCH" => true,
+                    "WHERE" => {
+                        let predicate_end = (j + 1..arm_end)
+                            .filter(|&k| here(k))
+                            .find(|&k| {
+                                matches!(
+                                    tokens[k].as_str(),
+                                    "GROUP" | "ORDER" | "WINDOW" | "LIMIT" | "FETCH" | "FOR"
+                                )
+                            })
+                            .unwrap_or(arm_end);
+                        !literal_true(&tokens[j + 1..predicate_end])
+                    }
+                    _ => false,
+                });
+        if !filtered {
+            *full += 1;
         }
     }
+    // Snapshot::changed compares one item revision set and both edge differences.
+    // No other filtered or compound SELECT is exempt from the writer read list.
+    reads.reconciliation = reads.tables == (1, 2)
+        && tokens.starts_with(
+            &[
+                "SELECT",
+                "KEY",
+                "FROM",
+                "(",
+                "WITH",
+                "PRIOR_ITEMS",
+                "AS",
+                "MATERIALIZED",
+            ]
+            .map(String::from),
+        )
+        && tokens.ends_with(&[")", "AS", "CHANGED"].map(String::from));
     reads
+}
+
+/// Find the SELECT's relation clause, including JOINs nested inside grouped relations.
+fn select_scope(tokens: &[String], levels: &[usize], mut relation: usize) -> Option<usize> {
+    loop {
+        let depth = levels[relation];
+        let previous = (0..relation).rev().find(|&j| {
+            levels[j] < depth
+                || (levels[j] == depth
+                    && matches!(tokens[j].as_str(), "SELECT" | "DELETE" | "UPDATE" | ";"))
+        })?;
+        if levels[previous] == depth {
+            return (tokens[previous] == "SELECT").then_some(relation);
+        }
+        let parent = previous.checked_sub(1)?;
+        if tokens[previous] != "(" || !matches!(tokens[parent].as_str(), "FROM" | "JOIN" | ",") {
+            return None;
+        }
+        relation = parent;
+    }
 }
 
 /// Recognize the literal predicates that leave every row eligible.

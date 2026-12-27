@@ -46,6 +46,7 @@ pub(super) const POSTGRES_TESTS: &[crate::harness::Trial] = crate::harness::tria
 
 pub(super) const LOCAL_TESTS: &[crate::harness::Trial] = crate::harness::trials!["keeper_batch_graph::";
     inherited_database_is_ignored_without_test_permission,
+    database::creates_the_schema_in_the_migration_transaction,
     fixture::counts_savepoint_and_release_for_each_change,
     fixture::statements::counts_equivalent_full_reads_and_ignores_filtered_queries,
     profile_uses_requested_path,

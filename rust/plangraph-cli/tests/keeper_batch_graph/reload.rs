@@ -1,11 +1,7 @@
 //! Check changes committed between loading the graph and beginning the write.
 use super::{fixture, http};
 use pyo3::{prelude::*, types::PyCFunction};
-use regex::Regex;
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, LazyLock},
-};
+use std::{collections::BTreeMap, iter, sync::Arc};
 
 const RECONCILED: [&str; 6] = [
     "demo:K0002",
@@ -69,7 +65,7 @@ pub(super) fn exercise(py: Python<'_>) -> PyResult<()> {
         assert_eq!(deps["demo:K0006"], ["demo:K0001"]);
         assert_eq!(deps["demo:NEW"], ["demo:ROOT"]);
         assert!(!deps.contains_key("demo:K0005"));
-        assert_point_reads(&reconciliation.lock().unwrap().statements, &[]);
+        assert_writer_reads(&reconciliation.lock().unwrap(), 1, false);
         guarded.bind(args.py()).call1(args).map(Bound::unbind)
     })?;
     store.setattr("_guarded_op", inspect)?;
@@ -92,52 +88,43 @@ pub(super) fn exercise(py: Python<'_>) -> PyResult<()> {
         .extract::<String>()?;
     assert_eq!(warning, "dropped cancelled dependency demo:K0004");
     let observed = counted.observed.lock().unwrap();
-    // The edit refreshes K0002 after the guarded touch and again after the edge deletion.
-    assert_point_reads(&observed.statements, &[EDITED, EDITED]);
-    let counts = observed.counts;
-    // The committed reader supplied the only full graph read.
-    assert_eq!((counts.items, counts.edges), (0, 0));
+    assert_writer_reads(&observed, 1, true);
     Ok(())
 }
 
-/// Compare real writer point reads, including queries that bypass Store lookup hooks.
-fn assert_point_reads(statements: &[fixture::Statement], edits: &[&str]) {
-    static POINT_READ: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r#"(?isx) ^\s*SELECT\b .*? \bFROM\s+ (?:[\w"]+\s*\.\s*)? "?
-            (items|edges) "? \s+ .*? \bWHERE\s+ (?:[\w"]+\s*\.\s*)? "?(key|src)"?\s*="#,
-        )
-        .unwrap()
-    });
+/// Compare all writer graph SELECTs except the single named reconciliation query.
+fn assert_writer_reads(observed: &fixture::Observed, comparisons: usize, edited: bool) {
+    let counts = observed.counts;
+    assert_eq!(counts.reconciliations, comparisons);
+    // The committed reader supplied the only full graph read.
+    assert_eq!((counts.items, counts.edges), (0, 0));
     let mut items = Vec::new();
     let mut edges = Vec::new();
-    for statement in statements {
-        if let Some(fields) = POINT_READ.captures(&statement.sql) {
-            let reads = if fields[1].eq_ignore_ascii_case("items") {
-                &mut items
-            } else {
-                &mut edges
-            };
-            reads.push(statement.text_parameter.as_deref());
+    for statement in &observed.statements {
+        let reads = fixture::statements::graph_selects(&statement.sql);
+        if !reads.reconciliation {
+            let key = statement.text_parameter.as_deref();
+            items.extend(iter::repeat_n(key, reads.tables.0));
+            edges.extend(iter::repeat_n(key, reads.tables.1));
         }
     }
-    let mut expected_items = RECONCILED
-        .into_iter()
-        .chain(edits.iter().copied())
-        .map(Some)
-        .collect::<Vec<_>>();
-    let mut expected_edges = expected_items
+    // Graph::reconcile reloads each changed key and its edges, if the item still exists.
+    let mut expected_items: Vec<_> = RECONCILED.into_iter().map(Some).collect();
+    let mut expected_edges: Vec<_> = expected_items
         .iter()
         .copied()
         .filter(|key| *key != Some(DELETED))
-        .collect::<Vec<_>>();
-    for reads in [
-        &mut items,
-        &mut edges,
-        &mut expected_items,
-        &mut expected_edges,
-    ] {
-        reads.sort_unstable();
+        .collect();
+    if edited {
+        expected_items.extend([
+            Some(EDITED), // The dependency recheck refreshes the item after _guarded_touch.
+            Some(EDITED), // record_audience looks up recipients for the item_defined event.
+            Some(EDITED), // _edit_op refreshes the item after deleting edges to report dropped deps.
+        ]);
+        expected_edges.extend([
+            Some(EDITED), // The post-touch refresh reads outgoing edges for the dependency recheck.
+            Some(EDITED), // The post-deletion refresh reads outgoing edges for dropped_deps.
+        ]);
     }
     assert_eq!(items, expected_items, "writer item point reads");
     assert_eq!(edges, expected_edges, "writer outgoing-edge point reads");
@@ -163,12 +150,34 @@ fn check_direct_writer_point_reads(py: Python<'_>) -> PyResult<()> {
         .import("plangraph.keeper.db_pg")?
         .call_method1("PgConnection", (&raw, "k_fixture"))?;
     let counted = fixture::Counted::observe(&writer, None, true)?;
-    for key in RECONCILED {
-        writer.call_method1("execute", ("SELECT * FROM items WHERE key=?", (key,)))?;
+    for (sql, key) in [
+        ("SELECT * FROM items WHERE TRUE AND key=?", RECONCILED[0]),
+        ("SELECT * FROM \"items\" i WHERE (? = i.key)", RECONCILED[1]),
+        (
+            "WITH target AS (SELECT key FROM items WHERE key IN (?)) SELECT * FROM target",
+            RECONCILED[2],
+        ),
+        (
+            "SELECT key FROM ONLY (items) WHERE key=? EXCEPT SELECT NULL",
+            RECONCILED[3],
+        ),
+        (
+            "SELECT i.* FROM (SELECT 1) p, public.items i WHERE i.key=?",
+            RECONCILED[4],
+        ),
+        (
+            "SELECT * FROM (prior p JOIN items i ON p.key=i.key) WHERE i.key=?",
+            RECONCILED[5],
+        ),
+    ] {
+        writer.call_method1("execute", (sql, (key,)))?;
         if key != DELETED {
-            writer.call_method1("execute", ("SELECT dst FROM edges WHERE src=?", (key,)))?;
+            writer.call_method1(
+                "execute",
+                ("SELECT dst FROM edges WHERE TRUE AND src=?", (key,)),
+            )?;
         }
     }
-    assert_point_reads(&counted.observed.lock().unwrap().statements, &[]);
+    assert_writer_reads(&counted.observed.lock().unwrap(), 0, false);
     Ok(())
 }

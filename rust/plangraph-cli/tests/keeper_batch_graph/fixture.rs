@@ -266,12 +266,12 @@ fn sql_source(py: Python<'_>) -> PyResult<String> {
 
 /// Count graph reads and position-driven comparisons at the SQL boundary.
 fn measure(measurement: &Mutex<Observed>, sql: &str, control: &str, locked: bool) {
-    let (items, edges) = statements::full_reads(sql);
+    let reads = statements::graph_selects(sql);
+    let (items, edges) = reads.full;
     let mut observed = measurement.lock().unwrap();
     let before = observed.counts;
     observed.counts.sql += 1;
-    observed.counts.reconciliations +=
-        usize::from(sql.contains("WITH prior_items AS MATERIALIZED"));
+    observed.counts.reconciliations += usize::from(reads.reconciliation);
     observed.counts.items += items;
     observed.counts.edges += edges;
     if locked {
