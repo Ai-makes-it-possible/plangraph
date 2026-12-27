@@ -92,7 +92,7 @@ pub(super) fn exercise(py: Python<'_>) -> PyResult<()> {
     Ok(())
 }
 
-/// Compare all writer graph SELECTs except the single named reconciliation query.
+/// Compare writer graph SELECT counts by key, excluding the named reconciliation query.
 fn assert_writer_reads(observed: &fixture::Observed, comparisons: usize, edited: bool) {
     let counts = observed.counts;
     assert_eq!(counts.reconciliations, comparisons);
@@ -126,6 +126,10 @@ fn assert_writer_reads(observed: &fixture::Observed, comparisons: usize, edited:
             Some(EDITED), // The post-deletion refresh reads outgoing edges for dropped_deps.
         ]);
     }
+    items.sort_unstable();
+    expected_items.sort_unstable();
+    edges.sort_unstable();
+    expected_edges.sort_unstable();
     assert_eq!(items, expected_items, "writer item point reads");
     assert_eq!(edges, expected_edges, "writer outgoing-edge point reads");
 }
@@ -169,7 +173,10 @@ fn check_direct_writer_point_reads(py: Python<'_>) -> PyResult<()> {
             "SELECT * FROM (prior p JOIN items i ON p.key=i.key) WHERE i.key=?",
             RECONCILED[5],
         ),
-    ] {
+    ]
+    .into_iter()
+    .rev()
+    {
         writer.call_method1("execute", (sql, (key,)))?;
         if key != DELETED {
             writer.call_method1(

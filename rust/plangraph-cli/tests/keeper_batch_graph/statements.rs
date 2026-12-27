@@ -91,7 +91,22 @@ pub(crate) fn graph_selects(sql: &str) -> GraphSelects {
         if !matches!(token.as_str(), "FROM" | "JOIN" | ",") {
             continue;
         }
-        let Some(scope) = select_scope(&tokens, &levels, i) else {
+        let mut tail = &tokens[i + 1..];
+        if tail.first().is_some_and(|token| token == "ONLY") {
+            tail = &tail[1..];
+        }
+        while tail.first().is_some_and(|token| token == "(") {
+            tail = &tail[1..];
+        }
+        while tail.get(1).is_some_and(|token| token == ".") {
+            tail = &tail[2..];
+        }
+        let (total, full) = match tail.first().map(|token| token.trim_matches('"')) {
+            Some("ITEMS") => (&mut reads.tables.0, &mut reads.full.0),
+            Some("EDGES") => (&mut reads.tables.1, &mut reads.full.1),
+            _ => continue,
+        };
+        let Some(scope) = select_scope(&tokens, &levels, i, sql) else {
             continue;
         };
         let depth = levels[scope];
@@ -119,27 +134,7 @@ pub(crate) fn graph_selects(sql: &str) -> GraphSelects {
         {
             continue;
         }
-        let mut tail = &tokens[i + 1..];
-        if tail.first().is_some_and(|token| token == "ONLY") {
-            tail = &tail[1..];
-        }
-        while tail.first().is_some_and(|token| token == "(") {
-            tail = &tail[1..];
-        }
-        while tail.get(1).is_some_and(|token| token == ".") {
-            tail = &tail[2..];
-        }
-        let full = match tail.first().map(|token| token.trim_matches('"')) {
-            Some("ITEMS") => {
-                reads.tables.0 += 1;
-                &mut reads.full.0
-            }
-            Some("EDGES") => {
-                reads.tables.1 += 1;
-                &mut reads.full.1
-            }
-            _ => continue,
-        };
+        *total += 1;
         // EXCEPT and INTERSECT return a comparison result for the whole
         // compound query, including when a graph table is in its last arm.
         let boundary = |j: usize| levels[j] < depth || (here(j) && tokens[j] == ";");
@@ -200,7 +195,14 @@ pub(crate) fn graph_selects(sql: &str) -> GraphSelects {
 }
 
 /// Find the SELECT's relation clause, including JOINs nested inside grouped relations.
-fn select_scope(tokens: &[String], levels: &[usize], mut relation: usize) -> Option<usize> {
+/// Fail if a possible graph table reference inside a SELECT cannot be classified.
+fn select_scope(
+    tokens: &[String],
+    levels: &[usize],
+    mut relation: usize,
+    sql: &str,
+) -> Option<usize> {
+    let mut placed = true;
     loop {
         let depth = levels[relation];
         let previous = (0..relation).rev().find(|&j| {
@@ -209,13 +211,28 @@ fn select_scope(tokens: &[String], levels: &[usize], mut relation: usize) -> Opt
                     && matches!(tokens[j].as_str(), "SELECT" | "DELETE" | "UPDATE" | ";"))
         })?;
         if levels[previous] == depth {
-            return (tokens[previous] == "SELECT").then_some(relation);
+            return (tokens[previous] == "SELECT").then(|| {
+                assert!(
+                    placed,
+                    "cannot place graph table reference in SELECT: {sql}"
+                );
+                relation
+            });
         }
-        let parent = previous.checked_sub(1)?;
-        if tokens[previous] != "(" || !matches!(tokens[parent].as_str(), "FROM" | "JOIN" | ",") {
-            return None;
+        let parent = tokens[..previous].iter().rposition(|token| token != "(");
+        match parent {
+            Some(parent)
+                if tokens[previous] == "("
+                    && matches!(tokens[parent].as_str(), "FROM" | "JOIN" | ",") =>
+            {
+                relation = parent;
+            }
+            _ => {
+                // Check the enclosing statement before rejecting an ambiguous reference.
+                placed = false;
+                relation = previous;
+            }
         }
-        relation = parent;
     }
 }
 
@@ -268,4 +285,21 @@ pub(crate) fn counts_equivalent_full_reads_and_ignores_filtered_queries() {
         full_reads("SELECT 'FROM items', 'SELECT * FROM edges'"),
         (0, 0)
     );
+    for sql in [
+        "SELECT i.key FROM ((events e JOIN items i ON e.key=i.key)) WHERE i.key=?",
+        "SELECT i.key FROM (((events e JOIN items i ON e.key=i.key))) WHERE i.key=?",
+        "SELECT i.key FROM events p JOIN ((events e JOIN items i ON e.key=i.key)) \
+         ON p.key=i.key WHERE i.key=?",
+    ] {
+        let reads = graph_selects(sql);
+        assert_eq!(reads.tables, (1, 0), "{sql}");
+        assert_eq!(reads.full, (0, 0), "{sql}");
+    }
+    let reads = graph_selects("SELECT d.dst FROM ((events e JOIN edges d ON e.key=d.src))");
+    assert_eq!(reads.tables, (0, 1));
+    assert_eq!(reads.full, (0, 1));
+    let deleted = graph_selects("DELETE FROM items WHERE key=?");
+    assert_eq!(deleted.tables, (0, 0));
+    let unplaced = "SELECT substring(e.key FROM items) FROM events e";
+    assert!(std::panic::catch_unwind(|| graph_selects(unplaced)).is_err());
 }
