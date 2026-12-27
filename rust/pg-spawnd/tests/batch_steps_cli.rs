@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+#[path = "common/admission_cutoff.rs"]
+mod admission_cutoff;
 mod batch_steps_cli_fixture;
 #[path = "batch_steps_cli_fixture/work_root.rs"]
 mod work_root;
@@ -209,7 +211,8 @@ fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
     request["card"]["repo"] = json!(repo);
     request["card"]["batch_id"] = json!("pick-fixture");
     request["record"]["run_id"] = json!("run-launch");
-    request["launch"] = json!({"record":request["record"], "places":1});
+    request["launch"] = json!({"record":request["record"], "places":1,
+        "admission_until":admission_cutoff::local_cutoff(180.0)});
     request["card"]["item_keys"] = json!(["demo:ONE"]);
     request["prompt"] = json!("Fixture work\n\nPlan-Item: demo:ONE");
     let input = request.to_string();
@@ -309,7 +312,7 @@ fn direct_batch_steps_refuses_pending_supervisor_handoff() {
 
 /// A direct refusal ends the saved run as soon as its matching grants are returned.
 #[test]
-fn closing_round_refuses_old_supplied_batch_epochs_and_returns_the_saved_grants() {
+fn closing_round_refuses_old_supplied_batch_epochs_and_preserves_the_saved_grants() {
     use pg_worker_core::{executable_test_support::write_private_executable, run::chain_record};
 
     const REASON: &str = "batch-steps cannot resume with caller-supplied claim epochs";
@@ -339,14 +342,11 @@ fn closing_round_refuses_old_supplied_batch_epochs_and_returns_the_saved_grants(
         String::from_utf8_lossy(&output.stderr).contains(REASON),
         "{output:?}"
     );
-    assert_eq!(
-        fs::read_to_string(root.join("repo/released")).unwrap(),
-        "demo:ONE 7\ndemo:TWO 8\n"
-    );
+    assert!(!root.join("repo/released").exists());
     let saved = chain_record::read::<chain_record::Admission>(root, "run-fixture")
         .unwrap()
         .unwrap();
-    assert_eq!(saved.common.state, "released");
+    assert_eq!(saved, receipt);
     let record_path = fixture.request().with_file_name("record.json");
     let record = fs::read(&record_path).unwrap();
     let row: serde_json::Value = serde_json::from_slice(&record).unwrap();
@@ -362,10 +362,7 @@ fn closing_round_refuses_old_supplied_batch_epochs_and_returns_the_saved_grants(
     assert_eq!(replay.status.code(), Some(2), "{replay:?}");
     assert!(String::from_utf8_lossy(&replay.stderr).contains(REASON));
     assert_eq!(fs::read(&record_path).unwrap(), record);
-    assert_eq!(
-        fs::read_to_string(root.join("repo/released")).unwrap(),
-        "demo:ONE 7\ndemo:TWO 8\n"
-    );
+    assert!(!root.join("repo/released").exists());
 }
 
 #[test]
@@ -693,7 +690,8 @@ esac
     }
     request["record"]["run_id"] = json!("run-explicit");
     request["launch"] = json!({
-        "record": request["record"], "places": 1, "cargo_build": request["cargo_build"]
+        "record": request["record"], "places": 1, "cargo_build": request["cargo_build"],
+        "admission_until":admission_cutoff::local_cutoff(180.0)
     });
     request["prompt"] = json!("Fixture work\n\nPlan item: demo:ONE");
     let snapshot = json!({"items":[json!({

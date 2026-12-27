@@ -329,8 +329,18 @@ pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
     record_io::ensure_private_dir(&dir)?;
     let _lock = crate::lockfile::lock_for(&dir.join("lock"), Duration::from_secs(3))
         .map_err(io::Error::other)?;
+    let pending = dir.join(format!("{}.notify-pending", T::FILE));
+    let notify = || {
+        #[cfg(unix)]
+        fs::File::open(&dir)?.sync_all()?;
+        super::lifecycle::chain_changed(state, run)?;
+        fs::remove_file(&pending)
+    };
     let attempt = if let Some(previous) = read::<T>(state, run)? {
         if &previous == receipt {
+            if pending.try_exists()? {
+                notify()?;
+            }
             return Ok(());
         }
         if previous.common.batch_id != receipt.common.batch_id
@@ -354,11 +364,12 @@ pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
     if bytes.len() as u64 > MAX_BYTES {
         return Err(io::Error::other("chain record exceeds size limit"));
     }
-    record_io::atomic_write_private_in_existing_dir(&dir.join(T::FILE), &bytes)?;
+    // Keep the notification due across a failed journal write or interrupted publication.
+    record_io::atomic_write_private_in_existing_dir(&pending, b"")?;
     #[cfg(unix)]
-    fs::File::open(dir)?.sync_all()?;
-    super::lifecycle::chain_changed(state, run)?;
-    Ok(())
+    fs::File::open(&dir)?.sync_all()?;
+    record_io::atomic_write_private_in_existing_dir(&dir.join(T::FILE), &bytes)?;
+    notify()
 }
 
 #[path = "chain_record_transport.rs"]

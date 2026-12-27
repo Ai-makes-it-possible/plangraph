@@ -43,9 +43,11 @@ pub(super) fn register(
     let now = Instant::now();
     let forwarded = env::var_os(super::forward::RUN_ID).is_some()
         || env::var_os(super::forward::UNTIL).is_some();
-    let remaining = if forwarded {
-        let budget = env::var(super::forward::UNTIL).map_err(|_| ADMISSION_TIMEOUT)?;
-        super::forward::target_remaining(&budget).ok_or(ADMISSION_TIMEOUT)?
+    let forwarded_cutoff = forwarded
+        .then(|| env::var(super::forward::UNTIL).map_err(|_| ADMISSION_TIMEOUT))
+        .transpose()?;
+    let remaining = if let Some(cutoff) = &forwarded_cutoff {
+        super::forward::target_remaining(cutoff).ok_or(ADMISSION_TIMEOUT)?
     } else {
         #[cfg(target_os = "linux")]
         {
@@ -61,10 +63,7 @@ pub(super) fn register(
         return Err(ADMISSION_TIMEOUT.into());
     }
     .min(BATCH_REGISTRATION_LIMIT);
-    let work = remaining
-        .checked_sub(BATCH_ROLLBACK_WINDOW)
-        .filter(|work| !work.is_zero())
-        .ok_or(ADMISSION_TIMEOUT)?;
+    let work = work_remaining(remaining)?;
     let deadline = super::AdmissionDeadline {
         work: now + work,
         end: now + remaining,
@@ -72,7 +71,8 @@ pub(super) fn register(
     let mut request = request.clone();
     #[cfg(target_os = "linux")]
     if request["start"] == true {
-        if let Ok(run) = env::var(super::forward::RUN_ID) {
+        if forwarded {
+            let run = env::var(super::forward::RUN_ID).map_err(|_| "invalid forwarded run id")?;
             if !pg_worker_core::run::record::valid_run_id(&run) {
                 return Err("invalid forwarded run id".into());
             }
@@ -82,6 +82,7 @@ pub(super) fn register(
             .as_u64()
             .ok_or("missing writer starter")?;
         request["record"]["registration_starter_pid"] = json!(pid);
+        request["record"]["registration_forwarded_cutoff"] = json!(forwarded_cutoff);
     }
     ensure_private_dir(state).map_err(|error| error.to_string())?;
     #[cfg(target_os = "linux")]
@@ -101,17 +102,9 @@ pub(super) fn register(
         let id = record["run_id"].as_str().expect("registered run");
         let directory = run_dir(state, id).expect("validated registered run");
         let path = directory.join("record.json");
-        response["registration"][0] =
-            match check_starter(record).and_then(|()| spawn_supervisor(&path, deadline.work)) {
-                Ok(mut child) => match await_supervisor(&path, &mut child, deadline.work) {
-                    Ok(owned) => owned,
-                    Err(error) => abort_start(state, &path, record, &error, deadline.end, || {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                    })?,
-                },
-                Err(error) => abort_start(state, &path, record, &error, deadline.end, || {})?,
-            };
+        response["registration"][0] = handoff(state, &path, record, deadline, || {
+            spawn_supervisor(&path, || check_supervisor_cutoff(record))
+        })?;
     }
     if response["registration"][1] == false {
         if let Err(error) = retain_forwarded_replay(state, &request, &response["registration"][0]) {
@@ -286,7 +279,7 @@ fn register_before(
 }
 
 /// Preserve the lane-admit roster alongside the registered run and start decision.
-fn response(record: Value, start: bool) -> Value {
+pub(super) fn response(record: Value, start: bool) -> Value {
     json!({
         "lane_admitted": record["lane_admitted"],
         "item_keys": record["item_keys"],
@@ -434,9 +427,16 @@ pub(super) fn monotonic_nanos() -> Result<u64, String> {
     u64::try_from(time.as_nanos()).map_err(|_| ADMISSION_TIMEOUT.into())
 }
 
-/// Convert a same-boot cutoff back to an Instant for the journal's locked comparison.
+fn work_remaining(remaining: Duration) -> Result<Duration, String> {
+    remaining
+        .checked_sub(BATCH_ROLLBACK_WINDOW)
+        .filter(|work| !work.is_zero())
+        .ok_or_else(|| ADMISSION_TIMEOUT.into())
+}
+
+/// Recheck both clocks before spawning and again under the journal lock at takeover.
 #[cfg(target_os = "linux")]
-pub(crate) fn supervisor_cutoff(record: &Value) -> Result<Instant, String> {
+pub(crate) fn check_supervisor_cutoff(record: &Value) -> Result<(), String> {
     let boot = boot_id()?;
     if record["registration_work_boot_id"].as_str() != Some(boot.as_str()) {
         return Err(ADMISSION_TIMEOUT.into());
@@ -444,11 +444,21 @@ pub(crate) fn supervisor_cutoff(record: &Value) -> Result<Instant, String> {
     let cutoff = record["registration_work_deadline_ns"]
         .as_u64()
         .ok_or(ADMISSION_TIMEOUT)?;
-    // Sample in this order so conversion cannot lengthen the remaining budget.
-    let now = Instant::now();
-    let remaining = cutoff.saturating_sub(monotonic_nanos()?);
-    now.checked_add(Duration::from_nanos(remaining))
-        .ok_or_else(|| ADMISSION_TIMEOUT.into())
+    if monotonic_nanos()? >= cutoff {
+        return Err(ADMISSION_TIMEOUT.into());
+    }
+    check_forwarded_cutoff(record, super::forward::target_remaining)
+}
+
+#[cfg(target_os = "linux")]
+fn check_forwarded_cutoff(
+    record: &Value,
+    remaining: impl FnOnce(&str) -> Option<Duration>,
+) -> Result<(), String> {
+    if let Some(cutoff) = record["registration_forwarded_cutoff"].as_str() {
+        work_remaining(remaining(cutoff).ok_or(ADMISSION_TIMEOUT)?)?;
+    }
+    Ok(())
 }
 
 /// Whether ownership still belongs to the starter rather than a native writer.
@@ -476,14 +486,14 @@ pub(crate) fn check_starter(record: &Value) -> Result<(), String> {
 
 /// Start a detached writer before the launch cutoff.
 #[cfg(target_os = "linux")]
-fn spawn_supervisor(path: &Path, deadline: Instant) -> Result<std::process::Child, String> {
+fn spawn_supervisor(
+    path: &Path,
+    check: impl FnOnce() -> Result<(), String>,
+) -> Result<std::process::Child, String> {
     use std::{
         os::unix::{fs::OpenOptionsExt, process::CommandExt},
         process::{Command, Stdio},
     };
-    if Instant::now() >= deadline {
-        return Err(ADMISSION_TIMEOUT.into());
-    }
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -498,6 +508,7 @@ fn spawn_supervisor(path: &Path, deadline: Instant) -> Result<std::process::Chil
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(log)
+        .env_remove(super::forward::UNTIL)
         .env_remove(super::forward::RUN_ID);
     // SAFETY: setsid is async-signal-safe and only changes the forked child.
     unsafe {
@@ -508,7 +519,34 @@ fn spawn_supervisor(path: &Path, deadline: Instant) -> Result<std::process::Chil
             Ok(())
         });
     }
+    check()?;
     command.spawn().map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn handoff(
+    state: &Path,
+    path: &Path,
+    record: &Value,
+    deadline: super::AdmissionDeadline,
+    spawn: impl FnOnce() -> Result<std::process::Child, String>,
+) -> Result<Value, String> {
+    let mut child = match check_starter(record).and_then(|()| spawn()) {
+        Ok(child) => child,
+        Err(error) => return abort_start(state, path, record, &error, deadline.end, || {}),
+    };
+    match await_supervisor(path, &mut child, deadline.work) {
+        Ok(owned) => Ok(owned),
+        Err(error) => {
+            let error = check_forwarded_cutoff(record, super::forward::target_remaining)
+                .err()
+                .unwrap_or(error);
+            abort_start(state, path, record, &error, deadline.end, || {
+                let _ = child.kill();
+                let _ = child.wait();
+            })
+        }
+    }
 }
 
 /// Observe the ownership the detached writer publishes under its supervisor lock.
@@ -555,10 +593,20 @@ fn abort_start(
     stop: impl FnOnce(),
 ) -> Result<Value, String> {
     let mut failure = record.clone();
-    failure["status"] = json!("failed");
+    let forwarded_timeout =
+        error == ADMISSION_TIMEOUT && record["registration_forwarded_cutoff"].is_string();
+    failure["status"] = json!(if forwarded_timeout {
+        "refused"
+    } else {
+        "failed"
+    });
     failure["ended"] = json!(pg_worker_core::run::finalize::now());
-    failure["exit_code"] = json!(6);
-    failure["reason"] = json!(format!("{START_FAILED}: {error}"));
+    failure["exit_code"] = json!(if forwarded_timeout { 2 } else { 6 });
+    failure["reason"] = json!(if forwarded_timeout {
+        error.into()
+    } else {
+        format!("{START_FAILED}: {error}")
+    });
     let mut stop = Some(stop);
     if let Err(cleanup) = abort_before(state, &failure, START_FAILED, deadline, || {
         stop.take().expect("startup stop called once")();
@@ -687,7 +735,13 @@ fn save_launch(
         std::fs::remove_file(&private).map_err(|error| error.to_string())?;
         return Err(error);
     }
-    if let Err(error) = lifecycle::publish(state, &path, &record) {
+    let saved = crate::records::save_initial_receipt(state, directory, &record, Duration::ZERO)
+        .and_then(|saved| {
+            (saved == record)
+                .then_some(())
+                .ok_or_else(|| std::io::Error::other("launch run id already exists"))
+        });
+    if let Err(error) = saved {
         // A failure after the journal entry was written can still finish publication.
         if lifecycle::recover(state).is_ok() && read_json(&path).is_ok_and(|saved| saved == record)
         {
@@ -783,7 +837,7 @@ fn annotate_creator(record: &mut Value, card: &Value, state: &Path, run: &str) {
 }
 
 /// Scrub a public run record without altering the private supervisor input.
-fn scrub_record(record: &mut Value) {
+pub(super) fn scrub_record(record: &mut Value) {
     pg_worker_core::run::scrub::Scrubber::from_env(&env::vars_os().collect::<Vec<_>>())
         .scrub_record(record);
 }
@@ -807,7 +861,9 @@ fn abort_before(
         )
         .map_err(|error| error.to_string())?;
         let prior = read_json(&path).map_err(|_| "invalid launch run record")?;
-        if prior["run_id"] != id || failure["status"] != "failed" {
+        if prior["run_id"] != id
+            || !matches!(failure["status"].as_str(), Some("failed" | "refused"))
+        {
             return Err("run is not awaiting a native worker launch".into());
         }
         if prior["status"] != "running" || !awaiting_supervisor(&prior) {
@@ -823,7 +879,7 @@ fn abort_before(
             .map_err(|error| error.to_string())?;
         let saved = read_json(&path).map_err(|_| "invalid launch run record")?;
         if saved["run_id"] != id
-            || saved["status"] != "failed"
+            || saved["status"] != failure["status"]
             || saved["reason"] != failure["reason"]
             || !awaiting_supervisor(&saved)
         {

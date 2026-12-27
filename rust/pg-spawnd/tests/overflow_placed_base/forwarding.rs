@@ -10,7 +10,7 @@ fn forwarded_clock_uses_the_launch_env_file() {
     forward_fixture("env-file");
 }
 
-/// A current binary refuses an old receiver before sending its spawn command.
+/// The final command refuses an old receiver before invoking its adapter.
 #[test]
 fn forwarded_clock_refuses_old_python_source() {
     forward_fixture("old");
@@ -203,7 +203,7 @@ def exercise(root, steps):
             assert {row['run_id'] for row in service.ps()['runs']} == {record['run_id'], 'run-dated'}
         elif scenario in ('old', 'unsupported', 'unreadable'):
             assert not count.exists(), record
-            assert record['status'] == 'refused' and not record.get('overflow_remote'), record
+            assert record['status'] == 'refused' and bool(record.get('overflow_remote')) == (scenario == 'old'), record
             if scenario != 'old':
                 assert record['run_id'] == 'run-queued', record
             with patch.object(service, 'refresh_result', side_effect=AssertionError('wait contacted the owner')):

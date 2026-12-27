@@ -3,7 +3,6 @@ use pg_worker_core::run::finalize::now;
 use serde_json::{json, Value};
 use std::{
     io::Write,
-    path::Path,
     process::Command,
     time::{Duration, Instant},
 };
@@ -16,7 +15,20 @@ const TRANSPORT_MARGIN: Duration = Duration::from_secs(2);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const CLOCK_COMMAND: &str = r#"
 binary=$(command -v pg-spawnd) || binary="$HOME/.local/bin/pg-spawnd"
-exec "$binary" lane-admit --clock "$PYTHONPATH"
+exec "$binary" lane-admit --clock
+"#;
+// Main's adapter supplies neither admission_until nor starter_pid to Rust registration.
+const CHECK_AND_LAUNCH: &str = r#"
+case ${PYTHONPATH-} in
+    ''|*:*) ;;
+    *) source=$PYTHONPATH/plangraph/spawner/overflow.py
+       if /usr/bin/grep -qw -- admission_until "$source" && /usr/bin/grep -qw -- starter_pid "$source"; then
+           exec "$@"
+       fi ;;
+esac
+ended=$(/bin/date +%s)
+printf '{"run_id":"%s","run_kind":"native-codex","status":"refused","exit_code":2,"reason":"remote_admission_source_incompatible","owner_freshness":"current","receipt_complete":true,"started":%s,"ended":%s}\n' "$PG_SPAWND_BATCH_RUN_ID" "$ended" "$ended"
+exit 2
 "#;
 
 #[derive(Debug)]
@@ -62,21 +74,8 @@ fn uptime(text: &str) -> Option<Duration> {
     Duration::try_from_secs_f64(text.split_whitespace().next()?.parse().ok()?).ok()
 }
 
-/// Sample the clock only for a source that passes both launch variables to Rust registration.
-pub(super) fn write_clock_sample(source: &Path, out: &mut dyn Write) -> Result<(), String> {
-    let compatible = !source.as_os_str().is_empty()
-        && std::env::split_paths(source.as_os_str()).count() == 1
-        && std::fs::read_to_string(source.join("plangraph/spawner/overflow.py"))
-            .is_ok_and(|text| text.lines().map(str::trim_start).any(|line| {
-                // The launch object selects Rust registration, which reads the inherited
-                // variables. The older adapter only sends a lane check.
-                line.starts_with("launched = await asyncio.to_thread(subprocess.run, [binary, 'lane-admit', '--state',")
-                    && line.contains("launch=dict(")
-                    && line.ends_with("env=cargo_child_env(os.environ))")
-            }));
-    if !compatible {
-        return Err("launch source does not support bounded batch registration".into());
-    }
+/// Sample the target's suspend-aware clock before the final launch connection opens.
+pub(super) fn write_clock_sample(out: &mut dyn Write) -> Result<(), String> {
     let boot = std::fs::read_to_string(BOOT_ID_PATH).map_err(|error| error.to_string())?;
     let tick = std::fs::read_to_string(UPTIME_PATH).map_err(|error| error.to_string())?;
     let tick = uptime(&tick).ok_or("target uptime is unreadable")?;
@@ -85,15 +84,24 @@ pub(super) fn write_clock_sample(source: &Path, out: &mut dyn Write) -> Result<(
 
 /// Count from the target's own clock sample, including time spent opening the launch channel.
 pub(super) fn target_remaining(value: &str) -> Option<Duration> {
+    let current_boot = std::fs::read_to_string(BOOT_ID_PATH).ok()?;
+    let tick = uptime(&std::fs::read_to_string(UPTIME_PATH).ok()?)?;
+    target_remaining_at(value, current_boot.trim(), tick)
+}
+
+pub(super) fn target_remaining_at(
+    value: &str,
+    current_boot: &str,
+    tick: Duration,
+) -> Option<Duration> {
     let (boot, rest) = value.split_once(':')?;
     let (sample, budget) = rest.split_once(':')?;
     let sample = Duration::try_from_secs_f64(sample.parse().ok()?).ok()?;
     let budget = seconds(budget.parse().ok()?)?;
-    let current_boot = std::fs::read_to_string(BOOT_ID_PATH).ok()?;
-    if boot.is_empty() || boot != current_boot.trim() {
+    if boot.is_empty() || boot != current_boot {
         return None;
     }
-    let elapsed = uptime(&std::fs::read_to_string(UPTIME_PATH).ok()?)?.checked_sub(sample)?;
+    let elapsed = tick.checked_sub(sample)?;
     budget.checked_sub(elapsed)
 }
 
@@ -116,7 +124,7 @@ fn launch_payload(
     ssh: impl Fn(&str) -> Command,
 ) -> Result<(String, Option<String>), PreparationError> {
     let budget = launch_budget(deadline)?;
-    let source = step["env"]["PYTHONPATH"]
+    step["env"]["PYTHONPATH"]
         .as_str()
         .filter(|source| !source.is_empty())
         .ok_or(PreparationError::InvalidRequest)?;
@@ -131,7 +139,7 @@ fn launch_payload(
         }
         let mut probe = plan.clone();
         probe["steps"] = json!([{"argv":["/bin/sh", "-c", CLOCK_COMMAND],
-            "env":{"PYTHONPATH": source}, "cwd":step["cwd"]}]);
+            "cwd":step["cwd"]}]);
         (remote.to_owned(), Some(probe.to_string()))
     } else {
         let begin = step["receipt"]["begin"]
@@ -144,10 +152,9 @@ fn launch_payload(
             .rsplit_once(&marker)
             .ok_or(PreparationError::InvalidRequest)?;
         shell_prefix_len = prefix.len();
-        let source = shlex::try_quote(source).map_err(|_| PreparationError::InvalidRequest)?;
         let clock = shlex::try_quote(CLOCK_COMMAND).expect("static clock command");
         (
-            format!("{{ {prefix}; }} >/dev/null && PYTHONPATH={source} /bin/sh -c {clock}"),
+            format!("{{ {prefix}; }} >/dev/null && /bin/sh -c {clock}"),
             None,
         )
     };
@@ -184,7 +191,15 @@ fn launch_payload(
         remaining.as_secs_f64()
     );
     if let Some(plan) = &mut plan {
-        plan["steps"][0]["env"][UNTIL] = json!(bound);
+        let launch = &mut plan["steps"][0];
+        launch["env"][UNTIL] = json!(bound);
+        launch["argv"]
+            .as_array_mut()
+            .ok_or(PreparationError::InvalidRequest)?
+            .splice(
+                ..0,
+                ["/bin/sh", "-c", CHECK_AND_LAUNCH, "sh"].map(|arg| json!(arg)),
+            );
         Ok((remote.into(), Some(plan.to_string())))
     } else {
         let assignment = format!("{UNTIL}={original}");
@@ -192,7 +207,11 @@ fn launch_payload(
         let (before, after) = launch
             .split_once(&assignment)
             .ok_or(PreparationError::InvalidRequest)?;
-        Ok((format!("{prefix}{before}{UNTIL}={bound}{after}"), None))
+        let guard = shlex::try_quote(CHECK_AND_LAUNCH).expect("static launch guard");
+        Ok((
+            format!("{prefix}{before}{UNTIL}={bound} /bin/sh -c {guard} sh{after}"),
+            None,
+        ))
     }
 }
 

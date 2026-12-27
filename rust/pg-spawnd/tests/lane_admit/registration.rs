@@ -241,8 +241,13 @@ fn forwarded_batch_uses_the_target_monotonic_budget() {
             state,
             "ssh",
             r#"#!/bin/sh
-case "$7" in *'lane-admit --clock'*) exec "$FIXTURE_SPAWND" lane-admit --clock "$FIXTURE_SOURCE";; esac
-test "$FIXTURE_SLOW" = 0 || sleep 2
+case "$7" in *'lane-admit --clock'*)
+    if [ "$FIXTURE_SLOW" = 1 ]; then
+        "$FIXTURE_SPAWND" lane-admit --clock | awk 'NR == 2 {printf "%.2f\n", $1 - 2; next} {print}'
+        exit
+    fi
+    exec "$FIXTURE_SPAWND" lane-admit --clock;;
+esac
 touch "$PG_TOKEN_FILE.connected"
 exec sh -c "$7"
 "#,
@@ -252,18 +257,15 @@ exec sh -c "$7"
             "fixture-launch",
             r#"#!/bin/sh
 sed "s/\"starter_pid\":314159/\"starter_pid\":$$/" "$FIXTURE_TARGET" > "$PG_TOKEN_FILE.launch"
-if "$FIXTURE_SPAWND" lane-admit --state "$FIXTURE_STATE" < "$PG_TOKEN_FILE.launch" > "$PG_TOKEN_FILE.reply" 2>"$PG_TOKEN_FILE.refusal"; then
-    printf '{"run_id":"run-forwarded","status":"running"}\n'
-else
-    printf '{"run_id":"run-forwarded","status":"refused"}\n'
-fi
-printf 'END\n'
+"$FIXTURE_SPAWND" lane-admit --state "$FIXTURE_STATE" < "$PG_TOKEN_FILE.launch" > "$PG_TOKEN_FILE.reply"
+cat "$FIXTURE_STATE/runs/run-forwarded/record.json"
+printf '\nEND\n'
 "#,
         );
         std::fs::write(state.join("request"), target.to_string()).unwrap();
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
         let mut request = json!({"alias":"fixture",
-            "command":format!("true && printf '%s\\n' BEGIN && {{ PG_SPAWND_BATCH_RUN_ID=run-forwarded PG_SPAWND_BATCH_ADAPTER_UNTIL={} fixture-launch; }}",budget.unwrap_or("")),
+            "command":format!("true && printf '%s\\n' BEGIN && {{ PYTHONPATH=\"$FIXTURE_SOURCE\" PG_SPAWND_BATCH_RUN_ID=run-forwarded PG_SPAWND_BATCH_ADAPTER_UNTIL={} fixture-launch; }}",budget.unwrap_or("")),
             "step":{"env":{"PYTHONPATH":source,"PG_SPAWND_BATCH_RUN_ID":"run-forwarded"},
                 "receipt":{"begin":"BEGIN","end":"END"}}});
         if let Some(budget) = budget {
@@ -293,11 +295,18 @@ printf 'END\n'
         let output = child.wait_with_output().unwrap();
         assert!(output.status.success(), "{output:?}");
         let output = String::from_utf8(output.stdout).unwrap();
-        let reply: Value = serde_json::from_str(output.lines().nth(1).unwrap()).unwrap();
+        let reply: Value = serde_json::from_str(
+            output
+                .strip_prefix("BEGIN\n")
+                .unwrap()
+                .strip_suffix("\nEND\n")
+                .unwrap(),
+        )
+        .unwrap();
         let path = state.join("runs/run-forwarded/record.json");
         assert_eq!(
             path.exists(),
-            starts,
+            starts || slow,
             "skew={skew}, budget={budget:?}: {reply}"
         );
         if starts {
@@ -312,9 +321,9 @@ printf 'END\n'
             assert!(!state.join("token.claimed").exists());
             if slow {
                 assert!(state.join("token.connected").is_file());
-                assert!(std::fs::read_to_string(state.join("token.refusal"))
-                    .unwrap()
-                    .contains("writer admission timed out"));
+                assert_eq!(reply["run_id"], "run-forwarded");
+                assert_eq!(reply["reason"], "writer admission timed out");
+                assert_eq!(pg_spawnd::record_file::read_json(&path).unwrap(), reply);
             }
         }
     }
@@ -332,7 +341,7 @@ printf 'END\n'
             state.path(),
             json!({"card":{"repo":repo.path(),"batch_steps":batch,"push_ref":"refs/heads/lane/skew"},
                 "prompt":"Plan item: demo:SKEW","launch":{"start":true,"starter_pid":std::process::id(),
-                    "record":{"run_id":"run-forwarded","run_kind":"native-codex","role":"implement",
+                    "record":{"run_id":"run-python","run_kind":"native-codex","role":"implement",
                         "status":"running","repo":repo.path()},"places":1}}),
             |command| {
                 keeper_environment(command, state.path(), "demo:SKEW");
@@ -347,8 +356,17 @@ printf 'END\n'
                 }
             },
         );
-        assert_eq!(result.unwrap_err(), "writer admission timed out");
-        assert!(!state.path().join("runs").exists());
+        if forwarded_id {
+            let refused = result.unwrap()["registration"][0].clone();
+            assert_eq!(refused["status"], "refused");
+            assert_eq!(refused["reason"], "writer admission timed out");
+            assert_eq!(refused["run_id"], "run-forwarded");
+            let path = state.path().join("runs/run-forwarded/record.json");
+            assert_eq!(pg_spawnd::record_file::read_json(&path).unwrap(), refused);
+        } else {
+            assert_eq!(result.unwrap_err(), "writer admission timed out");
+        }
+        assert!(!state.path().join("runs/run-python").exists());
         assert!(!state.path().join("token.claimed").exists());
     }
 }

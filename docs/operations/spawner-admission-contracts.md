@@ -39,19 +39,22 @@ seconds on the host's `CLOCK_MONOTONIC` clock. The cutoff must fall within the
 next 180 seconds.
 Git and Keeper calls stop early enough to replay and return a late grant. The
 final SSH hop carries the remaining seconds, a target uptime sample, and a run ID.
-The relay runs `pg-spawnd lane-admit --clock SOURCE` with the launch checkout,
-environment file, and `PYTHONPATH` on both SSH paths. It resolves the helper on
-`PATH`, then in `~/.local/bin`. The command prints the boot ID and uptime in
-seconds only when `SOURCE/plangraph/spawner/overflow.py` uses Rust batch
-registration with the inherited cutoff and run ID. A failed or
+The relay runs `pg-spawnd lane-admit --clock` in the launch checkout with its
+environment file on both SSH paths. It resolves the helper on `PATH`, then in
+`~/.local/bin`. The command prints the boot ID and uptime in seconds. A failed or
 unreadable probe refuses placement before launch. The dispatcher can try another
 host or settle the queued request without a remote owner.
+The final command checks the launch source immediately before invoking Python.
+It returns a refusal under the forwarded run ID if the source lacks the
+registration fields `admission_until` and `starter_pid`.
 The target reads `PG_SPAWND_BATCH_ADAPTER_UNTIL` as
 `boot-id:uptime-seconds:remaining-seconds` and refuses unreadable values.
 The target checks its boot identity and counts the time spent opening the final
-SSH channel against the budget. If the reply is lost, the origin records when it
-sent the launch and returns the run ID. The target's record supplies the writer's
-actual start time when the origin adopts it.
+SSH channel against the budget. It rechecks the suspend-aware clock before
+spawning the supervisor and again before publishing handoff. If the reply is
+lost, the origin records when it sent the launch and returns the run ID. The
+target publishes prelaunch registration refusals under that ID, and its record
+supplies the writer's actual start time when the origin adopts a successful launch.
 The private request carries the state selected by `--state`.
 After publication, the receipt identifies the durable run while the supervisor
 prepares the checkout.

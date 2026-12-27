@@ -79,11 +79,57 @@ fn wsl_forward_binds_the_guest_clock_sample() {
     assert_eq!(command, remote);
     let plan: Value = serde_json::from_str(&body.unwrap()).unwrap();
     assert_eq!(plan["cwd"], "/fixture");
-    assert_eq!(plan["steps"][0]["argv"], json!(["spawn"]));
-    let remaining = plan["steps"][0]["env"][UNTIL]
-        .as_str()
-        .unwrap()
+    assert_eq!(
+        plan["steps"][0]["argv"],
+        json!(["/bin/sh", "-c", CHECK_AND_LAUNCH, "sh", "spawn"])
+    );
+    let cutoff = plan["steps"][0]["env"][UNTIL].as_str().unwrap();
+    let remaining = cutoff
         .strip_prefix("00000000-0000-0000-0000-000000000000:12.34:")
         .unwrap();
     assert!((80.0..88.0).contains(&remaining.parse::<f64>().unwrap()));
+
+    let boot = "00000000-0000-0000-0000-000000000000";
+    let sampled = Duration::from_millis(12_340);
+    let outer = Duration::from_secs(90);
+    for delay in [Duration::ZERO, Duration::from_secs(50)] {
+        let at_launch = target_remaining_at(cutoff, boot, sampled + delay).unwrap();
+        assert!(delay + at_launch <= outer - TRANSPORT_MARGIN);
+    }
+    assert!(target_remaining_at(cutoff, boot, sampled + outer).is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn launch_checks_the_current_source_even_after_a_compatible_launch() {
+    use pg_worker_core::executable_test_support::{spawn, write_script};
+    use std::{fs, process::Stdio};
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source with spaces");
+    let adapter = source.join("plangraph/spawner/overflow.py");
+    fs::create_dir_all(adapter.parent().unwrap()).unwrap();
+    fs::write(&adapter, "admission_until\n    starter_pid\n").unwrap();
+    let writer = write_script(dir.path(), "writer", "#!/bin/sh\nprintf 'launched\\n'");
+    let launch = || {
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", CHECK_AND_LAUNCH, "sh"])
+            .arg(&writer)
+            .env("PYTHONPATH", &source)
+            .env(RUN_ID, "run-fixture")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        spawn(&mut command).unwrap().wait_with_output().unwrap()
+    };
+    let accepted = launch();
+    assert!(accepted.status.success(), "{accepted:?}");
+    assert_eq!(accepted.stdout, b"launched\n");
+
+    fs::write(&adapter, "admission_until_backup\n").unwrap();
+    let refused = launch();
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    let row: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(row["status"], "refused");
+    assert_eq!(row["run_id"], "run-fixture");
 }
