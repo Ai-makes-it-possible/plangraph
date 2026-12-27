@@ -98,6 +98,7 @@ fn relaunch_refresh_preserves_the_first_skipped_item() {
         assert!(result.status.success(), "{result:?}");
     }
     host.refresh_base().unwrap();
+    git(&host, &["config", "trailer.separators", "="]);
     let head = git(&host, &["rev-parse", "HEAD"]);
     assert_eq!(git(&host, &["rev-parse", "HEAD^1"]), before_relaunch);
     let prompt = host
@@ -110,6 +111,8 @@ fn relaunch_refresh_preserves_the_first_skipped_item() {
     let trailer = git(
         &host,
         &[
+            "-c",
+            pg_worker_core::writer_publish::TRAILER_SEPARATOR_CONFIG,
             "show",
             "-s",
             "--format=%(trailers:key=Plan-Item,valueonly)",
@@ -124,6 +127,11 @@ fn relaunch_refresh_preserves_the_first_skipped_item() {
         ),
         (true, &json!(0), "demo:FIRST")
     );
+    let finished = host
+        .ledger_row(&json!({"base_sha":base, "final_head":head,
+            "item_key":"demo:SECOND", "exit_code":0}))
+        .unwrap();
+    assert_eq!(finished["items_done"], 1);
     pg_spawnd::head_gate::run(&pg_spawnd::head_gate::Gate {
         cwd: &host.cwd,
         base: &base,

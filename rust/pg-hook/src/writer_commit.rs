@@ -92,6 +92,7 @@ pub fn check(
     let tree = git(&["write-tree"])?;
     whitespace(&tree)?;
     let assigned: Vec<String> = serde_json::from_str(allowed).map_err(|e| e.to_string())?;
+    // The installed message validator supplies the colon-delimited block independently of Git.
     pg_worker_core::writer_publish::validate_plan_item_trailers(
         trailers.iter().map(String::as_str),
         &assigned,

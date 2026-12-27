@@ -280,6 +280,8 @@ fn check_item_trailers(gate: &Gate<'_>) -> Result<(), String> {
     .ok()
     .map(|sha| format!("^{sha}"));
     let mut args = vec![
+        "-c",
+        pg_worker_core::writer_publish::TRAILER_SEPARATOR_CONFIG,
         "log",
         "-z",
         "--format=%H%x00%(trailers:only,unfold)",

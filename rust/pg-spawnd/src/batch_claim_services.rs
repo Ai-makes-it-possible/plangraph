@@ -3,8 +3,8 @@ use super::*;
 
 impl Services {
     /// Confirm the process's configured login, without returning or storing its credential.
-    pub(in super::super) fn principal(&self) -> Result<String, String> {
-        let (code, who) = invoke(self.keeper("whoami"), 15, None, "Keeper claimant")?;
+    pub(in super::super) fn principal(&self, deadline: Option<Instant>) -> Result<String, String> {
+        let (code, who) = invoke_keeper(self.keeper("whoami"), 15, deadline, "Keeper claimant")?;
         who["name"]
             .as_str()
             .filter(|name| code == 0 && !name.is_empty())
@@ -39,11 +39,12 @@ impl Services {
         items: &[String],
         claimant: &str,
         grants: &[Grant],
+        deadline: Instant,
     ) -> Result<Vec<String>, String> {
         if items.len() != grants.len() {
             return Err("claim roster length differs".into());
         }
-        let snapshot = pg_spawnd::lane_keeper::claim_snapshot()?;
+        let snapshot = pg_spawnd::lane_keeper::claim_snapshot(deadline)?;
         let rows = snapshot["items"]
             .as_array()
             .ok_or("Keeper snapshot missing items")?;

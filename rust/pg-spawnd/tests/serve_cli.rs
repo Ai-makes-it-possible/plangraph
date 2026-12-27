@@ -392,8 +392,7 @@ fn idle_handshake_times_out_and_server_accepts_again() {
             .unwrap(),
     };
     let mut idle = common::wait_connect(&socket, Duration::from_secs(15));
-    idle.set_read_timeout(Some(Duration::from_secs(15)))
-        .unwrap();
+    idle.set_read_timeout(Some(Duration::from_secs(7))).unwrap();
     assert_eq!(idle.read(&mut [0]).unwrap(), 0);
     let mut next = McpClient::connect(&socket);
     assert!(next.initialize()["result"].is_object());

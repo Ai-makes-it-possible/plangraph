@@ -1,6 +1,6 @@
 //! Acquire a batch's claim on the placed host before registering or opening the writer.
 use super::batch_services::{Grant, Services};
-use crate::{errors::ToolError, placement::Args};
+use crate::{errors::ToolError, lane_admit::AdmissionDeadline, placement::Args};
 use pg_worker_core::{
     lockfile,
     run::{
@@ -22,7 +22,8 @@ const CLAIM_LIMIT: Duration = Duration::from_secs(10 * 60);
 pub(crate) fn admit(
     state: &Path,
     args: &Args,
-    check: impl FnOnce(&Path, &Args) -> Result<Args, ToolError>,
+    deadline: AdmissionDeadline,
+    check: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
 ) -> Result<Args, String> {
     let run = args["registration_run_id"]
         .as_str()
@@ -37,14 +38,23 @@ pub(crate) fn admit(
         state,
         batch,
         |released| {
-            let admitted = check(state, args).map_err(crate::lane_admit::admission_message)?;
+            let admitted =
+                check(state, args, deadline.work).map_err(crate::lane_admit::admission_message)?;
             if admitted["card"]["item_keys"] != json!(items) {
                 return Err("launcher roster changed during claim admission".into());
             }
-            let receipt = start(state, &admitted["card"], batch, run, &items, released)?;
+            let receipt = start(
+                state,
+                &admitted["card"],
+                batch,
+                run,
+                &items,
+                released,
+                deadline,
+            )?;
             Ok((receipt, admitted))
         },
-        |saved| replayable(state, saved, &args["card"], &items),
+        |saved| replayable(state, saved, &args["card"], &items, deadline.work),
     )?;
     let mut result = admitted.ok_or("batch registered during lane admission")?;
     let card = result.get_mut("card").expect("batch card");
@@ -76,6 +86,7 @@ pub(crate) fn lock_launch(
     state: &Path,
     card: &Value,
     run: &str,
+    deadline: Instant,
 ) -> Result<Option<lockfile::LockGuard>, String> {
     if !card["batch_steps"].is_object() {
         return Ok(None);
@@ -83,9 +94,12 @@ pub(crate) fn lock_launch(
     let path = lock_path(state, batch_id(card, run)?);
     ensure_private_dir(path.parent().expect("batch lock directory"))
         .map_err(|error| error.to_string())?;
-    lockfile::lock_for(&path, CLAIM_LIMIT)
-        .map(Some)
-        .map_err(|error| format!("batch admission lock: {error}"))
+    lockfile::lock_for(
+        &path,
+        CLAIM_LIMIT.min(deadline.saturating_duration_since(Instant::now())),
+    )
+    .map(Some)
+    .map_err(|error| format!("batch admission lock: {error}"))
 }
 
 /// Use the same identity checks on the launcher replay and on batch-steps entry.
@@ -138,6 +152,7 @@ fn replayable(
     receipt: &Receipt<Admission>,
     card: &Value,
     items: &[String],
+    deadline: Instant,
 ) -> Result<bool, String> {
     use pg_spawnd::record_file::{read_json, ReadError};
     bind(receipt, card, items)?;
@@ -150,16 +165,13 @@ fn replayable(
         Err(ReadError::Invalid) => return Err(format!("invalid admission run record for {run}")),
         Err(ReadError::Missing) => {}
     }
-    let acquired = card["claim_epochs"]
-        .as_object()
-        .is_none_or(serde_json::Map::is_empty);
     super::claim_watch::abort(
         state,
         run,
         card,
         items,
         "writer registration did not finish",
-        acquired,
+        deadline,
     )?;
     Ok(false)
 }
@@ -236,6 +248,7 @@ fn start(
     run: &str,
     items: &[String],
     last_release: Option<&str>,
+    deadline: AdmissionDeadline,
 ) -> Result<Receipt<Admission>, String> {
     let pins = &card["batch_steps"];
     let text = |value: &Value| {
@@ -250,7 +263,20 @@ fn start(
     let branch = text(&card["push_ref"])?;
     let repository = PathBuf::from(text(&card["repo"])?);
     let git = |args: &[&str]| {
-        pg_worker_core::git::git(&repository, args).map_err(|error| error.to_string())
+        let output = pg_worker_core::host_command::capture_before(
+            pg_worker_core::workspace_resolver::git_command(&repository).args(args),
+            Duration::from_secs(60),
+            Some(deadline.work),
+        )
+        .map_err(|error| format!("writer admission reading Git: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "writer admission Git {} failed: {}",
+                args[0],
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     };
     if !pg_worker_core::fast_check_stamp::is_lane_target(&branch)
         || git(&[
@@ -259,7 +285,13 @@ fn start(
             "--end-of-options",
             &format!("{base}^{{commit}}"),
         ])? != base
-        || pg_worker_core::lane_repo::destination(&repository, "origin")?.path != repo
+        || pg_worker_core::lane_repo::destination_before(
+            &repository,
+            "origin",
+            Some(deadline.work),
+        )?
+        .path
+            != repo
         || pins["origin"] != git(&["remote", "get-url", "origin"])?
     {
         return Err(
@@ -286,7 +318,7 @@ fn start(
     let presented =
         pg_spawnd::lane_claim::presented(&card["claim_epochs"]).map_err(|error| error.message)?;
     let own = presented.is_empty();
-    let claimant = service.principal()?;
+    let claimant = service.principal(Some(deadline.work))?;
     if card["claimant"]
         .as_str()
         .is_some_and(|name| name != claimant)
@@ -294,7 +326,7 @@ fn start(
         return Err("the authenticated Keeper login differs from the launch claimant".into());
     }
     let grants = if own {
-        retry_claim(&service, items, &attempts)?
+        retry_claim(&service, items, &attempts, deadline)?
     } else {
         if presented.len() != items.len() {
             return Err("claim epoch handoff differs from the batch roster".into());
@@ -314,7 +346,7 @@ fn start(
             .collect::<Result<_, _>>()?
     };
     let result = (|| {
-        let revisions = Services::admission_revisions(items, &claimant, &grants)?;
+        let revisions = Services::admission_revisions(items, &claimant, &grants, deadline.work)?;
         let receipt = Receipt {
             common: Common {
                 schema: chain_record::SCHEMA,
@@ -334,6 +366,11 @@ fn start(
             },
             detail: Admission {
                 claimant,
+                launch_claimed: Some(if own {
+                    items.iter().cloned().collect()
+                } else {
+                    Default::default()
+                }),
                 epochs: grants
                     .iter()
                     .map(|grant| (grant.key.clone(), grant.epoch))
@@ -347,11 +384,12 @@ fn start(
         chain_record::write(state, &receipt).map_err(|error| error.to_string())?;
         Ok(receipt)
     })();
-    if result.is_err()
-        && own
-        && chain_record::read::<Admission>(state, run).is_ok_and(|row| row.is_none())
-    {
-        service.retire_claim(&attempts, &grants)?;
+    if let Err(error) = &result {
+        if own && chain_record::read::<Admission>(state, run).is_ok_and(|row| row.is_none()) {
+            service
+                .retire_claim(&attempts, &grants, deadline.end)
+                .map_err(|cleanup| format!("{error}; claim release failed: {cleanup}"))?;
+        }
     }
     result
 }
@@ -382,21 +420,31 @@ fn retry_claim(
     service: &Services,
     items: &[String],
     attempts: &Path,
+    deadline: AdmissionDeadline,
 ) -> Result<Vec<Grant>, String> {
-    let start = Instant::now();
+    let claim_end = deadline.work.min(Instant::now() + CLAIM_LIMIT);
     loop {
-        let remaining = CLAIM_LIMIT.saturating_sub(start.elapsed());
-        if remaining < Duration::from_secs(1) {
-            return Err("Keeper claim timed out after ten minutes".into());
+        if Instant::now() >= claim_end {
+            let reason = if claim_end == deadline.work {
+                "within writer admission"
+            } else {
+                "after ten minutes"
+            };
+            return Err(format!("Keeper claim timed out {reason}"));
         }
-        let result = service.claim_new(items, attempts, remaining.as_secs().min(45));
+        let request_end = claim_end.min(Instant::now() + Duration::from_secs(45));
+        let result = service.claim_new(items, attempts, request_end, deadline.end);
         let timed_out = result
             .as_ref()
             .is_err_and(|error| error.contains("timed out") || error.contains("curl_exit=28"));
         if !timed_out {
             return result;
         }
-        std::thread::sleep(remaining.min(Duration::from_secs(2)));
+        std::thread::sleep(
+            claim_end
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_secs(2)),
+        );
     }
 }
 
@@ -472,6 +520,7 @@ mod tests {
                     state.path(),
                     &json!({"batch_steps":{}, "batch_id":"pick-fixture"}),
                     run,
+                    Instant::now() + CLAIM_LIMIT,
                 )
                 .unwrap();
                 with_admission(
@@ -496,6 +545,7 @@ mod tests {
                                 reason: None,
                             },
                             detail: Admission {
+                                launch_claimed: Default::default(),
                                 claimant: "fixture-principal".into(),
                                 epochs: [("demo:ONE".into(), 7)].into(),
                                 computer: "fixture-worker".into(),
