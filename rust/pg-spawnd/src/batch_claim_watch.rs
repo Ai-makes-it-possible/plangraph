@@ -339,7 +339,7 @@ fn maintain(
             || record.as_ref().is_some_and(|row| {
                 matches!(
                     row["status"].as_str(),
-                    Some("running" | "orphaned" | "cancelled")
+                    Some("running" | "orphaned" | "cancelled" | "failed")
                 ) && row["pid"].is_null()
                     && row["supervisor_pid"].is_null()
                     && !path.with_file_name("batch-steps.json").exists()
@@ -530,6 +530,15 @@ mod tests {
             (
                 "borrowed-registration-failed",
                 "",
+                false,
+                false,
+                None,
+                false,
+                true,
+            ),
+            (
+                "borrowed-supervisor-exited",
+                "failed",
                 false,
                 false,
                 None,

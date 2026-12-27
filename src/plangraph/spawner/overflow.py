@@ -891,7 +891,7 @@ def lane_admit(service, card, prompt, launch=None):
     from plangraph.routing_errors import SpawnRefused
     done = subprocess.run([_projection_binary(), 'lane-admit', '--state', str(service.state)],
                           input=json.dumps(dict(prompt=prompt, card=card, launch=launch)), encoding='utf-8',
-                          capture_output=True, errors='replace', timeout=None if launch else 60)
+                          capture_output=True, errors='replace', timeout=720 if launch else 60)
     if done.returncode:
         raise (WriterPlaceUnavailable if done.returncode == 3 else SpawnRefused)(done.stderr.strip())
     return json.loads(done.stdout)
