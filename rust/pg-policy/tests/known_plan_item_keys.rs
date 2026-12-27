@@ -61,7 +61,6 @@ fn commit_gate_names_unknown_keys_and_accepts_known_keys_from_both_sources() {
         ],
     );
     let unknown = git(repo, &["rev-parse", "HEAD"]);
-    git(repo, &["config", "trailer.separators", "="]);
     for exported in [false, true] {
         let result = check(&known, exported);
         assert!(result.status.success(), "{result:?}");

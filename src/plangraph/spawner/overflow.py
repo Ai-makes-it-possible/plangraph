@@ -704,7 +704,7 @@ def remote_spawn(name, host, card, prompt, options, *, automatic=False, checkout
             kwargs['input'] = body if binary else body.decode('utf-8')
         return subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5',
                                '--', alias, remote], capture_output=True,
-                              timeout=165, **encoding, **kwargs)
+                              timeout=810 if steps and 'receipt' in steps[0] and isinstance(card.get('batch_steps'), dict) else 165, **encoding, **kwargs)
     try:
         staging = ssh('mktemp -d')
     except (OSError, subprocess.SubprocessError):
@@ -823,6 +823,7 @@ def remote_spawn(name, host, card, prompt, options, *, automatic=False, checkout
         if host.get('env_file'):
             spawn_plan['env_file'] = host['env_file']
         spawn_steps = [{'argv': command + options, 'env': env, 'receipt': {'begin': begin, 'end': end}}]
+        if isinstance(card.get('batch_steps'), dict) and time.time() + 1000 >= float(os.environ.get('PG_SPAWND_BATCH_ADAPTER_UNTIL', 'inf')): raise RemoteRefusal('batch launch adapter deadline leaves no time for SSH')
         try:
             result = ssh(' && '.join(commands), steps=spawn_steps, plan=spawn_plan)
         except (OSError, subprocess.SubprocessError):
@@ -891,7 +892,7 @@ def lane_admit(service, card, prompt, launch=None):
     from plangraph.routing_errors import SpawnRefused
     done = subprocess.run([_projection_binary(), 'lane-admit', '--state', str(service.state)],
                           input=json.dumps(dict(prompt=prompt, card=card, launch=launch)), encoding='utf-8',
-                          capture_output=True, errors='replace', timeout=None if launch else 60)
+                          capture_output=True, errors='replace', timeout=720 if launch and 'abort' not in launch and isinstance(card.get('batch_steps'), dict) else 65)
     if done.returncode:
         raise (WriterPlaceUnavailable if done.returncode == 3 else SpawnRefused)(done.stderr.strip())
     return json.loads(done.stdout)
@@ -977,10 +978,8 @@ async def native_spawn(self, card, options):
     if controller:
         profile = dict(profile, orchestration_only=True)
     places = local_writer_places(profile)
-    record, fresh = (await asyncio.to_thread(lane_admit, self, card, options.get('prompt', ''),
-        dict(record=record, profile=profile, places=places, cargo_build=CARGO_BUILD.get())))['registration']
-    if not fresh:
-        return record
+    record, fresh = (await asyncio.to_thread(lane_admit, self, card, options.get('prompt', ''), dict(record=record, profile=profile, places=places, cargo_build=CARGO_BUILD.get())))['registration']
+    if not fresh: return record
     try:
         env = cargo_child_env(os.environ)
         process = await asyncio.create_subprocess_exec(binary, 'native-writer',
@@ -990,7 +989,6 @@ async def native_spawn(self, card, options):
     except (OSError, RuntimeError) as exc:
         native_launch_failure(record, exc)
         record = await asyncio.to_thread(lane_admit, self, {}, '', dict(abort=record))
-        self._save(record)
         return record
     from .proc_kill import root_identity
     identity = root_identity(process.pid)

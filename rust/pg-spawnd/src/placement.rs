@@ -349,20 +349,15 @@ fn spawn_adapter(state: &Path, args: &Args, flags: Vec<String>) -> Result<Value,
         })
         .transpose()?
         .unwrap_or(0.0);
-    // A placed batch may spend ten minutes replaying a timed-out Keeper request.
-    let launch_budget = if args
-        .get("card")
-        .is_some_and(|card| card["batch_steps"].is_object())
-    {
-        720
-    } else {
-        380
-    };
-    Duration::try_from_secs_f64(launch_budget as f64 + wait)
+    let launch_budget = crate::lane_admit::spawn_adapter_budget(
+        args.get("card")
+            .is_some_and(|card| card["batch_steps"].is_object()),
+    );
+    Duration::try_from_secs_f64(launch_budget.as_secs_f64() + wait)
         .map_err(|_| parameter("wait_seconds exceeds the supported adapter duration"))?;
     argv.extend(["--".into(), prompt.into()]);
     // The origin may wait five minutes for a worker before returning a receipt.
-    let mut record = native_call(state, &argv, Duration::from_secs(launch_budget))?;
+    let mut record = native_call(state, &argv, launch_budget)?;
     crate::run_owner_client::wait_spawn(state, &mut record, Duration::from_secs_f64(wait))?;
     Ok(record)
 }

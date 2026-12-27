@@ -30,10 +30,11 @@ replays a saved registration before admission, then checks the lane and claims
 the batch under its own lock. Under the host lock it checks for replay again,
 counts places using the admitted roster, and publishes the supervisor request
 and journaled run record. A failed registration or supervisor start returns
-only the epochs the launch acquired. Recovery uses the same saved ownership.
+only the epochs the launch acquired. A failed supervisor start also saves the reason as `error`
+so `plangraph-spawn spawn --wait` can print it.
 Direct registration has a 60-second limit. Batch registration has an 11-minute
 limit, including the existing claim retry window of up to 10 minutes and time
-for rollback. Its Git and Keeper calls share the registration deadline.
+for rollback. Its Git and Keeper calls share the registration deadline. The launcher waits 65 seconds for ordinary admission and abort, and 720 seconds for a registration with a `batch_steps` object. Forwarded batch launches give the SSH launch call 810 seconds. After staging or a refused host, the adapter starts a batch only when its remaining budget covers the launch and cleanup. The private request carries the registration state directory so the supervisor and step runner use the state selected by `--state`.
 The first receipt includes the session recipient and wait command. Its branches,
 paths and commit identities remain exact while credentials are masked.
 The `lane-admit` verb receives registration in a `launch` object and returns a

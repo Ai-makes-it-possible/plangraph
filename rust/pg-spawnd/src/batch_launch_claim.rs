@@ -1,4 +1,5 @@
 //! Acquire a batch's claim on the placed host before registering or opening the writer.
+use self::pending::PendingClaim;
 use super::batch_services::{Grant, Services};
 use crate::{errors::ToolError, lane_admit::AdmissionDeadline, placement::Args};
 use pg_worker_core::{
@@ -28,33 +29,27 @@ pub(crate) fn admit(
     let run = args["registration_run_id"]
         .as_str()
         .ok_or("missing launch run id")?;
-    let batch = batch_id(&args["card"], run)?;
+    let prompt = args["prompt"].as_str().ok_or("missing batch prompt")?;
+    let launch = LaunchKey::from_request(&args["card"], prompt)?;
     let keys = pg_worker_core::writer_batch_input::card_keys(&args["card"], None)?;
-    let items = pg_spawnd::lane_guard::launch_keys(
-        args["prompt"].as_str().ok_or("missing batch prompt")?,
-        &keys,
-    )?;
+    let items = pg_spawnd::lane_guard::launch_keys(prompt, &keys)?;
+    pending::recover_batch(state, &launch, deadline.end)?;
+    if Instant::now() >= deadline.work {
+        return Err(pg_spawnd::lane_launch::ADMISSION_TIMEOUT.into());
+    }
     let (receipt, admitted) = with_admission(
         state,
-        batch,
-        |released| {
+        &launch,
+        || {
             let admitted =
                 check(state, args, deadline.work).map_err(crate::lane_admit::admission_message)?;
             if admitted["card"]["item_keys"] != json!(items) {
                 return Err("launcher roster changed during claim admission".into());
             }
-            let receipt = start(
-                state,
-                &admitted["card"],
-                batch,
-                run,
-                &items,
-                released,
-                deadline,
-            )?;
+            let receipt = start(state, &admitted["card"], &launch, run, &items, deadline)?;
             Ok((receipt, admitted))
         },
-        |saved| replayable(state, saved, &args["card"], &items, deadline.work),
+        |saved| replayable(state, saved, &args["card"], &items, deadline.end),
     )?;
     let mut result = admitted.ok_or("batch registered during lane admission")?;
     let card = result.get_mut("card").expect("batch card");
@@ -62,36 +57,66 @@ pub(crate) fn admit(
     Ok(result)
 }
 
-/// Validate an explicit batch ID or use the requested run ID as the implicit batch.
-fn batch_id<'a>(card: &'a Value, run: &'a str) -> Result<&'a str, String> {
-    match card.get("batch_id") {
-        Some(value) => value
-            .as_str()
-            .filter(|id| !id.is_empty() && id.len() <= 160 && !id.chars().any(char::is_control))
-            .ok_or_else(|| "invalid batch_id".into()),
-        None => Ok(run),
+enum LaunchKey<'a> {
+    Batch(&'a str),
+    Implicit(String),
+}
+
+impl<'a> LaunchKey<'a> {
+    fn from_request(card: &'a Value, prompt: &str) -> Result<Self, String> {
+        if let Some(value) = card.get("batch_id") {
+            return value
+                .as_str()
+                .filter(|id| !id.is_empty() && id.len() <= 160 && !id.chars().any(char::is_control))
+                .map(Self::Batch)
+                .ok_or_else(|| "invalid batch_id".into());
+        }
+        // The adapter creates a fresh run ID on each call. The original card and prompt
+        // identify an implicit retry without conflating distinct requests for the same roster.
+        let mut request = json!([card, prompt]);
+        request.sort_all_objects();
+        let digest =
+            Sha256::digest(serde_json::to_vec(&request).map_err(|error| error.to_string())?);
+        Ok(Self::Implicit(format!("{digest:x}")))
+    }
+
+    fn bindings<'b>(&'b self, run: &'b str) -> (&'b str, Option<&'b str>) {
+        match self {
+            Self::Batch(id) => (id, None),
+            Self::Implicit(key) => (run, Some(key)),
+        }
+    }
+
+    fn matches(&self, batch: &str, implicit: Option<&str>) -> bool {
+        match self {
+            Self::Batch(id) => implicit.is_none() && *id == batch,
+            Self::Implicit(key) => implicit == Some(key.as_str()),
+        }
     }
 }
 
 /// Name the lock used before claiming a batch and by maintenance of an unpublished admission.
-pub(super) fn lock_path(state: &Path, batch: &str) -> PathBuf {
-    let digest = Sha256::digest(batch.as_bytes());
-    state
-        .join("run-lifecycle/batch-admission-locks")
-        .join(format!("{digest:x}.lock"))
+pub(super) fn lock_path(state: &Path, batch: &str, implicit: Option<&str>) -> PathBuf {
+    let name = match implicit {
+        Some(key) => format!("implicit-{:x}.lock", Sha256::digest(key.as_bytes())),
+        None => format!("{:x}.lock", Sha256::digest(batch.as_bytes())),
+    };
+    state.join("run-lifecycle/batch-admission-locks").join(name)
 }
 
 /// Fence one batch across its claim transaction, including registration or rollback.
 pub(crate) fn lock_launch(
     state: &Path,
     card: &Value,
-    run: &str,
+    prompt: &str,
     deadline: Instant,
 ) -> Result<Option<lockfile::LockGuard>, String> {
     if !card["batch_steps"].is_object() {
         return Ok(None);
     }
-    let path = lock_path(state, batch_id(card, run)?);
+    let launch = LaunchKey::from_request(card, prompt)?;
+    let (batch, implicit) = launch.bindings("");
+    let path = lock_path(state, batch, implicit);
     ensure_private_dir(path.parent().expect("batch lock directory"))
         .map_err(|error| error.to_string())?;
     lockfile::lock_for(
@@ -128,21 +153,16 @@ pub(super) fn bind(
 /// Do one claim transaction per batch ID within the writer host's run state.
 fn with_admission<T>(
     state: &Path,
-    batch: &str,
-    start: impl FnOnce(Option<&str>) -> Result<(Receipt<Admission>, T), String>,
+    launch: &LaunchKey<'_>,
+    start: impl FnOnce() -> Result<(Receipt<Admission>, T), String>,
     verify: impl FnOnce(&Receipt<Admission>) -> Result<bool, String>,
 ) -> Result<(Receipt<Admission>, Option<T>), String> {
-    let history = existing(state, batch)?;
-    let last_release = match history.active {
-        Some(receipt) => {
-            if verify(&receipt)? {
-                return Ok((receipt, None));
-            }
-            Some(receipt.common.writer_run_id)
+    if let Some(receipt) = existing(state, launch)? {
+        if verify(&receipt)? {
+            return Ok((receipt, None));
         }
-        None => history.released.map(|receipt| receipt.common.writer_run_id),
-    };
-    let (receipt, result) = start(last_release.as_deref())?;
+    }
+    let (receipt, result) = start()?;
     Ok((receipt, Some(result)))
 }
 
@@ -176,15 +196,9 @@ fn replayable(
     Ok(false)
 }
 
-#[derive(Default)]
-struct Admissions {
-    active: Option<Receipt<Admission>>,
-    released: Option<Receipt<Admission>>,
-}
-
-/// Find the active admission and the latest released launch in this batch's history.
-fn existing(state: &Path, batch: &str) -> Result<Admissions, String> {
-    let mut history = Admissions::default();
+/// Find the one active local admission for this batch.
+fn existing(state: &Path, launch: &LaunchKey<'_>) -> Result<Option<Receipt<Admission>>, String> {
+    let mut active = None;
     for path in crate::records::run_record_paths(state) {
         let Some(run) = path
             .parent()
@@ -199,24 +213,20 @@ fn existing(state: &Path, batch: &str) -> Result<Admissions, String> {
         else {
             continue;
         };
-        if receipt.common.batch_id != batch
+        if !launch.matches(
+            &receipt.common.batch_id,
+            receipt.detail.implicit_launch.as_deref(),
+        ) || receipt.common.state == "released"
             || !chain_record::owned(state, run, false)
                 .contains_key(<Admission as chain_record::Step>::FILE)
         {
             continue;
         }
-        if receipt.common.state == "released" {
-            if history.released.as_ref().is_none_or(|old| {
-                (old.common.time, &old.common.writer_run_id)
-                    < (receipt.common.time, &receipt.common.writer_run_id)
-            }) {
-                history.released = Some(receipt);
-            }
-        } else if history.active.replace(receipt).is_some() {
-            return Err("multiple admissions found for one batch_id".into());
+        if active.replace(receipt).is_some() {
+            return Err("multiple admissions found for one batch launch".into());
         }
     }
-    Ok(history)
+    Ok(active)
 }
 
 /// Find the active admission for a named launch, including one still being registered.
@@ -225,13 +235,11 @@ pub(crate) fn saved_run(
     card: &Value,
     prompt: &str,
 ) -> Result<Option<String>, String> {
-    let Some(batch) = card["batch_id"]
-        .as_str()
-        .filter(|_| card["batch_steps"].is_object())
-    else {
+    if !card["batch_steps"].is_object() {
         return Ok(None);
-    };
-    let Some(receipt) = existing(state, batch)?.active else {
+    }
+    let launch = LaunchKey::from_request(card, prompt)?;
+    let Some(receipt) = existing(state, &launch)? else {
         return Ok(None);
     };
     let keys = pg_worker_core::writer_batch_input::card_keys(card, None)?;
@@ -244,12 +252,12 @@ pub(crate) fn saved_run(
 fn start(
     state: &Path,
     card: &Value,
-    batch: &str,
+    launch: &LaunchKey<'_>,
     run: &str,
     items: &[String],
-    last_release: Option<&str>,
     deadline: AdmissionDeadline,
 ) -> Result<Receipt<Admission>, String> {
+    let (batch, implicit) = launch.bindings(run);
     let pins = &card["batch_steps"];
     let text = |value: &Value| {
         value
@@ -304,17 +312,7 @@ fn start(
         .map(|registry| registry.self_host().id.clone())
         .or_else(|| std::env::var("PLANGRAPH_HOST_NAME").ok())
         .unwrap_or_else(pg_spawnd::session::local_hostname);
-    let mut keeper_batch = format!("{repo}/{host}/{batch}");
-    if let Some(released) = last_release {
-        keeper_batch = format!("released:{released}:{keeper_batch}");
-    }
-    let attempts = state
-        .join("run-lifecycle/batch-admission-locks")
-        .join(format!(
-            "{:x}.attempt",
-            Sha256::digest(keeper_batch.as_bytes())
-        ));
-    let service = services(repo.clone(), &keeper_batch, base.clone(), run, repository);
+    let service = services(repo.clone(), batch, base.clone(), run, repository);
     let presented =
         pg_spawnd::lane_claim::presented(&card["claim_epochs"]).map_err(|error| error.message)?;
     let own = presented.is_empty();
@@ -325,34 +323,17 @@ fn start(
     {
         return Err("the authenticated Keeper login differs from the launch claimant".into());
     }
-    let grants = if own {
-        retry_claim(&service, items, &attempts, deadline)?
-    } else {
-        if presented.len() != items.len() {
-            return Err("claim epoch handoff differs from the batch roster".into());
+    let finish = |grants: &[Grant]| {
+        let revisions = Services::admission_revisions(items, &claimant, grants, deadline.work)?;
+        if Instant::now() >= deadline.work {
+            return Err("writer admission timed out before saving the Keeper revisions".into());
         }
-        items
-            .iter()
-            .map(|key| {
-                presented
-                    .get(key)
-                    .copied()
-                    .map(|epoch| Grant {
-                        key: key.clone(),
-                        epoch,
-                    })
-                    .ok_or_else(|| format!("claim epoch handoff is missing {key}"))
-            })
-            .collect::<Result<_, _>>()?
-    };
-    let result = (|| {
-        let revisions = Services::admission_revisions(items, &claimant, &grants, deadline.work)?;
         let receipt = Receipt {
             common: Common {
                 schema: chain_record::SCHEMA,
                 batch_id: batch.into(),
                 writer_run_id: run.into(),
-                repository: repo,
+                repository: repo.clone(),
                 items: items
                     .iter()
                     .cloned()
@@ -365,7 +346,8 @@ fn start(
                 reason: None,
             },
             detail: Admission {
-                claimant,
+                claimant: claimant.clone(),
+                implicit_launch: implicit.map(str::to_owned),
                 launch_claimed: Some(if own {
                     items.iter().cloned().collect()
                 } else {
@@ -376,22 +358,44 @@ fn start(
                     .map(|grant| (grant.key.clone(), grant.epoch))
                     .collect(),
                 branch,
-                base_commit: base,
+                base_commit: base.clone(),
                 computer: host,
                 reserved_head: None,
             },
         };
         chain_record::write(state, &receipt).map_err(|error| error.to_string())?;
         Ok(receipt)
-    })();
-    if let Err(error) = &result {
-        if own && chain_record::read::<Admission>(state, run).is_ok_and(|row| row.is_none()) {
-            service
-                .retire_claim(&attempts, &grants, deadline.end)
-                .map_err(|cleanup| format!("{error}; claim release failed: {cleanup}"))?;
-        }
+    };
+    if own {
+        let pending = PendingClaim {
+            batch_id: batch.into(),
+            implicit_launch: implicit.map(str::to_owned),
+            repository: repo.clone(),
+            base: base.clone(),
+            claimant: claimant.clone(),
+            items: items.to_vec(),
+            request: Services::new_claim_request(),
+            grants: None,
+        };
+        return pending.acquire(state, run, &service, deadline, finish);
     }
-    result
+    if presented.len() != items.len() {
+        return Err("claim epoch handoff differs from the batch roster".into());
+    }
+    let grants = items
+        .iter()
+        .map(|key| {
+            presented
+                .get(key)
+                .copied()
+                .map(|epoch| Grant {
+                    key: key.clone(),
+                    epoch,
+                })
+                .ok_or_else(|| format!("claim epoch handoff is missing {key}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    finish(&grants)
 }
 
 /// Share the Keeper CLI implementation between launch, runner confirmation and daemon renewal.
@@ -415,38 +419,9 @@ pub(super) fn services(
     }
 }
 
-/// Retry a timed-out Keeper request with its original request key within the launch budget.
-fn retry_claim(
-    service: &Services,
-    items: &[String],
-    attempts: &Path,
-    deadline: AdmissionDeadline,
-) -> Result<Vec<Grant>, String> {
-    let claim_end = deadline.work.min(Instant::now() + CLAIM_LIMIT);
-    loop {
-        if Instant::now() >= claim_end {
-            let reason = if claim_end == deadline.work {
-                "within writer admission"
-            } else {
-                "after ten minutes"
-            };
-            return Err(format!("Keeper claim timed out {reason}"));
-        }
-        let request_end = claim_end.min(Instant::now() + Duration::from_secs(45));
-        let result = service.claim_new(items, attempts, request_end, deadline.end);
-        let timed_out = result
-            .as_ref()
-            .is_err_and(|error| error.contains("timed out") || error.contains("curl_exit=28"));
-        if !timed_out {
-            return result;
-        }
-        std::thread::sleep(
-            claim_end
-                .saturating_duration_since(Instant::now())
-                .min(Duration::from_secs(2)),
-        );
-    }
-}
+#[cfg(test)]
+#[path = "batch_launch_claim_regression_tests.rs"]
+mod regression_tests;
 
 #[cfg(test)]
 mod tests {
@@ -499,8 +474,8 @@ mod tests {
         std::fs::write(chain.join("admission.json"), "{").unwrap();
         let refusal = with_admission::<()>(
             state.path(),
-            "pick-fixture",
-            |_| panic!("unreadable admission allowed another claim"),
+            &LaunchKey::Batch("pick-fixture"),
+            || panic!("unreadable admission allowed another claim"),
             |_| Ok(true),
         )
         .unwrap_err();
@@ -519,15 +494,14 @@ mod tests {
                 let _lock = lock_launch(
                     state.path(),
                     &json!({"batch_steps":{}, "batch_id":"pick-fixture"}),
-                    run,
+                    "fixture",
                     Instant::now() + CLAIM_LIMIT,
                 )
                 .unwrap();
                 with_admission(
                     state.path(),
-                    "pick-fixture",
-                    |released| {
-                        assert!(released.is_none());
+                    &LaunchKey::Batch("pick-fixture"),
+                    || {
                         calls.fetch_add(1, Ordering::Relaxed);
                         let row = Receipt {
                             common: Common {
@@ -546,6 +520,7 @@ mod tests {
                             },
                             detail: Admission {
                                 launch_claimed: Default::default(),
+                                implicit_launch: None,
                                 claimant: "fixture-principal".into(),
                                 epochs: [("demo:ONE".into(), 7)].into(),
                                 computer: "fixture-worker".into(),
@@ -612,9 +587,8 @@ mod tests {
         );
         let (replacement, ()) = with_admission(
             state.path(),
-            "pick-fixture",
-            |previous| {
-                assert_eq!(previous, Some(released.common.writer_run_id.as_str()));
+            &LaunchKey::Batch("pick-fixture"),
+            || {
                 let mut next = released.clone();
                 next.common.writer_run_id = "run-replacement".into();
                 next.common.state = "admitted".into();
@@ -629,5 +603,392 @@ mod tests {
         .map(|(row, started)| (row, started.unwrap()))
         .unwrap();
         assert_eq!(replacement.detail.epochs["demo:ONE"], 8);
+    }
+}
+
+pub(super) mod pending {
+    //! Save an unpublished claim request until its result is admitted or its epochs are returned.
+    use super::{services, AdmissionDeadline, Grant, LaunchKey, Services, CLAIM_LIMIT};
+    use crate::native_writer_host::batch_services::ClaimAnswer;
+    use pg_spawnd::record_file::{read_json, ReadError};
+    use pg_worker_core::{
+        lockfile,
+        run::{
+            chain_record::{self, Admission},
+            record::run_dir,
+            record_io::atomic_write_private,
+        },
+    };
+    use serde::{Deserialize, Serialize};
+    use std::{
+        path::{Path, PathBuf},
+        time::{Duration, Instant},
+    };
+
+    #[derive(Deserialize, Serialize)]
+    #[serde(deny_unknown_fields)]
+    pub(super) struct PendingClaim {
+        pub(super) batch_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub(super) implicit_launch: Option<String>,
+        pub(super) repository: String,
+        pub(super) base: String,
+        pub(super) claimant: String,
+        pub(super) items: Vec<String>,
+        pub(super) request: String,
+        pub(super) grants: Option<Vec<Grant>>,
+    }
+
+    fn receipt_path(state: &Path, run: &str) -> Result<PathBuf, String> {
+        Ok(run_dir(state, run)
+            .map_err(|error| error.to_string())?
+            .join("pending-batch-claim.json"))
+    }
+
+    impl PendingClaim {
+        pub(super) fn read(state: &Path, run: &str) -> Result<Option<Self>, String> {
+            match read_json(&receipt_path(state, run)?) {
+                Ok(value) => serde_json::from_value(value)
+                    .map(Some)
+                    .map_err(|error| format!("pending batch claim for {run}: {error}")),
+                Err(ReadError::Missing) => Ok(None),
+                Err(ReadError::Invalid) => {
+                    Err(format!("pending batch claim for {run} is unreadable"))
+                }
+            }
+        }
+
+        pub(super) fn save(&self, state: &Path, run: &str) -> Result<(), String> {
+            let bytes = serde_json::to_vec(self).map_err(|error| error.to_string())?;
+            let path = receipt_path(state, run)?;
+            atomic_write_private(&path, &bytes).map_err(|error| error.to_string())?;
+            sync_parent(&path)
+        }
+
+        pub(super) fn remove(state: &Path, run: &str) -> Result<(), String> {
+            let path = receipt_path(state, run)?;
+            match std::fs::remove_file(&path) {
+                Ok(()) => sync_parent(&path),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error.to_string()),
+            }
+        }
+
+        /// Publish the exact request before sending it, then save its granted epochs before reading
+        /// the revision snapshot. The receipt survives even when the cleanup budget is exhausted.
+        pub(super) fn acquire<T>(
+            mut self,
+            state: &Path,
+            run: &str,
+            service: &Services,
+            deadline: AdmissionDeadline,
+            commit: impl FnOnce(&[Grant]) -> Result<T, String>,
+        ) -> Result<T, String> {
+            self.save(state, run)?;
+            let result = (|| {
+                let answer = self.retry_claim(service, deadline.work)?;
+                self.grants = Some(answer.grants);
+                self.save(state, run)?;
+                match answer.refusal {
+                    Some(refusal) => Err(service.claim_refusal(refusal, deadline.work)),
+                    None => commit(self.grants.as_deref().expect("acknowledged grants")),
+                }
+            })();
+            match result {
+                Ok(_) => {
+                    // Once admission exists, maintenance can safely remove a surviving pending file.
+                    let _ = Self::remove(state, run);
+                }
+                Err(ref error) => {
+                    // Admission publication can report an error after its rename.
+                    if self
+                        .admission_published(state, run)
+                        .is_ok_and(|published| !published)
+                    {
+                        self.release(state, run, service, deadline.end)
+                            .map_err(|cleanup| {
+                                format!("{error}; claim release failed: {cleanup}")
+                            })?;
+                    }
+                }
+            }
+            result
+        }
+
+        /// A reused run ID can still have the admission for an earlier set of epochs.
+        fn admission_published(&self, state: &Path, run: &str) -> Result<bool, String> {
+            let Some(grants) = &self.grants else {
+                return Ok(false);
+            };
+            let admission =
+                chain_record::read::<Admission>(state, run).map_err(|error| error.to_string())?;
+            Ok(admission.is_some_and(|row| {
+                row.common.batch_id == self.batch_id
+                    && row.detail.implicit_launch == self.implicit_launch
+                    && row.common.repository == self.repository
+                    && row.detail.claimant == self.claimant
+                    && row.detail.epochs.len() == grants.len()
+                    && row.detail.launch_claimed.as_ref().is_some_and(|owned| {
+                        grants.iter().all(|grant| {
+                            owned.contains(&grant.key)
+                                && row.detail.epochs.get(&grant.key) == Some(&grant.epoch)
+                        })
+                    })
+            }))
+        }
+
+        fn retry_claim(&self, service: &Services, work: Instant) -> Result<ClaimAnswer, String> {
+            let end = work.min(Instant::now() + CLAIM_LIMIT);
+            while Instant::now() < end {
+                let result = service.request_claim(&self.items, &self.request, end);
+                if !result.as_ref().is_err_and(|error| {
+                    error.contains("timed out") || error.contains("curl_exit=28")
+                }) {
+                    return result;
+                }
+                std::thread::sleep(
+                    end.saturating_duration_since(Instant::now())
+                        .min(Duration::from_secs(2)),
+                );
+            }
+            Err("Keeper claim timed out within writer admission".into())
+        }
+
+        /// The batch lock serializes this with publication and any replay of the original request.
+        pub(super) fn release(
+            mut self,
+            state: &Path,
+            run: &str,
+            service: &Services,
+            deadline: Instant,
+        ) -> Result<(), String> {
+            if self.grants.as_ref().is_some_and(Vec::is_empty) {
+                return Self::remove(state, run);
+            }
+            if service.principal(Some(deadline))? != self.claimant {
+                return Err(
+                    "serving Keeper login does not match the pending batch claimant".into(),
+                );
+            }
+            if self.grants.is_none() {
+                let answer = service.request_claim(&self.items, &self.request, deadline)?;
+                self.grants = Some(answer.grants);
+                self.save(state, run)?;
+            }
+            for grant in self.grants.as_ref().expect("acknowledged grants") {
+                service.release(grant, Some(deadline))?;
+            }
+            Self::remove(state, run)
+        }
+
+        fn service(&self, state: &Path, run: &str) -> Services {
+            services(
+                self.repository.clone(),
+                &self.batch_id,
+                self.base.clone(),
+                run,
+                state.into(),
+            )
+        }
+    }
+
+    fn sync_parent(path: &Path) -> Result<(), String> {
+        std::fs::File::open(path.parent().expect("claim receipt directory"))
+            .and_then(|file| file.sync_all())
+            .map_err(|error| error.to_string())
+    }
+
+    /// Reconcile an interrupted launch before testing its claims for lane collisions.
+    pub(super) fn recover_batch(
+        state: &Path,
+        launch: &LaunchKey<'_>,
+        deadline: Instant,
+    ) -> Result<(), String> {
+        for path in crate::records::run_record_paths(state) {
+            let Some(run) = path
+                .parent()
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str())
+                .filter(|run| pg_worker_core::run::record::valid_run_id(run))
+            else {
+                continue;
+            };
+            if let Some(pending) = PendingClaim::read(state, run)?
+                .filter(|row| launch.matches(&row.batch_id, row.implicit_launch.as_deref()))
+            {
+                recover(state, run, pending, deadline, |row| row.service(state, run))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Maintenance may recover a pending claim only after the launcher lets go of the batch lock.
+    pub(super) fn maintain(
+        state: &Path,
+        run: &str,
+        deadline: Instant,
+        service: impl FnOnce(&PendingClaim) -> Services,
+    ) -> Result<(), String> {
+        let Some(pending) = PendingClaim::read(state, run)? else {
+            return Ok(());
+        };
+        let path = super::lock_path(state, &pending.batch_id, pending.implicit_launch.as_deref());
+        let Some(_lock) = lockfile::try_lock(&path).map_err(|error| error.to_string())? else {
+            return Ok(());
+        };
+        let Some(current) =
+            PendingClaim::read(state, run)?.filter(|row| row.request == pending.request)
+        else {
+            return Ok(());
+        };
+        recover(state, run, current, deadline, service)
+    }
+
+    pub(in super::super) fn maintain_local(
+        state: &Path,
+        run: &str,
+        deadline: Instant,
+    ) -> Result<(), String> {
+        maintain(state, run, deadline, |row| row.service(state, run))
+    }
+
+    /// Remove a published attempt's pending receipt, or return its unpublished grants.
+    fn recover(
+        state: &Path,
+        run: &str,
+        pending: PendingClaim,
+        deadline: Instant,
+        service: impl FnOnce(&PendingClaim) -> Services,
+    ) -> Result<(), String> {
+        if pending.admission_published(state, run)? {
+            return PendingClaim::remove(state, run);
+        }
+        let service = service(&pending);
+        pending.release(state, run, &service, deadline)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use pg_worker_core::{executable_test_support::write_private_executable, host_command};
+        use serde_json::json;
+        use std::{fs, process::Command};
+
+        /// A retry can take a new epoch before it replaces the previous run's released admission.
+        #[test]
+        fn late_keeper_snapshot_and_release_leave_a_recoverable_claim() {
+            let root = tempfile::tempdir().unwrap();
+            let state = root.path();
+            let run = "run-fixture";
+            let mut old_admission: chain_record::Receipt<Admission> = serde_json::from_value(json!({
+                "schema": 1, "batch_id": "fixture", "writer_run_id": run, "repository": "demo/repo",
+                "items": [{"key":"demo:ONE","revision":"r1"}], "time": chrono::Utc::now(),
+                "attempt": 1, "state": "admitted", "claimant": "fixture",
+                "epochs": {"demo:ONE": 6}, "launch_claimed": ["demo:ONE"],
+                "computer": "fixture", "branch": "refs/heads/lane/fixture", "base_commit": "1".repeat(40),
+            })).unwrap();
+            chain_record::write(state, &old_admission).unwrap();
+            old_admission.common.state = "released".into();
+            old_admission.common.reason = Some("writer registration did not finish".into());
+            old_admission.common.attempt = 2;
+            chain_record::write(state, &old_admission).unwrap();
+            let pending = PendingClaim {
+                batch_id: "fixture".into(),
+                implicit_launch: None,
+                repository: "demo/repo".into(),
+                base: "1".repeat(40),
+                claimant: "fixture".into(),
+                items: vec!["demo:ONE".into()],
+                request: Services::new_claim_request(),
+                grants: None,
+            };
+            let service = |pending: &PendingClaim| {
+                let mut service = pending.service(state, run);
+                service.tool_path = format!("{}:/usr/bin:/bin", state.display());
+                service
+            };
+            write_private_executable(
+                state.join("pg"),
+                r#"#!/bin/sh
+    case "$1" in
+    whoami) printf '%s\n' '{"name":"fixture"}';;
+    claim-batch)
+        test -s runs/run-fixture/pending-batch-claim.json || exit 98
+        printf '%s\n' "$PG_IDEMPOTENCY_KEY" >> claims
+        touch held
+        printf '%s\n' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}';;
+    snapshot) touch snapshot-request; sleep 20;;
+    release)
+        test "$PG_EPOCH" = 7 && test "$3" = demo:ONE || exit 97
+        touch release-request
+        if [ ! -f ready ]; then sleep 20; fi
+        rm held
+        printf '{}';;
+    *) exit 99;;
+    esac
+    "#,
+            );
+            let now = Instant::now();
+            let deadline = AdmissionDeadline {
+                work: now + Duration::from_secs(2),
+                end: now + Duration::from_secs(4),
+            };
+            let keeper = service(&pending);
+            let lock = super::super::lock_launch(
+                state,
+                &json!({"batch_id":"fixture","batch_steps":{}}),
+                run,
+                deadline.work,
+            )
+            .unwrap()
+            .unwrap();
+            let error = pending
+                .acquire(state, run, &keeper, deadline, |_| {
+                    let mut snapshot = Command::new(state.join("pg"));
+                    snapshot.current_dir(state).arg("snapshot");
+                    host_command::capture_before(
+                        &mut snapshot,
+                        Duration::from_secs(15),
+                        Some(deadline.work),
+                    )
+                    .map(|_| ())
+                    .map_err(|error| format!("Keeper snapshot: {error}"))
+                })
+                .unwrap_err();
+            assert!(
+                error.contains("Keeper snapshot") && error.contains("claim release failed"),
+                "{error}"
+            );
+            assert!(state.join("held").exists());
+            assert!(state.join("snapshot-request").exists());
+            assert!(state.join("release-request").exists());
+            let saved = PendingClaim::read(state, run).unwrap().unwrap();
+            assert_eq!(saved.grants.unwrap()[0].epoch, 7);
+            assert_eq!(
+                chain_record::read::<Admission>(state, run).unwrap(),
+                Some(old_admission)
+            );
+            assert!(!run_dir(state, run).unwrap().join("record.json").exists());
+
+            fs::write(state.join("ready"), "").unwrap();
+            let end = Instant::now() + Duration::from_secs(5);
+            maintain(state, run, end, service).unwrap();
+            assert!(
+                state.join("held").exists(),
+                "maintenance ran inside the launcher lock"
+            );
+            drop(lock);
+            maintain(state, run, end, service).unwrap();
+            maintain(state, run, end, service).unwrap();
+            assert!(!state.join("held").exists());
+            assert!(PendingClaim::read(state, run).unwrap().is_none());
+            assert_eq!(
+                fs::read_to_string(state.join("claims"))
+                    .unwrap()
+                    .lines()
+                    .count(),
+                1
+            );
+        }
     }
 }

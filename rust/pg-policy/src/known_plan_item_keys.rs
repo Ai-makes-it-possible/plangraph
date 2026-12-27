@@ -38,8 +38,6 @@ fn inventory() -> Result<Option<BTreeSet<String>>, String> {
 /// Use Git's final trailer parser, including trailers on merges.
 fn violations(base: &str, head: &str, known: &BTreeSet<String>) -> Result<Vec<String>, String> {
     let log = super::git(&[
-        "-c",
-        pg_worker_core::writer_publish::TRAILER_SEPARATOR_CONFIG,
         "log",
         "--no-notes",
         "-z",
@@ -53,11 +51,10 @@ fn violations(base: &str, head: &str, known: &BTreeSet<String>) -> Result<Vec<St
         let mut lines = record.lines();
         let Some(sha) = lines.next() else { continue };
         for line in lines {
-            let Some((trailer, key)) = pg_worker_core::writer_publish::plan_item_trailer(line)
-                .map_err(|error| format!("{sha}: {error}"))?
-            else {
+            let Some((trailer, key)) = line.split_once(':') else {
                 continue;
             };
+            let key = key.trim();
             if !known.contains(key) {
                 errors.push(format!("{sha}: {trailer}: unknown keeper key {key}"));
             }

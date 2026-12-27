@@ -56,7 +56,7 @@ impl Host {
         self.git(&["add", "-A", "--", "."])?;
         let mut message = String::from("Save the writer's work\n\n");
         for item in items {
-            message.push_str(&format!("Plan-Item-Part: {item}\n"));
+            message.push_str(&format!("Plan-Item: {item}\n"));
         }
         message.push_str(&format!("Writer: {WRITER_MODEL} {}\n", self.run_id));
         let directory = self
@@ -121,7 +121,7 @@ impl Host {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::{fs, path::Path};
@@ -133,6 +133,28 @@ mod tests {
         let (mut host, _, worktree) = super::super::sandbox_tests::fixture_host(&dir);
         fs::create_dir(host.record_path.parent().unwrap()).unwrap();
         let original = host.git(&["rev-parse", "HEAD"]).unwrap();
+        host.git(&["update-ref", &host.base_pin(), &original])
+            .unwrap();
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        fs::create_dir_all(worktree.join("tools/hooks")).unwrap();
+        for path in ["tools/hooks/pre-push", "tools/ci_commit_gate.py"] {
+            pg_worker_core::executable_test_support::write_executable(
+                worktree.join(path),
+                fs::read(source.join(path)).unwrap(),
+            );
+        }
+        pg_worker_core::writer_hooks::install(
+            &source,
+            &worktree,
+            std::process::Command::new(env!("CARGO")),
+            |installer| {
+                let mut command = std::process::Command::new(installer);
+                pg_worker_core::git_test_support::configure(&mut command, &worktree);
+                command
+            },
+        )
+        .unwrap();
+        fs::remove_dir_all(worktree.join("tools")).unwrap();
         let git = crate::native_writer_tools::resolve_on_path(
             host.tool_path.as_ref(),
             Path::new("/"),
@@ -153,10 +175,6 @@ mod tests {
             bin.join("git"),
             format!(
                 r#"#!/bin/sh
-if [ "$1" = commit ] && [ -e "$0.refuse" ]; then
-  echo 'fixture staged gate refused work' >&2
-  exit 1
-fi
 export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid
 export GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
 exec '{}' "$@"
@@ -164,25 +182,20 @@ exec '{}' "$@"
                 git.display()
             ),
         );
-        let refusal = bin.join("git.refuse");
-        fs::write(&refusal, "").unwrap();
-        fs::write(worktree.join("new.txt"), "writer edit\n").unwrap();
+        fs::write(worktree.join("new.txt"), "writer edit \n").unwrap();
         let items = ["demo:ONE".into(), "demo:TWO".into()];
         let error = host.save_writer_changes(&items).unwrap_err();
-        assert!(
-            error.contains("fixture staged gate refused work"),
-            "{error}"
-        );
+        assert!(error.contains("trailing whitespace"), "{error}");
         assert_eq!(host.git(&["rev-parse", "HEAD"]).unwrap(), original);
         assert_eq!(
             host.git(&["diff", "--cached", "--name-only"]).unwrap(),
             "new.txt"
         );
-        fs::remove_file(refusal).unwrap();
+        fs::write(worktree.join("new.txt"), "writer edit\n").unwrap();
         host.save_writer_changes(&items).unwrap();
         let message = host.git(&["log", "-1", "--format=%B"]).unwrap();
         assert!(
-            message.contains("Plan-Item-Part: demo:ONE\nPlan-Item-Part: demo:TWO"),
+            message.contains("Plan-Item: demo:ONE\nPlan-Item: demo:TWO"),
             "{message}"
         );
         assert!(

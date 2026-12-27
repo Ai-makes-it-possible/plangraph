@@ -1,8 +1,5 @@
 //! Register a native writer on the host that will start its supervisor.
-use crate::{
-    errors::ToolError, native_writer_policy::decision_before, placement::Args,
-    state::writer_admission_lock,
-};
+use crate::{errors::ToolError, native_writer_policy::decision_before, placement::Args};
 use pg_spawnd::lane_launch::ADMISSION_TIMEOUT;
 use pg_worker_core::run::{
     lifecycle,
@@ -18,6 +15,9 @@ use std::{
 };
 
 pub(crate) const START_FAILED: &str = "native worker launch failed";
+const BATCH_REGISTRATION_LIMIT: Duration = Duration::from_secs(660);
+// The caller waits 720 seconds. Leave time for Keeper identity, request replay and release.
+const BATCH_ROLLBACK_WINDOW: Duration = Duration::from_secs(120);
 
 /// Admit outside the host lock, then serialize capacity and publication on the admitted card.
 pub(super) fn register(
@@ -29,20 +29,35 @@ pub(super) fn register(
     let batch = cfg!(target_os = "linux") && args["card"]["batch_steps"].is_object();
     let end = Instant::now()
         + if batch {
-            Duration::from_secs(660)
+            BATCH_REGISTRATION_LIMIT
         } else {
             super::DIRECT_LIMIT
         };
     let deadline = super::AdmissionDeadline {
         work: if batch {
-            end - Duration::from_secs(15)
+            end - BATCH_ROLLBACK_WINDOW
         } else {
             end
         },
         end,
     };
+    register_before(state, request, args, admit, deadline)
+}
+
+/// Register with the work cutoff and the separate claim rollback deadline.
+fn register_before(
+    state: &Path,
+    request: &Value,
+    args: &Args,
+    admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
+    deadline: super::AdmissionDeadline,
+) -> Result<Value, String> {
+    let batch = cfg!(target_os = "linux") && args["card"]["batch_steps"].is_object();
     if let Some(record) = replay(state, args, &request["record"]["run_id"])? {
         return Ok(response(record, false));
+    }
+    if batch && !crate::adapter::batch_launch_fits() {
+        return Err("batch launch adapter deadline leaves no time for registration".into());
     }
     let run = request["record"]["run_id"]
         .as_str()
@@ -50,8 +65,12 @@ pub(super) fn register(
     let directory = run_dir(state, run).map_err(|error| error.to_string())?;
     ensure_private_dir(state).map_err(|error| error.to_string())?;
     #[cfg(target_os = "linux")]
-    let _batch =
-        crate::native_writer_host::lock_batch_launch(state, &args["card"], run, deadline.work)?;
+    let _batch = crate::native_writer_host::lock_batch_launch(
+        state,
+        &args["card"],
+        args["prompt"].as_str().ok_or("missing launch prompt")?,
+        deadline.work,
+    )?;
     // Callers for one batch hold its own lock from admission through publication or rollback.
     if let Some(record) = replay(state, args, &json!(run))? {
         return Ok(response(record, false));
@@ -217,6 +236,9 @@ fn save_launch(
         "prompt": request["prompt"],
         "record_path": path,
     });
+    if card["admission_run_id"].is_string() {
+        launch["state_root"] = json!(state.canonicalize().map_err(|error| error.to_string())?);
+    }
     if !request["cargo_build"].is_null() {
         launch["cargo_build"] = request["cargo_build"].clone();
     }
@@ -326,11 +348,16 @@ fn scrub_record(record: &mut Value) {
 
 /// Publish a failed supervisor start and return its claim even if publication fails.
 pub(super) fn abort_launch(state: &Path, failure: &Value) -> Result<Value, String> {
+    let deadline = Instant::now() + super::DIRECT_LIMIT;
     let id = failure["run_id"].as_str().ok_or("missing failed run id")?;
     let directory = run_dir(state, id).map_err(|error| error.to_string())?;
     let path = directory.join("record.json");
     let (saved, request) = {
-        let _lock = writer_admission_lock(state).map_err(|error| error.to_string())?;
+        let _lock = crate::state::writer_admission_lock_for(
+            state,
+            deadline.saturating_duration_since(Instant::now()),
+        )
+        .map_err(|error| error.to_string())?;
         let prior = read_json(&path).map_err(|_| "invalid launch run record")?;
         if prior["run_id"] == id && prior["status"] == "cancelled" {
             return Ok(prior);
@@ -345,6 +372,7 @@ pub(super) fn abort_launch(state: &Path, failure: &Value) -> Result<Value, Strin
         let request = read_json(&directory.join("native-request.json"))
             .map_err(|_| "invalid private launch request")?;
         let mut failure = failure.clone();
+        failure["error"] = failure["reason"].clone();
         scrub_record(&mut failure);
         // Compare under the journal lock so a concurrent cancellation keeps its receipt.
         (
@@ -352,13 +380,7 @@ pub(super) fn abort_launch(state: &Path, failure: &Value) -> Result<Value, Strin
             request,
         )
     };
-    let released = release(
-        state,
-        id,
-        &request["card"],
-        START_FAILED,
-        Instant::now() + super::DIRECT_LIMIT,
-    );
+    let released = release(state, id, &request["card"], START_FAILED, deadline);
     saved.map_err(|error| error.to_string())?;
     released?;
     read_json(&path).map_err(|_| "invalid launch run record".into())
@@ -397,6 +419,10 @@ fn write(path: &Path, value: &Value) -> Result<(), String> {
     atomic_write_private(path, &bytes).map_err(|error| format!("{}: {error}", path.display()))
 }
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "native_writer_registration_timeout_test.rs"]
+mod timeout_test;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,12 +459,12 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         let directory = run_dir(state.path(), "run-fixture").unwrap();
         let reference = "refs/heads/codex/batch-spawner-admission-2";
-        let path = "/tmp/checkout-for-native-writer-registration-fixture-1234567890";
-        let token = "short-fixture-credential";
+        let path = "/tmp/example/source/checkouts/native/writer/registration/fixture";
+        let token = "fixture-value";
         let seed = json!({"run_id":"run-fixture","status":"running","base_ref":reference,
             "branch":reference,"repo":path,"tool_path":format!("{path}/bin:/usr/bin"),
             "PATH":format!("{path}/bin:/usr/bin"),"tree_sha":"7".repeat(40),"head":"8".repeat(40),
-            "cwd":path,"diagnostic":format!("Bearer {token}"),"nested":{"api_token":token}});
+            "cwd":path,"nested":{"api_token":token}});
         let card = json!({"item_keys":["demo:ONE"]});
         let record = save_launch(
             state.path(),

@@ -7,6 +7,22 @@ use std::time::{Duration, Instant};
 
 pub(crate) struct Adapter<'a>(pub &'a Path);
 
+pub(crate) const BATCH_ADAPTER_UNTIL: &str = "PG_SPAWND_BATCH_ADAPTER_UNTIL";
+
+/// Pass the outer deadline to the local adapter before it starts staging or trying hosts.
+pub(crate) fn bind_batch_deadline(cmd: &mut Command, budget: Duration) {
+    let until = chrono::Utc::now().timestamp() + budget.as_secs() as i64;
+    cmd.env(BATCH_ADAPTER_UNTIL, until.to_string());
+}
+
+/// Leave room for the full registration, supervisor startup and a possible abort.
+pub(crate) fn batch_launch_fits() -> bool {
+    std::env::var(BATCH_ADAPTER_UNTIL)
+        .ok()
+        .and_then(|until| until.parse::<i64>().ok())
+        .is_none_or(|until| until > chrono::Utc::now().timestamp() + 810)
+}
+
 /// Build the configured route adapter, optionally scoping a detached spawn.
 pub(crate) fn command(scoped_spawn: bool) -> Result<Command, ToolError> {
     let (program, python_adapter): (OsString, _) =
@@ -29,6 +45,7 @@ pub(crate) fn command(scoped_spawn: bool) -> Result<Command, ToolError> {
     } else {
         Command::new(program)
     };
+    cmd.env_remove(BATCH_ADAPTER_UNTIL);
     if python_adapter {
         apply_python_source(&mut cmd);
         cmd.args(["-m", "plangraph.spawner.cli"]);
@@ -112,7 +129,11 @@ impl Adapter<'_> {
         timeout: Duration,
         input: Option<&str>,
     ) -> Result<(i32, Vec<u8>, String), ToolError> {
-        let mut cmd = command(args.first().is_some_and(|verb| verb == "spawn"))?;
+        let spawn = args.first().is_some_and(|verb| verb == "spawn");
+        let mut cmd = command(spawn)?;
+        if spawn && timeout == crate::lane_admit::spawn_adapter_budget(true) {
+            bind_batch_deadline(&mut cmd, timeout);
+        }
         cmd.arg("--state").arg(self.0).args(args);
         run_command_input(cmd, timeout, input)
     }

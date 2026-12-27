@@ -167,19 +167,19 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     let [request_path] = args.as_slice() else {
         return Err("native-writer requires a private request file".into());
     };
+    std::env::remove_var(crate::adapter::BATCH_ADAPTER_UNTIL);
     let (request, request_digest) =
         crate::native_writer_scope::read_request(Path::new(request_path))?;
+    #[cfg(target_os = "linux")]
+    if request["card"]["admission_run_id"].is_string() {
+        return super::batch_steps::start_registered(&request, Path::new(request_path));
+    }
     let record_path = PathBuf::from(
         request["record_path"]
             .as_str()
             .ok_or("record_path missing")?,
     );
     let _owner = crate::writer_control::supervisor_guard(&record_path)?;
-    #[cfg(target_os = "linux")]
-    if request["card"]["admission_run_id"].is_string() {
-        drop(_owner);
-        return super::batch_steps::start_registered(&request, Path::new(request_path));
-    }
     #[cfg(target_os = "linux")]
     super::batch_steps::refuse_legacy(&record_path)?;
     let mut record = request["record"].clone();
