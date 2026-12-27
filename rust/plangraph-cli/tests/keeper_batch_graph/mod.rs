@@ -62,7 +62,7 @@ fn postgres(module: &str, name: &str, test: impl FnOnce(Python<'_>)) {
         print!("{}", postgres_child(module, name, |_| {}));
         return;
     }
-    with_python(test);
+    with_python(|py| fixture::with_connect_timeout(py, || test(py)).unwrap());
 }
 
 /// Load the embedded Keeper package and its dependencies for socket-free or database trials.

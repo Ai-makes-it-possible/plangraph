@@ -26,7 +26,7 @@ pub(super) fn lock(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
         .call_method0("KeeperLock")
 }
 
-/// Capture the encoded HTTP response in memory and measure both dispatch holds.
+/// Capture the encoded HTTP response in memory and measure every dispatch hold.
 pub(super) fn measure(
     handler: &Bound<'_, PyAny>,
     lock: &Bound<'_, PyAny>,
@@ -74,12 +74,13 @@ pub(super) fn measure(
             holds.push((start, end));
         }
     }
-    let [(initial_start, initial_end), (reacquired_start, reacquired_end)] = holds.as_slice()
-    else {
-        panic!("expected the dispatch and reacquisition holds, got {holds:?}");
-    };
+    let (&(initial_start, initial_end), later_holds) =
+        holds.split_first().expect("expected the dispatch hold");
     let initial_hold_ns = initial_end - initial_start;
-    let reacquired_hold_ns = reacquired_end - reacquired_start;
+    let reacquired_hold_ns = later_holds.iter().map(|(start, end)| end - start).sum();
+    let before_lock_ns = later_holds
+        .first()
+        .map_or(0, |(start, _)| start - initial_end);
     let snapshot_ns = snapshot_ns.lock().unwrap().expect("locked snapshot phase");
     let response_ns = response_ns.lock().unwrap().expect("locked response phase");
     Ok((
@@ -88,7 +89,7 @@ pub(super) fn measure(
             lock_hold_ns: initial_hold_ns + reacquired_hold_ns,
             initial_hold_ns,
             reacquired_hold_ns,
-            before_lock_ns: reacquired_start - initial_end,
+            before_lock_ns,
             snapshot_ns,
             response_ns,
         },
@@ -139,11 +140,15 @@ pub(super) fn within_limit(ns: u64, limit_ms: u64) -> bool {
 
 /// Drive the real dispatcher with a synthetic write and a deterministic lock clock.
 pub(crate) fn counts_snapshot_and_response_in_the_dispatch_hold() {
-    super::with_python(|py| verify_dispatch_hold(py).unwrap());
+    super::with_python(|py| {
+        for hold_count in [2, 3, 1] {
+            verify_dispatch_hold(py, hold_count).unwrap();
+        }
+    });
 }
 
-/// Check that the real snapshot mark and JSON reply are inside the reacquired hold.
-fn verify_dispatch_hold(py: Python<'_>) -> PyResult<()> {
+/// Check the complete dispatcher hold with zero, one, or two unlocked phases.
+fn verify_dispatch_hold(py: Python<'_>, hold_count: u64) -> PyResult<()> {
     let timing = py.import("plangraph.keeper.timing")?;
     let ticks = Arc::new(AtomicU64::new(0));
     let clock_ticks = Arc::clone(&ticks);
@@ -171,13 +176,18 @@ fn verify_dispatch_hold(py: Python<'_>) -> PyResult<()> {
     let writer_lock = lock.clone().unbind();
     let write = PyCFunction::new_closure(py, None, None, move |args, _| {
         let py = args.py();
-        let gap = py
-            .import("plangraph.keeper.timing")?
-            .call_method1("outside_request_lock", (writer_lock.bind(py),))?;
-        super::in_context(&gap, || {
-            ticks.fetch_add(100 * NS_PER_MS, Relaxed);
-            Ok(())
-        })?;
+        for hold in 1..=hold_count {
+            ticks.fetch_add(hold * 10 * NS_PER_MS, Relaxed);
+            if hold < hold_count {
+                let gap = py
+                    .import("plangraph.keeper.timing")?
+                    .call_method1("outside_request_lock", (writer_lock.bind(py),))?;
+                super::in_context(&gap, || {
+                    ticks.fetch_add(100 * NS_PER_MS, Relaxed);
+                    Ok(())
+                })?;
+            }
+        }
         let reply = PyDict::new(py);
         reply.set_item("applied", 1)?;
         Ok::<_, PyErr>(reply.unbind())
@@ -187,11 +197,22 @@ fn verify_dispatch_hold(py: Python<'_>) -> PyResult<()> {
         super::in_context(&fake_auth, || {
             let (reply, timing) = measure(&handler, &lock, &json!({"ops":[]}), "fixture")?;
             assert_eq!(reply, json!({"applied":1}));
-            assert!(timing.before_lock_ns >= 100 * NS_PER_MS);
-            assert!(timing.lock_hold_ns < timing.before_lock_ns);
+            if hold_count > 1 {
+                assert!(timing.before_lock_ns >= 100 * NS_PER_MS);
+                assert!(timing.lock_hold_ns < timing.before_lock_ns);
+                assert!(timing.reacquired_hold_ns > timing.snapshot_ns + timing.response_ns);
+            } else {
+                assert_eq!(timing.before_lock_ns, 0);
+            }
+            // One release tick per hold and four clock reads around snapshot and JSON.
+            let expected_ms = (1..=hold_count).map(|hold| hold * 10 + 1).sum::<u64>() + 4;
+            assert_eq!(
+                timing.lock_hold_ns,
+                expected_ms * NS_PER_MS,
+                "{hold_count} holds"
+            );
             assert_eq!(timing.snapshot_ns, NS_PER_MS);
             assert_eq!(timing.response_ns, NS_PER_MS);
-            assert!(timing.reacquired_hold_ns > timing.snapshot_ns + timing.response_ns);
             Ok(())
         })
     })

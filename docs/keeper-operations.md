@@ -326,7 +326,7 @@ through HTTP dispatch with the debounced snapshot writer and encode the reply
 in memory. The live-size fixture reports `lock_hold_ms` for 12 mixed changes on
 6,721 items. It sums `initial_hold_ms` and `reacquired_hold_ms` from the lock
 through final release, including snapshot marking and reply encoding. The
-fixture also reports `snapshot_ms`, `response_ms`, and `before_lock_ms` for the
+fixture reports `snapshot_ms` and `response_ms` inside the final hold and `before_lock_ms` for the first unlocked
 gap between those holds. The unprofiled run allows at most 1,000 ms of lock hold.
 `BATCH_FIXTURE_PROFILE` sets the live-size profile path.
 The stress benchmark appends `.lock-hold` to that path.

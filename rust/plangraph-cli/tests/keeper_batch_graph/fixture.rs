@@ -13,6 +13,29 @@ use std::{
 #[path = "statements.rs"]
 pub(super) mod statements;
 
+/// Allow slow connection startup in the fixture while keeping database lock waits bounded.
+pub(super) fn with_connect_timeout(py: Python<'_>, work: impl FnOnce()) -> PyResult<()> {
+    let driver = py.import("psycopg")?;
+    let connect = driver.getattr("connect")?.unbind();
+    let connect = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
+        let py = args.py();
+        let options = kwargs.cloned().unwrap_or_else(|| PyDict::new(py));
+        options.set_item("connect_timeout", 30)?;
+        connect
+            .bind(py)
+            .call(args, Some(&options))
+            .map(Bound::unbind)
+    })?;
+    let patch = py
+        .import("unittest.mock")?
+        .getattr("patch")?
+        .call_method1("object", (&driver, "connect", connect))?;
+    super::in_context(&patch, || {
+        work();
+        Ok(())
+    })
+}
+
 /// Own a migrated Keeper schema for one fixture graph.
 pub(super) struct Database<'py> {
     pub(super) conn: Bound<'py, PyAny>,
