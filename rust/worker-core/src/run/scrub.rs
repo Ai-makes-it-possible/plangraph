@@ -1,7 +1,8 @@
 //! Environment-value scrubbing before pattern redaction. Provider env names read
 //! by Python from OPENCODE_CONFIG_CONTENT are deliberately not ported here.
-use crate::redact::{redact_with_allowlist, REDACTED};
+use crate::redact::{redact_record_field, redact_with_allowlist, REDACTED};
 use regex::Regex;
+use serde_json::Value;
 use std::{
     collections::BTreeSet, ffi::OsString, io::Write, path::Path, process::Stdio, sync::OnceLock,
 };
@@ -151,14 +152,97 @@ impl Scrubber {
             allow_shas,
         }
     }
-    pub fn scrub(&self, text: &str) -> String {
-        let mut text = text.to_owned();
+    /// Replace credential values that the process inherited in its environment.
+    fn scrub_env(&self, mut text: String) -> String {
         for value in &self.env_values {
             text = text.replace(value, REDACTED);
         }
-        redact_with_allowlist(&text, &self.allow_shas)
+        text
+    }
+
+    /// Scrub diagnostic output, allowing only known commit hashes.
+    pub fn scrub(&self, text: &str) -> String {
+        redact_with_allowlist(&self.scrub_env(text.to_owned()), &self.allow_shas)
+    }
+
+    /// Scrub record credentials without applying the output blob heuristic to structural fields.
+    pub fn scrub_record(&self, record: &mut Value) {
+        self.scrub_value(record, false);
+    }
+
+    /// Apply field policy before descending, including when a credential value is structured.
+    fn scrub_value(&self, value: &mut Value, structural: bool) {
+        match value {
+            Value::String(text) => {
+                let scrubbed = self.scrub_env(std::mem::take(text));
+                *text = if structural {
+                    redact_record_field(&scrubbed)
+                } else {
+                    redact_with_allowlist(&scrubbed, &self.allow_shas)
+                };
+            }
+            Value::Array(values) => values
+                .iter_mut()
+                .for_each(|value| self.scrub_value(value, structural)),
+            Value::Object(fields) => fields.iter_mut().for_each(|(key, value)| {
+                let field_structure = matches!(
+                    key.as_str(),
+                    "run_id"
+                        | "job_id"
+                        | "id"
+                        | "host"
+                        | "item_key"
+                        | "item_keys"
+                        | "idempotency_key"
+                        | "base_ref"
+                        | "push_ref"
+                        | "branch"
+                        | "tree_branch"
+                        | "repo"
+                        | "head"
+                        | "head_sha"
+                        | "final_head"
+                        | "base"
+                        | "base_commit"
+                        | "base_sha"
+                        | "tree_sha"
+                        | "cwd"
+                        | "selected_cwd"
+                        | "path"
+                        | "paths"
+                        | "PATH"
+                        | "tool_path"
+                        | "resolved_tools"
+                        | "wait_cmd"
+                ) || !name_is_credential(key)
+                    && (key.ends_with("_path") || key.ends_with("_paths"));
+                let counter = matches!(key.as_str(), "output_tokens" | "reasoning_tokens")
+                    && value.as_u64().is_some();
+                if !field_structure && !counter && name_is_credential(key) {
+                    *value = Value::String(REDACTED.into());
+                } else {
+                    self.scrub_value(value, structural || field_structure);
+                }
+            }),
+            _ => {}
+        }
     }
 }
+/// Credential field names hold sensitive values even when they are short or have no prefix.
+fn name_is_credential(key: &str) -> bool {
+    let name = key.to_ascii_lowercase();
+    [
+        "key",
+        "authorization",
+        "token",
+        "secret",
+        "password",
+        "credential",
+    ]
+    .iter()
+    .any(|word| name.contains(word))
+}
+
 #[cfg(test)]
 mod tests {
     use super::Scrubber;

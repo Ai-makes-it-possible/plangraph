@@ -248,6 +248,12 @@ pub(crate) fn supervisor_gone(record: &Value) -> bool {
     supervisors::gone(record).is_some()
 }
 
+/// Give a shell command that waits in the same state as the registered run.
+pub(crate) fn wait_command(state: &Path, run: &str) -> String {
+    let state = state.to_string_lossy().replace('\'', "'\\''");
+    format!("plangraph-spawn --state '{state}' wait {run}")
+}
+
 /// Render an MCP receipt without including the route plan or model output.
 fn mcp_receipt(record: &Value, state: &Path) -> Value {
     let mut receipt = serde_json::Map::new();
@@ -283,14 +289,7 @@ fn mcp_receipt(record: &Value, state: &Path) -> Value {
         }
     }
     if let Some(id) = record["run_id"].as_str().filter(|id| valid_run_id(id)) {
-        let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
-        receipt.insert(
-            "wait_cmd".into(),
-            serde_json::json!(format!(
-                "plangraph-spawn --state {} wait {id}",
-                quote(&state.to_string_lossy())
-            )),
-        );
+        receipt.insert("wait_cmd".into(), json!(wait_command(state, id)));
         receipt.insert(
             "record_path".into(),
             serde_json::json!(state.join("runs").join(id).join("record.json")),

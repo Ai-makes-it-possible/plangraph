@@ -5,7 +5,7 @@ use pg_worker_core::{
     lockfile,
     run::{
         chain_record::{self, Admission, Common, Item, Receipt},
-        record::{new_run_id, valid_run_id},
+        record::valid_run_id,
         record_io::ensure_private_dir,
     },
 };
@@ -18,33 +18,16 @@ use std::{
 
 const CLAIM_LIMIT: Duration = Duration::from_secs(10 * 60);
 
-/// Serialize callers for a placed batch and return the saved run ID after a lost response.
+/// Admit the roster and claim its epochs while registration holds the per-batch lock.
 pub(crate) fn admit(
     state: &Path,
     args: &Args,
     check: impl FnOnce(&Path, &Args) -> Result<Args, ToolError>,
 ) -> Result<Args, String> {
-    let run = args
-        .get("registration_run_id")
-        .and_then(Value::as_str)
-        .map_or_else(new_run_id, str::to_owned);
-    let mut args = args.clone();
-    let card = args
-        .get_mut("card")
-        .and_then(Value::as_object_mut)
-        .ok_or("missing batch card")?;
-    card.remove("admission_run_id");
-    if !card.get("batch_steps").is_some_and(Value::is_object) {
-        return check(state, &args).map_err(message);
-    }
-    let batch = match card.get("batch_id") {
-        Some(value) => value
-            .as_str()
-            .filter(|id| !id.is_empty() && id.len() <= 160 && !id.chars().any(char::is_control))
-            .ok_or("invalid batch_id")?
-            .to_owned(),
-        None => run.clone(),
-    };
+    let run = args["registration_run_id"]
+        .as_str()
+        .ok_or("missing launch run id")?;
+    let batch = batch_id(&args["card"], run)?;
     let keys = pg_worker_core::writer_batch_input::card_keys(&args["card"], None)?;
     let items = pg_spawnd::lane_guard::launch_keys(
         args["prompt"].as_str().ok_or("missing batch prompt")?,
@@ -52,23 +35,57 @@ pub(crate) fn admit(
     )?;
     let (receipt, admitted) = with_admission(
         state,
-        &batch,
+        batch,
         |released| {
-            let admitted = check(state, &args).map_err(message)?;
+            let admitted = check(state, args).map_err(crate::lane_admit::admission_message)?;
             if admitted["card"]["item_keys"] != json!(items) {
                 return Err("launcher roster changed during claim admission".into());
             }
-            let receipt = start(state, &admitted["card"], &batch, &run, &items, released)?;
+            let receipt = start(state, &admitted["card"], batch, run, &items, released)?;
             Ok((receipt, admitted))
         },
         |saved| replayable(state, saved, &args["card"], &items),
     )?;
-    let mut result = admitted.unwrap_or(args);
+    let mut result = admitted.ok_or("batch registered during lane admission")?;
     let card = result.get_mut("card").expect("batch card");
     card["admission_run_id"] = json!(receipt.common.writer_run_id);
-    card["item_keys"] = json!(items);
-    card["lane_admitted"] = json!(true);
     Ok(result)
+}
+
+/// Validate an explicit batch ID or use the requested run ID as the implicit batch.
+fn batch_id<'a>(card: &'a Value, run: &'a str) -> Result<&'a str, String> {
+    match card.get("batch_id") {
+        Some(value) => value
+            .as_str()
+            .filter(|id| !id.is_empty() && id.len() <= 160 && !id.chars().any(char::is_control))
+            .ok_or_else(|| "invalid batch_id".into()),
+        None => Ok(run),
+    }
+}
+
+/// Name the lock used before claiming a batch and by maintenance of an unpublished admission.
+pub(super) fn lock_path(state: &Path, batch: &str) -> PathBuf {
+    let digest = Sha256::digest(batch.as_bytes());
+    state
+        .join("run-lifecycle/batch-admission-locks")
+        .join(format!("{digest:x}.lock"))
+}
+
+/// Fence one batch across its claim transaction, including registration or rollback.
+pub(crate) fn lock_launch(
+    state: &Path,
+    card: &Value,
+    run: &str,
+) -> Result<Option<lockfile::LockGuard>, String> {
+    if !card["batch_steps"].is_object() {
+        return Ok(None);
+    }
+    let path = lock_path(state, batch_id(card, run)?);
+    ensure_private_dir(path.parent().expect("batch lock directory"))
+        .map_err(|error| error.to_string())?;
+    lockfile::lock_for(&path, CLAIM_LIMIT)
+        .map(Some)
+        .map_err(|error| format!("batch admission lock: {error}"))
 }
 
 /// Use the same identity checks on the launcher replay and on batch-steps entry.
@@ -101,11 +118,6 @@ fn with_admission<T>(
     start: impl FnOnce(Option<&str>) -> Result<(Receipt<Admission>, T), String>,
     verify: impl FnOnce(&Receipt<Admission>) -> Result<bool, String>,
 ) -> Result<(Receipt<Admission>, Option<T>), String> {
-    let dir = state.join("run-lifecycle/batch-admission-locks");
-    ensure_private_dir(&dir).map_err(|error| error.to_string())?;
-    let digest = Sha256::digest(batch.as_bytes());
-    let _lock = lockfile::lock_for(&dir.join(format!("{digest:x}.lock")), CLAIM_LIMIT)
-        .map_err(|error| format!("batch admission lock: {error}"))?;
     let history = existing(state, batch)?;
     let last_release = match history.active {
         Some(receipt) => {
@@ -120,7 +132,7 @@ fn with_admission<T>(
     Ok((receipt, Some(result)))
 }
 
-/// Check epochs when a retry found a claim but the previous launcher saved no run.
+/// Return an abandoned admission before retrying a batch whose record was never published.
 fn replayable(
     state: &Path,
     receipt: &Receipt<Admission>,
@@ -138,28 +150,18 @@ fn replayable(
         Err(ReadError::Invalid) => return Err(format!("invalid admission run record for {run}")),
         Err(ReadError::Missing) => {}
     }
-    let service = services(
-        receipt.common.repository.clone(),
-        &receipt.common.batch_id,
-        receipt.detail.base_commit.clone(),
+    let acquired = card["claim_epochs"]
+        .as_object()
+        .is_none_or(serde_json::Map::is_empty);
+    super::claim_watch::abort(
+        state,
         run,
-        state.into(),
-    );
-    let grants = Services::admitted_grants(receipt, items)?;
-    match service.confirm(items, &receipt.detail.claimant, &grants) {
-        Ok(()) => Ok(true),
-        Err(error) if error.starts_with("Keeper claim on ") => {
-            super::claim_watch::abort(
-                state,
-                run,
-                card,
-                items,
-                "unregistered launcher claim expired",
-            )?;
-            Ok(false)
-        }
-        Err(error) => Err(error),
-    }
+        card,
+        items,
+        "writer registration did not finish",
+        acquired,
+    )?;
+    Ok(false)
 }
 
 #[derive(Default)]
@@ -205,7 +207,7 @@ fn existing(state: &Path, batch: &str) -> Result<Admissions, String> {
     Ok(history)
 }
 
-/// Find a named launch under the writer registration lock before counting places.
+/// Find the active admission for a named launch, including one still being registered.
 pub(crate) fn saved_run(
     state: &Path,
     card: &Value,
@@ -398,11 +400,6 @@ fn retry_claim(
     }
 }
 
-/// Render an admission refusal without the CLI error envelope.
-fn message(error: ToolError) -> String {
-    error.into_error_data().message.into_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,8 +409,8 @@ mod tests {
     };
 
     #[test]
-    /// Probe failure, sandbox refusal and a lost writer place all precede a claim.
-    fn placed_launch_refusals_reach_requeue_without_claiming() {
+    /// Probe and sandbox refusals precede registration, and a host capacity refusal requeues.
+    fn placed_launch_refusals_reach_requeue() {
         let overflow = include_str!("../../../src/plangraph/spawner/overflow.py");
         let launch = overflow.split_once("async def native_spawn(").unwrap().1;
         let registration = launch.find("await asyncio.to_thread(lane_admit").unwrap();
@@ -426,12 +423,6 @@ mod tests {
             probe_refusal < registration && sandbox_refusal < registration && registration < start
         );
         assert!(launch[start..].contains("dict(abort=record)"));
-        let rust = include_str!("native_writer_registration.rs");
-        let lock = rust.find("writer_admission_lock(state)").unwrap();
-        let capacity = rust.find("if active >= limit").unwrap();
-        let claim = rust.find("super::admit_card(state, &args, true").unwrap();
-        let save = rust.find("save_launch(&directory, request").unwrap();
-        assert!(lock < capacity && capacity < claim && claim < save);
         let queue = overflow
             .split_once("def native_queue_card(")
             .unwrap()
@@ -439,8 +430,7 @@ mod tests {
             .split_once("async def native_spawn(")
             .unwrap()
             .0;
-        assert!(queue.contains("return lane_admit(service, card,"));
-        assert!(!queue.contains("_launch_claim"));
+        assert!(queue.contains("return lane_admit(service, card, options.get('prompt', ''))"));
         let dispatch = include_str!("../../../src/plangraph/spawner/seat_spawn.py");
         let requeue = dispatch
             .split_once("except WriterPlaceUnavailable as exc:")
@@ -478,6 +468,12 @@ mod tests {
         let receipt = std::thread::scope(|scope| {
             let launch = |run: &str| {
                 barrier.wait();
+                let _lock = lock_launch(
+                    state.path(),
+                    &json!({"batch_steps":{}, "batch_id":"pick-fixture"}),
+                    run,
+                )
+                .unwrap();
                 with_admission(
                     state.path(),
                     "pick-fixture",

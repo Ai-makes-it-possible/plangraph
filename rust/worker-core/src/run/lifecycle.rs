@@ -230,6 +230,14 @@ pub fn recover(state: &Path) -> io::Result<()> {
 
 /// Publish a snapshot, failing a native startup write whose cancellation already settled.
 pub fn publish(state: &Path, path: &Path, record: &Value) -> io::Result<()> {
+    if super::record::native_supervisor_signalled(record) {
+        let mut orphaned = record.clone();
+        if record["error"].is_null() || record["error"] == record["reason"] {
+            orphaned["error"] = json!("orphaned");
+        }
+        orphaned["reason"] = json!("orphaned");
+        return publish_snapshot(state, path, &orphaned, None, false);
+    }
     publish_snapshot(state, path, record, None, false)
 }
 

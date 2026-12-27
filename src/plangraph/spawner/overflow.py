@@ -1007,7 +1007,6 @@ async def native_spawn(self, card, options):
                 if final.get('resume_number'):
                     return
                 if final.get('status') == 'running':
-                    error = b'orphaned' if process.returncode < 0 else error
                     final.update(status='failed', exit_code=process.returncode or 6,
                                  reason=error.decode(errors='replace')[-4096:], ended=time.time())
                 final.setdefault('ended', time.time())

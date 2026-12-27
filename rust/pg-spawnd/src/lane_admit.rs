@@ -88,7 +88,7 @@ fn execute_with(
         .and_then(Value::as_object_mut)
         .expect("validated card");
     card.remove("admission_run_id");
-    let claim = card.remove("_launch_claim") == Some(Value::Bool(true));
+    card.remove("lane_admitted");
     let result = if let Some(launch) = launch {
         let mut launch = launch
             .as_object()
@@ -97,7 +97,7 @@ fn execute_with(
         launch.extend(args.clone());
         registration::register(&state, &Value::Object(launch), &args, admit)?
     } else {
-        admit_card(&state, &args, claim, admit)?["card"].clone()
+        admit(&state, &args).map_err(admission_message)?["card"].clone()
     };
     writeln!(out, "{result}").map_err(|error| error.to_string())
 }
@@ -106,16 +106,18 @@ fn execute_with(
 fn admit_card(
     state: &Path,
     args: &Args,
-    claim: bool,
     admit: impl FnOnce(&Path, &Args) -> Result<Args, ToolError>,
 ) -> Result<Args, String> {
     #[cfg(target_os = "linux")]
-    if claim {
+    if args["card"]["batch_steps"].is_object() {
         return crate::native_writer_host::admit_batch_launch_claim(state, args, admit);
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = claim;
-    admit(state, args).map_err(|error| error.into_error_data().message.into_owned())
+    admit(state, args).map_err(admission_message)
+}
+
+/// Render an admission refusal without the CLI error envelope.
+pub(super) fn admission_message(error: ToolError) -> String {
+    error.into_error_data().message.into_owned()
 }
 
 /// Refuse a held item with the visible run or Keeper claim. A run whose liveness cannot be
@@ -180,14 +182,12 @@ fn admit_with(
     let card = admitted["card"].as_object_mut().expect("card is an object");
     card.remove("item_keys");
     card.remove("lane_override");
-    // The record annotation uses the card's primary key before its environment fallback.
-    if ["item_key", "item"].iter().all(|field| {
-        card.get(*field)
-            .and_then(Value::as_str)
-            .is_none_or(str::is_empty)
-    }) {
-        card.insert("item_key".into(), serde_json::json!(keys[0]));
-    }
+    let primary = ["item_key", "item"]
+        .into_iter()
+        .filter_map(|field| card.get(field).and_then(Value::as_str))
+        .find(|key| !key.is_empty())
+        .unwrap_or(&keys[0]);
+    card.insert("item_key".into(), serde_json::json!(primary));
     card.insert("item_keys".into(), serde_json::json!(keys));
     card.insert("lane_admitted".into(), Value::Bool(true));
     if let Some(reason) = override_used {
