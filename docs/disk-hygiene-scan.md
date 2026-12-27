@@ -81,11 +81,11 @@ and the pass total counts it once. A preview accounts for the parked path and
 its replacement separately. After cleanup, both filesystems are sampled again
 for the receipt and pressure alerts. Final outer probes run independently within
 a shared window of up to three seconds, capped at half the watchdog grace after
-the cleanup deadline. The receipt raises an alarm for each missed reading with
-`drive_size_not_sampled` and retains the last valid reading for space alerts.
-A final probe timeout leaves the cleanup's progress and completion result intact.
-Outer-drive alarms are queued separately for each configured mount. Kept paths and cleanup targets
-belong to their innermost configured mount, including on a shared device.
+the cleanup deadline. Each failed final probe queues its own alert, and the
+journal summary names the affected mounts. The receipt marks a timeout with
+`drive_size_not_sampled` and lists any retained reading and its Unix timestamp
+in `outer_drive_probe_failures`. A timeout leaves the cleanup result intact.
+Kept paths and cleanup targets belong to their innermost configured mount.
 
 An apply pass writes `disk-hygiene-scan.json` in its state folder: per measured candidate the
 device, inode, modification time, bytes, whether the measurement was complete and when it was

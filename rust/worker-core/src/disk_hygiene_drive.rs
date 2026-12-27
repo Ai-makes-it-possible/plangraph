@@ -153,6 +153,7 @@ fn reclaim_drive<'a>(
     let started = sample(end)?;
     let limits = drive.thresholds();
     let mut row = Device::new(device, drive.mount.clone(), Some(started), limits);
+    row.observe_now(started);
     let ready = rank_pressure_targets(
         drive,
         roots,
@@ -175,6 +176,7 @@ fn reclaim_drive<'a>(
             }
             if apply {
                 free = sample(end)?;
+                row.observe_now(free);
                 if !recovery && free >= limits.cleanup_free_bytes {
                     continue;
                 }
@@ -249,10 +251,12 @@ fn reclaim_drive<'a>(
                 after.as_ref().ok().copied(),
             );
             free = after?;
+            if apply {
+                row.observe_now(free);
+            }
         }
         Ok(())
     })();
-    row.end_free_bytes = Some(if apply { free } else { started });
     report.outer_drives.push(row);
     result
 }

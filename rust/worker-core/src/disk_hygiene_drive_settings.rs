@@ -1,7 +1,7 @@
 //! Local drive limits and outer-volume free-space readings.
 use crate::{
     cleanup_policy::in_time,
-    disk_hygiene::{display_path, Device, HygieneReport, KeptPath},
+    disk_hygiene::{display_path, Device, HygieneReport, KeptPath, OuterDriveProbeFailure},
     disk_runtime,
     host_profile::expand_home,
 };
@@ -124,44 +124,44 @@ pub fn sample_final(
 }
 
 impl DriveLimits {
-    /// Update the final reading and retain the last valid sample when the probe times out.
+    /// Record a final reading or mark the earlier sample as historical after a timeout.
     fn record_final(&self, report: &mut HygieneReport, measured: io::Result<(u64, u64)>) {
         let row = report
             .outer_drives
             .iter_mut()
             .find(|row| row.mount == self.mount);
-        let (row, result) = match (row, measured) {
-            (Some(row), measured) => {
-                let result = measured.and_then(|(device, free)| {
-                    if device != row.device {
-                        return Err(io::Error::other("configured drive changed during cleanup"));
-                    }
-                    Ok(free)
-                });
-                (row, result)
+        let measured = measured.and_then(|(device, free)| {
+            if row.as_ref().is_some_and(|row| device != row.device) {
+                return Err(io::Error::other("configured drive changed during cleanup"));
             }
+            Ok((device, free))
+        });
+        let (row, free) = match (row, measured) {
+            (Some(row), Ok((_, free))) => (row, free),
             (None, Ok((device, free))) => {
                 let row = Device::new(device, self.mount.clone(), None, self.thresholds());
-                (report.outer_drives.push_mut(row), Ok(free))
+                (report.outer_drives.push_mut(row), free)
             }
-            (None, Err(error)) => {
-                self.record_sample_failure(report, None, error);
+            (row, Err(error)) => {
+                let timed_out = error.kind() == io::ErrorKind::TimedOut;
+                let (device, last_free_bytes, observed_at) =
+                    row.map_or((None, None, None), |row| {
+                        let (free, at) = row.take_observation().filter(|_| timed_out).unzip();
+                        (Some(row.device), free, at)
+                    });
+                self.record_sample_failure(report, device, error);
+                let failure = OuterDriveProbeFailure {
+                    mount: self.mount.clone(),
+                    device,
+                    timed_out,
+                    last_free_bytes,
+                    observed_at,
+                };
+                report.outer_drive_probe_failures.push(failure);
                 return;
             }
         };
-        if !matches!(&result, Err(error) if error.kind() == io::ErrorKind::TimedOut) {
-            row.observe(
-                result.as_ref().ok().copied(),
-                std::time::UNIX_EPOCH
-                    .elapsed()
-                    .unwrap_or_default()
-                    .as_secs(),
-            );
-        }
-        let device = row.device;
-        if let Err(error) = result {
-            self.record_sample_failure(report, Some(device), error);
-        }
+        row.observe_now(free);
     }
 
     /// Identity of the configured inner mount which bounds owned build directories.
@@ -269,6 +269,7 @@ impl DriveLimits {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{json, Value};
 
     /// A stalled outer read must leave enough time to publish a normal receipt.
     #[test]
@@ -277,8 +278,8 @@ mod tests {
         let drives = ["/dev", "/proc", "/sys"].map(|mount| DriveLimits {
             mount: mount.into(),
             backing: None,
-            alarm: Some(1),
-            cleanup: None,
+            alarm: None,
+            cleanup: Some(1),
         });
         let mut report = HygieneReport::new(Duration::ZERO, false);
         for drive in &drives[..2] {
@@ -288,7 +289,7 @@ mod tests {
                 Some(10),
                 drive.thresholds(),
             );
-            row.end_free_bytes = Some(10);
+            row.observe(Some(10), 123);
             report.outer_drives.push(row);
         }
         let start = Instant::now();
@@ -300,19 +301,22 @@ mod tests {
         });
         assert!(start.elapsed() < Duration::from_secs(2));
         let (receipt, queued) = report.persist(state.path(), || Ok("fixture".into()));
-        receipt.unwrap();
+        let bytes = receipt.unwrap();
         queued.unwrap();
         assert!(state.path().join("disk-hygiene.json").is_file());
-        assert!(
-            start.elapsed() < SPACE_PROBE_FOR + Duration::from_secs(1),
-            "receipt took {:?}",
-            start.elapsed()
-        );
-        let receipt = fs::read(state.path().join("disk-hygiene.json")).unwrap();
-        let receipt: serde_json::Value = serde_json::from_slice(&receipt).unwrap();
+        let elapsed = start.elapsed();
+        let limit = SPACE_PROBE_FOR + Duration::from_secs(1);
+        assert!(elapsed < limit, "{elapsed:?}");
+        let receipt: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(receipt["partial"], false);
         assert_eq!(receipt["alarm"], true);
-        assert_eq!(receipt["error"], serde_json::Value::Null);
+        assert_eq!(receipt["error"], Value::Null);
+        let summary = crate::disk_runtime::hygiene_summary(state.path(), &bytes).unwrap();
+        let summary: Value = serde_json::from_str(&summary).unwrap();
+        let mounts = json!(["/dev", "/proc", "/sys"]);
+        assert_eq!(summary["outer_drive_probe_failures"], mounts);
+        let outbox = state.path().join("watchdog/outbox");
+        assert_eq!(fs::read_dir(outbox).unwrap().count(), drives.len());
         for drive in &drives {
             assert!(receipt["kept"].as_array().unwrap().iter().any(|row| {
                 row["path"] == drive.mount.to_str().unwrap()
@@ -322,10 +326,10 @@ mod tests {
         assert!(report
             .outer_drives
             .iter()
-            .all(|row| row.end_free_bytes == Some(10)));
+            .all(|row| row.end_free_bytes.is_none()));
     }
 
-    /// A stalled first probe cannot hide later samples, earlier pressure, or zero progress.
+    /// A stalled first probe leaves later samples, historical free space and zero progress visible.
     #[test]
     fn final_probes_keep_mount_readings_and_zero_progress_when_one_stalls() {
         let drives = ["/dev", "/proc", "/sys"].map(|mount| DriveLimits {
@@ -339,7 +343,7 @@ mod tests {
         let mut report = HygieneReport::new(Duration::ZERO, false);
         report.outer_drive_mounts = drives.iter().map(|drive| drive.mount.clone()).collect();
         let mut row = Device::new(device, slow.mount.clone(), Some(5), slow.thresholds());
-        row.end_free_bytes = Some(7);
+        row.observe(Some(7), 123);
         report.outer_drives.push(row);
         let mut inner = Device::new(device, slow.mount.clone(), Some(4), slow.thresholds());
         inner.end_free_bytes = Some(4);
@@ -362,28 +366,31 @@ mod tests {
                 mount => panic!("unexpected mount {mount}"),
             },
         );
-        for (drive, free) in [(middle, 31), (fast, 43), (slow, 7)] {
+        for (drive, free) in [(middle, Some(31)), (fast, Some(43)), (slow, None)] {
             let row = report
                 .outer_drives
                 .iter()
                 .find(|row| row.mount == drive.mount)
                 .unwrap();
             assert_eq!(row.device, drive.device().unwrap());
-            assert_eq!(row.end_free_bytes, Some(free), "{}", drive.mount.display());
+            assert_eq!(row.end_free_bytes, free, "{}", drive.mount.display());
         }
         assert!(report.summary.alarm, "{report:?}");
         assert_eq!(report.kept.len(), 1, "{report:?}");
         assert_eq!(report.kept[0].path, slow.mount);
         assert_eq!(report.kept[0].reason, "drive_size_not_sampled");
         let alerts = report.pressure_events();
-        assert!(
-            alerts.iter().any(|alert| {
-                alert["outer_drive"] == true
-                    && alert["mount"] == "/dev"
-                    && alert["end_free_bytes"] == 7
-            }),
-            "{alerts:?}"
-        );
+        let failure = alerts.iter().find(|row| row["outer_drive"] == true);
+        let failure = failure.unwrap();
+        assert_eq!(failure["rule"], "disk-hygiene-outer-probe-failed");
+        let receipt = report.report_json().unwrap();
+        for row in [failure, &receipt["outer_drive_probe_failures"][0]] {
+            assert_eq!(row["mount"], "/dev");
+            assert_eq!(row["timed_out"], true);
+            assert_eq!(row["last_free_bytes"], 7);
+            assert_eq!(row["observed_at"], 123);
+            assert!(row.get("end_free_bytes").is_none());
+        }
         assert_eq!(
             report.summary.error.as_deref(),
             Some("disk hygiene zero progress on /dev")

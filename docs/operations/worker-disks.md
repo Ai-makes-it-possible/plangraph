@@ -91,6 +91,9 @@ Each alert names the affected mount and lists up to five kept paths with their
 reasons. The stall watchdog retries delivery from the private outbox until
 Keeper acknowledges the event ID. A pass that ran out of time is partial, not
 failed (see [disk hygiene under its time limit](../disk-hygiene-scan.md)).
+Failed final outer-drive probes also queue a Keeper alert for each affected
+mount, even for drives without an alarm floor. If a timeout leaves an earlier
+reading, the alert gives its value and original Unix timestamp.
 
 The timer records `started_at`, `time_to_first_removal`, and
 `first_removal_deadline_missed` alongside the device report. The first-removal

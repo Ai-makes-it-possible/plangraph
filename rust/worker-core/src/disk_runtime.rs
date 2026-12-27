@@ -57,6 +57,10 @@ pub fn hygiene_summary(state: &Path, report: &[u8]) -> io::Result<String> {
     for key in ["actions", "skipped", "kept"] {
         line[key] = row[key].as_array().map_or(0, Vec::len).into();
     }
+    if let Some(failures) = row["outer_drive_probe_failures"].as_array() {
+        let mounts: Vec<_> = failures.iter().map(|failure| &failure["mount"]).collect();
+        line["outer_drive_probe_failures"] = serde_json::json!(mounts);
+    }
     Ok(line.to_string())
 }
 

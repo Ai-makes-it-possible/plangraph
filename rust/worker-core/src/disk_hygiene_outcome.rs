@@ -5,7 +5,9 @@ use super::{HygieneReport, KeptPath};
 #[cfg(target_os = "linux")]
 use crate::{
     disk_hygiene_drive::owning_mount,
-    host_link::{DISK_HYGIENE_BELOW_ALARM, DISK_HYGIENE_ZERO_PROGRESS},
+    host_link::{
+        DISK_HYGIENE_BELOW_ALARM, DISK_HYGIENE_OUTER_PROBE_FAILED, DISK_HYGIENE_ZERO_PROGRESS,
+    },
 };
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -64,7 +66,16 @@ impl HygieneReport {
     #[cfg(target_os = "linux")]
     pub(crate) fn pressure_events(&mut self) -> Vec<Value> {
         let partial = self.partial();
-        let mut alerts = vec![];
+        let mut alerts: Vec<_> = self
+            .outer_drive_probe_failures
+            .iter()
+            .map(|failure| {
+                let mut event = json!(failure);
+                event["rule"] = DISK_HYGIENE_OUTER_PROBE_FAILED.into();
+                event["outer_drive"] = true.into();
+                event
+            })
+            .collect();
         for (row, outer) in self
             .devices
             .values()
