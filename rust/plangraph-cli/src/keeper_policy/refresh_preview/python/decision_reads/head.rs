@@ -103,8 +103,8 @@ unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
 /// Note that the running verb took the document: only then does its commit ask for the head.
 unsafe extern "C" fn taken(original: Raw, args: Raw, keywords: Raw) -> Raw {
     invoke(original, args, |_, original, args| {
-        let reply = original.forward_keywords(&args, keywords)?;
         let adapter = args.tuple_at(0)?.value as usize;
+        let reply = original.forward_keywords(&args, keywords)?;
         if reply.is_some() {
             scoped(|scope| scope.used |= scope.armed && scope.adapter == adapter);
         }

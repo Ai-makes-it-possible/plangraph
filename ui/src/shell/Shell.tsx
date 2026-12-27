@@ -1,5 +1,6 @@
 import { Activity, ChartNoAxesCombined, CircleHelp, ClipboardList, FolderKanban, GitPullRequest, Settings } from "lucide-react"
 import { Fragment, type ReactNode } from "react"
+import { useFormats } from "@/lib/locale"
 import { hrefOf, type Route } from "@/lib/route"
 import { ProjectMark } from "@/pages/ProjectMark"
 import { Stamp } from "./Stamp"
@@ -35,6 +36,7 @@ interface LinksProps {
 
 /** Keep page links on the same row, using accessible icon links at tablet widths. */
 function PageLinks({ current, waiting, className, link }: LinksProps) {
+  const { number } = useFormats()
   const active = current === "project" || current === "item" ? "projects" : current
   return (
     <nav aria-label="Pages" className={className}>
@@ -53,7 +55,7 @@ function PageLinks({ current, waiting, className, link }: LinksProps) {
               data-testid="question-count"
               className="rounded-full bg-primary px-1.5 text-[11px] leading-4 font-semibold text-primary-foreground max-sm:absolute max-sm:top-1 max-sm:left-1/2 max-sm:ml-2"
             >
-              {waiting}
+              {number(waiting)}
             </span>
           )}
         </a>

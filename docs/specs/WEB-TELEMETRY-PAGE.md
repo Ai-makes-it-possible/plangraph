@@ -21,24 +21,30 @@ Batch ui-16 item B and docs/throughput-telemetry.md. Installed collector schedul
 | CI minutes | weekly_five_numbers, written by throughput/weekly.rs::publish, reads completed GitHub job attempts with weekly_ci::collect | Weekly UTC cohort. No daily CI minute total is persisted. Report the covered intervals without distributing a weekly total across days. |
 | Tokens | Throughput accept parts from run attempt ledgers, using the same accepted part source as Db::report | Hourly cohort, only complete recorded usage. |
 | Computer load | worker-core resource_history from agents-view --write | Five minutes, new history starts on deployment. Seven days of full readings with hourly thinning afterward. |
-| Time to merge | throughput_pr_time from the queue's pull request lookup and the old landing table, throughput/page_merge_time.rs | Hourly collector. One value per pull request. |
+| Time to merge | The legacy `landing` table matches the repository key without regard to case and measures build start to landing. Queue lookups in `throughput_pr_time` measure ready for review to merge. | Hourly collector. One value per pull request in the window, with the legacy measurement taking precedence. |
 | Writers at work | writer counts in resource_history frames, live_page/web_telemetry_load.rs | Hourly means per computer for the last seven days, from five-minute samples. Only agents with a recorded writer role. Tokens of these sessions are not measured. |
 | Keeper context | pg-telemetry::report_client | Reads current PostgreSQL events, gives event counts and weekly seat evidence, which cannot supply missing per-day PRs, proof of rounds or CI minutes. |
 
 ## State and ownership
-One 300 KB projection uses the existing telemetry stores with fixed metric labels, UTC time data and numeric results. Project labels require current published plan membership and the private-word mask. Model values must match the shipped catalog and pass the current private-word and credential masks before aggregation. Load and writer rows use the computer names in the published agent inventory. Disks use numbered labels within a computer. A missing collector or a collector without observations has its own chart status.
+One 300 KB projection uses the existing telemetry stores with fixed metric labels, UTC time data and numeric results. Project labels require current published plan membership and the private-word mask. Model values must match the shipped catalog and pass the current private-word and credential masks before aggregation. Load and writer rows use the computer names in the published agent inventory. Disks use numbered labels within a computer.
 
 ## Missing sources
-Every chart can carry a `reason`: its source is not set, empty, unreadable or older than its limit (`last record of DATE`). The page shows it in place of an empty chart and its table, or beside data that is old. Load and writer charts take it from the agent samples, old after `agents_stale_seconds` of configuration/settings-page.toml. The other charts take it from the states the collector stores (docs/throughput-telemetry.md).
+An empty chart shows its reason in place of the plot and table. The page distinguishes an unset source, an unreadable store and a collector without observations. The page follows a configured former name once the store has collected under the new name. The repository lookup and chart queries use the same SQLite snapshot. Collector-source freshness uses the clock after that snapshot opens. A chart with old data shows the last record date beside the plot. Load and writer charts use `agents_stale_seconds` from `configuration/settings-page.toml`. Other charts use the source states described in `docs/throughput-telemetry.md`.
+
+Empty throughput charts distinguish an empty hourly store, a store with hourly readings for other repositories only, and a span with no readings for the selected repository. The message includes no repository names.
 
 ## Call paths
 live_page/web_telemetry.rs puts telemetry.json beside plan.json. App lazily opens the page at #/telemetry. Each chart carries its own age and coverage, offers a table and downloads the selected data as CSV.
+The connection audit reads the projection's `generated_at` Unix timestamp. Individual sources report their own freshness on the charts.
+The release test checks that this timestamp falls within the publication run.
+
+The throughput charts use `PLANGRAPH_THROUGHPUT_REPO` from the collector environment file. If the override is absent or blank, they use the publisher's repository.
 
 ## Reuse
 The throughput ledger and native writer records own measurements. The CI week stays a week. The resource history store is shared with Now. Partial observations are labeled and missing values remain gaps.
 
 ## Tests
-throughput/page_tests.rs checks a hand-counted daily fixture, sparse and empty observations, weekly CI intervals and masking at projection. ui/tests/telemetry.spec.ts exercises data, gaps, empty data, chart table and CSV at both widths. UI-FLOW-SCALE bounds the lazy visit.
+`throughput/page_tests.rs` checks a hand-counted daily fixture, sparse and empty observations, repository-specific empty text, weekly CI intervals and masking at projection. `live_page/web_telemetry_release_tests.rs` checks collector repository selection and the publisher fallback. `ui/tests/telemetry.spec.ts` exercises data, gaps, empty data, chart table and CSV at both widths. UI-FLOW-SCALE bounds the lazy visit.
 
 ## Non-goals
 Polling GitHub or a database from the browser, per-day estimates from weekly values, and publication of raw source records.

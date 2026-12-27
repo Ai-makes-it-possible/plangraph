@@ -126,7 +126,7 @@ pub(crate) fn run_command_input(
             cmd.process_group(0);
         }
         let mut child = pg_worker_core::stall::spawn_retrying(&mut cmd)
-            .map_err(|e| ToolError::Internal(format!("route adapter could not start: {e}")))?;
+            .map_err(|e| ToolError::AdapterStart(format!("route adapter could not start: {e}")))?;
         if let Some(input) = input {
             let bytes = input.as_bytes().to_vec();
             let mut stdin = child.stdin.take().unwrap();

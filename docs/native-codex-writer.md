@@ -56,11 +56,13 @@ passing the second disk check. Managed hook installation, including any Cargo
 target preparation it needs, follows admission. Native and batch writers
 sample the 5 GiB start floor again after installation, before the first turn.
 An installation or disk refusal ends the run with its reason. A successful
-batch retry clears that reason before the turn. A resumed turn checks the
-installed hooks.
+batch retry clears that reason before the turn. Fresh and resumed turns use the
+same admitted item keys at the commit hook and trailer gate, including approved scope additions.
+Batch lifecycle tests cover disk refusals around worktree creation and the resume number
+recorded after a failed finish.
 
-The Rust worker fetches the pushed base into a per-run ref, refuses ancestry
-behind fetched origin/main, and creates a detached worktree in the
+The Rust worker defaults to main, fetches the base into a per-run ref, refuses
+ancestry behind fetched origin/main, and creates a detached worktree in the
 run state directory under `runs/<run-id>/worktree`, outside the repository. It runs gpt-6.2-sol
 with the brief on stdin and defaults to high effort. Before the first turn, and again after a
 relaunch onto a refreshed base, it runs `pg-ctx nav-build --commit <base> --default` in the
@@ -77,11 +79,23 @@ branch or tag refs. The worker pins both refs and starts an uncommitted merge
 in a fresh checkout, including when the base is behind main. The writer receives
 Git's unmerged index. Review requires a committed head containing both source-pinned operands.
 
-A card may name `effort` `medium` or `xhigh` only
-together with `effort_decision: "D-<n>"`; any other effort refuses with
-`effort_invalid` or `effort_needs_decision` before Codex starts. The manifest
+A card may name `effort` `medium` or `high` directly. `xhigh` requires
+`effort_decision: "D-<n>"`. Invalid settings refuse before Codex starts. The manifest
 and ledger record the effort used. The feeder supplies the card's effort under
 D-7758. [Feeder model and effort](writer-feeder.md#writer-model-and-effort)
+
+The run record's `pipeline_progress` names the furthest verified stage and its
+candidate `head`, from `admitted` and `writing` through `committed`,
+`gates_passed`, `reviewed` and `pushed`. `gates_passed` refers to the pre-review
+gates or, for `batch-steps`, the green fast-check stamp. The batch runner saves
+its check, review and publication milestones when their steps succeed. A resumed
+turn retains the milestones verified on its starting head. A changed head after
+a relaunch starts at `admitted` or `committed`.
+
+Review deferral can leave the process `completed` at `gates_passed`, and an
+accepted run without a push target can end at `reviewed`. A quota stop can
+preserve a head at the target in `pushed` while `pipeline_progress` retains its
+verified stage. Terminal collection records the last observed head locally.
 
 The worker leases a private Cargo target
 for the run. Before every writer turn it ensures that directory exists on the
@@ -99,8 +113,7 @@ preparation error. The launch itself takes no lease. The worker releases the wri
 lease before host push preflight and acquires a target lease for the Git push.
 At terminal exit the worker can remove the target under its lease. A live Cargo
 lock defers removal to the idle-target sweep. Removal also requires process evidence that no
-process still references the target; without that evidence the target stays for the sweep. The worker drives the batch writer loop itself (R-batch-01..04, 06;
-`rust/pg-spawnd/src/native_writer.rs`). The worker reads the writer's status file for each batch item. A turn that commits
+process still references the target; without that evidence the target stays for the sweep. The [batch writer](../skills/batch-writer/SKILL.md) sets the workflow; the native worker drives its deployed steps in `rust/pg-spawnd/src/native_writer.rs`. The worker reads the writer's status file for each batch item. A turn that commits
 and leaves items open continues in the same session with the remaining keys, with
 up to six continuation turns. A turn with no commit beyond the base runs no gate.
 After two no-commit resumes the run ends exit 7 `no_commit`.
@@ -240,11 +253,12 @@ The review seat follows the current spawner route. A card can pin a seat with
 The review record includes the selected leg and its harness. Before each
 automatic review attempt, the worker checks the host's route for repository-capable seats.
 A deferred review records `review_status: deferred_to_batch_seat`.
-`review_causes` copies the `skipped` entries from the review route plan. Each
-entry has `leg`, `reason` and `evidence` fields. When a quota reset time is
-available, it appears at `evidence.reset_at`. Before handing the head to batch
-review, the worker runs fast checks and verifies the head again.
-`writer_checks_only` records that head and the check acceptance time.
+`review_causes` copies skipped legs, reasons and evidence from the review route.
+Quota resets appear as `evidence.reset_at`. Before batch review, the worker runs
+fast checks, verifies the head and records acceptance in `writer_checks_only`.
+If missing test evidence alone prevents a verdict, single, paired and split
+reviews end after one attempt as `review_setup_gap` and record the head locally.
+Each split scope needs two independently served seats accounted for before a test gap can end the review. A resumed writer can issue a fresh ticket after a late review returns a test gap.
 The card's `review_dir` selects a target-host directory; the default is
 `<worktree>/reviews`. The run record stores `writer_status_path` and
 `writer_slices_path`. A card can set either path explicitly using an absolute
@@ -382,7 +396,9 @@ Codex: name (run ID), host, worktree, original brief, effort and `try_count`.
 A killed/crashed CLI, failed CLI execution (including exit 127), or exit without a
 `turn.completed` result event starts a new Codex session with the same brief.
 Before relaunch it checks the existing disk floor, fetches and merges origin/main
-into the same worktree, preserving writer commits. Dirty-tree or merge failures
+into the same worktree, preserving writer commits. If the refresh creates a merge
+commit for an assigned writer, its message carries an admitted `Plan-Item`.
+Dirty-tree or merge failures
 stop with BLOCKED; no reset or cleanup discards work. There are at most three
 writer attempts (two relaunches), separate from missing-review session resumes.
 A relaunched session receives the open findings of the last REQUEST_CHANGES review;
@@ -543,6 +559,7 @@ receives the Rust port brief and that repeated refusals end the run after two re
 The lifecycle integration fixture supplies its cards from Rust and gives a reason
 for testing bases on the fixture's pushed and host-local refs. Its sequential writer cases use
 one place from a private host registry, so admission follows the fixture's capacity on smaller CI runners.
+The shared Rust Codex fixture names the assigned item in commits from admitted runs and typed briefs.
 Its waits for a fixture file or process last up to 60 s. A wait also fails at once, with the run record,
 when the run it watches is no longer `running`.
 Batch completion requires a disposition for each admitted item key. Headings in

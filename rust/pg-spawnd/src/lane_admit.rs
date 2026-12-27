@@ -85,22 +85,16 @@ fn execute_with(
 /// keys replace the card's `item_keys`, with the mark that they were admitted; any `item_keys`
 /// or mark the caller sent is dropped.
 pub(crate) fn admit_lane(state: &Path, args: &Args) -> Result<Args, ToolError> {
-    admit_with(
-        state,
-        args,
-        std::env::var("PLANGRAPH_SPAWN_ITEM").ok(),
-        |keys, repo, reason| {
-            let presented = pg_spawnd::lane_claim::presented(&args["card"]["claim_epochs"])?;
-            pg_spawnd::lane_keeper::admit(keys, repo, reason, &presented)
-        },
-    )
+    admit_with(state, args, |keys, repo, reason| {
+        let presented = pg_spawnd::lane_claim::presented(&args["card"]["claim_epochs"])?;
+        pg_spawnd::lane_keeper::admit(keys, repo, reason, &presented)
+    })
 }
 
 /// Check local ownership first, confirm the keys with Keeper, then mark the returned card.
 fn admit_with(
     state: &Path,
     args: &Args,
-    inherited_item: Option<String>,
     keeper: impl FnOnce(
         &[String],
         Option<&Path>,
@@ -112,9 +106,13 @@ fn admit_with(
     let prompt = args["prompt"]
         .as_str()
         .ok_or_else(|| parameter("prompt must be a string"))?;
-    let extra = pg_worker_core::writer_batch_input::card_keys(card, inherited_item.as_deref())
-        .map_err(parameter)?;
+    let extra = pg_worker_core::writer_batch_input::card_keys(card, None).map_err(parameter)?;
     let keys = launch_keys(prompt, &extra).map_err(parameter)?;
+    if keys.is_empty() {
+        return Err(parameter(
+            "native writer requires at least one plan item in the card or brief",
+        ));
+    }
     let repo = request_repo(card).map_err(parameter)?;
     check_postgres_fixture(repo, card, &keys, local_status)?;
     let reason = card
@@ -146,9 +144,15 @@ fn admit_with(
     let card = admitted["card"].as_object_mut().expect("card is an object");
     card.remove("item_keys");
     card.remove("lane_override");
-    if !keys.is_empty() {
-        card.insert("item_keys".into(), serde_json::json!(keys));
+    // The record annotation uses the card's primary key before its environment fallback.
+    if ["item_key", "item"].iter().all(|field| {
+        card.get(*field)
+            .and_then(Value::as_str)
+            .is_none_or(str::is_empty)
+    }) {
+        card.insert("item_key".into(), serde_json::json!(keys[0]));
     }
+    card.insert("item_keys".into(), serde_json::json!(keys));
     card.insert("lane_admitted".into(), Value::Bool(true));
     if let Some(reason) = override_used {
         card.insert("lane_override".into(), Value::String(reason));
@@ -211,7 +215,7 @@ fn check_postgres_fixture(
 /// Admit against fixture run records and a Keeper response with no open lanes.
 #[cfg(test)]
 pub(crate) fn admit_fixture(state: &Path, args: &Args) -> Result<Args, ToolError> {
-    admit_with(state, args, None, |_, _, _| Ok(false))
+    admit_with(state, args, |_, _, _| Ok(false))
 }
 
 #[cfg(test)]

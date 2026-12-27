@@ -228,6 +228,7 @@ pub fn recover(state: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Publish a snapshot, failing a native startup write whose cancellation already settled.
 pub fn publish(state: &Path, path: &Path, record: &Value) -> io::Result<()> {
     publish_snapshot(state, path, record, None)
 }
@@ -242,8 +243,15 @@ pub fn publish_recovered(
     publish_snapshot(state, path, after, Some(before))
 }
 
-/// Serialize cancellation updates for legacy producers without activating their journal.
+/// Use the journal for native records and serialize legacy cancellation projections in place.
 pub fn publish_cancellation_projection(path: &Path, record: &Value) -> io::Result<()> {
+    if record["run_kind"] == "native-codex" {
+        let state = path
+            .ancestors()
+            .nth(3)
+            .ok_or_else(|| invalid("native record has no state root"))?;
+        return publish(state, path, record);
+    }
     let parent = path
         .parent()
         .ok_or_else(|| invalid("record has no run directory"))?;
@@ -280,10 +288,17 @@ fn is_admission_timeout(record: &Value) -> bool {
 
 /// Preserve settled outcomes while allowing admission to record the cause of its own stop.
 fn settled_stop_wins(previous: &Value, record: &Value) -> bool {
-    if previous["run_kind"] == "native-codex" || previous["ended"].is_null() {
+    if previous["ended"].is_null() {
         return false;
     }
     let cancelled = previous["status"] == "cancelled";
+    if previous["run_kind"] == "native-codex" {
+        // A saved session or bound batch can be reopened by its owning supervisor.
+        return cancelled
+            && previous["session_id"].is_null()
+            && previous["batch_steps_file"].is_null()
+            && record["status"] != "cancelled";
+    }
     let admission_timed_out = is_admission_timeout(previous);
     if cancelled
         && previous["exit_code"] == 1
@@ -308,6 +323,7 @@ fn settled_stop_wins(previous: &Value, record: &Value) -> bool {
             || (admission_timed_out && !is_admission_timeout(record)))
 }
 
+/// Recover the journal and decide whether to publish while holding its lock.
 fn publish_snapshot(
     state: &Path,
     path: &Path,
@@ -327,19 +343,20 @@ fn publish_snapshot(
     if expected.is_some() && previous.as_ref() != expected {
         return Ok(());
     }
-    // The canceller owns the terminal outcome even if the original runner
-    // publishes an exit based on its older running snapshot.
-    if previous
-        .as_ref()
-        .is_some_and(|previous| settled_stop_wins(previous, record))
-    {
-        return Ok(());
-    }
-    if previous
-        .as_ref()
-        .is_some_and(|previous| projection(previous) == projection(record))
-    {
-        return atomic_write_private(path, &serde_json::to_vec_pretty(record)?);
+    if let Some(saved) = previous {
+        if settled_stop_wins(&saved, record) {
+            return if saved["run_kind"] == "native-codex" {
+                Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "native startup cancelled",
+                ))
+            } else {
+                Ok(())
+            };
+        }
+        if projection(&saved) == projection(record) {
+            return atomic_write_private(path, &serde_json::to_vec_pretty(record)?);
+        }
     }
     let entry = Entry {
         path: relative.to_owned(),
@@ -378,43 +395,6 @@ pub fn page(state: &Path, mut cursor: u64) -> io::Result<Value> {
         "review_projection": 1}),
     )
 }
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Admission timeout owns the final outcome after a successful stop in either publisher.
-    #[test]
-    fn admission_timeout_survives_a_late_runner_write() {
-        for journal in [false, true] {
-            let state = tempfile::tempdir().unwrap();
-            let path = state.path().join("runs/run-admission/record.json");
-            let publish = |record: &Value| {
-                if journal {
-                    super::publish(state.path(), &path, record).unwrap();
-                } else {
-                    publish_cancellation_projection(&path, record).unwrap();
-                }
-            };
-            let stored = || serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap();
-            let cancelled =
-                json!({"run_id":"run-admission", "status":"cancelled", "exit_code":1, "ended":2});
-            let mut timeout = cancelled.clone();
-            timeout["status"] = json!("failed");
-            timeout["reason"] = json!("base_admission_timeout");
-            timeout["error"] = json!("base_admission_timeout");
-            timeout["ended"] = json!(3);
-            publish(&cancelled);
-            let mut foreign = timeout.clone();
-            foreign["run_id"] = json!("run-foreign");
-            publish(&foreign);
-            assert_eq!(stored(), cancelled);
-            publish(&timeout);
-            assert_eq!(stored(), timeout);
-            publish(
-                &json!({"run_id":"run-admission", "status":"failed", "exit_code":137, "ended":4}),
-            );
-            assert_eq!(stored(), timeout);
-        }
-    }
-}
+#[path = "lifecycle_tests.rs"]
+mod tests;

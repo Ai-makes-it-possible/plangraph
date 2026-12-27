@@ -1,6 +1,9 @@
 //! Codex usage-limit classification for native writer turns: a turn that hit the limit is
 //! a quota stop, never a failure worth relaunching on the same exhausted account.
+use chrono::{Datelike, Local, NaiveDate, NaiveTime, TimeZone};
+use regex::Regex;
 use serde_json::Value;
+use std::sync::LazyLock;
 
 /// Prefix of the writer-turn error that carries a usage-limit stop.
 pub(crate) const PREFIX: &str = "quota_limited:";
@@ -40,18 +43,19 @@ pub(crate) fn classify(text: &str) -> Option<Limit> {
     if !folded.to_ascii_lowercase().contains(PHRASE) {
         return None;
     }
-    let reset = folded
-        .find("try again at ")
-        .map(|at| &folded[at + "try again at ".len()..])
-        .map(|rest| {
-            rest.split(['.', '"'])
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_owned()
-        })
-        .filter(|text| !text.is_empty());
-    let reset_epoch = reset.as_deref().and_then(epoch);
+    let (reset, reset_epoch) = match wall_clock_reset(&folded, pg_worker_core::run::finalize::now())
+    {
+        Some((stamp, epoch)) => (Some(stamp.to_owned()), epoch),
+        None => {
+            let displayed = folded
+                .split_once("try again at ")
+                .and_then(|(_, rest)| rest.split(['.', '"']).next())
+                .map(str::trim)
+                .filter(|stamp| !stamp.is_empty())
+                .map(str::to_owned);
+            (displayed, None)
+        }
+    };
     Some(Limit {
         line: folded.trim().chars().take(300).collect(),
         reset,
@@ -87,25 +91,51 @@ pub(crate) fn clear(record: &mut Value) {
     }
 }
 
-/// "Nov 27th, 2026 8:24 PM" in the host's local zone.
-fn epoch(text: &str) -> Option<i64> {
-    let words: Vec<String> = text
-        .split_whitespace()
-        .map(|word| {
-            let day = word.trim_end_matches(',');
-            let digits = ["st", "nd", "rd", "th"]
-                .iter()
-                .find_map(|suffix| day.strip_suffix(suffix))
-                .filter(|digits| !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()));
-            digits.map_or_else(|| word.to_owned(), |digits| format!("{digits},"))
-        })
-        .collect();
-    let naive =
-        chrono::NaiveDateTime::parse_from_str(&words.join(" "), "%b %d, %Y %I:%M %p").ok()?;
-    naive
-        .and_local_timezone(chrono::Local)
-        .earliest()
-        .map(|at| at.timestamp())
+/// Capture Codex's displayed reset and interpret omitted dates against the observation time.
+pub(crate) fn wall_clock_reset(text: &str, observed: f64) -> Option<(&str, Option<i64>)> {
+    static RESET: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+        r"(?i)try again at\s+((?:([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:(\d{4})\s+)?)?",
+        r"(\d{1,2}:\d{2})\s*([ap]m))\b",
+    )).expect("valid Codex reset pattern")
+    });
+    let capture = RESET.captures(text)?;
+    let displayed = capture.get(1)?.as_str();
+    let epoch = || {
+        let local = Local.timestamp_opt(observed.floor() as i64, 0).single()?;
+        let time =
+            NaiveTime::parse_from_str(&format!("{} {}", &capture[5], &capture[6]), "%I:%M %p")
+                .ok()?;
+        let Some(month) = capture.get(2) else {
+            let today = local.date_naive().and_time(time);
+            let day = if today > local.naive_local() {
+                local.date_naive()
+            } else {
+                local.date_naive().succ_opt()?
+            };
+            return day
+                .and_time(time)
+                .and_local_timezone(Local)
+                .earliest()
+                .map(|at| at.timestamp());
+        };
+        let year = capture
+            .get(4)
+            .map_or(Some(local.year()), |year| year.as_str().parse().ok())?;
+        let date = NaiveDate::parse_from_str(
+            &format!("{} {} {year}", month.as_str(), &capture[3]),
+            "%b %d %Y",
+        )
+        .ok()?;
+        let stamp = date
+            .and_time(time)
+            .and_local_timezone(Local)
+            .earliest()?
+            .timestamp();
+        // An explicit year remains useful in a writer's diagnostic after its window has passed.
+        (capture.get(4).is_some() || stamp as f64 > observed).then_some(stamp)
+    };
+    Some((displayed, epoch()))
 }
 
 /// Report a used-up limit of the writer model to the routing state.
@@ -149,6 +179,24 @@ mod tests {
             .unwrap();
         assert_eq!(limit.reset_epoch, Some(local.timestamp()));
         assert!(limit.label().starts_with("2026-11-2"));
+    }
+
+    /// Codex can omit either the date or its year from the wall-clock reset.
+    #[test]
+    fn usage_limit_reset_fills_in_omitted_date_parts() {
+        let start = Local.with_ymd_and_hms(2026, 11, 27, 21, 0, 0).unwrap();
+        let observe = |message| {
+            wall_clock_reset(message, start.timestamp() as f64)
+                .unwrap()
+                .1
+        };
+        let tomorrow = Local.with_ymd_and_hms(2026, 11, 28, 20, 24, 0).unwrap();
+        assert_eq!(observe("Try again at 8:24 PM."), Some(tomorrow.timestamp()));
+        assert_eq!(
+            observe("Try again at Nov. 28th, 8:24 PM."),
+            Some(tomorrow.timestamp())
+        );
+        assert_eq!(observe("Try again at November 27th, 8:24 PM."), None);
     }
 
     #[test]

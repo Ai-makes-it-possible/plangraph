@@ -67,10 +67,9 @@ Terminal saves dispatch review verdicts to the keeper:
 - Delivery markers stop retries even when the completion field is absent.
 Spawn records take `item_key` (or the legacy `item` alias) from the card, falling back to `PLANGRAPH_SPAWN_ITEM` only when neither card field supplies a value. Python and `pg-spawnd` require an ASCII `project:ID` key (at most 200 characters total and 180 in the ID); invalid explicit values stay null with a warning rather than falling through to another identity. Prompt mentions never supply an item key. Review/judge records without a key retain a `seat_item_missing` warning event. Main's verdict outbox above is the only automatic posting path; record-derived posting refuses a `--key` that differs from a recorded `item_key`, including null. At launch, item seats record the keeper's epoch, review round, head, and seat run in `request.verdict_binding`. Legacy records without a proven binding remain discoverable for routing recovery. A batch card's `item_keys` (valid keys, at most 50) are stored on the record and shown in local and remote `ps` rows. A landed part's seat is started with `plangraph review --head PART_HEAD --item KEY --item KEY`: the launcher refuses a malformed or oversized list before any route or spawn, deduplicates it in input order, and gives every route and split-seat card the first key as `item`, the whole list as `item_keys` and the resolved head as `diff_ref.head`; the merge close reader then counts that one run for every listed key at that exact head.
 
-Ordinary item-bound reviews select two independent families from the admitted route.
-The allocator reserves each primary family for its own seat and assigns each spare
-family to a single owner. A route with fewer than two eligible families refuses
-before booking, and a failed seat in the initial group prevents approval.
+Use the [review policy](../skills/batch-writer/SKILL.md#review-policy) to choose independent coverage.
+On the deployed two-seat admission path, the allocator assigns each spare family to one seat.
+It refuses before booking if it cannot fill the requested group.
 
 A native writer places its fast checks on the least-loaded eligible fleet host (see [native writer run contract](native-codex-writer.md#fast-check-placement)); `plangraph-spawn resume RUN_ID --prompt-file PATH` resumes a fix round on the owning host ([resume](native-codex-writer.md#resume-a-fix-round)).
 The placement probe receives the writer's Cargo target reservation. The check runner configures Cargo on the host that executes the check. Standalone native preflight uses the mount settings carried by its request when it has no launcher pin.
@@ -160,7 +159,7 @@ python -m plangraph.spawner.cli ps
 python -m plangraph.spawner.cli result run-ID
 ```
 Cards may also be inline JSON; `spawn --prompt-file FILE` replaces the prompt argument for prompts over the argv limit; it reads UTF-8, strips a BOM, and a bad file exits 2 with a `prompt_file_*` or `prompt_input_*` refusal. `card.context` (`path:start-end` slices, at most 64) is inlined as a CONTEXT PACK for inline-only legs (cap `PLANGRAPH_CONTEXT_PACK_MAX_CHARS`, default 60000; built once per spawn, each slice file read once and passed through `redact`; a secret-looking name, a `.git` part or an untracked file is skipped with a `context_path_refused` warning; with entries, no git work tree, a symlink loop or too many entries refuse the spawn (without entries a failed listing only adds `big_file_scan_skipped`); a range past the end of the file adds `context_range_past_eof`) and a brief naming a 400+ line file without a slice adds a `big_file_unsliced` warning (D-3622, D-3649). `route --leg-scores` adds the catalog intelligence of each routed leg; `--state PATH` precedes the verb; otherwise
-`PLANGRAPH_SPAWN_STATE` or the XDG plangraph state directory is used.
+`PLANGRAPH_SPAWN_STATE` or the XDG plangraph state directory is used for run records. The [routing ledger](spawner-leg-state.md) uses the XDG or home state directory independently.
 `spawn --cwd PATH` or card `cwd` selects an absolute existing Git checkout;
 relative, missing, non-checkout and conflicting flag/card paths are refused.
 Without either, the caller's cwd is unchanged. The selected path is recorded in
@@ -374,7 +373,7 @@ waits for any still-running attempt within the review deadline.
 A split review receipt counts when independent reviewers accept every manifest
 scope in both required slots. When SubQ is unavailable on the route, its
 designated DeepSeek leg can fill that slot. Landed approvals carry the joined
-receipt and preserve the reviewers' actual run and family identities.
+receipt and preserve the reviewers' actual run and family identities. The native writer keeps retrying a split review with an unfilled slot, even if another seat has a test-evidence gap.
 The spawner checks the group's writer exclusions before saving the joined receipt.
 Each native seat record retains the exclusions used for its launch, including
 the reviewed run and the pinned head's Writer trailers.

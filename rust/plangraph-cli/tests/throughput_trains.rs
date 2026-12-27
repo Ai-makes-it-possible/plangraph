@@ -157,11 +157,11 @@ fn train_with(mode: Mode, direct: bool, skip: &[usize]) -> Train {
         .unwrap();
     // An earlier landing (the base) bounds the train from below.
     connection.execute(
-        "INSERT INTO landing VALUES('fixture/repo',?1,'t0','[0]','2026-11-21T08:00:00Z','2026-11-21T09:30:00Z',0,0,0,'tested-ff')",
+        "INSERT INTO landing VALUES('Fixture/Repo',?1,'t0','[0]','2026-11-21T08:00:00Z','2026-11-21T09:30:00Z',0,0,0,'tested-ff')",
         [&base],
     ).unwrap();
     connection.execute(
-        "INSERT INTO landing VALUES('fixture/repo',?1,'t','[1,2,3,4,5,6]','2026-11-21T11:00:00Z','2026-11-21T12:00:00Z',2,1,3,?2)",
+        "INSERT INTO landing VALUES('Fixture/Repo',?1,'t','[1,2,3,4,5,6]','2026-11-21T11:00:00Z','2026-11-21T12:00:00Z',2,1,3,?2)",
         rusqlite::params![
             &landed,
             if mode == Mode::PrMerge { "train-pr-merge" } else { "tested-ff" }

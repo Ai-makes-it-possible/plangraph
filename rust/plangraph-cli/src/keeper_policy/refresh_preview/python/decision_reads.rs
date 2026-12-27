@@ -1,6 +1,8 @@
 //! One read of the decisions per request, taken before the request lock.
 pub(in crate::keeper_policy::refresh_preview) mod head;
 mod ledger;
+#[cfg(test)]
+mod tests;
 
 use super::{
     batch::{invoke, method},
@@ -245,32 +247,42 @@ fn read(py: &Python, adapter: &Object<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Run the verb; when the decisions moved before its commit, read again and run it again.
+/// Retry a moved-head write only after its original writer survives the rollback.
 unsafe extern "C" fn write(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
+        if scoped(|_| ()).is_none() {
+            return original.forward_keywords(&args, ptr::null_mut());
+        }
+        let handler = args.tuple_at(0)?;
+        let store = handler.attr("server")?.attr("store")?;
+        let writer = store.attr("conn")?;
         let signal = head::moved_signal(py)?;
         loop {
-            let armed = scoped(|scope| {
+            scoped(|scope| {
                 scope.armed = true;
                 (scope.used, scope.committed, scope.moved) = (false, false, false);
             });
             let reply = original.forward_keywords(&args, ptr::null_mut())?;
-            let moved = armed.and_then(|()| {
-                scoped(|scope| {
-                    scope.armed = false;
-                    scope.moved
-                })
+            let moved = scoped(|scope| {
+                scope.armed = false;
+                scope.moved
             });
-            // Only the signal of a moved head, back unchanged from the roll back, runs it again.
-            // Anything else, a lost database among it, goes up to the daemon.
-            if moved != Some(true)
-                || reply.is_some()
-                || unsafe { (py.0.error_matches)(signal.value) } == 0
-            {
+            // A rollback error wins over the signal that requested the rollback.
+            if moved != Some(true) || reply.is_some() || !py.clear_if(&signal) {
                 return Ok(reply);
             }
-            py.clear_exception();
-            again(py, &args.tuple_at(0)?)?;
+            if store.attr("conn")?.value != writer.value {
+                let kind = py
+                    .module("plangraph.keeper.errors")?
+                    .attr("ConnectionLost")?;
+                let error = kind.call(&[], &[])?;
+                unsafe { (py.0.set_exception)(kind.value, error.value) };
+                return Ok(None);
+            }
+            // A successful unwind can leave a disconnect pending until the next SQL statement.
+            // Probe under the request lock so loss reaches the HTTP handler before another fetch.
+            writer.raising("execute", &[&py.text("SELECT 1")?])?;
+            again(py, &handler)?;
         }
     })
 }
@@ -293,6 +305,7 @@ fn again(py: &Python, handler: &Object<'_>) -> Result<()> {
 #[cfg(all(test, unix))]
 pub(super) fn assert_keeper_commit_fence(py: &Python, conn: &Object<'_>) {
     use super::decision_rows::store;
+    let signal = head::moved_signal(py).unwrap();
     let before = ledger::stamp(&store::head(py, conn).unwrap());
     conn.method("execute", &[&py.text("BEGIN IMMEDIATE").unwrap()])
         .unwrap();
@@ -318,7 +331,7 @@ pub(super) fn assert_keeper_commit_fence(py: &Python, conn: &Object<'_>) {
         .call_preserving_error(&[&py.text("COMMIT").unwrap()], || Ok(()))
         .unwrap();
     assert!(commit.is_none(), "an outdated document committed");
-    assert!(py.clear_if(&head::moved_signal(py).unwrap()));
+    assert!(py.clear_if(&signal));
     assert_eq!(scoped(|scope| scope.moved), Some(true));
     SCOPE.set(None);
     conn.method("execute", &[&py.text("ROLLBACK").unwrap()])

@@ -37,8 +37,4 @@ full CI commands. Record where launch receipts, reviewed heads, and CI results l
 
 ### Plangraph
 
-Use [batch writer](../batch-writer/SKILL.md) for a writer batch,
-[phase batch orchestration](../phase-batch-orchestration/SKILL.md) for phase
-checkpoints, and the attended implementer's [integration and landing
-rules](../attended-implementer/references/operating-model.md#integration-and-landing)
-when preparing a pull request or admitting it to the merge queue.
+Use [phase-batch orchestration](../phase-batch-orchestration/SKILL.md) for grouped work and the [attended landing procedure](../attended-implementer/references/operating-model.md#integration-and-landing) for queue admission.

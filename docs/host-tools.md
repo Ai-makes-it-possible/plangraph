@@ -409,25 +409,7 @@ first-parent history, so recent merges of old topics do not cause false alarms.
 An old HEAD with no missing upstream commits is current. Gate changes in a topic
 branch take effect in the shared hook checkout after they merge into main and that checkout syncs.
 
-## Fleet series history (Rust core)
-
-`pg_worker_core::fleet_series` stores minute samples in
-`<state>/fleet/<host>.ndjson` and attributes lost sessions only across adjacent,
-reachable samples with an increasing OOM counter. Terminal run records receive a
-host-specific `oom_kill_delta`, or null when coverage is unavailable.
-
-Per host, append retains the newest 1,440 samples (24 hours at minute cadence),
-limited further to 4 MiB. Reads seek directly to that byte tail and parse only the
-newest complete retained rows, so legacy oversized histories do not cause an
-unbounded scan. Older rows are discarded; summaries cover only retained data and
-run attribution becomes unknown when its baseline has expired. An individual
-sample exceeding 4 MiB is rejected without replacing history. Appends take the
-existing nonblocking host lock and atomically replace the private history file.
-
-This first slice supplies storage, summaries and run attribution. The reference
-branch's collection module, sampler CLI and systemd service/timer remain open;
-no timer or live-host action is installed by this slice.
-
+See [Fleet series history](fleet-series.md) for sampler deployment and retained readings.
 
 ### Package host readiness
 
@@ -617,13 +599,13 @@ the response supplies an applied version. The quota hold check reads
 `quota-pause` from the configured spawner state directory.
 Repository checks use `PG_REPO` or `~/code/plangraph` independently of the service directory.
 
-The keeper host's `ci.variables` check reads the GitHub Actions repository
-variable names for the checkout's `origin` every 30 minutes. The oversight
-inbox gets one finding for each missing variable among `LAND_CREATOR_ID`,
-`CI_SELF_HOSTED`, and `CI_SELF_HOSTED_WIN`. The check reports a blind finding
-if the probe cannot resolve `origin` or list its variables. Run
-`plangraph oversight run --check ci.variables` from the
-repository to refresh the check. Variable values are excluded from the observation.
+The keeper host's `ci.variables` check reads the GitHub Actions repository variables for the
+checkout's `origin` every 30 minutes. It reports each missing variable among `LAND_CREATOR_ID`,
+`CI_SELF_HOSTED`, and `CI_SELF_HOSTED_WIN`. It reports a blind finding if it cannot read the
+origin or list its variables. With `CI_SELF_HOSTED=1`, it reports the age of an expired queue
+pool offer or a missing offer when a publisher is configured. The observation records presence
+and age. Run `plangraph oversight run --check ci.variables` from the repository to refresh the
+check.
 
 To link a fix, copy the finding's `evidence.signature` from the JSON inbox into
 the open keeper item's description or note on a line beginning
@@ -960,7 +942,8 @@ in one warning. Host-sync continues its normal checks.
 ## Writer PostgreSQL test readiness
 
 The worker-only fixture uses PostgreSQL 16 server tools and the test checkout's
-Python and psycopg. In the Plangraph checkout, run
+Python and psycopg. CI stages the CLI for the owner-web fixture with
+`web-save-proof`. In the Plangraph checkout, run
 `plangraph host-sync --install-env writer-test-postgres` as the writer account
 after the site package provisioner installs the tools. The manifest then
 activates `plangraph-writer-test-postgres.service`.
@@ -990,8 +973,11 @@ GitHub tool for it: the site config's `land_app.issuer` and the App's private ke
 ## Settings files and pages
 
 - `plangraph settings-export` writes the settings in force; see [the page Settings](settings-page.md).
-- `host-sync --install-env throughput` writes `~/.config/plangraph/throughput.env`, including the run
-  folder of the spawner's state folder. A file that exists gets only the run folder, and only when the
-  name is missing. See [throughput telemetry](throughput-telemetry.md).
+- Controller host sync refreshes the hourly collector and weekly report settings
+  after publishing the release binaries. The preview names settings files it
+  would prepare, including during a candidate rollout. The five-numbers family
+  reports required-setting failures on stderr and reports quota availability
+  separately. Settings file I/O failures roll back the release, including its
+  [telemetry settings](throughput-telemetry.md).
 - `plangraph-cli` checks a web address of the [owner web settings](owner-web.md#configuration) with the
   `url` crate, by the rules that a browser applies to it.

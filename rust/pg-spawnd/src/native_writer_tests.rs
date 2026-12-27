@@ -728,10 +728,7 @@ fn batch_driver_relaunch_keeps_open_findings_and_round_counts() {
     assert_eq!(record["writer_fix_round"]["head"], record["final_head"]);
     let final_head = record["final_head"].as_str().unwrap();
     assert_eq!(driver.pushed, [final_head]);
-    assert_eq!(
-        driver.alpha_heads.last().map(String::as_str),
-        Some(final_head)
-    );
+    assert!(record["alpha"].is_null());
 }
 #[path = "native_writer_crash_fixture.rs"]
 mod crash_fixture;

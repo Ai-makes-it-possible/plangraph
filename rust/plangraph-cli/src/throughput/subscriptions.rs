@@ -118,7 +118,37 @@ CREATE TABLE IF NOT EXISTS throughput_quota_sample (
     publication_first_ns INTEGER, publication_last_ns INTEGER, conflicted INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(repo,provider,account,window,reset_ns,observed_ns,source_kind,source_id,schema_version)
 );
-CREATE INDEX IF NOT EXISTS throughput_quota_sample_time ON throughput_quota_sample(repo,observed_ns);";
+CREATE INDEX IF NOT EXISTS throughput_quota_sample_github_time ON throughput_quota_sample(repo COLLATE NOCASE,observed_ns);
+DROP INDEX IF EXISTS throughput_quota_sample_time;";
+
+/// Combine publication bounds and detect conflicting legacy readings before dropping duplicates.
+pub(super) fn merge_case_variants(
+    db: &Connection,
+    key_columns: &str,
+    repo: Option<&str>,
+) -> rusqlite::Result<()> {
+    db.execute(
+        &format!(
+            "WITH compared AS (
+                SELECT rowid, MIN(rowid) OVER identity AS keeper,
+                    publication_first_ns, publication_last_ns,
+                    conflicted OR remaining_percent IS NOT FIRST_VALUE(remaining_percent) OVER identity
+                               OR exhausted IS NOT FIRST_VALUE(exhausted) OVER identity AS conflict
+                FROM throughput_quota_sample
+                WHERE ?1 IS NULL OR repo COLLATE NOCASE=?1
+                WINDOW identity AS (PARTITION BY repo COLLATE NOCASE{key_columns} ORDER BY rowid)
+            ), combined AS (
+                SELECT keeper, MIN(publication_first_ns) AS first, MAX(publication_last_ns) AS last,
+                    MAX(conflict) AS conflict FROM compared GROUP BY keeper HAVING COUNT(*) > 1
+            )
+            UPDATE throughput_quota_sample
+            SET publication_first_ns=combined.first, publication_last_ns=combined.last, conflicted=combined.conflict
+            FROM combined WHERE throughput_quota_sample.rowid=combined.keeper"
+        ),
+        [repo],
+    )?;
+    Ok(())
+}
 
 /// Retain original samples within the collector window. Repeat imports preserve first evidence.
 pub(super) fn store(
@@ -128,6 +158,7 @@ pub(super) fn store(
     rows: &[Value],
 ) -> rusqlite::Result<()> {
     db.execute_batch(SCHEMA)?;
+    super::repository_move::index_keys(db, "throughput_quota_sample")?;
     let mut insert = db.prepare("INSERT INTO throughput_quota_sample
         (repo,provider,account,window,observed_ns,reset_ns,remaining_percent,exhausted,
             source_kind,source_id,schema_version,publication_first_ns,publication_last_ns)
@@ -192,7 +223,7 @@ pub(super) fn samples(db: &Connection, repo: &str) -> Result<Vec<Value>, String>
         "SELECT provider,account,window,observed_ns,reset_ns,
         remaining_percent,exhausted,source_kind,source_id,schema_version,
         publication_first_ns,publication_last_ns,conflicted
-        FROM throughput_quota_sample WHERE repo=?1
+        FROM throughput_quota_sample WHERE repo COLLATE NOCASE=?1
         ORDER BY observed_ns,provider,account,window,reset_ns,source_kind,source_id,schema_version",
         repo,
     )?;
@@ -218,4 +249,44 @@ pub(super) fn samples(db: &Connection, repo: &str) -> Result<Vec<Value>, String>
         row["unpaired_reason"] = json!(reason);
     }
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Upgrade quota keys while retaining the first observation and recording competing evidence.
+    #[test]
+    fn telemetry_quota_upgrade_consolidates_publications_and_drops_old_index() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(SCHEMA).unwrap();
+        db.execute_batch(
+            "DROP INDEX throughput_quota_sample_github_time;
+             CREATE INDEX throughput_quota_sample_time ON throughput_quota_sample(repo,observed_ns);
+             INSERT INTO throughput_quota_sample VALUES
+                ('Fixture/Repo','fixture','account','weekly',20,100,80,0,'observed','source',1,11,21,0),
+                ('fixture/repo','fixture','account','weekly',20,100,NULL,0,'observed','source',1,10,22,0),
+                ('FIXTURE/REPO','fixture','account','weekly',20,100,80,0,'observed','source',1,12,23,0),
+                ('Fixture/Repo','fixture','account','weekly',30,100,80,0,'observed','source',1,12,22,1),
+                ('fixture/repo','fixture','account','weekly',30,100,80,0,'observed','source',1,13,23,0),
+                ('Fixture/Repo','fixture','account','weekly',40,100,80,0,'observed','source',1,12,22,0),
+                ('fixture/repo','fixture','account','weekly',40,100,80,0,'observed','source',1,13,23,0);",
+        ).unwrap();
+        let tx = db.transaction().unwrap();
+        store(&tx, "Fixture/Repo", 0..1, &[]).unwrap();
+        tx.commit().unwrap();
+        let rows = samples(&db, "fixture/repo").unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["remaining_percent"], 80.0);
+        assert_eq!(rows[0]["publication_first_ns"], 10);
+        assert_eq!(rows[0]["publication_last_ns"], 23);
+        assert_eq!(rows[0]["conflicted"], 1);
+        assert_eq!(rows[1]["conflicted"], 1);
+        assert_eq!(rows[2]["conflicted"], 0);
+        assert!(!db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='throughput_quota_sample_time')",
+            [],
+            |row| row.get::<_, bool>(0)
+        ).unwrap());
+    }
 }

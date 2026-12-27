@@ -117,27 +117,31 @@ fn structured(line: &str) -> Option<Marker> {
 /// A provider answer that no later request of the same run can change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Permanent {
-    /// The provider no longer serves the model: HTTP 410 or its retirement notice.
+    /// The provider rejects the model identity: HTTP 410, retirement, or unknown model.
     ModelGone,
     /// The provider rejects the credential: HTTP 401.
     Unauthorized,
 }
 
+/// Classify permanent model and authentication refusals outside a transient server response.
 fn permanent_status(status: Option<i64>, message: &str) -> Option<Permanent> {
-    static RETIRED: OnceLock<Regex> = OnceLock::new();
+    static MODEL: OnceLock<Regex> = OnceLock::new();
     static SERVER_ERROR: OnceLock<Regex> = OnceLock::new();
     let server_error = SERVER_ERROR
         .get_or_init(|| Regex::new(r"(?i)\bHTTP 5\d\d\b").expect("status pattern compiles"));
-    let retired = RETIRED.get_or_init(|| {
-        Regex::new(r"\bModel \S+ has been deprecated\. Use \S+ instead\b")
-            .expect("retirement pattern compiles")
+    let model = MODEL.get_or_init(|| {
+        Regex::new(concat!(
+            r"\bModel \S+ has been deprecated\. Use \S+ instead\b",
+            r"|(?i:^\s*(?:(?:Error|HTTP \d{3}):\s*)?unknown model(?:\s|:|$))",
+        ))
+        .expect("model refusal pattern compiles")
     });
     match status {
         Some(410) => Some(Permanent::ModelGone),
         Some(401) => Some(Permanent::Unauthorized),
         // A server error can clear, whatever its words say.
         Some(500..=599) => None,
-        _ => (retired.is_match(message) && !server_error.is_match(message))
+        _ => (model.is_match(message) && !server_error.is_match(message))
             .then_some(Permanent::ModelGone),
     }
 }

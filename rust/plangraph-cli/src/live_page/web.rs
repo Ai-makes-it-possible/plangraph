@@ -7,6 +7,8 @@ use super::{
     web_release::{self, Files},
     web_source, web_stamp, web_telemetry, Config,
 };
+#[path = "web_settings.rs"]
+mod web_settings;
 use serde::{de::IgnoredAny, Deserialize};
 use std::{
     collections::BTreeMap,
@@ -16,6 +18,8 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
+use web_settings::publish_settings;
+pub(super) use web_settings::{sync_settings, SettingsPublication};
 
 /// The element of the rendered page that holds the plan it was rendered from.
 const SNAPSHOT: &str = r#"<script type="application/json" id="snapshot-data">"#;
@@ -171,6 +175,17 @@ fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Res
         }
     }
     let mut faults = data(cfg, web, &html, &mut files)?;
+    if !web.old {
+        publish_settings(cfg, web, &mut files, &mut faults);
+    }
+    if web
+        .env
+        .get("PG_TOKEN_FILE")
+        .is_some_and(|path| !path.is_empty())
+    {
+        let progress = cfg.state.with_file_name("project-no-progress.json");
+        crate::owner_web::progress::publish(&progress, &web.env, &mut files);
+    }
     if let Some(path) = &web.readers {
         faults.extend(web_readers::add(path, &mut files).map(str::to_owned));
     }
@@ -183,10 +198,6 @@ fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Res
     } else {
         let message = format!("plangraph web release: {faults}");
         alerts.raise("data", &faults, &message);
-    }
-    if !web.old && web.env.contains_key("PG_TOKEN_FILE") {
-        let progress = cfg.state.with_file_name("project-no-progress.json");
-        crate::owner_web::progress::publish(&progress, &web.env, &mut files);
     }
     let site = cfg.out.join("site");
     if let Some(warning) = web_release::publish(&site, &web.npm.sha, &files, &|_| Ok(()))? {
@@ -241,15 +252,24 @@ fn published_agents(web: &Web) -> Option<Vec<u8>> {
             .stdin(Stdio::null());
         pg_worker_core::host_command::capture_task(&mut command, PUBLISH_LIMIT)
     };
-    let output = match run(Path::new("pg-spawnd")) {
+    let output = spawner_inventory(web.env.get("HOME").map(Path::new), run).ok()?;
+    output.status.success().then_some(output.stdout)
+}
+
+/// Find the same spawner in an interactive shell and in a service with a reduced PATH.
+/// The installed fallback requires a nonempty home directory.
+pub(super) fn spawner_inventory(
+    home: Option<&Path>,
+    mut run: impl FnMut(&Path) -> io::Result<std::process::Output>,
+) -> io::Result<std::process::Output> {
+    match run(Path::new("pg-spawnd")) {
         // A service unit may lack the folder that host-sync installs into.
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            run(&Path::new(web.env.get("HOME")?).join(".local/bin/pg-spawnd"))
+            let home = home.filter(|path| !path.as_os_str().is_empty());
+            run(&home.ok_or(error)?.join(".local/bin/pg-spawnd"))
         }
         output => output,
     }
-    .ok()?;
-    output.status.success().then_some(output.stdout)
 }
 
 /// Add the named data files that exist. Returns why one that exists was left out.
@@ -286,8 +306,10 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
         Ok(settings) => found.push(("settings.json", settings)),
         Err(reason) => faults.push(format!("settings.json: left out, {reason}")),
     }
+    if let Some(path) = &web.groups {
+        found.push(("groups.json", groups_source(path)?));
+    }
     for (name, path) in [
-        ("groups.json", web.groups.clone()),
         (
             "pull-requests.json",
             Some(cfg.out.join("pull-requests.json")),
@@ -341,6 +363,25 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
         files.insert("telemetry.json".into(), telemetry);
     }
     Ok(faults)
+}
+
+/// Keep the groups source clock when a new release rewrites the copied bytes.
+fn groups_source(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    Ok(
+        web_source::file_with_metadata(path, "groups.json")?.map(|(bytes, metadata)| {
+            let Ok(mut groups) =
+                serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes)
+            else {
+                return bytes;
+            };
+            let stamp = metadata
+                .modified()
+                .ok()
+                .map(|time| chrono::DateTime::<chrono::Utc>::from(time).timestamp());
+            groups.insert("source_modified_at".into(), serde_json::json!(stamp));
+            serde_json::Value::Object(groups).to_string().into_bytes()
+        }),
+    )
 }
 
 #[cfg(test)]

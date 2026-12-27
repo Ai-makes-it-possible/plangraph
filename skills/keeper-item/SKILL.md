@@ -12,6 +12,11 @@ Search the whole keeper for the cause, including closed and cancelled items. Ext
 with the new evidence. Reopen a done match and say why its gate missed the recurrence.
 Follow the item standard when the evidence changes the scope or acceptance criteria.
 
+Start each item with the [batch item fields](../phase-batch-orchestration/SKILL.md#form-the-batch)
+under line-start `Why:` (Serves, Chain) and `How:` (Takes in, Gives, Reuses, Replaces, Proof).
+Keep those fields as short as possible within the 240 characters per section that
+`brief_description` keeps. Put details in the linked spec or the proof field.
+
 For a new cause, judge the work's complexity as the item author and record it in the item's
 `Size:` field alongside the estimate and risk tags. Draft the appropriate spec before defining
 the item. Verify each existing file and entry point as `path::Symbol` with `pg-ctx nav`.

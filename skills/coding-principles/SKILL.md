@@ -106,7 +106,7 @@ documentation and changelog requirements, scratch locations, and telemetry conve
 
 ### Plangraph
 
-- Keep hand-written source, test, script, playbook and doc files at most 400 lines.
+- Use the [batch writer](../batch-writer/SKILL.md) for grouped implementation and gates. Keep hand-written source, test, script, playbook and doc files at most 400 lines.
   Split by responsibility before adding more to a larger file.
 - Every new or changed function gets a doc comment (Rust `///`, Python docstring).
   Every new command, subcommand or behaviour gets its docs page section and a

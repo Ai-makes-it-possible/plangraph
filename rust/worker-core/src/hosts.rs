@@ -2,6 +2,8 @@
 //! R1a parses and validates a registry given as a path or a string: no daemon,
 //! no network, no reads of default config locations.
 
+pub mod names;
+
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -323,6 +325,13 @@ impl HostRegistry {
 }
 
 impl HostEntry {
+    /// A configured number of writer places can further restrict the registry writer cap.
+    pub fn writer_capacity(&self) -> u64 {
+        self.writer_places
+            .unwrap_or(self.caps.max_writers)
+            .min(self.caps.max_writers)
+    }
+
     pub fn inventory_only(&self) -> bool {
         matches!(self.class, HostClass::Server | HostClass::Workstation)
             && self.roles.is_empty()

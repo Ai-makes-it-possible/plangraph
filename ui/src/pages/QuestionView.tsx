@@ -5,7 +5,7 @@ import type { PlanFile } from "@/data/plan"
 import { changeOf, type Answers } from "@/data/useAnswers"
 import type { Owner } from "@/data/useOwner"
 import { useRecorded } from "@/data/useRecorded"
-import { day, plural } from "@/lib/format"
+import { useFormats } from "@/lib/locale"
 import { hrefOf } from "@/lib/route"
 import type { ItemIndex } from "@/model/details"
 import { isClosed, waitsForOwner } from "@/model/counts"
@@ -35,6 +35,7 @@ interface Props {
 }
 
 export function QuestionView({ question, index, plan, groups, owner, answers, now }: Props) {
+  const { date, plural } = useFormats()
   const { item, parts, blocked, unsaid, guide } = question
   const here = { page: "questions", key: item.key } as const
   const heading = useRef<HTMLHeadingElement>(null)
@@ -71,7 +72,7 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
             <ProjectMark project={item.project} />
             {projectOf(question, groups)}
           </span>
-          <span>{age(item.createdAt, now)}</span>
+          <span>{age(item.createdAt, now, plural)}</span>
           <Deadline day={item.choices?.deadline ?? null} now={now} />
           <span className="font-mono text-[11px] [overflow-wrap:anywhere]">{item.key}</span>
         </p>
@@ -134,7 +135,7 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
           <PastAnswer past={past} planOnly />
           {past.when && (
             <p data-testid="past-when" className="text-xs text-muted-foreground">
-              {past.when.label} {day(past.when.at) ?? past.when.at}
+              {past.when.label} {date(past.when.at) ?? past.when.at}
             </p>
           )}
         </section>

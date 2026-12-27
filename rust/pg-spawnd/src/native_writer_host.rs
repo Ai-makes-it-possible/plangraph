@@ -24,7 +24,7 @@ use std::{
 /// Native Codex writer model (operator D-7223).
 const WRITER_MODEL: &str = "gpt-6.2-sol";
 const WRITER_EFFORT: &str = "high";
-/// Use high effort unless the card carries an operator decision for a different effort.
+/// Default to high effort and require an operator decision for xhigh.
 pub(crate) fn writer_effort(card: &Value) -> Result<String, String> {
     let Some(effort) = card.get("effort").filter(|v| !v.is_null()) else {
         return Ok(WRITER_EFFORT.into());
@@ -37,7 +37,7 @@ pub(crate) fn writer_effort(card: &Value) -> Result<String, String> {
         d.strip_prefix("D-")
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     });
-    if effort != WRITER_EFFORT && !decided {
+    if effort == "xhigh" && !decided {
         return Err(format!(
             "effort_needs_decision: card.effort {effort} requires card.effort_decision D-<n>"
         ));
@@ -200,10 +200,8 @@ impl Host {
         command
             .env(writer_publish::WRITER_MODEL, WRITER_MODEL)
             .env(writer_publish::WRITER_RUN_ID, &self.run_id);
-        command.env(
-            "PG_WRITER_PLAN_ITEMS",
-            serde_json::to_string(&context::item_keys(&self.brief)).map_err(|e| e.to_string())?,
-        );
+        let items = crate::native_writer_scope::trailer_keys(&self.record_path, &self.brief)?;
+        command.env("PG_WRITER_PLAN_ITEMS", json!(items).to_string());
         session::language_env(self, &mut command, directory);
         if !self.lab.enabled {
             roots.extend(pg_spawnd::uv_guard::prepare(&mut command, &self.cwd)?);
@@ -630,6 +628,7 @@ impl Driver for Host {
     fn prepare_hooks(&mut self) -> Result<(), String> {
         self.install_writer_hooks()
     }
+    /// Fetch main and merge it into the writer branch, binding a refresh commit to its run.
     fn refresh_base(&mut self) -> Result<String, String> {
         let _guard = crate::writer_control::mutation_guard(&self.record_path)?;
         self.git(&[
@@ -638,7 +637,14 @@ impl Driver for Host {
             "+refs/heads/main:refs/remotes/origin/main",
         ])?;
         // Preserve writer commits and dirty files: conflicts fail closed for the orchestrator.
-        self.git(&["merge", "--no-edit", "origin/main"])?;
+        let items = crate::native_writer_scope::trailer_keys(&self.record_path, &self.brief)?;
+        let mut args = vec!["merge", "--no-edit", "origin/main"];
+        let message;
+        if let Some(item) = items.first() {
+            message = format!("Merge origin/main\n\nPlan-Item: {item}");
+            args.extend(["-m", &message]);
+        }
+        self.git(&args)?;
         self.git(&["rev-parse", "origin/main"])
     }
     fn prepare_review(&mut self, head: &str) -> Result<Option<native_writer::ReviewBase>, String> {
@@ -736,24 +742,6 @@ impl Driver for Host {
             "--untracked-files=all",
         ])
         .map(|status| status.is_empty())
-    }
-    /// Pin the commit even if the intake command is unavailable.
-    fn collect_alpha(&mut self, head: &str) -> Result<Option<Value>, String> {
-        let reference = format!("refs/plangraph/alpha-outbox/{head}");
-        if self.merge_other.is_some() {
-            self.mirror_merge_head(head, &reference)?;
-        } else {
-            self.git(&["update-ref", &reference, head])?;
-        }
-        let row = output(
-            self.command("plangraph")
-                .args(["land-train", "alpha", "--repo"])
-                .arg(&self.repo)
-                .args(["--head", head, "--publish", "yes"]),
-        )?;
-        serde_json::from_str(&row)
-            .map(Some)
-            .map_err(|error| error.to_string())
     }
     fn has_commits_beyond(&mut self, base: &str, head: &str) -> Result<bool, String> {
         self.git(&[

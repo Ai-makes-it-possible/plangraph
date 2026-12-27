@@ -1,0 +1,9 @@
+[Unit]
+Description=Collect fleet capacity and placement evidence
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/plangraph/plangraph.env
+ExecStart=%h/.local/bin/pg-fleet-series sample
+TimeoutStartSec=45s
+UMask=0077

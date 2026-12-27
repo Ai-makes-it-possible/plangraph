@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { countsText, Progress } from "@/components/Progress"
 import { Button } from "@/components/ui/button"
 import type { Item } from "@/data/plan"
+import { useFormats } from "@/lib/locale"
 import { waitsForOwner } from "@/model/counts"
 import { listOrder } from "@/model/items"
 import { UNSORTED, type PhaseNode } from "@/model/tree"
@@ -42,6 +43,7 @@ export interface PanelProps {
 }
 
 export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mark, details, unmark, close }: PanelProps) {
+  const { number } = useFormats()
   const ordered = useMemo(() => listOrder(phase.items), [phase.items])
   // The list keeps showing where the reader was after the details.
   const last = useRef(marked)
@@ -132,7 +134,7 @@ export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mar
           )}
           <p className="mb-1 text-xs text-muted-foreground">
             {groupName === null ? null : `${groupName} · `}
-            {countsText(phase.counts)}
+            {countsText(phase.counts, number)}
           </p>
           <Progress counts={phase.counts} label={`${phase.label}: share done`} />
         </div>

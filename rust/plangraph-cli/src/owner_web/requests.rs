@@ -510,8 +510,9 @@ impl Session<'_> {
         } else {
             self.items(self.deadline)?
         };
-        // Before the look-ups of a take, which may use all the time there is.
+        // Read owner controls before best-effort acknowledgement lookups consume the deadline.
         let profile = self.read_profile();
+        self.settings_state(&mut state);
         let unreadable: Vec<Value> = chains
             .hidden
             .iter()
