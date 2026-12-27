@@ -40,11 +40,13 @@ fn projects(env: &Env) -> Result<BTreeSet<String>, String> {
 struct Proof {
     runs: Vec<RunProof>,
     problems: Vec<String>,
+    live_fleet: BTreeSet<String>,
 }
 
 struct RunProof {
     run: Run,
     owned_epochs: BTreeMap<String, u64>,
+    claim_run_id: Option<String>,
 }
 
 /// Add the runs of a spawner listing that are running or queued and not stale. A mirror of a
@@ -65,7 +67,11 @@ fn listed_runs(listing: Result<Value, String>, proof: &mut Proof) {
         matches!(row["status"].as_str(), Some("running" | "queued"))
             && row["stale"] != true
             && !is_origin_copy(row)
-            && (!lanes::is_fleet_row(row) || row["pid"].is_u64())
+            && (!lanes::is_fleet_row(row)
+                || row["pid"].is_u64()
+                || row["run_id"]
+                    .as_str()
+                    .is_some_and(|id| proof.live_fleet.contains(id)))
     });
     add_runs(rows, proof);
 }
@@ -78,7 +84,18 @@ fn add_runs(rows: Vec<Value>, proof: &mut Proof) {
             .extend(runs.into_iter().zip(rows).map(|(run, row)| {
                 let owned_epochs =
                     serde_json::from_value(row["keeper_owned_epochs"].clone()).unwrap_or_default();
-                RunProof { run, owned_epochs }
+                let claim_run_id = match row.get("keeper_claim_run_id") {
+                    None => Some(run.run_id.as_str()),
+                    Some(id) if lanes::is_fleet_row(&row) => id.as_str(),
+                    Some(_) => None,
+                }
+                .filter(|id| pg_worker_core::run::record::valid_run_id(id))
+                .map(str::to_owned);
+                RunProof {
+                    run,
+                    owned_epochs,
+                    claim_run_id,
+                }
             })),
         Err(error) => proof.problems.push(error),
     }
@@ -103,6 +120,10 @@ fn hand_runs(home: &Path, env: &Env, proof: &mut Proof) {
     if roster_failed.get() {
         proof.problems.push("session roster unavailable".into());
     }
+    proof.live_fleet.extend(
+        rows.iter()
+            .filter_map(|row| row["run_id"].as_str().map(str::to_owned)),
+    );
     add_runs(rows, proof);
 }
 
@@ -265,12 +286,13 @@ fn renewal_run<'a>(runs: &'a [RunProof], claim: &Claim, spawner: bool) -> Option
     if !spawner {
         return holders.next().map(|_| None);
     }
-    let mut bound = holders.filter(|entry| {
-        entry.owned_epochs.get(&claim.key) == Some(&claim.epoch)
-            && pg_worker_core::run::record::valid_run_id(&entry.run.run_id)
-    });
-    let run = &bound.next()?.run;
-    bound.next().is_none().then_some(Some(run.run_id.as_str()))
+    let mut bound = holders
+        .filter(|entry| entry.owned_epochs.get(&claim.key) == Some(&claim.epoch))
+        .filter_map(|entry| entry.claim_run_id.as_deref());
+    let owner = bound.next()?;
+    bound
+        .all(|candidate| candidate == owner)
+        .then_some(Some(owner))
 }
 
 /// The command: read the proof of life first, then the claims, and print one JSON report.
@@ -287,6 +309,7 @@ pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
         }
     };
     let mut proof = Proof::default();
+    hand_runs(home, env, &mut proof);
     match std::env::current_dir() {
         Ok(repo) => listed_runs(
             output_within(spawner_listing(env, &repo), LISTING_CAP),
@@ -294,7 +317,6 @@ pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
         ),
         Err(_) => proof.problems.push("spawner listing unavailable".into()),
     }
-    hand_runs(home, env, &mut proof);
     let (report, code) = tick(&Keeper { env }, proof, &projects, Utc::now());
     println!("{report}");
     code

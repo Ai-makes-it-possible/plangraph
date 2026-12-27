@@ -4,21 +4,142 @@ use crate::keeper_policy::refresh_preview::daemon::test_support::{
     start_daemon_without_serving,
 };
 use crate::keeper_policy::refresh_preview::python::claim::tests::keeper_postgres;
-use crate::keeper_policy::refresh_preview::python::{
-    batch::{invoke, method},
-    MethodDef, Raw,
-};
 use serde_json::{json, Value};
 
 const FIRST: &str = "run-first";
 const SECOND: &str = "run-second";
-static PASSTHROUGH: MethodDef = method(c"fixture_original_lease_dispatch", passthrough);
 
-/// Report calls that reach the original dispatcher.
-unsafe extern "C" fn passthrough(payload: Raw, args: Raw) -> Raw {
-    invoke(payload, args, |_, payload, _| Ok(Some(payload)))
+/// Exercise a spawner write using the actual dispatch and its Python request body.
+fn send_body(fixture: &Fixture<'_>, verb: &str, body: &Object<'_>) -> Result<Value, String> {
+    let py = fixture.py;
+    dispatch(
+        fixture,
+        &spawner(fixture),
+        "_request_write",
+        &[&py.text(verb).unwrap(), body],
+    )
+    .map(|mut reply| reply[0].take())
 }
 
+/// Make a scoped login using Keeper authentication.
+fn spawner<'py>(fixture: &Fixture<'py>) -> Object<'py> {
+    let py = fixture.py;
+    let auth = py.module("plangraph.keeper.auth").unwrap();
+    let token = auth
+        .method(
+            "add_principal",
+            &[
+                &fixture.conn,
+                &py.text("fixture-spawner").unwrap(),
+                &py.text("spawner").unwrap(),
+                &py.json(&["demo"]).unwrap(),
+            ],
+        )
+        .unwrap();
+    auth.method("authenticate", &[&fixture.conn, &token])
+        .unwrap()
+}
+
+/// Pass arbitrary arguments to the actual Keeper handler and keep its refusal details.
+fn dispatch(
+    fixture: &Fixture<'_>,
+    principal: &Object<'_>,
+    method: &str,
+    inputs: &[&Object<'_>],
+) -> Result<Value, String> {
+    let py = fixture.py;
+    let mut args = inputs.to_vec();
+    args.push(principal);
+    let extra = py.text("").unwrap();
+    if method == "_request_write" {
+        args.push(&extra);
+    }
+    keeper_handler(py, fixture)
+        .attr(method)
+        .unwrap()
+        .call_preserving_error(&args, || Ok(()))
+        .unwrap()
+        .map(|reply| reply.decode_json().unwrap())
+        .ok_or_else(|| py.exception_summary().unwrap())
+}
+
+/// Run the daemon's ready callback with the optional write routes enabled.
+fn ready_routes(py: &super::Python, fixture: &Fixture<'_>) {
+    let handler = keeper_handler(py, fixture);
+    let server = handler.attr("server").unwrap();
+    let types = py.module("types").unwrap();
+    let config = types.method("SimpleNamespace", &[]).unwrap();
+    config
+        .set(
+            "_data",
+            &py.json(&json!({
+                "lift":{"owner_login":"fixture-owner"},
+                "part_review_reconciliation":{"dispatcher":"fixture-dispatcher"},
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    server.set("config", &config).unwrap();
+    server
+        .set("RequestHandlerClass", &handler.attr("__class__").unwrap())
+        .unwrap();
+    let routes = py.module("plangraph.keeper.api_routes").unwrap();
+    let refresh = routes.method("MergeRefresh", &[&server]).unwrap();
+    server.set("merge_refresh", &refresh).unwrap();
+    py.daemon_ready(&py.dict().unwrap())
+        .unwrap()
+        .call(&[&server], &[])
+        .unwrap();
+}
+
+/// An ignored member may contain a JSON number outside Rust's finite float range.
+#[test]
+fn spawner_login_ignores_out_of_range_numbers_outside_run_id() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "spawner_login_ignores_out_of_range_numbers_outside_run_id",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::unbound(&py);
+    start_daemon_without_serving(&py);
+    let body = py
+        .module("json")
+        .unwrap()
+        .method(
+            "loads",
+            &[&py
+                .text(&format!(
+                    r#"{{"key":"{KEY}","run_id":"{FIRST}","ignored":1e999}}"#
+                ))
+                .unwrap()],
+        )
+        .unwrap();
+    assert!(send_body(&fixture, "claim", &body).unwrap()["epoch"].is_u64());
+}
+
+/// A malformed item key is audited as validation rather than bound into SQL.
+#[test]
+fn spawner_login_audits_malformed_submit_key() {
+    let Some(py) = interpreter_for(module_path!(), "spawner_login_audits_malformed_submit_key")
+    else {
+        return;
+    };
+    let fixture = Fixture::unbound(&py);
+    start_daemon_without_serving(&py);
+    let body = py
+        .json(&json!({"key":{},"epoch":1,"run_id":FIRST}))
+        .unwrap();
+    let error = send_body(&fixture, "submit", &body).unwrap_err();
+    assert!(error.contains("validation"), "{error}");
+    assert_eq!(
+        fixture.text_of(
+            "SELECT CAST(COUNT(*) AS TEXT) FROM audit_log \
+        WHERE action='submit' AND code='validation' AND key IS NULL"
+        ),
+        "1"
+    );
+}
 /// The native CLI sends the launch binding as a JSON member of the original write.
 #[test]
 fn spawner_login_native_client_serializes_the_run_id() {
@@ -54,86 +175,118 @@ fn spawner_login_native_client_serializes_the_run_id() {
     assert_eq!(keywords["body"], json!({"keys":[KEY],"run_id":FIRST}));
 }
 
-/// Compare every registered read and write with the original spawner dispatch.
+/// Compare actual reads and enforce the spawner policy across every registered write.
 #[test]
-fn spawner_login_dispatch_changes_only_the_five_lease_verbs() {
+fn spawner_login_dispatch_checks_every_registered_write_and_real_reads() {
     let Some(py) = interpreter_for(
         module_path!(),
-        "spawner_login_dispatch_changes_only_the_five_lease_verbs",
+        "spawner_login_dispatch_checks_every_registered_write_and_real_reads",
     ) else {
         return;
     };
     let fixture = Fixture::unbound(&py);
-    start_daemon_without_serving(&py);
-    let class = py
-        .module("plangraph.keeper.api")
-        .unwrap()
-        .attr("KeeperHandler")
-        .unwrap();
-    let sentinel = py.text("legacy dispatcher").unwrap();
-    for method in ["_read", "_write"] {
-        class
-            .set(
-                method,
-                &py.scoped_callable(&PASSTHROUGH, &sentinel).unwrap(),
-            )
-            .unwrap();
-    }
-    let handler = keeper_handler(&py, &fixture);
-    let principal = py
-        .module("plangraph.keeper.auth")
-        .unwrap()
-        .method(
-            "Principal",
+    clock(&py, &fixture);
+    let principal = spawner(&fixture);
+    let read = |verb| {
+        dispatch(
+            &fixture,
+            &principal,
+            "_read",
             &[
-                &py.text("launch-spawner").unwrap(),
-                &py.text("spawner").unwrap(),
+                &py.text(verb).unwrap(),
+                &py.text("").unwrap(),
+                &py.json(&json!({"key":[KEY], "fmt":["json"]})).unwrap(),
             ],
         )
-        .unwrap();
-    let send = |method, name: &str| {
-        handler
-            .attr(method)
-            .unwrap()
-            .call_preserving_error(
-                &[&py.text(name).unwrap(), &py.dict().unwrap(), &principal],
-                || Ok(()),
-            )
-            .unwrap()
-            .map(|reply| py.decode(&reply).unwrap())
-            .ok_or_else(|| py.exception_summary().unwrap())
+        .unwrap()
     };
+    let read_verbs = ["whoami", "show", "snapshot"];
+    let before = read_verbs.map(read);
+    assert_eq!(before[0][0]["role"], "spawner");
+    assert_eq!(before[1][0]["key"], KEY);
+
+    let send = |name: &str| {
+        dispatch(
+            &fixture,
+            &principal,
+            "_request_write",
+            &[
+                &py.text(name).unwrap(),
+                &py.json(
+                    &json!({"key":KEY,"card":KEY,"epoch":1,"exit_class":"check_fail",
+            "run":{"run_id":SECOND,"phase":"finished","rc":0}}),
+                )
+                .unwrap(),
+            ],
+        )
+    };
+    let legacy = [
+        "ack_message",
+        "admit_seat_verdict",
+        "governor_override",
+        "post_message",
+        "record_spawn_attempt",
+    ];
+    let legacy_before = legacy.map(send);
+    start_daemon_without_serving(&py);
+    ready_routes(&py, &fixture);
+    assert_eq!(read_verbs.map(read), before);
+    let old = fixture.call("claim", "lead", &[json!(KEY)]).unwrap();
+    dispatch(
+        &fixture,
+        &principal,
+        "_request_write",
+        &[
+            &py.text("record_run").unwrap(),
+            &py.json(&json!({"key":KEY,"run":{"run_id":"run-legacy","phase":"finished","rc":0}}))
+                .unwrap(),
+        ],
+    )
+    .unwrap();
+    fixture
+        .call("release", "lead", &[json!(KEY), old["epoch"].clone()])
+        .unwrap();
+    dispatch(
+        &fixture,
+        &principal,
+        "_request_write",
+        &[
+            &py.text("claim").unwrap(),
+            &py.json(&json!({"key":KEY, "run_id":FIRST})).unwrap(),
+        ],
+    )
+    .unwrap();
+
     let routes = py.module("plangraph.keeper.api_routes").unwrap();
+    let writes = routes.attr("WRITE_VERBS").unwrap();
+    writes
+        .method("add", &[&py.text("fixture_future_write").unwrap()])
+        .unwrap();
     let sorted = py.module("builtins").unwrap().attr("sorted").unwrap();
-    let table = [("READ_VERBS", "_read"), ("WRITE_VERBS", "_write")].map(|(list, method)| {
-        let names: Vec<String> = sorted
-            .call(&[&routes.attr(list).unwrap()], &[])
-            .unwrap()
-            .decode_json()
-            .unwrap();
-        names
-            .into_iter()
-            .map(|name| {
-                let before = send(method, &name).unwrap();
-                (method, name, before)
-            })
-            .collect::<Vec<_>>()
-    });
-    crate::keeper_policy::refresh_preview::python::spawner_claims::install_route(&py).unwrap();
-    for (method, verb, before) in table.into_iter().flatten() {
-        let after = send(method, &verb);
-        if method == "_write"
-            && matches!(
-                verb.as_str(),
-                "claim" | "claim_batch" | "heartbeat" | "heartbeat_batch" | "release"
-            )
-        {
+    let table: Vec<String> = sorted.call(&[&writes], &[]).unwrap().decode_json().unwrap();
+    for verb in table {
+        let after = send(&verb);
+        if let Some(index) = legacy.iter().position(|name| *name == verb) {
+            assert_eq!(after, legacy_before[index], "{verb}");
+        } else if matches!(
+            verb.as_str(),
+            "part_review_context" | "part_review_receipts" | "part_review_reconcile"
+        ) {
             assert!(
-                after.unwrap_err().contains("require a valid run_id"),
-                "{verb}"
+                matches!(&after, Err(error) if !error.contains("spawner leases authorize")),
+                "{verb}: {after:?}"
             );
         } else {
-            assert_eq!(after.unwrap(), before, "{verb}");
+            let message = match verb.as_str() {
+                "claim" | "claim_batch" | "heartbeat" | "heartbeat_batch" | "release" => {
+                    "require a valid run_id"
+                }
+                _ => "spawner leases authorize claim, renewal and release only",
+            };
+            assert!(
+                matches!(&after, Err(error) if error.contains("forbidden") && error.contains(message)),
+                "{verb}: {after:?}"
+            );
         }
     }
 }
@@ -295,6 +448,23 @@ fn exercise(fixture: &Fixture<'_>) {
     assert!(send(&token, "claim", json!({"key":KEY,"run_id":SECOND}))
         .unwrap_err()
         .contains("conflict"));
+    let park = send(
+        &token,
+        "park",
+        json!({"card":KEY,"epoch":epoch,"exit_class":"check_fail"}),
+    );
+    assert!(
+        matches!(&park, Err(error) if error.contains("forbidden")),
+        "{park:?}"
+    );
+    assert_eq!(fixture.show(KEY)["epoch"], epoch);
+    assert_eq!(
+        fixture.text_of(
+            "SELECT CAST(COUNT(*) AS TEXT) FROM audit_log \
+        WHERE action='park' AND code='forbidden' AND key IS NOT NULL"
+        ),
+        "1"
+    );
     for (verb, mut body) in [
         ("delegate", json!({"worker":"some-worker"})),
         (
@@ -313,6 +483,13 @@ fn exercise(fixture: &Fixture<'_>) {
             "{verb}"
         );
     }
+    assert_eq!(
+        fixture.text_of(
+            "SELECT CAST(COUNT(*) AS TEXT) FROM audit_log \
+        WHERE action='submit' AND code='forbidden' AND key='demo:LAMPS'"
+        ),
+        "1"
+    );
     for (run, requested_epoch, code) in [
         (SECOND, epoch, "forbidden"),
         (FIRST, epoch + 1, "epoch_stale"),

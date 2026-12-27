@@ -142,7 +142,9 @@ fn native_batch_claim_replays_and_releases_only_acknowledged_epochs() {
         .unwrap();
     assert!(matches!(refused.refusal, Some(ClaimRefusal::Denied(_))));
     for grant in refused.grants {
-        services.release(&grant, Some(deadline)).unwrap();
+        services
+            .release(&grant, Some(deadline), ClaimOrigin::for_request(&request))
+            .unwrap();
     }
     let granted = services
         .request_claim(&items, &Services::new_claim_request(), Some(deadline))
@@ -206,7 +208,9 @@ fn refused_release_falls_back_to_the_keeper_show_verb_without_flags() {
         .unwrap();
     assert!(answer.refusal.is_some());
     assert_eq!(answer.grants[0].epoch, 17);
-    services.release(&answer.grants[0], Some(deadline)).unwrap();
+    services
+        .release(&answer.grants[0], Some(deadline), ClaimOrigin::Launcher)
+        .unwrap();
 }
 
 #[test]
@@ -256,11 +260,15 @@ fn native_batch_lease_carries_the_run_from_start_to_return() {
     let items = vec!["demo:ONE".to_owned()];
     let deadline = Instant::now() + Duration::from_secs(30);
     let claim = service
-        .request_claim(&items, &Services::new_claim_request(), deadline)
+        .request_claim(&items, &Services::new_claim_request(), Some(deadline))
         .unwrap();
     assert!(claim.refusal.is_none());
-    let grants = service.renewed_grants(&items, &claim.grants).unwrap();
-    service.release(grants[0], Some(deadline)).unwrap();
+    let grants = service
+        .renewed_grants(&items, &claim.grants, ClaimOrigin::Launcher)
+        .unwrap();
+    service
+        .release(grants[0], Some(deadline), ClaimOrigin::Launcher)
+        .unwrap();
     assert_eq!(
         fs::read_to_string(dir.path().join("lease-calls")).unwrap(),
         "claim-batch run-fixture\nheartbeat-batch run-fixture\nrelease run-fixture\n"
@@ -280,7 +288,7 @@ fn native_batch_lease_reports_older_keeper_refusal() {
         .request_claim(
             &["demo:ONE".into()],
             &Services::new_claim_request(),
-            Instant::now() + Duration::from_secs(30),
+            Some(Instant::now() + Duration::from_secs(30)),
         )
         .unwrap();
     assert!(answer.grants.is_empty());

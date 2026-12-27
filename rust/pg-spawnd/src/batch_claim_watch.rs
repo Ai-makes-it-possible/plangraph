@@ -1,7 +1,7 @@
 //! Maintain the placed writer's epoch lease from the serving process.
 //! Only admissions for claims acquired by the placed launcher participate.
 use super::{
-    batch_services::{launch_owned, Grant, Services},
+    batch_services::{launch_owned, ClaimOrigin, Grant, Services},
     launch_claim::{self, pending},
 };
 use pg_worker_core::{
@@ -386,10 +386,10 @@ pub(super) fn maintain(
     }
     let grants = admitted_grants(&admission)?;
     let items: Vec<_> = grants.iter().map(|grant| grant.key.clone()).collect();
-    let live = service.renewed_grants(&items, &grants)?;
+    let live = service.renewed_grants(&items, &grants, ClaimOrigin::Launcher)?;
     if live.len() < grants.len() {
         for grant in live {
-            service.release(grant, None)?;
+            service.release(grant, None, ClaimOrigin::Launcher)?;
         }
         save_release(state, admission, KEEPER_CLAIM_ENDED, now)?;
     }
@@ -461,7 +461,12 @@ pub(super) fn release(
     now: chrono::DateTime<chrono::Utc>,
     deadline: Option<Instant>,
 ) -> Result<(), String> {
-    service.release_claims(&admitted_grants(&admission)?, deadline)?;
+    let origin = if launch_owned(&admission.detail) {
+        ClaimOrigin::Launcher
+    } else {
+        ClaimOrigin::Legacy
+    };
+    service.release_claims(&admitted_grants(&admission)?, deadline, origin)?;
     save_release(state, admission, reason, now)
 }
 

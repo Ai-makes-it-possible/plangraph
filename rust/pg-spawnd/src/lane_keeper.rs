@@ -224,12 +224,58 @@ pub fn login(run_id: &str) -> Option<Call> {
     }))
 }
 
+/// Renew inherited fleet claims using their original run ID and exact epochs.
+#[cfg(target_os = "linux")]
+pub(crate) fn renew_existing(run_id: &str, epochs: &BTreeMap<String, u64>) -> Result<(), String> {
+    let login = Login::from_env().ok_or("PG_URL is required to renew fleet claims")?;
+    let (url, token_file) = login.parts()?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let claims: Vec<_> = epochs
+        .iter()
+        .map(|(key, epoch)| json!({"key":key,"epoch":epoch}))
+        .collect();
+    for chunk in claims.chunks(200) {
+        let reply = post(
+            url,
+            token_file,
+            "heartbeat_batch",
+            &json!({"claims":chunk,"run_id":run_id}),
+            deadline,
+        )?;
+        let rows = reply["results"]
+            .as_array()
+            .filter(|rows| rows.len() == chunk.len())
+            .ok_or("Keeper did not confirm the fleet claim roster")?;
+        for (expected, row) in chunk.iter().zip(rows) {
+            if row["key"] != expected["key"]
+                || row["epoch"] != expected["epoch"]
+                || row.get("error").is_some()
+                || !row["lease_until"]
+                    .as_str()
+                    .and_then(|until| chrono::DateTime::parse_from_rfc3339(until).ok())
+                    .is_some_and(|until| until > chrono::Utc::now())
+            {
+                return Err(format!(
+                    "Keeper did not renew the inherited claim on {}",
+                    expected["key"]
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Invoke the Keeper client that carries the launch's run ID in its write body.
 pub fn lease_cli(run_id: &str) -> Command {
     let mut command = Command::new("plangraph");
     command
         .args(["keeper-policy", "client", "--"])
         .env("PG_CLAIM_RUN_ID", run_id);
+    if let Some(python) =
+        std::env::var_os("PG_KEEPER_PYTHON").or_else(|| std::env::var_os("PG_SPAWND_PYTHON"))
+    {
+        command.env("PG_KEEPER_PYTHON", python);
+    }
     command
 }
 

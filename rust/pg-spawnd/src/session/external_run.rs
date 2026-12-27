@@ -8,6 +8,7 @@ use crate::{
 use pg_worker_core::turn_budget::safe_name;
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
     process::Command,
@@ -124,7 +125,39 @@ pub(super) fn restart_admitted(state: &Path, spec: &Value) -> io::Result<Value> 
             .ok_or_else(|| io::Error::other(format!("original fleet run is missing {key}")))?;
         admitted.insert(key.into(), value.clone());
     }
+    if let Some(epochs) = original.get("keeper_owned_epochs") {
+        let owner = original
+            .get("keeper_claim_run_id")
+            .unwrap_or(&original["run_id"]);
+        if !owner
+            .as_str()
+            .is_some_and(pg_worker_core::run::record::valid_run_id)
+        {
+            return Err(io::Error::other(
+                "invalid Keeper claim owner in original fleet record",
+            ));
+        }
+        admitted.insert("keeper_owned_epochs".into(), epochs.clone());
+        admitted.insert("keeper_claim_run_id".into(), owner.clone());
+    }
     Ok(Value::Object(admitted))
+}
+
+/// Confirm inherited epochs through Keeper before starting a replacement writer.
+pub(super) fn confirm_respawn_claims(admitted: &Value) -> io::Result<()> {
+    if let Some(epochs) = admitted.get("keeper_owned_epochs") {
+        let epochs: BTreeMap<String, u64> =
+            serde_json::from_value(epochs.clone()).map_err(|_| {
+                io::Error::other("invalid Keeper claim epochs in original fleet record")
+            })?;
+        if !epochs.is_empty() {
+            let owner = admitted["keeper_claim_run_id"].as_str().ok_or_else(|| {
+                io::Error::other("missing Keeper claim owner in original fleet record")
+            })?;
+            crate::lane_keeper::renew_existing(owner, &epochs).map_err(io::Error::other)?;
+        }
+    }
+    Ok(())
 }
 
 /// Claim the keys of the checked launch before it starts; dropping the claims releases them.
@@ -199,10 +232,10 @@ pub(super) fn register(
         "harness":"claude", "requested_model":args.model, "effort":args.effort,
         "item_key":admission.fields["card"],
     });
-    if let Some(epochs) = admitted.get("keeper_owned_epochs") {
-        record["keeper_owned_epochs"] = epochs.clone();
-    }
-    for key in ADMITTED_FIELDS {
+    for key in ADMITTED_FIELDS
+        .into_iter()
+        .chain(["keeper_owned_epochs", "keeper_claim_run_id"])
+    {
         if let Some(value) = admitted.get(key) {
             record[key] = value.clone();
         }

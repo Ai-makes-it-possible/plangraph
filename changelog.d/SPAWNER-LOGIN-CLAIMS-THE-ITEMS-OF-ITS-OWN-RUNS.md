@@ -1,1 +1,2 @@
 - Spawner logins can claim items in Keeper with their run ID. Keeper records the run at the claim epoch and requires it for renewal and release.
+- Keeper audits and refuses other item and lease writes on launch-owned claims. Fleet respawns keep the original claim binding, and launch-owned returns use the configured Keeper or spawner interpreter.

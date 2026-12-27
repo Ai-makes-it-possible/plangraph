@@ -1,17 +1,18 @@
 //! Bind ordinary spawner lease requests to the run recorded at the claim epoch.
 use super::{
     batch::{invoke, keywords, method},
-    claim_activity::{claim_event, previously_claimed, spawner_claim_origin},
+    claim_activity::{claim_event, previously_claimed},
     delivery::refused,
     MethodDef, Object, Python, Raw, Result,
 };
-use pg_worker_core::run::record::valid_run_id;
-use serde_json::Value;
+use pg_worker_core::run::record::{valid_item_key, valid_run_id};
 use std::cell::RefCell;
 
 const RUN_ENV: &str = "PG_CLAIM_RUN_ID";
+const LEASE_ONLY: &str = "spawner leases authorize claim, renewal and release only";
 static WRITE: MethodDef = keywords(c"native_spawner_lease_request", write);
-static RUN: MethodDef = keywords(c"native_spawner_lease_verbs", run);
+static REQUEST: MethodDef = keywords(c"native_spawner_write_gate", request);
+static DENY: MethodDef = method(c"native_spawner_write_refusal", deny);
 static ROLE: MethodDef = method(c"native_spawner_lease_role", require_role);
 static PREPARE: MethodDef = method(c"native_spawner_lease_preflight", prepare);
 static COMMIT: MethodDef = keywords(c"native_spawner_lease_commit", commit);
@@ -68,9 +69,10 @@ pub(super) fn install_preflight(py: &Python, store: &Object<'_>) -> Result<()> {
 
 /// Add run checks at the existing write seams before opening the HTTP listener.
 pub(super) fn install(py: &Python, store: &Object<'_>) -> Result<()> {
-    install_route(py)?;
+    let handler = py.module("plangraph.keeper.api")?.attr("KeeperHandler")?;
+    py.bind_method(&handler, "_request_write", &REQUEST)?;
+    py.bind_method(&handler, "_write", &WRITE)?;
     for (name, hook) in [
-        ("_run", &RUN),
         ("_commit_claim", &COMMIT),
         ("_append", &APPEND),
         ("_release_claim", &RELEASE),
@@ -82,52 +84,98 @@ pub(super) fn install(py: &Python, store: &Object<'_>) -> Result<()> {
     store.set("_require_role", &descriptor)
 }
 
-/// Bind run extraction at the dispatcher used after authentication and replay.
-pub(super) fn install_route(py: &Python) -> Result<()> {
-    let handler = py.module("plangraph.keeper.api")?.attr("KeeperHandler")?;
-    py.bind_method(&handler, "_write", &WRITE)
+/// Preserve existing bus, receipt and operational telemetry rights.
+fn other_write(name: &str) -> bool {
+    matches!(
+        name,
+        "ack_message"
+            | "admit_seat_verdict"
+            | "governor_override"
+            | "post_message"
+            | "record_run"
+            | "record_spawn_attempt"
+            | "part_review_context"
+            | "part_review_receipts"
+            | crate::keeper_outbox::part_credit::VERB
+    )
 }
 
-/// Preserve the old claimant-only gates for an account that just acquired a lease.
-unsafe extern "C" fn run(original: Raw, args: Raw, kwargs: Raw) -> Raw {
+/// Reject item and lease mutations outside the run-bound verbs before replay or dispatch.
+unsafe extern "C" fn request(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        let principal = args.tuple_at(1)?;
-        if is_spawner(py, &principal)?
-            && matches!(
-                py.decode(&args.tuple_at(2)?)?.as_str(),
-                "delegate" | "add_evidence" | "submit" | "edit_definition" | "close_on_decision"
-            )
-        {
-            let store = args.tuple_at(0)?;
-            let key = args.tuple_at(3)?;
-            let Some(item) = store.attr("_item")?.call_unprinted(&[&key], &[])? else {
-                return Ok(None);
-            };
-            let item: Value = item.decode_json()?;
-            let holder = py.decode(&principal.attr("name")?)?;
-            if item["claimed_by"] == holder
-                && matches!(item["state"].as_str(), Some("claimed" | "in_review"))
-            {
-                let Some(bound) = spawner_claim_origin(py, &store, &py.decode(&key)?, &holder)?
-                else {
-                    return Ok(None);
-                };
-                if bound {
-                    return refuse_owner_write(py);
-                }
-            }
+        let principal = args.tuple_at(3)?;
+        let verb = args.tuple_at(1)?;
+        let name = py.decode(&verb)?;
+        if is_spawner(py, &principal)? && Verb::from_name(&name).is_none() && !other_write(&name) {
+            return refuse_write(py, &args, &verb, &principal);
         }
         original.forward_keywords(&args, kwargs)
     })
 }
 
-/// A spawner-acquired lease grants claim maintenance only.
-fn refuse_owner_write(py: &Python) -> Result<Option<Object<'_>>> {
-    refused(
-        py,
-        "forbidden",
-        "spawner leases authorize renewal and release only",
-    )
+/// Audit a refusal inside Store._run using a key safe to pass to the database.
+fn refuse_write<'py>(
+    py: &'py Python,
+    args: &Object<'py>,
+    verb: &Object<'py>,
+    principal: &Object<'py>,
+) -> Result<Option<Object<'py>>> {
+    let body = args.tuple_at(2)?;
+    let builtins = py.module("builtins")?;
+    let none = builtins.attr("None")?;
+    let mut key = none.owned();
+    let mut malformed = !is_dict(&builtins, &body)?;
+    if !malformed {
+        let value = body.method("get", &[&py.text("key")?])?;
+        let value = if value.value == none.value {
+            body.method("get", &[&py.text("card")?])?
+        } else {
+            value
+        };
+        if value.value != none.value {
+            malformed = !is_string(&builtins, &value)?;
+            if !malformed
+                && value.method("isascii", &[])?.truth()?
+                && valid_item_key(&py.decode(&value)?)
+            {
+                key = value;
+            }
+        }
+    }
+    let denial = py.text(if malformed { "validation" } else { "forbidden" })?;
+    let callback = py.scoped_callable(&DENY, &denial)?;
+    args.tuple_at(0)?
+        .attr("server")?
+        .attr("store")?
+        .attr("_run")?
+        .call_unprinted(&[principal, verb, &key, &callback], &[])
+}
+
+/// Raise the classification inside the Store's audited callback.
+unsafe extern "C" fn deny(code: Raw, args: Raw) -> Raw {
+    invoke(code, args, |py, code, _| {
+        let code = py.decode(&code)?;
+        let message = if code == "validation" {
+            "expected a JSON object and a string item key when supplied"
+        } else {
+            LEASE_ONLY
+        };
+        refused(py, &code, message)
+    })
+}
+
+/// Check the JSON body shape using the same type rule as Keeper.
+fn is_dict(builtins: &Object<'_>, body: &Object<'_>) -> Result<bool> {
+    builtins
+        .method("isinstance", &[body, &builtins.attr("dict")?])?
+        .truth()
+}
+
+/// Check a Python JSON string before extracting it as Rust text.
+fn is_string(builtins: &Object<'_>, value: &Object<'_>) -> Result<bool> {
+    builtins
+        .method("isinstance", &[value, &builtins.attr("str")?])?
+        .truth()
 }
 
 /// Carry the explicit launch run through the native Keeper CLI's existing transport.
@@ -154,25 +202,42 @@ unsafe extern "C" fn client(original: Raw, args: Raw, kwargs: Raw) -> Raw {
 /// Scope the run to one authenticated request after the idempotency replay check.
 unsafe extern "C" fn write(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        let verb = Verb::from_name(&py.decode(&args.tuple_at(1)?)?);
+        let verb = args.tuple_at(1)?;
+        let name = py.decode(&verb)?;
         let principal = args.tuple_at(3)?;
-        let lease = match verb {
-            Some(verb) if is_spawner(py, &principal)? => {
-                let body: Value = args.tuple_at(2)?.decode_json()?;
-                let Some(run_id) = body["run_id"].as_str().filter(|id| valid_run_id(id)) else {
+        let lease = if is_spawner(py, &principal)? {
+            if let Some(verb) = Verb::from_name(&name) {
+                let body = args.tuple_at(2)?;
+                let builtins = py.module("builtins")?;
+                if !is_dict(&builtins, &body)? {
+                    return original.forward_keywords(&args, kwargs);
+                }
+                let raw = body.method("get", &[&py.text("run_id")?])?;
+                let run_id =
+                    if is_string(&builtins, &raw)? && raw.method("isascii", &[])?.truth()? {
+                        py.decode(&raw)?
+                    } else {
+                        String::new()
+                    };
+                if !valid_run_id(&run_id) {
                     return refused(
                         py,
                         "forbidden",
                         "spawner lease requests require a valid run_id",
                     );
-                };
+                }
                 Some(Lease {
                     principal: principal.value as usize,
                     verb,
-                    run_id: run_id.to_owned(),
+                    run_id,
                 })
+            } else if other_write(&name) {
+                None
+            } else {
+                return refuse_write(py, &args, &verb, &principal);
             }
-            _ => None,
+        } else {
+            None
         };
         let _restore = Restore(LEASE.replace(lease));
         original.forward_keywords(&args, kwargs)
@@ -293,27 +358,33 @@ unsafe extern "C" fn append(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                     "__setitem__",
                     &[&py.text("run_id")?, &py.text(&request.run_id)?],
                 )?;
-            } else if matches!(
-                kind.as_str(),
-                "delegated"
-                    | "evidence_added"
-                    | "submitted"
-                    | "item_defined"
-                    | "closed_on_decision"
-            ) {
-                // Recheck under the write lock if the claim changed since the verb began.
-                let holder = py.decode(&principal.attr("name")?)?;
-                let key = py.decode(&args.tuple_at(2)?)?;
-                let Some(bound) = spawner_claim_origin(py, &store, &key, &holder)? else {
+            } else if kind == "run_recorded" {
+                // The established completion sink may still journal runs on handed-over claims.
+                let Some(item) = store
+                    .attr("_get_or_refuse")?
+                    .call_unprinted(&[&args.tuple_at(2)?], &[])?
+                else {
                     return Ok(None);
                 };
-                if bound {
-                    return refuse_owner_write(py);
+                if !legacy_item(py, &store, &item)? {
+                    return Ok(None);
                 }
             }
         }
         original.forward_keywords(&args, kwargs)
     })
+}
+
+/// Keep the independently authorized legacy sinks from changing a run-bound item.
+pub(super) fn legacy_item(py: &Python, store: &Object<'_>, item: &Object<'_>) -> Result<bool> {
+    match claim_event(py, store, &item.decode_json()?)? {
+        Some(None) => Ok(true),
+        Some(Some(_)) => {
+            refused(py, "forbidden", LEASE_ONLY)?;
+            Ok(false)
+        }
+        None => Ok(false),
+    }
 }
 
 /// Check the current epoch before the existing release mutation.

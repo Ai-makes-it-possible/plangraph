@@ -118,6 +118,7 @@ fn respawn_reads_original_record_from_spawner_state_and_gates_on_completion() {
         "run_id":id,"run_kind":"fleet-session","item_keys":["demo:ONE"],
         "lane_override":"approved","admitted_base":"fixture-base",
         "brief_path":routing.path().join("brief"),"cwd":routing.path(),
+        "keeper_owned_epochs":{"demo:ONE":7},
     });
     std::fs::write(run.join("record.json"), record.to_string()).unwrap();
     let spec = json!({"run_id":id,"admitted_base":"wrong","item_keys":["demo:WRONG"]});
@@ -129,9 +130,27 @@ fn respawn_reads_original_record_from_spawner_state_and_gates_on_completion() {
         "lane_override",
         "brief_path",
         "cwd",
+        "keeper_owned_epochs",
     ] {
         assert_eq!(admitted[key], record[key], "{key}");
     }
+    assert_eq!(admitted["keeper_claim_run_id"], id);
+
+    let replacement = pg_worker_core::run::record::new_run_id();
+    let replacement_dir = state.path().join("runs").join(&replacement);
+    std::fs::create_dir_all(&replacement_dir).unwrap();
+    let mut replacement_record = admitted;
+    replacement_record["run_id"] = json!(replacement);
+    replacement_record["run_kind"] = json!("fleet-session");
+    std::fs::write(
+        replacement_dir.join("record.json"),
+        replacement_record.to_string(),
+    )
+    .unwrap();
+    let next =
+        external_run::restart_admitted(state.path(), &json!({"run_id":replacement})).unwrap();
+    assert_eq!(next["keeper_claim_run_id"], id);
+    assert_eq!(next["keeper_owned_epochs"], json!({"demo:ONE":7}));
 }
 
 fn args(extra: &[&str]) -> Vec<String> {

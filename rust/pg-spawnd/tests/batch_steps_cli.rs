@@ -91,9 +91,15 @@ fn real_batch_steps_command(fixture: &Fixture) -> Command {
     let path = format!("{}:/usr/bin:/bin", tools.display());
     write_private_executable(
         tools.join("pg"),
+        "#!/bin/sh\ntest \"$1\" = whoami || exit 99\nprintf '%s\\n' '{\"name\":\"fixture-claimant\"}'\n",
+    );
+    write_private_executable(
+        tools.join("plangraph"),
         r#"#!/bin/sh
+if [ "$1 $2 $3" != 'keeper-policy client --' ]; then cat >/dev/null; exit 0; fi
+shift 3
+test "$PG_CLAIM_RUN_ID" = run-launch || exit 94
 cd "$B27_FIXTURE_REPO" || exit 94
-if [ "$1" = whoami ]; then printf '%s\n' '{"name":"fixture-claimant"}'; exit 0; fi
 if [ "$1" = release ]; then
     test "$PG_EPOCH" = 7 && test "$3" = demo:ONE || exit 97
     test -e fixture-keeper-held || exit 96
@@ -120,10 +126,6 @@ fi
 printf '%s\n' '{"results":[{"key":"demo:ONE","error":"fixture_refused"}]}'
 exit 2
 "#,
-    );
-    write_private_executable(
-        tools.join("plangraph"),
-        "#!/bin/sh\ncat >/dev/null\nexit 0\n",
     );
     let provider = tools.join("provider");
     write_private_executable(&provider, "#!/bin/sh\ntouch provider-called\nexit 99\n");
@@ -263,7 +265,11 @@ fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
     let calls = fs::read_to_string(repo.join("fixture-keeper-calls")).unwrap();
     let keys: Vec<_> = calls.lines().collect();
     assert_eq!(keys.len(), 4);
-    assert_eq!(keys[0].len(), 64);
+    for request in &keys {
+        let digest = request.strip_prefix("v2-").unwrap();
+        assert_eq!(digest.len(), 64);
+        assert!(digest.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
     assert_eq!(keys[0], keys[1]);
     assert_ne!(keys[1], keys[2]);
     assert_ne!(keys[2], keys[3]);
@@ -312,7 +318,7 @@ fn closing_round_refuses_old_supplied_batch_epochs_and_returns_the_saved_grants(
     chain_record::write(root, &receipt).unwrap();
     write_private_executable(
         root.join("bin/pg"),
-        "#!/bin/sh\ntest \"$1\" = release || exit 99\nprintf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released\nprintf '{}'",
+        "#!/bin/sh\ntest \"$1\" = release && test -z \"$PG_CLAIM_RUN_ID\" || exit 99\nprintf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released\nprintf '{}'",
     );
     let output = command.output().unwrap();
     assert_eq!(output.status.code(), Some(2), "{output:?}");
@@ -657,9 +663,15 @@ esac
     );
     write_private_executable(
         root.join("bin/pg"),
+        "#!/bin/sh\ntest \"$1\" = whoami || exit 92\nprintf '%s' '{\"name\":\"fixture-claimant\"}'\n",
+    );
+    write_private_executable(
+        root.join("bin/plangraph"),
         r#"#!/bin/sh
+if [ "$1 $2 $3" != 'keeper-policy client --' ]; then cat >/dev/null; exit 0; fi
+shift 3
+test "$PG_CLAIM_RUN_ID" = run-explicit || exit 93
 case "$1" in
-    whoami) printf '%s' '{"name":"fixture-claimant"}';;
     claim-batch) printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}';;
     release) test "$PG_EPOCH" = 7 && test "$3" = demo:ONE || exit 94; printf '{}';;
     *) exit 92;;

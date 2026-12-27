@@ -125,9 +125,19 @@ esac
     write_ready_script(
         state.path(),
         "pg",
+        "#!/bin/sh\ntest \"$1\" = whoami || exit 99\nprintf '%s' '{\"name\":\"fixture-holder\"}'\n",
+    );
+    write_ready_script(
+        state.path(),
+        "plangraph",
         r#"#!/bin/sh
+test "$1 $2 $3" = 'keeper-policy client --' || exit 94
+shift 3
+case "$3 $PG_CLAIM_RUN_ID" in
+    'demo:SLOW run-slow'|'demo:FAST run-fast') ;;
+    *) exit 95 ;;
+esac
 case "$1" in
-  whoami) printf '%s' '{"name":"fixture-holder"}' ;;
   claim-batch)
     printf '%s\n' "$3" >> "$FIXTURE_STATE/claims"
     if [ "$3" = demo:SLOW ]; then

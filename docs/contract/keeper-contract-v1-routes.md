@@ -351,7 +351,7 @@ unlocked dependents are re-pointed. `400 validation|bad_state`, `409 conflict`.
 ### `POST /v1/record_run`
 Spawner. `{key, run:{run_id, phase:"started"|"finished"[, rc, writer:{model,
 family,source}, seats:[{model,verdict,run_id}]]}}` on a `claimed`/`in_review`
-item. `200 {key, run_id, phase, writer_model, seat_models, run_ids}`
+item with a legacy claim. Keeper refuses new journal entries while the item has a run-bound claim. `200 {key, run_id, phase, writer_model, seat_models, run_ids}`
 [RecordRun]; repeating the same `(run_id, phase)` returns `{..., duplicate:
 true}` and appends nothing.
 

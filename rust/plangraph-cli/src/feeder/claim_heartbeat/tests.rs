@@ -68,6 +68,25 @@ impl Transport for Fake {
     }
 }
 
+/// A replacement fleet process proves liveness for the claim acquired by its original run.
+#[test]
+fn claim_heartbeat_renews_a_respawned_fleet_claim_for_the_original_run() {
+    let mut keeper = Fake::new(vec![claim("demo:A", 1, "plan-order", LEASE)]);
+    keeper.role = "spawner";
+    let mut proof = Proof::default();
+    let mut replacement = run_row("run-replacement", "demo:A", "running");
+    replacement["run_kind"] = json!("fleet-session");
+    replacement["item_keys"] = json!(["demo:A"]);
+    replacement["keeper_owned_epochs"] = json!({"demo:A":1});
+    replacement["keeper_claim_run_id"] = json!("run-original");
+    proof.live_fleet.insert("run-replacement".to_owned());
+    listed_runs(Ok(json!({"runs":[replacement]})), &mut proof);
+    let (report, code) = tick(&keeper, proof, &allowed(), now());
+    assert_eq!(code, 0, "{report}");
+    assert_eq!(*keeper.sent_run_ids.borrow(), [json!("run-original")]);
+    assert_eq!(report["items"][0]["outcome"], "renewed");
+}
+
 /// Renew only epochs from the original live run and group writes by that run.
 #[test]
 fn claim_heartbeat_renews_spawner_claims_with_the_owning_run() {

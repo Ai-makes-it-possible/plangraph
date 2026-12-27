@@ -47,8 +47,8 @@ impl Python {
         super::project_access::install(self, &store)?;
         super::dep_audit::install(self, &store)?;
         super::claim_activity::install(self, &store, &config.attr("_data")?)?;
-        super::spawner_claims::install(self, &store)?;
         super::batch_graph::install(self)?;
+        super::spawner_claims::install(self, &store)?;
         self.call_daemon(config, &self.daemon_ready(settings)?)
     }
 

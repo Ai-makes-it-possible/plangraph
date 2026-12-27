@@ -204,7 +204,9 @@ request that curl ends before it has read its header counts as unanswered as wel
 - `plangraph claim-heartbeat` renews claims that have a live run
   ([claim heartbeat](keeper-operations.md#claim-heartbeat)).
 - A service with the Keeper spawner role sends its run ID when it claims, renews or returns an epoch it acquired. An expired claim requires a new run ID to claim the item again.
-- Batch claims that the launcher takes itself require an l1, worker or spawner login. A Keeper that refuses such a claim stops the launch before the writer runs.
+- Batch claims that the launcher takes itself require an l1, worker or spawner login. A refusal stops batch admission before the writer runs. An individual lane may start unclaimed when Keeper reports `bad_state` or `not_found`.
+- Launch-owned batch writes use the run-bound Keeper client. The client uses `PG_KEEPER_PYTHON` when set and falls back to `PG_SPAWND_PYTHON` when configured.
+- Cards with supplied epochs keep the legacy Keeper path. An interrupted claim request keeps its original request protocol through rollback.
 Local admission and round-progress fixtures use an explicit local-only policy.
 The lane-admission CLI and MCP fixtures use isolated checkouts with a pinned
 `origin/main`, as does the return-plan test that checks admission before and

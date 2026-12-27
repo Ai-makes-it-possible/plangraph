@@ -202,20 +202,6 @@ pub(super) fn claim_event(
     ))
 }
 
-/// Check whether the holder received its role-limited lease through this login.
-pub(super) fn spawner_claim_origin(
-    py: &Python,
-    store: &Object<'_>,
-    key: &str,
-    holder: &str,
-) -> Result<Option<bool>> {
-    Ok(latest_claim(py, store, key)?.map(|event| {
-        event.is_some_and(|event| {
-            event.payload["claimed_by"] == holder && event.payload["run_id"].is_string()
-        })
-    }))
-}
-
 /// Read the most recent actual acquisition, including one preceding a review reopen.
 fn latest_claim(py: &Python, store: &Object<'_>, key: &str) -> Result<Option<Option<Event>>> {
     let Some(cursor) = events(py, store, key, Selection::LatestClaim)? else {

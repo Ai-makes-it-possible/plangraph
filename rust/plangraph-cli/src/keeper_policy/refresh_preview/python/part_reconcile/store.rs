@@ -148,7 +148,9 @@ fn decision<'py>(
     let Some(item) = call(store, "_get_or_refuse", &[&key])? else {
         return Ok(None);
     };
-    if !check_binding(py, store, &item, request)? {
+    if !super::super::spawner_claims::legacy_item(py, store, &item)?
+        || !check_binding(py, store, &item, request)?
+    {
         return Ok(None);
     }
     let item_model: Value = item.decode_json()?;

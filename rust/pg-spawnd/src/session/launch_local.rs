@@ -258,7 +258,7 @@ pub(super) fn local(
     let _lease = cargo_env::lease(pin.as_ref())?;
     let run_id = pg_worker_core::run::record::new_run_id();
     let recheck = if args.respawn {
-        Ok(Default::default())
+        external_run::confirm_respawn_claims(&admitted).map(|()| Default::default())
     } else {
         external_run::recheck(Path::new(&args.cwd), &mut admitted, &run_id)
     };

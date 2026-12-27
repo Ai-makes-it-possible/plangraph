@@ -17,6 +17,23 @@ use std::{
 
 const RUN_BOUND_REQUEST: &str = "v2-";
 
+#[derive(Clone, Copy)]
+pub(super) enum ClaimOrigin {
+    Legacy,
+    Launcher,
+}
+
+impl ClaimOrigin {
+    /// Keep a pending claim and its cleanup on the same request protocol across retries.
+    pub(super) fn for_request(request: &str) -> Self {
+        if request.starts_with(RUN_BOUND_REQUEST) {
+            Self::Launcher
+        } else {
+            Self::Legacy
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Grant {
@@ -184,8 +201,11 @@ impl Services {
         command
     }
 
-    /// Run a lease write under the identity of this launch.
-    fn keeper_lease(&self, verb: &str) -> Command {
+    /// Use the launch identity only for a claim acquired with the run-bound protocol.
+    fn keeper_lease(&self, verb: &str, origin: ClaimOrigin) -> Command {
+        if matches!(origin, ClaimOrigin::Legacy) {
+            return self.keeper(verb);
+        }
         let mut command = pg_spawnd::lane_keeper::lease_cli(&self.run_id);
         command
             .current_dir(&self.repo_dir)
@@ -233,7 +253,7 @@ impl Services {
             })
             .map_err(|error| {
                 let reason = format!("cannot save batch claim: {error}");
-                match self.release_claims(&grants, None) {
+                match self.release_claims(&grants, None, ClaimOrigin::Legacy) {
                     Ok(()) => reason,
                     Err(cleanup) => format!("{reason}; batch claim rollback failed: {cleanup}"),
                 }
@@ -247,7 +267,7 @@ impl Services {
         let request = key(&format!("{}:claim:1", self.run_id));
         let answer = self.request_claim(items, &request, None)?;
         if answer.refusal.is_some() {
-            self.release_claims(&answer.grants, None)?;
+            self.release_claims(&answer.grants, None, ClaimOrigin::Legacy)?;
             self.save_claim(&ClaimRecord::Refused)?;
             return Err("claim-batch refused at least one item or granted another base".into());
         }
@@ -259,11 +279,12 @@ impl Services {
         &self,
         grants: &[Grant],
         deadline: Option<Instant>,
+        origin: ClaimOrigin,
     ) -> Result<(), String> {
         let failures: Vec<_> = grants
             .iter()
             .filter_map(|grant| {
-                self.release(grant, deadline)
+                self.release(grant, deadline, origin)
                     .err()
                     .map(|error| format!("{}: {error}", grant.key))
             })
@@ -288,11 +309,7 @@ impl Services {
         request: &str,
         deadline: Option<Instant>,
     ) -> Result<ClaimAnswer, String> {
-        let mut command = if request.starts_with(RUN_BOUND_REQUEST) {
-            self.keeper_lease("claim-batch")
-        } else {
-            self.keeper("claim-batch")
-        };
+        let mut command = self.keeper_lease("claim-batch", ClaimOrigin::for_request(request));
         command.args(items).env("PG_IDEMPOTENCY_KEY", request);
         let timeout = if deadline.is_some() { 45 } else { 120 };
         let (code, answer) = invoke_keeper(command, timeout, deadline, "claim-batch")
@@ -371,8 +388,13 @@ impl Services {
     }
 
     /// Return one fenced epoch and confirm a release that did not report success.
-    pub(super) fn release(&self, grant: &Grant, deadline: Option<Instant>) -> Result<(), String> {
-        let mut command = self.keeper_lease("release");
+    pub(super) fn release(
+        &self,
+        grant: &Grant,
+        deadline: Option<Instant>,
+        origin: ClaimOrigin,
+    ) -> Result<(), String> {
+        let mut command = self.keeper_lease("release", origin);
         command
             .arg(&grant.key)
             .env("PG_EPOCH", grant.epoch.to_string());
@@ -423,7 +445,11 @@ impl Services {
     }
 
     pub(super) fn verify(&self, items: &[String], grants: &[Grant]) -> Result<(), String> {
-        if self.renewed_grants(items, grants)?.len() == grants.len() {
+        if self
+            .renewed_grants(items, grants, ClaimOrigin::Legacy)?
+            .len()
+            == grants.len()
+        {
             Ok(())
         } else {
             Err("Keeper did not renew every saved epoch".into())
@@ -435,6 +461,7 @@ impl Services {
         &self,
         items: &[String],
         grants: &'a [Grant],
+        origin: ClaimOrigin,
     ) -> Result<Vec<&'a Grant>, String> {
         if grants.len() != items.len()
             || grants
@@ -444,7 +471,7 @@ impl Services {
         {
             return Err("saved claims do not match the ordered batch items".into());
         }
-        let mut command = self.keeper_lease("heartbeat-batch");
+        let mut command = self.keeper_lease("heartbeat-batch", origin);
         for grant in grants {
             command.args(["--claim", &grant.key, &grant.epoch.to_string()]);
         }

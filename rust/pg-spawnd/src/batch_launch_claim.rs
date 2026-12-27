@@ -584,7 +584,7 @@ pub(super) mod pending {
     use super::{
         launch_owned, services, AdmissionDeadline, Grant, LaunchKey, Services, CLAIM_LIMIT,
     };
-    use crate::native_writer_host::batch_services::ClaimAnswer;
+    use crate::native_writer_host::batch_services::{ClaimAnswer, ClaimOrigin};
     use pg_spawnd::record_file::{read_json, ReadError};
     use pg_worker_core::{
         lockfile,
@@ -748,8 +748,9 @@ pub(super) mod pending {
                 self.grants = Some(answer.grants);
                 self.save(state, run)?;
             }
+            let origin = ClaimOrigin::for_request(&self.request);
             for grant in self.grants.as_ref().expect("acknowledged grants") {
-                service.release(grant, Some(deadline))?;
+                service.release(grant, Some(deadline), origin)?;
             }
             Self::remove(state, run)
         }
