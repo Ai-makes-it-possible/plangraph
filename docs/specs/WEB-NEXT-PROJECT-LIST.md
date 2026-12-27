@@ -28,7 +28,13 @@ The section reads the direct dependencies of `plangraph:OWNER-WISHES` in the pub
 
 Each row links to the item and shows its recorded state and a count of done work among its direct predecessors. It says “no work items yet” when the count has no work. The details button reveals the quoted words with their dates, the visible result, the check and the state date. A missing or malformed field reads “not recorded”.
 
-Open wishes sort by the earliest quoted date, with undated wishes last. Each quote takes the state date’s year, or the previous year if its month and day would be later than the state date. Closed wishes are under “Finished wishes”, initially folded.
+The parser reads these forms from the published fields.
+
+- `description` has a line such as `His words: "Use paper" (01-03); "Make a flap" (12-31).` It accepts one or more dated quotes separated by commas, semicolons, slashes, whitespace or a space-delimited “and”. The final period is optional.
+- `description` has a `He sees: …` line for the visible result and a `State YYYY-MM-DD: …` line for the recorded state. The newest valid state date wins. For entries with the same date, the last line wins.
+- `done_criteria` starts with `Check: ` and ends with `Or: his word.` Whitespace separates the check from that closing phrase.
+
+Open wishes sort by the earliest quoted date, with undated wishes last. Each quote uses the most recent calendar occurrence of its month and day on or before the state date, including the latest leap day for a February 29 quote. Closed wishes are under “Finished wishes”, initially folded. Cancelled wishes carry a “Cancelled” label alongside their recorded state and work count.
 
 ## Call paths
 

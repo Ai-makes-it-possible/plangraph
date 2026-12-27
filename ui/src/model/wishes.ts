@@ -1,4 +1,4 @@
-import type { Item } from "@/data/plan"
+import { isDay, type Item } from "@/data/plan"
 import { count, noCounts, type Counts } from "./counts"
 
 export interface WishRow {
@@ -12,30 +12,43 @@ export interface WishRow {
 }
 
 const GATE = "plangraph:OWNER-WISHES"
-const WORDS = /^("[^"]+" \((\d{2}-\d{2})\)(?:(?:\s*[,;/]\s*|\s+(?:and\s+)?)"[^"]+" \((\d{2}-\d{2})\))?)$/
-
-/** Reject dates that roll over to another day. */
-function calendarDay(value: string): boolean {
-  const day = new Date(`${value}T00:00:00Z`)
-  return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === value
-}
+const QUOTE = /"[^"]+" \((\d{2}-\d{2})\)/g
+const SEPARATOR = /(?:\s*[,;/]\s*|\s+(?:and\s+)?)/
+const WORDS = new RegExp(`^${QUOTE.source}(?:${SEPARATOR.source}${QUOTE.source})*\\.?$`)
 
 /** Prefer the most recent occurrence of a quoted month and day at the time of the state. */
-function quoteDate(monthDay: string, stateDate: string): string {
-  const year = Number(stateDate.slice(0, 4)) - Number(monthDay > stateDate.slice(5))
-  return `${String(year).padStart(4, "0")}-${monthDay}`
+function quoteDate(monthDay: string, stateDate: string): string | null {
+  const firstYear = Number(stateDate.slice(0, 4)) - Number(monthDay > stateDate.slice(5))
+  for (let year = firstYear; year >= 0; year--) {
+    const date = `${String(year).padStart(4, "0")}-${monthDay}`
+    if (isDay(date)) return date
+  }
+  return null
+}
+
+function latestState(lines: readonly string[]): WishRow["state"] {
+  let state: WishRow["state"] = null
+  for (const line of lines) {
+    const match = /^State (\d{4}-\d{2}-\d{2}): (\S.*)$/.exec(line)
+    if (!match) continue
+    const [, date, text] = match
+    if (date && text && isDay(date) && (!state || date >= state.date)) state = { date, text }
+  }
+  return state
 }
 
 /** Read the published wish fields and count its direct work items. */
 function wishRow(item: Item, byKey: ReadonlyMap<string, Item>): WishRow {
   const lines = item.description.split(/\r?\n/).map((line) => line.trim())
-  const stateLine = lines.find((line) => line.startsWith("State "))
-  const [, date, text] = /^State (\d{4}-\d{2}-\d{2}): (\S.*)$/.exec(stateLine ?? "") ?? []
-  const state = date && text && calendarDay(date) ? { date, text } : null
-  const wordsLine = lines.find((line) => line.startsWith("His words: "))
-  const [, words, first, second] = WORDS.exec(wordsLine?.slice("His words: ".length) ?? "") ?? []
-  const dates = [first, second].flatMap((md) => md ? [state ? quoteDate(md, state.date) : `2000-${md}`] : [])
-  const validWords = words && dates.every(calendarDay) ? words : null
+  const state = latestState(lines)
+  const prefix = "His words: "
+  const words = lines.find((line) => line.startsWith(prefix))?.slice(prefix.length) ?? ""
+  const monthDays = Array.from(words.matchAll(QUOTE), ([, monthDay = ""]) => monthDay)
+  // A leap year validates month and day even when a state date is unavailable.
+  const validWords = WORDS.test(words) && monthDays.every((monthDay) => isDay(`2000-${monthDay}`)) ? words : null
+  const dates = validWords && state
+    ? monthDays.map((monthDay) => quoteDate(monthDay, state.date)).filter((date) => date !== null)
+    : []
   const result = lines.find((line) => line.startsWith("He sees: "))?.slice("He sees: ".length).trim() || null
   const check = /^Check: (\S[\s\S]*?)\s+Or: his word\.$/.exec(item.doneCriteria?.trim() ?? "")?.[1] ?? null
   const counts = noCounts()
@@ -43,7 +56,7 @@ function wishRow(item: Item, byKey: ReadonlyMap<string, Item>): WishRow {
     const predecessor = byKey.get(key)
     if (predecessor) count(counts, predecessor)
   }
-  return { item, words: validWords, result, check, state, counts, oldest: validWords && state ? dates.sort()[0] ?? null : null }
+  return { item, words: validWords, result, check, state, counts, oldest: dates.sort()[0] ?? null }
 }
 
 /** Read the wishes named by the gate, oldest recorded words first. */

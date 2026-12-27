@@ -110,8 +110,12 @@ test("wishes come from the same plan and open above projects", async ({ app, pag
   })
   const missing = item("plangraph", "WISH-TRAY", "open", "BOX", [], { title: "Make a tray" })
   const done = item("plangraph", "WISH-CARD", "done", "BOX", [], { title: "Make a card" })
-  const gate = item("plangraph", "OWNER-WISHES", "open", "BOX", [later.key, missing.key, done.key, older.key])
-  const data = [...items, older, later, missing, done]
+  const cancelled = item("plangraph", "WISH-DIVIDER", "cancelled", "BOX", [], {
+    title: "Add a divider",
+    description: "State 2031-01-05: Set aside.",
+  })
+  const gate = item("plangraph", "OWNER-WISHES", "open", "BOX", [later.key, missing.key, done.key, older.key, cancelled.key])
+  const data = [...items, older, later, missing, done, cancelled]
   app.files["plan.json"] = plan([...data, gate])
   await app.open()
 
@@ -139,11 +143,15 @@ test("wishes come from the same plan and open above projects", async ({ app, pag
   await undated.getByRole("button", { name: "Details for Make a tray" }).click()
   await expect(undated.getByText("not recorded", { exact: true })).toHaveCount(5)
 
-  const finished = page.getByRole("button", { name: "Finished wishes (1)" })
+  const finished = page.getByRole("button", { name: "Finished wishes (2)" })
   await expect(finished).toHaveAttribute("aria-expanded", "false")
   await expect(page.getByRole("link", { name: "Make a card" })).toBeHidden()
   await finished.click()
-  await expect(page.getByRole("table", { name: "Finished wishes" }).getByRole("link", { name: "Make a card" })).toBeVisible()
+  const finishedTable = page.getByRole("table", { name: "Finished wishes" })
+  await expect(finishedTable.getByRole("link", { name: "Make a card" })).toBeVisible()
+  const cancelledRow = finishedTable.getByRole("row").filter({ hasText: "Add a divider" })
+  await expect(cancelledRow.getByText("Cancelled", { exact: true })).toBeVisible()
+  await expect(cancelledRow.getByText("Set aside.", { exact: true })).toBeVisible()
   await noSidewaysOverflow(page)
   await touchTargets(page)
 

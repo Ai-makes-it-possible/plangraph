@@ -92,6 +92,7 @@ function WishTableRow({ row, groups }: { row: WishRow; groups: GroupsFile }) {
         </div>
         <p className={`wrap-anywhere text-muted-foreground ${open ? "" : "line-clamp-2"}`}>{state?.text ?? MISSING}</p>
         <div className="mt-1 flex items-center gap-3 text-xs text-muted-foreground">
+          {item.state === "cancelled" && <span className="shrink-0 font-medium">Cancelled</span>}
           {counts.total ? (
             <>
               <span className="shrink-0">{number(counts.done)} of {number(counts.total)} done</span>
