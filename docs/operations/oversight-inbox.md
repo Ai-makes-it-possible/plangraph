@@ -2,7 +2,7 @@
 
 The `pg-oversight.timer` user unit runs `plangraph oversight run --due` each
 minute. The host's role determines which checks run. Each check follows its cadence in
-`rust/plangraph-cli/src/oversight/checks.toml`. The runner updates
+`rust/plangraph-cli/src/oversight/checks.toml` and its runtime checks fragment. The runner updates
 `heartbeat.json` and appends check results to `runs.jsonl` under
 `~/.local/state/plangraph/oversight/`.
 The user service allows up to 90 seconds for each invocation. The oversight
@@ -39,6 +39,14 @@ To inspect one signal, run `plangraph oversight run --check ID`.
 Urgent transitions notify the configured recipient roles through
 `fleet-msg`. Delivery failures appear in the runner journal and the
 finding remains readable from the inbox.
+
+The `telemetry.freshness` check withholds new merge-chart findings during quiet
+coverage or while a recent hour is waiting for the collector. A recorded
+landing only counts as activity once its hour has been collected. Future
+publication or source times are invalid at the time each input is read.
+A chart finding clears on a fresh
+observation. SQLite lock contention defers that reading. If coverage is unreadable,
+chart and source freshness are assessed from the evidence that was read.
 
 ## Sessions waiting
 

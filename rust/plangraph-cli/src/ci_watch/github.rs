@@ -126,11 +126,16 @@ pub fn repository(remote: &str) -> Result<String, String> {
     Ok(repo)
 }
 
+/// Compare GitHub owner/repository names without changing either stored spelling.
+pub(crate) fn same_repository(left: &str, right: &str) -> bool {
+    left.eq_ignore_ascii_case(right)
+}
+
 /// Match the forge's head repository to an origin slug regardless of name capitalization.
 pub(crate) fn same_head_repository(pull: &Value, repository: &str) -> bool {
     pull["head"]["repo"]["full_name"]
         .as_str()
-        .is_some_and(|name| name.eq_ignore_ascii_case(repository))
+        .is_some_and(|name| same_repository(name, repository))
 }
 
 pub(super) fn capped_log(reader: impl Read) -> std::io::Result<(Vec<u8>, bool)> {

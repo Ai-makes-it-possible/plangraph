@@ -413,6 +413,9 @@ time carried forward. Indexing and candidate evidence use bounded windows
 afterward. A default-ref failure or an exhausted index deadline skips that
 repository while Keeper publishes the verified indexes for its peers.
 
+GitHub repository identity is compared without regard to case when verifying
+merge associations. Branch names and immutable commit identities must still match.
+
 The Keeper journal records `merged_default_ref_refreshed` or
 `merged_default_ref_refresh_failed` with the project, Git exit code and
 bounded, scrubbed failure stderr. `scan_remaining_ms` is the caller's
@@ -644,10 +647,10 @@ pin or warmed index stays eligible for bootstrap on the next scheduled pass.
 Applying reports expose initial seeds in `seeded_from` and retain evaluated
 pending keys. The journal reports partial deliveries as `merged-part`.
 
-Throughput collection uses the same bounded forge association reader for
-first-parent commits on main. Its membership report keeps the merged PR's
-original head and landed commit separately. A single-parent landing requires
-a forge-proved single-commit PR to attribute that commit to the PR.
+Throughput uses the same bounded forge reader for first-parent commits on main.
+The ledger keeps the original PR head and landed commit separately. Single-parent
+attribution requires a forge-proved single-commit PR. The collector distinguishes
+redirects, access errors, deadlines and invalid answers while requiring the exact repository.
 
 `plangraph pull-requests [--json] [--out PATH]` lists every open pull request with the one reason it waits for, and
 `plangraph-pull-requests.timer` writes that list every two minutes. It changes no Keeper state; see the

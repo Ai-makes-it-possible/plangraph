@@ -973,8 +973,11 @@ GitHub tool for it: the site config's `land_app.issuer` and the App's private ke
 ## Settings files and pages
 
 - `plangraph settings-export` writes the settings in force; see [the page Settings](settings-page.md).
-- `host-sync --install-env throughput` writes `~/.config/plangraph/throughput.env`, including the run
-  folder of the spawner's state folder. A file that exists gets only the run folder, and only when the
-  name is missing. See [throughput telemetry](throughput-telemetry.md).
+- Controller host sync refreshes the hourly collector and weekly report settings
+  after publishing the release binaries. The preview names settings files it
+  would prepare, including during a candidate rollout. The five-numbers family
+  reports required-setting failures on stderr and reports quota availability
+  separately. Settings file I/O failures roll back the release, including its
+  [telemetry settings](throughput-telemetry.md).
 - `plangraph-cli` checks a web address of the [owner web settings](owner-web.md#configuration) with the
   `url` crate, by the rules that a browser applies to it.

@@ -18,7 +18,7 @@ impl Db {
             &connection,
             &format!(
                 "SELECT bucket FROM throughput_items_gap
-                 WHERE repo=?1 AND bucket<{start} ORDER BY bucket"
+                 WHERE repo COLLATE NOCASE=?1 AND bucket<{start} ORDER BY bucket"
             ),
             repo,
         )?;
@@ -39,20 +39,21 @@ impl Db {
         // An hour that moves forward without a snapshot has no item count until one fills it.
         let mut unmeasured = connection.prepare(
             "INSERT OR IGNORE INTO throughput_items_gap SELECT ?1,?2 WHERE NOT EXISTS(
-                SELECT 1 FROM throughput_hourly WHERE repo=?1 AND bucket=?2 AND through>=?3)",
+                SELECT 1 FROM throughput_hourly WHERE repo COLLATE NOCASE=?1 AND bucket=?2 AND through>=?3)",
         )?;
-        let mut measured =
-            connection.prepare("DELETE FROM throughput_items_gap WHERE repo=?1 AND bucket=?2")?;
+        let mut measured = connection.prepare(
+            "DELETE FROM throughput_items_gap WHERE repo COLLATE NOCASE=?1 AND bucket=?2",
+        )?;
         let mut hour = connection.prepare("INSERT INTO throughput_hourly VALUES(?1,?2,?3,?4,?5)
-            ON CONFLICT(repo,bucket) DO UPDATE SET through=excluded.through, commits=excluded.commits,
+            ON CONFLICT DO UPDATE SET through=excluded.through, commits=excluded.commits,
             items_closed=CASE WHEN ?6 THEN excluded.items_closed ELSE throughput_hourly.items_closed END
             WHERE excluded.through >= throughput_hourly.through")?;
         let mut writer = connection.prepare("INSERT INTO throughput_writer_hourly VALUES(?1,?2,?3,?4,?5,?6,?7)
-            ON CONFLICT(repo,bucket,host) DO UPDATE SET through=excluded.through,running=excluded.running,
+            ON CONFLICT DO UPDATE SET through=excluded.through,running=excluded.running,
             measured=excluded.measured,active=excluded.active WHERE excluded.through >= throughput_writer_hourly.through")?;
         let mut quota = connection.prepare(
             "INSERT INTO throughput_quota_window VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
-            ON CONFLICT(repo,bucket,provider,account,window) DO UPDATE SET through=excluded.through,
+            ON CONFLICT DO UPDATE SET through=excluded.through,
             reset=excluded.reset,remaining=excluded.remaining
             WHERE excluded.through >= throughput_quota_window.through",
         )?;
@@ -107,11 +108,11 @@ impl Db {
     ) -> rusqlite::Result<()> {
         for (bucket, count) in older {
             connection.execute(
-                "UPDATE throughput_hourly SET items_closed=?3 WHERE repo=?1 AND bucket=?2",
+                "UPDATE throughput_hourly SET items_closed=?3 WHERE repo COLLATE NOCASE=?1 AND bucket=?2",
                 params![repo, bucket, count],
             )?;
             connection.execute(
-                "DELETE FROM throughput_items_gap WHERE repo=?1 AND bucket=?2",
+                "DELETE FROM throughput_items_gap WHERE repo COLLATE NOCASE=?1 AND bucket=?2",
                 params![repo, bucket],
             )?;
         }

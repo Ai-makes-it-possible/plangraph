@@ -170,3 +170,39 @@ fn collapsed_events_do_not_produce_wait_bounds() {
     assert_eq!(report["wait"]["covered"], 0);
     assert!(report["wait"]["median_lower_seconds"].is_null());
 }
+
+/// The case-insensitive cursor lookup uses an ordered index on the growing observation history.
+#[test]
+fn readiness_cursor_and_observation_use_the_indexed_repository_identity() {
+    let mut db = Connection::open_in_memory().unwrap();
+    let census = census(vec![ready_item()], vec![], vec![]);
+    assert!(save(
+        &mut db,
+        "Example/Repo",
+        PROJECT,
+        &observation(1, 1, census.clone())
+    )
+    .unwrap());
+    assert_eq!(cursor(&db, REPO, PROJECT, Path::new("absent")).unwrap(), 1);
+    assert!(save(&mut db, REPO, PROJECT, &observation(2, 2, census)).unwrap());
+    let (spelling, previous): (String, i64) = db
+        .query_row(
+            "SELECT repo,previous_at FROM throughput_readiness WHERE observed_at=2",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((spelling.as_str(), previous), ("Example/Repo", 1));
+    let plan: String = db
+        .query_row(
+            "EXPLAIN QUERY PLAN SELECT event_cursor FROM throughput_readiness
+         WHERE repo COLLATE NOCASE=?1 AND project=?2 ORDER BY observed_at DESC LIMIT 1",
+            params![REPO, PROJECT],
+            |row| row.get(3),
+        )
+        .unwrap();
+    assert!(
+        plan.contains("SEARCH") && plan.contains("throughput_readiness_latest"),
+        "{plan}"
+    );
+}

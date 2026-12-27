@@ -10,7 +10,7 @@ that ended more than two hours ago produces a blind observation.
 `${XDG_DATA_HOME:-$HOME/.local/share}/plangraph/landing-telemetry.sqlite3`.
 The collector requires an initialized landing table keyed by repository and
 landed SHA. The CLI uses bundled SQLite. It stores UTC hourly and daily rows
-in that file without changing the lander's rows.
+in that file alongside the lander rows.
 
 The CLI library can also read the distinct landed item keys from the latest
 complete 24-hour window. It uses a single read-only transaction and requires
@@ -59,13 +59,33 @@ values from `PLANGRAPH_THROUGHPUT_REPO`, `PLANGRAPH_THROUGHPUT_PROJECT` and
 `PLANGRAPH_THROUGHPUT_SNAPSHOT`. The main ref and published keeper snapshot
 need to be refreshed by their owners.
 
-`plangraph host-sync --install-env throughput` writes these settings, and
-`PLANGRAPH_THROUGHPUT_RUNS` as the run folder of the state folder the spawner
-uses (`~/.local/state/plangraph/runs` by default). In a file that exists it
-adds the run folder only when the name is missing. Every other byte and the
-file mode stay, and a name with an empty value stays empty.
-`PLANGRAPH_THROUGHPUT_QUOTA` has no producer in the setup: no unit runs
-`throughput export-quota`, so setup leaves the name out.
+`plangraph setup check --component telemetry` names missing or invalid controller settings.
+Setup apply and host release installation supply missing defaults in existing files.
+Release installation refreshes telemetry after publishing the binaries and journals
+the settings for rollback. The hourly tick defers collection until rollout readback
+has finished and its rollback journal is removed.
+The writer records default to the spawner runs directory and weekly evidence goes
+under `~/.local/share/plangraph/weekly-evidence`. Setup supplies the export path
+(default `~/.local/share/plangraph/throughput-quota.json`) and sets
+`QUOTA_SNAPSHOT_DB` when it finds a readable quota database. The hourly tick refreshes the
+export before import. Setup reports an unavailable database and retains operator paths.
+
+When the forge confirms that the configured repository redirects to the checkout
+origin, setup updates the repository setting and records the former name. The tick
+rechecks the redirect, syncs a SQLite backup before moving former keys in one
+transaction, and retains the backup on success. A failed move discards its staged
+copy. Indexed collector keys match GitHub names without
+regard to ASCII case. Existing keys keep their stored spelling on updates, and
+collection consolidates older duplicate keys and recomputes daily totals. Duplicate
+hourly observations keep the furthest coverage. Duplicate quota samples keep
+the first measurement and combine publication bounds and conflict evidence. A move
+keeps destination rows on collision and updates moved membership envelopes and
+digests. The tick logs the backup path and counts. A rollback journal a tick
+finds still present after an hour causes a reported failure. An unverified
+origin mismatch leaves the repository setting as entered.
+
+The previous release's hourly upsert also uses the case-insensitive unique
+index when it writes a case variant of an existing key.
 
 ## Sources and their states
 
@@ -96,6 +116,9 @@ counts such an hour as zero items until then. Writer records that are out of dat
 still give their rows.
 
 ## Time to merge
+
+An untyped GraphQL error is a bad answer. If it prevents a retry batch from being
+read, the collector gives individual lookups separate time within the retry window.
 
 The pull request lookup that proves a queue landing also returns when the pull
 request was opened, marked ready for review and merged. A pull request that was
@@ -215,3 +238,21 @@ The [Telemetry page](specs/WEB-TELEMETRY-PAGE.md) reads the existing landing dat
 If any of those variables appears in the render environment, the publisher logs one line per variable with its name and the collector environment file where it belongs.
 
 Each chart names a source that is not set, empty, unreadable or out of date. When the collector itself has stored no state for 3 hours, the chart names the collector's last record.
+
+The tick reports forge lookup failures as `renamed`, `access`, `time_limit` or
+`bad_answer`. A redirect supplies repository identity evidence only. Later ticks
+prioritize pending gaps before current arrivals with one 20-second forge deadline
+and a four-second cap per batch. An isolated retry pass can recover individual
+answers from an unusable priority batch within its share of the deadline.
+Attempt timestamps live beside the four-column gap table so a rolled-back
+collector can still write gaps. A successful lookup fills the gap and records
+the merge membership and verified PR timing.
+
+The controller's `telemetry.freshness` check reads `site/current/telemetry.json`
+under the render output directory and the collector's persisted source states.
+It alerts the overseer once per open chart, source, or publication finding.
+Chart freshness is three hours, with the weekly CI chart following the Monday
+timer and a three-hour publication grace. Merge coverage and chart age are
+measured when their respective inputs are read. An hour still waiting for the
+collector is unknown. Quiet and unknown coverage withhold new merge-chart
+findings. A fresh chart record clears its open finding on the next check.

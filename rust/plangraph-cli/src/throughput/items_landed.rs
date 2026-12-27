@@ -18,7 +18,7 @@ pub fn items_landed(
     let tx = connection.transaction().map_err(database_error)?;
     let end = tx
         .query_row(
-            "SELECT MAX(through) FROM throughput_hourly WHERE repo=?1 AND through<=?2",
+            "SELECT MAX(through) FROM throughput_hourly WHERE repo COLLATE NOCASE=?1 AND through<=?2",
             params![repo, now],
             |row| row.get::<_, Option<i64>>(0),
         )
@@ -28,8 +28,9 @@ pub fn items_landed(
     let start = end - 24 * HOUR;
     let covered = tx
         .query_row(
-            "SELECT COALESCE(SUM(MIN(through,?3)-MAX(bucket,?2)),0)
-         FROM throughput_hourly WHERE repo=?1 AND bucket<?3 AND through>?2",
+            "SELECT COALESCE(SUM(MIN(through,?3)-MAX(bucket,?2)),0) FROM (
+           SELECT bucket,MAX(through) AS through FROM throughput_hourly
+           WHERE repo COLLATE NOCASE=?1 AND bucket<?3 AND through>?2 GROUP BY bucket)",
             params![repo, start, end],
             |row| row.get::<_, i64>(0),
         )
@@ -38,7 +39,7 @@ pub fn items_landed(
         return Err("landed-item telemetry does not cover the full CI window".into());
     }
     let mut statement = tx.prepare(
-        "SELECT item FROM throughput_item_landing WHERE repo=?1 AND landed>=?2 AND landed<?3 ORDER BY item",
+        "SELECT DISTINCT item FROM throughput_item_landing WHERE repo COLLATE NOCASE=?1 AND landed>=?2 AND landed<?3 ORDER BY item",
     ).map_err(database_error)?;
     let keys = statement
         .query_map(params![repo, start, end], |row| row.get(0))
@@ -59,6 +60,7 @@ mod tests {
         let path = home.path().join("landing.sqlite3");
         let env = [("PLANGRAPH_LANDING_DB".into(), path.display().to_string())].into();
         let repo = "fixture/example";
+        let stored = "Fixture/Example";
         let connection = rusqlite::Connection::open(path).unwrap();
         connection
             .execute_batch(super::super::database::SCHEMA)
@@ -70,7 +72,7 @@ mod tests {
             connection
                 .execute(
                     "INSERT INTO throughput_hourly VALUES (?1,?2,?3,0,0)",
-                    params![repo, bucket, bucket + HOUR],
+                    params![stored, bucket, bucket + HOUR],
                 )
                 .unwrap();
         }
@@ -83,10 +85,16 @@ mod tests {
             connection
                 .execute(
                     "INSERT INTO throughput_item_landing VALUES (?1,?2,?3)",
-                    params![repo, item, landed],
+                    params![stored, item, landed],
                 )
                 .unwrap();
         }
+        connection
+            .execute(
+                "INSERT INTO throughput_hourly VALUES (?1,?2,?3,0,0)",
+                params![repo, start, start + HOUR],
+            )
+            .unwrap();
         assert_eq!(
             items_landed(home.path(), &env, repo, end + HOUR).unwrap(),
             (start..end, vec!["first".into(), "last".into()])
@@ -97,7 +105,7 @@ mod tests {
         );
         connection
             .execute(
-                "DELETE FROM throughput_hourly WHERE repo=?1 AND bucket=?2",
+                "DELETE FROM throughput_hourly WHERE repo COLLATE NOCASE=?1 AND bucket=?2",
                 params![repo, start + 5 * HOUR],
             )
             .unwrap();

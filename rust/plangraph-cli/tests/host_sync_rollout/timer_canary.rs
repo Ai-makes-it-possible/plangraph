@@ -5,6 +5,16 @@ use super::*;
 fn timer_installs_future_manifest_with_staged_candidate() {
     let mut fixture = Fixture::new();
     candidate_cli(&mut fixture);
+    fs::write(
+        fixture.home.join(".config/plangraph/host-roles"),
+        "keeper\n",
+    )
+    .unwrap();
+    fs::write(
+        fixture.home.join(".config/plangraph/throughput.env"),
+        "PLANGRAPH_THROUGHPUT_REPO=fixture/repo\n",
+    )
+    .unwrap();
     fixture.configure("second", "first");
     let held = fixture.run();
     assert!(held.status.success(), "{held:?}");
@@ -25,6 +35,12 @@ fn timer_installs_future_manifest_with_staged_candidate() {
     assert!(preview.status.success(), "{preview:?}");
     assert!(String::from_utf8_lossy(&preview.stdout)
         .contains("candidate planning and hook verification require staged artifacts"));
+    assert!(String::from_utf8_lossy(&preview.stdout)
+        .contains("PLAN refresh-settings prepare five-numbers.env"));
+    assert!(!fixture
+        .home
+        .join(".config/plangraph/five-numbers.env")
+        .exists());
     assert!(!fixture.home.join("candidate-builds").exists());
     let applied = fixture.run();
     assert!(applied.status.success(), "{applied:?}");
@@ -199,7 +215,13 @@ first_run = "fixture starts"
     ]}]}}).to_string()).unwrap();
     let manifest = fixture.repo.join("deploy/manifest.toml");
     let contents = fs::read_to_string(&manifest).unwrap();
-    fs::write(&manifest, format!("{contents}\n[[binary]]\npackage = \"plangraph-cli\"\nbin = \"{hook_bin}\"\nhosts = [\"all\"]\nfirst_run = \"fixture starts\"\ninstall_paths = [{{ path = \"~/{}\", hosts = [\"all\"] }}]\n", super::hooks::PATH)).unwrap();
+    fs::write(&manifest, format!("{contents}\n[[binary]]\npackage = \"plangraph-cli\"\nbin = \"{hook_bin}\"\nhosts = [\"all\"]\nfirst_run = \"fixture starts\"\ninstall_paths = [{{ path = \"~/{}\", hosts = [\"all\"] }}]\n
+[[setup_component]]
+name = \"telemetry\"
+selector = {{ platform = \"linux\", roles = [\"keeper\"] }}
+[setup_component.kind]
+type = \"telemetry\"
+", super::hooks::PATH)).unwrap();
     fs::write(
         fixture.repo.join("rust/Cargo.toml"),
         "[workspace]\nmembers = [\"plangraph-cli\"]\n",

@@ -234,6 +234,7 @@ impl Queue {
         cli.current_dir(root)
             .env("HOME", root)
             .env("PATH", path)
+            .env_remove("XDG_STATE_HOME")
             .env_remove("PLANGRAPH_ENV_FILE")
             .env_remove("PLANGRAPH_THROUGHPUT_RUNS")
             .env_remove("PLANGRAPH_THROUGHPUT_QUOTA")
