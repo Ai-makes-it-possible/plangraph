@@ -402,7 +402,7 @@ fn read_commit_families(
     read_log: &GitLogReader<'_>,
 ) -> Result<RangeFamilies, String> {
     // Merge commits are read too: their Writer trailers name who resolved the merge.
-    let format = "--format=%H%n%P%n%an%n%ae%n%(trailers:separator=%x0a)";
+    let format = "--format=%H%n%P%n%an%n%ae%n%(trailers:unfold,separator=%x0a)";
     let mut args = vec!["log", "-z", format];
     args.extend_from_slice(revs);
     let raw = read_log(&args)?;

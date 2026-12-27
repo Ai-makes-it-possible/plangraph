@@ -269,6 +269,7 @@ impl Fixture {
         let receipts = self.state("queued.json");
         let ctx = Ctx {
             home: &home,
+            run_state: &home.join(".local/state/plangraph"),
             repo: &checkout,
             slug: SLUG,
             act,

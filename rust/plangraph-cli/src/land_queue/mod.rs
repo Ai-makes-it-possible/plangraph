@@ -52,6 +52,7 @@ pub(crate) type Admit<'a> = dyn FnMut(&[String], &mut dyn FnMut() -> Result<(), 
 /// What one tick runs on.
 pub(crate) struct Ctx<'a> {
     pub home: &'a Path,
+    pub run_state: &'a Path,
     pub repo: &'a Path,
     pub slug: &'a str,
     pub act: bool,
@@ -93,6 +94,9 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
         Err(error) => return Err(format!("tick lock: {}", error.kind())),
     };
     let (mut unread, mut pulls) = (ctx.unread.clone(), Vec::new());
+    if ctx.selection == handover::Selection::Invalid {
+        unread.push(handover::INVALID_SELECTION.into());
+    }
     let handed = match handover::read(ctx, world.gh, &mut unread, &mut pulls) {
         Ok(handed) => Some(handed),
         Err(error) => {
@@ -104,7 +108,10 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
             None
         }
     };
-    if let Some(handed) = handed.as_ref().filter(|_| ctx.unread.is_empty()) {
+    if let Some(handed) = handed
+        .as_ref()
+        .filter(|_| ctx.unread.is_empty() && ctx.selection != handover::Selection::Invalid)
+    {
         match collect::sources(ctx, world) {
             Ok(sources) => judge_all(ctx, world, sources, handed, &mut unread, &mut pulls),
             Err(failed) => unread.extend(failed),
@@ -122,9 +129,12 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
         stopped = rows;
     }
     handover::record_unreadable(ctx, &handed.unwrap_or_default(), &unread, &mut pulls);
-    state::refusal_times(&dir, &mut pulls, ctx.now);
-    let record = json!({"at": ctx.now, "mode": if ctx.act { "act" } else { "shadow" },
+    let carried = state::refusal_times(&dir, &mut pulls, ctx.now, !unread.is_empty());
+    let mut record = json!({"at": ctx.now, "mode": if ctx.act { "act" } else { "shadow" },
         "unreadable": unread, "pulls": pulls, "stops": stopped});
+    if !carried.is_empty() {
+        record["unobserved_refusals"] = json!(carried);
+    }
     state::publish(&dir, &record, !ctx.act)?;
     if ctx.act {
         let shadow = record["pulls"]
@@ -198,7 +208,11 @@ fn judge_all(
             Ok(facts) => {
                 let place = judge::Place {
                     in_queue,
-                    sent_before: sources.receipts.sent(candidate.number, &candidate.head),
+                    sent_before: sources.receipts.sent(candidate.number, &candidate.head)
+                        || handed
+                            .get(&candidate.number)
+                            .and_then(|row| row.queued_at(&candidate.head))
+                            .is_some(),
                     queued_code: code.len() - usize::from(code.contains(&candidate.number)),
                 };
                 let refusals = judge::judge(&candidate.listed, facts, place, &sources.known);
@@ -289,11 +303,15 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
     let selection = handover::Selection::parse(env.get("PG_LAND_QUEUE_ACT_PR").map(String::as_str))
         .unwrap_or_else(|error| {
             eprintln!("land-queue: {error}");
-            unread.push(error);
-            handover::Selection::None
+            handover::Selection::Invalid
         });
+    let run_state = pg_worker_core::spawn_state::resolve_state(None, |key| match key {
+        "HOME" | "USERPROFILE" => Some(home.as_os_str().to_owned()),
+        _ => env.get(key).map(Into::into),
+    })?;
     let ctx = Ctx {
         home,
+        run_state: &run_state,
         repo: &repo,
         slug: &slug,
         act: env

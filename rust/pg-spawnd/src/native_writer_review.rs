@@ -411,11 +411,11 @@ impl Host {
             &writer["fast_checks"]
         };
         let checked = &admitted["review_base"];
-        let batch_pending = batch_review.map(|(_, (step, attempt))| {
-            self.reviews.join(format!(
-                "late-review-{head}-step-{step}-attempt-{attempt}.json"
-            ))
-        });
+        let batch_pending = batch_review
+            .map(|(_, (step, attempt))| {
+                late_review::batch_pending(&self.reviews, head, step, attempt)
+            })
+            .transpose()?;
         if let Some(pending) = &batch_pending {
             if let Some(result) = late_review::recover_batch(&self.state, pending, head, checked)? {
                 return Ok(result);
@@ -740,21 +740,13 @@ impl Host {
         let live = group
             .as_ref()
             .map_or_else(|| late_review::live(&record), review_group::live);
-        let response = group.as_ref().unwrap_or(&record);
-        let batch_deadline = launch_deadline
-            .map(|limit| late_review::batch_review_deadline(limit, response))
-            .transpose()?;
-        if live {
+        if live || batch {
             let started = primary["started"]
                 .as_f64()
                 .unwrap_or_else(pg_worker_core::run::finalize::now);
             let limit = started + f64::from(max_min * 60);
-            let expected_end = batch_deadline.unwrap_or(limit);
             let mut request = json!({"head":head,"run_id":primary["run_id"],"expected_leg":expected_leg,
-                "expected_end":expected_end,"changed_paths":paths});
-            if batch {
-                request["review_basis"] = checked.clone();
-            }
+                "expected_end":limit,"changed_paths":paths});
             if let Some(group) = &group {
                 let ids = review_group::run_ids(group)?;
                 // Keep only the original receipt identities. The finisher re-reads the
@@ -766,11 +758,17 @@ impl Host {
                 request["writer_families"] = json!(families);
                 request["python_src"] = json!(self.python_src);
             }
-            late_review::save_pending(&pending, &request)?;
             if batch {
-                let status = response["status"].as_str().unwrap_or("seat group pending");
-                return late_review::wait_or_expire(&request, head, status);
+                return late_review::printed_batch(
+                    &self.state,
+                    &pending,
+                    &request,
+                    group.as_ref().unwrap_or(&record),
+                    head,
+                    checked,
+                );
             }
+            late_review::save_pending(&pending, &request)?;
             let mut result = late_review::pending_result(&request);
             if let Err(error) = late_review::start(&self.state, &pending) {
                 result["reason"] = json!(format!(
@@ -779,23 +777,6 @@ impl Host {
                 ));
             }
             return Ok(result);
-        }
-        if batch
-            && (group
-                .as_ref()
-                .is_some_and(|group| group["verdict"] == "NOREVIEW")
-                || primary["status"] == "queued")
-        {
-            late_review::settle_batch(&pending, None)?;
-            return Ok(json!({"status":"deferred_to_batch_seat","head":head,
-                "reason":"no free review seat"}));
-        }
-        if let Some(deadline) = batch_deadline {
-            late_review::check_batch_completion(
-                deadline,
-                response,
-                primary["run_id"].as_str().unwrap_or("unknown run"),
-            )?;
         }
         if primary["status"] != "completed"
             && group
@@ -821,20 +802,14 @@ impl Host {
             )?,
             None => review_record_verdict(&self.state, &record, head, &paths, expected_leg)?,
         };
-        if batch {
-            late_review::publish_batch_artifact(&pending, head, response, &mut verdict)?;
-            verdict["review_basis"] = checked.clone();
-            verdict["batch_review_receipt"] = json!(pending);
-        } else {
-            if expected_leg.is_some() {
-                late_review::attach_serving_witness(&record, &mut verdict);
-            }
-            let id = verdict["run_id"].as_str().unwrap_or("run-unknown");
-            let path = self.reviews.join(format!("{tag}-{id}.txt"));
-            let text = verdict["text"].as_str().unwrap_or_default();
-            atomic_write_private(&path, text.as_bytes()).map_err(|e| e.to_string())?;
-            verdict["path"] = json!(path);
+        if expected_leg.is_some() {
+            late_review::attach_serving_witness(&record, &mut verdict);
         }
+        let id = verdict["run_id"].as_str().unwrap_or("run-unknown");
+        let path = self.reviews.join(format!("{tag}-{id}.txt"));
+        let text = verdict["text"].as_str().unwrap_or_default();
+        atomic_write_private(&path, text.as_bytes()).map_err(|e| e.to_string())?;
+        verdict["path"] = json!(path);
         Ok(verdict)
     }
 }

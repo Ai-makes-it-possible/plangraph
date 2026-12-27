@@ -118,10 +118,7 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
     .unwrap()
     .read();
     assert_eq!(keeper_with_empty, keeper(&head));
-    assert!(keeper(&base)["reason"]
-        .as_str()
-        .unwrap()
-        .contains("accepted chain vote"));
+    assert!(keeper(&base).is_null());
     for broken in [
         json!({"schema":2}),
         json!({"head":base}),
@@ -213,6 +210,11 @@ fn chain_vote_keeps_standalone_findings_and_requires_the_writer_owner() {
             .unwrap()
     };
     assert!(!tally().counting);
+    raw["stdout_tail"] = json!("HIGH: fixture.txt:1 - skips the gate\nVERDICT: REQUEST_CHANGES");
+    save_record(&state, &raw);
+    assert!(tally().high);
+    raw["stdout_tail"] = json!("VERDICT: PASS");
+    save_record(&state, &raw);
     save_record(
         &state,
         &reviewer(
@@ -238,7 +240,7 @@ fn chain_vote_keeps_standalone_findings_and_requires_the_writer_owner() {
             "time":"2026-12-26T12:00:00Z","attempt":1,"state":"accepted",
             "head":head,"basis":{"head":head,"base":base},"writer_families":["openai"],
             "seats":[seat("run-review", "anthropic", "claude-sonnet-5-6", &base, &head)],
-            "waiting":[]
+            "waiting":[],"witnesses":{"run-review":"witnessed"}
         }),
         false,
     )

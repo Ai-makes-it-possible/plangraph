@@ -69,7 +69,7 @@ impl Actions {
     }
 
     fn accepted_vote(&self, head: &str) -> Result<Receipt<Vote>, String> {
-        chain_record::read_bound::<Vote>(&self.host.state, &self.host.run_id, None)
+        let vote = chain_record::review_vote(&self.host.state, &self.record)
             .map_err(|error| error.to_string())?
             .filter(|vote| {
                 vote.common.state == "accepted"
@@ -84,8 +84,20 @@ impl Actions {
             })
             .ok_or_else(|| {
                 "ready pull request requires vote.json for the exact admitted head and roster"
-                    .into()
-            })
+                    .to_owned()
+            })?;
+        if let Some(run) = pg_worker_core::landing_vote::independent_high(
+            &self.host.state,
+            head,
+            &vote.detail.writer_families,
+        )
+        .map_err(|error| error.to_string())?
+        {
+            return Err(format!(
+                "completed independent review {run} names a HIGH on this head"
+            ));
+        }
+        Ok(vote)
     }
 
     fn find_pull_request(&mut self, branch: &str, head: &str) -> Result<Option<u64>, String> {
@@ -140,7 +152,7 @@ impl Actions {
             Some(number) => number,
             None => {
                 let slug = self.services.repo.clone();
-                let title = self.shell.config.pr_title.clone();
+                let title = self.batch_key.clone();
                 if self.services.uses_launcher_admission() {
                     self.renew()?;
                 }
@@ -207,11 +219,20 @@ impl Actions {
     }
 
     fn read_ci_until(&mut self, head: &str, pr: u64, deadline: Instant) -> Result<CiClass, String> {
-        self.verify_pull_request(head, pr)?;
-        let required = github_checks::required_checks(|endpoint| self.get(endpoint))?;
         let branch = self.shell.config.branch.clone();
         poll_ci(
             || {
+                if self.claim.is_some() {
+                    if let Err(reason) = self.renew() {
+                        return if super::batch_review::keeper_unavailable(&reason) {
+                            Err(reason)
+                        } else {
+                            Err(format!("claim refused: {reason}"))
+                        };
+                    }
+                }
+                self.verify_pull_request(head, pr)?;
+                let required = github_checks::required_checks(|endpoint| self.get(endpoint))?;
                 let mut checks = Vec::new();
                 let gate = github_checks::gates_with_checks(
                     |endpoint, field| self.pages(endpoint, field),
@@ -241,19 +262,21 @@ impl Actions {
                     }));
                 }
                 let runs = self.pages(
-                    &format!("actions/runs?head_sha={head}&event=pull_request&per_page=100"),
+                    &format!("actions/runs?head_sha={head}&per_page=100"),
                     Some("workflow_runs"),
                 )?;
                 let mut matching = runs
                     .into_iter()
                     .filter(|run| {
                         run["head_sha"] == head
-                            && run["event"] == "pull_request"
                             && run["head_branch"] == branch
                             && run["status"] == "completed"
-                            && run["pull_requests"].as_array().is_some_and(|pulls| {
-                                pulls.is_empty() || pulls.iter().any(|row| row["number"] == pr)
-                            })
+                            && (run["event"] == "push"
+                                || run["event"] == "pull_request"
+                                    && run["pull_requests"].as_array().is_some_and(|pulls| {
+                                        pulls.is_empty()
+                                            || pulls.iter().any(|row| row["number"] == pr)
+                                    }))
                     })
                     .filter_map(|row| {
                         Some((
@@ -294,7 +317,15 @@ impl Actions {
                         }));
                     }
                 }
-                Ok(None)
+                let checks = checks
+                    .iter()
+                    .filter_map(CheckEvidence::from_observation)
+                    .filter(|check| check.valid_for(true))
+                    .collect::<Vec<_>>();
+                Ok((!checks.is_empty()).then_some(CiClass {
+                    classification,
+                    evidence: LandingCi::Checks { checks },
+                }))
             },
             Instant::now,
             std::thread::sleep,
@@ -380,13 +411,22 @@ fn poll_ci(
     limit: Duration,
 ) -> Result<CiClass, String> {
     let deadline = now() + limit;
+    let mut last_error = None;
     while now() < deadline {
-        if let Some(answer) = read()? {
-            return Ok(answer);
+        match read() {
+            Ok(Some(answer)) => return Ok(answer),
+            Ok(None) => last_error = None,
+            Err(error)
+                if error.starts_with("pull request #") || error.starts_with("claim refused:") =>
+            {
+                return Err(error)
+            }
+            Err(error) => last_error = Some(error),
         }
         wait(Duration::from_secs(15).min(deadline.saturating_duration_since(now())));
     }
-    Err("gate timed out: waiting for the exact pull request CI attempt".into())
+    let reason = "gate timed out: waiting for the exact pull request CI attempt";
+    Err(last_error.map_or_else(|| reason.into(), |error| format!("{reason}: {error}")))
 }
 
 #[cfg(test)]
@@ -422,6 +462,33 @@ mod tests {
             }
         );
         assert_eq!(waits, 1);
+    }
+
+    #[test]
+    fn a_transient_ci_read_failure_waits_inside_the_same_attempt() {
+        let mut probes = 0;
+        let mut waits = 0;
+        let result = poll_ci(
+            || {
+                probes += 1;
+                if probes == 1 {
+                    return Err("GitHub is away".into());
+                }
+                Ok(Some(CiClass {
+                    classification: Classification::Green,
+                    evidence: LandingCi::Workflow {
+                        run: 17,
+                        attempt: 2,
+                    },
+                }))
+            },
+            Instant::now,
+            |_| waits += 1,
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        assert!(matches!(result.classification, Classification::Green));
+        assert_eq!((probes, waits), (2, 1));
     }
 }
 
@@ -515,7 +582,7 @@ mod fixture_tests {
         let args = args(&run, &repo, &root.path().join("brief.md"), &base);
         let mut actions = Actions::new(
             host(root.path(), &run, &repo, &tools),
-            json!({"run_id":"run-fixture"}),
+            json!({"run_id":"run-fixture","role":"implement","final_head":head}),
             services(root.path(), &run, &tools, &base),
             &args,
             "lane/fixture".into(),
@@ -684,6 +751,26 @@ mod fixture_tests {
                 .unwrap()
                 .push(unrelated);
         }
+        fs::write(file, workflows.to_string()).unwrap();
+        let result = actions
+            .read_ci_until(&head, 7, Instant::now() + Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(
+            result.evidence,
+            LandingCi::Workflow {
+                run: 19,
+                attempt: 2
+            }
+        );
+    }
+
+    #[test]
+    fn ci_evidence_can_come_from_a_push_workflow() {
+        let (root, mut actions, head) = setup();
+        let file = root.path().join("tools/fixture-workflow.json");
+        let mut workflows: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        workflows["workflow_runs"][0]["event"] = json!("push");
+        workflows["workflow_runs"][0]["pull_requests"] = Value::Null;
         fs::write(file, workflows.to_string()).unwrap();
         let result = actions
             .read_ci_until(&head, 7, Instant::now() + Duration::from_secs(5))

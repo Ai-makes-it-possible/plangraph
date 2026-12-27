@@ -10,7 +10,6 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
-    path::PathBuf,
 };
 
 struct GroupFailure {
@@ -22,11 +21,15 @@ struct GroupFailure {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Selection {
     None,
+    Invalid,
     Pull(u64),
     Batches,
     #[cfg(test)]
     All,
 }
+
+pub(super) const INVALID_SELECTION: &str =
+    "PG_LAND_QUEUE_ACT_PR requires one positive PR number or batches";
 
 impl Selection {
     pub(super) fn parse(value: Option<&str>) -> Result<Self, String> {
@@ -38,15 +41,13 @@ impl Selection {
                 .ok()
                 .filter(|number| *number > 0 && value.bytes().all(|byte| byte.is_ascii_digit()))
                 .map(Self::Pull)
-                .ok_or_else(|| {
-                    "PG_LAND_QUEUE_ACT_PR requires one positive PR number or batches".into()
-                }),
+                .ok_or_else(|| INVALID_SELECTION.into()),
         }
     }
 
     pub(super) fn allows(&self, number: u64, head: &str, handed: &Handovers) -> bool {
         match self {
-            Self::None => false,
+            Self::None | Self::Invalid => false,
             Self::Pull(pr) => *pr == number,
             Self::Batches => handed
                 .get(&number)
@@ -66,17 +67,13 @@ pub(super) struct Named {
     read_error: Option<String>,
 }
 
-fn run_state(ctx: &Ctx<'_>) -> PathBuf {
-    ctx.home.join(".local/state/plangraph")
-}
-
 pub(super) fn read(
     ctx: &Ctx<'_>,
     gh: &mut dyn Github,
     unread: &mut Vec<String>,
     failures: &mut Vec<Value>,
 ) -> Result<Handovers, String> {
-    let state = run_state(ctx);
+    let state = ctx.run_state;
     let mut rows = Handovers::new();
     let mut by_pr = BTreeMap::<u64, Vec<Named>>::new();
     let paths = match fs::read_dir(state.join("runs")) {
@@ -87,7 +84,7 @@ pub(super) fn read(
     for path in paths {
         let result = path
             .map_err(|error| error.to_string())
-            .and_then(|entry| read_run(ctx, &state, &entry.path()));
+            .and_then(|entry| read_run(ctx, state, &entry.path()));
         match result {
             Ok(Some(named)) => by_pr
                 .entry(named.receipt.detail.number)
@@ -234,6 +231,20 @@ fn read_run(
 }
 
 impl Named {
+    pub(super) fn queued_at(&self, head: &str) -> Option<i64> {
+        self.prior
+            .as_ref()
+            .filter(|row| {
+                row.common.state == "queued"
+                    && row.common.repository == self.receipt.common.repository
+                    && row.common.batch_id == self.receipt.common.batch_id
+                    && row.common.items == self.receipt.common.items
+                    && row.detail.landing.reviewed_head == head
+                    && row.detail.landing.number == self.receipt.detail.number
+            })
+            .map(|row| row.common.time.timestamp())
+    }
+
     fn head(&self) -> &str {
         &self.receipt.detail.reviewed_head
     }
@@ -296,7 +307,7 @@ impl Named {
             .ok_or("landing queue attempt overflow")?;
         let since = detail.since;
         chain_record::write(
-            &run_state(ctx),
+            ctx.run_state,
             &Receipt {
                 common,
                 detail: LandingQueue { landing: detail },
@@ -339,6 +350,9 @@ impl Named {
         };
         if pull["number"] != number
             || !repo(&pull["base"]["repo"]["full_name"])
+            || !pull["base"]["ref"]
+                .as_str()
+                .is_some_and(|base| !base.is_empty())
             || !repo(&pull["head"]["repo"]["full_name"])
             || pull["head"]["sha"].as_str().is_none()
             || !matches!(pull["state"].as_str(), Some("open" | "closed"))
@@ -362,6 +376,10 @@ impl Named {
             sources
                 .receipts
                 .observe_group(number, self.head(), ctx.now, group)?;
+        } else if !sources.receipts.sent(number, self.head()) {
+            sources
+                .receipts
+                .set(number, self.head(), ctx.now, super::state::Sent::Sent)?;
         }
         self.publish(ctx, "queued", None, self.receipt.detail.clone())
             .map(drop)
@@ -406,6 +424,14 @@ impl Named {
             row["merge_time"] = json!(prior.merge_time);
             return Ok(Some(row));
         }
+        let number = self.receipt.detail.number;
+        if let Some(at) = self.queued_at(self.head()) {
+            if !sources.receipts.sent(number, self.head()) {
+                sources
+                    .receipts
+                    .set(number, self.head(), at, super::state::Sent::Sent)?;
+            }
+        }
         let pull = self.git_hub_pull(ctx, world.gh)?;
         if pull["head"]["sha"] != self.head() {
             return self.refused(ctx, "head-moved").map(Some);
@@ -425,7 +451,6 @@ impl Named {
         if pull["draft"] != false {
             return Err("unreadable pull request draft state".into());
         }
-        let number = self.receipt.detail.number;
         if let Some(entry) = sources.queue.get(&number) {
             if entry.head != self.head() {
                 return Err("merge queue entry names another pull request head".into());
@@ -464,16 +489,40 @@ impl Named {
         observed: Option<&str>,
     ) -> Result<Option<GroupFailure>, String> {
         let number = self.receipt.detail.number;
-        let Some(sent) = sources.receipts.sent_at(number, self.head()) else {
+        let Some(sent) = sources
+            .receipts
+            .sent_at(number, self.head())
+            .or_else(|| self.queued_at(self.head()))
+        else {
             return Ok(None);
         };
-        let Some(replacement) = dropped_run(world.gh, number, self.head(), sent, observed)? else {
-            return Ok(None);
-        };
-        let group = replacement["head_sha"]
-            .as_str()
-            .ok_or("missing merge group commit")?;
-        Self::group_failure(world, sources, group, Some(&replacement))
+        let mut unreadable = None;
+        for replacement in dropped_runs(world.gh, number, sent)? {
+            let failure = (|| {
+                let group = replacement["head_sha"]
+                    .as_str()
+                    .filter(|head| pg_worker_core::lane_delete::valid_sha(head))
+                    .ok_or("invalid dropped merge group commit")?;
+                if observed == Some(group) {
+                    return Ok(None);
+                }
+                let commit = world.gh.value(&format!("commits/{group}"))?;
+                let parents = commit["parents"]
+                    .as_array()
+                    .filter(|parents| commit["sha"] == group && parents.len() == 2)
+                    .ok_or("unreadable dropped merge group commit")?;
+                if parents[1]["sha"] != self.head() {
+                    return Ok(None);
+                }
+                Self::group_failure(world, sources, group, Some(&replacement))
+            })();
+            match failure {
+                Ok(Some(failure)) => return Ok(Some(failure)),
+                Ok(None) => {}
+                Err(error) => unreadable = Some(error),
+            }
+        }
+        unreadable.map_or(Ok(None), Err)
     }
 
     fn group_failure(
@@ -529,13 +578,7 @@ impl Named {
 
 /// A group can be built and removed between ticks. Link its run to the enqueue and
 /// require the exact reviewed commit as its PR-side parent before taking its result.
-fn dropped_run(
-    gh: &mut dyn Github,
-    number: u64,
-    head: &str,
-    sent: i64,
-    observed: Option<&str>,
-) -> Result<Option<Value>, String> {
+fn dropped_runs(gh: &mut dyn Github, number: u64, sent: i64) -> Result<Vec<Value>, String> {
     use crate::ci_watch::queue_runs::{created, merge_pull_number};
     let sent_at = DateTime::<Utc>::from_timestamp(sent, 0).ok_or("invalid enqueue time")?;
     let endpoint = format!(
@@ -544,31 +587,13 @@ fn dropped_run(
     );
     let mut runs = gh.pages(&endpoint, Some("workflow_runs"))?;
     runs.sort_by_key(|run| std::cmp::Reverse((created(run), run["id"].as_u64())));
-    for run in runs.into_iter().filter(|run| {
+    runs.retain(|run| {
         run["event"] == "merge_group"
             && run["path"] == super::pace::WORKFLOW
             && merge_pull_number(run) == Some(number)
             && created(run).is_some_and(|time| time >= sent)
-    }) {
-        let group = run["head_sha"]
-            .as_str()
-            .filter(|head| pg_worker_core::lane_delete::valid_sha(head))
-            .ok_or("invalid dropped merge group commit")?;
-        if observed == Some(group) {
-            continue;
-        }
-        let commit = gh.value(&format!("commits/{group}"))?;
-        if commit["sha"] != group {
-            return Err("unreadable dropped merge group commit".into());
-        }
-        if commit["parents"]
-            .as_array()
-            .is_some_and(|parents| parents.len() == 2 && parents[1]["sha"] == head)
-        {
-            return Ok(Some(run));
-        }
-    }
-    Ok(None)
+    });
+    Ok(runs)
 }
 
 fn run_id(run: &Value) -> Result<u64, String> {

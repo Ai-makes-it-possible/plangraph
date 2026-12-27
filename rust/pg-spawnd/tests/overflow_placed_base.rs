@@ -219,35 +219,6 @@ for pins, os_name, forwarded in [({}, 'linux', False), ({'batch_steps': {}, 'cla
     );
 }
 
-/// The adapter reports a sandbox refusal before Rust registration and rechecks a queued retry.
-#[test]
-fn placed_launch_refusals_reach_requeue() {
-    let overflow = include_str!("../../../src/plangraph/spawner/overflow.py");
-    let (queue, launch) = overflow
-        .split_once("def native_queue_card(")
-        .unwrap()
-        .1
-        .split_once("async def native_spawn(")
-        .unwrap();
-    let registration = launch.find("launched = await asyncio.to_thread").unwrap();
-    for refusal in [
-        "if probe.returncode:",
-        "return self.save_refusal(SpawnRefused(reason)",
-    ] {
-        assert!(launch.find(refusal).unwrap() < registration);
-    }
-    assert!(queue.contains("return lane_admit(service, card, options.get('prompt', ''))"));
-    let dispatch = include_str!("../../../src/plangraph/spawner/seat_spawn.py");
-    let requeue = dispatch
-        .split_once("except WriterPlaceUnavailable as exc:")
-        .unwrap()
-        .1;
-    let readmit = requeue
-        .find("self.admit_spawn, options, card=card")
-        .unwrap();
-    assert!(readmit < requeue.find("if queued :=").unwrap());
-}
-
 fn run_budget_fixture(script: &str) {
     let mut python = test_python::command();
     assert!(test_python::use_cargo_binary(&mut python, "pg-spawnd"));

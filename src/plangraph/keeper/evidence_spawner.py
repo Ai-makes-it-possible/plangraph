@@ -155,8 +155,8 @@ class SpawnerRecordAdapter:
             records = [(host, record) for host, record in records
                        if record.get("role") == "review"
                        and not record.get("origin_receipt")]
-            if (chain := self._chain_vote(item["key"], head, run_id, allow_cli_reported, require_explicit_accept, records, require_diff_head)) is not None or (hosts and not records):
-                if isinstance(chain, dict) and not allow_empty: raise ValueError(f"{run_id}: {chain['reason']}")
+            if (chain := self._chain_vote(item["key"], head, run_id, allow_cli_reported, require_explicit_accept, records or [(host, record) for host, record in ((host, self.record(host, run_id)) for host in hosts) if record.get("item_keys") and record.get("native_writer_run")], require_diff_head) if not records or any(record.get("item_keys") and record.get("native_writer_run") for _, record in records) else None) is not None or (hosts and not records):
+                if isinstance(chain, dict): raise ValueError(f"{run_id}: {chain['reason']}")
                 seats.extend(seat for seat in (chain if isinstance(chain, list) else []) if verdict_binding is None and seat not in seats); continue
             if len(records) != 1:
                 raise ValueError(f"{run_id}: missing or ambiguous record")

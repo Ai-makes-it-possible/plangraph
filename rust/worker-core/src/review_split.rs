@@ -286,8 +286,11 @@ fn fence_marker(line: &str) -> Option<(char, usize)> {
 
 /// Read a labeled field from an unquoted review line with optional Markdown decoration.
 pub fn key_tail<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    if block_quoted(line) {
+        return None;
+    }
     let stripped = line.trim_start_matches(|c: char| {
-        c.is_whitespace() || matches!(c, '>' | '#' | '*' | '_' | '`' | '-')
+        c.is_whitespace() || matches!(c, '#' | '*' | '_' | '`' | '-')
     });
     if !stripped.get(..key.len())?.eq_ignore_ascii_case(key) {
         return None;
@@ -297,6 +300,26 @@ pub fn key_tail<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let rest = rest.trim_start_matches([' ', '\t']);
     rest.strip_prefix(':')
         .map(|s| s.trim_start_matches([' ', '\t', '*', '_', '`']))
+}
+
+/// Recognize a blockquote at the start of a line or inside a Markdown list.
+pub fn block_quoted(mut line: &str) -> bool {
+    loop {
+        line = line.trim_start();
+        if line.starts_with('>') {
+            return true;
+        }
+        let marker = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        let rest = if marker.len() < line.len() {
+            marker.strip_prefix(['.', ')'])
+        } else {
+            line.strip_prefix(['-', '+', '*'])
+        };
+        match rest.filter(|rest| rest.starts_with(char::is_whitespace)) {
+            Some(rest) => line = rest,
+            None => return false,
+        }
+    }
 }
 
 /// Yield review lines outside Markdown fences and block quotes.
@@ -316,7 +339,7 @@ pub fn unquoted_lines(text: &str) -> impl Iterator<Item = &str> {
             fence = Some(marker);
             return false;
         }
-        !raw.trim_start().starts_with('>')
+        !block_quoted(raw)
     })
 }
 

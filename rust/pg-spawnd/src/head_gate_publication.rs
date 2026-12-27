@@ -325,6 +325,7 @@ pub(super) mod tests {
         host.cwd = temp.path().join("worktree");
         let base = host.repo_git(&["rev-parse", "HEAD"]).unwrap();
         let args = batch::args(&run, &repo, &brief, &base);
+        batch::seed_write_admission(temp.path(), &run, &base);
         let record = json!({"run_id":host.run_id,"status":"running","host":"fixture",
             "batch_steps_file":args.steps,"reason":"previous hook refusal"});
         host.save(&record).unwrap();

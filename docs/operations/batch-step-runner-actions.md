@@ -15,26 +15,27 @@ Reservation reads Git's porcelain report to confirm creation. Routine lane publi
 
 A Keeper claim collision at launch reports the held item, the claimant and the epoch, with `run not known yet` when the Keeper claim is the only evidence of the winner.
 The launch receipt records each item's `updated_at` from the same live Keeper snapshot used to confirm the grant. A pending claim is settled only by an admission for the same granted epochs, even when a retry reuses a run ID.
-A registration retry that names a claimant must match the saved registration, including retries that supply a run ID.
+A fresh card that names a claimant must match the serving Keeper login before acquiring epochs. A retry that names a claimant must match the saved registration, including retries that supply a run ID.
 
 The write and fix steps save edits left by the writer through the managed staged gates, with `Plan-Item-Part` for each admitted key and the run's `Writer` trailer. The fast-check step then checks the exact saved head. A gate whose process times out gets one retry on the same head and records `gate timed out` if it expires again.
 If publishing `chain/write.json` fails after the turn saves a commit, the
 step retries publication from the saved turn when the checkout still matches.
+Each follow-up has its own saved turn. Recovery requires the Git configuration gate result for the completed turn before publishing its head.
 
 Before a review, the runner requires the exact-head fast-check stamp and records the review basis.
-A move before dispatch defers review and the next invocation refreshes the
+A move before dispatch defers review and the next scheduled poll refreshes the
 same head's checks. Once a reviewer has started, the runner collects its answer
 for the exact head and the originally checked basis. The group's earliest seat
-deadline applies to a live or completed response, whether printed or recovered.
+deadline applies to a completed response, whether printed or recovered.
 A rejection proceeds to
 fixes. An acceptance on a stale basis triggers fresh checks before another seat
 is requested.
-The batch runner saves the reader's launch ticket before dispatch and reads
-only the current attempt's receipt on restart. A receipt must carry the checked
-review basis. A reader on an obsolete basis keeps its seat until it finishes
-or the runner observes its timeout. The runner saves an observed timeout in
-the attempt receipt before recording the failed step, then retries within the
-review attempt limit. Review artifacts use the reader's run ID, so
+The batch runner saves one launch ticket before dispatch and resumes from it
+across retries and restarts. The receipt binds the checked basis and deadline.
+The attempt owns the head until all its seats are terminal, even after the
+deadline. The runner records a late completion before starting a retry within
+the review attempt limit. Recovery can reuse a saved verdict while run records
+are unavailable. Review artifacts use the reader's run ID, so
 an acceptance continues to cite its own review after checks are refreshed.
 A launch error ends the attempt immediately when the launcher could not start.
 A head that needs a split review fails the batch with an explicit reason,
@@ -48,9 +49,9 @@ commits and one `Review-Run: KEY RUN HEAD` line per item covered by the batch vo
 A `Plan-Item-Part` trailer keeps its part semantics.
 
 The CI step reads the exact head through the same required-check classifier as
-land-queue. Pending checks keep the step polling within its deadline. A failed
+land-queue. Pending checks and temporary read failures keep the step polling within its deadline. A failed
 required check or commit status finishes the step with that observation. A green
-result carries the matching workflow run and attempt or the completed external
+result carries the matching workflow run and attempt or the completed
 checks and commit statuses into the handover.
 
 The final step writes one `chain/landing.json` in the writer run. It binds the

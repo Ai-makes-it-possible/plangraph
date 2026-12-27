@@ -141,17 +141,15 @@ pub(super) fn bind(
         || pins["base"] != receipt.detail.base_commit
         || card["push_ref"] != receipt.detail.branch
         || !receipt.common.items.iter().map(|item| &item.key).eq(items)
-        || !claimant_matches(receipt, card)
+        || !claimant_matches(card, &receipt.detail.claimant)
     {
         return Err("saved launcher admission differs from the batch request".into());
     }
     Ok(())
 }
 
-fn claimant_matches(receipt: &Receipt<Admission>, card: &Value) -> bool {
-    card["claimant"]
-        .as_str()
-        .is_none_or(|name| name == receipt.detail.claimant)
+fn claimant_matches(card: &Value, principal: &str) -> bool {
+    card["claimant"].is_null() || card["claimant"] == principal
 }
 
 /// Do one claim transaction per batch ID within the writer host's run state.
@@ -339,6 +337,9 @@ fn start(
     let starter = args.get("registration_starter").unwrap_or(&Value::Null);
     crate::lane_admit::check_starter(starter)?;
     let claimant = service.principal(Some(deadline.work))?;
+    if !claimant_matches(card, &claimant) {
+        return Err("batch claimant does not match the serving Keeper principal".into());
+    }
     let finish = |grants: &[Grant]| {
         let revisions = Services::admission_revisions(items, &claimant, grants, deadline.work)?;
         if Instant::now() >= deadline.work {

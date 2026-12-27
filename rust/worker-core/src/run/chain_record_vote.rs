@@ -20,6 +20,24 @@ impl Witness {
     }
 }
 
+impl Vote {
+    /// A bound seat may supply a positive vote only with an eligible serving witness.
+    pub fn counting_witness(&self, seat: &Seat, allow_cli_reported: bool) -> Option<Witness> {
+        if self.writer_families.is_empty()
+            || self.writer_families.contains(&seat.served_family)
+            || seat.through != self.head
+            || seat.verdict != "ACCEPT"
+            || seat.high != 0
+        {
+            return None;
+        }
+        self.witnesses
+            .get(&seat.run_id)
+            .copied()
+            .filter(|kind| allow_cli_reported || *kind == Witness::Witnessed)
+    }
+}
+
 impl Step for Vote {
     const FILE: &'static str = "vote.json";
     const GOOD: &'static [&'static str] = &["accepted"];
@@ -68,7 +86,7 @@ impl Step for Vote {
                         && self
                             .seats
                             .iter()
-                            .all(|seat| seat.verdict == "ACCEPT" && seat.high == 0)
+                            .all(|seat| self.counting_witness(seat, true).is_some())
                 }
                 "request_changes" => {
                     self.waiting.is_empty()
@@ -102,17 +120,12 @@ pub fn review_vote(state: &Path, writer: &Value) -> io::Result<Option<Receipt<Vo
     let head = writer["final_head"]
         .as_str()
         .or(writer["head_sha"].as_str());
+    let vote = vote.filter(|vote| !vote.detail.writer_families.is_empty());
     if vote.as_ref().is_some_and(|vote| match head {
         Some(head) => vote.detail.head != head,
         None => owner.is_none(),
     }) {
         return Err(io::Error::other("chain vote names another head"));
-    }
-    if vote
-        .as_ref()
-        .is_some_and(|vote| vote.detail.writer_families.is_empty())
-    {
-        return Err(io::Error::other("chain vote has no writer-family binding"));
     }
     Ok(vote)
 }

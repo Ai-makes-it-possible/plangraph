@@ -1,5 +1,6 @@
 use super::*;
 use crate::land_queue::tests::fixture::{forge::MergeRun, refusals, Fixture, ITEM, SLUG};
+use std::path::PathBuf;
 
 fn fit(fixture: &mut Fixture, number: u64) -> String {
     let head = fixture.pull(number, &[(&format!("src/{number}.txt"), "fixture\n")]);
@@ -395,7 +396,10 @@ fn a_dropped_group_that_was_never_observed_can_refuse_its_exact_head() {
         .run_selected(true, Selection::Batches, false)
         .unwrap();
     assert_eq!(refusals(&tick, 7), ["queued-before"]);
-    fixture.forge.group_parents.insert(group, head);
+    fixture.forge.group_parents.insert(group, head.clone());
+    fixture.now += 1;
+    dropped(&mut fixture, &"a".repeat(40), &head);
+    fixture.forge.dropped_runs.last_mut().unwrap()["conclusion"] = json!("cancelled");
     let tick = fixture
         .run_selected(true, Selection::Batches, false)
         .unwrap();
@@ -417,6 +421,63 @@ fn a_queue_entry_for_another_pr_head_is_unreadable_for_this_handover() {
     assert_eq!(tick["unreadable"], json!(["handover-pr-7"]));
     assert!(!path.exists());
     assert!(fixture.calls.is_empty());
+}
+
+#[test]
+fn an_observed_head_without_a_merge_group_cannot_be_sent_again() {
+    let mut fixture = Fixture::new();
+    let head = fit(&mut fixture, 7);
+    let saved = hand_over(&fixture, 7, &head, true);
+    fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    fixture.forge.queue.push(7);
+    fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(run_record(&saved)["state"], "queued");
+    fs::remove_file(fixture.state("queued.json")).unwrap();
+    fixture.forge.queue.clear();
+    let tick = fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(refusals(&tick, 7), ["queued-before"]);
+    assert_eq!(fixture.calls.len(), 1);
+}
+
+#[test]
+fn an_incomplete_base_read_keeps_the_handed_over_claim() {
+    let mut fixture = Fixture::new();
+    let head = fit(&mut fixture, 7);
+    let path = hand_over(&fixture, 7, &head, true);
+    fixture.forge.details.get_mut(&7).unwrap()["base"]["ref"] = Value::Null;
+    let tick = fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(refusals(&tick, 7), ["unreadable"]);
+    assert!(!path.exists());
+}
+
+#[test]
+fn an_ordinary_send_keeps_its_refusal_time_across_a_keeper_outage() {
+    let mut fixture = Fixture::new();
+    fit(&mut fixture, 7);
+    fixture.run(true).unwrap();
+    fixture.now += 30;
+    let first = fixture.run(true).unwrap();
+    assert_eq!(refusals(&first, 7), ["queued-before"]);
+    fixture.keeper_away = true;
+    fixture.now += 30;
+    let interrupted = fixture.run(true).unwrap();
+    assert_eq!(interrupted["pulls"], json!([]));
+    fixture.keeper_away = false;
+    fixture.now += 30;
+    let recovered = fixture.run(true).unwrap();
+    assert_eq!(
+        recovered["pulls"][0]["refusal_since"]["queued-before"],
+        first["pulls"][0]["refusal_since"]["queued-before"],
+    );
+    assert_eq!(fixture.calls.len(), 1);
 }
 
 #[test]

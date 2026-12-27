@@ -74,16 +74,20 @@ fn a_writer_trailer_cannot_hide_a_second_author_in_brackets() {
     let repo = dir.path();
     git(repo, &["init", "-q", "-b", "main"]);
     commit(repo, "base.txt", "base");
-    let base = git(repo, &["rev-parse", "HEAD"]);
-    commit(
-        repo,
-        "a.txt",
-        "edit\n\nWriter: gpt-6.2 (edits by cohere command r)",
-    );
-    let head = git(repo, &["rev-parse", "HEAD"]);
-    assert!(writer_families(repo, &base, &head, &[], &python)
-        .unwrap_err()
-        .contains("malformed Writer trailer"));
+    for (index, trailer) in [
+        "Writer: gpt-6.2 (edits by cohere command r)",
+        "Writer: gpt-6.2\n  edits by cohere command r",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let parent = git(repo, &["rev-parse", "HEAD"]);
+        commit(repo, &format!("{index}.txt"), &format!("edit\n\n{trailer}"));
+        let head = git(repo, &["rev-parse", "HEAD"]);
+        assert!(writer_families(repo, &parent, &head, &[], &python)
+            .unwrap_err()
+            .contains("malformed Writer trailer"));
+    }
 }
 
 #[test]

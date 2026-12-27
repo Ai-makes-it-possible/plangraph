@@ -81,7 +81,7 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
         &mut unread,
         ctx.home,
         "run-records",
-        votes::read(&ctx.home.join(".local/state/plangraph"), ctx.slug),
+        votes::read(ctx.run_state, ctx.slug),
     );
     let order = source(&mut unread, ctx.home, "order-file", pace::order(ctx.home));
     let answer = (world.main)();

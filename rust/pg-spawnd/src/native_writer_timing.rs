@@ -33,10 +33,21 @@ pub(crate) fn execute_turn(
     loop {
         let actual = execute_one_turn(driver, record, session.as_deref(), &prompt)?;
         let Some(refusal) = driver.language_refusal().map_err(|error| (6, error))? else {
+            if record["batch_turn_intent"].is_object() {
+                record["batch_turn_intent"]["completed_session"] = json!(actual);
+                driver.save(record).map_err(|error| (6, error))?;
+            }
             return Ok(actual);
         };
         prompt = python_port_prompt(driver, record, &refusal)?;
         record["resumes"] = json!(record["resumes"].as_u64().unwrap_or(0) + 1);
+        if record["batch_turn_intent"].is_object() {
+            record["batch_turn_intent"]["follow_up"] = json!(prompt);
+            record["batch_turn_intent"]["follow_up_turn"] =
+                json!(record["writer_turns"].as_array().map_or(0, Vec::len));
+            record["batch_turn_intent"]["session"] = json!(actual);
+            driver.save(record).map_err(|error| (6, error))?;
+        }
         session = Some(actual);
     }
 }
@@ -83,6 +94,9 @@ fn execute_one_turn(
         .ok_or((6, "invalid writer turn history".into()))?;
     let index = turns.len();
     turns.push(json!({"started": chrono::Utc::now().to_rfc3339()}));
+    if record["batch_turn_intent"].is_object() {
+        record["batch_turn_intent"]["writer_turn"] = json!(index);
+    }
     let prior_head = record["final_head"]
         .as_str()
         .or_else(|| record["base_sha"].as_str())
@@ -107,6 +121,9 @@ fn execute_one_turn(
         }
     }
     record["writer_turns"][index]["ended"] = json!(chrono::Utc::now().to_rfc3339());
+    if record["batch_turn_intent"].is_object() {
+        record["writer_turns"][index]["guard_passed"] = json!(result.is_ok());
+    }
     if let (None, Ok(session_id)) = (session, &result) {
         record["session_id"] = json!(session_id);
         record["resumes"] = json!(0);

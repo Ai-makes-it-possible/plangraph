@@ -1,4 +1,4 @@
-use super::tests::{args, fixture, git, host, node, services, ITEMS};
+use super::tests::{args, fixture, git, host, node, seed_write_admission, services, ITEMS};
 use super::*;
 use crate::native_writer_host::test_seam;
 use pg_worker_core::{
@@ -69,7 +69,7 @@ fn try_publication(refuse: bool, lose_claim: Option<&str>) {
     }
     fs::create_dir_all(run.join("cargo")).unwrap();
     let record = json!({
-        "run_id":"run-fixture","run_kind":"native-codex","host":"fixture","status":"running",
+        "run_id":"run-fixture","run_kind":"native-codex","role":"implement","host":"fixture","status":"running",
         "repo":repo,"cwd":repo,"review_dir":run.join("reviews"),
         "tool_path":format!("{}:/usr/bin:/bin", tools.display()),
         "base_ref":"refs/heads/main",
@@ -80,6 +80,9 @@ fn try_publication(refuse: bool, lose_claim: Option<&str>) {
     let items: Vec<String> = ITEMS.map(str::to_owned).into();
     let _stand_ins = test_seam::install(Some(node("turn_stand_in")));
     let mut services = services(root.path(), &run, &tools, &base);
+    if lose_claim.is_none() {
+        seed_write_admission(root.path(), &run, &base);
+    }
     if lose_claim.is_some() {
         use pg_worker_core::run::chain_record::{self, Admission, Common, Item, Receipt};
         services.claim_path = run.join("chain/admission.json");

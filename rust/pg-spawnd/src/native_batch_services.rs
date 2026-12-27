@@ -352,22 +352,6 @@ impl Services {
         self.verify(items, &grants)
     }
 
-    /// Use the saved Keeper claim epochs as roster revisions for manually admitted work.
-    pub(super) fn receipt_items(
-        &self,
-    ) -> Result<Vec<pg_worker_core::run::chain_record::Item>, String> {
-        let Some(ClaimRecord::Held { grants }) = self.read_claim()? else {
-            return Err("saved batch claim unavailable".into());
-        };
-        Ok(grants
-            .into_iter()
-            .map(|grant| pg_worker_core::run::chain_record::Item {
-                key: grant.key,
-                revision: grant.epoch.to_string(),
-            })
-            .collect())
-    }
-
     pub(super) fn verify(&self, items: &[String], grants: &[Grant]) -> Result<(), String> {
         if self.renewed_grants(items, grants)?.len() == grants.len() {
             Ok(())

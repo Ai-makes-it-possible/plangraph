@@ -23,7 +23,6 @@ impl Actions {
         stamp: &str,
     ) -> Result<ReviewAttempt, String> {
         self.clean_head(Some(head))?;
-        self.stamp(head, Some(stamp))?;
         let repos = crate::prompt::repos();
         let registered =
             crate::checked_run_result::repository_in(&Value::Null, &self.host.repo, &repos)
@@ -38,28 +37,9 @@ impl Actions {
         let attempt = self
             .review_attempt_id
             .ok_or("batch review has no step attempt")?;
-        self.renew()?;
         let state = self.host.state.clone();
-        let run = &self.host.run_id;
-        let write = chain_record::read_bound::<Write>(&state, run, None)
-            .map_err(|error| error.to_string())?
-            .filter(|row| {
-                row.common.state == "checked"
-                    && row.common.repository == self.services.repo
-                    && row
-                        .common
-                        .items
-                        .iter()
-                        .map(|item| &item.key)
-                        .eq(&self.items)
-                    && row.detail.head == head
-                    && row.detail.basis == self.record["review_base"]
-                    && row.detail.basis["diff_base"] == self.services.base
-                    && row.detail.check_stamp == stamp
-                    && !row.detail.saved_step.is_empty()
-            })
-            .ok_or("review requires write.json for the admitted head and check stamp")?;
-        let previous = chain_record::read_bound::<Vote>(&state, run, None)
+        let run = self.host.run_id.clone();
+        let previous = chain_record::read_bound::<Vote>(&state, &run, None)
             .map_err(|error| error.to_string())?;
         let stale = previous.as_ref().is_some_and(|row| {
             row.detail.head == head
@@ -70,6 +50,40 @@ impl Actions {
                     .as_deref()
                     .is_some_and(|reason| reason.starts_with("base_stale:"))
         });
+        let mut write = chain_record::read_bound::<Write>(&state, &run, None)
+            .map_err(|error| error.to_string())?;
+        if write.as_ref().is_some_and(|row| {
+            row.common.repository != self.services.repo
+                || !row
+                    .common
+                    .items
+                    .iter()
+                    .map(|item| &item.key)
+                    .eq(&self.items)
+                || row.detail.head != head
+        }) {
+            return Err(
+                "write receipt differs from the admitted repository, roster or head".into(),
+            );
+        }
+        let renew = self.renew();
+        let refresh = stale
+            || write
+                .as_ref()
+                .is_none_or(|row| row.common.state == "check_failed");
+        let refreshed = if renew.is_ok() && refresh {
+            let result = self.fast_checks(head);
+            write = chain_record::read_bound::<Write>(&state, &run, None)
+                .map_err(|error| error.to_string())?;
+            result.map(|_| ())
+        } else {
+            renew
+        };
+        let write = write.ok_or_else(|| {
+            refreshed.as_ref().err().cloned().unwrap_or_else(|| {
+                "review requires write.json for the admitted head and check stamp".into()
+            })
+        })?;
         let python_src = self.host.python_src.clone();
         let trusted_python = || python_command(python_src.as_deref());
         let families = writer_families(
@@ -81,12 +95,25 @@ impl Actions {
         )?;
         self.record["item_keys"] = json!(self.items);
         self.host.save(&self.record)?;
-        let mut result = match stale.then(|| self.fast_checks(head)).transpose() {
+        let mut result = match refreshed {
+            Err(reason) if keeper_unavailable(&reason) => {
+                json!({"head":head,"status":"deferred_to_batch_seat","reason":reason})
+            }
             Err(reason) if reason == "native review basis differs from the active batch" => {
                 json!({"head":head,"status":"base_stale","reason":"base_stale: review basis is still moving"})
             }
             Err(reason) => return Err(reason),
-            Ok(_) => {
+            Ok(()) => {
+                if write.common.state != "checked"
+                    || write.detail.basis != self.record["review_base"]
+                    || write.detail.basis["diff_base"] != self.services.base
+                    || write.detail.check_stamp != stamp
+                    || write.detail.saved_step.is_empty()
+                {
+                    return Err(
+                        "review requires write.json for the admitted head and check stamp".into(),
+                    );
+                }
                 self.stamp(head, Some(stamp))?;
                 self.host.review_run_with_families(
                     head,
@@ -118,6 +145,11 @@ impl Actions {
         };
         let waiting = match result["status"].as_str() {
             Some("base_stale" | "review_running" | "deferred_to_batch_seat") => {
+                if result["status"] == "base_stale" {
+                    if let Some(pending) = pending {
+                        late_review::settle_batch(pending, None)?;
+                    }
+                }
                 let reason = result["reason"]
                     .as_str()
                     .unwrap_or("no eligible review seat");
@@ -138,6 +170,7 @@ impl Actions {
                     .and_then(|deadline| {
                         chrono::DateTime::from_timestamp_millis((deadline * 1000.0).ceil() as i64)
                     })
+                    .filter(|deadline| *deadline > now)
                     .map_or(next_try, |deadline| next_try.min(deadline));
                 vote.detail.waiting.push(WaitingSeat {
                     seat: seat.into(),
@@ -188,7 +221,7 @@ impl Actions {
         }
     }
 
-    /// Read the saved polling time only for a dispatched review with no answer yet.
+    /// Read the next poll for any review wait that still owns this head.
     pub(super) fn batch_review_retry_at(
         &self,
         head: &str,
@@ -201,9 +234,9 @@ impl Actions {
                 row.detail
                     .waiting
                     .into_iter()
-                    .find(|wait| wait.reason.starts_with("review_running:"))
-            })
-            .map(|wait| wait.next_try))
+                    .map(|wait| wait.next_try)
+                    .min()
+            }))
     }
 
     /// Preserve the acceptance for its original basis before refreshing the head's checks.
@@ -232,6 +265,12 @@ impl Actions {
         }
         Ok(())
     }
+}
+
+pub(super) fn keeper_unavailable(reason: &str) -> bool {
+    reason.starts_with("keeper unreachable")
+        || reason.starts_with("keeper request ")
+        || reason.starts_with("keeper returned invalid JSON")
 }
 
 /// Convert a completed attempt to a vote only when all its seats and verdict agree.
@@ -263,13 +302,38 @@ fn decision(
         return Err("native review did not return a run receipt".into());
     }
     let rows = seat_rows(result);
-    vote.detail.seats = seats(rows, base, &vote.detail.head, count, python)?;
+    let partial_high = state == "request_changes"
+        && rows.iter().any(|row| {
+            row["verdict"] == "REQUEST_CHANGES"
+                && row["text"]
+                    .as_str()
+                    .is_some_and(|text| high_findings(text) > 0)
+        });
+    vote.detail.seats = if partial_high && rows.len() == count {
+        rows.iter()
+            .filter(|row| matches!(row["verdict"].as_str(), Some("ACCEPT" | "REQUEST_CHANGES")))
+            .map(|row| {
+                seats(
+                    std::slice::from_ref(row),
+                    base,
+                    &vote.detail.head,
+                    1,
+                    python,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
+            .collect()
+    } else {
+        seats(rows, base, &vote.detail.head, count, python)?
+    };
     vote.detail.witnesses = vote
         .detail
         .seats
         .iter()
-        .zip(rows)
-        .filter_map(|(seat, row)| {
+        .filter_map(|seat| {
+            let row = rows.iter().find(|row| row["run_id"] == seat.run_id)?;
             Witness::from_source(&row["serving_witness"]).map(|kind| (seat.run_id.clone(), kind))
         })
         .collect();
@@ -383,5 +447,29 @@ mod tests {
         assert_eq!(vote[0].high, 1);
         result["served_model"] = json!("gpt-6.2-sol");
         assert!(seats(seat_rows(&result), &base, &head, 1, &python).is_err());
+    }
+
+    #[test]
+    fn a_second_seat_without_a_verdict_cannot_erase_an_independent_high() {
+        let head = "a".repeat(40);
+        let base = "b".repeat(40);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let python = || python_command(Some(&root));
+        let mut vote: Receipt<Vote> = serde_json::from_value(json!({
+            "schema":1,"batch_id":"fixture","writer_run_id":"run-writer","repository":"demo/repo",
+            "items":[{"key":"demo:ONE","revision":"r1"}],"attempt":1,
+            "time":chrono::Utc::now(),"state":"waiting","head":head,
+            "basis":{"head":head,"base":base},"writer_families":["openai"],"seats":[],"waiting":[]
+        }))
+        .unwrap();
+        let high = json!({"head":head,"host":"fixture","run_id":"run-review",
+            "served_family":"anthropic","served_model":"claude-sonnet-5-6","serving_witness":"native_harness",
+            "verdict":"REQUEST_CHANGES","text":"HIGH: fixture.txt:1 - gate is skipped\nVERDICT: REQUEST_CHANGES"});
+        let paired = json!({"run_id":"run-review","verdict":"REQUEST_CHANGES","text":high["text"],
+            "seats":[high,{"head":head,"run_id":"run-no-answer","verdict":"no_verdict"}]});
+        decision(&mut vote, &paired, &base, 2, &python).unwrap();
+        assert_eq!(vote.common.state, "request_changes");
+        assert_eq!(vote.detail.seats.len(), 1);
+        assert_eq!(vote.detail.seats[0].high, 1);
     }
 }

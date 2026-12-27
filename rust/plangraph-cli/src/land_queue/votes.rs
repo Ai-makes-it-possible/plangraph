@@ -1,12 +1,7 @@
 //! The review records of this computer and what they say about one head.
 use super::judge::{sentences, Votes};
 pub(super) use pg_worker_core::review_text::names_high;
-use pg_worker_core::{
-    landing_vote,
-    review_split::SeatVerdict,
-    review_text,
-    run::{chain_record, review_signal},
-};
+use pg_worker_core::{landing_vote, review_split::SeatVerdict, review_text, run::chain_record};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -56,29 +51,26 @@ impl Records {
 /// The seat of a record. `None` for another role, an unfinished run, a shadow review, a copy of
 /// another host's run and a run without a witnessed family: the declared leg never stands in.
 fn review(record: &Value) -> Option<Review> {
-    if record["role"] != "review"
-        || !review_text::completed_seat(record)
-        || record["review_shadow_for"].is_string()
-        || review_signal::is_origin_copy(record)
-        || chain_record::is_batch_seat(record)
-    {
-        return None;
-    }
-    let family = review_text::stated_identity(&record["served_family"])?;
-    let answer = review_text::record_answer(record).unwrap_or_default();
     let head = record["head_sha"].as_str()?;
+    let family = landing_vote::completed_family(record, head)?;
+    let answer = review_text::record_answer(record).unwrap_or_default();
     let verdict = landing_vote::valid_answer(&answer, head)
         .then(|| review_text::completed_seat_verdict(record, &answer))
         .flatten()
         .map(|d| d.verdict());
     let has_findings = !crate::review::part_report::findings(record).is_empty();
-    let passed = verdict == Some(SeatVerdict::Pass);
     let high = names_high(&answer);
+    let batch = chain_record::is_batch_seat(record);
+    if batch && !high {
+        return None;
+    }
+    let passed = !batch && verdict == Some(SeatVerdict::Pass);
     Some(Review {
         family: family.to_owned(),
         part: record["review_group"].is_object(),
         passed,
-        decided: passed || verdict == Some(SeatVerdict::RequestChanges) && (high || has_findings),
+        decided: passed
+            || !batch && verdict == Some(SeatVerdict::RequestChanges) && (high || has_findings),
         high,
         answer,
     })
@@ -126,14 +118,15 @@ pub(super) fn read(state: &Path, repository: &str) -> Result<Records, String> {
                     }
                     match chain_record::review_vote(state, &record) {
                         Ok(Some(row)) if row.common.repository.eq_ignore_ascii_case(repository) => {
-                            let votes = records.reviews.entry(row.detail.head).or_default();
-                            votes.extend(row.detail.seats.into_iter().map(|seat| Review {
-                                family: seat.served_family,
+                            let votes = records.reviews.entry(row.detail.head.clone()).or_default();
+                            votes.extend(row.detail.seats.iter().map(|seat| Review {
+                                family: seat.served_family.clone(),
                                 part: false,
                                 passed: seat.verdict == "ACCEPT",
-                                decided: row.common.state == "accepted",
+                                decided: row.common.state == "accepted"
+                                    && row.detail.counting_witness(seat, true).is_some(),
                                 high: seat.high != 0,
-                                answer: seat.guarded_paths,
+                                answer: seat.guarded_paths.clone(),
                             }));
                         }
                         Ok(_) => {}

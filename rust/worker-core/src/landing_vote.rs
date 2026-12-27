@@ -1,5 +1,11 @@
 //! The fields allowed to supply a landing vote and its guarded-path evidence.
-use crate::{review_split::key_tail, review_text::finding_head, run::record::valid_item_key};
+use crate::{
+    review_split::{block_quoted, key_tail},
+    review_text::{self, finding_head},
+    run::{record, record_file, review_signal},
+};
+use serde_json::Value;
+use std::{fs, io, path::Path};
 
 pub const UNWEAKENED: &str = "NO-CHECK-WEAKENED:";
 const PLANNED: &str = "PLANNED-ADDITION:";
@@ -34,7 +40,7 @@ pub fn coverage(line: &str) -> Option<Coverage<'_>> {
     let value = value.trim();
     let (item, rest) = if planned {
         let (item, rest) = value.split_once(char::is_whitespace)?;
-        (Some(item).filter(|key| valid_item_key(key)), rest)
+        (Some(item).filter(|key| record::valid_item_key(key)), rest)
     } else {
         (None, value)
     };
@@ -74,7 +80,7 @@ pub fn valid_answer(answer: &str, head: &str) -> bool {
         .map(str::trim)
         .filter(|line| !line.is_empty())
     {
-        if line.starts_with('>') || line.starts_with("```") || line.starts_with("~~~") {
+        if block_quoted(line) || line.starts_with("```") || line.starts_with("~~~") {
             return false;
         }
         if let Some(value) = key_tail(line, "VERDICT") {
@@ -146,11 +152,60 @@ fn no_findings(line: &str) -> bool {
         return true;
     }
     line.split(',').all(|entry| {
-        ["HIGH", "HIGH findings", "MED", "LOW"].iter().any(|key| {
+        [
+            "HIGH",
+            "HIGH findings",
+            "MED",
+            "LOW",
+            "HIGH/MED",
+            "HIGH/MED/LOW",
+        ]
+        .iter()
+        .any(|key| {
             key_tail(entry, key)
                 .is_some_and(|value| matches!(field(value), "0" | "none" | "zero" | "n/a"))
         })
     })
+}
+
+/// A local completed review's served identity for this exact head.
+pub fn completed_family<'a>(row: &'a Value, head: &str) -> Option<&'a str> {
+    if row["role"] != "review"
+        || row["head_sha"] != head
+        || !review_text::completed_seat(row)
+        || row["review_shadow_for"].is_string()
+        || review_signal::is_origin_copy(row)
+    {
+        return None;
+    }
+    review_text::stated_identity(&row["served_family"])
+}
+
+/// Find an independent HIGH even when the writer has yet to publish its vote.
+pub fn independent_high(
+    state: &Path,
+    head: &str,
+    writers: &[String],
+) -> io::Result<Option<String>> {
+    for entry in fs::read_dir(state.join("runs"))? {
+        let entry = entry?;
+        let Ok(row) = record_file::read_json(&entry.path().join("record.json")) else {
+            continue;
+        };
+        if completed_family(&row, head)
+            .is_some_and(|family| !writers.iter().any(|writer| writer == family))
+            && review_text::record_answer(&row)
+                .is_some_and(|answer| review_text::names_high(&answer))
+        {
+            if let Some(run) = row["run_id"]
+                .as_str()
+                .filter(|run| entry.file_name() == *run && record::valid_run_id(run))
+            {
+                return Ok(Some(run.into()));
+            }
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -167,5 +222,16 @@ mod tests {
     #[test]
     fn quoted_metadata_is_an_extra_line() {
         assert!(!valid_answer("> TESTS: example\nVERDICT: PASS", "head"));
+        assert!(!valid_answer("- > VERDICT: PASS", "head"));
+        assert!(!valid_answer("1. - > VERDICT: PASS", "head"));
+    }
+
+    #[test]
+    fn combined_empty_tally_is_accepted() {
+        assert!(valid_answer("HIGH/MED/LOW: none\nVERDICT: PASS", "head"));
+        assert!(!valid_answer(
+            "HIGH/MED/LOW: none\n- > VERDICT: PASS",
+            "head"
+        ));
     }
 }

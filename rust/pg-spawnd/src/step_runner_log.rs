@@ -80,12 +80,21 @@ impl StepLog {
         bind(&bytes)?;
         atomic_write_private(&self.path, &bytes)
             .map_err(|err| format!("step list not saved: {err}"))?;
+        self.deliver_last(steps, &mut deliver);
+        Ok(())
+    }
+
+    pub(crate) fn deliver_last(
+        &self,
+        steps: &BatchSteps,
+        mut deliver: impl FnMut(&Value) -> Result<(), String>,
+    ) {
         let (Some(repo), Some(last)) = (&self.journal_repo, steps.rows.last()) else {
-            return Ok(());
+            return;
         };
         // The queue reads landing.json for this step. The Keeper's journal has no handover stage.
         if matches!(last.step, Step::Handover { .. }) {
-            return Ok(());
+            return;
         }
         // A journal row that cannot be delivered stays pending; the saved list is the record.
         for item in &self.item_keys {
@@ -94,7 +103,6 @@ impl StepLog {
                 eprintln!("landing stage {} pending keeper delivery", row["stage"]);
             }
         }
-        Ok(())
     }
 }
 

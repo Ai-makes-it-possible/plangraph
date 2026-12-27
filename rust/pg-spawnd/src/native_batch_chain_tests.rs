@@ -417,56 +417,6 @@ fn native_batch_command_resumes_a_running_reviewer() {
     );
 }
 
-/// A verdict received after an observed timeout cannot decide the interrupted attempt.
-#[test]
-fn native_batch_command_retries_a_timed_out_review_after_restart() {
-    isolated_actions(
-        "native_batch_command_retries_a_timed_out_review_after_restart",
-        "pending-dead",
-        |actions, args| {
-            let state = actions.host.state.clone();
-            if std::env::var_os("PG_BATCH_CHAIN_RESUME").is_none() {
-                let intent = args.steps.with_file_name("batch-steps-intent.json");
-                run_command_with_clock(actions, &args, &mut || {
-                    if commands::read_record(&intent).is_ok_and(|row| row["step"] == "review") {
-                        // The action returned, and the runner has yet to save the row.
-                        std::process::exit(77);
-                    }
-                    chrono::Utc::now().timestamp_millis()
-                });
-                panic!("the review did not return its timeout");
-            }
-            run_command(actions, &args);
-            let rows = commands::read_record(&args.steps).unwrap();
-            let failed = &rows["rows"][4];
-            assert_eq!(failed["stage"]["attempt"], 1);
-            assert_eq!(failed["step"]["result"]["status"], "failed", "{failed}");
-            let reason = failed["step"]["result"]["reason"].as_str().unwrap();
-            assert!(
-                reason.contains("deadline") && reason.contains("run-accepted"),
-                "{failed}"
-            );
-            let retried = &rows["rows"][5];
-            assert_eq!(retried["stage"]["attempt"], 2);
-            assert_eq!(
-                retried["step"]["result"]["output"]["review"],
-                "run-refreshed"
-            );
-            assert_eq!(
-                fs::read_to_string(state.join("review-starts")).unwrap(),
-                "start\nstart\n"
-            );
-            let reviews = state.join("runs/run-fixture/reviews");
-            assert!(!fs::read_dir(reviews).unwrap().flatten().any(|entry| {
-                entry
-                    .file_name()
-                    .to_string_lossy()
-                    .ends_with(".run-accepted.txt")
-            }));
-        },
-    );
-}
-
 /// Drive the real command dispatcher and native Actions against fixture admission.
 fn run_command(actions: Actions, args: &pg_spawnd::batch_steps_cli::Args) -> Value {
     run_command_with_clock(actions, args, &mut || chrono::Utc::now().timestamp_millis())
@@ -722,6 +672,7 @@ fn isolated_actions(
             &["rev-parse", "refs/plangraph/native/run-fixture/base"],
         );
         let args = args(&run, &repo, &brief, &base);
+        seed_write_admission(&root, &run, &base);
         fs::create_dir_all(run.join("cargo")).unwrap();
         let record = json!({"run_id":"run-fixture","run_kind":"native-codex","host":"fixture",
             "status":"running","role":"implement","base_admitted":true,"base_sha":base,
@@ -820,11 +771,29 @@ exec "$PG_BATCH_REVIEW_TEST" --exact "$PG_BATCH_REVIEW_NODE" --nocapture
             Some(libc::SIGKILL),
             "first command exited before restart"
         );
+        // Restore the crash boundary before the saved wait cleared its step intent.
+        let intent = root.join("runs/run-fixture/batch-steps-intent.json");
+        crate::late_review::save_pending(
+            &intent,
+            &json!({"step":"review","step_index":4,"attempt":1}),
+        )
+        .unwrap();
         complete_review(root, "run-accepted");
         command.env("PG_BATCH_CHAIN_RESUME", "1");
     }
     if case == "pending-dead" {
-        let output = command.output().unwrap();
+        let child = command
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        assert!(wait_for_saved_review(root), "review wait was never saved");
+        let seat = root.join("runs/run-accepted/record.json");
+        let mut row = commands::read_record(&seat).unwrap();
+        row["status"] = json!("completed");
+        row["ended"] = json!(row["expected_end"].as_f64().unwrap() + 1.0);
+        crate::late_review::save_pending(&seat, &row).unwrap();
+        let output = child.wait_with_output().unwrap();
         assert_eq!(
             output.status.code(),
             Some(77),
@@ -836,7 +805,6 @@ exec "$PG_BATCH_REVIEW_TEST" --exact "$PG_BATCH_REVIEW_NODE" --nocapture
         let intent = commands::read_record(&run.join("batch-steps-intent.json")).unwrap();
         assert_eq!(intent["step"], "review");
         assert_eq!(intent["attempt"], 1);
-        complete_review(root, "run-accepted");
         command.env("PG_BATCH_CHAIN_RESUME", "1");
     }
     let output = command.output().unwrap();

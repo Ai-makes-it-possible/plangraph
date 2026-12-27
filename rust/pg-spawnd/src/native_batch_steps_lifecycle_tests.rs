@@ -378,7 +378,10 @@ fn native_batch_write_recovers_after_receipt_publication_fails() {
     let _stand_in = crate::native_writer_host::test_seam::install(Some(node("turn_stand_in")));
     let mut actions = open(record);
     actions.claim(&args.items).unwrap();
+    seed_write_admission(root.path(), &run, &base);
     let chain = run.join("chain");
+    let parked = run.join("parked-chain");
+    fs::rename(&chain, &parked).unwrap();
     fs::write(&chain, "").unwrap();
     let error = actions
         .write(repo.to_str().unwrap(), "fixture")
@@ -386,7 +389,8 @@ fn native_batch_write_recovers_after_receipt_publication_fails() {
     assert!(error.contains("chain path is not a directory"), "{error}");
     let saved = git(&repo, &["rev-parse", "HEAD"]);
     assert_ne!(saved, base);
-    fs::remove_file(chain).unwrap();
+    fs::remove_file(&chain).unwrap();
+    fs::rename(parked, chain).unwrap();
     let mut reopened = open(commands::read_record(&run.join("record.json")).unwrap());
     reopened.claim(&args.items).unwrap();
     let written = reopened.write(repo.to_str().unwrap(), "fixture").unwrap();
@@ -450,6 +454,12 @@ fn a_stop_after_writer_completion_reuses_the_original_turn() {
     );
     let _stand_in = crate::native_writer_host::test_seam::install(Some(node("turn_stand_in")));
     actions.claim(&args.items).unwrap();
+    seed_write_admission(root.path(), &run, &base);
+
+    let refused = actions.write(repo.to_str().unwrap(), "").unwrap_err();
+    assert!(refused.contains("no saved gate outcome"), "{refused}");
+    actions.record["writer_turns"] = json!([{"guard_passed":true}]);
+    actions.record["batch_turn_intent"]["writer_turn"] = json!(0);
 
     let written = actions.write(repo.to_str().unwrap(), "").unwrap();
     assert_eq!(written.head, head);

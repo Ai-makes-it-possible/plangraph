@@ -123,14 +123,23 @@ esac
             "#!/bin/sh\nwhile read -r old new ref; do\n  if [ \"$ref\" = refs/heads/{BRANCH} ]; then printf '%s\\n' \"$new\" >> {home}/lane-pushes; fi\ndone\n"
         ));
         write_private_executable(site.tools.join("plangraph"), format!(
-            "#!/bin/sh\nif [ \"$1 $2\" = 'landing journal' ]; then\n  row=$(cat)\n  case \"$row\" in *'\"stage\":\"push\"'*) printf '%s\\n' \"$PPID $$\" > {home}/saving-push; while [ -d {home} ] && [ ! -e {home}/continue-saving ]; do sleep 0.02; done;; esac\n  exit 0\nfi\n{}",
+            "#!/bin/bash\nif [ \"$1 $2\" = 'batch admit' ]; then\n  printf 'admit\\n' >> {home}/admission-order\n  shift 2\n  exec 4< <(printf '%s\\0' \"$@\")\n  FIXTURE_BATCH_ADMIT=1 exec {exe} --exact landing_restart::admit_process --nocapture >/dev/null\nfi\nif [ \"$1 $2\" = 'landing journal' ]; then\n  row=$(cat)\n  case \"$row\" in *'\"stage\":\"push\"'*) printf '%s\\n' \"$PPID $$\" > {home}/saving-push; while [ -d {home} ] && [ ! -e {home}/continue-saving ]; do sleep 0.02; done;; esac\n  exit 0\nfi\n{}",
             include_str!("../fixtures/fake-plangraph-fast-checks.txt")
+            ,exe = shlex::try_quote(std::env::current_exe().unwrap().to_str().unwrap()).unwrap()
         ));
         site
     }
 
     fn home(&self) -> &Path {
         &self.home
+    }
+
+    fn card(&self) -> Value {
+        let base = self.git(&self.repo, &["rev-parse", "HEAD"]);
+        json!({"run_kind":"native-codex","repo":self.repo,"work_mode":"batch",
+            "item_keys":[ITEM],"batch_id":"restart","batch_reason":"fix-round: exercise restart recovery",
+            "push_ref":format!("refs/heads/{BRANCH}"),
+            "batch_steps":{"batch_key":"restart","repo":"demo/repo","origin":ORIGIN,"base":base}})
     }
 
     fn install_release(&self) {
@@ -251,13 +260,102 @@ esac
 }
 
 #[test]
+fn restart_fixture_card_passes_real_batch_admission() {
+    let site = Site::new();
+    let mut child = site
+        .command(site.tools.join("plangraph"))
+        .args(["batch", "admit", "--repo"])
+        .arg(&site.repo)
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(site.card().to_string().as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn placed_launch_refusals_reach_requeue() {
+    for sandbox_refusal in [true, false] {
+        let site = Site::new();
+        let spawnd = site.tools.join("pg-spawnd");
+        fs::remove_file(&spawnd).unwrap();
+        let binary = shlex::try_quote(env!("CARGO_BIN_EXE_pg-spawnd")).unwrap();
+        write_private_executable(
+            &spawnd,
+            format!(
+                r#"#!/bin/sh
+home=${{0%/*}}/..
+case "$1 $2" in
+ 'native-tools --check-sandbox')
+    printf '%s\n' '{{"sandbox_ok":{sandbox_ok},"sandbox_error":"workspace fixture refused"}}'
+    exit 0;;
+ 'lane-admit --state')
+    cat >/dev/null
+    printf 'register\n' >> "$home/admission-order"
+    if [ ! -f "$home/place-lost" ]; then
+        touch "$home/place-lost"
+        printf 'no_writer_place: fixture\n' >&2
+        exit 3
+    fi
+    printf '%s\n' '{{"registration":[{{"run_id":"run-fixture","status":"running","base_admitted":true}},true]}}'
+    exit 0;;
+esac
+exec {binary} "$@"
+"#,
+                sandbox_ok = !sandbox_refusal
+            ),
+        );
+        let input = site.home().join("spawn-input");
+        fs::write(&input, format!("{}\n", json!({
+            "state":site.state,"card":site.card(),"prompt":"Fixture batch","role":"implement"
+        }))).unwrap();
+        let python = crate::test_python::command();
+        let output = pg_worker_core::host_command::capture_with_environment(
+            site.command(python.get_program())
+                .env("PLANGRAPH_ADMISSION_WAIT_S", "1")
+                .args(["-m", "plangraph.spawner.cli", "--supervise"])
+                .stdin(fs::File::open(input).unwrap()),
+            Duration::from_secs(20),
+        )
+        .unwrap_or_else(|error| {
+            let log = fs::read_to_string(site.home().join("admission-order")).unwrap_or_default();
+            panic!("sandbox_refusal={sandbox_refusal}, admission order {log:?}: {error}");
+        });
+        let record = String::from_utf8_lossy(&output.stdout);
+        let log = fs::read_to_string(site.home().join("admission-order")).unwrap_or_else(|_| {
+            panic!(
+                "sandbox_refusal={sandbox_refusal}, supervisor exited before admission: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+        });
+        if sandbox_refusal {
+            assert!(!output.status.success(), "{output:?}");
+            assert!(record.contains("sandbox_unavailable:"), "{output:?}");
+            assert_eq!(log, "admit\n");
+        } else {
+            assert!(output.status.success(), "{output:?}");
+            assert!(record.contains("run-fixture"), "{output:?}");
+            assert_eq!(log, "admit\nregister\nadmit\nregister\n");
+        }
+    }
+}
+
+#[test]
 fn one_card_reaches_the_merged_row_through_two_daemon_restarts() {
     let site = Site::new();
     let daemon = site.daemon();
-    let base = site.git(&site.repo, &["rev-parse", "HEAD"]);
-    let card = json!({"run_kind":"native-codex","repo":site.repo,"work_mode":"batch",
-        "item_keys":[ITEM],"batch_id":"restart","push_ref":format!("refs/heads/{BRANCH}"),
-        "batch_steps":{"batch_key":"restart","repo":"demo/repo","origin":ORIGIN,"base":base}});
+    let card = site.card();
     let mut spawn = site.command(env!("CARGO_BIN_EXE_plangraph-spawn"));
     let spawn = Process(
         spawn
@@ -385,6 +483,25 @@ fn queue_process() {
         plangraph_cli::land_queue::run(Path::new(&home), &env, &["tick".into()]),
         0
     );
+}
+
+#[test]
+fn admit_process() {
+    use std::os::fd::FromRawFd;
+    if std::env::var_os("FIXTURE_BATCH_ADMIT").is_none() {
+        return;
+    }
+    // The wrapper passes CLI arguments separately and leaves stdin as the submitted card.
+    let mut input = unsafe { fs::File::from_raw_fd(4) };
+    let mut args = String::new();
+    input.read_to_string(&mut args).unwrap();
+    let args = args
+        .trim_end_matches('\0')
+        .split('\0')
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let env = std::env::vars().collect();
+    std::process::exit(plangraph_cli::feeder::admit_batch(&env, &args));
 }
 
 #[test]

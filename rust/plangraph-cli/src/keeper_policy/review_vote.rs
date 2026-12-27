@@ -1,8 +1,5 @@
 //! Read a cited exact-head chain vote for the Keeper's spawner evidence adapter.
-use pg_worker_core::run::{
-    chain_record::{self, Witness},
-    record, record_file,
-};
+use pg_worker_core::run::{chain_record, record, record_file};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -81,38 +78,68 @@ impl Request {
             if writer["run_id"] != parent.unwrap_or(id) {
                 return Err(io::Error::other("writer run id mismatch"));
             }
-            let Some(row) = chain_record::review_vote(state, writer)? else {
-                // A raw batch seat still requires its writer's vote. A writer
-                // citation alone is also used for runs that never reach a vote.
-                found |= batch_seat;
-                continue;
-            };
-            found = true;
-            let head = row.detail.head;
-            if self.head != head
-                && !self
-                    .head
-                    .as_array()
-                    .is_some_and(|heads| heads.contains(&json!(head)))
+            if !batch_seat
+                && parent.is_none()
+                && (self.seat_only
+                    || writer["final_head"]
+                        .as_str()
+                        .or(writer["head_sha"].as_str())
+                        .is_some_and(|head| !self.names_head(head)))
             {
                 continue;
             }
-            if row.common.state == "accepted"
-                && row.common.items.iter().any(|item| item.key == self.key)
+            let Some(row) = chain_record::review_vote(state, writer)? else {
+                // A raw batch seat still requires its writer's vote. A writer
+                // citation alone is also used for runs that never reach a vote.
+                if parent.is_some() {
+                    return Err(io::Error::other("no bound vote for the cited batch seat"));
+                }
+                continue;
+            };
+            let head = &row.detail.head;
+            if self.names_head(head)
+                && (row.detail.seats.iter().any(|seat| seat.high > 0)
+                    || pg_worker_core::landing_vote::independent_high(
+                        state,
+                        head,
+                        &row.detail.writer_families,
+                    )?
+                    .is_some())
             {
-                for seat in row.detail.seats {
-                    let Some(kind) = row.detail.witnesses.get(&seat.run_id) else {
+                return Err(io::Error::other(
+                    "a completed independent review names a HIGH on this head",
+                ));
+            }
+            let applicable = self.names_head(head)
+                && row.common.state == "accepted"
+                && row.common.items.iter().any(|item| item.key == self.key);
+            if !applicable {
+                if parent.is_some() {
+                    return Err(io::Error::other(
+                        "cited batch review has no accepted vote for this item and head",
+                    ));
+                }
+                continue;
+            }
+            let mut eligible = false;
+            for seat in &row.detail.seats {
+                if let Some(kind) = row.detail.counting_witness(seat, self.allow_cli_reported) {
+                    if parent.is_some_and(|_| seat.run_id != *id) {
                         continue;
-                    };
-                    if parent.map_or(!self.seat_only, |_| seat.run_id == *id)
-                        && (self.allow_cli_reported || *kind == Witness::Witnessed)
-                        && seen.insert(seat.run_id.clone())
-                    {
+                    }
+                    eligible = true;
+                    if seen.insert(seat.run_id.clone()) {
                         seats.push(json!({"model":seat.served_model,"verdict":"pass",
                             "run_id":seat.run_id,"head":head,"witness_kind":kind}));
                     }
                 }
             }
+            if parent.is_some() && !eligible {
+                return Err(io::Error::other(
+                    "cited batch seat has no eligible serving witness",
+                ));
+            }
+            found |= eligible;
         }
         if !found {
             return Ok(Value::Null);
@@ -121,6 +148,14 @@ impl Request {
             return Err(io::Error::other("no eligible seat for this item and head"));
         }
         Ok(json!(seats))
+    }
+
+    fn names_head(&self, head: &str) -> bool {
+        self.head == head
+            || self
+                .head
+                .as_array()
+                .is_some_and(|heads| heads.iter().any(|value| value == head))
     }
 
     /// Bind a sole Keeper review candidate to its citation before following its writer link.

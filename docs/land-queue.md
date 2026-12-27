@@ -42,6 +42,11 @@ ahead. A head is queued when none of these refusals holds; a pull request lists 
 | `queue-full` | It changes code and 3 code pull requests are already queued. A pull request of specifications and changelogs only is not capped. |
 | `pace` | It would be the third code entry and no queued merge run [leaves room](#order-and-pace). |
 | `queued-before` | An enqueue of this head may have reached GitHub and it is not in the queue. |
+
+The tick reads handovers and review records from the resolved spawner state.
+An exact head previously observed in the queue keeps its send receipt even
+when GitHub has yet to create a merge group. If Keeper is unavailable, the
+tick preserves the first observation of a continuing `queued-before` refusal.
 | `deploy` | The deployment guard of [`queue-admit`](landing-train.md#queue-a-reviewed-pull-request) refuses the tip of `main`. It is asked only for a head without another refusal. |
 | `unreadable` | The commits, paths, reviews or checks of this one pull request cannot be read; the others go on. |
 

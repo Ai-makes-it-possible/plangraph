@@ -137,6 +137,7 @@ fn step_with_modes(
     let python = || std::process::Command::new("false");
     let ctx = Ctx {
         home,
+        run_state: &home.join(".local/state/plangraph"),
         repo: home,
         slug: SLUG,
         act,
@@ -353,5 +354,37 @@ fn the_stop_switch_is_separate() {
     result.unwrap();
     assert!(waited > 0);
     assert!(rows.iter().any(|row| row["outcome"] == "stopped"));
+    assert!(!forge.cancelled.is_empty());
+
+    let home = tempfile::tempdir().unwrap();
+    let mut forge = thrown_away();
+    let ctx = Ctx {
+        home: home.path(),
+        run_state: home.path(),
+        repo: home.path(),
+        slug: SLUG,
+        act: true,
+        selection: super::handover::Selection::Invalid,
+        stops_act: true,
+        now: 1_798_200_000,
+        python: &|| std::process::Command::new("false"),
+        unread: Vec::new(),
+    };
+    let tick = super::tick(
+        &ctx,
+        &mut super::World {
+            gh: &mut forge,
+            main: &mut || panic!("queue judgement is disabled for an invalid admission scope"),
+            items: &mut || panic!("queue judgement is disabled for an invalid admission scope"),
+            admit: &mut |_, _| panic!("the invalid admission scope cannot queue a head"),
+            wait: &|_| {},
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        tick["unreadable"],
+        json!([super::handover::INVALID_SELECTION])
+    );
     assert!(!forge.cancelled.is_empty());
 }

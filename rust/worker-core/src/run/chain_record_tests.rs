@@ -89,8 +89,5 @@ fn a_legacy_chain_vote_keeps_its_receipt_format() {
     );
     let writer = serde_json::json!({"run_id":"run-fixture","role":"implement",
         "host":"fixture","origin_receipt":true,"final_head":head});
-    assert!(review_vote(target.path(), &writer)
-        .unwrap_err()
-        .to_string()
-        .contains("no writer-family binding"));
+    assert!(review_vote(target.path(), &writer).unwrap().is_none());
 }

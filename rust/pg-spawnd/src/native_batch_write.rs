@@ -1,6 +1,6 @@
 //! Publish the saved writer head and its checks in the writer's run chain.
 use super::{native_writer, Actions, Driver, Fix};
-use pg_worker_core::run::chain_record::{self, Admission, Common, Receipt, Write};
+use pg_worker_core::run::chain_record::{self, Admission, Receipt, Write};
 use serde_json::{json, Value};
 
 impl Actions {
@@ -17,13 +17,37 @@ impl Actions {
         session: Option<&str>,
         prompt: &str,
     ) -> Result<(String, String), String> {
+        if let Some(failure) = self.record["gitconfig_gate_failure"].as_str() {
+            return Err(failure.into());
+        }
         let recovering = self.interrupted_turn(step, from);
+        let expected_session = session;
+        let intent = &self.record["batch_turn_intent"];
+        let follow_up = recovering
+            .then(|| intent["follow_up"].as_str())
+            .flatten()
+            .map(str::to_owned);
         let (session, completed) = if recovering {
-            super::super::session::recover_turn(
-                &self.host,
-                &self.record["batch_turn_intent"],
-                session,
-            )?
+            if let Some(actual) = intent["completed_session"].as_str() {
+                (Some(actual.to_owned()), true)
+            } else {
+                let (actual, harness_completed) =
+                    super::super::session::recover_turn(&self.host, intent, session)?;
+                let same_launch =
+                    follow_up.is_none() || intent["follow_up_turn"] == intent["writer_turn"];
+                if harness_completed && same_launch {
+                    let passed = intent["writer_turn"]
+                        .as_u64()
+                        .and_then(|index| self.record["writer_turns"].get(index as usize))
+                        .is_some_and(|turn| turn["guard_passed"] == true);
+                    if !passed || self.host.language_refusal()?.is_some() {
+                        return Err("interrupted writer turn has no saved gate outcome".into());
+                    }
+                    (actual, true)
+                } else {
+                    (actual, false)
+                }
+            }
         } else {
             (session.map(str::to_owned), false)
         };
@@ -54,18 +78,21 @@ impl Actions {
                 Err(error) => return Err(error.to_string()),
             };
             self.record["batch_turn_intent"] = json!({"step":step,"from":from,"session":session,"log_offset":offset,"launch_marker":true});
+            if let Some(follow_up) = &follow_up {
+                self.record["batch_turn_intent"]["follow_up"] = json!(follow_up);
+                self.record["batch_turn_intent"]["follow_up_turn"] =
+                    json!(self.record["writer_turns"].as_array().map_or(0, Vec::len));
+            }
             self.host.save(&self.record)?;
             match native_writer::batch_turn(
                 &mut self.host,
                 &mut self.record,
                 session.as_deref(),
-                prompt,
+                follow_up.as_deref().unwrap_or(prompt),
             ) {
                 Ok(actual) => actual,
                 Err((_, reason)) => {
-                    // The driver returned from this attempt. Only a lost supervisor leaves an
-                    // uncertain turn that must be reconstructed from the harness log.
-                    if !recovering {
+                    if !recovering && self.record["gitconfig_gate_failure"].is_null() {
                         self.record["batch_turn_intent"] = Value::Null;
                         self.host.save(&self.record)?;
                     }
@@ -73,7 +100,10 @@ impl Actions {
                 }
             }
         };
-        if actual.is_empty() || session.as_ref().is_some_and(|expected| actual != *expected) {
+        if actual.is_empty()
+            || expected_session.is_some_and(|expected| actual != expected)
+            || session.as_ref().is_some_and(|expected| actual != *expected)
+        {
             return Err("native turn returned another writer session".into());
         }
         self.host.save_writer_changes(&self.items)?;
@@ -102,6 +132,9 @@ impl Actions {
         from: &str,
         expected_session: Option<&str>,
     ) -> Result<Option<(String, String)>, String> {
+        if let Some(failure) = self.record["gitconfig_gate_failure"].as_str() {
+            return Err(failure.into());
+        }
         let turn = &self.record["batch_saved_turn"];
         if turn["step"] != step || turn["from"] != from {
             return Ok(None);
@@ -205,26 +238,15 @@ impl Actions {
         }
         let mut common = if let Some(row) = previous {
             row.common
-        } else if let Some(mut row) = chain_record::read_bound::<Admission>(state, run, None)
-            .map_err(|error| error.to_string())?
-        {
+        } else {
+            let mut row = chain_record::read_bound::<Admission>(state, run, None)
+                .map_err(|error| error.to_string())?
+                .ok_or("write receipt requires launcher admission")?;
             if row.common.state != "admitted" {
                 return Err("chain admission is not admitted".into());
             }
             row.common.attempt = 0;
             row.common
-        } else {
-            Common {
-                schema: chain_record::SCHEMA,
-                batch_id: self.record["pick_id"].as_str().unwrap_or(run).into(),
-                writer_run_id: run.clone(),
-                repository: self.services.repo.clone(),
-                items: self.services.receipt_items()?,
-                time: chrono::Utc::now(),
-                attempt: 0,
-                state: String::new(),
-                reason: None,
-            }
         };
         if common.repository != self.services.repo
             || !common.items.iter().map(|item| &item.key).eq(&self.items)

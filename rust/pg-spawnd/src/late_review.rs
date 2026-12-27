@@ -17,6 +17,8 @@ use std::{
     time::Duration,
 };
 
+const ARTIFACT_CONFLICT: &str = "batch review artifact conflicts with saved evidence";
+
 pub(crate) fn live(record: &Value) -> bool {
     record["status"]
         .as_str()
@@ -36,18 +38,53 @@ pub(crate) fn dispatch_batch(
     save_pending(pending, &request)?;
     request["dispatching"] = json!(true);
     save_pending(pending, &request)?;
-    match command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+    let left = Duration::from_secs_f64((batch_deadline(&request)? - now()).max(0.0));
+    match pg_worker_core::host_command::capture_with_environment(command.stdin(Stdio::null()), left)
     {
-        Ok(child) => Ok(child.wait_with_output().ok()),
-        Err(error) => {
+        Ok(output) => Ok(Some(output)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
             settle_batch(pending, None)?;
             Err(format!("cannot launch review CLI: {error}"))
         }
+        Err(_) => Ok(None),
     }
+}
+
+/// A pending launch keeps ownership of its head across step attempts.
+pub(crate) fn batch_pending(
+    dir: &Path,
+    head: &str,
+    step: usize,
+    attempt: u32,
+) -> Result<std::path::PathBuf, String> {
+    let prefix = format!("late-review-{head}-step-");
+    let current = dir.join(format!("{prefix}{step}-attempt-{attempt}.json"));
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(current),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut previous = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let name = entry.file_name();
+        let other = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(&prefix))
+            .and_then(|name| name.strip_suffix(".json"))
+            .and_then(|name| name.split_once("-attempt-"))
+            .and_then(|(step, attempt)| {
+                Some((step.parse::<usize>().ok()?, attempt.parse::<u32>().ok()?))
+            });
+        if let Some(order) = other {
+            previous.push((order, entry.path()));
+        }
+    }
+    previous.sort_by_key(|(order, _)| *order);
+    Ok(previous
+        .into_iter()
+        .next()
+        .map_or(current, |(_, path)| path))
 }
 
 fn read_pending(path: &Path) -> Result<Option<Value>, String> {
@@ -122,66 +159,68 @@ pub(crate) fn recover_batch(
 ) -> Result<Option<Value>, String> {
     let _lock = receipt_lock(pending)?;
     let ready = pending.with_extension("ready.json");
-    let mut result = if let Some(mut request) = read_pending(pending)? {
-        require_batch_basis(&request)?;
-        if let Some(reason) = request["deadline_error"].as_str() {
-            return Err(reason.into());
+    let saved_ready = read_pending(&ready)?;
+    let saved_pending = match read_pending(pending) {
+        Ok(saved) => saved,
+        Err(_)
+            if saved_ready
+                .as_ref()
+                .is_some_and(|result| result["review_basis"].is_object()) =>
+        {
+            None
         }
+        Err(error) => return Err(error),
+    };
+    let ready_matches = saved_ready.as_ref().is_some_and(|result| {
+        saved_pending.as_ref().is_none_or(|request| {
+            result["review_basis"].is_object()
+                && result["review_basis"] == request["review_basis"]
+                && result["head"] == request["head"]
+                && (result["run_id"] == request["run_id"] || request["launch_ticket"].is_string())
+        })
+    });
+    if saved_ready.is_some() && !ready_matches {
+        remove(&ready)?;
+    }
+    let saved_ready = saved_ready.filter(|_| ready_matches);
+    let mut result = if let Some(result) = saved_ready {
+        require_batch_basis(&result)?;
+        if let Some(request) = saved_pending {
+            discard(pending, &request)?;
+        }
+        if result["head"] != head || &result["review_basis"] != basis {
+            remove(&ready)?;
+            return Ok(None);
+        }
+        result
+    } else if let Some(mut request) = saved_pending {
+        require_batch_basis(&request)?;
         let unbound = request["launch_ticket"].is_string();
         if unbound {
             if request["dispatching"] == false {
                 discard(pending, &request)?;
                 return Ok(None);
             }
-            if let Err(error) = bind_launch(state, &mut request) {
-                return wait_or_expire(&request, head, &error).map(Some);
+            let mut bound = request.clone();
+            if let Err(error) = bind_launch(state, &mut bound) {
+                return Ok(Some(batch_wait(&request, head, &error)));
+            }
+            request = bound;
+            if let Err(error) = save_pending(pending, &request) {
+                return Ok(Some(batch_wait(&request, head, &error)));
             }
         }
         let record = match read_run(state, &request) {
             Ok(record) => record,
             Err(error) => {
-                return wait_or_expire(&request, head, &format!("record unavailable: {error}"))
-                    .map(Some);
+                return Ok(Some(batch_wait(
+                    &request,
+                    head,
+                    &format!("record unavailable: {error}"),
+                )));
             }
         };
-        let deadline = batch_review_deadline(batch_deadline(&request)?, &record)?;
-        request["expected_end"] = json!(deadline);
-        if response_live(&record) {
-            // A different basis cannot use this answer, but the reader still owns the attempt.
-            let status = record["status"].as_str().unwrap_or("seat group pending");
-            let waiting = wait_or_expire(&request, head, status)?;
-            if unbound {
-                save_pending(pending, &request)?;
-            }
-            return Ok(Some(waiting));
-        }
-        check_batch_completion(
-            deadline,
-            &record,
-            request["run_id"].as_str().unwrap_or("unknown run"),
-        )?;
-        if request["head"] != head || &request["review_basis"] != basis {
-            remove(&ready)?;
-            discard(pending, &request)?;
-            return Ok(None);
-        }
-        let mut result = match publish(state, pending, &request, &record, true) {
-            Ok(Some(result)) => result,
-            Ok(None) => failed(
-                &request,
-                record["reason"].as_str().unwrap_or("review run incomplete"),
-            ),
-            Err(reason) => failed(&request, &reason),
-        };
-        result["review_basis"] = basis.clone();
-        result
-    } else if let Some(result) = read_pending(&ready)? {
-        require_batch_basis(&result)?;
-        if result["head"] != head || &result["review_basis"] != basis {
-            remove(&ready)?;
-            return Ok(None);
-        }
-        result
+        return batch_result(state, pending, request, &record, head, basis);
     } else {
         return Ok(None);
     };
@@ -189,6 +228,89 @@ pub(crate) fn recover_batch(
     Ok(Some(result))
 }
 
+/// Bind a printed dispatch response without losing the ticket if publication fails.
+pub(crate) fn printed_batch(
+    state: &Path,
+    pending: &Path,
+    binding: &Value,
+    record: &Value,
+    head: &str,
+    basis: &Value,
+) -> Result<Value, String> {
+    let _lock = receipt_lock(pending)?;
+    let mut request = read_pending(pending)?.ok_or("saved reader launch disappeared")?;
+    request["run_id"] = binding["run_id"].clone();
+    request["group"] = binding["group"].clone();
+    request["launch_ticket"] = Value::Null;
+    if let Err(error) = save_pending(pending, &request) {
+        return Ok(batch_wait(&request, head, &error));
+    }
+    batch_result(state, pending, request, record, head, basis)?
+        .ok_or_else(|| "printed reader used another review basis".into())
+}
+
+fn batch_result(
+    state: &Path,
+    pending: &Path,
+    mut request: Value,
+    record: &Value,
+    head: &str,
+    basis: &Value,
+) -> Result<Option<Value>, String> {
+    let saved_deadline = batch_deadline(&request)?;
+    let deadline = batch_review_deadline(saved_deadline, record)?;
+    if deadline != saved_deadline {
+        request["expected_end"] = json!(deadline);
+        if let Err(error) = save_pending(pending, &request) {
+            return Ok(Some(batch_wait(&request, head, &error)));
+        }
+    }
+    if response_live(record) {
+        let status = record["status"].as_str().unwrap_or("seat group pending");
+        return Ok(Some(batch_wait(&request, head, status)));
+    }
+    if request["head"] != head || &request["review_basis"] != basis {
+        discard(pending, &request)?;
+        return Ok(None);
+    }
+    let mut result = if let Err(reason) = check_batch_completion(
+        deadline,
+        record,
+        request["run_id"].as_str().unwrap_or("unknown run"),
+    ) {
+        failed(&request, &reason)
+    } else {
+        let stale = batch_review_seats(record)?
+            .iter()
+            .filter_map(|seat| seat["reason"].as_str())
+            .find(|reason| reason.starts_with("base_stale:"));
+        match verdict(state, &request, record) {
+            Ok(Some(result)) if !result["run_id"].as_str().is_some_and(valid_run_id) => failed(
+                &request,
+                stale
+                    .or(result["reason"].as_str())
+                    .unwrap_or("review run incomplete"),
+            ),
+            Ok(Some(mut result)) => {
+                match publish_batch_artifact(pending, head, record, &mut result) {
+                    Ok(()) => result,
+                    Err(error) if error == ARTIFACT_CONFLICT => failed(&request, &error),
+                    Err(error) => return Ok(Some(batch_wait(&request, head, &error))),
+                }
+            }
+            Ok(None) => failed(
+                &request,
+                stale
+                    .or(record["reason"].as_str())
+                    .unwrap_or("review run incomplete"),
+            ),
+            Err(reason) => failed(&request, stale.unwrap_or(&reason)),
+        }
+    };
+    result["review_basis"] = basis.clone();
+    result["batch_review_receipt"] = json!(pending);
+    Ok(Some(result))
+}
 fn require_batch_basis(receipt: &Value) -> Result<(), String> {
     receipt["review_basis"]
         .is_object()
@@ -258,7 +380,7 @@ fn batch_deadline(request: &Value) -> Result<f64, String> {
 }
 
 /// Apply the earliest recorded seat deadline within the batch's dispatch limit.
-pub(crate) fn batch_review_deadline(limit: f64, record: &Value) -> Result<f64, String> {
+fn batch_review_deadline(limit: f64, record: &Value) -> Result<f64, String> {
     Ok(batch_review_seats(record)?
         .iter()
         .filter_map(|seat| seat["expected_end"].as_f64())
@@ -275,11 +397,7 @@ fn batch_review_seats(record: &Value) -> Result<&[Value], String> {
 }
 
 /// A replay can decide timeliness from the original receipt and the completed reader records.
-pub(crate) fn check_batch_completion(
-    deadline: f64,
-    record: &Value,
-    run: &str,
-) -> Result<(), String> {
+fn check_batch_completion(deadline: f64, record: &Value, run: &str) -> Result<(), String> {
     let observed = now();
     let ended_late = |seat: &Value| {
         seat["ended"]
@@ -292,20 +410,24 @@ pub(crate) fn check_batch_completion(
     Ok(())
 }
 
-/// The batch owns the dispatch deadline even if the worker leaves a live record behind.
-pub(crate) fn wait_or_expire(request: &Value, head: &str, detail: &str) -> Result<Value, String> {
-    if now() >= batch_deadline(request)? {
-        let run = request["run_id"].as_str().unwrap_or("unknown run");
-        return Err(format!("review deadline exceeded: {detail} ({run})"));
-    }
+/// Expiry cannot release the attempt while a seat or the launch can still be live.
+fn batch_wait(request: &Value, head: &str, detail: &str) -> Value {
     let mut result = pending_result(request);
     result["head"] = json!(head);
-    Ok(result)
+    let reason = result["reason"].as_str().unwrap_or_default();
+    result["reason"] = json!(format!("{reason}: {detail}"));
+    result
 }
 
 /// Report a completed attempt without a usable decision.
 fn failed(request: &Value, reason: &str) -> Value {
-    let mut result = json!({"status":"review_failed","head":request["head"],"run_id":request["run_id"],"reason":reason});
+    let status = if reason.starts_with("base_stale:") {
+        "base_stale"
+    } else {
+        "review_failed"
+    };
+    let mut result =
+        json!({"status":status,"head":request["head"],"run_id":request["run_id"],"reason":reason});
     if let Some(basis) = request.get("review_basis") {
         result["review_basis"] = basis.clone();
     }
@@ -361,17 +483,11 @@ pub(crate) fn pending_result(request: &Value) -> Value {
     })
 }
 
-fn publish(
-    state: &Path,
-    pending: &Path,
-    request: &Value,
-    record: &Value,
-    batch: bool,
-) -> Result<Option<Value>, String> {
+fn verdict(state: &Path, request: &Value, record: &Value) -> Result<Option<Value>, String> {
     let head = request["head"].as_str().ok_or("late review head missing")?;
     let paths = serde_json::from_value::<Vec<String>>(request["changed_paths"].clone())
         .map_err(|e| e.to_string())?;
-    let mut result = if !request["group"].is_null() {
+    let result = if !request["group"].is_null() {
         if response_live(record) {
             return Ok(None);
         }
@@ -392,22 +508,18 @@ fn publish(
         if record["status"] != "completed" {
             return Ok(None);
         }
-        crate::native_writer_host::review_record_verdict(
+        let mut result = crate::native_writer_host::review_record_verdict(
             state,
             record,
             head,
             &paths,
             request["expected_leg"].as_str(),
-        )?
+        )?;
+        if request["expected_leg"].is_string() {
+            attach_serving_witness(record, &mut result);
+        }
+        result
     };
-    if batch {
-        publish_batch_artifact(pending, head, record, &mut result)?;
-    } else {
-        let file = pending.with_extension("txt");
-        atomic_write_private(&file, artifact_text(head, &result).as_bytes())
-            .map_err(|e| e.to_string())?;
-        result["path"] = json!(file);
-    }
     Ok(Some(result))
 }
 
@@ -421,7 +533,7 @@ fn artifact_text(head: &str, result: &Value) -> String {
 }
 
 /// Publish batch evidence at its step, attempt and run ID. A replay may reuse identical bytes.
-pub(crate) fn publish_batch_artifact(
+fn publish_batch_artifact(
     pending: &Path,
     head: &str,
     record: &Value,
@@ -461,7 +573,7 @@ fn reuse_or_write_artifact(
         if saved == artifact {
             Ok(())
         } else {
-            Err("batch review artifact conflicts with saved evidence".into())
+            Err(ARTIFACT_CONFLICT.into())
         }
     };
     match fs::read(file) {
@@ -504,6 +616,24 @@ pub(crate) fn attach_serving_witness(record: &Value, result: &mut Value) {
     }
 }
 
+fn publish(
+    state: &Path,
+    pending: &Path,
+    request: &Value,
+    record: &Value,
+) -> Result<Option<Value>, String> {
+    if let Some(mut result) = verdict(state, request, record)? {
+        let file = pending.with_extension("txt");
+        let head = request["head"].as_str().ok_or("late review head missing")?;
+        atomic_write_private(&file, artifact_text(head, &result).as_bytes())
+            .map_err(|e| e.to_string())?;
+        result["path"] = json!(file);
+        Ok(Some(result))
+    } else {
+        Ok(None)
+    }
+}
+
 fn finish_pending(
     state: &Path,
     pending: &Path,
@@ -512,7 +642,7 @@ fn finish_pending(
     ready: Option<&Path>,
 ) -> Result<Option<Value>, String> {
     // Unusable evidence must not prevent a fresh run for this head.
-    let result = publish(state, pending, request, record, false).unwrap_or(None);
+    let result = publish(state, pending, request, record).unwrap_or(None);
     if let (Some(result), Some(ready)) = (&result, ready) {
         save_pending(ready, result)?;
     }
@@ -590,280 +720,8 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn delayed_completion_writes_the_verdict_bound_to_its_head() {
-        let dir = tempfile::tempdir().unwrap();
-        let pending = dir.path().join("review-abc.pending.json");
-        let request = json!({"head":"abc","run_id":"run-fixture","expected_end":3600,
-            "changed_paths":["src/lib.rs"]});
-        save_pending(&pending, &request).unwrap();
-        let mut record = json!({"run_id":"run-fixture","head_sha":"abc","host":"fixture-worker","status":"running","started":0,
-            "stdout_tail":"FILES READ: src/lib.rs\nVERDICT: ACCEPT"});
-        assert!(publish(dir.path(), &pending, &request, &record, false)
-            .unwrap()
-            .is_none());
-        assert!(!pending.with_extension("txt").exists());
-        record["status"] = json!("completed");
-        let result = publish(dir.path(), &pending, &request, &record, false)
-            .unwrap()
-            .unwrap();
-        assert_eq!(result["head"], "abc");
-        assert_eq!(result["verdict"], "ACCEPT");
-        let text = std::fs::read_to_string(result["path"].as_str().unwrap()).unwrap();
-        assert!(text.contains("HEAD: abc\n"));
-        assert!(text.contains("VERDICT: ACCEPT"));
-    }
-    #[test]
-    fn finisher_retires_pending_receipt_and_keeps_completion_recoverable() {
-        let dir = tempfile::tempdir().unwrap();
-        let pending = dir.path().join("review-receipt.json");
-        let request = json!({"head":"abc","run_id":"run-fixture","expected_end":now()+10.0,
-            "changed_paths":["src/lib.rs"]});
-        save_pending(&pending, &request).unwrap();
-        let run = dir.path().join("runs/run-fixture/record.json");
-        save_pending(
-            &run,
-            &json!({"run_id":"run-fixture","head_sha":"abc","host":"fixture-worker","status":"completed",
-            "stdout_tail":"FILES READ: src/lib.rs\nVERDICT: ACCEPT"}),
-        )
-        .unwrap();
-        execute(vec![
-            dir.path().display().to_string(),
-            pending.display().to_string(),
-        ])
-        .unwrap();
-        assert!(pending.with_extension("txt").is_file());
-        assert!(!pending.exists());
-        fs::remove_file(run).unwrap();
-        let result = recover(dir.path(), &pending, "abc").unwrap().unwrap();
-        assert_eq!(result["run_id"], "run-fixture");
-        assert_eq!(result["verdict"], "ACCEPT");
-        assert!(recover(dir.path(), &pending, "abc").unwrap().is_none());
-    }
-
-    /// A batch restart reuses the same pending seat and its later exact-head decision.
-    #[test]
-    fn batch_review_reopens_the_same_seat_until_its_decision_is_saved() {
-        let dir = tempfile::tempdir().unwrap();
-        let pending = dir.path().join("review-receipt.json");
-        let basis = json!({"head":"abc","observed_main":"def"});
-        let request = json!({"head":"abc","run_id":"run-fixture","expected_end":now()+10.0,
-            "changed_paths":["src/lib.rs"],"review_basis":basis});
-        save_pending(&pending, &request).unwrap();
-        let run = dir.path().join("runs/run-fixture/record.json");
-        let mut record = json!({"run_id":"run-fixture","head_sha":"abc","host":"fixture-worker",
-            "status":"queued","stdout_tail":"FILES READ: src/lib.rs\nVERDICT: ACCEPT"});
-        save_pending(&run, &record).unwrap();
-        let read = || {
-            recover_batch(dir.path(), &pending, "abc", &basis)
-                .unwrap()
-                .unwrap()
-        };
-        assert_eq!(read()["status"], "review_running");
-        assert_eq!(read()["run_id"], "run-fixture");
-        record["status"] = json!("completed");
-        save_pending(&run, &record).unwrap();
-        let result = read();
-        assert_eq!(result["verdict"], "ACCEPT");
-        assert!(pending.exists());
-        settle_batch(&pending, Some(&result)).unwrap();
-        assert!(!pending.exists());
-        fs::remove_file(run).unwrap();
-        assert_eq!(read(), result);
-    }
-
-    #[test]
-    fn batch_review_reads_only_its_attempt_and_requires_its_basis() {
-        let dir = tempfile::tempdir().unwrap();
-        let pending = dir.path().join("late-review-abc-step-4-attempt-2.json");
-        let basis = json!({"head":"abc","base":"def"});
-        let result = json!({"head":"abc","verdict":"ACCEPT","review_basis":basis});
-        for name in [
-            "late-review-abc.json".to_owned(),
-            format!("late-review-abc-{}.json", "a".repeat(64)),
-            "late-review-abc-step-4-attempt-1.json".to_owned(),
-        ] {
-            let old = dir.path().join(name).with_extension("ready.json");
-            save_pending(&old, &result).unwrap();
-        }
-        let recover = || recover_batch(dir.path(), &pending, "abc", &basis);
-        assert!(recover().unwrap().is_none());
-        let malformed = json!({"head":"abc","run_id":"run-fixture","verdict":"ACCEPT"});
-        for path in [&pending, &pending.with_extension("ready.json")] {
-            save_pending(path, &malformed).unwrap();
-            assert!(recover().unwrap_err().contains("review basis"));
-            assert_eq!(read_pending(path).unwrap(), Some(malformed.clone()));
-            remove(path).unwrap();
-        }
-    }
-
-    /// An existing artifact supplies the bytes even when another staged write would fail.
-    #[test]
-    fn published_batch_artifact_survives_a_staging_failure() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("review.run-fixture.txt");
-        let text = b"HEAD: abc\nVERDICT: ACCEPT\n";
-        let fail_stage = || Err(io::Error::other("fixture staging failed"));
-        assert_eq!(
-            reuse_or_write_artifact(&file, text, fail_stage).unwrap_err(),
-            "fixture staging failed"
-        );
-        reuse_or_write_artifact(&file, text, || tempfile::NamedTempFile::new_in(dir.path()))
-            .unwrap();
-        reuse_or_write_artifact(&file, text, fail_stage).unwrap();
-        assert_eq!(fs::read(&file).unwrap(), text);
-    }
-
-    #[test]
-    fn replacement_reader_keeps_the_original_acceptance_artifact() {
-        let dir = tempfile::tempdir().unwrap();
-        let pending = dir.path().join("late-review-abc-step-4-attempt-2.json");
-        let basis = json!({"head":"abc","base":"def","diff_base":"def"});
-        let completed = |id: &str, note: &str| {
-            let request = json!({"head":"abc","run_id":id,"expected_end":now()+60.0,
-                "changed_paths":["src/lib.rs"],"review_basis":basis});
-            save_pending(&pending, &request).unwrap();
-            save_pending(
-                &dir.path().join("runs").join(id).join("record.json"),
-                &json!({"run_id":id,"head_sha":"abc","host":"fixture-worker","status":"completed","ended":1,
-                    "stdout_tail":format!("{note}\nFILES READ: src/lib.rs\nVERDICT: ACCEPT")}),
-            )
-            .unwrap();
-            recover_batch(dir.path(), &pending, "abc", &basis)
-                .unwrap()
-                .unwrap()
-        };
-        let accepted = completed("run-original", "Original review");
-        assert_eq!(accepted["verdict"], "ACCEPT");
-        let path = accepted["path"].as_str().unwrap();
-        let original = fs::read_to_string(path).unwrap();
-        let replayed = recover_batch(dir.path(), &pending, "abc", &basis)
-            .unwrap()
-            .unwrap();
-        assert_eq!(replayed, accepted);
-        settle_batch(&pending, Some(&accepted)).unwrap();
-        let refreshed = completed("run-replacement", "Replacement review");
-        let replacement = refreshed["path"].as_str().unwrap();
-        assert_eq!(fs::read_to_string(path).unwrap(), original);
-        assert!(path.ends_with("late-review-abc-step-4-attempt-2.run-original.txt"));
-        assert!(replacement.ends_with("late-review-abc-step-4-attempt-2.run-replacement.txt"));
-        assert!(fs::read_to_string(replacement)
-            .unwrap()
-            .contains("Replacement review"));
-        assert_eq!(completed("run-original", "Original review"), accepted);
-        let conflict = completed("run-original", "Conflicting review text");
-        assert_eq!(conflict["status"], "review_failed");
-        assert_eq!(fs::read_to_string(path).unwrap(), original);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn batch_restart_rejects_late_completion_when_timeout_write_fails() {
-        let dir = tempfile::tempdir().unwrap();
-        let reviews = dir.path().join("reviews");
-        let pending = reviews.join("late-review-abc-step-4-attempt-1.json");
-        let basis = json!({"head":"abc","base":"def"});
-        let deadline = now() - 60.0;
-        let request = json!({"head":"abc","run_id":"run-fixture","expected_end":deadline,
-            "changed_paths":["src/lib.rs"],"review_basis":basis});
-        save_pending(&pending, &request).unwrap();
-        receipt_lock(&pending).unwrap();
-        let run = dir.path().join("runs/run-fixture/record.json");
-        let mut record = json!({"run_id":"run-fixture","head_sha":"abc","status":"running","host":"fixture-worker",
-            "stdout_tail":"FILES READ: src/lib.rs\nVERDICT: ACCEPT"});
-        save_pending(&run, &record).unwrap();
-
-        // Occupy the receipt path so the atomic rename fails even as root.
-        let original = pending.with_extension("original.json");
-        fs::rename(&pending, &original).unwrap();
-        fs::create_dir(&pending).unwrap();
-        let write = save_pending(&pending, &json!({"deadline_error":"fixture timeout"}));
-        assert!(write.is_err(), "timeout receipt unexpectedly saved");
-        fs::remove_dir(&pending).unwrap();
-        fs::rename(&original, &pending).unwrap();
-        assert_eq!(read_pending(&pending).unwrap(), Some(request));
-        let first = recover_batch(dir.path(), &pending, "abc", &basis);
-
-        record["status"] = json!("completed");
-        record["ended"] = json!(deadline + 1.0);
-        save_pending(&run, &record).unwrap();
-        let restarted = recover_batch(dir.path(), &pending, "abc", &basis);
-        assert!(restarted.unwrap_err().contains("review deadline exceeded"));
-        assert!(first.unwrap_err().contains("review deadline exceeded"));
-        assert!(!pending.with_extension("run-fixture.txt").exists());
-
-        record["ended"] = json!(deadline);
-        save_pending(&run, &record).unwrap();
-        let on_time = recover_batch(dir.path(), &pending, "abc", &basis)
-            .unwrap()
-            .unwrap();
-        assert_eq!(on_time["verdict"], "ACCEPT");
-    }
-
-    #[test]
-    fn failed_run_with_accept_text_retires_without_a_verdict() {
-        check_retired("failed", json!(["src/lib.rs"]));
-    }
-
-    #[test]
-    fn unreadable_review_retires_and_allows_retry() {
-        check_retired("completed", json!("not a path list"));
-    }
-
-    fn check_retired(status: &str, paths: Value) {
-        for background in [false, true] {
-            let dir = tempfile::tempdir().unwrap();
-            let pending = dir.path().join("review-receipt.json");
-            let checkout = dir.path().join("checkout-fixture");
-            fs::create_dir(&checkout).unwrap();
-            save_pending(
-                &pending,
-                &json!({"head":"abc","run_id":"run-fixture",
-                "expected_end":now()+10.0,"changed_paths":paths,"checkout":checkout}),
-            )
-            .unwrap();
-            save_pending(
-                &dir.path().join("runs/run-fixture/record.json"),
-                &json!({"run_id":"run-fixture","head_sha":"abc","host":"fixture-worker","status":status,
-                    "stdout_tail":"FILES READ: src/lib.rs\nVERDICT: ACCEPT"}),
-            )
-            .unwrap();
-            if background {
-                execute(vec![
-                    dir.path().display().to_string(),
-                    pending.display().to_string(),
-                ])
-                .unwrap();
-            } else {
-                assert!(recover(dir.path(), &pending, "abc").unwrap().is_none());
-            }
-            assert!(!pending.exists());
-            assert!(!checkout.exists());
-            assert!(!pending.with_extension("txt").exists());
-            assert!(!pending.with_extension("ready.json").exists());
-            assert!(recover(dir.path(), &pending, "abc").unwrap().is_none());
-        }
-    }
-
-    #[test]
-    fn weak_late_review_artifact_ends_with_the_validated_result() {
-        let dir = tempfile::tempdir().unwrap();
-        let pending = dir.path().join("review-receipt.json");
-        let request = json!({"head":"abc","run_id":"run-fixture","changed_paths":["src/lib.rs"]});
-        let record = json!({"run_id":"run-fixture","head_sha":"abc","host":"fixture-worker","status":"completed","stdout_tail":"VERDICT: ACCEPT"});
-        let result = publish(dir.path(), &pending, &request, &record, false)
-            .unwrap()
-            .unwrap();
-        assert_eq!(result["verdict"], "no_verdict");
-        let text = fs::read_to_string(result["path"].as_str().unwrap()).unwrap();
-        assert!(text.ends_with("VERDICT: NO_VERDICT\n"), "{text}");
-        assert!(!text.starts_with("HEAD: abc\n"), "{text}");
-    }
-}
+#[path = "late_review_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "late_review_group_tests.rs"]

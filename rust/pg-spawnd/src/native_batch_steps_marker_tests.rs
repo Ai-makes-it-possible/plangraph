@@ -1,4 +1,4 @@
-use super::tests::{args, fixture, git, host, services, ITEMS};
+use super::tests::{args, fixture, git, host, seed_write_admission, services, ITEMS};
 use super::*;
 use serde_json::json;
 use std::{fs, path::Path};
@@ -52,6 +52,7 @@ fn red_batch() -> (tempfile::TempDir, Actions, String) {
         "base_ref":"refs/heads/main",
     });
     let args = args(&run, &repo, &brief, &head);
+    seed_write_admission(root.path(), &run, &head);
     let items: Vec<String> = ITEMS.map(str::to_owned).into();
     let mut actions = Actions::new(
         host(root.path(), &run, &repo, &tools),

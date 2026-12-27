@@ -83,6 +83,7 @@ pub(super) struct Actions {
     services: Services,
     shell: ShellSteps<AdmittedTools>,
     steps: PathBuf,
+    batch_key: String,
     items: Vec<String>,
     claim: Option<Claim>,
     previous_review: Option<Value>,
@@ -114,9 +115,6 @@ impl Actions {
                 repo_dir: host.repo.clone(),
                 worktree_dir: host.cwd.clone(),
                 branch,
-                checks: Vec::new(),
-                pr_title: args.batch_key.clone(),
-                pr_body: format!("Items: {}", args.items.join(", ")),
             },
             runner: AdmittedTools {
                 path: host.tool_path.clone(),
@@ -129,6 +127,7 @@ impl Actions {
             services,
             shell,
             steps: args.steps.clone(),
+            batch_key: args.batch_key.clone(),
             items: args.items.clone(),
             claim: None,
             previous_review: None,
@@ -318,14 +317,11 @@ impl StepActions for Actions {
     }
 
     fn recover_attempt(&mut self, step: &str) -> Result<bool, String> {
-        Ok(match step {
-            "worktree" | "push" | "handover" | "review" => true,
-            "write" | "fix" => {
-                self.record["batch_saved_turn"]["step"] == step
-                    || self.record["batch_turn_intent"]["step"] == step
-            }
-            _ => false,
-        })
+        // Writer turns independently fence their launch and save proof before publishing.
+        Ok(matches!(
+            step,
+            "worktree" | "push" | "handover" | "review" | "write" | "fix"
+        ))
     }
 
     /// Save the terminal outcome and the last head observed in the writer checkout.
@@ -519,7 +515,9 @@ impl StepActions for Actions {
     }
 
     fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String> {
-        self.renew()?;
+        if self.claim.is_none() {
+            return Err("batch claim unavailable".into());
+        }
         let output = self.wait_for_ci(head, pr)?;
         self.green = matches!(output.classification, Classification::Green)
             .then(|| (head.into(), pr, output.evidence.clone()));
@@ -617,6 +615,22 @@ pub(in crate::native_writer_host) mod tests {
             tool_path: format!("{}:/usr/bin:/bin", tools.display()),
             claim_path,
         }
+    }
+
+    pub(in crate::native_writer_host) fn seed_write_admission(root: &Path, run: &Path, base: &str) {
+        use pg_worker_core::run::chain_record::{self, Admission, Receipt};
+        if run.join("chain/admission.json").exists() {
+            return;
+        }
+        let receipt: Receipt<Admission> = serde_json::from_value(json!({
+            "schema": 1, "batch_id": "fixture", "writer_run_id": "run-fixture",
+            "repository": "demo/repo", "time": chrono::Utc::now(), "attempt": 1,
+            "state": "admitted", "items": [{"key": ITEMS[0], "revision": "fixture"}],
+            "claimant": "fixture", "epochs": {(ITEMS[0]): 7},
+            "computer": "fixture", "branch": "refs/heads/lane/fixture", "base_commit": base,
+        }))
+        .unwrap();
+        chain_record::write(root, &receipt).unwrap();
     }
 
     pub(in crate::native_writer_host) fn args(

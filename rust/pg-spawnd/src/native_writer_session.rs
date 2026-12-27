@@ -285,8 +285,12 @@ pub(super) fn recover_turn(
     let mut harness_output = intent["launch_marker"] != true;
     for line in BufReader::new(log).lines() {
         let line = line.map_err(|error| error.to_string())?;
+        if line == TURN_LAUNCH {
+            completed = false;
+            continue;
+        }
         // The supervisor syncs its marker before spawn, so it does not prove a child ran.
-        harness_output |= !line.trim().is_empty() && line != TURN_LAUNCH;
+        harness_output |= !line.trim().is_empty();
         let Ok(event) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
@@ -302,6 +306,7 @@ pub(super) fn recover_turn(
                 session = Some(actual.into());
             }
             Some("turn.completed") => completed = true,
+            Some("turn.started" | "turn.failed") => completed = false,
             _ => {}
         }
     }
@@ -408,6 +413,23 @@ mod tests {
     }
     use crate::native_writer_host::sandbox_tests::fixture_host;
     use serde_json::json;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_interrupted_follow_up_cannot_reuse_the_preceding_completion() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, _, _) = fixture_host(&dir);
+        let log = host.record_path.with_file_name("native.log");
+        fs::create_dir(log.parent().unwrap()).unwrap();
+        fs::write(&log, format!(
+            "{TURN_LAUNCH}\n{{\"type\":\"thread.started\",\"thread_id\":\"fixture\"}}\n{{\"type\":\"turn.completed\"}}\n{TURN_LAUNCH}\n"
+        )).unwrap();
+        let intent = json!({"log_offset":0,"launch_marker":true,"session":"fixture"});
+        assert_eq!(
+            recover_turn(&host, &intent, Some("fixture")).unwrap(),
+            (Some("fixture".into()), false)
+        );
+    }
 
     #[test]
     fn native_preflight_rejects_interactive_approval_before_launching() {

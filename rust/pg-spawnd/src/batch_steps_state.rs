@@ -217,6 +217,7 @@ impl Files {
             }
         }
         let previous = read_json::<Checkpoint<Binding>>(&binding_path, "saved batch inputs")?;
+        let mut restored_staged = false;
         if let Some(checkpoint) = &previous {
             let durable = saved
                 .as_deref()
@@ -226,8 +227,7 @@ impl Files {
                 if let Some(bytes) = read_optional(&next, "staged steps file")?
                     .filter(|bytes| digest(bytes) == checkpoint.steps_sha256)
                 {
-                    fs::rename(&next, &log.path)
-                        .map_err(|error| format!("recover staged steps: {error}"))?;
+                    restored_staged = true;
                     saved = Some(bytes);
                 }
             }
@@ -262,6 +262,13 @@ impl Files {
                 let runner = Runner::resume(inputs, limits, decode(&saved, path, "steps file")?)
                     .map_err(|error| format!("steps file {}: {error}", path.display()))?;
                 verify_worktree(runner.steps(), &sink.binding.worktree)?;
+                if restored_staged {
+                    // Keep the staged bytes available through journal delivery and cleanup.
+                    sink.record_checkpoint(runner.steps())?;
+                } else if sink.binding_path.with_file_name(NEXT).is_file() {
+                    sink.log
+                        .deliver_last(runner.steps(), crate::landing_journal::deliver);
+                }
                 if let Some(intent) = intent {
                     settle_intent(&sink.intent_path, &intent, &runner, actions)?;
                 }

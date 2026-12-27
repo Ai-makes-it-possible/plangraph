@@ -83,7 +83,13 @@ impl Receipts {
         if self.merge_group(pr, head) == Some(group) {
             return Ok(());
         }
-        self.update(pr, head, at, Sent::Sent, Some(group.into()))
+        self.update(
+            pr,
+            head,
+            self.sent_at(pr, head).unwrap_or(at),
+            Sent::Sent,
+            Some(group.into()),
+        )
     }
 
     /// Record a head's state and publish the file before the caller goes on.
@@ -155,17 +161,28 @@ pub(crate) fn append(path: &Path, line: &str) -> io::Result<()> {
 }
 
 /// Preserve the start time of each refusal while it still applies to the same reviewed head.
-pub(super) fn refusal_times(dir: &Path, rows: &mut [Value], now: i64) {
+pub(super) fn refusal_times(
+    dir: &Path,
+    rows: &mut [Value],
+    now: i64,
+    unreadable: bool,
+) -> Vec<Value> {
     let last = fs::read(dir.join("last.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-    let previous = last.as_ref().and_then(|last| last["pulls"].as_array());
-    for row in rows {
-        let prior = previous.and_then(|previous| {
-            previous
-                .iter()
-                .find(|prior| prior["pr"] == row["pr"] && prior["head"] == row["head"])
-        });
+    let previous = last
+        .as_ref()
+        .into_iter()
+        .flat_map(|last| {
+            ["pulls", "unobserved_refusals"]
+                .into_iter()
+                .flat_map(|field| last[field].as_array().into_iter().flatten())
+        })
+        .collect::<Vec<_>>();
+    for row in rows.iter_mut() {
+        let prior = previous
+            .iter()
+            .find(|prior| prior["pr"] == row["pr"] && prior["head"] == row["head"]);
         let since = row["refusals"]
             .as_array()
             .into_iter()
@@ -183,4 +200,13 @@ pub(super) fn refusal_times(dir: &Path, rows: &mut [Value], now: i64) {
             .collect::<serde_json::Map<String, Value>>();
         row["refusal_since"] = Value::Object(since);
     }
+    previous
+        .into_iter()
+        .filter(|prior| unreadable && !rows.iter().any(|row| row["pr"] == prior["pr"]))
+        .filter_map(|prior| {
+            let at = prior["refusal_since"]["queued-before"].as_i64()?;
+            Some(serde_json::json!({"pr":prior["pr"], "head":prior["head"],
+                "refusal_since":{"queued-before": at}}))
+        })
+        .collect()
 }

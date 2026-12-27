@@ -79,15 +79,33 @@ def read(run_id, cli, exact=False):
                                 require_explicit_accept=exact)
 assert [(s['run_id'], s['witness_kind']) for s in read('run-writer', False)] == [('run-witnessed', 'witnessed')]
 assert read('run-writer', True, exact=True) == []
-assert read('run-cli', False) == []
 assert [(s['run_id'], s['witness_kind']) for s in read('run-cli', True, exact=True)] == [('run-cli', 'cli_reported')]
-assert read('run-unaccepted', True) == []
 "#, runs.to_str().unwrap(), ITEM, &head, HOST]).output().unwrap();
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    for (run, cli) in [("run-cli", false), ("run-unaccepted", true)] {
+        let mut child = std::process::Command::new(&installed)
+            .args(["keeper-policy", "review-vote"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = json!({"state":root.path(),"runs":[run],"key":ITEM,"head":head,
+            "allow_cli_reported":cli});
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.to_string().as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(output.status.success());
+        assert!(answer["reason"].is_string(), "{answer}");
+    }
 }
 
 /// A mirror-only citation needs an accepted vote when the raw review belongs to a chain batch.
