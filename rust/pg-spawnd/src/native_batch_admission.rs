@@ -85,6 +85,10 @@ pub(crate) fn check_card(state: &Path, card: &Value) -> Result<(), ToolError> {
     check(state, card, &keys)
 }
 
+/// Outer timeout for `plangraph batch admit --record-owner-incident`: wraps a 20 s Keeper
+/// snapshot read (`batch_admission.rs`) and a subsequent 20 s decision read (`grant.rs`).
+const OWNER_INCIDENT_TIMEOUT: Duration = Duration::from_secs(45);
+
 /// Ask the shared batch gate to verify the reconciled roster before the target saves its run.
 pub(crate) fn owner_incident_receipt(
     card: &Value,
@@ -102,7 +106,7 @@ pub(crate) fn owner_incident_receipt(
     command
         .args(["batch", "admit", "--record-owner-incident", "--repo", repo])
         .stdin(input);
-    let limit = Instant::now() + Duration::from_secs(25);
+    let limit = Instant::now() + OWNER_INCIDENT_TIMEOUT;
     let output = pg_worker_core::host_command::capture_with_stdin(
         &mut command,
         deadline.map_or(limit, |end| end.min(limit)),
@@ -134,6 +138,12 @@ pub(crate) fn owner_incident_receipt(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The outer admission timeout covers both sequential 20 s inner reads.
+    #[test]
+    fn owner_incident_timeout_covers_inner_reads() {
+        assert_eq!(OWNER_INCIDENT_TIMEOUT, Duration::from_secs(45));
+    }
 
     #[test]
     fn a_running_writer_without_a_role_holds_its_item_and_a_review_does_not() {

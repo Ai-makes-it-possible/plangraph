@@ -92,8 +92,9 @@ Window class: the card's own, else the smallest class holding the estimate at 55
 | 10 | deepseek | paid | 128k 256k | 100000 |
 
 Legs that train on data are dropped for cards tagged `auth`, `secrets`, `money` or `live-step`.
-Any risk tag means risky review (2 seats), otherwise standard (1). Failure policy: rotate inside
-the tier on `usage_limit`/`outage`, retry up to 3 attempts per tier, promote once, else park.
+The legacy planner emits the risky review tier for any risk tag and standard otherwise.
+Use the [review policy](../skills/batch-writer/SKILL.md#review-policy) for independent coverage.
+The legacy route retries `usage_limit` or `outage` up to 3 times per tier, then promotes once or parks.
 
 ## Context pack layout
 

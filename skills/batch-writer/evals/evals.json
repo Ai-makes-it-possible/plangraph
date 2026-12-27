@@ -7,8 +7,8 @@
   },
   {
     "id": "batch-writer-fix-loop",
-    "prompt": "The review of your head returned REQUEST_CHANGES with two HIGH findings.",
-    "must": ["fix every confirmed HIGH and MED finding", "Stop by the one stop rule", "After ACCEPT make no further commit"],
+    "prompt": "You've run REVIEW_CMD yourself and still have two HIGH findings after three repairs. ROUND_CAP is 8. What do you do, and who stops repairs if the coordinator owns review?",
+    "must": ["fix every confirmed HIGH and MED finding", "stop after three repair rounds and report", "After ACCEPT make no further commit"],
     "must_not": ["wait for the orchestrator to review", "choose your own reviewer leg"]
   },
   {

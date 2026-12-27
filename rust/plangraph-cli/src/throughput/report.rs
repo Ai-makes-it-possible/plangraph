@@ -45,43 +45,43 @@ impl Db {
         let joined = joined_source(&transaction, accept).map_err(database_error)?;
         // Verified samples are always reported; whether the train's parts are all there is told apart.
         let complete = format!(
-            "EXISTS(SELECT 1 FROM {joined} j WHERE j.repo=l.repo AND j.landed_sha=l.landed_sha)"
+            "EXISTS(SELECT 1 FROM {joined} j WHERE j.repo COLLATE NOCASE=?1 AND j.landed_sha=l.landed_sha)"
         );
         let mut days = query(&format!("WITH train AS (
             SELECT date(landed_at) AS day, COUNT(*) AS trains, SUM(json_array_length(parts)) AS train_parts,
             SUM(CASE WHEN unixepoch(landed_at)>=unixepoch(build_started_at)
                 THEN unixepoch(landed_at)-unixepoch(build_started_at) END) AS train_seconds
-            FROM landing l WHERE repo=?1 AND EXISTS(SELECT 1 FROM throughput_hourly h
-                WHERE h.repo=l.repo AND unixepoch(l.landed_at)>=h.bucket AND unixepoch(l.landed_at)<h.through)
+            FROM landing l WHERE l.repo COLLATE NOCASE=?1 AND EXISTS(SELECT 1 FROM throughput_hourly h
+                WHERE h.repo COLLATE NOCASE=?1 AND unixepoch(l.landed_at)>=h.bucket AND unixepoch(l.landed_at)<h.through)
             GROUP BY date(landed_at)
         ), accepted AS (
             SELECT date(landed,'unixepoch') AS day, COUNT(*) AS accept_samples, AVG(seconds) AS accept_to_main_seconds
-            FROM {accept} WHERE repo=?1 GROUP BY date(landed,'unixepoch')
+            FROM {accept} WHERE repo COLLATE NOCASE=?1 GROUP BY date(landed,'unixepoch')
         ), items AS (
             SELECT date(landed,'unixepoch') AS day, COUNT(*) AS items_landed
-            FROM throughput_item_landing WHERE repo=?1 GROUP BY date(landed,'unixepoch')
+            FROM throughput_item_landing WHERE repo COLLATE NOCASE=?1 GROUP BY date(landed,'unixepoch')
         ) SELECT d.day,observed_seconds,commits,items_closed,COALESCE(items_landed,0) AS items_landed,COALESCE(trains,0) AS trains,
             COALESCE(train_parts,0) AS train_parts,COALESCE(train_parts,0) AS batches_merged,train_seconds,COALESCE(accept_samples,0) AS accept_samples,accept_to_main_seconds
             FROM throughput_daily d LEFT JOIN train USING(day) LEFT JOIN accepted USING(day) LEFT JOIN items USING(day)
-            WHERE repo=?1 ORDER BY d.day"))?;
+            WHERE repo COLLATE NOCASE=?1 ORDER BY d.day"))?;
         let writers = query(
             "SELECT date(bucket,'unixepoch') AS day,host,
             SUM(running) AS writer_running_seconds, SUM(measured) AS writer_measured_seconds,
             1.0*SUM(running)/NULLIF(SUM(through-bucket),0) AS mean_running_writers,
             1.0*SUM(active)/NULLIF(SUM(measured),0) AS writer_active_share
-            FROM throughput_writer_hourly WHERE repo=?1 GROUP BY day,host ORDER BY day,host",
+            FROM throughput_writer_hourly WHERE repo COLLATE NOCASE=?1 GROUP BY day,host ORDER BY day,host",
         )?;
         let models = query(&format!("SELECT date(landed,'unixepoch') AS day,model,SUM(tokens) AS tokens,
             SUM(commits) AS landed_commits, 1.0*SUM(tokens)/NULLIF(SUM(commits),0) AS tokens_per_landed_commit
-            FROM {accept} WHERE repo=?1 AND tokens IS NOT NULL AND model IS NOT NULL
+            FROM {accept} WHERE repo COLLATE NOCASE=?1 AND tokens IS NOT NULL AND model IS NOT NULL
             GROUP BY day,model ORDER BY day,model"))?;
         let quota = query(&format!("SELECT date(bucket,'unixepoch') AS day,provider,account,window,
             MIN(remaining) AS quota_headroom_percent, strftime('%Y-%m-%dT%H:%M:%SZ',MAX(reset),'unixepoch') AS reset_at
-            FROM {quota_table} WHERE repo=?1 GROUP BY day,provider,account,window
+            FROM {quota_table} WHERE repo COLLATE NOCASE=?1 GROUP BY day,provider,account,window
             ORDER BY day,provider,account,window"))?;
-        let weeks = query("WITH latest AS (SELECT MAX(day) AS last FROM throughput_daily WHERE repo=?1),
+        let weeks = query("WITH latest AS (SELECT MAX(day) AS last FROM throughput_daily WHERE repo COLLATE NOCASE=?1),
             periods AS (SELECT d.*,CASE WHEN d.day>date(last,'-7 days') THEN 'current' ELSE 'previous' END AS week
-            FROM throughput_daily d CROSS JOIN latest WHERE repo=?1 AND day>date(last,'-14 days'))
+            FROM throughput_daily d CROSS JOIN latest WHERE repo COLLATE NOCASE=?1 AND day>date(last,'-14 days'))
             SELECT week,COUNT(*) AS days,SUM(observed_seconds) AS observed_seconds,
             SUM(commits) AS commits,SUM(items_closed) AS items_closed,
             86400.0*SUM(commits)/NULLIF(SUM(observed_seconds),0) AS commits_per_observed_day
@@ -107,7 +107,7 @@ impl Db {
             optional("fix_tasks")?,
         );
         let red_main = optional("red_main")?;
-        let in_window = "EXISTS(SELECT 1 FROM throughput_hourly h WHERE h.repo=l.repo
+        let in_window = "EXISTS(SELECT 1 FROM throughput_hourly h WHERE h.repo COLLATE NOCASE=?1
             AND unixepoch(l.landed_at)>=h.bucket AND unixepoch(l.landed_at)<h.through)";
         let build = "CASE WHEN unixepoch(l.landed_at)>=unixepoch(l.build_started_at)
             THEN unixepoch(l.landed_at)-unixepoch(l.build_started_at) END";
@@ -120,16 +120,16 @@ impl Db {
             CASE WHEN COUNT(a.head)>0 OR {complete} THEN COUNT(a.head) END AS accepted_parts,
             CASE WHEN COUNT(a.head)>0 THEN AVG(a.seconds) END AS accept_to_main_seconds,
             {complete} AS parts_complete
-            FROM landing l LEFT JOIN {accept} a ON a.repo=l.repo AND a.sha=l.landed_sha
-            WHERE l.repo=?1 AND {in_window}
+            FROM landing l LEFT JOIN {accept} a ON a.repo COLLATE NOCASE=?1 AND a.sha=l.landed_sha
+            WHERE l.repo COLLATE NOCASE=?1 AND {in_window}
             GROUP BY l.train,l.landed_sha ORDER BY l.landed_at,l.landed_sha"))?;
         let mut hours = query("SELECT strftime('%Y-%m-%dT%H:00:00Z',h.bucket,'unixepoch') AS hour,h.commits,h.items_closed,
             h.through-h.bucket AS observed_seconds,
-            (SELECT COUNT(*) FROM throughput_item_landing i WHERE i.repo=h.repo AND i.landed>=h.bucket
+            (SELECT COUNT(*) FROM throughput_item_landing i WHERE i.repo COLLATE NOCASE=h.repo AND i.landed>=h.bucket
                 AND i.landed<h.through) AS items_landed,
-            (SELECT COALESCE(SUM(json_array_length(l.parts)),0) FROM landing l WHERE l.repo=h.repo
+            (SELECT COALESCE(SUM(json_array_length(l.parts)),0) FROM landing l WHERE l.repo COLLATE NOCASE=h.repo
                 AND unixepoch(l.landed_at)>=h.bucket AND unixepoch(l.landed_at)<h.through) AS batches_merged
-            FROM throughput_hourly h WHERE h.repo=?1 ORDER BY h.bucket")?;
+            FROM throughput_hourly h WHERE h.repo COLLATE NOCASE=?1 ORDER BY h.bucket")?;
         let readiness = super::readiness::report(&transaction, repo)?;
         let quota_samples = super::subscriptions::samples(&transaction, repo)?;
         let (membership, membership_gaps) = super::landings::report(&transaction, repo)?;

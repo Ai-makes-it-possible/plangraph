@@ -1,5 +1,6 @@
 import { chosenWords } from "@/data/owner"
-import { stamp, timedWayLine, UNREADABLE } from "@/lib/format"
+import { timedWayLine, UNREADABLE } from "@/lib/format"
+import { useFormats } from "@/lib/locale"
 import { saysOnly, type Past } from "@/model/history"
 
 interface Props {
@@ -12,12 +13,13 @@ interface Props {
 
 /** What was answered: what was saved on the page, and of what the plan holds only what says something else. */
 export function PastAnswer({ past, short = false, planOnly = false }: Props) {
+  const { time } = useFormats()
   const { saved, unreadable, answer, decision, note, by, recordedAt } = past
   const mine = saved ? chosenWords(saved) : null
   const other = (text: string | null) => (text && !(saved && saysOnly(saved, text)) ? text : null)
   const [held, noted] = [other(answer), other(note)]
   // The row names the time of the saved answer, so that of the plan's stands here.
-  const when = saved && recordedAt ? stamp(recordedAt) : null
+  const when = saved && recordedAt ? time(recordedAt) : null
   const record = (
     <>
       {decision && ` (${decision})`}
@@ -32,7 +34,7 @@ export function PastAnswer({ past, short = false, planOnly = false }: Props) {
       {mine !== null && !planOnly && <span>Your answer: {mine}</span>}
       {saved?.way && !planOnly && (
         <span data-testid="delivery" className="text-xs text-muted-foreground">
-          {timedWayLine(saved)}
+          {timedWayLine(saved, time)}
         </span>
       )}
       {unreadable && !planOnly && <span>{UNREADABLE}</span>}

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { Trend } from "@/components/Trend"
 import { loadFile, type Loaded } from "@/data/load"
 import { observedRange, readResourceHistory, type HostHistory } from "@/data/resourceHistory"
+import { useFormats } from "@/lib/locale"
 
 /** Refresh the optional history each time Now opens. */
 export function useResourceHistory() {
@@ -15,7 +16,7 @@ export function useResourceHistory() {
 /** Give the time line and its observed range in the units of the card. */
 function Track({ label, unit, values }: { label: string; unit: string; values: (number | null)[] }) {
   const range = observedRange(values)
-  const formatted = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
+  const { measure } = useFormats()
   return (
     <div className="grid gap-0.5 text-xs">
       <span className="font-medium">{label} · {unit}</span>
@@ -23,7 +24,7 @@ function Track({ label, unit, values }: { label: string; unit: string; values: (
         <>
           <Trend values={values} label={label} />
           <span className="text-muted-foreground">
-            Lowest {formatted.format(range[0])} · Median {formatted.format(range[1])} · Highest {formatted.format(range[2])}
+            Lowest {measure(range[0])} · Median {measure(range[1])} · Highest {measure(range[2])}
           </span>
         </>
       ) : <span className="text-muted-foreground">No readings</span>}

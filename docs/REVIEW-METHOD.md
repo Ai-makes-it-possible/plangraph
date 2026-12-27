@@ -6,9 +6,9 @@ Recovery defers MiMo Pro until the other eligible legs have been tried,
 including when the route lists MiMo Pro before those legs. A review with no
 valid answers reports `NOREVIEW`. Review seats start at [agent priority](operations/run-priority.md).
 
-Review policy lives in `plangraph.settings`, never in the keeper database.
+The following are review-method settings read from `plangraph.settings`.
 Defaults: `mode = "batch"`, seats `{standard: 1, high: 2}`,
-`distinct_families = true`, `family_source = "D-1704"`, `max_rounds = 8` (the ceiling of the writer round stop rule, owned by `rust/pg-spawnd/src/round_progress.rs`)
+`distinct_families = true`, `family_source = "D-1704"`, `max_rounds = 8` (advisory)
 and `fixer_split_threshold = 10`.
 The threshold controls connected-finding splitting; indivisible components may
 exceed it. This setting does not add seat-count admission checks.
@@ -97,12 +97,7 @@ and Keeper verdict admission do not call them yet.
 
 Interim (D-2905): opencode free seat legs with every tool denied count by their request-side session-store model (witness_kind request-side-opencode-store); a response-side source (gateway logs) replaces this when it exists.
 
-Batch ONE-review is an advisory plan-time orchestration convention, not an admission
-guarantee: admission has no batch count. The phase planner currently cannot
-guarantee one review card: it reports existing keeper cards, does not synthesize
-missing review cards, and retains multiple existing review cards. Consumers
-must schedule one batch review per phase. Scope admission alone is not a count
-check. This limitation is intentional pending orchestration support.
+The [batch review policy](../skills/batch-writer/SKILL.md#review-policy) governs scheduling. The phase planner reports existing Keeper cards and neither creates missing reviews nor prunes extra ones. Spawn scope admission has no review-count check.
 
 Spawn admission rejects an explicit scope on a non-review spawn with
 `SpawnRefused('review_scope only valid for role=review')`, including model and
@@ -251,10 +246,7 @@ leaves the exact head eligible for a later attempt.
 
 ## Pull request review and stored passes
 
-Review each pull request to main before it enters the GitHub merge queue. Re-review
-only the diff from the last reviewed head to the new head. A stored pass counts for
-unchanged reviewed blobs, including after a main-only merge or a `.docs-map` union.
-Follow the [landing rules](../AGENTS.md#branches-and-landing) for review coverage.
+Follow the [review policy](../skills/batch-writer/SKILL.md#review-policy) for pull requests, delta votes and stored passes.
 
 A head that changes a gate path or loses a Rust test is queued by the
 [land-queue tick](land-queue.md) only when a counting review states it in one line,

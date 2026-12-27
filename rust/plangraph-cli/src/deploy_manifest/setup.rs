@@ -43,6 +43,7 @@ pub enum SetupKind {
     OpencodeMcpOff {},
     /// Operator input that needs root: earlyoom has to avoid the Keeper.
     EarlyoomAvoid {},
+    Telemetry {},
     /// `unit` and `limit` are the defaults; the registry entry's settings win.
     UnitMemory {
         unit: String,
@@ -83,11 +84,17 @@ impl SiteRequirement {
 impl SetupComponent {
     /// Match the local platform and a role, registry ID or configured directory setting.
     pub fn applies(&self, host: &HostEntry, roles: &BTreeSet<String>) -> bool {
-        self.selector.platform == host.os
-            && (self.selector.hosts.contains(&host.id)
-                || on_roles(&self.selector.roles, roles)
-                || matches!(&self.kind, SetupKind::Directory { setting }
+        self.applies_on(host.os, Some(&host.id), roles)
+            || (self.selector.platform == host.os
+                && matches!(&self.kind, SetupKind::Directory { setting }
                     if host.env.contains_key(setting)))
+    }
+
+    /// Match the deployment selector even on a host with no local registry entry.
+    pub(crate) fn applies_on(&self, os: Os, id: Option<&str>, roles: &BTreeSet<String>) -> bool {
+        self.selector.platform == os
+            && (id.is_some_and(|id| self.selector.hosts.iter().any(|host| host == id))
+                || on_roles(&self.selector.roles, roles))
     }
 }
 
@@ -165,7 +172,10 @@ impl SetupKind {
                 !requirements.is_empty() && distinct(requirements)
             }
             Self::Directory { setting } => setting == DIR_SETTING,
-            Self::UserScopesContinue {} | Self::OpencodeMcpOff {} | Self::EarlyoomAvoid {} => true,
+            Self::UserScopesContinue {}
+            | Self::OpencodeMcpOff {}
+            | Self::EarlyoomAvoid {}
+            | Self::Telemetry {} => true,
             Self::UnitMemory { unit, limit } => service_unit(unit) && memory_size(limit),
             Self::UserUnits { family, replaces } => {
                 letter_led(family, b"-")

@@ -21,6 +21,8 @@ arrive twice; a summary that starts with `recovered:` was still due when its con
 9. Stale waits
 10. Changes on the same path
 
+Throughput item counts match repository names without regard to case.
+
 ## 1. Run endings by layer
 
 Read every run that ended since the last beat: `status`, `reason` and `completion` in its

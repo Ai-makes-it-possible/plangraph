@@ -44,12 +44,10 @@ resource-heavy work and at each oversight pass. Read the site settings from
   `Hand-Edit: <reason>` commit, at most 50 changed lines. Read
   `references/small-edits.md` when selecting its tests. Delegate any multi-file task
   or edit over 50 changed lines to an executor with a brief.
-- In batch mode apply `skills/unattended-orchestration/cards/batch.md` only where consistent
-  with the attended operating model. The operating model governs driver timing, routing,
-  authority and merge queue policy. Route code jobs through the
-  spawner. Use `skills/plangraph-spawn/SKILL.md` for exact owner model orders and alternate
-  planning paths. Pin only an authenticated owner choice. Read its quota first and never
-  infer quota from an HTTP 200 probe response. Use `--leg LEG --leg-only --override-reason REASON`
+- Follow [phase-batch orchestration](../phase-batch-orchestration/SKILL.md) for chain work.
+  Route code jobs through the spawner. Use `skills/plangraph-spawn/SKILL.md` for exact owner model
+  orders and alternate planning paths. Pin only an authenticated owner choice. Read its quota first
+  and never infer quota from an HTTP 200 probe response. Use `--leg LEG --leg-only --override-reason REASON`
   with at least ten audited characters in the reason.
 - Give each spawned run one bounded wait or the required persistent watcher. Read the wait and watcher
   procedure in `skills/plangraph-spawn/SKILL.md`. Register the persistent watcher when completion
@@ -59,11 +57,7 @@ resource-heavy work and at each oversight pass. Read the site settings from
   Resume a resumable session once and verify acknowledgement. Keep failed output
   marked partial. Replace only after the previous run can no longer write. Use the waiting
   procedure in `references/coordination.md` to verify run delivery and recover failed runs.
-- Send whole ready batches to an available coordinator with goals, constraints,
-  priorities and done checks. Prepare the next batch before the current one ends.
-  The coordinator chooses delegation and order within each batch. Send no individual tasks or step lists.
-  Read `references/coordination.md` when starting or replacing a coordinator or
-  exchanging messages. Match the authorised launch settings.
+- Read `references/coordination.md` for general peer messaging and authorized launch settings.
 - Briefs carry the goal, files, done check, placement and a report of at most 10 lines.
   Require Rust and Rust tests, one implementation per capability, and the actual
   `tools/check_file_size.py` limit. Check entry points, callers and tests with `git grep`

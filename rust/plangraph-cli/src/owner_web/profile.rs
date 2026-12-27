@@ -21,6 +21,11 @@ pub(super) struct ProfileBody {
     source: String,
     name: String,
     colours: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    language: Option<String>,
+    /// An omitted language preserves the prior value but is a distinct request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    language_chosen: bool,
     order: Vec<String>,
     replaces: i64,
 }
@@ -37,7 +42,11 @@ impl Body for ProfileBody {
         self.replaces
     }
     fn value(&self) -> Value {
-        json!({"name": self.name, "colours": self.colours, "order": self.order})
+        let mut value = json!({"name": self.name, "colours": self.colours, "order": self.order});
+        if let Some(language) = &self.language {
+            value["language"] = json!(language);
+        }
+        value
     }
     fn saved_by(&self) -> (&str, &str) {
         (&self.login, &self.at)
@@ -50,6 +59,7 @@ struct ProfileRequest {
     request_id: String,
     name: String,
     colours: String,
+    language: Option<String>,
     order: Vec<String>,
     replaces: i64,
 }
@@ -60,6 +70,12 @@ fn check(request: &ProfileRequest, given: &[String]) -> Result<(), &'static str>
         Err("the name is too long or holds a line break")
     } else if !COLOURS.contains(&request.colours.as_str()) {
         Err("there are no such colours")
+    } else if request
+        .language
+        .as_deref()
+        .is_some_and(|language| !is_language(language))
+    {
+        Err("use a language code such as en or de-DE")
     } else if !request.order.iter().all(|project| given.contains(project)) {
         Err("a project of the order is not given to you")
     } else if request.order.iter().collect::<BTreeSet<_>>().len() != request.order.len() {
@@ -67,6 +83,29 @@ fn check(request: &ProfileRequest, given: &[String]) -> Result<(), &'static str>
     } else {
         Ok(())
     }
+}
+
+/// A language, with an optional script and region; empty uses the page default.
+fn is_language(language: &str) -> bool {
+    if language.is_empty() {
+        return true;
+    }
+    let mut parts = language.split('-');
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    let alpha = |part: &str| part.bytes().all(|byte| byte.is_ascii_alphabetic());
+    if !(2..=3).contains(&first.len()) || !alpha(first) {
+        return false;
+    }
+    let mut rest = parts.next();
+    if rest.is_some_and(|part| part.len() == 4 && alpha(part)) {
+        rest = parts.next();
+    }
+    rest.is_none_or(|part| {
+        (part.len() == 2 && alpha(part))
+            || (part.len() == 3 && part.bytes().all(|byte| byte.is_ascii_digit()))
+    }) && parts.next().is_none()
 }
 
 /// The projects given, those of the saved order first.
@@ -116,16 +155,19 @@ impl Session<'_> {
             seq = chains.head(self.login);
             // One that cannot be read still says which number a new one replaces.
             if seq > 0 {
-                let (name, colours) = match chains.rows.remove(self.login) {
+                let (name, colours, language) = match chains.rows.remove(self.login) {
                     Some(row) => {
                         saved = row.body.order;
-                        (row.body.name, row.body.colours)
+                        (row.body.name, row.body.colours, row.body.language)
                     }
-                    None => (String::new(), "system".into()),
+                    None => (String::new(), "system".into(), None),
                 };
                 let order: Vec<&String> = saved.iter().filter(|p| given.contains(p)).collect();
                 state.1["profile"] =
                     json!({"name": name, "colours": colours, "order": order, "seq": seq});
+                if let Some(language) = language {
+                    state.1["profile"]["language"] = json!(language);
+                }
             }
         }
         if matches!(who, Who::Reader(_)) {
@@ -150,6 +192,11 @@ impl Session<'_> {
             Ok(row.key == self.login
                 && row.body.name == request.name
                 && row.body.colours == request.colours
+                && row.body.language_chosen == request.language.is_some()
+                && request
+                    .language
+                    .as_ref()
+                    .is_none_or(|language| row.body.language.as_ref() == Some(language))
                 && row.body.order == request.order
                 && row.body.replaces == request.replaces)
         };
@@ -170,7 +217,7 @@ impl Session<'_> {
             replaces: request.replaces,
             lift: None,
         };
-        let saved = self.write(&id, write, same, |_| {
+        let saved = self.write(&id, write, same, |previous| {
             Ok(ProfileBody {
                 v: 1,
                 kind: ProfileBody::KIND.into(),
@@ -179,6 +226,11 @@ impl Session<'_> {
                 source: "web".into(),
                 name: request.name.clone(),
                 colours: request.colours.clone(),
+                language_chosen: request.language.is_some(),
+                language: request
+                    .language
+                    .clone()
+                    .or_else(|| previous.and_then(|row| row.body.language)),
                 order: request.order.clone(),
                 replaces: request.replaces,
             })
