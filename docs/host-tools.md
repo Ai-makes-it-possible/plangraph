@@ -976,8 +976,9 @@ GitHub tool for it: the site config's `land_app.issuer` and the App's private ke
 - Controller host sync refreshes the hourly collector and weekly report settings
   after publishing the release binaries. The preview names settings files it
   would prepare, including during a candidate rollout. The five-numbers family
-  reports required-setting failures on stderr and reports quota availability
-  separately. The forge resolves the current repository name at setup. Settings file I/O failures roll back the release, including its
+  reports quota availability separately. During a forge outage, both telemetry
+  environment installers fill independent defaults and report a missing
+  `PLANGRAPH_THROUGHPUT_REPO` on stderr. Settings file I/O failures roll back the release, including its
   [telemetry settings](throughput-telemetry.md).
 - `plangraph-cli` checks a web address of the [owner web settings](owner-web.md#configuration) with the
   `url` crate, by the rules that a browser applies to it.

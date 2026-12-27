@@ -16,7 +16,7 @@ The item text of batch ui-15. Readings of 2026-12-24: hand-started `claude -p` w
 
 ## State and ownership
 
-No new state. The records of the spawner stay the owner of its runs (`rust/pg-spawnd/src/agent_view_inventory.rs::collect`). The process table of the computer is a second source, `processes`, read at collection time. One table in `agent_view_programs.rs` says which command is an agent and which is a helper.
+No new state. The records of the spawner stay the owner of its runs (`rust/pg-spawnd/src/agent_view_inventory.rs::collect`). The process table of the computer is a second source, `processes`, read at collection time. A process can exit while the scan is reading it. If a required entry fails to read and the process is still present, the view reports the process source failure. One table in `agent_view_programs.rs` says which command is an agent and which is a helper.
 
 ## Call paths
 

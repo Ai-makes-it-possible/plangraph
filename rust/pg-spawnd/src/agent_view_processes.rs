@@ -7,7 +7,7 @@ use crate::agent_view_signs::session_sign;
 use crate::agent_view_waits::{rank, started_in, wait_of, Wait};
 use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
@@ -18,6 +18,12 @@ use std::{
 /// The measurement beside the scan has the same limit.
 /// Of a command line, a brief or a registry file, as much as is read.
 const BYTES: u64 = 262_144;
+
+/// Readable agents and the reasons any required process entries could not be read.
+pub(crate) struct Scan {
+    pub(super) agents: Vec<Running>,
+    pub(super) failures: BTreeSet<&'static str>,
+}
 
 /// One running agent, reduced to what may be published and what joins it to a record.
 pub(super) struct Running {
@@ -61,13 +67,17 @@ fn read_text(path: &Path, limit: u64) -> Option<Vec<u8>> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NONBLOCK);
     }
-    let file = options.open(path).ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
+    read_bytes(options.open(path).ok()?, limit).ok()
+}
+
+/// Read a bounded prefix from an opened regular file.
+fn read_bytes(file: fs::File, limit: u64) -> io::Result<Vec<u8>> {
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("expected a regular file"));
     }
     let mut bytes = Vec::new();
-    file.take(limit).read_to_end(&mut bytes).ok()?;
-    Some(bytes)
+    file.take(limit).read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// The first bytes of a process table entry, as text.
@@ -100,23 +110,36 @@ fn stat(line: &str) -> Option<(u32, u64)> {
         .then_some((fields.get(1)?.parse().ok()?, fields.get(19)?.parse().ok()?))
 }
 
-/// The processes of the table. One that ends or hides while it is read is left out.
-fn table(proc: &Path) -> io::Result<HashMap<u32, Process>> {
+/// Read the table within the caller's deadline and report entries that fail while it is live.
+fn table(proc: &Path, failures: &mut BTreeSet<&'static str>) -> io::Result<HashMap<u32, Process>> {
     let mut found = HashMap::new();
     for entry in fs::read_dir(proc)? {
         let entry = entry?;
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse().ok())
-        else {
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(|name| name.parse().ok()) else {
             continue;
         };
         let folder = entry.path();
-        let Some((parent, start)) = text(&folder.join("stat")).and_then(|line| stat(&line)) else {
+        // The collector applies its deadline to required reads.
+        let mut read =
+            |name| match fs::File::open(folder.join(name)).and_then(|f| read_bytes(f, BYTES)) {
+                Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+                Err(error)
+                    if error.raw_os_error() == Some(libc::ESRCH)
+                        || (error.kind() == io::ErrorKind::NotFound
+                            && matches!(folder.try_exists(), Ok(false))) =>
+                {
+                    None
+                }
+                Err(error) => {
+                    failures.insert(crate::agent_view::why(&error));
+                    None
+                }
+            };
+        let Some((parent, start)) = read("stat").and_then(|line| stat(&line)) else {
             continue;
         };
-        let line = text(&folder.join("cmdline")).unwrap_or_default();
+        let line = read("cmdline").unwrap_or_default();
         let argv: Vec<_> = line.split_terminator('\0').map(str::to_owned).collect();
         let agent = classify(&argv);
         let item = agent
@@ -263,8 +286,9 @@ fn asks(session: &Value, wait: &Option<Wait>) -> bool {
 }
 
 /// The agents in the process table below `proc`, for the user whose home is `home`.
-pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
-    let table = table(proc)?;
+pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Scan> {
+    let mut failures = BTreeSet::new();
+    let table = table(proc, &mut failures)?;
     let (boot, ticks) = (boot(proc), ticks());
     // An interpreter and the program that it runs are one agent: the program stands for both.
     let same = |wrapper: u32, pid: u32| {
@@ -344,11 +368,14 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
             sign: session_sign(home, &session),
         });
     }
-    Ok(found)
+    Ok(Scan {
+        agents: found,
+        failures,
+    })
 }
 
 /// The agents that run now, or why the process table was not read in time.
-pub(super) fn running(home: &Path) -> io::Result<Vec<Running>> {
+pub(super) fn running(home: &Path) -> io::Result<Scan> {
     let (sent, scanned) = mpsc::channel();
     let home = home.to_owned();
     let proc = std::env::var_os("PLANGRAPH_AGENTS_PROC")

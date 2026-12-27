@@ -13,7 +13,7 @@ fn origin(checkout: &Path) -> io::Result<(String, bool)> {
             let remote = String::from_utf8_lossy(&remote);
             let url = remote.trim();
             let slug = crate::ci_watch::github::repository(url).map_err(io::Error::other)?;
-            let local = std::path::Path::new(url).is_absolute();
+            let local = gix::url::parse(url).is_ok_and(|url| url.scheme == gix::url::Scheme::File);
             Ok((slug, local))
         })
         .map_err(|error| {
@@ -28,18 +28,25 @@ fn origin(checkout: &Path) -> io::Result<(String, bool)> {
 pub(in crate::host_sync) fn current_repository(
     checkout: &Path,
 ) -> Result<(String, String), &'static str> {
-    let (origin, _) = origin(checkout).map_err(|_| "checkout-origin-unavailable")?;
-    let repo = resolve(&origin)?;
+    let (origin, local) = origin(checkout).map_err(|_| "checkout-origin-unavailable")?;
+    let repo = resolve_origin(&origin, local)?;
     Ok((origin, repo))
 }
 
-/// A new environment can be initialized from a local clone without a forge binding.
-pub(in crate::host_sync) fn initial_repository(checkout: &Path) -> io::Result<String> {
+/// Resolve a new environment's repository and retain the checkout error details.
+pub(in crate::host_sync) fn initial_repository(
+    checkout: &Path,
+) -> io::Result<Result<String, super::Row>> {
     let (origin, local) = origin(checkout)?;
+    Ok(resolve_origin(&origin, local).map_err(|status| super::unchecked_repository(status, false)))
+}
+
+/// A local path supplies its own repository name without a forge binding.
+fn resolve_origin(origin: &str, local: bool) -> Result<String, &'static str> {
     if local {
-        Ok(origin)
+        Ok(origin.to_owned())
     } else {
-        resolve(&origin).map_err(|status| io::Error::other(format!("{} {status}", super::REPO)))
+        resolve(origin)
     }
 }
 
@@ -48,6 +55,7 @@ pub(super) fn resolve(origin: &str) -> Result<String, &'static str> {
     resolve_repository(Path::new("gh"), origin).map_err(|reason| match reason {
         "access" => "not-checked-forge-access",
         "time_limit" => "not-checked-forge-time-limit",
+        "not_found" => super::UNVERIFIED_REPOSITORY,
         _ => "not-checked-forge-bad-answer",
     })
 }

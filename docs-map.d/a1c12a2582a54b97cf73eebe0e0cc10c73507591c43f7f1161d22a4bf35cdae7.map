@@ -1,1 +1,1 @@
-rust/plangraph-cli/src/host_sync_telemetry_origin.rs -> docs/throughput-telemetry.md
+rust/plangraph-cli/src/host_sync_telemetry_origin.rs -> docs/setup-components.md, docs/throughput-telemetry.md

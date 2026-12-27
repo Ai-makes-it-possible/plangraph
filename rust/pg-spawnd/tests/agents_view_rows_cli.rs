@@ -248,16 +248,15 @@ fn a_host_profile_that_does_not_answer_keeps_the_rows_of_the_disks() {
     assert!(failed(host, "disks", "timeout"), "{data}");
 }
 
-#[test]
-fn a_process_table_that_does_not_answer_costs_another_host_only_that() {
+/// The host keeps the run record when its process table encounters a failure.
+fn remote_process_failure(break_table: impl FnOnce(&Path), reason: &str) -> Value {
     let (near, far) = (home(), home());
     let search = ssh_to(near.path(), far.path(), "");
-    put(
-        far.path(),
-        "state/runs/run-far/record.json",
-        json!({"run_id":"run-far","status":"running"}),
-    );
-    fifo(&far.path().join("5/stat"));
+    let record = json!({"run_id":"run-far","status":"running"});
+    put(far.path(), "state/runs/run-far/record.json", record);
+    process(far.path(), 6, 1, 100, &["codex"]);
+    fs::rename(far.path().join("proc/6"), far.path().join("6")).unwrap();
+    break_table(far.path());
     let mut command = command(near.path(), &search);
     command
         .env("PLANGRAPH_AGENTS_TIMEOUT_S", "2")
@@ -265,8 +264,25 @@ fn a_process_table_that_does_not_answer_costs_another_host_only_that() {
     let data = printed(command);
     let far = &data["hosts"][1];
     assert_eq!(far["readable"], true, "{data}");
-    assert_eq!(far["agents"][0]["name"], "run-far", "{data}");
-    assert!(failed(far, "processes", "timeout"), "{data}");
+    row(far["agents"].as_array().unwrap(), "run-far");
+    assert!(failed(far, "processes", reason), "{data}");
+    assert!(!failed(&data["hosts"][0], "processes", reason), "{data}");
+    far.clone()
+}
+
+/// A FIFO with no writer really blocks the remote scan beyond its deadline.
+#[test]
+fn a_process_table_that_does_not_answer_costs_another_host_only_that() {
+    let far = remote_process_failure(|home| fifo(&home.join("5/stat")), "timeout");
+    assert_eq!(far["agents"].as_array().unwrap().len(), 1, "{far}");
+}
+
+/// A failed process entry leaves other process rows visible on the same host.
+#[test]
+fn an_unreadable_process_entry_is_named_on_its_host() {
+    let unreadable = |home: &Path| fs::create_dir_all(home.join("5/stat")).unwrap();
+    let far = remote_process_failure(unreadable, "unreadable");
+    row(far["agents"].as_array().unwrap(), "codex-6");
 }
 
 #[test]

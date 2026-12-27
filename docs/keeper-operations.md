@@ -391,12 +391,12 @@ So before a request that used the document commits, the Keeper asks the remote f
 5 seconds, whatever the read limit is; over it the request is rolled back and refused with
 `the decisions could not be checked, send it again`. When the head moved, nothing is committed:
 the document is read again outside the lock and the request runs again; after the third move it is
-refused with `the decisions changed three times while this request ran, send it again`. When the
-database session ends during that roll back, the request is answered with 503 and does not run
-again. A head that
-cannot be read refuses like an unreadable origin. A request that did not use the document, and a
-dry run, do not ask. A refusal rolls back the batch's changes; the record of an oversight refusal
-is still committed, except over the cap on refusals, where none is written. A row that lands
+refused with `the decisions changed three times while this request ran, send it again`. Before
+reading again, Keeper checks the original writer session under the request lock. A lost or
+replaced writer returns 503 before another fetch. Keeper refuses an unreadable head like an
+unreadable origin. Dry runs and writes that do not use the document skip the head check.
+A refusal rolls back the batch's changes. Keeper still commits the record of an oversight refusal
+within the cap on refusals. A row that lands
 between this question and the commit itself is still not seen. A failed early read is not kept: the
 verb tries once more when it needs the document, which is then under the lock. Requests never share
 a document. Keep a batch to at most 20 ops; its author cuts a larger one before sending it (the
@@ -488,8 +488,8 @@ batches cold commit associations by repository and target branch. The
 generation shares the exact landing and CI results, including misses.
 Subsequent generations can reuse verified landing records. Forge batch time
 is included in `landing_warm` and `merged_pr_for`. [GitHub commit associations](https://docs.github.com/en/graphql/reference/commits)
-The same query also returns when each pull request was opened and marked ready for review. The
-throughput collector reads these for time to merge; keeper records do not store them.
+The same query returns when each pull request was opened and marked ready for review for the collector's time-to-merge calculation. Keeper records omit these times.
+Telemetry setup uses the same forge repository identity to resolve the checkout origin before repairing a rename.
 
 Each generation reads fleet receipts after warming the repositories. Every
 candidate uses the resulting coverage from the published index. Keeper
@@ -650,7 +650,9 @@ pending keys. The journal reports partial deliveries as `merged-part`.
 Throughput uses the same bounded forge reader for first-parent commits on main.
 The ledger keeps the original PR head and landed commit separately. Single-parent
 attribution requires a forge-proved single-commit PR. The collector distinguishes
-redirects, access errors, deadlines and invalid answers. Setup uses that repository lookup to resolve former names. The throughput receipt records the head branch when the forge confirms that it belongs to the same repository.
+redirects, access errors, deadlines and invalid answers while requiring the exact repository.
+The throughput receipt records the head branch when the forge confirms that it
+belongs to the same repository.
 
 `plangraph pull-requests [--json] [--out PATH]` lists every open pull request with the one reason it waits for, and
 `plangraph-pull-requests.timer` writes that list every two minutes. It changes no Keeper state; see the

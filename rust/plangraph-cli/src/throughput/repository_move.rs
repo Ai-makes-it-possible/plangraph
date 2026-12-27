@@ -154,7 +154,9 @@ pub(super) fn run(db: &Db, old: &str, new: &str) -> Result<Value, String> {
         );
     }
 
-    // Sync the committed snapshot, including WAL pages, before changing any key.
+    // The write reservation blocks other writers while VACUUM copies the committed snapshot,
+    // including committed WAL pages. Sync the backup before changing any key and
+    // keep its cleanup guard until the move commits.
     let parent =
         db.0.parent()
             .filter(|path| !path.as_os_str().is_empty())

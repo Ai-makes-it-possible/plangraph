@@ -70,25 +70,19 @@ under `~/.local/share/plangraph/weekly-evidence`. Setup supplies the export path
 `QUOTA_SNAPSHOT_DB` when it finds a readable quota database. The hourly tick refreshes the
 export before import. Setup reports an unavailable database and retains operator paths.
 
-Setup asks the forge for the current name of the checkout's origin, including
-when the saved name and origin still use the former spelling. Check shows
-`renamed`, while apply changes the repository setting and records the former
-name. Specific `not-checked-forge-*` rows distinguish an access failure, time
-limit or malformed response. The repository setting is preserved, independent
-settings are checked and filled, and release publication continues. A configured
-name different from the origin must independently redirect to the same current
-repository. Setup leaves the Git remote as configured.
-
-The tick rechecks the redirect, syncs a SQLite backup before moving former keys
-in one transaction, and retains the backup on success. A failed move discards
-its staged copy. Indexed collector keys match GitHub names without regard to
-ASCII case. Existing keys keep their stored spelling on updates, and collection
-consolidates older duplicate keys and recomputes daily totals. Duplicate hourly
-observations keep the furthest coverage. Duplicate quota samples keep the first
-measurement and combine publication bounds and conflict evidence. A move keeps
-destination rows on collision and updates moved membership envelopes and digests.
-The tick logs the backup path and counts. A rollback journal a tick finds still
-present after an hour causes a reported failure.
+Setup asks the forge for the current name of a remote checkout origin, even when both local names are old. Local path origins use their checkout repository name.
+Check shows `renamed` and apply updates the setting and records the former name. The tick
+rechecks the redirect, syncs a SQLite backup before moving former keys in one
+transaction, and retains the backup on success. A failed move discards its staged
+copy. Indexed collector keys match GitHub names without
+regard to ASCII case. Existing keys keep their stored spelling on updates, and
+collection consolidates older duplicate keys and recomputes daily totals. Duplicate
+hourly observations keep the furthest coverage. Duplicate quota samples keep
+the first measurement and combine publication bounds and conflict evidence. A move
+keeps destination rows on collision and updates moved membership envelopes and
+digests. The tick logs the backup path and counts. A rollback journal a tick
+finds still present after an hour causes a reported failure. Setup only reads the Git remote, and a saved name different from origin must independently redirect to the same repository.
+On a `not-checked-forge-*` result, setup preserves the saved repository setting and fills independent settings. Without a saved name, the row is `missing-not-checked`. A forge answer of `NOT_FOUND` leaves the repository identity unverified.
 
 The previous release's hourly upsert also uses the case-insensitive unique
 index when it writes a case variant of an existing key.

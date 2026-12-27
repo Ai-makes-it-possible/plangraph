@@ -2,7 +2,7 @@
 use super::{read, why};
 use crate::agent_view_harness::checkout::Roles;
 use crate::agent_view_liveness::{ended, life, Claim, Found, Life, Roster, Source};
-use crate::agent_view_processes::Running;
+use crate::agent_view_processes::{Running, Scan};
 use crate::agent_view_projection::project;
 use crate::agent_view_signs::{limit_of, mark, newer, record_age};
 use crate::agent_view_waits::{relate, Relation};
@@ -314,7 +314,7 @@ pub(crate) fn local(
     state: &Path,
     host: &str,
     now: f64,
-    running: Option<io::Result<Vec<Running>>>,
+    running: Option<io::Result<Scan>>,
 ) -> Value {
     collect(home, state, host, now, running).0
 }
@@ -326,7 +326,7 @@ pub(crate) fn collect(
     state: &Path,
     host: &str,
     now: f64,
-    running: Option<io::Result<Vec<Running>>>,
+    running: Option<io::Result<Scan>>,
 ) -> (Value, Roles) {
     let (roster, roster_error) = Roster::read(home);
     let mut inventory = Inventory::new(host, now, roster);
@@ -367,9 +367,14 @@ pub(crate) fn collect(
     }
     match running {
         // A process table that was read says which agents run, also when none does.
-        Some(Ok(running)) => {
+        Some(Ok(scan)) => {
             inventory.read = true;
-            inventory.attach(running);
+            inventory.attach(scan.agents);
+            inventory.failed.extend(
+                scan.failures
+                    .into_iter()
+                    .map(|reason| ("processes", reason)),
+            );
         }
         Some(Err(error)) => inventory.fail("processes", &error),
         None => {}

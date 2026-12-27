@@ -15,10 +15,11 @@ import { OrderBar } from "./OrderBar"
 import { ProjectMark } from "./ProjectMark"
 import { useOrderEdit } from "./useOrderEdit"
 import { useRowDrag } from "./useRowDrag"
+import { WishList } from "./WishList"
 
 const DASH = "–"
 
-/** Show the projects and the Keeper's deployment totals for this plan. */
+/** Show the wishes, projects and Keeper deployment totals for this plan. */
 export function ProjectList({ items, groups, owner, deployment }: {
   items: Item[]; groups: GroupsFile; owner: Owner; deployment: Map<string, DeploymentCounts>
 }) {
@@ -88,6 +89,7 @@ export function ProjectList({ items, groups, owner, deployment }: {
 
   return (
     <div className={`mx-auto w-full max-w-5xl px-3 py-4 sm:px-6 sm:py-8 ${dragged ? "select-none" : ""}`}>
+      <WishList items={items} groups={groups} />
       <h1 className="text-2xl font-semibold tracking-tight">Projects</h1>
       <p className="mt-1 mb-4 text-sm text-muted-foreground">{plural(active.length, "project")} with work</p>
       <OrderBar owner={owner} edit={edit} start={() => edit.start(fullOrder(items, groups, order))} />

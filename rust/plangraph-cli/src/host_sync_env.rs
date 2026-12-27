@@ -117,18 +117,20 @@ fn throughput_settings_lock(home: &Path) -> io::Result<fs::File> {
     )
 }
 
-/// Create the environment used by the throughput units and the web publisher, or add the run
-/// folder to one that lacks its name.
+/// Prepare the throughput environment and report repository errors after writing defaults.
 fn install_throughput(home: &Path, env_file: &Path) -> io::Result<()> {
     let _lock = throughput_settings_lock(home)?;
     let runs = run_folder(home)?;
     if exists(env_file)? {
-        telemetry::repair_existing_repository(home, env_file)?;
-        return add_missing(env_file, RUNS, &runs);
+        let rows = telemetry::repair_existing_repository(home, env_file)?;
+        add_missing(env_file, RUNS, &runs)?;
+        return telemetry::require_settings(&rows, telemetry::required_for_units);
     }
     let repo = home.join("code/plangraph");
-    let repo_id = telemetry::initial_repository(&repo)?;
-    let mut contents = assignment("PLANGRAPH_THROUGHPUT_REPO", Path::new(&repo_id))?;
+    let (mut contents, failure) = match telemetry::initial_repository(&repo)? {
+        Ok(name) => (assignment(telemetry::REPO, Path::new(&name))?, None),
+        Err(row) => (String::new(), Some(row)),
+    };
     contents.push_str(&format!(
         "PLANGRAPH_THROUGHPUT_PROJECT={}\n",
         crate::throughput::DEFAULT_PROJECT
@@ -138,7 +140,8 @@ fn install_throughput(home: &Path, env_file: &Path) -> io::Result<()> {
         &home.join(".local/share/plangraph/plan.snapshot.json"),
     )?);
     contents.push_str(&runs);
-    create(env_file, contents.as_bytes())
+    create(env_file, contents.as_bytes())?;
+    telemetry::require_settings(failure.as_slice(), telemetry::required_for_units)
 }
 
 /// Supply sweep path defaults before systemd loads optional site settings.

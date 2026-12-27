@@ -1,5 +1,6 @@
 use super::tests::{Computer, Sleeper, HERE, NOW};
 use crate::agent_view::inventory::local;
+use crate::agent_view_processes::Scan;
 use crate::agent_view_signs::{limit_s, LEG_STALL_MIN};
 use serde_json::{json, Value};
 use std::{
@@ -167,7 +168,10 @@ fn a_writer_that_never_printed_is_silent_since_its_launch() {
             &state,
             HERE,
             now,
-            Some(Ok(Vec::new())),
+            Some(Ok(Scan {
+                agents: Vec::new(),
+                failures: Default::default(),
+            })),
         );
         view["agents"][0].clone()
     };
