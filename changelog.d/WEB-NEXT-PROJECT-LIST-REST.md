@@ -1,1 +1,2 @@
 - Browser tests verify that the project list visibly shows a paused project's reason on desktop, laptop, and phone.
+- The start page shows the owner's wishes from the published plan, with expandable details, work counts and a folded list of finished wishes.
