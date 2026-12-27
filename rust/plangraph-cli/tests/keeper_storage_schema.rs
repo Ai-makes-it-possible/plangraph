@@ -53,7 +53,7 @@ const TESTS: &[harness::Trial] = harness::trials!["";
     deployment::deployment_backfill_and_restore_preserve_legacy_rows,
 ];
 
-/// Register the fixture once and decide its PostgreSQL availability at invocation time.
+/// Tests without a PostgreSQL DSN are reported as ignored; CI always sets the DSN.
 #[cfg(unix)]
 fn main() -> std::process::ExitCode {
     harness::run([

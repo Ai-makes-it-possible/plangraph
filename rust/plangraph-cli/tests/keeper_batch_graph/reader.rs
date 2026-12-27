@@ -1,19 +1,26 @@
 //! Observe every independent reader opened by a request.
 use super::fixture;
 use pyo3::{
+    exceptions::PyAssertionError,
     prelude::*,
     types::{PyCFunction, PyDict},
 };
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc, Mutex,
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
 };
 
 type Observations = Arc<Mutex<fixture::Observed>>;
 
+#[derive(Default)]
+struct Lifecycle {
+    opens: usize,
+    locked: Vec<&'static str>,
+}
+
 pub(super) struct Reader<'py> {
     pub(super) open: Bound<'py, PyCFunction>,
-    opens: Arc<AtomicUsize>,
+    lifecycle: Arc<Mutex<Lifecycle>>,
     observed: Arc<Mutex<Vec<Observations>>>,
 }
 
@@ -24,22 +31,33 @@ impl<'py> Reader<'py> {
         lock: &Bound<'py, PyAny>,
     ) -> PyResult<Self> {
         let py = lock.py();
-        let opens = Arc::new(AtomicUsize::new(0));
-        let attempted = Arc::clone(&opens);
+        let options = PyDict::new(py);
+        options.set_item("schema", &database.schema)?;
+        options.set_item("dsn", &database.dsn)?;
+        Self::watch(lock, database.path.clone(), options)
+    }
+
+    /// Observe opening and entering even when no SQL is issued on the resulting Store.
+    fn watch(
+        lock: &Bound<'py, PyAny>,
+        path: PathBuf,
+        options: Bound<'py, PyDict>,
+    ) -> PyResult<Self> {
+        let py = lock.py();
+        let lifecycle = Arc::new(Mutex::new(Lifecycle::default()));
+        let attempted = Arc::clone(&lifecycle);
         let observed = Arc::new(Mutex::new(Vec::new()));
-        let label = database.schema.clone().unbind();
-        let path = database.path.clone();
+        let options = options.unbind();
         let measured = Arc::clone(&observed);
         let lock = lock.clone().unbind();
         let open = PyCFunction::new_closure(py, None, None, move |args, _| {
-            attempted.fetch_add(1, Ordering::Relaxed);
             let py = args.py();
-            let options = PyDict::new(py);
-            options.set_item("schema", label.bind(py))?;
+            attempted.lock().unwrap().opens += 1;
+            require_unlocked(lock.bind(py), &attempted, "opened under the HTTP lock")?;
             let scope = py.import("plangraph.keeper.db")?.call_method(
                 "read_transaction",
                 (&path,),
-                Some(&options),
+                Some(options.bind(py)),
             )?;
             let manager = py.import("unittest.mock")?.call_method0("MagicMock")?;
             manager
@@ -47,9 +65,11 @@ impl<'py> Reader<'py> {
                 .setattr("side_effect", scope.getattr("__exit__")?)?;
             let enter = scope.getattr("__enter__")?.unbind();
             let measured = Arc::clone(&measured);
+            let attempted = Arc::clone(&attempted);
             let lock = lock.clone_ref(py);
             let open = PyCFunction::new_closure(py, None, None, move |args, _| {
                 let py = args.py();
+                require_unlocked(lock.bind(py), &attempted, "entered under the HTTP lock")?;
                 let read =
                     fixture::Counted::observe(&enter.bind(py).call0()?, Some(lock.bind(py)), true)?;
                 measured.lock().unwrap().push(read.observed);
@@ -60,7 +80,7 @@ impl<'py> Reader<'py> {
         })?;
         Ok(Self {
             open,
-            opens,
+            lifecycle,
             observed,
         })
     }
@@ -71,6 +91,12 @@ impl<'py> Reader<'py> {
         expected_reads: usize,
         visit: impl Fn(&[fixture::Statement]),
     ) -> fixture::Counts {
+        let lifecycle = self.lifecycle.lock().unwrap();
+        assert!(
+            lifecycle.locked.is_empty(),
+            "committed reader {:?}",
+            lifecycle.locked
+        );
         let observed = self.observed.lock().unwrap();
         let mut counts = fixture::Counts::default();
         for (index, read) in observed.iter().enumerate() {
@@ -97,6 +123,63 @@ impl<'py> Reader<'py> {
 
     /// Check the number of read views opened even when no SQL was issued.
     pub(super) fn verify_opens(&self, expected: usize) {
-        assert_eq!(self.opens.load(Ordering::Relaxed), expected);
+        assert_eq!(self.lifecycle.lock().unwrap().opens, expected);
     }
+}
+
+/// Fail before calling the database and retain the violation if prefetch catches the error.
+fn require_unlocked(
+    lock: &Bound<'_, PyAny>,
+    lifecycle: &Mutex<Lifecycle>,
+    violation: &'static str,
+) -> PyResult<()> {
+    if lock.call_method0("_is_owned")?.is_truthy()? {
+        lifecycle.lock().unwrap().locked.push(violation);
+        return Err(PyAssertionError::new_err(violation));
+    }
+    Ok(())
+}
+
+/// The reader factory runs within the unlocked gap.
+pub(crate) fn opens_the_reader_without_the_http_lock() {
+    super::with_python(|py| check_lifecycle(py, false).unwrap());
+}
+
+/// Entering an already-opened reader also runs within the unlocked gap.
+pub(crate) fn enters_the_transaction_without_the_http_lock() {
+    super::with_python(|py| check_lifecycle(py, true).unwrap());
+}
+
+/// Exercise the lifecycle through the real read transaction with a socket-free driver.
+fn check_lifecycle(py: Python<'_>, enter: bool) -> PyResult<()> {
+    let lock = py.import("threading")?.call_method0("RLock")?;
+    let mock = py.import("unittest.mock")?;
+    let pg = py.import("plangraph.keeper.db_pg")?;
+    let driver = mock.call_method0("MagicMock")?;
+    let connect = mock
+        .getattr("patch")?
+        .call_method1("object", (&pg, "_connect", &driver))?;
+    let options = PyDict::new(py);
+    options.set_item("schema", "k_fixture")?;
+    options.set_item("dsn", "unused")?;
+    let reader = Reader::watch(&lock, PathBuf::from("keeper.db"), options)?;
+    let manager = enter.then(|| reader.open.call0()).transpose()?;
+    let timing = py.import("plangraph.keeper.timing")?;
+    let timer = timing.call_method1("RequestTimer", (&lock, "write"))?;
+    super::in_context(&connect, || {
+        super::in_context(&timer, || {
+            let gap = timing.call_method1("outside_request_lock", (&lock,))?;
+            super::in_context(&gap, || match manager {
+                Some(manager) => super::in_context(&manager, || Ok(())),
+                None => reader.open.call0().map(drop),
+            })
+        })
+    })?;
+    assert_eq!(
+        driver.getattr("call_count")?.extract::<usize>()?,
+        usize::from(enter)
+    );
+    reader.verify_opens(1);
+    reader.verify(0, |_| {});
+    Ok(())
 }

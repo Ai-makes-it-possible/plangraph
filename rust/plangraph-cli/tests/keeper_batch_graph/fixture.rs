@@ -1,100 +1,17 @@
-// Disposable graph data and SQL observation for the embedded Keeper tests.
+// Seed and observe graph data for the embedded Keeper tests.
+pub(super) use super::database::Database;
 use pyo3::{
     prelude::*,
     types::{PyCFunction, PyDict, PyTuple},
 };
 use serde_json::{json, Value};
 use std::{
-    path::PathBuf,
     sync::{Arc, Mutex},
     time::Instant,
 };
 
 #[path = "statements.rs"]
 pub(super) mod statements;
-
-/// Allow slow connection startup in the fixture while keeping database lock waits bounded.
-pub(super) fn with_connect_timeout(py: Python<'_>, work: impl FnOnce()) -> PyResult<()> {
-    let driver = py.import("psycopg")?;
-    let connect = driver.getattr("connect")?.unbind();
-    let connect = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
-        let py = args.py();
-        let options = kwargs.cloned().unwrap_or_else(|| PyDict::new(py));
-        options.set_item("connect_timeout", 30)?;
-        connect
-            .bind(py)
-            .call(args, Some(&options))
-            .map(Bound::unbind)
-    })?;
-    let patch = py
-        .import("unittest.mock")?
-        .getattr("patch")?
-        .call_method1("object", (&driver, "connect", connect))?;
-    super::in_context(&patch, || {
-        work();
-        Ok(())
-    })
-}
-
-/// Own a migrated Keeper schema for one fixture graph.
-pub(super) struct Database<'py> {
-    pub(super) conn: Bound<'py, PyAny>,
-    pub(super) schema: Bound<'py, PyAny>,
-    pub(super) path: PathBuf,
-    _root: tempfile::TempDir,
-}
-
-impl<'py> Database<'py> {
-    /// Create a schema derived from a unique temporary Keeper path.
-    pub(super) fn new(py: Python<'py>) -> PyResult<Self> {
-        let root = tempfile::tempdir()?;
-        let path = root.path().join("keeper.db");
-        let options = PyDict::new(py);
-        options.set_item("create", true)?;
-        let conn =
-            py.import("plangraph.keeper.db")?
-                .call_method("open_db", (&path,), Some(&options))?;
-        let schema = conn.getattr("schema")?;
-        Ok(Self {
-            conn,
-            schema,
-            path,
-            _root: root,
-        })
-    }
-
-    /// Open a second writer in the same schema.
-    pub(super) fn connect(&self) -> PyResult<Bound<'py, PyAny>> {
-        let py = self.conn.py();
-        let options = PyDict::new(py);
-        options.set_item("schema", &self.schema)?;
-        py.import("plangraph.keeper.db")?
-            .call_method("open_db", (&self.path,), Some(&options))
-    }
-}
-
-impl Drop for Database<'_> {
-    /// Drop only the schema that this fixture created, then close its connection.
-    fn drop(&mut self) {
-        let result = (|| -> PyResult<()> {
-            let py = self.conn.py();
-            self.conn.call_method0("rollback")?;
-            let sql = py.import("psycopg.sql")?;
-            let identifier = sql.call_method1("Identifier", (&self.schema,))?;
-            let drop = sql.call_method1("SQL", ("DROP SCHEMA {} CASCADE",))?;
-            let statement = drop.call_method1("format", (identifier,))?;
-            self.conn
-                .getattr("_raw")?
-                .call_method1("execute", (statement,))?;
-            Ok(())
-        })();
-        let close = self.conn.call_method0("close");
-        if !std::thread::panicking() {
-            result.expect("drop the batch fixture schema");
-            close.expect("close the batch fixture connection");
-        }
-    }
-}
 
 /// Seed the graph in a single Keeper write transaction.
 pub(super) fn seed(conn: &Bound<'_, PyAny>, n: usize, groups: usize) -> PyResult<()> {
@@ -201,6 +118,7 @@ pub(super) struct Observed {
 #[derive(Debug)]
 pub(super) struct Statement {
     pub(super) sql: String,
+    pub(super) text_parameter: Option<String>,
     pub(super) rows: usize,
     pub(super) micros: u128,
     pub(super) locked: bool,
@@ -261,11 +179,19 @@ impl<'py> Counted<'py> {
                     .get_item(0)?
                     .get_type()
                     .getattr("_batch_test_execute")?;
+                let params = if trace {
+                    args.get_item(2)
+                        .ok()
+                        .or_else(|| kwargs?.get_item("params").ok().flatten())
+                } else {
+                    None
+                };
                 observe_execute(
                     &measurement,
                     lock.as_ref(),
                     trace,
                     args.get_item(1)?,
+                    params,
                     || original.call(args, kwargs),
                 )
             })?;
@@ -283,6 +209,7 @@ fn observe_execute<'py>(
     lock: Option<&Py<PyAny>>,
     trace: bool,
     statement: Bound<'py, PyAny>,
+    params: Option<Bound<'py, PyAny>>,
     run: impl FnOnce() -> PyResult<Bound<'py, PyAny>>,
 ) -> PyResult<Py<PyAny>> {
     let py = statement.py();
@@ -298,6 +225,9 @@ fn observe_execute<'py>(
     let statement = if trace {
         Some(Statement {
             sql,
+            text_parameter: params
+                .and_then(|params| params.extract::<(String,)>().ok())
+                .map(|(value,)| value),
             rows: match &result {
                 Ok(cursor) => cursor.getattr("_rows")?.len()?,
                 Err(_) => 0,

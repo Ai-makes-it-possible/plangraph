@@ -9,6 +9,7 @@ use std::process::Command;
 
 mod behavior;
 mod benchmark;
+mod database;
 mod fixture;
 mod http;
 mod live_size;
@@ -44,16 +45,45 @@ pub(super) const POSTGRES_TESTS: &[crate::harness::Trial] = crate::harness::tria
 ];
 
 pub(super) const LOCAL_TESTS: &[crate::harness::Trial] = crate::harness::trials!["keeper_batch_graph::";
+    inherited_database_is_ignored_without_test_permission,
     fixture::counts_savepoint_and_release_for_each_change,
     fixture::statements::counts_equivalent_full_reads_and_ignores_filtered_queries,
     profile_uses_requested_path,
     benchmark::rejects_an_undersized_fixture_before_seeding,
+    reader::opens_the_reader_without_the_http_lock,
+    reader::enters_the_transaction_without_the_http_lock,
+    reload::counts_direct_writer_point_reads,
     request_timing::counts_snapshot_and_response_in_the_dispatch_hold,
 ];
 
+/// An inherited Keeper target must never enable a database trial, even in child mode.
+pub(crate) fn inherited_database_is_ignored_without_test_permission() {
+    let selector = "keeper_batch_graph::a_commit_between_reading_and_lock_is_seen";
+    for child in [false, true] {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        pg_worker_core::test_postgres::sanitize(&mut command);
+        command
+            .args(["--exact", selector, "--include-ignored"])
+            .env("PG_DSN", "invalid fixture DSN")
+            .env("PG_SCHEMA", "inherited_schema")
+            .env_remove(CHILD);
+        if child {
+            command.env(CHILD, "1");
+        }
+        let output = command.output().unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            output.status.success()
+                && stdout.contains(&format!("test {selector} ... ignored"))
+                && stdout.contains("test result: ok. 0 passed; 0 failed; 1 ignored"),
+            "child marker {child} enabled the fixture without test permission:\n{stdout}"
+        );
+    }
+}
+
 /// Check fixture availability at runtime, including inside the sanitized child.
 pub(super) fn postgres_available() -> bool {
-    std::env::var_os(CHILD).is_some() || pg_worker_core::test_postgres::authorized_dsn().is_some()
+    pg_worker_core::test_postgres::authorized_dsn().is_some()
 }
 
 /// Isolate Python class hooks and require the same explicit DSN as the CI fixture.
@@ -62,7 +92,25 @@ fn postgres(module: &str, name: &str, test: impl FnOnce(Python<'_>)) {
         print!("{}", postgres_child(module, name, |_| {}));
         return;
     }
-    with_python(|py| fixture::with_connect_timeout(py, || test(py)).unwrap());
+    batch_dsn();
+    with_python(|py| database::with_connect_timeout(py, || test(py)).unwrap());
+}
+
+/// Accept only the opted-in test DSN and a child without inherited connection settings.
+fn batch_dsn() -> String {
+    let dsn = pg_worker_core::test_postgres::authorized_dsn()
+        .expect("batch graph fixture requires PLANGRAPH_TEST_PG_DSN");
+    if std::env::var_os(CHILD).is_some() {
+        assert!(
+            !std::env::vars_os().any(|(key, _)| {
+                let key = key.to_string_lossy();
+                matches!(key.as_ref(), "PG_DSN" | "PG_SCHEMA" | "PG_KEEPER_BACKEND")
+                    || (key.starts_with("PG") && !key.starts_with("PG_"))
+            }),
+            "batch graph fixture child refuses inherited PostgreSQL settings"
+        );
+    }
+    dsn
 }
 
 /// Load the embedded Keeper package and its dependencies for socket-free or database trials.
@@ -83,8 +131,7 @@ fn with_python(test: impl FnOnce(Python<'_>)) {
 
 /// Run one trial with its own Python class hooks and an optional fixture setting.
 fn postgres_child(module: &str, name: &str, configure: impl FnOnce(&mut Command)) -> String {
-    let dsn = pg_worker_core::test_postgres::authorized_dsn()
-        .expect("batch graph fixture requires PLANGRAPH_TEST_PG_DSN");
+    let dsn = batch_dsn();
     let (_, module) = module.split_once("::").unwrap();
     let selector = format!("{module}::{name}");
     let python = crate::test_python::command();
@@ -94,8 +141,7 @@ fn postgres_child(module: &str, name: &str, configure: impl FnOnce(&mut Command)
     child
         .args(["--exact", &selector, "--include-ignored", "--nocapture"])
         .env(CHILD, "1")
-        .env("PG_DSN", dsn)
-        .env("PG_KEEPER_BACKEND", "postgres")
+        .env("PLANGRAPH_TEST_PG_DSN", dsn)
         .env_remove("PG_SCHEMA");
     configure(&mut child);
     let output = child.output().unwrap();
