@@ -13,6 +13,8 @@ the tally through the writer's receipt. The queue includes independent reviews
 of that exact head in the same tally, and any open HIGH from a counted family
 blocks entry. A waiting receipt supplies no passing vote. An unreadable or
 mismatched receipt makes that candidate unreadable.
+Older receipts that lack the writer-family binding remain readable as chain
+records. The queue requires that binding for review evidence.
 
 Without `PG_LAND_QUEUE_MODE=act` the tick is the shadow: it enqueues nothing and appends what it
 would do to `~/.local/state/plangraph/land-queue/shadow.jsonl`. Switching after the shadow day is

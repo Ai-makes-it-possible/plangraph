@@ -1,8 +1,5 @@
 //! Serving provenance belongs to the same owner-bound attempt as its batch vote.
-use super::{read_vote, Common, Receipt, Step, Vote};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::{collections::BTreeMap, io, path::Path};
+use super::*;
 
 /// How a completed review reported its serving identity.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -23,39 +20,106 @@ impl Witness {
     }
 }
 
-/// The vote contract plus optional, per-seat serving provenance in the same file.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct VoteEvidence {
-    #[serde(flatten)]
-    pub vote: Vote,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub witnesses: BTreeMap<String, Witness>,
-}
+impl Step for Vote {
+    const FILE: &'static str = "vote.json";
+    const GOOD: &'static [&'static str] = &["accepted"];
 
-impl Step for VoteEvidence {
-    const FILE: &'static str = Vote::FILE;
-    const GOOD: &'static [&'static str] = Vote::GOOD;
-
-    /// A witness can only describe one of the receipt's completed seats.
+    /// Bind every completed seat and wait to the same full review range.
     fn valid(&self, common: &Common) -> bool {
-        self.vote.valid(common)
-            && self.witnesses.keys().all(|id| {
-                self.vote
-                    .seats
-                    .iter()
-                    .filter(|seat| &seat.run_id == id)
-                    .count()
-                    == 1
+        // Older receipts have no serving identity fields. They remain readable and
+        // transportable, but review readers require the writer-family binding.
+        if self.writer_families.is_empty()
+            && self.witnesses.is_empty()
+            && self.seats.iter().all(|seat| seat.served_model.is_empty())
+        {
+            return true;
+        }
+        let base = self.basis["base"].as_str();
+        let mut families = BTreeSet::new();
+        commit_id(&self.head)
+            && base.is_some_and(|base| commit_id(base) && base != self.head)
+            && self.basis["head"] == self.head
+            && !self.writer_families.is_empty()
+            && self.writer_families.iter().all(|family| nonblank(family))
+            && self.seats.len() <= 2
+            && self.seats.iter().all(|seat| {
+                nonblank(&seat.computer)
+                    && record::valid_run_id(&seat.run_id)
+                    && nonblank(&seat.served_family)
+                    && nonblank(&seat.served_model)
+                    && !self.writer_families.contains(&seat.served_family)
+                    && families.insert(&seat.served_family)
+                    && Some(seat.from.as_str()) == base
+                    && seat.through == self.head
+                    && matches!(seat.verdict.as_str(), "ACCEPT" | "REQUEST_CHANGES")
             })
+            && self
+                .witnesses
+                .keys()
+                .all(|id| self.seats.iter().filter(|seat| &seat.run_id == id).count() == 1)
+            && match common.state.as_str() {
+                "accepted" => {
+                    !self.seats.is_empty()
+                        && self.waiting.is_empty()
+                        && self
+                            .seats
+                            .iter()
+                            .all(|seat| seat.verdict == "ACCEPT" && seat.high == 0)
+                }
+                "request_changes" => {
+                    self.waiting.is_empty()
+                        && self
+                            .seats
+                            .iter()
+                            .any(|seat| seat.verdict == "REQUEST_CHANGES")
+                }
+                "waiting" => {
+                    !self.waiting.is_empty()
+                        && self
+                            .waiting
+                            .iter()
+                            .all(|seat| nonblank(&seat.seat) && nonblank(&seat.reason))
+                }
+                _ => false,
+            }
     }
 }
 
-/// Read provenance under the same writer-owner and exact-head checks as the queue's vote.
-pub fn review_vote_evidence(
-    state: &Path,
-    writer: &Value,
-) -> io::Result<Option<Receipt<VoteEvidence>>> {
-    read_vote(state, writer, |detail: &VoteEvidence| &detail.vote.head)
+/// Read an owner-bound vote, checking any head already observed on the writer record.
+pub fn review_vote(state: &Path, writer: &Value) -> io::Result<Option<Receipt<Vote>>> {
+    if writer["role"] != "implement" {
+        return Err(io::Error::other("chain vote requires a writer run"));
+    }
+    let run = writer["run_id"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("writer run id is missing"))?;
+    let owner = if crate::run::review_signal::is_origin_copy(writer) {
+        Some(
+            writer["host"]
+                .as_str()
+                .filter(|host| nonblank(host))
+                .ok_or_else(|| io::Error::other("writer run owner is missing"))?,
+        )
+    } else {
+        None
+    };
+    let vote = read_bound::<Vote>(state, run, owner)?;
+    let head = writer["final_head"]
+        .as_str()
+        .or(writer["head_sha"].as_str());
+    if vote.as_ref().is_some_and(|vote| match head {
+        Some(head) => vote.detail.head != head,
+        None => owner.is_none(),
+    }) {
+        return Err(io::Error::other("chain vote names another head"));
+    }
+    if vote
+        .as_ref()
+        .is_some_and(|vote| vote.detail.writer_families.is_empty())
+    {
+        return Err(io::Error::other("chain vote has no writer-family binding"));
+    }
+    Ok(vote)
 }
 
 /// The native batch dispatch binds its roster and its parent writer to each seat record.

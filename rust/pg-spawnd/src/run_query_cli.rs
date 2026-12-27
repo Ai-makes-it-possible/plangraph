@@ -142,7 +142,13 @@ pub(crate) fn execute(args: &[OsString], out: &mut dyn Write) -> Result<i32, Str
     };
     if verb == "wait" && !owner::settled(&row) {
         eprintln!("run wait timed out: {id}");
+        if let Some(error) = row["remote_query_error"].as_str() {
+            eprintln!("{error}");
+        }
         return Ok(1);
+    }
+    if matches!(verb, "wait" | "result") {
+        report_failure(&row);
     }
     write_json(out, &row)?;
     Ok(if verb == "wait" {
@@ -216,6 +222,7 @@ struct SpawnOptions<'a> {
     state: Option<&'a str>,
     wait: Duration,
     review: bool,
+    batch: bool,
 }
 
 /// Extract the wait budget without interpreting the legacy spawn card or prompt.
@@ -225,6 +232,7 @@ fn spawn_options(args: &[OsString]) -> Result<SpawnOptions<'_>, String> {
     let mut wait: f64 = 0.0;
     let mut role = None;
     let mut seats = false;
+    let mut batch = false;
     let mut flags = args.iter().peekable();
     while let Some(arg) = flags.next() {
         if arg == "--" {
@@ -258,6 +266,12 @@ fn spawn_options(args: &[OsString]) -> Result<SpawnOptions<'_>, String> {
             } else if let Some(value) = arg.to_str().and_then(|arg| arg.strip_prefix("--role=")) {
                 role = Some(value);
             }
+            let card = if arg == "--card" {
+                flags.peek().and_then(|arg| arg.to_str())
+            } else {
+                arg.to_str().and_then(|arg| arg.strip_prefix("--card="))
+            };
+            batch |= card.is_some_and(batch_card);
             seats |= arg == "--seats";
             forwarded.push(arg.clone());
         }
@@ -267,7 +281,18 @@ fn spawn_options(args: &[OsString]) -> Result<SpawnOptions<'_>, String> {
         state,
         wait: duration(wait.max(0.0))?,
         review: seats || role == Some("review"),
+        batch,
     })
+}
+
+/// Recognize a batch card solely to give its launcher time to reconcile a Keeper request.
+fn batch_card(card: &str) -> bool {
+    let parsed = if let Some(path) = card.strip_prefix('@') {
+        pg_worker_core::run::record_file::read_json(std::path::Path::new(path)).ok()
+    } else {
+        serde_json::from_str::<Value>(card).ok()
+    };
+    parsed.is_some_and(|card| card["batch_steps"].is_object())
 }
 
 /// Submit once with the compatibility adapter and wait on the admitted Rust run view.
@@ -277,6 +302,7 @@ fn spawn(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
         state,
         wait,
         review,
+        batch,
     } = spawn_options(args)?;
     // Review admission owns replacement scheduling, including seats with no run ID yet.
     if review {
@@ -288,8 +314,8 @@ fn spawn(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
     let state = crate::state::resolve_state(state, |key| std::env::var_os(key))?;
     let mut cmd = adapter::command(true).map_err(message)?;
     cmd.args(forwarded);
-    let (code, bytes, diagnostic) =
-        adapter::run_command(cmd, Duration::from_secs(380)).map_err(message)?;
+    let launch_budget = Duration::from_secs(if batch { 720 } else { 380 });
+    let (code, bytes, diagnostic) = adapter::run_command(cmd, launch_budget).map_err(message)?;
     let Ok(mut row) = serde_json::from_slice::<Value>(&bytes) else {
         out.write_all(&bytes).map_err(|error| error.to_string())?;
         if !diagnostic.is_empty() {
@@ -302,8 +328,22 @@ fn spawn(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
     if !diagnostic.is_empty() {
         eprintln!("{diagnostic}");
     }
+    report_failure(&row);
     write_json(out, &row)?;
     Ok(code)
+}
+
+/// Print the stored diagnostic for completed failures, keeping stdout machine-readable.
+fn report_failure(row: &Value) {
+    if let Some(writers) = row["writers"].as_array() {
+        writers.iter().for_each(report_failure);
+    } else if owner::settled(row) && exit_code(row) != 0 {
+        row["error"]
+            .as_str()
+            .filter(|text| !text.trim().is_empty())
+            .into_iter()
+            .for_each(|error| eprintln!("{}", pg_worker_core::redact::redact(error)));
+    }
 }
 
 /// Preserve the first writer failure and require a seat capable of delivering a verdict.

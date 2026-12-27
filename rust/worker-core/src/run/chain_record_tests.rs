@@ -49,3 +49,46 @@ fn admission_attempts_bind_the_same_run_and_ordered_items() {
         assert!(read::<Admission>(state.path(), "run-fixture").is_err());
     }
 }
+
+/// A b1b vote keeps its wire format and crosses the owner transport without review credit.
+#[test]
+fn a_legacy_chain_vote_keeps_its_receipt_format() {
+    let source = tempfile::tempdir().unwrap();
+    let target = tempfile::tempdir().unwrap();
+    let head = "a".repeat(40);
+    let base = "b".repeat(40);
+    let value = serde_json::json!({
+        "schema":1,"batch_id":"fixture","writer_run_id":"run-fixture",
+        "repository":"fixture/repo","items":[{"key":"fixture:ONE","revision":"r1"}],
+        "time":"2026-12-26T14:00:00Z","attempt":1,"state":"accepted",
+        "head":head,"basis":{"head":head,"base":base},"waiting":[],
+        "seats":[{"computer":"fixture","run_id":"run-seat","served_family":"anthropic",
+            "from":base,"through":head,"verdict":"ACCEPT","high":0,"med":0,"low":0,
+            "guarded_paths":""}]
+    });
+    let receipt: Receipt<Vote> = serde_json::from_value(value.clone()).unwrap();
+    write(source.path(), &receipt).unwrap();
+    let files = owned(source.path(), "run-fixture", false);
+    assert_eq!(files[Vote::FILE], value);
+    import(
+        target.path(),
+        "run-fixture",
+        "fixture",
+        Vote::FILE,
+        &value,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        read_bound::<Vote>(target.path(), "run-fixture", Some("fixture"))
+            .unwrap()
+            .unwrap(),
+        receipt
+    );
+    let writer = serde_json::json!({"run_id":"run-fixture","role":"implement",
+        "host":"fixture","origin_receipt":true,"final_head":head});
+    assert!(review_vote(target.path(), &writer)
+        .unwrap_err()
+        .to_string()
+        .contains("no writer-family binding"));
+}

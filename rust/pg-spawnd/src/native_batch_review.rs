@@ -4,7 +4,7 @@ use pg_spawnd::step_runner::ReviewAttempt;
 use pg_worker_core::{
     review_split::{key_tail, needs_review_parts, unquoted_lines},
     review_text::{finding_head, stated_identity},
-    run::chain_record::{self, Receipt, Seat, Vote, VoteEvidence, WaitingSeat, Witness, Write},
+    run::chain_record::{self, Receipt, Seat, Vote, WaitingSeat, Witness, Write},
     writer_families::{keeper_family_table, python_command, writer_families},
 };
 use serde_json::{json, Value};
@@ -50,10 +50,10 @@ impl Actions {
                     && !row.detail.saved_step.is_empty()
             })
             .ok_or("review requires write.json for the admitted head and check stamp")?;
-        let previous = chain_record::read_bound::<VoteEvidence>(&state, run, None)
+        let previous = chain_record::read_bound::<Vote>(&state, run, None)
             .map_err(|error| error.to_string())?;
         let stale = previous.as_ref().is_some_and(|row| {
-            row.detail.vote.head == head
+            row.detail.head == head
                 && row.common.state == "waiting"
                 && row
                     .common
@@ -91,14 +91,12 @@ impl Actions {
         }
         let mut vote = Receipt {
             common: write.common,
-            detail: VoteEvidence {
-                vote: Vote {
-                    head: head.into(),
-                    basis: self.record["review_base"].clone(),
-                    writer_families: families,
-                    seats: Vec::new(),
-                    waiting: Vec::new(),
-                },
+            detail: Vote {
+                head: head.into(),
+                basis: self.record["review_base"].clone(),
+                writer_families: families,
+                seats: Vec::new(),
+                waiting: Vec::new(),
                 witnesses: Default::default(),
             },
         };
@@ -113,13 +111,13 @@ impl Actions {
                 let now = chrono::Utc::now();
                 let next_try = previous
                     .as_ref()
-                    .filter(|row| row.detail.vote.head == head)
-                    .and_then(|row| row.detail.vote.waiting.first())
+                    .filter(|row| row.detail.head == head)
+                    .and_then(|row| row.detail.waiting.first())
                     .filter(|wait| {
                         wait.seat == seat && wait.reason == reason && wait.next_try > now
                     })
                     .map_or(now + chrono::TimeDelta::seconds(60), |wait| wait.next_try);
-                vote.detail.vote.waiting.push(WaitingSeat {
+                vote.detail.waiting.push(WaitingSeat {
                     seat: seat.into(),
                     reason: reason.into(),
                     next_try,
@@ -133,11 +131,9 @@ impl Actions {
                     1
                 };
                 let rows = seat_rows(&result);
-                vote.detail.vote.seats =
-                    seats(rows, &self.services.base, head, count, &trusted_python)?;
+                vote.detail.seats = seats(rows, &self.services.base, head, count, &trusted_python)?;
                 vote.detail.witnesses = vote
                     .detail
-                    .vote
                     .seats
                     .iter()
                     .zip(rows)

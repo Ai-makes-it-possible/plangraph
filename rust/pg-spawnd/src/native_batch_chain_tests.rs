@@ -1,26 +1,23 @@
-//! Exercise the native batch's real review dispatch, saved attempts and queue reader.
+//! Exercise the native batch's real review dispatch, saved attempts and exact-head vote.
 use super::{tests::*, *};
 use pg_spawnd::step_runner::ReviewAttempt;
 use pg_worker_core::{executable_test_support::write_private_executable, run::chain_record};
-use std::{
-    collections::{BTreeSet, HashMap},
-    fs,
-};
+use std::fs;
 
 const FIXTURE: &str = "PG_BATCH_CHAIN_FIXTURE";
 const ORIGIN: &str = "ssh://example.invalid/demo/repo.git";
 
-/// A newly written head reaches one review and the queue counts its owner receipt.
+/// A newly written head reaches one review and publishes its accepted owner receipt.
 #[test]
-fn native_batch_checked_head_reaches_review_and_queue() {
+fn native_batch_checked_head_reaches_review_and_vote() {
     isolated(
-        "native_batch_checked_head_reaches_review_and_queue",
+        "native_batch_checked_head_reaches_review_and_vote",
         "accept",
         |actions| {
             let (head, _, stamp) = first_head(actions);
             let accepted = decided(actions.review_attempt(&head, &stamp).unwrap());
             assert!(matches!(accepted.verdict, Verdict::Accept));
-            check_queue(actions, &head, 1);
+            check_vote(actions, &head, 1);
         },
     );
 }
@@ -39,7 +36,7 @@ fn native_batch_reviews_the_checked_fix_after_rejection() {
             let stamp = actions.fast_checks(&fixed).unwrap().stamp;
             let accepted = decided(actions.review_attempt(&fixed, &stamp).unwrap());
             assert!(matches!(accepted.verdict, Verdict::Accept));
-            check_queue(actions, &fixed, 2);
+            check_vote(actions, &fixed, 2);
         },
     );
 }
@@ -85,14 +82,14 @@ fn decided(review: ReviewAttempt) -> Review {
     }
 }
 
-/// Read the same vote through the production queue's record and head filters.
-fn check_queue(actions: &Actions, head: &str, attempt: u64) {
+/// Read the vote through the owner and exact-head checks shared by both consumers.
+fn check_vote(actions: &Actions, head: &str, attempt: u64) {
     let state = &actions.host.state;
-    let receipt = chain_record::review_vote_evidence(state, &actions.record)
+    let receipt = chain_record::review_vote(state, &actions.record)
         .unwrap()
         .unwrap();
     assert_eq!(receipt.common.attempt, attempt);
-    let [seat] = receipt.detail.vote.seats.as_slice() else {
+    let [seat] = receipt.detail.seats.as_slice() else {
         panic!("expected one seat")
     };
     assert_eq!(
@@ -103,17 +100,10 @@ fn check_queue(actions: &Actions, head: &str, attempt: u64) {
         receipt.detail.witnesses[&seat.run_id],
         chain_record::Witness::Witnessed
     );
-    let records = plangraph_cli::land_queue::read_review_records(state, "demo/repo").unwrap();
-    let votes = records
-        .for_head(
-            head,
-            &BTreeSet::new(),
-            &BTreeSet::from(["openai".into()]),
-            &HashMap::new(),
-        )
-        .unwrap();
-    assert!(votes.counting);
-    assert!(!votes.high);
+    assert_eq!(receipt.common.state, "accepted");
+    assert_eq!(seat.verdict, "ACCEPT");
+    assert_eq!(seat.high, 0);
+    assert!(!receipt.detail.writer_families.contains(&seat.served_family));
 }
 
 /// Isolate the repository registry, local Git transport, and model commands from other tests.

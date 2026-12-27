@@ -43,6 +43,79 @@ fn transient_accept_errors_are_retryable() {
     )));
 }
 
+/// Valid startup creates private state. Rejected socket paths still leave state alone.
+#[cfg(target_os = "linux")]
+#[test]
+fn startup_checks_paths_before_creating_state() {
+    const CHILD: &str = "PG_TEST_SERVE_STARTUP_PATHS";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("PG_URL", "fixture")
+            .env("PLANGRAPH_RELIABILITY_RECONCILE", "on")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("private");
+    pg_worker_core::run::record_io::create_private_dir(&root).unwrap();
+    let state = root.join("state");
+    let cfg = || super::SupervisorCfg::new(pg_worker_core::run::supervise::Config::default());
+    let nested = state.join("spawnd.sock");
+    assert_eq!(
+        super::run(Some(nested.to_str().unwrap().into()), state.clone(), cfg()).unwrap_err(),
+        "socket path would create the missing state directory"
+    );
+    assert!(!state.exists());
+
+    let socket = root.join("spawnd.sock");
+    std::fs::write(&socket, b"keep me").unwrap();
+    assert_eq!(
+        super::run(Some(socket.to_str().unwrap().into()), state.clone(), cfg()).unwrap_err(),
+        "refusing non-socket file at socket path"
+    );
+    assert_eq!(std::fs::read(&socket).unwrap(), b"keep me");
+    let link = root.join("link.sock");
+    std::os::unix::fs::symlink(&socket, &link).unwrap();
+    assert_eq!(
+        super::run(Some(link.to_str().unwrap().into()), state.clone(), cfg()).unwrap_err(),
+        "refusing non-socket file at socket path"
+    );
+    assert!(link.is_symlink());
+    assert!(!state.exists());
+
+    let (mut recovery, _, rss) = super::prepare_supervisor(&state, cfg()).unwrap();
+    assert!(state.is_dir());
+    assert!(recovery.owns_reconciliation());
+    super::start_background(&state, &mut recovery, rss);
+    let watcher = state.join("run-lifecycle/batch-claim-watch.lock");
+    assert!(watcher.is_file());
+    assert!(pg_worker_core::lockfile::try_lock(&watcher)
+        .unwrap()
+        .is_none());
+    drop(recovery);
+
+    // An invalid recovery inventory must leave even the socket parent absent.
+    std::fs::write(state.join("runs"), b"broken").unwrap();
+    let endpoint = root.join("endpoint");
+    let socket = endpoint.join("spawnd.sock");
+    assert_eq!(
+        super::run(Some(socket.to_str().unwrap().into()), state, cfg()).unwrap_err(),
+        crate::reconcile::ReconcileError::Invalid.to_string()
+    );
+    assert!(
+        !endpoint.exists(),
+        "refused startup created the socket parent"
+    );
+}
+
 #[cfg(windows)]
 #[test]
 fn windows_serve_configuration_binds_with_reconciliation_enabled() {
@@ -119,7 +192,7 @@ fn startup_reconciles_reused_supervisor_pids_and_saved_exits() {
         .unwrap();
     }
     let cfg = super::SupervisorCfg::new(pg_worker_core::run::supervise::Config::default());
-    let _daemon = super::prepare_supervisor(state.path(), cfg).unwrap();
+    let (_recovery, _, _) = super::prepare_supervisor(state.path(), cfg).unwrap();
     for (id, _, code, status) in fixtures {
         let path = state.path().join("runs").join(id).join("record.json");
         let row = pg_spawnd::record_file::read_json(&path).unwrap();

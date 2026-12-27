@@ -3,7 +3,10 @@ use super::{
     batch_services::Services, batch_steps_actions::Actions, commands, output, Driver, Host,
 };
 use pg_spawnd::batch_steps_cli::{self, Admitted, Args};
-use pg_worker_core::run::record::{run_dir, valid_run_id};
+use pg_worker_core::run::{
+    chain_record::{self, Admission},
+    record::{run_dir, valid_run_id},
+};
 use serde_json::{json, Value};
 use std::{io::Write, path::Path, process::Command};
 
@@ -25,6 +28,52 @@ pub(crate) fn execute(argv: &[String], out: &mut dyn Write) -> Result<(), String
             std::process::exit(error.exit_code())
         }
     }
+}
+
+/// Hand the placed launcher registration to the existing step runner.
+pub(super) fn start_registered(request: &Value, path: &Path) -> Result<(), String> {
+    let record = &request["record"];
+    let card = &request["card"];
+    let pins = &card["batch_steps"];
+    let directory = path
+        .parent()
+        .ok_or("registered batch has no run directory")?;
+    let brief = directory.join("batch-brief.md");
+    pg_worker_core::run::record_io::atomic_write_private(
+        &brief,
+        text(request, "prompt")?.as_bytes(),
+    )
+    .map_err(|error| error.to_string())?;
+    let steps = directory.join("batch-steps.json");
+    let mut args = Vec::new();
+    for (flag, value) in [
+        ("--repo", text(record, "repo")?),
+        ("--batch-key", text(pins, "batch_key")?),
+        ("--base", text(pins, "base")?),
+        ("--brief", brief.to_str().ok_or("brief path is not UTF-8")?),
+        ("--steps", steps.to_str().ok_or("steps path is not UTF-8")?),
+        (
+            "--request",
+            path.to_str().ok_or("request path is not UTF-8")?,
+        ),
+        ("--ci-class-command", text(pins, "ci_class_command")?),
+        ("--train-join-command", text(pins, "train_join_command")?),
+    ] {
+        args.extend([flag.to_owned(), value.to_owned()]);
+    }
+    for item in card["item_keys"]
+        .as_array()
+        .ok_or("launcher roster missing")?
+    {
+        args.extend([
+            "--item".into(),
+            item.as_str().ok_or("invalid launcher item")?.into(),
+        ]);
+    }
+    // This is the detached native process, before its step runner or child commands start.
+    std::env::set_var("PATH", text(record, "tool_path")?);
+    std::env::set_var("PLANGRAPH_HOST_NAME", text(record, "host")?);
+    execute(&args, &mut std::io::stdout())
 }
 
 pub(super) fn check_legacy(record: &Value) -> Result<(), String> {
@@ -124,6 +173,26 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
 
     let card = &request["card"];
     let pins = &card["batch_steps"];
+    let launched = card["admission_run_id"].is_string();
+    if launched {
+        let admission = chain_record::read::<Admission>(&state, id)
+            .map_err(|error| error.to_string())?
+            .ok_or("launcher admission missing")?;
+        super::launch_claim::bind(&admission, card, &args.items)?;
+        let placed = record["host"].as_str().ok_or("writer computer missing")?;
+        let same_host = admission.detail.computer == placed
+            || crate::worker_liveness::registry().is_ok_and(|registry| {
+                registry
+                    .resolve(placed)
+                    .is_some_and(|entry| entry.id == admission.detail.computer)
+            });
+        if card["admission_run_id"] != id
+            || !same_host
+            || card["batch_id"].as_str().unwrap_or(id) != admission.common.batch_id
+        {
+            return Err("launcher admission differs from the placed writer identity".into());
+        }
+    }
     if pins["base"] != args.base
         || pins["batch_key"] != args.batch_key
         || pins["ci_class_command"] != json!(args.ci_class_command)
@@ -196,6 +265,11 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
             return Err(reason);
         }
     }
+    if !launched && !resume {
+        let reason = "launcher admission missing".to_owned();
+        commands::refuse_start(record, &path, 5, reason.clone())?;
+        return Err(reason);
+    }
     let worktree = Path::new(text(&record, "cwd")?).to_path_buf();
     record["review_dir"] = json!(directory.join("reviews"));
     record["batch_review_pair"] = json!(card["required_review_pair"] == true);
@@ -207,11 +281,6 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         host.save(&record)?;
         drop(admission);
     }
-    let adoption = request
-        .get("batch_claims")
-        .map(|value| serde_json::from_value(value.clone()))
-        .transpose()
-        .map_err(|_| "invalid adopted batch epochs")?;
     let services = Services {
         repo: repo.clone(),
         batch: args.batch_key.clone(),
@@ -219,10 +288,13 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         run_id: id.into(),
         repo_dir: args.repo.clone(),
         tool_path: tools,
-        claim_path: directory.join("batch-steps-claim.json"),
+        claim_path: directory.join(if launched {
+            "chain/admission.json"
+        } else {
+            "batch-steps-claim.json"
+        }),
         ci: args.ci_class_command.clone(),
         train: args.train_join_command.clone(),
-        adoption,
     };
     let actions = Actions::new(host, record, services, args, format!("lane/{branch}"));
     Ok((

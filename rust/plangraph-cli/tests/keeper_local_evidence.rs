@@ -46,7 +46,7 @@ fn batch_review_citations_preserve_the_witness_policy() {
         )
         .unwrap();
     }
-    let receipt: chain_record::Receipt<chain_record::VoteEvidence> = serde_json::from_value(json!({
+    let receipt: chain_record::Receipt<chain_record::Vote> = serde_json::from_value(json!({
         "schema":1,"batch_id":"run-writer","writer_run_id":"run-writer","repository":"demo/repo",
         "items":[{"key":ITEM,"revision":"r1"}],"time":"2026-12-26T12:00:00Z",
         "attempt":1,"state":"accepted","head":head,"basis":{"head":head,"base":base},
@@ -54,7 +54,8 @@ fn batch_review_citations_preserve_the_witness_policy() {
             seat("run-witnessed", "anthropic", "claude-sonnet-5-6"),
             seat("run-cli", "google", "gemini-3.1-pro")],
         "witnesses":{"run-witnessed":"witnessed","run-cli":"cli_reported"}
-    })).unwrap();
+    }))
+    .unwrap();
     chain_record::write(root.path(), &receipt).unwrap();
     let output = test_python::command().env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
         .args(["-c", r#"
@@ -72,6 +73,59 @@ assert read('run-cli', False) == []
 assert [(s['run_id'], s['witness_kind']) for s in read('run-cli', True, exact=True)] == [('run-cli', 'cli_reported')]
 assert read('run-unaccepted', True) == []
 "#, runs.to_str().unwrap(), ITEM, &head, HOST]).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// A mirror-only citation needs an accepted vote when the raw review belongs to a chain batch.
+#[test]
+fn mirror_only_batch_review_needs_the_writer_vote() {
+    let root = tempfile::tempdir().unwrap();
+    let head = "a".repeat(40);
+    for (run, batch) in [("run-batch", true), ("run-legacy", false)] {
+        let mut row = json!({
+            "run_id":run,"host":HOST,"role":"review","item_key":ITEM,"head_sha":head,
+            "native_writer_run":"run-writer",
+            "status":"completed","exit_code":0,"served_model":"claude-sonnet-5-6",
+            "finish_reason":"stop","attempts":[{}],"completion":{"head_sha":head},
+            "stdout_tail":"FILES READ: fixture.rs:1\nVERDICT: ACCEPT\nTEST-GAMING: no"
+        });
+        if batch {
+            row["item_keys"] = json!([ITEM]);
+        }
+        let path = root.path().join(HOST).join(run);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("record.json"), row.to_string()).unwrap();
+    }
+    let output = test_python::command()
+        .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
+        .args([
+            "-c",
+            r#"
+import json, sys
+from plangraph.keeper.evidence_spawner import SpawnerRecordAdapter
+mirror, key, head = sys.argv[1:]
+adapter = SpawnerRecordAdapter(mirror)
+def read(run):
+    return adapter.review_seats({'key': key, 'run_ids': json.dumps([run])}, head, '',
+                                require_diff_head=True, require_explicit_accept=True)
+assert [seat['run_id'] for seat in read('run-legacy')] == ['run-legacy']
+try:
+    read('run-batch')
+except ValueError as error:
+    assert 'accepted chain vote' in str(error), error
+else:
+    raise AssertionError('raw batch seat counted without the writer vote')
+"#,
+            root.path().to_str().unwrap(),
+            ITEM,
+            &head,
+        ])
+        .output()
+        .unwrap();
     assert!(
         output.status.success(),
         "{}",

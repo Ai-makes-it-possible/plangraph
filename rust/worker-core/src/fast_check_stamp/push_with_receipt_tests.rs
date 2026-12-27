@@ -59,6 +59,7 @@ fn pending_publication_retries_a_declined_hook_after_reload() {
                 });
             }
             assert!(args.contains(&"push"), "{args:?}");
+            assert!(!args.contains(&"--porcelain"), "{args:?}");
             if !declined.replace(true) {
                 lost_read = lose_read;
                 return Err(format!("{LOCAL_HOOK_DECLINED}fixture"));

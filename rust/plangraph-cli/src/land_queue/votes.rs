@@ -31,14 +31,14 @@ pub(crate) struct Review {
 
 /// Every review seat per head, and the heads a damaged record names.
 #[derive(Default)]
-pub struct Records {
+pub(super) struct Records {
     pub(crate) reviews: BTreeMap<String, Vec<Review>>,
     pub(crate) damaged: BTreeSet<String>,
 }
 
 impl Records {
     /// Evaluate the exact head's review records and any joined split approval.
-    pub fn for_head(
+    pub(super) fn for_head(
         &self,
         head: &str,
         approval: &BTreeSet<String>,
@@ -83,7 +83,7 @@ fn review(record: &Value) -> Option<Review> {
 }
 
 /// Read every run record once. A missing or unlistable run folder is an unreadable source.
-pub fn read(state: &Path, repository: &str) -> Result<Records, String> {
+pub(super) fn read(state: &Path, repository: &str) -> Result<Records, String> {
     let root = state.join("runs");
     let runs = fs::read_dir(root).map_err(|error| format!("run records: {}", error.kind()))?;
     let mut records = Records::default();
@@ -115,11 +115,13 @@ pub fn read(state: &Path, repository: &str) -> Result<Records, String> {
                 let writer_head = record["final_head"]
                     .as_str()
                     .or(record["head_sha"].as_str());
-                if record["run_id"]
+                if let Some(id) = record["run_id"]
                     .as_str()
-                    .is_some_and(|id| run.file_name() == id)
-                    && run.path().join("chain").symlink_metadata().is_ok()
+                    .filter(|id| record["role"] == "implement" && run.file_name() == *id)
                 {
+                    if matches!(chain_record::present(state, id), Ok(false)) {
+                        continue;
+                    }
                     match chain_record::review_vote(state, &record) {
                         Ok(Some(row)) if row.common.repository == repository => {
                             let votes = records.reviews.entry(row.detail.head).or_default();

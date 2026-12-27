@@ -1,126 +1,355 @@
-pub(super) const CODEX: &str = r#"#!/usr/bin/env python3
-import sys, pathlib, subprocess, json
-if sys.argv[1] == '--version':
-    print('codex-cli 0.169.0')
-    sys.exit(0)
-if sys.argv[1] == 'sandbox':
-    sys.exit(subprocess.call(sys.argv[sys.argv.index('--') + 1:]))
-prompt = sys.stdin.read()
-typed = '### demo:FIXTURE' in prompt
-if 'sandbox error marker' in prompt:
-    print(json.dumps({'type':'thread.started','thread_id':'sandbox-error-session'}))
-    print(json.dumps({'type':'item.completed','item':{'type':'command_execution','exit_code':1,'aggregated_output':'bwrap: setting up uid map: Permission denied'}}))
-    print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tokens':10}}))
-    sys.exit(0)
-if 'resume' in sys.argv:
-    brief = pathlib.Path(json.loads(prompt.strip().removeprefix('Read follow-up brief at ')))
-    assert brief.stat().st_mode & 0o777 == 0o600 and brief.parent == pathlib.Path.cwd().parent
-    prompt = brief.read_text()
-    original, heading, prompt = prompt.partition('\n\n# Follow-up\n\n')
-    expected = ('brief marker' if 'external fix' in prompt else
-                'brief marker client marker' if 'client marker' in original else
-                'brief marker reject marker\nWhy: fixture item\n# Run values\nNAME: fixture-batch\n')
-    assert heading and original == expected, original
-    typed = '### demo:FIXTURE' in original
-# A typed batch assigns items, and a commit must name one; a plain brief assigns none.
-trailer = ['-m', 'Plan-Item: demo:FIXTURE'] if typed else []
-if 'kill marker' in prompt or 'fail marker' in prompt or 'missing marker' in prompt:
-    import os, signal
-    attempts = pathlib.Path('attempts')
-    attempt = int(attempts.read_text()) + 1 if attempts.exists() else 1
-    attempts.write_text(str(attempt))
-    if 'fail marker' in prompt:
-        sys.exit(127)
-    if attempt == 1:
-        if 'missing marker' in prompt:
-            print(json.dumps({'type':'thread.started','thread_id':'incomplete-session'}))
-            sys.exit(0)
-        pathlib.Path('partial.txt').write_text('preserved writer work')
-        subprocess.run(['git','add','partial.txt'], check=True)
-        subprocess.run(['git','commit','-m','partial writer work',*trailer], check=True, stdout=subprocess.DEVNULL)
-        checkout = pathlib.Path(subprocess.check_output(['git','rev-parse','--path-format=absolute','--git-common-dir'], text=True).strip()).parent
-        (checkout/'fresh.txt').write_text('new main base')
-        subprocess.run(['git','-C',str(checkout),'add','fresh.txt'], check=True)
-        subprocess.run(['git','-C',str(checkout),'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-m','fresh main'], check=True, stdout=subprocess.DEVNULL)
-        subprocess.run(['git','-C',str(checkout),'push','origin','main'], check=True, stdout=subprocess.DEVNULL)
-        print(json.dumps({'type':'thread.started','thread_id':'killed-session'}), flush=True)
-        os.kill(os.getpid(), signal.SIGKILL)
-    if 'kill marker' in prompt:
-        assert pathlib.Path('fresh.txt').read_text() == 'new main base'
-        assert pathlib.Path('partial.txt').read_text() == 'preserved writer work'
+//! Model-free Codex process shared by the native writer and resume integration tests.
+#[path = "codex_failures.rs"]
+mod failures;
+use failures::{interrupted_turn, quota_stop};
+use serde_json::{json, Value};
+use std::{
+    env, fs,
+    io::{Read, Write},
+    os::fd::FromRawFd,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{self, Command, Stdio},
+    thread,
+    time::Duration,
+};
 
-assert any(marker in prompt for marker in ('brief marker', 'requests changes', 'external fix')), prompt
-assert sys.argv[sys.argv.index('-m') + 1] == 'gpt-6.2-sol'
-if 'hold marker' in prompt:
-    import os, time
-    child = subprocess.Popen(['sleep', '30'])
-    pathlib.Path('hold.pid').write_text(str(os.getpid()) + ' ' + str(child.pid))
-    time.sleep(30)
-    sys.exit(0)
-if 'resume' in sys.argv:
-    assert sys.argv[sys.argv.index('resume') + 1] == 'fixture-session'
-    launch = sys.argv[:sys.argv.index('resume')]
-    git_dir = subprocess.check_output(['git', 'rev-parse', '--absolute-git-dir'], text=True).strip()
-    assert pathlib.Path(launch[launch.index('--cd') + 1]).resolve() == pathlib.Path.cwd()
-    assert launch[launch.index('--add-dir') + 1] == git_dir
-    common_dir = subprocess.check_output(
-        ['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], text=True).strip()
-    assert common_dir != git_dir
-    writable = next(arg for arg in sys.argv if arg.startswith('sandbox_workspace_write.writable_roots='))
-    assert {git_dir, common_dir} <= set(json.loads(writable.partition('=')[2]))
-    if 'external fix' in prompt:
-        import os
-        record = json.loads((pathlib.Path.cwd().parent/'record.json').read_text())
-        assert os.environ['PATH'] == record['tool_path']
-        assert 'sandbox_mode="workspace-write"' in sys.argv
-    else:
-        assert 'requests changes' in prompt and 'HIGH writer.txt:1' in prompt, prompt
-        expected = 'reject marker' in original and not pathlib.Path('fix.txt').exists()
-        assert ('drop the fixture scope' in prompt) == expected, prompt
-        if 'reject marker' in original:
-            run = pathlib.Path.cwd().parent
-            record = json.loads((run / 'record.json').read_text())
-            rows = [json.loads(path.read_text()) for path in run.parent.glob('*/record.json')]
-            reply = subprocess.check_output(['pg-spawnd','native-writer-policy','capacity'],
-                input=json.dumps(dict(profile={},places=record['writer_places'],card=record,runs=rows)), text=True)
-            assert record['status'] == 'running' and json.loads(reply) == [1, 1], (record['status'], reply)
-    # The fix turn commits its fix: a turn that leaves HEAD unchanged is resumed on its items.
-    with open('fix.txt', 'a') as fix: fix.write('fixed after review\n')
-    subprocess.run(['git','add','fix.txt'], check=True)
-    subprocess.run(['git','-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-m','fix',*trailer], check=True, stdout=subprocess.DEVNULL)
-else:
-    import os
-    if 'reject marker' in prompt:
-        run = pathlib.Path.cwd().parent
-        queued = subprocess.run(['pg-spawnd', 'steer-local', run.name,
-            '--state', str(run.parent.parent)], input='drop the fixture scope', text=True, capture_output=True)
-        assert json.loads(queued.stdout)['steered'], (queued.stdout, queued.stderr)
-    pathlib.Path('writer-path').write_text(os.environ['PATH'])
-    marker = next((name for name in ('reject marker', 'client marker', 'late marker') if name in prompt), '')
-    pathlib.Path('writer.txt').write_text('written on selected host\n' + marker)
-    subprocess.run(['git','add','writer.txt','writer-path'], check=True)
-    subprocess.run(['git','-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-m','writer',*trailer], check=True, stdout=subprocess.DEVNULL)
-    if 'deferred slices fixture' in prompt:
-        record = json.loads((pathlib.Path.cwd().parent/'record.json').read_text())
-        status = pathlib.Path(record['writer_status_path'])
-        status.parent.mkdir(parents=True, exist_ok=True)
-        skill = prompt.split('## Fixture skill source\n', 1)[1].split('\n## End fixture skill source', 1)[0]
-        payload = json.loads(skill.split('```json\n', 1)[1].split('\n```', 1)[0])
-        second = dict(payload['items'][0], id='SECOND-SLICE')
-        payload['items'].append(second)
-        status.with_suffix('.slices.json').write_text(json.dumps(payload))
-    print(json.dumps({'type':'thread.started','thread_id':'fixture-session'}))
-    if 'quota marker' in prompt:
-        import datetime
-        at = datetime.datetime.now() + datetime.timedelta(days=3)
-        day = at.day
-        ordinal = 'th' if 11 <= day % 100 <= 13 else {1: 'st', 2: 'nd', 3: 'rd'}.get(day % 10, 'th')
-        reset = at.strftime('%b ') + f"{day}{ordinal}" + at.strftime(', %Y ') + f"{int(at.strftime('%I'))}:" + at.strftime('%M %p')
-        limit = f"You've hit your usage limit. Upgrade to Pro, or try again at {reset}."
-        print(json.dumps({'type':'error','message':limit}))
-        print(json.dumps({'type':'turn.failed','error':{'message':limit}}))
-        sys.exit(1)
-if typed: subprocess.check_output(json.loads((pathlib.Path.cwd().parents[3]/'write-status-command.json').read_text()), env=dict(__import__('os').environ, PG_TEST_FIXTURE_WRITE_STATUS='1'), input='stale' if 'deferred slices stale head' in prompt else 'current', text=True)
-print(json.dumps({'type':'turn.completed','usage':{'input_tokens':1000,'output_tokens':234}}))
-print('tokens used\n1,234')
-"#;
+const FOLLOW_UP: &str = "\n\n# Follow-up\n\n";
+
+/// Launch the fixture child with the real CLI arguments and a separate protocol stream.
+pub(super) fn script(shebang: &str) -> String {
+    let executable = env::current_exe().unwrap();
+    let executable = shlex::try_quote(executable.to_str().unwrap()).unwrap();
+    format!(
+        "#!{shebang}\nexec 3>&1 4< <(printf '%s\\0' \"$@\")\n\
+         PG_TEST_CODEX_CHILD=1 exec {executable} --exact codex_fixture::codex_child --nocapture >/dev/null\n"
+    )
+}
+
+/// Run the fixture process with stdin reserved for the prompt and fd 3 for Codex output.
+#[test]
+fn codex_child() {
+    if env::var_os("PG_TEST_CODEX_CHILD").is_none() {
+        return;
+    }
+    // The launcher gives this process exclusive ownership of both descriptors.
+    let (mut output, mut arguments) =
+        unsafe { (fs::File::from_raw_fd(3), fs::File::from_raw_fd(4)) };
+    let mut args = String::new();
+    arguments.read_to_string(&mut args).unwrap();
+    drop(arguments);
+    let args: Vec<_> = args.strip_suffix('\0').unwrap().split('\0').collect();
+    match args[0] {
+        "--version" => {
+            writeln!(output, "codex-cli 0.169.0").unwrap();
+            return;
+        }
+        "sandbox" => {
+            let status = Command::new(arg_after(&args, "--"))
+                .args(&args[args.iter().position(|arg| *arg == "--").unwrap() + 2..])
+                .stdout(Stdio::from(output))
+                .status()
+                .unwrap();
+            process::exit(status.code().unwrap_or(1));
+        }
+        _ => {}
+    }
+    let mut input = String::new();
+    std::io::stdin().read_to_string(&mut input).unwrap();
+    if input.contains("sandbox error marker") {
+        session(&mut output, "sandbox-error-session");
+        emit(
+            &mut output,
+            json!({"type":"item.completed","item":{
+                "type":"command_execution","exit_code":1,
+                "aggregated_output":"bwrap: setting up uid map: Permission denied"
+            }}),
+        );
+        completed(&mut output, 10, 10);
+        return;
+    }
+    let cwd = env::current_dir().unwrap();
+    let run = cwd.parent().unwrap();
+    let briefing;
+    let (original, prompt) = if args.contains(&"resume") {
+        let brief: PathBuf = serde_json::from_str(
+            input
+                .trim()
+                .strip_prefix("Read follow-up brief at ")
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            brief.metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(brief.parent(), Some(run));
+        briefing = fs::read_to_string(brief).unwrap();
+        let (original, prompt) = briefing.split_once(FOLLOW_UP).unwrap();
+        let expected = if prompt.contains("external fix") {
+            "brief marker"
+        } else if original.contains("client marker") {
+            "brief marker client marker"
+        } else {
+            "brief marker reject marker\nWhy: fixture item\n# Run values\nNAME: fixture-batch\n"
+        };
+        assert_eq!(original, expected);
+        (original, prompt)
+    } else {
+        (input.as_str(), input.as_str())
+    };
+    let typed = original.contains("### demo:FIXTURE");
+    let record = read_json(&run.join("record.json"));
+    if ["kill marker", "fail marker", "missing marker"]
+        .iter()
+        .any(|marker| prompt.contains(marker))
+    {
+        interrupted_turn(prompt, &mut output);
+    }
+    assert!(
+        ["brief marker", "requests changes", "external fix"]
+            .iter()
+            .any(|marker| prompt.contains(marker)),
+        "{prompt}"
+    );
+    assert_eq!(arg_after(&args, "-m"), "gpt-6.2-sol");
+    if prompt.contains("hold marker") {
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        fs::write("hold.pid", format!("{} {}", process::id(), child.id())).unwrap();
+        thread::sleep(Duration::from_secs(30));
+        child.wait().unwrap();
+        return;
+    }
+    if args.contains(&"resume") {
+        resume_turn(&args, original, prompt, &cwd, &record);
+        let mut fix = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("fix.txt")
+            .unwrap();
+        writeln!(fix, "fixed after review").unwrap();
+        commit("fix", &["fix.txt"]);
+    } else {
+        write_turn(prompt, run, &record);
+        session(&mut output, "fixture-session");
+        if prompt.contains("quota marker") {
+            quota_stop(&mut output);
+        }
+    }
+    if typed {
+        let command = read_json(
+            &cwd.ancestors()
+                .nth(4)
+                .unwrap()
+                .join("write-status-command.json"),
+        );
+        let mut command = from_json_command(&command);
+        command.env("PG_TEST_FIXTURE_WRITE_STATUS", "1");
+        let mode = if prompt.contains("deferred slices stale head") {
+            "stale"
+        } else {
+            "current"
+        };
+        run_with_input(&mut command, mode.as_bytes());
+    }
+    completed(&mut output, 1000, 234);
+    writeln!(output, "tokens used\n1,234").unwrap();
+}
+
+/// Look up the value after a required CLI flag.
+fn arg_after<'a>(args: &[&'a str], flag: &str) -> &'a str {
+    args[args.iter().position(|arg| *arg == flag).unwrap() + 1]
+}
+
+/// Decode fixture JSON from disk.
+fn read_json(path: &Path) -> Value {
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+/// Create a child command from the fixture's JSON argument vector.
+fn from_json_command(args: &Value) -> Command {
+    let mut args = args
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|arg| arg.as_str().unwrap());
+    let mut command = Command::new(args.next().unwrap());
+    command.args(args);
+    command
+}
+
+/// Run a fixture helper with controlled input and return its successful output.
+fn run_with_input(command: &mut Command, input: &[u8]) -> Vec<u8> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{command:?}: {output:?}");
+    output.stdout
+}
+
+/// Send one event over the fixture's Codex protocol stream.
+fn emit(output: &mut fs::File, event: Value) {
+    writeln!(output, "{event}").unwrap();
+}
+
+/// Report the session identifier as Codex does before completing a turn.
+fn session(output: &mut fs::File, id: &str) {
+    emit(output, json!({"type":"thread.started","thread_id":id}));
+}
+
+/// Report token usage at the end of a turn.
+fn completed(output: &mut fs::File, input: u64, output_tokens: u64) {
+    emit(
+        output,
+        json!({"type":"turn.completed","usage":{
+            "input_tokens":input,"output_tokens":output_tokens
+        }}),
+    );
+}
+
+/// Execute real Git under the test worktree's assigned commit hooks.
+fn git(args: &[&str]) -> String {
+    let output = Command::new("git").args(args).output().unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// Save a fixture change using the roster the host shares with the head gate.
+fn commit(message: &str, paths: &[&str]) {
+    let items: Vec<String> =
+        serde_json::from_str(&env::var("PG_WRITER_PLAN_ITEMS").unwrap()).unwrap();
+    let mut add = vec!["add"];
+    add.extend(paths);
+    git(&add);
+    let mut args = vec![
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "-m",
+        message,
+    ];
+    let trailer = items.first().map(|item| format!("Plan-Item: {item}"));
+    if let Some(trailer) = trailer.as_deref() {
+        args.extend(["-m", trailer]);
+    }
+    git(&args);
+}
+
+/// Check the saved session boundary, sandbox arguments and admission capacity on resume.
+fn resume_turn(args: &[&str], original: &str, prompt: &str, cwd: &Path, record: &Value) {
+    assert_eq!(arg_after(args, "resume"), "fixture-session");
+    let launch = &args[..args.iter().position(|arg| *arg == "resume").unwrap()];
+    let git_dir = git(&["rev-parse", "--absolute-git-dir"]);
+    assert_eq!(
+        Path::new(arg_after(launch, "--cd")).canonicalize().unwrap(),
+        cwd
+    );
+    assert_eq!(arg_after(launch, "--add-dir"), git_dir);
+    let common_dir = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    assert_ne!(common_dir, git_dir);
+    let roots: Vec<String> = serde_json::from_str(
+        args.iter()
+            .find_map(|arg| arg.strip_prefix("sandbox_workspace_write.writable_roots="))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(roots.contains(&git_dir) && roots.contains(&common_dir));
+    if prompt.contains("external fix") {
+        assert_eq!(
+            env::var("PATH").unwrap(),
+            record["tool_path"].as_str().unwrap()
+        );
+        assert!(args.contains(&"sandbox_mode=\"workspace-write\""));
+    } else {
+        assert!(
+            prompt.contains("requests changes") && prompt.contains("HIGH writer.txt:1"),
+            "{prompt}"
+        );
+        let rejected = original.contains("reject marker");
+        assert_eq!(
+            prompt.contains("drop the fixture scope"),
+            rejected && !Path::new("fix.txt").exists(),
+            "{prompt}"
+        );
+        if rejected {
+            let rows: Vec<_> = fs::read_dir(cwd.ancestors().nth(2).unwrap())
+                .unwrap()
+                .map(|entry| entry.unwrap().path().join("record.json"))
+                .filter(|path| path.is_file())
+                .map(|path| read_json(&path))
+                .collect();
+            let input =
+                json!({"profile":{},"places":record["writer_places"],"card":record,"runs":rows});
+            let reply = run_with_input(
+                Command::new("pg-spawnd").args(["native-writer-policy", "capacity"]),
+                input.to_string().as_bytes(),
+            );
+            assert_eq!(record["status"], "running");
+            assert_eq!(
+                serde_json::from_slice::<Value>(&reply).unwrap(),
+                json!([1, 1])
+            );
+        }
+    }
+}
+
+/// Save the initial fixture change, with optional steering and deferred slices.
+fn write_turn(prompt: &str, run: &Path, record: &Value) {
+    if prompt.contains("reject marker") {
+        let reply = run_with_input(
+            Command::new("pg-spawnd")
+                .arg("steer-local")
+                .arg(run.file_name().unwrap())
+                .arg("--state")
+                .arg(run.ancestors().nth(2).unwrap()),
+            b"drop the fixture scope",
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&reply).unwrap()["steered"],
+            true,
+            "{reply:?}"
+        );
+    }
+    fs::write("writer-path", env::var("PATH").unwrap()).unwrap();
+    let marker = ["reject marker", "client marker", "late marker"]
+        .into_iter()
+        .find(|marker| prompt.contains(marker))
+        .unwrap_or("");
+    fs::write("writer.txt", format!("written on selected host\n{marker}")).unwrap();
+    commit("writer", &["writer.txt", "writer-path"]);
+    if prompt.contains("deferred slices fixture") {
+        let status = Path::new(record["writer_status_path"].as_str().unwrap());
+        fs::create_dir_all(status.parent().unwrap()).unwrap();
+        let skill = prompt
+            .split_once("## Fixture skill source\n")
+            .unwrap()
+            .1
+            .split_once("\n## End fixture skill source")
+            .unwrap()
+            .0;
+        let mut payload: Value = serde_json::from_str(
+            skill
+                .split_once("```json\n")
+                .unwrap()
+                .1
+                .split_once("\n```")
+                .unwrap()
+                .0,
+        )
+        .unwrap();
+        let mut second = payload["items"][0].clone();
+        second["id"] = json!("SECOND-SLICE");
+        payload["items"].as_array_mut().unwrap().push(second);
+        fs::write(status.with_extension("slices.json"), payload.to_string()).unwrap();
+    }
+}

@@ -110,9 +110,12 @@ pub struct Write {
 pub struct Vote {
     pub head: String,
     pub basis: Value,
-    pub writer_families: Vec<String>,
     pub seats: Vec<Seat>,
     pub waiting: Vec<WaitingSeat>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writer_families: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub witnesses: BTreeMap<String, Witness>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -120,6 +123,7 @@ pub struct Seat {
     pub computer: String,
     pub run_id: String,
     pub served_family: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub served_model: String,
     pub from: String,
     pub through: String,
@@ -201,58 +205,7 @@ macro_rules! step {
 
 step!(Pick, "pick.json", "picked");
 step!(Write, "write.json", "saved", "checked");
-impl Step for Vote {
-    const FILE: &'static str = "vote.json";
-    const GOOD: &'static [&'static str] = &["accepted"];
 
-    /// Bind every completed seat and wait to the same full review range.
-    fn valid(&self, common: &Common) -> bool {
-        let base = self.basis["base"].as_str();
-        let mut families = BTreeSet::new();
-        commit_id(&self.head)
-            && base.is_some_and(|base| commit_id(base) && base != self.head)
-            && self.basis["head"] == self.head
-            && !self.writer_families.is_empty()
-            && self.writer_families.iter().all(|family| nonblank(family))
-            && self.seats.len() <= 2
-            && self.seats.iter().all(|seat| {
-                nonblank(&seat.computer)
-                    && record::valid_run_id(&seat.run_id)
-                    && nonblank(&seat.served_family)
-                    && nonblank(&seat.served_model)
-                    && !self.writer_families.contains(&seat.served_family)
-                    && families.insert(&seat.served_family)
-                    && Some(seat.from.as_str()) == base
-                    && seat.through == self.head
-                    && matches!(seat.verdict.as_str(), "ACCEPT" | "REQUEST_CHANGES")
-            })
-            && match common.state.as_str() {
-                "accepted" => {
-                    !self.seats.is_empty()
-                        && self.waiting.is_empty()
-                        && self
-                            .seats
-                            .iter()
-                            .all(|seat| seat.verdict == "ACCEPT" && seat.high == 0)
-                }
-                "request_changes" => {
-                    self.waiting.is_empty()
-                        && self
-                            .seats
-                            .iter()
-                            .any(|seat| seat.verdict == "REQUEST_CHANGES")
-                }
-                "waiting" => {
-                    !self.waiting.is_empty()
-                        && self
-                            .waiting
-                            .iter()
-                            .all(|seat| nonblank(&seat.seat) && nonblank(&seat.reason))
-                }
-                _ => false,
-            }
-    }
-}
 impl Step for Landing {
     const FILE: &'static str = "landing.json";
     const GOOD: &'static [&'static str] = &["handed over"];
@@ -393,47 +346,6 @@ fn read_receipt<T: Step>(
     Ok(Some(row))
 }
 
-/// Read an owner-bound vote, checking any head already observed on the writer record.
-pub fn review_vote(state: &Path, writer: &Value) -> io::Result<Option<Receipt<Vote>>> {
-    read_vote(state, writer, |vote: &Vote| &vote.head)
-}
-
-/// Apply the writer and head binding to a vote payload that carries additional evidence.
-fn read_vote<T: Step>(
-    state: &Path,
-    writer: &Value,
-    vote_head: impl Fn(&T) -> &str,
-) -> io::Result<Option<Receipt<T>>> {
-    let run = writer["run_id"]
-        .as_str()
-        .ok_or_else(|| io::Error::other("writer run id is missing"))?;
-    let owner = if super::review_signal::is_origin_copy(writer) {
-        Some(
-            writer["host"]
-                .as_str()
-                .filter(|host| nonblank(host))
-                .ok_or_else(|| io::Error::other("writer run owner is missing"))?,
-        )
-    } else {
-        None
-    };
-    let vote = read_bound::<T>(state, run, owner)?;
-    let head = writer["final_head"]
-        .as_str()
-        .or(writer["head_sha"].as_str());
-    if vote.as_ref().is_some_and(|vote| match head {
-        Some(head) => vote_head(&vote.detail) != head,
-        None => owner.is_none(),
-    }) {
-        return Err(io::Error::other("chain vote names another head"));
-    }
-    Ok(vote)
-}
-
-#[path = "chain_record_vote.rs"]
-mod vote_evidence;
-pub use vote_evidence::{is_batch_seat, review_vote_evidence, VoteEvidence, Witness};
-
 /// Publish an entire receipt once. Changes require exactly the next attempt for this run.
 pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
     let run = &receipt.common.writer_run_id;
@@ -472,6 +384,19 @@ pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
     fs::File::open(dir)?.sync_all()?;
     super::lifecycle::chain_changed(state, run)?;
     Ok(())
+}
+
+#[path = "chain_record_vote.rs"]
+mod vote;
+pub use vote::{is_batch_seat, review_vote, Witness};
+
+/// Detect chain evidence using the same directory rule as all receipt readers.
+pub fn present(state: &Path, run: &str) -> io::Result<bool> {
+    match fs::symlink_metadata(directory(state, run)?) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 #[path = "chain_record_transport.rs"]

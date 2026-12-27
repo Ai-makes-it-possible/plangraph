@@ -46,6 +46,7 @@ impl CommandRunner for AdmittedTools {
             .env_remove("GH_REPO")
             // A batch push holds the control lock: its hook never waits there for a lease.
             .env(pg_worker_core::cargo_lease_wait::BOUND_ENV, "0");
+        super::python::apply(&mut cmd, dir, &self.0, true);
         let (code, stdout, stderr) = crate::adapter::run_command(cmd, Duration::from_secs(120))
             .map_err(|error| error.into_error_data().message.into_owned())?;
         if code != 0 {
@@ -126,13 +127,21 @@ impl Actions {
         let sample = disk_free(&mut self.host)?;
         self.require_disk(sample)?;
         let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
-        self.host.prepare_at(Some(base))?;
+        if self.record["base_admitted"] == true && self.host.cwd.is_dir() {
+            self.host.verify_reserved_checkout(base)?;
+        } else {
+            self.host.prepare_at(Some(base))?;
+        }
         // Worktree creation can consume disk after admission, exactly as in the native driver.
         let sample = disk_free(&mut self.host)?;
         self.require_disk(sample)?;
         self.record["base_admitted"] = json!(true);
         self.record["admitted_base_sha"] = json!(base);
         self.host.save(&self.record)?;
+        drop(_guard);
+        if self.services.claim_path.ends_with("admission.json") {
+            self.host.reserve_writer_branch()?;
+        }
         Ok(Worktree {
             worktree: self
                 .host
@@ -192,24 +201,6 @@ impl Actions {
         path.into_os_string()
             .into_string()
             .map_err(|_| "fast-check stamp path is not UTF-8".into())
-    }
-
-    fn turn(&mut self, session: Option<&str>, prompt: &str) -> Result<(String, String), String> {
-        let actual = native_writer::batch_turn(&mut self.host, &mut self.record, session, prompt)
-            .map_err(|(_, reason)| reason)?;
-        let head = self.clean_head(None)?;
-        if actual.is_empty()
-            || session.is_some_and(|expected| actual != expected)
-            || !self.host.has_commits_beyond(&self.services.base, &head)?
-        {
-            return Err(
-                "native turn failed to return the bound session and a committed head".into(),
-            );
-        }
-        self.record["session_id"] = json!(actual);
-        self.record["final_head"] = json!(head);
-        self.host.save(&self.record)?;
-        Ok((actual, head))
     }
 
     fn load_review(&self, head: &str, id: &str, verdict: Verdict) -> Result<Value, String> {
@@ -327,7 +318,7 @@ impl StepActions for Actions {
     }
 
     /// Save the terminal outcome and the last head observed in the writer checkout.
-    fn finish(&mut self, code: i32) -> Result<(), String> {
+    fn finish(&mut self, code: i32, reason: Option<&str>) -> Result<(), String> {
         if self.terminal_replay && self.record["exit_code"] == code {
             return Ok(());
         }
@@ -336,6 +327,8 @@ impl StepActions for Actions {
             self.record["final_head"] = json!(head);
         }
         self.record["status"] = json!(if code == 0 { "completed" } else { "failed" });
+        self.record["reason"] = json!(reason);
+        self.record["error"] = json!(reason);
         self.record["ended"] = json!(pg_worker_core::run::finalize::now());
         self.host.save(&self.record)
     }
@@ -360,11 +353,16 @@ impl StepActions for Actions {
         if Path::new(worktree) != self.host.cwd {
             return Err("write requested another worktree".into());
         }
-        self.clean_head(Some(&base))?;
-        let brief = self.host.brief.clone();
-        let skill = self.host.skill(crate::role_header::skill_name(&brief)).ok();
-        let prompt = crate::role_header::compose("codex", &brief, skill.as_deref());
-        let (session, head) = self.turn(None, &prompt)?;
+        let (session, head) = match self.saved_turn("write", &base, None)? {
+            Some(turn) => turn,
+            None => {
+                self.clean_head(Some(&base))?;
+                let brief = self.host.brief.clone();
+                let skill = self.host.skill(crate::role_header::skill_name(&brief)).ok();
+                let prompt = crate::role_header::compose("codex", &brief, skill.as_deref());
+                self.turn("write", &base, None, &prompt)?
+            }
+        };
         self.save_written_head(&head, "write")?;
         Ok(Write { head, session })
     }
@@ -440,6 +438,10 @@ impl StepActions for Actions {
     /// Save the new committed head after applying the previous review's findings.
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String> {
         self.renew()?;
+        if let Some((_, fixed)) = self.saved_turn("fix", head, Some(session))? {
+            self.load_review(head, review, Verdict::RequestChanges)?;
+            return self.publish_fix(head, fixed);
+        }
         native_writer::verify_round_head(&mut self.host, &self.record, session, head)
             .map_err(|(_, reason)| reason)?;
         self.clean_head(Some(head))?;
@@ -459,14 +461,8 @@ impl StepActions for Actions {
         let prompt = native_writer::fix_prompt(head, text);
         self.host.bind_writer_artifact_paths(&mut self.record);
         native_writer::begin_fix_round(&mut self.record, session, head);
-        let (_, fixed) = self.turn(Some(session), &prompt)?;
-        native_writer::complete_fix_round(&mut self.record, &fixed)?;
-        self.host.save(&self.record)?;
-        if fixed == head {
-            return Err("fix left the batch head unchanged".into());
-        }
-        self.save_written_head(&fixed, "fix")?;
-        Ok(Fix { head: fixed })
+        let (_, fixed) = self.turn("fix", head, Some(session), &prompt)?;
+        self.publish_fix(head, fixed)
     }
 
     /// Publish the accepted head and save the milestone only after the push step succeeds.
@@ -551,7 +547,7 @@ pub(in crate::native_writer_host) mod tests {
     use std::{fs, path::Path};
 
     pub(super) const ITEMS: [&str; 1] = ["demo:ONE"];
-    const SESSION: &str = "writer-session";
+    pub(super) const SESSION: &str = "writer-session";
 
     pub(super) fn git(dir: &Path, args: &[&str]) -> String {
         let mut command = pg_worker_core::git_test_support::command(dir);
@@ -592,6 +588,13 @@ pub(in crate::native_writer_host) mod tests {
         tools: &Path,
         base: &str,
     ) -> Services {
+        let claim_path = run.join("batch-steps-claim.json");
+        fs::write(
+            &claim_path,
+            json!({"status":"held","grants": ITEMS.map(|key| json!({"key":key,"epoch":7}))})
+                .to_string(),
+        )
+        .unwrap();
         Services {
             repo: "demo/repo".into(),
             batch: "fixture".into(),
@@ -599,10 +602,9 @@ pub(in crate::native_writer_host) mod tests {
             run_id: "run-fixture".into(),
             repo_dir: root.into(),
             tool_path: format!("{}:/usr/bin:/bin", tools.display()),
-            claim_path: run.join("batch-steps-claim.json"),
+            claim_path,
             ci: tools.join("ci"),
             train: tools.join("train"),
-            adoption: None,
         }
     }
 

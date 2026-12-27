@@ -92,6 +92,8 @@ If placement runs out of writer places, the capacity queue publishes
 `reason=no_writer_place` and `queue_position`. The supervisor rechecks admission
 for up to 24 hours and records the admitted run ID as `child_run_id`. Health
 reports flag live occupancy above the last recorded capacity.
+If a competing launch takes the final place, the queued writer returns to
+placement before the target makes its Keeper claim.
 
 Review seat admission refuses a saved route plan whose limit evidence is older than six hours
 (`seat_evidence_stale`); see [evidence age](spawner-leg-state.md#evidence-age).
@@ -495,7 +497,7 @@ the last complete pass, unless the stop came while this pass was already writing
 
 A writer launch needs at least one item from the card or brief. `pg-spawnd lane-admit`
 checks live run records, unmerged remote branches and the Keeper's open lanes. The
-supervisor takes the Keeper claim before starting. For the claim and override rules, see
+supervisor takes the Keeper claim before starting. If only the Keeper claim is visible, the refusal names the item, principal and epoch and says `run not known yet`. For the claim and override rules, see
 [claim before start](native-writer-progress-admission.md#claim-before-start).
 
 ## Home folders
