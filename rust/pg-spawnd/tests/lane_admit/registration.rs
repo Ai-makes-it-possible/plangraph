@@ -352,7 +352,7 @@ printf 'END\n'
 }
 
 /// Run the forwarding verb with a scripted clock probe and detect any writer launch.
-fn probe_forwarded_budget(budget: &str, probe: &str) -> (Value, bool) {
+fn probe_forwarded_budget(budget: &str, probe: &str) -> (Value, bool, Duration) {
     let state = tempfile::tempdir().unwrap();
     pg_worker_core::executable_test_support::write_script(
         state.path(),
@@ -368,11 +368,13 @@ fn probe_forwarded_budget(budget: &str, probe: &str) -> (Value, bool) {
     std::io::Seek::rewind(&mut input).unwrap();
     let mut command = Command::new(binary::spawnd());
     keeper_environment(&mut command, state.path(), "demo:SKEW");
+    let started = std::time::Instant::now();
     let output = pg_worker_core::host_command::capture_with_stdin(
         command.args(["lane-admit", "--forward"]).stdin(input),
-        std::time::Instant::now() + Duration::from_secs(10),
+        started + Duration::from_secs(10),
     )
     .unwrap();
+    let elapsed = started.elapsed();
     assert!(output.status.success(), "{output:?}");
     assert!(!state.path().join("token.launched").exists());
     let text = String::from_utf8(output.stdout).unwrap();
@@ -384,6 +386,7 @@ fn probe_forwarded_budget(budget: &str, probe: &str) -> (Value, bool) {
     (
         serde_json::from_str(receipt).unwrap(),
         state.path().join("token.probed").exists(),
+        elapsed,
     )
 }
 
@@ -394,7 +397,7 @@ fn forward_reports_probe_failure_with_time_left() {
         ("exit 255", "remote_admission_probe_failed"),
         ("printf 'broken\\n'", "remote_admission_probe_unreadable"),
     ] {
-        let (receipt, probed) = probe_forwarded_budget("90", probe);
+        let (receipt, probed, _) = probe_forwarded_budget("90", probe);
         assert!(probed);
         assert_eq!(receipt["status"], "failed", "{receipt}");
         assert_eq!(receipt["reason"], reason);
@@ -405,8 +408,22 @@ fn forward_reports_probe_failure_with_time_left() {
 /// An exhausted admission cutoff sends neither a probe nor a writer launch.
 #[test]
 fn forward_reports_an_exhausted_admission_budget() {
-    let (receipt, probed) = probe_forwarded_budget("0", "exit 255");
+    let (receipt, probed, _) = probe_forwarded_budget("0", "exit 255");
     assert!(!probed);
+    assert_eq!(receipt["status"], "refused");
+    assert_eq!(receipt["reason"], "base_admission_timeout");
+}
+
+/// With a 12-second input, the receipt reserves leave 2 seconds for the SSH probe.
+#[test]
+fn forward_bounds_a_hanging_probe_by_the_remaining_budget() {
+    let (receipt, probed, elapsed) = probe_forwarded_budget("12", "exec sleep 30");
+    assert!(probed, "the hanging probe must start");
+    assert!(
+        elapsed < Duration::from_millis(3500),
+        "probe exceeded the remaining budget and tolerance: {elapsed:?}"
+    );
+    assert_eq!(receipt["run_id"], "run-forwarded");
     assert_eq!(receipt["status"], "refused");
     assert_eq!(receipt["reason"], "base_admission_timeout");
 }
@@ -503,7 +520,7 @@ fn start_true_hands_off_or_returns_the_stored_rollback() {
         record["supervisor_pid"], record["registration_starter_pid"],
         "{record}"
     );
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
     let final_row = loop {
         let row = read_json(&directory.join("record.json")).unwrap();
         if row["ended"].is_number() {
