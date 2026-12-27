@@ -32,6 +32,7 @@ mod error_tests;
 mod errors;
 mod evidence;
 mod evidence_row;
+mod feeder_pick;
 mod fleet_snapshot;
 mod gateway_witness;
 mod gitconfig_guard;

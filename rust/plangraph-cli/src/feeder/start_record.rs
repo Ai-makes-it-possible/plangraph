@@ -3,7 +3,7 @@
 //! `withdrawn` row takes a start back when the spawner never ran. Status files of starts whose
 //! rows age out of the record stay in `permitted-starts.txt`, so their writers stay permitted.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -102,4 +102,38 @@ pub(super) fn append(state: &Path, row: Value) -> Result<(), String> {
     keep_permitted(state, &leaving)
         .and_then(|()| crate::atomic::write(&state.join(RECORD), text.as_bytes()))
         .map_err(|_| "start_record_unwritable".into())
+}
+
+/// Record a dispatch against the hourly budget under the tick lock.
+pub(super) fn start(state: &Path, at: i64, status: &str, mut row: Value) -> Result<(), String> {
+    row["at"] = json!(at);
+    row["event"] = json!("start");
+    row["status_path"] = json!(status);
+    append(state, row)
+}
+
+/// Give back the hourly place for a dispatch that never reached the spawner.
+pub(super) fn withdraw(state: &Path, at: i64, status: &str) -> Result<(), String> {
+    append(
+        state,
+        json!({"at":at,"event":"withdrawn","status_path":status}),
+    )
+}
+
+/// Match the estimated start cost to the run owner or record a definitive failure.
+pub(super) fn result(
+    state: &Path,
+    at: i64,
+    status: &str,
+    answer: Result<&Value, &str>,
+) -> Result<(), String> {
+    let mut row = json!({"at":at,"event":"result","status_path":status});
+    match answer {
+        Ok(run) => {
+            row["run_id"] = run["run_id"].clone();
+            row["status"] = run["status"].clone();
+        }
+        Err(error) => row["error"] = json!(super::backoff::redacted(error)),
+    }
+    append(state, row)
 }

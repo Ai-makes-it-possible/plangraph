@@ -1,0 +1,294 @@
+use super::*;
+
+const REVISION: &str = "2026-01-01T00:00:00Z";
+const WISH: &str = "WISH-TRIAL-WRITER";
+
+/// Set up the checkout policy, house rules, and inventory for a trial pick.
+fn trial_feeder() -> Feeder {
+    let feeder = Feeder::new(HOST);
+    let repo = feeder.at("");
+    let remote = pg_worker_core::git_test_support::command(&repo)
+        .args([
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/demo/project",
+        ])
+        .status()
+        .unwrap();
+    assert!(remote.success());
+    fs::create_dir_all(feeder.at("deploy/feeder")).unwrap();
+    feeder.write(
+        "deploy/feeder/policy.toml",
+        fs::read(feeder.at("policy.toml")).unwrap(),
+    );
+    feeder.write(
+        "deploy/feeder/house-rules.md",
+        fs::read(feeder.at("rules.md")).unwrap(),
+    );
+    inventory(&feeder, item());
+    feeder
+}
+
+fn item() -> Value {
+    json!({"key":"plangraph:AAA-1", "state":"open", "priority":20,
+           "updated_at":REVISION, "note":format!("wish: \"{WISH}\"")})
+}
+
+fn inventory(feeder: &Feeder, row: Value) {
+    let inventory = json!({"items":[row]}).to_string();
+    feeder.write("ready.json", &inventory);
+    feeder.write("snapshot.json", inventory);
+}
+
+fn trial(feeder: &Feeder) -> Value {
+    let output = feeder
+        .command()
+        .args([
+            "feed",
+            "--once",
+            "--live-facts",
+            "--dry-run",
+            "--record-shadow",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn pending(feeder: &Feeder) -> String {
+    let row = trial(feeder);
+    row["waiting_pick"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{row}"))
+        .into()
+}
+
+fn start_pick(feeder: &Feeder, id: &str) -> (i32, Value) {
+    let output = feeder
+        .command()
+        .args(["feed", "--once", "--start-pick", id])
+        .env(
+            "PLANGRAPH_BATCH_CI_CLASS_COMMAND",
+            feeder.at("bin/ci-provider"),
+        )
+        .env(
+            "PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND",
+            feeder.at("bin/train-provider"),
+        )
+        .output()
+        .unwrap();
+    let row = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
+    (output.status.code().unwrap(), row)
+}
+
+fn refuses_pick(feeder: &Feeder, id: &str, reason: &str) {
+    let (code, row) = start_pick(feeder, id);
+    assert_eq!(code, 2, "{row}");
+    assert_eq!(row["reason"], reason, "{row}");
+    assert!(!feeder.at("spawns").exists(), "{row}");
+    assert!(!feeder.at("claims").exists(), "{row}");
+}
+
+fn pick_path(id: &str) -> String {
+    format!("{STATE}/runs/{id}/chain/pick.json")
+}
+
+#[test]
+fn a_second_tick_keeps_the_waiting_pick() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    assert_eq!(pending(&feeder), id);
+    assert_eq!(
+        fs::read_dir(feeder.at(STATE).join("runs")).unwrap().count(),
+        1
+    );
+    assert!(!feeder.at("spawns").exists());
+    assert!(!feeder.at("claims").exists());
+}
+
+#[test]
+fn an_expired_pick_is_not_started() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    let path = pick_path(&id);
+    let mut row: Value = serde_json::from_slice(&fs::read(feeder.at(&path)).unwrap()).unwrap();
+    row["created"] = json!("2026-01-01T00:00:00Z");
+    row["expires"] = json!("2026-01-01T01:00:00Z");
+    feeder.write(&path, row.to_string());
+    refuses_pick(&feeder, &id, "pick_expired");
+    assert_ne!(pending(&feeder), id);
+}
+
+#[test]
+fn a_changed_item_refuses_the_start() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    let mut row = item();
+    row["updated_at"] = json!("2026-01-02T00:00:00Z");
+    inventory(&feeder, row);
+    refuses_pick(&feeder, &id, "item_changed");
+    assert_ne!(pending(&feeder), id);
+}
+
+#[test]
+fn a_claimed_item_refuses_the_start() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    let mut row = item();
+    row["state"] = json!("claimed");
+    row["updated_at"] = json!("2026-01-02T00:00:00Z");
+    inventory(&feeder, row);
+    refuses_pick(&feeder, &id, "item_claimed");
+    assert!(trial(&feeder)["waiting_pick"].is_null());
+}
+
+#[test]
+fn a_secret_item_is_never_picked() {
+    let feeder = trial_feeder();
+    let mut row = item();
+    row["description"] = json!(format!("Bearer {}", ["fixture", "sensitive"].join("-")));
+    inventory(&feeder, row);
+    let row = trial(&feeder);
+    assert!(row["waiting_pick"].is_null(), "{row}");
+    assert!(!row.to_string().contains("fixture-sensitive"), "{row}");
+    assert!(!feeder.at(&format!("{STATE}/runs")).exists());
+}
+
+#[test]
+fn explicit_pick_refusals_name_the_gate() {
+    let feeder = trial_feeder();
+    refuses_pick(&feeder, "run-unknown", "unknown_pick");
+    for (tag, reason) in [
+        ("secrets", "touches_secrets"),
+        ("auth", "touches_access"),
+        ("network", "touches_network"),
+        ("permissions", "touches_permissions"),
+        ("live-step", "waits_for_owner"),
+    ] {
+        let feeder = trial_feeder();
+        let id = pending(&feeder);
+        feeder.write(
+            "docs/specs/AAA-1.card.yaml",
+            json!({"cards":{"AAA-1":{"write_set":["src/one.rs"],"risk_tags":[tag]}}}).to_string(),
+        );
+        refuses_pick(&feeder, &id, reason);
+    }
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    let mut row = item();
+    row["operator"] = json!(1);
+    inventory(&feeder, row);
+    refuses_pick(&feeder, &id, "waits_for_owner");
+}
+
+#[test]
+fn a_changed_brief_needs_a_new_pick() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    feeder.write("deploy/feeder/house-rules.md", "new instructions");
+    refuses_pick(&feeder, &id, "pick_digest_changed");
+}
+
+#[test]
+fn explicit_pick_still_checks_the_switch_quota_and_first_writer() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    feeder.write(".config/plangraph/feeder.off", "");
+    refuses_pick(&feeder, &id, "kill_switch");
+    fs::remove_file(feeder.at(".config/plangraph/feeder.off")).unwrap();
+
+    feeder.write("quota-left", "1");
+    refuses_pick(&feeder, &id, "provider_quota");
+    fs::remove_file(feeder.at("quota-left")).unwrap();
+
+    let policy_path = feeder.at("deploy/feeder/policy.toml");
+    let policy = fs::read_to_string(&policy_path)
+        .unwrap()
+        .replace("fixture-writer = 1", "fixture-writer = 2");
+    fs::write(policy_path, policy).unwrap();
+    feeder.write(
+        "runs.json",
+        json!({"runs":[{"role":"implement","status":"running","run_id":"run-hand",
+            "host":HOST,"writer_place_released":true}]})
+        .to_string(),
+    );
+    refuses_pick(&feeder, &id, "canary_in_progress");
+}
+
+/// An indented Markdown question holds the pick at proposal and again at authorization.
+#[test]
+fn indented_open_questions_hold_a_trial_pick() {
+    for indent in [" ", "  ", "   "] {
+        let feeder = trial_feeder();
+        let id = pending(&feeder);
+        feeder.write(
+            "docs/specs/AAA-1.md",
+            format!(
+                "# Fixture\n{indent}## Open questions\n\nWhich option does the owner choose?\n"
+            ),
+        );
+        refuses_pick(&feeder, &id, "waits_for_owner");
+        let row = trial(&feeder);
+        assert!(row["waiting_pick"].is_null(), "{row}");
+    }
+}
+
+/// Only the spec contains this credential, so the Keeper-field scan cannot catch it.
+#[test]
+fn a_secret_in_the_spec_holds_a_trial_pick() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    let planted = ["fixture", "private", "value"].join("-");
+    feeder.write(
+        "docs/specs/AAA-1.md",
+        format!("# Fixture\n\nBearer {planted}\n"),
+    );
+    refuses_pick(&feeder, &id, "touches_secrets");
+    let row = trial(&feeder);
+    assert!(row["waiting_pick"].is_null(), "{row}");
+    assert!(!row.to_string().contains(&planted), "{row}");
+}
+
+/// The trial keeps a one-item pick even when related work would fit a larger feeder batch.
+#[test]
+fn trial_pick_contains_one_item() {
+    let feeder = trial_feeder();
+    let mut second = item();
+    second["key"] = json!("plangraph:AAA-2");
+    second["priority"] = json!(10);
+    for file in ["ready.json", "snapshot.json"] {
+        feeder.write(file, json!({"items":[item(), second]}).to_string());
+    }
+    let row = trial(&feeder);
+    assert_eq!(
+        row["waiting_pick"]["items"],
+        json!(["plangraph:AAA-1"]),
+        "{row}"
+    );
+}
+
+#[test]
+fn a_trial_tick_stores_one_pick_with_its_wish() {
+    let feeder = trial_feeder();
+    let result = trial(&feeder);
+    assert_eq!(result["decision"], "would_spawn", "{result}");
+    assert_eq!(result["waiting_pick"]["wish"], WISH, "{result}");
+    let readback = feeder
+        .feed_command()
+        .args(FIXED_FACTS)
+        .arg("--readback")
+        .output()
+        .unwrap();
+    assert!(readback.status.success(), "{readback:?}");
+    let row: Value = serde_json::from_slice(&readback.stdout).unwrap();
+    assert_eq!(row["waiting_pick"]["wish"], "WISH-TRIAL-WRITER", "{row}");
+    assert_eq!(row["waiting_pick"]["items"], json!(["plangraph:AAA-1"]));
+    assert!(row["waiting_pick"]["id"].is_string());
+    assert!(!feeder.at("spawns").exists());
+    assert!(!feeder.at("claims").exists());
+}
+
+#[path = "picks/admission.rs"]
+mod admission;

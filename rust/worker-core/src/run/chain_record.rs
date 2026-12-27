@@ -11,6 +11,7 @@ use std::{
 };
 
 pub const SCHEMA: u32 = 1;
+pub const SUPERVISOR_START_FAILED: &str = "native worker launch failed";
 const MAX_BYTES: u64 = 32 * 1024;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -368,3 +369,6 @@ pub use transport::{import, owned};
 #[cfg(test)]
 #[path = "chain_record_tests.rs"]
 mod tests;
+
+#[path = "chain_record_pick.rs"]
+mod pick;

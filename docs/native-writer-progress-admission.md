@@ -18,6 +18,14 @@ before the first saved batch step preserves caller epochs, even if the
 supervisor saved a PID. Admission reserves time to return acquired epochs
 before its caller's deadline.
 
+A named [feeder pick](writer-feeder.md#starting-a-trial-pick) carries the pick
+receipt and its digest through placement. The owner validates the digest, brief
+and roster. Keeper advances `updated_at` when claiming, so the owner verifies
+the original revision across the claim using the Keeper snapshots and the
+events between them. A changed or unverifiable revision returns the launcher's
+epoch and names the item. The native registration writes the run's
+`chain/pick.json` before exposing the run to lifecycle readers.
+
 The first batch launch defaults to `round_cause: initial` and holds the ledger
 while it runs. Numbered fixes start at 1 and share one sequence across causes.
 Subsequent cards default to `review_finding`. The other fix causes, `red_ci`,

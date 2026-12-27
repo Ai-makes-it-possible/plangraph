@@ -4,15 +4,16 @@ use crate::feeder::{
     adapters::{Adapters, Env, Keeper, Transport},
     deadline::{check_source, work_deadline, Deadlines},
     picks::{self, PickAdmission, PickFailure, Saved},
-    places, TICK_DEADLINE_SECS, TICK_LAUNCH_SECS,
+    places, start_record, TICK_DEADLINE_SECS, TICK_LAUNCH_SECS,
 };
-use pg_worker_core::{host_launch::feeder_off, run::chain_record};
+use pg_worker_core::{host_launch::feeder_off, run::chain_record::SUPERVISOR_START_FAILED};
 use serde_json::{json, Value};
 use std::{
     path::Path,
     time::{Duration, Instant},
 };
 
+/// Report the admission or refusal of the coordinator's named pick.
 pub(super) fn run(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> i32 {
     let row = match start(home, env, o, state, id) {
         Ok(answer) => json!({"decision":"started_pick", "run":answer}),
@@ -22,12 +23,21 @@ pub(super) fn run(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -
     super::state::exit_code(&row)
 }
 
+/// Authorize a waiting pick once, then settle it from its owner's receipts.
 fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<Value, String> {
     if !pg_worker_core::run::record::valid_run_id(id) || !state.is_dir() {
         return Err("unknown_pick".into());
     }
     let _guard = picks::lock(state)?;
     let mut pick = Saved::read(state, id)?.ok_or("unknown_pick")?;
+    if matches!(pick.receipt.common.state.as_str(), "expired" | "refused") {
+        return Err(pick
+            .receipt
+            .common
+            .reason
+            .unwrap_or_else(|| "pick_expired".into()));
+    }
+    let _tick = super::state::lock(state)?;
     let spawner = places::spawner_state(env, home);
     let keeper = Keeper { env };
     let adapter = Adapters {
@@ -41,30 +51,22 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
 
     if let Some(answer) = pick.answer(state)? {
         if answer["owner_receipt_pending"] == true {
-            if let Ok(Some(found)) = adapter.recover_pick(&pick) {
-                if answer["run_id"] != found.run {
-                    return Err("pick_admission_conflict".into());
-                }
-                if found.has_pick {
-                    return settle(state, &spawner, &pick, found);
-                }
+            let found = adapter
+                .recover_pick(&pick, None)?
+                .ok_or("pick_admission_pending")?;
+            if answer["run_id"] != found.run {
+                return Err("pick_admission_conflict".into());
             }
+            return settle(state, &mut pick, found, (o.clock)());
         }
         return Ok(answer);
     }
     if pick.receipt.common.state == "dispatching" {
         // An absent answer cannot make it safe to ask another computer to start.
-        return match adapter.recover_pick(&pick)? {
-            Some(found) => settle(state, &spawner, &pick, found),
+        return match adapter.recover_pick(&pick, None)? {
+            Some(found) => settle(state, &mut pick, found, (o.clock)()),
             None => Err("pick_launch_outcome_unknown".into()),
         };
-    }
-    if matches!(pick.receipt.common.state.as_str(), "expired" | "refused") {
-        return Err(pick
-            .receipt
-            .common
-            .reason
-            .unwrap_or_else(|| "pick_expired".into()));
     }
     if pick.receipt.common.state != "picked" {
         return Err("pick_state_invalid".into());
@@ -75,7 +77,6 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     if feeder_off(home) {
         return Err("kill_switch".into());
     }
-    let _tick = super::state::lock(state)?;
     let policy = super::load_policy(&o.policy)?;
     if !(1..TICK_LAUNCH_SECS).contains(&policy.tick_budget_seconds) {
         return Err("invalid tick_budget_seconds".into());
@@ -107,50 +108,83 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     let giver = giver["name"].as_str().ok_or("start_giver_unavailable")?;
     let mut card = adapter.pick_card(&pick)?;
     check_source()?;
-    pick.begin(state, giver, (o.clock)())?;
+    let at = (o.clock)();
+    let status = status_path(&pick)?.to_owned();
+    pick.begin(state, giver, at)?;
+    if let Err(error) = start_record::start(
+        state,
+        at,
+        &status,
+        json!({
+            "computer": judged["host"],
+            "items": card["item_keys"],
+            "reason": "authorized trial pick",
+            "decision": o.setting.as_ref().map(|setting| setting.decision()),
+            "estimate_tokens": policy.estimate_tokens,
+        }),
+    ) {
+        pick.defer(state, true, &error)?;
+        return Err(error);
+    }
     card["chain_pick"] = json!(pick.record_for_run(pick.id()));
     let row = match adapter.launch_pick(home, &card, &pick.input.brief) {
         Ok(row) => row,
         Err(PickFailure::Unsent(reason)) => {
             pick.defer(state, true, &reason)?;
+            start_record::withdraw(state, (o.clock)(), &status)?;
             return Err(reason);
         }
         Err(PickFailure::Refused(reason)) => {
             pick.defer(state, false, &reason)?;
+            start_record::result(state, (o.clock)(), &status, Err(&reason))?;
             return Err(reason);
         }
         Err(PickFailure::Uncertain) => return Err("pick_launch_outcome_unknown".into()),
     };
-    let run = row["run_id"]
-        .as_str()
-        .ok_or("pick_launch_outcome_unknown")?;
-    let found = adapter.local_pick_admission(&spawner, &pick, &row)?;
+    let run = matches!(
+        row["status"].as_str(),
+        Some("running" | "completed" | "succeeded")
+    )
+    .then(|| row["run_id"].as_str())
+    .flatten();
+    let found = if run.is_some() {
+        adapter.local_pick_admission(&spawner, &pick, &row)?
+    } else {
+        None
+    };
     let found = match found {
         Some(found) => found,
         None => adapter
-            .recover_pick(&pick)?
+            .recover_pick(&pick, run)?
             .ok_or("pick_admission_pending")?,
     };
-    if found.run != run {
+    if run.is_some_and(|run| found.run != run) {
         return Err("pick_admission_conflict".into());
     }
-    settle(state, &spawner, &pick, found)
+    settle(state, &mut pick, found, (o.clock)())
 }
 
-fn settle(
-    state: &Path,
-    spawner: &Path,
-    pick: &Saved,
-    found: PickAdmission,
-) -> Result<Value, String> {
-    if found.local {
-        chain_record::write(spawner, &pick.record_for_run(&found.run))
-            .map_err(|_| "pick run receipt write failed")?;
+/// Use the same status path for booking, withdrawal and eventual owner settlement.
+fn status_path(pick: &Saved) -> Result<&str, String> {
+    pick.input.card["writer_status_path"]
+        .as_str()
+        .ok_or_else(|| "pick status path missing".into())
+}
+
+/// Link only owner-verified starts. Preserve a definitive failed supervisor outcome on replay.
+fn settle(state: &Path, pick: &mut Saved, found: PickAdmission, at: i64) -> Result<Value, String> {
+    let status = status_path(pick)?;
+    if !found.started {
+        let reason = SUPERVISOR_START_FAILED;
+        start_record::result(state, at, status, Err(reason))?;
+        pick.defer(state, false, reason)?;
+        return Err(reason.into());
     }
-    pick.link(
+    start_record::result(
         state,
-        &found.run,
-        &found.computer,
-        !found.local && !found.has_pick,
-    )
+        at,
+        status,
+        Ok(&json!({"run_id":found.run,"status":"started"})),
+    )?;
+    pick.link(state, &found.run, &found.computer)
 }

@@ -26,8 +26,7 @@ pub(super) enum PickFailure {
 pub(super) struct PickAdmission {
     pub run: String,
     pub computer: String,
-    pub local: bool,
-    pub has_pick: bool,
+    pub started: bool,
 }
 
 pub(super) struct Saved {
@@ -250,30 +249,20 @@ impl Saved {
         self.receipt.detail.card_digest == card && self.receipt.detail.brief_digest == brief
     }
 
+    /// Use the same immutable pick digest as the launcher.
     pub(super) fn digest(&self) -> String {
-        let row = &self.receipt;
-        // Authorization survives state transitions because the picked content is immutable.
-        digest(
-            json!([
-                row.common.schema,
-                row.common.batch_id,
-                row.common.repository,
-                row.common.items,
-                row.detail.wish,
-                row.detail.card_digest,
-                row.detail.brief_digest,
-                row.detail.created,
-                row.detail.expires
-            ])
-            .to_string(),
-        )
+        self.receipt.pick_digest()
     }
 
+    /// Apply the current owner and revision gates to the single launchable item.
     pub(super) fn validate(
         &self,
         repo: &Path,
         snapshot: &Prerequisites<'_>,
     ) -> Result<(), &'static str> {
+        if self.receipt.common.items.len() != 1 {
+            return Err("pick_roster_unsupported");
+        }
         for item in &self.receipt.common.items {
             let row = snapshot.member(&item.key).ok_or("item_changed")?;
             item_hold(repo, snapshot, row)?;
@@ -296,6 +285,7 @@ impl Saved {
             "age_seconds":at.saturating_sub(self.receipt.detail.created.timestamp())})
     }
 
+    /// Durably authorize one dispatch with this request's identity and time.
     pub(super) fn begin(&mut self, state: &Path, giver: &str, at: i64) -> Result<(), String> {
         if self.expired(at) {
             return Err("pick_expired".into());
@@ -305,17 +295,20 @@ impl Saved {
         }
         self.receipt.common.state = "dispatching".into();
         self.receipt.common.reason = Some("waiting for launch admission".into());
-        if self.receipt.detail.start_given_by.is_empty() {
-            self.receipt.common.time = now(at)?;
-            self.receipt.detail.start_given_by = giver.into();
-        }
+        self.receipt.common.time = now(at)?;
+        self.receipt.detail.start_given_by = giver.into();
         self.receipt.common.attempt += 1;
         write_receipt(state, &self.receipt)
     }
 
+    /// Return an unsent pick to waiting, or persist a definitive refusal.
     pub(super) fn defer(&mut self, state: &Path, retry: bool, reason: &str) -> Result<(), String> {
         self.receipt.common.state = if retry { "picked" } else { "refused" }.into();
         self.receipt.common.reason = Some(if retry { REASON } else { reason }.into());
+        if retry {
+            self.receipt.common.time = self.receipt.detail.created;
+            self.receipt.detail.start_given_by.clear();
+        }
         self.receipt.common.attempt += 1;
         write_receipt(state, &self.receipt)
     }
@@ -343,18 +336,13 @@ impl Saved {
         }
     }
 
-    pub(super) fn link(
-        &self,
-        state: &Path,
-        run: &str,
-        computer: &str,
-        owner_receipt_pending: bool,
-    ) -> Result<Value, String> {
+    /// Save the run whose owner has confirmed this authorization.
+    pub(super) fn link(&self, state: &Path, run: &str, computer: &str) -> Result<Value, String> {
         if !valid_run_id(run) {
             return Err("pick run id invalid".into());
         }
         let answer = json!({"pick_id":self.id(), "pick_digest":self.digest(),
-            "run_id":run, "computer":computer, "owner_receipt_pending":owner_receipt_pending});
+            "run_id":run, "computer":computer, "owner_receipt_pending":false});
         write_json(&file(state, self.id(), ANSWER)?, &answer)?;
         Ok(answer)
     }
@@ -391,6 +379,7 @@ pub(super) fn waiting(state: &Path, at: i64) -> Result<Value, String> {
         .map_or(Value::Null, |saved| saved.summary(at)))
 }
 
+/// Keep the selectable proposal for one item, with an exact revision from Keeper.
 fn proposal(
     repo: &Path,
     ready: &Value,
@@ -400,7 +389,7 @@ fn proposal(
     let input = Input::from_decision(row)?;
     let keys = row["item_keys"].as_array()?;
     let roster = receipts::roster(&input.card["item_keys"], &input.card["item_key"])?;
-    if keys.is_empty()
+    if keys.len() != 1
         || keys.len() != roster.len()
         || !input.is_safe()
         || input.card["run_kind"] != "native-codex"
@@ -563,3 +552,7 @@ pub(super) fn omit_inputs(row: &mut Value) {
         rows.iter_mut().for_each(omit);
     }
 }
+
+#[cfg(test)]
+#[path = "picks_authorization_tests.rs"]
+mod tests;

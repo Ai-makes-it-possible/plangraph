@@ -39,12 +39,11 @@ impl Services {
         items: &[String],
         claimant: &str,
         grants: &[Grant],
-        deadline: Instant,
+        snapshot: &Value,
     ) -> Result<Vec<String>, String> {
         if items.len() != grants.len() {
             return Err("claim roster length differs".into());
         }
-        let snapshot = pg_spawnd::lane_keeper::claim_snapshot(deadline)?;
         let rows = snapshot["items"]
             .as_array()
             .ok_or("Keeper snapshot missing items")?;

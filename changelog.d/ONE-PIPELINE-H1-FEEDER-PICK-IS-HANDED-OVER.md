@@ -1,1 +1,1 @@
-The feeder's trial tick records one revision-bound batch, and an explicit start uses its ID to launch or recover the batch through the spawner.
+The feeder keeps one revision-bound trial pick. A named dispatch counts toward the hourly limit, and the placed launcher verifies that revision and records the pick and its start authorization before publishing the writer run.

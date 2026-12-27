@@ -286,7 +286,6 @@ pub(super) fn picked_admission(
         record::valid_run_id,
     };
     let row = &admission.common;
-    let keys = pick.common.items.iter().map(|item| item.key.as_str());
     row.schema == SCHEMA
         && valid_run_id(run)
         && row.writer_run_id == run
@@ -296,17 +295,14 @@ pub(super) fn picked_admission(
         && card["push_ref"] == admission.detail.branch
         && matches!(row.state.as_str(), "admitted" | "released")
         && admission.detail.valid(row)
-        && row
-            .items
-            .iter()
-            .map(|item| item.key.as_str())
-            .eq(keys.clone())
+        && row.items == pick.common.items
         && admission
             .detail
             .launch_claimed
             .as_ref()
             .is_some_and(|claimed| {
-                claimed.len() == row.items.len() && keys.clone().all(|key| claimed.contains(key))
+                claimed.len() == row.items.len()
+                    && row.items.iter().all(|item| claimed.contains(&item.key))
             })
 }
 

@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const START_FAILED: &str = "native worker launch failed";
+pub(crate) const START_FAILED: &str = pg_worker_core::run::chain_record::SUPERVISOR_START_FAILED;
 const BATCH_REGISTRATION_LIMIT: Duration = Duration::from_secs(660);
 // The caller waits 720 seconds. Leave time for Keeper identity, request replay and release.
 const BATCH_ROLLBACK_WINDOW: Duration = Duration::from_secs(120);
@@ -161,6 +161,7 @@ fn response(record: Value, start: bool) -> Value {
 fn replay(state: &Path, args: &Args, run: &Value) -> Result<Option<Value>, String> {
     let card = &args["card"];
     let prompt = args["prompt"].as_str().ok_or("missing launch prompt")?;
+    let pick = crate::feeder_pick::request(card, prompt)?;
     #[cfg(target_os = "linux")]
     if let Some(run) = crate::native_writer_host::saved_batch_launch(state, card, prompt)? {
         return match read_json(
@@ -168,7 +169,10 @@ fn replay(state: &Path, args: &Args, run: &Value) -> Result<Option<Value>, Strin
                 .map_err(|error| error.to_string())?
                 .join("record.json"),
         ) {
-            Ok(record) if record["run_id"] == run => Ok(Some(record)),
+            Ok(record) if record["run_id"] == run => {
+                crate::feeder_pick::check_replay(state, &run, pick.as_ref())?;
+                Ok(Some(record))
+            }
             Err(ReadError::Missing) => Ok(None),
             _ => Err("invalid admission run record".into()),
         };
@@ -195,6 +199,7 @@ fn replay(state: &Path, args: &Args, run: &Value) -> Result<Option<Value>, Strin
     {
         return Err("launch run id already exists".into());
     }
+    crate::feeder_pick::check_replay(state, run, pick.as_ref())?;
     Ok(Some(record))
 }
 
@@ -243,6 +248,7 @@ fn save_launch(
         launch["cargo_build"] = request["cargo_build"].clone();
     }
     let private = directory.join("native-request.json");
+    crate::feeder_pick::publish(state, card, &record, &request["prompt"])?;
     write(&private, &launch)?;
     scrub_record(&mut record);
     if let Err(error) = lifecycle::publish(state, &path, &record) {

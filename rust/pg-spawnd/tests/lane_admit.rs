@@ -557,3 +557,12 @@ fn a_native_request_with_invalid_options_is_refused_at_the_queue_before_any_run_
     }
     assert_eq!(tree(state.path()), before);
 }
+
+#[cfg(target_os = "linux")]
+#[path = "../../plangraph-cli/tests/feeder_safety_support/mod.rs"]
+#[allow(dead_code)]
+mod feeder_safety_support;
+
+#[cfg(target_os = "linux")]
+#[path = "lane_admit/pick.rs"]
+mod pick;

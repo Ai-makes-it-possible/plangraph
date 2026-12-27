@@ -292,11 +292,15 @@ esac
     }
 
     pub fn command(&self) -> Command {
-        self.command_for(env!("CARGO_BIN_EXE_plangraph").as_ref())
+        self.command_for(
+            option_env!("CARGO_BIN_EXE_plangraph")
+                .expect("plangraph test binary")
+                .as_ref(),
+        )
     }
 
     /// Start a child with fixture-owned state and no inherited runtime configuration.
-    fn command_for(&self, program: &std::ffi::OsStr) -> Command {
+    pub(crate) fn command_for(&self, program: &std::ffi::OsStr) -> Command {
         let mut command = Command::new(program);
         command
             .current_dir(self.home.path())

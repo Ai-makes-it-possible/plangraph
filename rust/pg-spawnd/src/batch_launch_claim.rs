@@ -323,8 +323,12 @@ fn start(
     {
         return Err("the authenticated Keeper login differs from the launch claimant".into());
     }
+    let pick = crate::feeder_pick::RevisionCheck::capture(card, own, deadline.work)?;
     let finish = |grants: &[Grant]| {
-        let revisions = Services::admission_revisions(items, &claimant, grants, deadline.work)?;
+        let snapshot = pg_spawnd::lane_keeper::claim_snapshot(deadline.work)?;
+        let revisions = Services::admission_revisions(items, &claimant, grants, &snapshot)?;
+        let revisions =
+            crate::feeder_pick::revisions(pick, &snapshot, &claimant, revisions, deadline.work)?;
         if Instant::now() >= deadline.work {
             return Err("writer admission timed out before saving the Keeper revisions".into());
         }

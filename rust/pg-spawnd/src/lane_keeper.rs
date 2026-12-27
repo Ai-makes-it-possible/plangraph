@@ -245,6 +245,32 @@ pub fn claim_snapshot(deadline: Instant) -> Result<Value, String> {
     )
 }
 
+/// Read a bounded page of committed Keeper events for a claim's revision window.
+#[cfg(target_os = "linux")]
+pub fn claim_events(since: u64, deadline: Instant) -> Result<Value, String> {
+    let login = Login::from_env().ok_or("PG_URL is required for claim admission")?;
+    let (url, token_file) = login.parts()?;
+    let target = format!("{}/v1/events", url.trim_end_matches('/'));
+    let since = format!("since={since}");
+    request(
+        token_file,
+        &[
+            "--fail",
+            "--get",
+            "--data-urlencode",
+            &since,
+            "--data-urlencode",
+            "limit=100",
+            "--data-urlencode",
+            "fmt=json",
+            "--",
+            &target,
+        ],
+        "the claim revision events",
+        deadline.min(Instant::now() + Duration::from_secs(15)),
+    )
+}
+
 /// Read the existing show endpoint.
 fn show(url: &str, token_file: &OsStr, key: &str, deadline: Instant) -> Result<Value, String> {
     let key_field = format!("key={key}");

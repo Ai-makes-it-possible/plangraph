@@ -5,13 +5,14 @@ use crate::feeder::{
     receipts,
 };
 use pg_worker_core::run::{
-    chain_record::{self, Admission, Pick, Receipt, Step},
+    chain_record::{self, Admission, Pick, Receipt, Step, SUPERVISOR_START_FAILED},
     record::valid_run_id,
     review_signal::is_origin_copy,
 };
 use std::collections::BTreeMap;
 
 impl<T: Transport> Adapters<'_, T> {
+    /// Confirm a local reply against the same owner receipts used across the fleet.
     pub(in crate::feeder) fn local_pick_admission(
         &self,
         state: &Path,
@@ -24,28 +25,24 @@ impl<T: Transport> Adapters<'_, T> {
         if is_origin_copy(reply) {
             return Ok(None);
         }
-        let Some(admission) =
-            chain_record::read::<Admission>(state, run).map_err(|_| "pick admission unreadable")?
-        else {
-            return Ok(None);
-        };
-        if !chain_record::owned(state, run, false).contains_key(Admission::FILE)
-            || !receipts::picked_admission(&pick.receipt, &pick.input.card, &admission, run)
+        let chain = chain_record::owned(state, run, false);
+        if !chain.contains_key(Admission::FILE)
+            && chain_record::read::<Admission>(state, run)
+                .map_err(|_| "pick admission unreadable")?
+                .is_some()
         {
             return Err("pick_admission_conflict".into());
         }
-        Ok(Some(PickAdmission {
-            local: true,
-            run: run.into(),
-            computer: admission.detail.computer,
-            has_pick: false,
-        }))
+        let mut row = reply.clone();
+        row["chain"] = Value::Object(chain);
+        admission(&row, pick, true)
     }
 
     /// Page every configured owner, including owners other than the host that sent the request.
     pub(in crate::feeder) fn recover_pick(
         &self,
         pick: &Saved,
+        acknowledged: Option<&str>,
     ) -> Result<Option<PickAdmission>, String> {
         let end = Instant::now() + Duration::from_secs(30);
         let mut cursor = pick.cursor(&self.state)?;
@@ -59,10 +56,10 @@ impl<T: Transport> Adapters<'_, T> {
             let hosts = page["hosts"]
                 .as_object()
                 .ok_or("pick_admission_unavailable")?;
-            let local = std::iter::once((true, &page["local"]));
-            for (local, host) in local.chain(hosts.values().map(|page| (false, page))) {
+            for host in std::iter::once(&page["local"]).chain(hosts.values()) {
                 for row in host["rows"].as_array().into_iter().flatten() {
-                    if let Some(result) = admission(row, pick, local)? {
+                    let acknowledged = acknowledged.is_some_and(|run| row["run_id"] == run);
+                    if let Some(result) = admission(row, pick, acknowledged)? {
                         found.insert(result.run.clone(), result);
                     }
                 }
@@ -96,7 +93,12 @@ impl<T: Transport> Adapters<'_, T> {
     }
 }
 
-fn admission(row: &Value, pick: &Saved, local: bool) -> Result<Option<PickAdmission>, String> {
+/// Bind both receipts and distinguish registration from a supervisor start.
+fn admission(
+    row: &Value,
+    pick: &Saved,
+    acknowledged: bool,
+) -> Result<Option<PickAdmission>, String> {
     let claim = &row["chain"][Admission::FILE];
     if claim["batch_id"] != pick.id() || is_origin_copy(row) {
         return Ok(None);
@@ -105,27 +107,35 @@ fn admission(row: &Value, pick: &Saved, local: bool) -> Result<Option<PickAdmiss
     let admission: Receipt<Admission> =
         serde_json::from_value(claim.clone()).map_err(|_| "pick_admission_conflict")?;
     if row["role"] != "implement"
-        || row["status"] == "refused"
         || claim.get("fetched_from").is_some()
         || !receipts::picked_admission(&pick.receipt, &pick.input.card, &admission, run)
     {
         return Err("pick_admission_conflict".into());
     }
+    let launch_failed = admission.common.state == "released"
+        && admission.common.reason.as_deref() == Some(SUPERVISOR_START_FAILED);
+    if launch_failed || (row["status"] == "failed" && row["reason"] == SUPERVISOR_START_FAILED) {
+        return Ok(Some(PickAdmission {
+            run: run.into(),
+            computer: admission.detail.computer,
+            started: false,
+        }));
+    }
     let receipt = &row["chain"][Pick::FILE];
-    let has_pick = if receipt.is_null() {
-        false
-    } else {
-        let observed: Receipt<Pick> =
-            serde_json::from_value(receipt.clone()).map_err(|_| "pick_admission_conflict")?;
-        if observed != pick.record_for_run(run) || receipt.get("fetched_from").is_some() {
-            return Err("pick_admission_conflict".into());
-        }
-        true
-    };
+    if receipt.is_null() {
+        return Ok(None);
+    }
+    let observed: Receipt<Pick> =
+        serde_json::from_value(receipt.clone()).map_err(|_| "pick_admission_conflict")?;
+    if observed != pick.record_for_run(run) || receipt.get("fetched_from").is_some() {
+        return Err("pick_admission_conflict".into());
+    }
+    if row["status"] == "refused" || (!acknowledged && row["supervisor_started"] != true) {
+        return Ok(None);
+    }
     Ok(Some(PickAdmission {
-        local,
         run: run.into(),
         computer: admission.detail.computer,
-        has_pick,
+        started: true,
     }))
 }

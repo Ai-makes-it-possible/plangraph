@@ -158,7 +158,7 @@ impl<'a> Journal<'a> {
     }
 }
 
-/// Project bounded execution metadata for owner reads and fleet review reports.
+/// Project bounded execution metadata, distinguishing native registration from a started supervisor.
 fn projection(record: &Value) -> Value {
     let phase = match record["status"].as_str() {
         Some("queued") => "queued",
@@ -197,6 +197,12 @@ fn projection(record: &Value) -> Value {
         if let Some(error) = record["error"].as_str().filter(|error| error.len() <= 2048) {
             event["error"] = json!(crate::redact::redact(error));
         }
+    }
+    if record["run_kind"] == "native-codex"
+        && record["role"] == "implement"
+        && record["supervisor_pid"].as_u64().is_some_and(|pid| pid > 0)
+    {
+        event["supervisor_started"] = json!(true);
     }
     if event["role"] == "review" || event["role"] == "judge" {
         let attempts: Vec<Value> = record["attempts"]

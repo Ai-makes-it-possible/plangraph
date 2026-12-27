@@ -82,9 +82,13 @@ fn has_open_question(spec: &str) -> bool {
     let mut answer = Vec::new();
     // The added heading closes the last answer.
     for line in spec.lines().chain(["#"]) {
-        let title = line.trim_start_matches('#');
-        let depth = line.len() - title.len();
-        if depth == 0 || !(title.is_empty() || title.starts_with(char::is_whitespace)) {
+        let heading = line.trim_start_matches(' ');
+        let title = heading.trim_start_matches('#');
+        let depth = heading.len() - title.len();
+        if line.len() - heading.len() > 3
+            || !(1..=6).contains(&depth)
+            || !(title.is_empty() || title.starts_with([' ', '\t']))
+        {
             let text = line.trim_start_matches(['-', '*', ' ']).trim();
             if section.is_some() && !text.is_empty() {
                 answer.push(text);
@@ -311,6 +315,9 @@ pub(super) fn pick_refusal(repo: &Path, row: &Value) -> Result<(), &'static str>
     }
     let path = repo.join("docs/specs").join(format!("{key}.card.yaml"));
     let text = std::fs::read_to_string(path).map_err(|_| "item_changed")?;
+    if pg_worker_core::redact::redact(&text) != text {
+        return Err("touches_secrets");
+    }
     let card = pg_worker_core::test_postgres::parse_card(&text).map_err(|_| "item_changed")?;
     if open_approvals(&card) {
         return Err("waits_for_owner");

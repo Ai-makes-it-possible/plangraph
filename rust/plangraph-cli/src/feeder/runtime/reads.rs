@@ -6,6 +6,7 @@ pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Res
     decision_for_pick(home, env, o, state, None)
 }
 
+/// Decide from the latest Keeper memory, narrowing a named launch to the saved roster.
 pub(super) fn decision_for_pick(
     home: &Path,
     env: &Env,
@@ -56,6 +57,9 @@ pub(super) fn decision_for_pick(
     let claiming = claim_env(env);
     let keeper = Logins::new(env, &claiming);
     let picking = o.trial_pick;
+    if picking || named.is_some() {
+        policy.batch_max_items = 1;
+    }
     let snapshot = if named.is_some() {
         keeper.call("snapshot?fmt=json", None)?
     } else {

@@ -11,7 +11,7 @@
 
 use super::capacity::Cpu;
 use super::runtime::Options;
-use super::start_record::{append, records, starts_last_hour};
+use super::start_record::{self, records, starts_last_hour};
 use super::{canonical_host, places, same_host, sources, Env, HostFacts, Policy, Run, Task};
 use pg_worker_core::host_launch::feeder_off;
 use serde::{Deserialize, Serialize};
@@ -302,21 +302,18 @@ impl Gate {
             "ready item"
         };
         let mut row = self.resources.clone();
-        row["at"] = json!((self.options.clock)());
-        row["event"] = json!("start");
         row["computer"] = json!(self.computer);
         row["items"] = json!(items.iter().map(|item| &item.key).collect::<Vec<_>>());
         row["reason"] = json!(format!("{kind} with priority {priority}"));
         row["decision"] = json!(self.setting.decision);
-        row["status_path"] = json!(status);
         row["estimate_tokens"] = json!(self.estimate_tokens);
-        append(&self.state, row).map_err(|error| (error, true))
+        start_record::start(&self.state, (self.options.clock)(), status, row)
+            .map_err(|error| (error, true))
     }
 
     /// Take back the start with this status file: the spawner never ran for it.
     pub(super) fn record_withdrawn(&self, status: &str) {
-        let row = json!({"at":(self.options.clock)(),"event":"withdrawn","status_path":status});
-        if let Err(error) = append(&self.state, row) {
+        if let Err(error) = start_record::withdraw(&self.state, (self.options.clock)(), status) {
             eprintln!("cannot take back the feeder start: {error}");
             // The start stays counted against the hour: this is a fault, not an ordinary hold.
             if let Some((reason, fault)) = self.stopped.borrow_mut().as_mut() {
@@ -333,15 +330,8 @@ impl Gate {
         status: &str,
         answer: Result<&Value, &str>,
     ) -> Option<String> {
-        let mut row = json!({"at":(self.options.clock)(),"event":"result","status_path":status});
-        match answer {
-            Ok(run) => {
-                row["run_id"] = run["run_id"].clone();
-                row["status"] = run["status"].clone();
-            }
-            Err(error) => row["error"] = json!(super::backoff::redacted(error)),
-        }
-        let error = append(&self.state, row).err()?;
+        let error =
+            start_record::result(&self.state, (self.options.clock)(), status, answer).err()?;
         eprintln!("cannot record the feeder start result: {error}");
         Some(error)
     }

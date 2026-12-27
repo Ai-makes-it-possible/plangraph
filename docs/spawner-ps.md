@@ -81,6 +81,9 @@ The daemon also imports chain files from the bound writer host and retains
 locally written queue and outcome files. A failed import keeps the daemon at the
 same page for the next poll. A changed chain receipt advances the owner journal
 even if the run status is unchanged.
+For a native writer, the owner page exposes `supervisor_started` once the
+supervisor has published its PID. Pick recovery uses that evidence with the
+owner's `pick.json` and admission receipts to settle a lost launch response.
 
 Before a configured RSS replacement, the daemon checks local ownership records
 with admission closed. Any unsettled or unreadable record defers the restart.
