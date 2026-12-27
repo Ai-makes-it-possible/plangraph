@@ -129,9 +129,12 @@ impl Owner {
     }
 }
 
-/// A native round start comes from the owner and is copied verbatim into its acknowledgement.
+/// Compare owner start times after the target has acknowledged a forwarded launch.
 fn older(candidate: &Value, prior: &Value) -> bool {
-    (candidate["run_kind"] == "native-codex" || prior["run_kind"] == "native-codex")
+    let provisional =
+        prior["batch_registration_receipt"] == true && prior["acknowledged_unknown"] == true;
+    !provisional
+        && (candidate["run_kind"] == "native-codex" || prior["run_kind"] == "native-codex")
         && candidate["started"]
             .as_f64()
             .zip(prior["started"].as_f64())
@@ -248,6 +251,9 @@ impl View {
         } else if !same_outcome {
             fields.remove("error");
         }
+        if fields.get("batch_registration_receipt") == Some(&Value::Bool(true)) {
+            fields.remove("acknowledged_unknown");
+        }
         fields.remove("remote_query_error");
         fields.insert("owner_freshness".into(), json!("current"));
         record
@@ -308,6 +314,21 @@ pub(crate) fn settled(row: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Start ordering resumes as soon as the bound owner supplies its first observation.
+    #[test]
+    fn provisional_forwarded_start_does_not_order_owner_rounds() {
+        let receipt = json!({
+            "run_id":"run-attempt", "status":"unknown", "run_kind":"native-codex",
+            "origin_receipt":true, "batch_registration_receipt":true,
+            "acknowledged_unknown":true, "started":10,
+        });
+        let owner = json!({"status":"running", "run_kind":"native-codex", "started":2});
+        let projected = View::project_from(receipt, |_| Some(&owner));
+        assert_eq!(projected["started"], 2);
+        assert!(projected["acknowledged_unknown"].is_null());
+        assert!(older(&json!({"started":1}), &projected));
+    }
 
     #[test]
     /// A bad row cannot prevent later rows or the page cursor from advancing.

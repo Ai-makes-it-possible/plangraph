@@ -30,6 +30,50 @@ fn caller_sees_saved_failure_detail() {
         );
     }
 }
+
+/// Blocking spawn keeps settled diagnostics separate from the JSON receipt.
+#[test]
+fn blocking_spawn_reports_only_failed_writer_diagnostics() {
+    let fleet = Fleet::new();
+    let failed = json!({
+        "run_id": RUN, "status": "failed", "ended": 2, "exit_code": 8,
+        "error": "base rejected Bearer fixture-value",
+    });
+    let completed = json!({
+        "run_id": "run-completed", "status": "completed", "ended": 2, "exit_code": 0,
+        "error": "stale diagnostic on a completed writer",
+    });
+    publish(&fleet.state, &failed);
+    publish(&fleet.state, &completed);
+
+    let failed_start = json!({"run_id": RUN, "status": "running"});
+    let completed_start = json!({"run_id": "run-completed", "status": "running"});
+    let diagnostic = "base rejected Bearer [REDACTED]\n";
+    for (admitted, expected, code, stderr) in [
+        (failed_start.clone(), failed.clone(), 8, diagnostic),
+        (
+            json!({"writers": [completed_start, failed_start]}),
+            json!({"writers": [completed, failed]}),
+            8,
+            diagnostic,
+        ),
+        (completed_start, completed, 0, ""),
+    ] {
+        let out = fleet
+            .command(env!("CARGO_BIN_EXE_plangraph-spawn"))
+            .env("FIXTURE_SPAWN_ENVELOPE", admitted.to_string())
+            .args(["spawn", "--wait=1"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{admitted}: {out:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+            expected
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stderr), stderr, "{admitted}");
+    }
+}
+
 use std::time::Duration;
 
 /// Ended legacy owner rows settle explicit waits and disappear from active ps.

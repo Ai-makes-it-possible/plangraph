@@ -6,6 +6,9 @@ A repeated batch ID replays its published registration after any in-progress han
 
 The `claim` step verifies `chain/admission.json` and the current epochs before work on a batch whose launcher took the claim. The serving daemon renews and releases the recorded epochs through Keeper's epoch-fenced operations with an l1 or worker login. A confirmed loss retires the admission and returns any remaining live grants. An unreachable Keeper leaves the admission active. A merged or refused queue receipt releases the claim only if it names the current head. The daemon maintains successful claims for up to 48 hours from the last saved step when no matching landing receipt appears. Interrupted writers have six hours from the last saved step to resume. An expired wait raises a single alarm.
 
+The local adapter supplies a monotonic cutoff for registration, including replays.
+An absent, unreadable or expired cutoff refuses the request before checking lanes or taking grants.
+
 Direct `batch-steps` calls refuse a launch registration whose starter still owns the run.
 
 Standalone runs keep the original held-claim checkpoint format and verify every granted epoch with Keeper before saving it, including when the request key replays an earlier response. If a standalone checkpoint write fails, the runner returns its new grants before reporting the failure. A resume with caller-supplied batch epochs is refused. Once its matching local admission is released, the run record ends with the refusal reason.

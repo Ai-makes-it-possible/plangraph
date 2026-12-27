@@ -260,11 +260,21 @@ fn run_owner_wait_follows_a_remote_only_child() {
     const CHILD: &str = "PG_TEST_REMOTE_CONTINUATION";
     let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) else {
         let root = tempfile::tempdir().unwrap();
+        pg_worker_core::executable_test_support::write_executable(
+            root.path().join("ssh"),
+            "#!/bin/sh\ncase \"$7\" in 'pg-spawnd lane-admit --clock') printf '%s\\n' '00000000-0000-0000-0000-000000000000' '123.45 0.00'; exit 0;; esac\nexit 255\n",
+        );
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::env::join_paths(
+            std::iter::once(root.path().to_owned()).chain(std::env::split_paths(&path)),
+        )
+        .unwrap();
         let output = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", thread::current().name().unwrap(), "--nocapture"])
             .env(CHILD, root.path())
             .env("XDG_CONFIG_HOME", root.path().join("config"))
             .env("PG_SPAWND_ADAPTER", root.path().join("adapter"))
+            .env("PATH", path)
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
@@ -275,9 +285,27 @@ fn run_owner_wait_follows_a_remote_only_child() {
     fs::write(config.join("ps-hosts.json"),
         r#"{"hosts":[{"name":"fixture-owner","target":"fixture"},{"name":"other-owner","target":"other"}]}"#,
     ).unwrap();
-    let record = json!({"run_id":"run-attempt","host":"fixture-owner","status":"unknown",
-        "role":"implement","run_kind":"native-codex","overflow_remote":true,
-        "batch_registration_receipt":true,"receipt_outstanding":true});
+    let mut result = Vec::new();
+    let request = json!({"alias":"fixture", "command":"PG_SPAWND_BATCH_ADAPTER_UNTIL=180 spawn",
+        "step":{"receipt":{"begin":"BEGIN","end":"END"},
+            "env":{"PG_SPAWND_BATCH_RUN_ID":"run-attempt","PG_SPAWND_BATCH_ADAPTER_UNTIL":"180"}}});
+    crate::lane_admit::execute(
+        &["--forward".into()],
+        request.to_string().as_bytes(),
+        &mut result,
+    )
+    .unwrap();
+    let text = String::from_utf8(result).unwrap();
+    let mut record: Value = serde_json::from_str(text.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(record["status"], "unknown", "{record}");
+    assert!(
+        record["started"].as_f64().is_some_and(|start| start > 2.0),
+        "{record}"
+    );
+    let fields = record.as_object_mut().unwrap();
+    fields.insert("host".into(), json!("fixture-owner"));
+    fields.insert("role".into(), json!("implement"));
+    fields.insert("overflow_remote".into(), json!(true));
     lifecycle::publish(&root, &root.join("runs/run-attempt/record.json"), &record).unwrap();
     pg_worker_core::executable_test_support::write_executable(
         root.join("adapter"),
@@ -304,4 +332,8 @@ esac
     assert_eq!(row["host"], "fixture-owner");
     assert_eq!(row["final_head"], "fixture-head");
     assert_eq!(row["status"], "completed");
+    super::super::wait_spawn(&root, &mut record, Duration::from_secs(4))
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(record, row);
+    assert_eq!(record["started"], 0);
 }

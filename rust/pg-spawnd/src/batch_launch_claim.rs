@@ -501,7 +501,7 @@ mod tests {
         let request = json!({"state": state.path(), "prompt": "Fixture\n\nPlan item: demo:ONE",
             "card": {"batch_id": "pick-fixture", "push_ref": receipt.detail.branch,
                 "batch_steps": {"repo": receipt.common.repository, "base": receipt.detail.base_commit}},
-            "launch":{"places":0, "record":{}}});
+            "launch":{"places":0, "record":{}, "admission_until":crate::lane_admit::test_registration_cutoff()}});
         assert_eq!(
             saved_run(
                 state.path(),

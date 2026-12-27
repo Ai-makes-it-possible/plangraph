@@ -501,6 +501,8 @@ A writer launch needs at least one item from the card or brief. `pg-spawnd lane-
 checks live run records, unmerged remote branches and the Keeper's open lanes. The
 supervisor takes the Keeper claim before starting. A concurrent batch claim without a run receipt names the item, principal and epoch and says `run not known yet`. For the claim and override rules, see
 [claim before start](native-writer-progress-admission.md#claim-before-start).
+For forwarded batches, `pg-spawnd lane-admit --clock` confirms the target can
+enforce the [forwarded admission cutoff](operations/spawner-admission-contracts.md#writer-batch-admission).
 
 ## Home folders
 

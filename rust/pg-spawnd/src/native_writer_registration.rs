@@ -30,18 +30,37 @@ pub(super) fn register(
     if !request["record"].is_object() {
         return Err("missing or invalid launch record".into());
     }
+    let wait = request
+        .get("wait_seconds")
+        .filter(|value| !value.is_null())
+        .map(|value| {
+            value
+                .as_f64()
+                .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+                .ok_or("timeout must be a finite nonnegative duration")
+        })
+        .transpose()?;
     let now = Instant::now();
-    let local = request["admission_until"].as_f64();
-    let forwarded = env::var(super::forward::UNTIL)
-        .ok()
-        .and_then(|value| value.parse().ok());
-    let remaining = local
-        .into_iter()
-        .chain(forwarded)
-        .map(|until| super::forward::remaining(until, Duration::from_secs(15)))
-        .min()
-        .unwrap_or(BATCH_REGISTRATION_LIMIT)
-        .min(BATCH_REGISTRATION_LIMIT);
+    let forwarded = env::var_os(super::forward::RUN_ID).is_some()
+        || env::var_os(super::forward::UNTIL).is_some();
+    let remaining = if forwarded {
+        let budget = env::var(super::forward::UNTIL).map_err(|_| ADMISSION_TIMEOUT)?;
+        super::forward::target_remaining(&budget).ok_or(ADMISSION_TIMEOUT)?
+    } else {
+        #[cfg(target_os = "linux")]
+        {
+            let until = request["admission_until"]
+                .as_f64()
+                .ok_or(ADMISSION_TIMEOUT)?;
+            let monotonic = Duration::from_nanos(monotonic_nanos()?).as_secs_f64();
+            super::forward::seconds(until - monotonic)
+                .ok_or(ADMISSION_TIMEOUT)?
+                .saturating_sub(Duration::from_secs(15))
+        }
+        #[cfg(not(target_os = "linux"))]
+        return Err(ADMISSION_TIMEOUT.into());
+    }
+    .min(BATCH_REGISTRATION_LIMIT);
     let work = remaining
         .checked_sub(BATCH_ROLLBACK_WINDOW)
         .filter(|work| !work.is_zero())
@@ -109,6 +128,14 @@ pub(super) fn register(
             record["base_admitted"] = json!(true);
         }
         response["handed_off"] = json!(handed_off);
+    }
+    #[cfg(target_os = "linux")]
+    drop(_batch);
+    if let Some(wait) = wait.filter(|wait| !wait.is_zero()) {
+        let record = &mut response["registration"][0];
+        let id = record["run_id"].as_str().expect("registered run");
+        *record = crate::run_owner_client::wait(state, id, true, Some(wait))
+            .map_err(super::admission_message)?;
     }
     Ok(response)
 }
@@ -423,8 +450,8 @@ fn annotate_starter(record: &mut Value, deadline: super::AdmissionDeadline) -> R
 /// Read the boot identity that gives the persisted monotonic cutoff its meaning.
 #[cfg(target_os = "linux")]
 fn boot_id() -> Result<String, String> {
-    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
-        .map_err(|_| ADMISSION_TIMEOUT)?;
+    let boot =
+        std::fs::read_to_string(super::forward::BOOT_ID_PATH).map_err(|_| ADMISSION_TIMEOUT)?;
     let boot = boot.trim();
     if boot.is_empty() {
         return Err(ADMISSION_TIMEOUT.into());
@@ -434,7 +461,7 @@ fn boot_id() -> Result<String, String> {
 
 /// Sample the Linux monotonic clock shared by the launcher and its supervisor.
 #[cfg(target_os = "linux")]
-fn monotonic_nanos() -> Result<u64, String> {
+pub(super) fn monotonic_nanos() -> Result<u64, String> {
     let mut time = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,

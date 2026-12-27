@@ -186,10 +186,12 @@ Lane checks bound Git branch reads to ten seconds per command or the remaining r
 For a batch launch, lane and Keeper admission precede the locked host capacity check and journaled start. The native writer
 supervisor (manual resume included) and the fleet launch claim every key; the
 Keeper's compare-and-set lets one of two starts win, on one host or two. The refusal
-names the item, claiming login, epoch and lease. A concurrent batch claim without a run receipt says `run not known yet`. A key
-the Keeper cannot claim (not open, unfinished dependencies, unknown) starts
-unclaimed; any other refusal or an unreadable answer refuses, override or not. A
-request that curl ends before it has read its header counts as unanswered as well.
+names the item, claiming login, epoch and lease. A concurrent batch claim without a run receipt says `run not known yet`.
+An ordinary writer may start unclaimed when the Keeper cannot claim a key (not
+open, unfinished dependencies, unknown). Batch admission refuses that start and returns
+any grants the launcher already took. Any other refusal or an unreadable answer
+refuses, override or not. A request that curl ends before it reads the header
+counts as unanswered as well.
 
 - A launcher that claimed an item itself passes `claim_epochs` (key to epoch) on the
   card, or releases the claim first. Its claim is used and never released here.

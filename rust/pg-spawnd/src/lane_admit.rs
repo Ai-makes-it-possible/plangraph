@@ -20,8 +20,15 @@ use std::{
     time::Instant,
 };
 
-const USAGE: &str = "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin)";
+const USAGE: &str =
+    "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin) | --clock";
 pub(crate) const NO_WRITER_PLACE: &str = "no_writer_place:";
+
+/// Supply the local adapter's full admission window to registration fixtures.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn test_registration_cutoff() -> f64 {
+    std::time::Duration::from_nanos(registration::monotonic_nanos().unwrap()).as_secs_f64() + 180.0
+}
 
 /// Only a Linux batch writer without supplied epochs claims at registration.
 pub(crate) fn claims_at_launch(card: &Value, writer_os: &str) -> bool {
@@ -57,13 +64,15 @@ pub(crate) fn refusal_reason(message: &str) -> Option<&'static str> {
     })
 }
 
-/// Admit the launch on stdin against `--state`; print the card to register, which carries the
-/// admitted `item_keys` and the mark that they were admitted. Only this verb sets the mark.
+/// Admit a launch on stdin against `--state`, or sample the target clock with `--clock`.
 pub(crate) fn execute(
     args: &[String],
     input: impl Read,
     out: &mut dyn Write,
 ) -> Result<(), String> {
+    if args == ["--clock"] {
+        return forward::write_clock_sample(out);
+    }
     execute_with(args, input, out, admit_lane)
 }
 
