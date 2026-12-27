@@ -394,10 +394,31 @@ exit 2
 /// A pinned live starter owns admission. Its exit leaves it available to a direct resume.
 #[test]
 fn admitted_batch_steps_resumes_before_the_first_saved_step() {
-    use pg_worker_core::run::{chain_record, group_unix::proc_start_time};
+    use pg_worker_core::{
+        executable_test_support::write_private_executable,
+        run::{chain_record, group_unix::proc_start_time},
+    };
 
     let fixture = Fixture::new();
     let (mut command, mut request) = standalone_resume(&fixture);
+    let token = fixture.root().join("token");
+    fs::write(&token, "fixture-token").unwrap();
+    command
+        .env("PG_URL", "http://127.0.0.1")
+        .env("PG_TOKEN_FILE", token);
+    write_private_executable(
+        fixture.root().join("bin/curl"),
+        r#"#!/bin/sh
+for arg do
+    case "$arg" in
+        key=demo:ONE) key=demo:ONE; epoch=7;;
+        key=demo:TWO) key=demo:TWO; epoch=8;;
+    esac
+done
+test -n "$key" || exit 99
+printf '{"key":"%s","state":"claimed","claimed_by":"fixture-claimant","epoch":%s,"lease_until":"2099-01-01T00:00:00Z"}' "$key" "$epoch"
+"#,
+    );
     let path = fixture.request().with_file_name("record.json");
     let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     record.as_object_mut().unwrap().remove("batch_steps_file");
@@ -438,10 +459,32 @@ fn admitted_batch_steps_resumes_before_the_first_saved_step() {
     assert!(String::from_utf8_lossy(&live.stderr).contains("writer awaits its supervisor"));
     assert!(!fixture.steps().exists());
 
+    let status = Command::new(command.get_program())
+        .env_clear()
+        .env("HOME", fixture.root())
+        .env("PLANGRAPH_HOST_NAME", "fixture")
+        .env("PLANGRAPH_SPAWN_STATE", fixture.root())
+        .args(["status", "run-fixture"])
+        .output()
+        .unwrap();
+    let reconciled: serde_json::Value =
+        serde_json::from_slice(&status.stdout).unwrap_or_else(|_| panic!("{status:?}"));
+    assert_eq!(reconciled["status"], "failed", "{reconciled}");
+    assert!(reconciled["reason"]
+        .as_str()
+        .unwrap()
+        .contains("starter exited"));
+
     let resumed = command.output().unwrap();
-    let row: serde_json::Value =
-        serde_json::from_slice(&resumed.stdout).unwrap_or_else(|_| panic!("{resumed:?}"));
-    assert_eq!(row["step"], "claim", "{row}");
+    let steps: serde_json::Value = serde_json::from_slice(
+        &fs::read(fixture.steps()).unwrap_or_else(|_| panic!("{resumed:?}")),
+    )
+    .unwrap();
+    assert_eq!(steps["rows"][0]["step"]["type"], "claim", "{resumed:?}");
+    assert_eq!(
+        steps["rows"][0]["step"]["result"]["status"], "completed",
+        "{steps}"
+    );
     assert!(!fixture.root().join("repo/fixture-keeper-calls").exists());
 }
 

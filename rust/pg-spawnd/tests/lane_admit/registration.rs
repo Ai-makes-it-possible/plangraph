@@ -65,6 +65,62 @@ fn keeper_environment(command: &mut Command, state: &Path, item: &str) {
         .env("FIXTURE_ITEM", item);
 }
 
+/// Both lane-admit requests use the registry's local ID when the environment has no name.
+#[test]
+fn batch_placement_and_registration_share_the_local_registry_id() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let config = state.join("plangraph");
+    std::fs::create_dir(&config).unwrap();
+    std::fs::write(
+        config.join("hosts.json"),
+        include_str!("../../../../docs/schemas/examples/hosts.example.json"),
+    )
+    .unwrap();
+    let repo = pg_worker_core::git_test_support::main_checkout();
+    let batch = keeper_batch(state, repo.path());
+    let request = |pin| {
+        json!({"prompt":"Plan item: demo:ONE", "card":{
+            "host":pin, "repo":repo.path(), "push_ref":"refs/heads/lane/fixture", "batch_steps":batch
+        }})
+    };
+    let launch = json!({"admission_until":super::local_cutoff(180.0), "places":1, "record":{
+        "run_id":"run-localpin", "role":"implement", "run_kind":"native-codex",
+        "status":"running", "repo":repo.path(), "started":1
+    }});
+    let check = |request| {
+        super::lane_request_with(state, request, |command| {
+            keeper_environment(command, state, "demo:ONE");
+            command
+                .env("XDG_CONFIG_HOME", state)
+                .env_remove("PLANGRAPH_HOST_NAME")
+                .env_remove("PLANGRAPH_PLACED_HOST")
+                .env_remove("PLANGRAPH_PLACEMENT_REASON");
+        })
+    };
+    for (field, value) in [("placement", json!({})), ("launch", launch)] {
+        let mut foreign = request("workstation");
+        foreign[field] = value.clone();
+        assert!(check(foreign)
+            .unwrap_err()
+            .contains("assigned to workstation"));
+        assert!(!state.join("token.claimed").exists());
+
+        let mut local = request("code");
+        local[field] = value;
+        let response = check(local).unwrap();
+        if field == "placement" {
+            assert_eq!(response, json!(["batch-placement-checked"]));
+        } else {
+            assert_eq!(response["registration"][0]["host"], "code");
+            assert_eq!(
+                std::fs::read_to_string(state.join("token.claimed")).unwrap(),
+                "demo:ONE\n"
+            );
+        }
+    }
+}
+
 /// An existing Python holder and the Rust admission subprocess serialize on the same inode.
 #[test]
 fn registration_waits_for_the_python_admission_lock() {

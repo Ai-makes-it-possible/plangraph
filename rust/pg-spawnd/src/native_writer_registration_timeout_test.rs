@@ -20,50 +20,101 @@ fn pending_start(state: &Path, remaining: Duration) -> (std::path::PathBuf, Valu
     (path, pending)
 }
 
-/// A saved abort refuses the real supervisor, and an earlier handoff keeps its owner.
+/// A journaled abort still refuses a supervisor when the projection is behind.
 #[test]
-fn startup_abort_and_supervisor_handoff_have_one_winner() {
+fn startup_abort_survives_a_stale_projection() {
     use crate::native_writer_host::take_supervisor;
-    for handoff_first in [true, false] {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let (path, pending) = pending_start(state, Duration::from_secs(5));
+    let result = abort_start(
+        state,
+        &path,
+        None,
+        ADMISSION_TIMEOUT,
+        Instant::now() + Duration::from_secs(1),
+        || {},
+    )
+    .unwrap();
+    assert_eq!(result["status"], "failed");
+    assert_eq!(
+        take_supervisor(state, &path, None).unwrap_err(),
+        result["reason"].as_str().unwrap()
+    );
+    let watermark = state.join("run-lifecycle/published");
+    let completed: u64 = fs::read_to_string(&watermark).unwrap().parse().unwrap();
+    fs::write(watermark, (completed - 1).to_string()).unwrap();
+    write(&path, &pending).unwrap();
+    assert_eq!(
+        take_supervisor(state, &path, None).unwrap_err(),
+        "writer no longer awaits its supervisor"
+    );
+    assert_eq!(read_json(&path).unwrap(), result);
+}
+
+/// Publication can cross the cutoff; only a release byte lets the supervisor proceed.
+#[test]
+fn startup_pipe_decides_after_publication() {
+    for outcome in ["eof", "released"] {
         let state = tempfile::tempdir().unwrap();
-        let state = state.path();
-        let (path, pending) = pending_start(state, Duration::from_secs(5));
-        let owned = handoff_first.then(|| {
-            take_supervisor(state, &path).unwrap();
-            read_json(&path).unwrap()
-        });
-        let mut stopped = false;
-        let result = abort_start(
-            state,
-            &path,
-            &pending,
-            ADMISSION_TIMEOUT,
-            Instant::now() + Duration::from_secs(1),
-            || stopped = true,
-        )
-        .unwrap();
-        if let Some(owned) = owned {
-            assert_eq!(result, owned);
-            assert!(!stopped);
-        } else {
-            assert!(stopped);
-            assert_eq!(result["status"], "failed");
-            assert_eq!(
-                take_supervisor(state, &path).unwrap_err(),
-                result["reason"].as_str().unwrap()
-            );
-            // Leave the abort journaled with its projection still pending, as after a crash.
-            let watermark = state.join("run-lifecycle/published");
-            let completed: u64 = fs::read_to_string(&watermark).unwrap().parse().unwrap();
-            fs::write(watermark, (completed - 1).to_string()).unwrap();
-            write(&path, &pending).unwrap();
-            assert_eq!(
-                take_supervisor(state, &path).unwrap_err(),
-                "writer no longer awaits its supervisor"
-            );
-            assert_eq!(read_json(&path).unwrap(), result);
-        }
+        let (path, pending) = pending_start(state.path(), Duration::from_secs(5));
+        exercise_start_pipe(state.path(), &path, &pending, outcome);
     }
+}
+
+/// Hold the journal during the ownership write and drive the launcher decision with a fixed clock.
+fn exercise_start_pipe(state: &Path, path: &Path, pending: &Value, outcome: &str) {
+    let journal = pg_worker_core::lockfile::try_lock(&state.join("run-lifecycle/lock"))
+        .unwrap()
+        .unwrap();
+    let (mut reader, mut writer) = std::io::pipe().unwrap();
+    std::thread::scope(|scope| {
+        let (started, runner) = std::sync::mpsc::channel();
+        let child = scope.spawn(move || {
+            let result = crate::native_writer_host::take_supervisor(state, path, Some(&mut reader));
+            if result.is_ok() {
+                started.send(()).unwrap();
+            }
+            result
+        });
+        let wait_until = |predicate: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(2);
+            while !predicate() {
+                assert!(Instant::now() < end, "{outcome}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait_until(&|| {
+            crate::writer_control::try_supervisor_guard(path)
+                .unwrap()
+                .is_none()
+        });
+        assert_eq!(&read_json(path).unwrap(), pending);
+        let cutoff = pending["registration_work_deadline_ns"].as_u64().unwrap();
+        let now = if outcome == "late" {
+            cutoff
+        } else {
+            cutoff - 1
+        };
+        drop(journal);
+        wait_until(&|| !awaiting_supervisor(&read_json(path).unwrap()));
+        assert!(runner.try_recv().is_err());
+        if outcome != "eof" {
+            let released = release_supervisor(&mut writer, pending, || Ok(now));
+            assert_eq!(released.is_ok(), outcome == "released");
+        }
+        drop(writer);
+        assert_eq!(child.join().unwrap().is_ok(), outcome == "released");
+        assert_eq!(
+            runner.try_iter().count(),
+            usize::from(outcome == "released")
+        );
+        let row = read_json(path).unwrap();
+        if outcome != "released" {
+            assert_eq!(row["reason"], ABANDONED);
+            assert!(awaiting_supervisor(&row));
+        }
+    });
 }
 
 /// A future UTC cutoff cannot substitute for a live cutoff on the current boot.
@@ -92,18 +143,19 @@ fn startup_cutoff_refuses_late_supervisor_before_steps() {
 
 /// A lock held through the rollback budget must still leave the child reaped.
 #[test]
-fn startup_abort_reaps_child_when_admission_lock_times_out() {
+fn startup_abort_reaps_child_while_admission_lock_is_busy() {
     let state = tempfile::tempdir().unwrap();
     let state = state.path();
-    let (path, pending) = pending_start(state, Duration::ZERO);
+    let (path, _) = pending_start(state, Duration::ZERO);
     let lock = crate::state::writer_admission_lock_for(state, Duration::ZERO).unwrap();
     let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
     let result = abort_start(
         state,
         &path,
-        &pending,
+        Some(child.id()),
         ADMISSION_TIMEOUT,
-        Instant::now() + Duration::from_millis(50),
+        deadline,
         || {
             child.kill().unwrap();
             child.wait().unwrap();
@@ -116,9 +168,36 @@ fn startup_abort_reaps_child_when_admission_lock_times_out() {
     }
     drop(lock);
     assert!(reaped);
-    assert_eq!(result.unwrap(), pending);
-    assert!(crate::native_writer_host::take_supervisor(state, &path).is_err());
+    assert!(Instant::now() < deadline);
+    assert_eq!(result.unwrap()["status"], "failed");
+    assert!(crate::native_writer_host::take_supervisor(state, &path, None).is_err());
     assert!(!path.with_file_name("batch-brief.md").exists());
+}
+
+/// A busy batch lock consumes only the remaining work window of registration.
+#[test]
+fn registration_retains_rollback_budget_when_batch_lock_is_busy() {
+    let state = tempfile::tempdir().unwrap();
+    let mut request = json!({"record":{"run_id":"run-busy"},"prompt":"Plan item: demo:ONE",
+        "card":{"batch_id":"batch-busy","batch_steps":{}}});
+    let _lock = crate::native_writer_host::lock_batch_launch(
+        state.path(),
+        &request["card"],
+        request["prompt"].as_str().unwrap(),
+        Instant::now(),
+    )
+    .unwrap();
+    let started = Instant::now();
+    request["admission_until"] =
+        json!(Duration::from_nanos(monotonic_nanos().unwrap()).as_secs_f64() + 60.2);
+    let args = serde_json::from_value(request.clone()).unwrap();
+    let error = register(state.path(), &request, &args, |_, _, _| {
+        panic!("locked registration reached the lane guard")
+    })
+    .unwrap_err();
+    assert!(error.contains("batch admission lock"), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(!run_dir(state.path(), "run-busy").unwrap().exists());
 }
 
 /// Missing, invalid or exhausted caller budgets refuse before checking lanes or writing a claim.
@@ -315,6 +394,40 @@ esac
     assert!(!directory.join("pending-batch-claim.json").exists());
     assert!(!directory.join("record.json").exists());
     assert!(Instant::now() < deadline.end);
+
+    // A stalled ownership publication still returns its admitted epoch with the host lock busy.
+    use pg_worker_core::run::chain_record::{self, Admission, Receipt};
+    let (path, pending) = pending_start(state, Duration::from_secs(5));
+    let card = json!({"admission_run_id":"run-handoff","item_keys":["demo:ONE"],
+        "push_ref":"refs/heads/lane/fixture","batch_steps":{"repo":"example/repo","base":base}});
+    write(
+        &path.with_file_name("native-request.json"),
+        &json!({"card":card}),
+    )
+    .unwrap();
+    let receipt: Receipt<Admission> = serde_json::from_value(json!({
+        "schema":1,"batch_id":"batch-late","writer_run_id":"run-handoff","repository":"example/repo",
+        "time":chrono::Utc::now(),"attempt":1,"state":"admitted","items":[{"key":"demo:ONE","revision":"r1"}],
+        "epochs":{"demo:ONE":7},"launch_claimed":["demo:ONE"],"claimant":"fixture","computer":"fixture",
+        "branch":"refs/heads/lane/fixture","base_commit":base
+    })).unwrap();
+    chain_record::write(state, &receipt).unwrap();
+    fs::write(state.join("held"), []).unwrap();
+    let _admission = crate::state::writer_admission_lock_for(state, Duration::ZERO).unwrap();
+    exercise_start_pipe(state, &path, &pending, "late");
+    let rollback = Instant::now() + Duration::from_secs(5);
+    let failed = abort_start(state, &path, None, ADMISSION_TIMEOUT, rollback, || {}).unwrap();
+    assert_eq!(failed["status"], "failed");
+    assert!(!state.join("held").exists());
+    assert_eq!(
+        chain_record::read::<Admission>(state, "run-handoff")
+            .unwrap()
+            .unwrap()
+            .common
+            .state,
+        "released"
+    );
+    assert!(Instant::now() < rollback);
 
     fs::write(state.join("verified"), []).unwrap();
 }
