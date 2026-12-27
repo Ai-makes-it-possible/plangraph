@@ -923,7 +923,7 @@ let the operating system allocate a fixture port without a handoff race.
 
 ## Claim heartbeat
 
-The native Keeper accepts `claim-batch` from a spawner login for its projects. Its `heartbeat-batch` and `release` calls require the same claimant and exact item epoch. A later claim under the same login has a new epoch.
+Batch claims and batch renewal use an l1 or worker Keeper login. Release requires the current claimant or a router and the current epoch.
 
 `plangraph claim-heartbeat --once` renews the claims that the Keeper shows under the principal of
 `PG_URL` and `PG_TOKEN_FILE` in the projects of its allowlist, and only those with proof of life: a running or queued spawner run

@@ -141,13 +141,12 @@ fn keeper_handler<'py>(py: &'py Python, fixture: &Fixture<'py>) -> Object<'py> {
     handler
 }
 
-/// Batch verbs use the authenticated claimant and the exact epoch, including across runs
-/// that reuse the same login after a release.
+/// Keep batch authority with l1 and worker and require the current claimant and epoch.
 #[test]
-fn spawner_batch_claim_renewal_and_release_are_fenced_by_owner_and_epoch() {
+fn batch_lease_verbs_preserve_roles_and_epoch_checks() {
     let Some(py) = interpreter_for(
         module_path!(),
-        "spawner_batch_claim_renewal_and_release_are_fenced_by_owner_and_epoch",
+        "batch_lease_verbs_preserve_roles_and_epoch_checks",
     ) else {
         return;
     };
@@ -156,21 +155,22 @@ fn spawner_batch_claim_renewal_and_release_are_fenced_by_owner_and_epoch() {
     let clock = clock(&py, &fixture);
     let handler = keeper_handler(&py, &fixture);
     let auth = py.module("plangraph.keeper.auth").unwrap();
-    let login = |name, project| {
+    let login = |name, role, project| {
         auth.method(
             "add_principal",
             &[
                 &fixture.conn,
                 &py.text(name).unwrap(),
-                &py.text("spawner").unwrap(),
+                &py.text(role).unwrap(),
                 &py.json(&[project]).unwrap(),
             ],
         )
         .unwrap()
     };
-    let first_login = login("launch-one", "demo");
-    let second_login = login("launch-two", "demo");
-    let outside_login = login("launch-outside", "else");
+    let first_login = login("launch-one", "l1", "demo");
+    let second_login = login("launch-two", "worker", "demo");
+    let outside_login = login("launch-outside", "worker", "else");
+    let spawner = login("launch-spawner", "spawner", "demo");
     let send = |token: &Object<'_>, verb: &str, value: Value| {
         let principal = auth
             .method("authenticate", &[&fixture.conn, token])
@@ -204,9 +204,14 @@ fn spawner_batch_claim_renewal_and_release_are_fenced_by_owner_and_epoch() {
     let release = |login, epoch| send(login, "release", json!({"key":KEY,"epoch":epoch}));
 
     assert_eq!(claim(&outside_login)["error"], "forbidden");
-    assert!(send(&first_login, "claim", json!({"key":KEY}))
-        .unwrap_err()
-        .contains("forbidden"));
+    for (verb, body) in [
+        ("claim", json!({"key":KEY})),
+        ("claim_batch", json!({"keys":[KEY]})),
+    ] {
+        assert!(send(&spawner, verb, body)
+            .unwrap_err()
+            .contains("forbidden"));
+    }
     let first = claim(&first_login);
     let first_epoch = first["epoch"].as_u64().unwrap();
     clock
@@ -216,8 +221,20 @@ fn spawner_batch_claim_renewal_and_release_are_fenced_by_owner_and_epoch() {
     assert_eq!(renewed["epoch"], first_epoch);
     assert!(renewed["lease_until"].as_str() > first["lease_until"].as_str());
 
-    fixture.sql("UPDATE items SET delegate='launch-two' WHERE key='demo:LAMPS'");
     assert_eq!(heartbeat(&second_login, first_epoch)["error"], "forbidden");
+    fixture.sql("UPDATE items SET delegate='launch-spawner' WHERE key='demo:LAMPS'");
+    assert!(send(
+        &spawner,
+        "heartbeat_batch",
+        json!({"claims":[{"key":KEY,"epoch":first_epoch}]}),
+    )
+    .unwrap_err()
+    .contains("forbidden"));
+    assert!(release(&spawner, first_epoch)
+        .unwrap_err()
+        .contains("forbidden"));
+    fixture.sql("UPDATE items SET delegate='launch-two' WHERE key='demo:LAMPS'");
+    assert_eq!(heartbeat(&second_login, first_epoch)["epoch"], first_epoch);
     assert!(release(&second_login, first_epoch)
         .unwrap_err()
         .contains("forbidden"));

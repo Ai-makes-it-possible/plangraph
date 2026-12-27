@@ -8,7 +8,7 @@ use crate::{
 use pg_worker_core::test_postgres::{
     local_status_before, request_bit, request_repo, Requirements, Status, UNAVAILABLE,
 };
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) use registration::START_FAILED;
 use serde_json::Value;
 use std::{
