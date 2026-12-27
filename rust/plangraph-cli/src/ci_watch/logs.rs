@@ -59,24 +59,7 @@ pub(super) fn nextest_failures(log: &str) -> BTreeSet<String> {
         .collect()
 }
 
-pub fn scrub(text: &str) -> String {
-    let mut text = text.to_owned();
-    for pattern in [
-        r"(?i)\b[a-z][a-z0-9+.-]*://[^\s/]*@[^\s]+",
-        r"(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]+|xox[baprs]-[A-Za-z0-9-]+|AKIA[A-Z0-9]{16})",
-        r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
-        r"(?s)-----BEGIN (?:[A-Z]+ )?PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END (?:[A-Z]+ )?PRIVATE KEY(?: BLOCK)?-----|$)",
-        r"(?i)(?:bearer\s+|authorization\s*[:=]\s*(?:basic|token)\s+)[^\s,;]+",
-        r#"(?i)[A-Za-z0-9_]*(?:token|password|secret|api[_-]?key|access[_-]?key|[_-]key)[A-Za-z0-9_]*[\"']?\s*[=:]\s*[\"']?[^\s,;\"':][^\s,;\"']*"#,
-        r"(?i)[?&](?:access_token|token|key|signature)=[^\s&#]+",
-    ] {
-        text = Regex::new(pattern)
-            .unwrap()
-            .replace_all(&text, "[REDACTED]")
-            .into_owned();
-    }
-    text
-}
+pub use pg_worker_core::settings_report::hide::scrub;
 
 /// Extracts named failures and their scrubbed excerpts from a failed CI job log.
 pub fn failures(log: &str) -> BTreeMap<String, String> {

@@ -188,7 +188,7 @@ impl List {
 }
 
 /// The age from which the tree's list takes an observation of the agent list as old.
-pub(crate) fn agents_stale_seconds(tree: &Path) -> i64 {
+pub fn agents_stale_seconds(tree: &Path) -> i64 {
     List::load(tree)
         .ok()
         .flatten()

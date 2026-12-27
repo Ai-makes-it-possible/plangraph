@@ -91,6 +91,23 @@ A running value comes only from a report of a running service:
 | the published agent list | writer places per computer, models writing and reviewing now |
 | `systemctl --user show` | timer spans and service time limits |
 | the publisher's environment | the publication's own settings |
+| a timed configuration load report | the host registry, AI catalogue, feeder policy, host capacity profile, and site file |
+
+### Load reports
+
+The agent inventory carries each reporting computer’s registry load. The feeder's tick
+carries the bundled AI catalogue, repository policy, and the profile used for local capacity. The scheduled oversight
+host-load observation carries the site file. Each report identifies the logical file,
+the SHA-256 digest of the loaded bytes, the computer, the time, and public values by key.
+Reports omit unlisted and hidden settings and drop values caught by the private-word and
+secret rules. The publisher reapplies those rules to incoming reports.
+
+A report can mark a row **Differs** if the file changed after the service loaded it.
+A report older than its own timer or check period leaves the row **Unknown** and gives
+the age in seconds. When multiple computers report the same source, the page prefers
+a fresh local report, then the freshest report it has. The reporting computer appears
+in `seen_on`. Existing reports for effective limits, places, and environment settings
+retain their dedicated comparison rules.
 
 Place counts are dated by the computer's last answer (`last_contact_at`) and hold for
 `agents_stale_seconds`, whatever the age of its agent rows. The page Telemetry takes its agent samples

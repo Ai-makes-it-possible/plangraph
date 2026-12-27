@@ -6,7 +6,7 @@ use super::{Context, Observation};
 use crate::{
     fast_checks::fleet::load,
     oversight::finding::{Severity, Signal},
-    site::config::{expand, SiteConfig},
+    site::config::{expand, path, SiteConfig},
 };
 use pg_worker_core::{
     host_load::{rates, Counters, Rates},
@@ -156,8 +156,23 @@ fn observe(prior: &Value, readings: Vec<(String, Option<Counters>)>) -> Observat
 
 /// Read every work host of the registry and compare with the last pass.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
-    let site = SiteConfig::load(ctx.home)?;
+    let (site, text) = SiteConfig::load_with_text(&path(ctx.home))?;
     let registry = HostRegistry::load(&expand(ctx.home, &site.paths.hosts))
         .map_err(|error| format!("host registry: {error}"))?;
-    Ok(observe(&ctx.prior, load::registry_load(&registry)?))
+    let mut observation = observe(&ctx.prior, load::registry_load(&registry)?);
+    if let Some((text, words)) = text.as_deref().zip(crate::settings_page::words(ctx.env)) {
+        let report = pg_worker_core::settings_report::capture(
+            "examples/site.toml.example",
+            text,
+            None,
+            &registry.self_host().id,
+            ctx.now,
+            ctx.check.period,
+            &words,
+        );
+        if let Some(report) = report {
+            observation.data["settings_loads"] = json!([report]);
+        }
+    }
+    Ok(observation)
 }

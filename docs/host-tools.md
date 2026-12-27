@@ -476,7 +476,7 @@ host's floor. The run record includes the selected host and placement reason.
 
 After merge, install the matching spawner and `pg-host-readiness` binaries on
 the three hosts and ensure noninteractive SSH can find them. Configure the
-registry on each host so `self` names that host. `host-sync --install-release`
+registry on each host so `self` names that host. The agents timer reports the public keys of the registry it loaded. `host-sync --install-release`
 refreshes both projections and installs role-scoped user units during release
 activation. It installs the `plangraph` binary used by the live-page gate and publisher. `host-sync --check-release` reports manifest unit
 members and explicit unit copies. After a registry-only edit,

@@ -75,6 +75,28 @@ fn publish(home: &Path, words: &Path, out: &mut dyn Write) -> Result<(), String>
     complete(&mut view);
     writeln!(out, "{view}").map_err(|e| e.to_string())
 }
+/// Report a validated registry load on the interval of the fleet inventory timer.
+fn registry_load(
+    text: &str,
+    host: &str,
+    now: f64,
+    words: &Path,
+) -> Option<pg_worker_core::settings_report::Load> {
+    use pg_worker_core::{private_words::PrivateWords, settings_report};
+    let interval = settings_report::timer_seconds(include_str!(
+        "../../../deploy/systemd/plangraph-agents-view.timer"
+    ));
+    settings_report::capture(
+        "hosts.json",
+        text,
+        None,
+        host,
+        now as i64,
+        interval,
+        &PrivateWords::read(words)?,
+    )
+}
+
 /// `agents-view`: collect, mask and print or store the inventory, or publish the stored one.
 pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), String> {
     if args.first().is_some_and(|s| s == "--help" || s == "-h") {
@@ -131,7 +153,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     let config = std::env::var_os("PLANGRAPH_OVERFLOW_HOSTS")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/plangraph/overflow-hosts.json"));
-    let me = Computer::read(&config, host);
+    let (me, registry_text) = Computer::read(&config, host);
     // The measurement runs while the rows are collected, here and on the other hosts.
     let measurement = super::agent_view_measure::start(&state);
     let running = super::agent_view_processes::running(&home);
@@ -167,6 +189,9 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     }
     let words = scrub_words(&home);
     let stored = home.join(".local/state/plangraph/agents-view.json");
+    if let Some(load) = registry_text.and_then(|text| registry_load(&text, &me.name, now, &words)) {
+        hosts[0]["settings_loads"] = json!([load]);
+    }
     let mut data = json!({"generated_at":started,"hosts":hosts});
     super::agent_view_projection::mask_words(&mut data, &words);
     let frame = seen

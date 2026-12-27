@@ -42,6 +42,7 @@ pub(super) fn response(host: &str, bytes: &[u8]) -> Value {
         unread["failed_sources"] = failed_sources(entry);
         unread["resources"] = resources;
         unread["disks"] = entry["disks"].clone();
+        super::agent_view_projection::keep_settings_loads(&mut unread, entry);
         keep_drive(&mut unread, entry);
         name_missing_disks(&mut unread, entry);
         return unread;
@@ -56,6 +57,7 @@ pub(super) fn response(host: &str, bytes: &[u8]) -> Value {
         "agents":rows.iter().map(|r| project(r,host,None,None)).collect::<Vec<_>>(),
         "failed_sources":failed_sources(entry),"collected_at":null,"stale":false,
         "resources":resources,"disks":entry["disks"]});
+    super::agent_view_projection::keep_settings_loads(&mut read, entry);
     keep_drive(&mut read, entry);
     name_missing_disks(&mut read, entry);
     read
@@ -164,14 +166,18 @@ pub(super) struct Computer {
 impl Computer {
     /// The name the registry beside the hosts file gives this computer (`self`); without a
     /// usable registry its host name.
-    pub(super) fn read(config: &Path, hostname: String) -> Self {
-        let registry = HostRegistry::load(&config.with_file_name("hosts.json")).ok();
+    pub(super) fn read(config: &Path, hostname: String) -> (Self, Option<String>) {
+        let loaded = HostRegistry::load_with_text(&config.with_file_name("hosts.json")).ok();
+        let (registry, text) = loaded.unzip();
         let saved = registry.as_ref().map(|registry| registry.self_host.clone());
-        Self {
-            name: saved.unwrap_or_else(|| hostname.clone()),
-            hostname,
-            registry,
-        }
+        (
+            Self {
+                name: saved.unwrap_or_else(|| hostname.clone()),
+                hostname,
+                registry,
+            },
+            text,
+        )
     }
 
     /// Whether `name` means this computer: the registry decides for every name it knows.
@@ -288,6 +294,9 @@ pub(super) fn carry(data: &mut Value, previous: &Value) {
         else {
             continue;
         };
+        if entry.get("settings_loads").is_none() {
+            super::agent_view_projection::keep_settings_loads(entry, old);
+        }
         // A host that answered, whatever it could read, has newer numbers than the file.
         if entry["resources"].is_null() {
             entry["resources"] = old["resources"].clone();

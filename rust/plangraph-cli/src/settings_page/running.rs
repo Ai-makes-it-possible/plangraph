@@ -1,6 +1,8 @@
 //! What the running services report. A file's value is never taken for a running one.
+use super::{list::List, loaded::Loaded};
 use crate::feeder::{same_host, Policy};
 use chrono::{DateTime, SecondsFormat, Utc};
+use pg_worker_core::private_words::PrivateWords;
 use serde_json::Value;
 use std::{
     cell::RefCell,
@@ -37,6 +39,7 @@ pub struct Services<'a> {
     units: RefCell<BTreeMap<String, Unit>>,
     /// The former names and aliases under which a computer is the same one.
     names: Policy,
+    loaded: Loaded,
 }
 
 /// A time as the page reads it, to the whole second.
@@ -44,14 +47,7 @@ pub fn stamp(time: DateTime<Utc>) -> String {
     time.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-/// Whether a setting names a value, using the publisher's empty-variable convention.
-pub(super) fn presence(value: Option<&str>) -> &'static str {
-    if value.is_some_and(|value| !value.is_empty()) {
-        "set"
-    } else {
-        "not set"
-    }
-}
+pub(super) use pg_worker_core::settings_report::presence;
 
 /// A report of a service that never answered.
 fn silent(reason: &str) -> Report {
@@ -118,22 +114,37 @@ impl<'a> Services<'a> {
         here: String,
         agents: Option<&[u8]>,
         now: DateTime<Utc>,
-        feeder_stale: i64,
-        agents_stale: i64,
+        list: &List,
         names: Policy,
+        words: &PrivateWords,
     ) -> Self {
         let home = env.get("HOME").filter(|home| !home.is_empty());
+        let feeder = home.and_then(|home| last_tick(Path::new(home)));
+        let agents = agents.and_then(|bytes| serde_json::from_slice(bytes).ok());
+        let site = home.and_then(|home| crate::oversight::host_load_observation(Path::new(home)));
+        let loaded = Loaded::new(agents.as_ref(), [feeder.as_ref(), site.as_ref()], words);
         Self {
             env,
             here,
             now,
-            feeder: home.and_then(|home| last_tick(Path::new(home))),
-            feeder_stale,
-            agents: agents.and_then(|bytes| serde_json::from_slice(bytes).ok()),
-            agents_stale,
+            feeder,
+            feeder_stale: list.feeder_stale_seconds,
+            agents,
+            agents_stale: list.agents_stale_seconds,
             units: RefCell::default(),
             names,
+            loaded,
         }
+    }
+
+    /// The latest eligible report for a key in a loaded file.
+    pub(super) fn loaded(
+        &self,
+        source: &super::list::Source,
+        key: &[String],
+    ) -> Option<(Report, Option<&str>)> {
+        self.loaded
+            .answer(&source.file, key, &self.here, source.profile, self.now)
     }
 
     /// The publisher is a running service: it reports the environment it runs with.

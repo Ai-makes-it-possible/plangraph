@@ -26,6 +26,11 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
         if let Some(name) = host["host"].as_str() {
             host["host"] = json!(mask(name));
         }
+        if let Some(receipts) = host.get_mut("settings_loads") {
+            *receipts = json!(pg_worker_core::settings_report::public_loads(
+                receipts, &words
+            ));
+        }
         for disk in host["disks"].as_array_mut().into_iter().flatten() {
             if let Some(name) = disk["name"].as_str() {
                 disk["name"] = json!(mask(name));
@@ -218,6 +223,7 @@ pub(super) fn project_view(data: &Value) -> Value {
                 json!(entry["last_contact_at"].as_str().filter(|s| valid_stamp(s)));
             view["resources"] = entry["resources"].clone();
             view["disks"] = disks(&entry["disks"]);
+            keep_settings_loads(&mut view, entry);
             keep_drive(&mut view, entry);
             view
         })
@@ -227,6 +233,13 @@ pub(super) fn project_view(data: &Value) -> Value {
     complete(&mut view);
     view
 }
+/// Carry the load receipts to the next projection, where the private-word mask validates them.
+pub(super) fn keep_settings_loads(to: &mut Value, from: &Value) {
+    if from["settings_loads"].is_array() {
+        to["settings_loads"] = from["settings_loads"].clone();
+    }
+}
+
 /// Give `to` the drive, as `D:`, that limits the disk of the Linux inside Windows that `from`
 /// describes; anything else is no drive.
 pub(super) fn keep_drive(to: &mut Value, from: &Value) {

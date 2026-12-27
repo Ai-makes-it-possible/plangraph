@@ -24,12 +24,24 @@ struct CheckState {
 
 /// Read coverage evidence independently of the presence or severity of an inbox finding.
 pub(super) fn feeder_comparison(store: &Store) -> Option<Value> {
-    let path = store
-        .root
-        .join("state")
-        .join(format!("{}.json", checks::feeder_shadow::ID));
+    check_data(store, checks::feeder_shadow::ID)
+}
+
+/// Read the last scheduled host-load observation with its site configuration receipt.
+pub(super) fn host_load_observation(store: &Store) -> Option<Value> {
+    check_data(store, checks::HOST_LOAD_ID)
+}
+
+/// Retrieve a scheduled check's saved observation.
+fn check_data(store: &Store, id: &str) -> Option<Value> {
+    let path = check_path(store, id);
     let state: CheckState = read_json(&path).ok()??;
     (!state.data.is_null()).then_some(state.data)
+}
+
+/// The file a check's last scheduled pass recorded.
+fn check_path(store: &Store, id: &str) -> PathBuf {
+    store.root.join("state").join(format!("{id}.json"))
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -105,7 +117,7 @@ pub(super) fn run_checks(
         {
             continue;
         }
-        let path = store.root.join("state").join(format!("{}.json", check.id));
+        let path = check_path(store, &check.id);
         let state: CheckState = read_json(&path)?.unwrap_or_default();
         if forced.is_none() && !is_due(clock, check, state.last_run) {
             continue;

@@ -38,6 +38,9 @@ pub(crate) struct Shadow {
     pub limits: Value,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub live: Value,
+    /// Public load receipts of the tick's configuration inputs.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub settings_loads: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dry_run: Option<bool>,
     /// The tick ended in an error instead of a decision.
@@ -183,6 +186,7 @@ pub(crate) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
         writer_selection: decision["writer_selection"].clone(),
         limits: decision["limits"].clone(),
         live: decision["live"].clone(),
+        settings_loads: decision["settings_loads"].clone(),
         dry_run: decision["dry_run"].as_bool(),
         error: decision["error"] == true,
     });

@@ -8,7 +8,7 @@ needs behaviour gets a `plangraph` subcommand, not a script.
 - Path: `$PLANGRAPH_SITE_CONFIG`, else `~/.config/plangraph/site.toml`.
 - Copy [the example](../examples/site.toml.example) to that path before setting up a host.
 - Loader: `rust/plangraph-cli/src/site/config.rs` (`SiteConfig::load`). Unknown keys are
-  refused with the key name only; values never appear in messages or logs.
+  refused with the key name only. The scheduled host-load check reports only public keys to [Settings](settings-page.md#load-reports).
 - A missing file means the defaults shown below; a command that needs an unset key
   (for example `keeper.url`) names the key and exits 2.
 - `~/` in a local path expands to the home directory. `$HOME` in a `host_run` value

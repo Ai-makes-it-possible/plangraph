@@ -3,7 +3,7 @@
 
 mod agents_view_support;
 
-use agents_view_support::{computer, put, ssh_to, view};
+use agents_view_support::{command, computer, printed, put, ssh_to, view};
 use pg_worker_core::run::group_unix::proc_start_time;
 use plangraph_cli::settings_page::{document, words, Inputs};
 use serde_json::{json, Value};
@@ -69,10 +69,20 @@ fn run(home: &Path, id: &str, role: &str, model: Option<&str>) {
     put(home, &format!("state/runs/{id}/record.json"), record);
 }
 
+/// A running Claude job whose record supplies no role.
 fn job(home: &Path) {
     let state = json!({"sessionId":"session-job","state":"working",
         "respawnFlags":["--model","model-job"]});
     put(home, ".claude/jobs/abcd1234/state.json", state);
+    let pid = std::process::id();
+    let start = proc_start_time(Path::new("/proc"), pid).unwrap();
+    put(
+        home,
+        ".claude/daemon/roster.json",
+        json!({
+            "workers":{"abcd1234":{"sessionId":"session-job","pid":pid,"procStart":start.to_string()}}
+        }),
+    );
 }
 
 fn pair(in_force: &str, said: &str) -> (String, String) {
@@ -250,4 +260,40 @@ fn two_computers_masked_to_one_name_keep_their_own_places() {
         .map(|row| row["running"].as_str().unwrap_or("unread"))
         .collect();
     assert_eq!(places, ["5", "3"], "{document:#}");
+}
+
+/// The scheduled collector publishes the valid registry it loaded, even if the file changes
+/// before the settings publisher compares it.
+#[test]
+fn settings_loaded_registry_survives_agent_publication() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    computer(home, "here", "");
+    let mut registry: Value = serde_json::from_str(include_str!(
+        "../../../docs/schemas/examples/hosts.example.json"
+    ))
+    .unwrap();
+    put(home, ".config/plangraph/hosts.json", &registry);
+    let mut collect = command(home, "/usr/bin:/bin");
+    collect
+        .env(
+            "PLANGRAPH_OVERFLOW_HOSTS",
+            home.join(".config/plangraph/overflow-hosts.json"),
+        )
+        .args(["agents-view", "--json", "--write", "--local"]);
+    printed(collect);
+    let receipt = view(home, "/usr/bin:/bin", &["--publish"]);
+    let agents = receipt.to_string();
+    let load = &receipt["hosts"][0]["settings_loads"][0];
+    assert_eq!(load["file"], "hosts.json");
+    assert_eq!(load["digest"].as_str().unwrap().len(), 64);
+    assert!(!load.to_string().contains("state_dir"));
+    registry["hosts"][0]["caps"]["max_writers"] = json!(9);
+    put(home, ".config/plangraph/hosts.json", &registry);
+
+    let settings = made(home, Some(&agents), None);
+    let row = found(&settings, "hosts.json#hosts.code.caps.max_writers");
+    assert_eq!(row["in_force"], "no");
+    assert_eq!(row["running"], "8");
+    assert_eq!(row["value"], "9");
 }

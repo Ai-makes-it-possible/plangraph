@@ -3,21 +3,22 @@ use super::*;
 use std::{path::Path, sync::LazyLock};
 use writer_order::Writer;
 
-/// Read the current model ID from the Codex subscription entry in the shipped route catalog.
-/// The one source of the native writer's model.
-pub(super) fn writer_model() -> &'static str {
-    static MODEL: LazyLock<String> = LazyLock::new(|| {
-        let catalog: Value = serde_json::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../catalog/ai-registry.json"
-        )))
-        .expect("shipped route catalog is valid JSON");
-        catalog["providers"]["cx"]["model_policy"]["current"]
-            .as_str()
-            .expect("shipped catalog names the current Codex model")
-            .to_owned()
+/// The exact shipped catalogue read by the native writer's model selection.
+pub(super) const CATALOG_TEXT: &str = include_str!("../../../../catalog/ai-registry.json");
+
+/// Share the parsed catalogue between model selection and the tick's load report.
+pub(super) fn catalog() -> &'static Value {
+    static CATALOG: LazyLock<Value> = LazyLock::new(|| {
+        serde_json::from_str(CATALOG_TEXT).expect("shipped route catalog is valid JSON")
     });
-    &MODEL
+    &CATALOG
+}
+
+/// Read the current model ID from the Codex subscription entry in the shipped route catalog.
+pub(super) fn writer_model() -> &'static str {
+    catalog()["providers"]["cx"]["model_policy"]["current"]
+        .as_str()
+        .expect("shipped catalog names the current Codex model")
 }
 
 /// Create the native writer card for an individual item.

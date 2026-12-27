@@ -222,3 +222,27 @@ fn a_tick_takes_the_cap_listed_under_the_name_the_computer_came_in_with() {
     assert_eq!(row["capacity"]["writer_limit"], 2, "{row}");
     assert_eq!(row["slots"], 1, "{row}");
 }
+
+/// The policy code that applies the profile ceiling also reports the bytes it loaded.
+#[test]
+fn settings_loaded_profile_is_the_one_used_for_feeder_capacity() {
+    let mut live = Live::new("fixture-worker", "[max_writers]\nfixture-worker = 5\n");
+    live.options.record_shadow = true;
+    let words = live.dir.path().join("words.txt");
+    fs::write(&words, "").unwrap();
+    live.env.insert("PLANGRAPH_SCRUB_WORDS".into(), words.to_string_lossy().into_owned());
+    let profiles = live.options.repo.join("configuration/hosts");
+    fs::create_dir_all(&profiles).unwrap();
+    fs::write(
+        profiles.join("fixture-worker.toml"),
+        "host = 'fixture-worker'\nwriter_places = 2\n",
+    ).unwrap();
+
+    let row = live.decide();
+    let load = &row["settings_loads"][0];
+    assert_eq!(load["host"], "fixture-worker");
+    assert_eq!(load["file"], "configuration/hosts/example-host.toml");
+    assert_eq!(load["at"], TICK);
+    assert_eq!(load["values"], json!([{"key":["writer_places"],"value":"2"}]));
+    assert_eq!(row["capacity"]["writer_limit"], 2);
+}

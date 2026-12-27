@@ -335,3 +335,63 @@ fn a_process_table_that_cannot_be_read_fails_only_its_own_part() {
         json!([{"source":"processes","reason":"missing"}])
     );
 }
+
+/// A rosterless job needs a matching process when the scan is complete.
+#[test]
+fn rosterless_claude_jobs_follow_process_evidence() {
+    let computer = Computer::new();
+    let job = "home/.claude/jobs/example/state.json";
+    computer.put(
+        job,
+        json!({"sessionId":"abc","state":"blocked","name":"queued work"}),
+    );
+    computer.process(51, 1, 100, &["claude"], "home/trees/build");
+    let rows = computer.rows();
+    assert_eq!(rows.len(), 1);
+    assert_ne!(rows[0]["name"], "queued work");
+
+    computer.put(
+        "home/.claude/sessions/51.json",
+        json!({"pid":51,"procStart":"10000","sessionId":"abc","status":"busy"}),
+    );
+    for state in ["blocked", "done"] {
+        computer.put(
+            job,
+            json!({"sessionId":"abc","state":state,"name":"queued work"}),
+        );
+        let rows = computer.rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["name"], "queued work");
+        assert_ne!(rows[0]["state"], "unknown");
+    }
+
+    computer.put(
+        job,
+        json!({"sessionId":"abc","state":"blocked","name":"queued work"}),
+    );
+    fs::remove_dir_all(computer.path("proc")).unwrap();
+    let view = computer.view();
+    let rows = view["agents"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["name"], "queued work");
+    assert_eq!(rows[0]["state"], "unknown");
+    assert_eq!(view["failed_sources"][0]["source"], "processes");
+}
+
+/// A bad process entry cannot prove that a rosterless job has ended.
+#[test]
+fn an_incomplete_process_table_keeps_a_rosterless_claude_job_unknown() {
+    let computer = Computer::new();
+    computer.put(
+        "home/.claude/jobs/example/state.json",
+        json!({"sessionId":"abc","state":"blocked","name":"queued work"}),
+    );
+    computer.put("proc/52/stat", "incomplete");
+    let view = computer.view();
+    assert_eq!(view["agents"].as_array().unwrap().len(), 1);
+    assert_eq!(view["agents"][0]["state"], "unknown");
+    assert_eq!(
+        view["failed_sources"],
+        json!([{"source":"processes","reason":"invalid"}])
+    );
+}

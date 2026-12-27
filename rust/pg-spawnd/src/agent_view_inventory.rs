@@ -1,10 +1,13 @@
 //! The rows of one computer: its records, joined with its running agent processes.
 use super::{read, why};
+#[path = "agent_view_claim.rs"]
+mod claim;
 use crate::agent_view_liveness::{ended, life, Found, Life, Roster, Source};
-use crate::agent_view_processes::Running;
+use crate::agent_view_processes::{Running, Scan};
 use crate::agent_view_projection::project;
 use crate::agent_view_signs::{limit_of, mark, newer, record_age};
 use crate::agent_view_waits::{relate, Relation};
+use claim::Claim;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -18,38 +21,6 @@ fn children(path: &Path) -> io::Result<Vec<PathBuf>> {
         .map(|entry| entry.map(|entry| entry.path()))
         .collect()
 }
-/// What a record says of the processes that are it.
-struct Claim {
-    /// Its row; a record that is over has none.
-    row: Option<usize>,
-    pids: Vec<(u32, u64)>,
-    session: Option<String>,
-}
-impl Claim {
-    fn of(record: &Value, row: Option<usize>) -> Self {
-        let pids = [
-            (&record["proc"], "pid", "start_time"),
-            (record, "pid", "pid_start"),
-            (record, "supervisor_pid", "supervisor_pid_start"),
-            (&record["external_child"], "pid", "start"),
-        ]
-        .into_iter()
-        .filter_map(|(at, pid, start)| {
-            Some((u32::try_from(at[pid].as_u64()?).ok()?, at[start].as_u64()?))
-        })
-        .collect();
-        // A session that is over may be taken up again by hand.
-        let session = row
-            .and(
-                record["session_id"]
-                    .as_str()
-                    .or_else(|| record["sessionId"].as_str()),
-            )
-            .map(str::to_owned);
-        Self { row, pids, session }
-    }
-}
-
 pub(super) struct Inventory<'a> {
     host: &'a str,
     now: f64,
@@ -110,6 +81,18 @@ impl<'a> Inventory<'a> {
         path: PathBuf,
         optional: bool,
     ) -> Option<Found> {
+        self.find_scanned(source, kind, path, optional, None)
+    }
+
+    /// Read a record and use its claimed process, where a scan observed one.
+    fn find_scanned(
+        &mut self,
+        source: &'static str,
+        kind: Source,
+        path: PathBuf,
+        optional: bool,
+        scan: Option<&Scan>,
+    ) -> Option<Found> {
         let record = match read(&path) {
             Ok(record) => record,
             // Empty/in-progress run and job directories are absent records, not failed sources.
@@ -123,7 +106,23 @@ impl<'a> Inventory<'a> {
         if pg_worker_core::run::review_signal::is_origin_copy(&record) {
             return None;
         }
-        let life = life(kind, &record, folder(&path), &self.roster);
+        let mut life = life(kind, &record, folder(&path), &self.roster);
+        if matches!(kind, Source::ClaudeJob) {
+            if let Some(scan) = scan {
+                let claim = Claim::of(&record, None);
+                life = if scan
+                    .agents
+                    .iter()
+                    .any(|run| claim.by_pid(run) || claim.by_session(run))
+                {
+                    Life::Alive
+                } else if life == Life::Unknown && scan.incomplete.is_none() {
+                    Life::Dead
+                } else {
+                    life
+                };
+            }
+        }
         if life == Life::Dead {
             self.claims.push(Claim::of(&record, None));
             return None;
@@ -231,14 +230,8 @@ impl<'a> Inventory<'a> {
         let mut joined = HashSet::new();
         let mut related = Vec::new();
         for mut process in running {
-            let by_pid = |claim: &&Claim| {
-                process
-                    .identities
-                    .iter()
-                    .any(|one| claim.pids.contains(one))
-            };
-            let by_session =
-                |claim: &&Claim| process.session.is_some() && claim.session == process.session;
+            let by_pid = |claim: &&Claim| claim.by_pid(&process);
+            let by_session = |claim: &&Claim| claim.row.is_some() && claim.by_session(&process);
             let claim = (self.claims.iter().find(|c| c.row.is_some() && by_pid(c)))
                 .or_else(|| self.claims.iter().find(by_session))
                 .or_else(|| self.claims.iter().find(by_pid));
@@ -340,7 +333,7 @@ pub(crate) fn local(
     state: &Path,
     host: &str,
     now: f64,
-    running: Option<io::Result<Vec<Running>>>,
+    running: Option<io::Result<Scan>>,
 ) -> Value {
     let (roster, roster_error) = Roster::read(home);
     let mut inventory = Inventory::new(host, now, roster);
@@ -375,15 +368,21 @@ pub(crate) fn local(
             continue;
         }
         let path = path.join("state.json");
-        if let Some(job) = inventory.find("claude-jobs", Source::ClaudeJob, path, true) {
+        let scan = running.as_ref().and_then(|result| result.as_ref().ok());
+        if let Some(job) =
+            inventory.find_scanned("claude-jobs", Source::ClaudeJob, path, true, scan)
+        {
             inventory.enter(job);
         }
     }
     match running {
         // A process table that was read says which agents run, also when none does.
-        Some(Ok(running)) => {
+        Some(Ok(scan)) => {
             inventory.read = true;
-            inventory.attach(running);
+            if let Some(error) = &scan.incomplete {
+                inventory.fail("processes", error);
+            }
+            inventory.attach(scan.agents);
         }
         Some(Err(error)) => inventory.fail("processes", &error),
         None => {}

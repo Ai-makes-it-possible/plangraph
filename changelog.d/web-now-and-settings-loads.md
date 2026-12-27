@@ -1,0 +1,1 @@
+Now drops a Claude job with no matching process after a complete scan and keeps it unknown when the scan is incomplete. Settings compares the host registry, AI catalogue, feeder policy, host capacity profile, and site file with dated reports from their existing readers. Old reports show their age. Hidden values are omitted from reports.

@@ -262,7 +262,13 @@ impl HostRegistry {
 
     /// Read, parse and validate a registry file.
     pub fn load(path: &Path) -> Result<HostRegistry, HostsError> {
-        Self::from_json_str(&std::fs::read_to_string(path)?)
+        Self::load_with_text(path).map(|(registry, _)| registry)
+    }
+
+    /// Keep the exact file contents alongside a validated registry for load reporting.
+    pub fn load_with_text(path: &Path) -> Result<(HostRegistry, String), HostsError> {
+        let text = std::fs::read_to_string(path)?;
+        Ok((Self::from_json_str(&text)?, text))
     }
 
     /// The entry `self` names; valid registries always resolve it.

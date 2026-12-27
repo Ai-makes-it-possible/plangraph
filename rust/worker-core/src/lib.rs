@@ -108,6 +108,7 @@ pub mod probe;
 #[cfg(unix)]
 mod proc_mounts;
 pub mod pytest_postgres;
+pub mod settings_report;
 #[cfg(target_os = "linux")]
 pub use proc_mounts::filesystem_type_at;
 pub mod readiness_receipt;

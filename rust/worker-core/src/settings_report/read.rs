@@ -106,8 +106,15 @@ fn json_leaves(text: &str) -> Option<Vec<Leaf>> {
     let document: serde_json::Value = serde_json::from_str(text).ok()?;
     let raw: &RawValue = serde_json::from_str(text).ok()?;
     let mut found = Vec::new();
-    json(&document, raw, &mut Vec::new(), text, &mut found);
+    json(&document, Some(raw), &mut Vec::new(), text, &mut found);
     Some(found)
+}
+
+/// Values of parsed JSON without source line metadata.
+pub(super) fn json_values(document: &serde_json::Value) -> Vec<Leaf> {
+    let mut found = Vec::new();
+    json(document, None, &mut Vec::new(), "", &mut found);
+    found
 }
 
 /// The members of an object as they stand in the text.
@@ -118,7 +125,7 @@ fn members(raw: &RawValue) -> HashMap<String, &RawValue> {
 /// The keys below one JSON value; `raw` is the part of `text` that writes it.
 fn json(
     value: &serde_json::Value,
-    raw: &RawValue,
+    raw: Option<&RawValue>,
     path: &mut Vec<String>,
     text: &str,
     found: &mut Vec<Leaf>,
@@ -130,24 +137,24 @@ fn json(
     };
     let shown = match value {
         Json::Object(entries) => {
-            let parts = members(raw);
+            let parts = raw.map(members).unwrap_or_default();
             for (name, inner) in entries {
-                if let Some(part) = parts.get(name) {
-                    path.push(name.clone());
-                    json(inner, part, path, text, found);
-                    path.pop();
-                }
+                path.push(name.clone());
+                json(inner, parts.get(name).copied(), path, text, found);
+                path.pop();
             }
             return;
         }
         Json::Array(rows) if rows.iter().any(Json::is_object) => {
-            let parts: Vec<&RawValue> = serde_json::from_str(raw.get()).unwrap_or_default();
-            for (index, (row, part)) in rows.iter().zip(parts).enumerate() {
+            let parts: Vec<&RawValue> = raw
+                .and_then(|raw| serde_json::from_str(raw.get()).ok())
+                .unwrap_or_default();
+            for (index, row) in rows.iter().enumerate() {
                 let label = ["id", "host", "target"]
                     .iter()
                     .find_map(|key| row[*key].as_str());
                 path.push(label.map_or_else(|| index.to_string(), str::to_owned));
-                json(row, part, path, text, found);
+                json(row, parts.get(index).copied(), path, text, found);
                 path.pop();
             }
             return;
@@ -156,11 +163,11 @@ fn json(
         value => plain(value),
     };
     // A part of the text is a slice of it, so its place is the distance between the two.
-    let at = raw.get().as_ptr() as usize - text.as_ptr() as usize;
+    let line = raw.map(|raw| line_at(text, raw.get().as_ptr() as usize - text.as_ptr() as usize));
     found.push(Leaf {
         key: path.clone(),
         value: shown,
-        line: Some(line_at(text, at)),
+        line,
     });
 }
 

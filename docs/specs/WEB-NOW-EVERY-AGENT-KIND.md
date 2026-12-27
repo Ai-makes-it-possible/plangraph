@@ -20,7 +20,7 @@ No new state. The records of the spawner stay the owner of its runs (`rust/pg-sp
 
 ## Call paths
 
-`pg-spawnd agents-view` -> `agent_view.rs::execute` -> the scan in `agent_view_processes.rs` -> `agent_view_inventory.rs::local`, which joins each process to a record by the recorded process identity or by the Claude session id and adds a row for each process without one.
+`pg-spawnd agents-view` -> `agent_view.rs::execute` -> the scan in `agent_view_processes.rs` -> `agent_view_inventory.rs::local`, which joins each process to a record by the recorded process identity or by the Claude session id and adds a row for each process without one. A complete scan drops a rosterless Claude job without a matching process. An unreadable or incomplete scan leaves the job unknown when it has no other proof. A matching process keeps the job even after it reports a terminal state.
 
 ## Reuse
 
