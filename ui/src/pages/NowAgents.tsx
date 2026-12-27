@@ -97,9 +97,10 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
     run.wait && run.state, run.signS !== null && !run.quiet && `sign of life ${duration(run.signS)} before this data`,
     run.byHand && "Started by hand", run.parent && `Parent: ${run.parent}`, run.folder && `Folder ${run.folder}`,
   ].filter(Boolean)
+  const hasItem = run.item || run.itemText
   return (
     <li data-testid="run" className="relative min-w-0">
-      <div className="grid min-h-10 grid-cols-[minmax(0,1fr)_minmax(0,0.65fr)] items-center gap-1 py-1 pr-12 pl-3 text-xs">
+      <div className={`grid min-h-10 items-center gap-1 py-1 pr-12 pl-3 text-xs ${hasItem ? "grid-cols-[minmax(0,1fr)_minmax(0,0.65fr)]" : "grid-cols-1"}`}>
         <div className="min-w-0">
           <p className="truncate font-medium" title={firstLine}>{firstLine}</p>
           <p className="truncate text-muted-foreground" title={secondLine}>
@@ -108,7 +109,7 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
             {(quiet || old) && " · "}{state && `${state} · `}{time}
           </p>
         </div>
-        <div className="flex min-w-0 items-center">
+        {hasItem && <div className="flex min-w-0 items-center">
         {run.item ? (
           <a href={hrefOf(jumpTo(run.item, groups, { page: "now" }))}
             className="inline-flex min-h-10 min-w-10 flex-1 items-center gap-1 rounded px-1 underline focus-visible:outline-2 focus-visible:outline-ring">
@@ -117,7 +118,7 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
           </a>
         ) : run.itemText ? <p className="truncate text-muted-foreground" title={`Item ${run.itemText} (not in the plan)`}>Item {run.itemText} (not in the plan)</p> : null}
         {run.item && waitsForOwner(run.item) && <OwnerMark itemKey={run.item.key} compact />}
-        </div>
+        </div>}
       </div>
       <details>
         <summary aria-label={`About ${run.name ?? run.kind}`} className="absolute top-0 right-1 flex size-10 cursor-pointer list-none items-center justify-center rounded-md text-muted-foreground hover:bg-muted">

@@ -1,6 +1,6 @@
 import { Trend } from "@/components/Trend"
 import { observedRange, type HostHistory } from "@/data/resourceHistory"
-import { storage } from "@/lib/format"
+import { compactStorage } from "@/lib/format"
 import { useFormats } from "@/lib/locale"
 import { diskColour, metricInk, type MetricColour } from "@/model/metricColours"
 import { meters, type HostCard, type Meter } from "@/model/now"
@@ -8,8 +8,8 @@ import { meters, type HostCard, type Meter } from "@/model/now"
 type Metric = Meter & { colour: MetricColour; values: readonly (number | null)[]; disk?: boolean }
 
 /** Use the published host disk order to join each disk to its history and allowance. */
-export function hostMetrics(card: HostCard, history: HostHistory | undefined, number: ReturnType<typeof useFormats>["number"]) {
-  const summary = card.resources ? meters(card.resources, card.load, card.failed, card.runs.filter((run) => run.byHand).length, number) : []
+export function hostMetrics(card: HostCard, history: HostHistory | undefined, { number, significant }: ReturnType<typeof useFormats>) {
+  const summary = card.resources ? meters(card.resources, card.load, card.failed, card.runs.filter((run) => run.byHand).length, number, significant) : []
   const [cpu, memory, disk] = summary
   const metrics: Metric[] = [
     { label: "Processor load", text: card.load.cpu ?? "not measured", share: null, ...cpu, colour: { kind: "cpu" }, values: history?.cpu ?? [] },
@@ -23,8 +23,7 @@ export function hostMetrics(card: HostCard, history: HostHistory | undefined, nu
     const values = new Map(history?.disks.map(({ index, values }) => [index, values]))
     card.disks.forEach((drive, index) => {
       const { usedGb, totalGb, name } = drive
-      const size = usedGb === null ? null : storage(totalGb === null ? [usedGb] : [usedGb, totalGb], number)
-      const text = !size ? "not read" : totalGb === null ? `${size.amounts[0]} ${size.unit} used` : `${size.amounts.join(" of ")} ${size.unit}`
+      const text = usedGb === null ? "not read" : compactStorage(usedGb, totalGb, significant) + (totalGb === null ? " used" : "")
       metrics.push({ label: name, text, disk: true, allowed: totalGb, share: usedGb !== null && totalGb ? Math.min(1, usedGb / totalGb) : null,
         colour: diskColour(drive.index ?? index), values: values.get(drive.index ?? index) ?? [] })
     })

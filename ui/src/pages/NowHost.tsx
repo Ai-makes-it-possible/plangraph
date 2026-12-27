@@ -12,8 +12,9 @@ export function NowHost({ card, age, contact, groups, history, grouping }: {
   card: HostCard; age: number | null; contact: number | null; groups: GroupsFile
   history?: HostHistory; grouping: AgentGroup
 }) {
-  const { duration, number, plural } = useFormats()
-  const { metrics, summary } = hostMetrics(card, history, number)
+  const formats = useFormats()
+  const { duration, number, plural } = formats
+  const { metrics, summary } = hostMetrics(card, history, formats)
   const unreadDisks = card.disks?.filter(({ usedGb, freeGb, totalGb }) => usedGb === null || freeGb === null || totalGb === null) ?? []
   const warnings = card.failed.length + unreadDisks.length
   return (

@@ -1,6 +1,15 @@
 import { expect, test } from "vitest"
 import { DAY, HOUR, readTelemetry } from "@/data/telemetry"
-import { ALL_FILTERS, pageRange, publishedRange, telemetryView, type TelemetryGroup } from "./telemetryView"
+import { ALL_FILTERS, pageRange, publishedRange, telemetryAxis, telemetryView, type TelemetryGroup } from "./telemetryView"
+
+test("the plot stops at publication or the selected end, whichever came first", () => {
+  const publication = 16 * 3600 + 10 * 60
+  for (const days of [7, 30]) {
+    expect(telemetryAxis({ from: -(days - 1) * DAY, to: DAY }, 3600, publication, 0))
+      .toEqual({ from: 0, to: publication, shortened: true })
+  }
+  expect(telemetryAxis({ from: 0, to: 3600 }, 3600, publication, 0).to).toBe(3600)
+})
 
 const today = 100 * DAY
 const points = [{ at: today - DAY, value: 7, samples: 1, until: null }, { at: today, value: 8, samples: 1, until: null }]

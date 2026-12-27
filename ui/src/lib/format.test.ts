@@ -1,5 +1,12 @@
 import { expect, test } from "vitest"
-import { duration, secondsSince } from "./format"
+import { compactStorage, duration, secondsSince } from "./format"
+
+test("compact storage picks each unit independently and preserves small positive readings", () => {
+  expect(compactStorage(26.6, 2010)).toBe("26.6 GB of 2.01 TB")
+  expect(compactStorage(861, 1007)).toBe("861 GB of 1.01 TB")
+  expect(compactStorage(192, 246)).toBe("192 of 246 GB")
+  expect(compactStorage(0.0000266, 2010)).toBe("0.0000266 GB of 2.01 TB")
+})
 
 test("time spans use the largest sensible unit", () => {
   expect([duration(5), duration(125), duration(3 * 3600 + 120), duration(5 * 86400)]).toEqual([

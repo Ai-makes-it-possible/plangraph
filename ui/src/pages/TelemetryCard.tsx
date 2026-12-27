@@ -2,10 +2,10 @@ import { useId, useRef } from "react"
 import { Info } from "lucide-react"
 import { Trend } from "@/components/Trend"
 import { DAY, type Chart, type TelemetryRange } from "@/data/telemetry"
-import { secondsSince, storage } from "@/lib/format"
+import { compactStorage, secondsSince } from "@/lib/format"
 import { useFormats } from "@/lib/locale"
 import { metricInk } from "@/model/metricColours"
-import type { Measurement, TelemetryGroup, Track } from "@/model/telemetryView"
+import { telemetryAxis, type Measurement, type TelemetryGroup, type Track } from "@/model/telemetryView"
 import { TelemetryExport } from "./TelemetryExport"
 
 type Formats = ReturnType<typeof useFormats>
@@ -25,16 +25,35 @@ function latestText(track: Track, chart: Chart, today: number, formats: Formats)
   const row = newest(track)
   if (row?.value == null) return null
   const value = reading(row.value, chart, formats.significant, track.capacity)
-  const size = track.capacity && storage([row.value, track.capacity], formats.number)
+  const size = track.capacity && compactStorage(row.value, track.capacity, formats.significant)
   const partial = !chart.average && (chart.id === "items" || chart.id === "merged") && row.at >= today
-  return `${value}${size ? ` · ${size.amounts.join(" of ")} ${size.unit}` : ""}${partial ? " · today so far" : ""}`
+  return `${value}${size ? ` · ${size}` : ""}${partial ? " · today so far" : ""}`
 }
+
+/** A line needs at least two measured rows from the same series. */
+const canPlot = (tracks: Track[]) => tracks.some(({ rows }) => rows.filter(({ value }) => value !== null).length >= 2)
+
+/** Group disk tracks by computer and keep percentage and absolute scales separate. */
+function pictureGroups({ chart, tracks }: Measurement) {
+  const pictures = new Map<string, Track[]>()
+  for (const track of tracks) {
+    const computer = chart.id === "disk" ? track.computer ?? "All computers" : ""
+    const key = JSON.stringify([computer, !!track.capacity])
+    const prior = pictures.get(key)
+    if (prior) prior.push(track)
+    else pictures.set(key, [track])
+  }
+  return pictures
+}
+
+/** Keep cards in place when their plotted series are switched off. */
+export const hasPicture = ({ tracks }: Measurement) => canPlot(tracks)
 
 /** Compare selected lines on a zero-based scale and expose readings with pointer or keys. */
 function Picture({ tracks, label, axis, chart }: { tracks: Track[]; label: string; axis: TelemetryRange & { shortened: boolean }; chart: Chart }) {
   const { axisDate, axisTime, significant } = useFormats()
   if (!tracks.length) return null
-  if (!tracks.some(({ rows }) => rows.filter(({ value }) => value !== null).length >= 2)) {
+  if (!canPlot(tracks) || axis.from >= axis.to) {
     return <p className="text-xs text-muted-foreground">{chart.step === DAY
       ? "One value per day. Choose 7 days for a line." : "Only one reading per series in this range."}</p>
   }
@@ -68,8 +87,8 @@ function Picture({ tracks, label, axis, chart }: { tracks: Track[]; label: strin
 }
 
 /** Show each latest value beside its switch, with separate disk scales per computer. */
-export function TelemetryCard({ entry, range, today, now, grouping, shown, toggle }: {
-  entry: Measurement; range: TelemetryRange; today: number; now: number; grouping: TelemetryGroup
+export function TelemetryCard({ entry, range, today, publishedAt, now, grouping, shown, toggle }: {
+  entry: Measurement; range: TelemetryRange; today: number; publishedAt: number | null; now: number; grouping: TelemetryGroup
   shown: (id: number) => boolean; toggle: (id: number) => void
 }) {
   const id = useId()
@@ -80,21 +99,12 @@ export function TelemetryCard({ entry, range, today, now, grouping, shown, toggl
   const visible = single ? tracks : tracks.filter((track) => shown(track.id))
   const age = chart.through === null ? null : secondsSince(new Date(chart.through * 1000).toISOString(), now)
   const observations = visible.flatMap(({ rows }) => rows.filter(({ value }) => value !== null).map(({ at }) => at))
-  const first = Math.min(range.to, ...observations)
-  const shortened = first - range.from > (range.to - range.from) / 4
-  const from = shortened ? first : Math.min(first, range.from)
-  const axis = { from, to: Math.max(range.to - chart.step, from + 1, ...observations), shortened }
-  const pictures = new Map<string, Track[]>()
-  for (const track of tracks) {
-    const computer = chart.id === "disk" ? track.computer ?? "All computers" : ""
-    const key = JSON.stringify([computer, !!track.capacity])
-    const prior = pictures.get(key)
-    if (prior) prior.push(track)
-    else pictures.set(key, [track])
-  }
+  const publication = publishedAt ?? (chart.step < DAY ? chart.through : null)
+  const axis = telemetryAxis(range, chart.step, publication, Math.min(range.to, ...observations))
+  const pictures = pictureGroups(entry)
   const unit = chart.unit === "seconds" ? "" : chart.id === "disk" && tracks.every(({ capacity }) => capacity) ? "%" : chart.unit
   return (
-    <section aria-labelledby={id} className={`grid min-w-0 content-start gap-2 rounded-xl border bg-card p-3 ${chart.id === "disk" ? "min-[1100px]:col-span-2" : ""}`}>
+    <section aria-labelledby={id} className={`grid min-w-0 content-start gap-2 rounded-xl border bg-card p-3 ${chart.id === "disk" && hasPicture(entry) ? "min-[1100px]:col-span-2" : ""}`}>
       <div className="flex min-w-0 items-start gap-1">
         <div className="min-w-0 flex-1">
           <h3 id={id} className="font-semibold wrap-anywhere">{chart.title}{unit && <span className="text-xs font-normal text-muted-foreground"> · {unit}</span>}</h3>

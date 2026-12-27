@@ -199,6 +199,31 @@ test("WEB-NOW-EVERY-DISK: a computer with five disks lists them with their numbe
   await noSidewaysOverflow(page)
 })
 
+test("Now keeps each compact storage amount in its own unit", async ({ app, page }) => {
+  const disks = [
+    { name: "/", used_gb: 26.6, total_gb: 2010 },
+    { name: "D:", used_gb: 861, total_gb: 1007 },
+  ]
+  const resources = { memory_gb: { used: 192, allowed: 246 } }
+  app.files = { "plan.json": plan(items), "agents.json": { hosts: [host("host-one", { disks, resources })] } }
+  await app.open("#/now")
+  const load = page.getByTestId("load")
+  for (const reading of ["26.6 GB of 2.01 TB", "861 GB of 1.01 TB", "192 of 246 GB"]) {
+    await expect(load.getByText(reading, { exact: true })).toBeVisible()
+  }
+})
+
+test("a phone agent row uses all available text space when there is no item", async ({ app, page }, info) => {
+  test.skip(info.project.name !== "phone", "Phone layout")
+  const agents = [row("host-one", { name: "web-ui-1328", runtime: "claude", model: "Sonnet", state: "running", age_s: 60, item: null })]
+  app.files = { "plan.json": plan(items), "agents.json": { hosts: [host("host-one", { agents })] } }
+  await app.open("#/now")
+  await openAgentRows(page)
+  const name = page.getByTestId("run").locator('p[title]').first()
+  await expect(name).toBeVisible()
+  expect(await name.evaluate((line) => line.scrollWidth <= line.clientWidth)).toBe(true)
+})
+
 test("WEB-NEXT-NOW: a run gives its role and last sign of life, a silent one is marked, kept ones are old", async ({ app, page }) => {
   const kept = row("host-two", { name: "kept", role: "implement" })
   app.files = {

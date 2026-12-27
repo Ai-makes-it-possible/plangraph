@@ -62,6 +62,12 @@ test("WEB-NEXT-SETTINGS: settings by subject with source, scope and whether they
   await touchTargets(page)
 
   const search = page.getByRole("searchbox", { name: "Search settings" })
+  if (page.viewportSize()!.width < 640) {
+    const title = page.getByRole("heading", { level: 1, name: "Settings" })
+    const [inputBox, titleBox] = await Promise.all([search.boundingBox(), title.boundingBox()])
+    expect(inputBox!.x).toBe(titleBox!.x)
+    expect(inputBox!.width).toBe(titleBox!.width)
+  }
   await search.fill("writers on beta")
   await expect(page.getByRole("heading", { name: "Places and limits", exact: true })).toBeVisible()
   await search.fill("route auto")

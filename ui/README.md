@@ -132,8 +132,10 @@ Select the last breadcrumb to read its full text when the path shortens it.
 Project, computer and model filters saved in a telemetry address remain visible if their source
 becomes unavailable. Choose **All** to clear a filter from the address. Short resource ranges
 use the five-minute history when it covers the selection. The export names the resolution and
-keeps the recorded units. The chart displays merge times in hours and disks with known capacity
-as percentages.
+keeps the recorded units. Cards without plots come first in each section. Plot axes end at the
+publication time or the selected end, whichever comes first. The chart displays merge times in
+hours and disks with known capacity as percentages. Compact storage readings on Now and Telemetry
+choose GB or TB for each amount and show up to three significant digits.
 
 ## Tests
 

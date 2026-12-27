@@ -12,7 +12,7 @@ import { PageTitle } from "@/shell/PageTitle"
 import { diskDetails, historyRange, resourceCharts } from "@/model/telemetryResources"
 import { Colours } from "./ProjectMark"
 import { useResourceHistory } from "@/data/resourceHistory"
-import { TelemetryCard } from "./TelemetryCard"
+import { hasPicture, TelemetryCard } from "./TelemetryCard"
 import { TelemetryDates, TelemetryFilters, TelemetrySpans } from "./TelemetryControls"
 
 /** Fetch the release's bounded telemetry only on entry to this route. */
@@ -62,20 +62,26 @@ export function TelemetryPage({ groups, agents }: { groups: GroupsFile; agents?:
         <>
           {!(measured.range.from < measured.range.to) ? <p className="text-sm text-warn">Enter a start and an end after it.</p> : (
             <>
-              {measured.view.sections.map(([name, cards]) => (
-                <section key={name} className="grid min-w-0 gap-2">
-                  {grouping !== "kind" && <h2 className="text-base font-semibold wrap-anywhere">
-                    {grouping === "computer" ? name || "All computers" : name ? projectName(groups, name) : "Not per project"}
-                  </h2>}
-                  <div className="grid min-w-0 gap-3 min-[1100px]:grid-cols-2">
-                    {cards.filter(({ chart }) => chart.id !== "disk").concat(cards.filter(({ chart }) => chart.id === "disk")).map((entry) => {
-                      const key = (id: number) => JSON.stringify([entry.chart.id, id])
-                      return <TelemetryCard key={entry.chart.id} {...{ entry, now }} range={measured.range} today={data.today}
-                        grouping={grouping} shown={(id) => !hidden[key(id)]} toggle={(id) => setHidden((prior) => ({ ...prior, [key(id)]: !prior[key(id)] }))} />
-                    })}
-                  </div>
-                </section>
-              ))}
+              {measured.view.sections.map(([name, cards]) => {
+                const ordered = cards.filter(({ chart }) => chart.id !== "disk").concat(cards.filter(({ chart }) => chart.id === "disk"))
+                const compact = ordered.filter((entry) => !hasPicture(entry))
+                const plotted = ordered.filter(hasPicture)
+                const render = (entry: typeof cards[number]) => {
+                  const key = (id: number) => JSON.stringify([entry.chart.id, id])
+                  return <TelemetryCard key={entry.chart.id} {...{ entry, now, grouping }} range={measured.range} today={data.today}
+                    publishedAt={data.generatedAt} shown={(id) => !hidden[key(id)]}
+                    toggle={(id) => setHidden((prior) => ({ ...prior, [key(id)]: !prior[key(id)] }))} />
+                }
+                return (
+                  <section key={name} className="grid min-w-0 gap-2">
+                    {grouping !== "kind" && <h2 className="text-base font-semibold wrap-anywhere">
+                      {grouping === "computer" ? name || "All computers" : name ? projectName(groups, name) : "Not per project"}
+                    </h2>}
+                    {compact.length > 0 && <div className="grid min-w-0 items-start gap-3 min-[700px]:grid-cols-3">{compact.map(render)}</div>}
+                    {plotted.length > 0 && <div className="grid min-w-0 gap-3 min-[1100px]:grid-cols-2">{plotted.map(render)}</div>}
+                  </section>
+                )
+              })}
               {!!measured.view.empty.length && (
                 <details className="rounded-xl border bg-card">
                   <summary className="disclosure min-h-10 cursor-pointer px-3 py-2 text-sm font-medium text-warn">

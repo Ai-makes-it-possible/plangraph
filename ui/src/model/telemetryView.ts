@@ -21,6 +21,13 @@ export interface Measurement {
   tracks: Track[]
 }
 
+/** Keep the plotted time axis within the selected range and the published data. */
+export function telemetryAxis(range: TelemetryRange, step: number, publishedAt: number | null, first: number) {
+  const to = Math.min(range.to, publishedAt ?? Math.ceil(range.to / step) * step - step)
+  const shortened = first - range.from > (to - range.from) / 4
+  return { from: shortened ? first : Math.min(first, range.from), to, shortened }
+}
+
 const timestamp = (row: number) => new Date(row * 1000).toISOString()
 
 /** Use UTC calendar components in the native local date and time input. */

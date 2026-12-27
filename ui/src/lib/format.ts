@@ -44,6 +44,19 @@ export function storage(values: readonly number[], number = basicNumber) {
   }) }
 }
 
+const threeDigits = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 3 }).format
+
+/** Format compact GB readings separately, sharing the unit only when both amounts use it. */
+export function compactStorage(used: number, total: number | null, significant = threeDigits): string {
+  const amount = (gb: number) => gb >= 1000
+    ? { text: significant(gb / 1000), unit: "TB" }
+    : { text: significant(gb), unit: "GB" }
+  const first = amount(used)
+  if (total === null) return `${first.text} ${first.unit}`
+  const last = amount(total)
+  return `${first.text}${first.unit === last.unit ? "" : ` ${first.unit}`} of ${last.text} ${last.unit}`
+}
+
 /** Display bytes at a human scale while callers retain the exact number. */
 export function bytes(value: number, number = basicNumber): string {
   if (value >= 100e9) {

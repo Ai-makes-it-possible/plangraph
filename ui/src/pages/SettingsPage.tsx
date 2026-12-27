@@ -86,7 +86,7 @@ export function SettingsPage({ owner }: { owner: Owner }) {
       <PageTitle controls={<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         {data && <p className="text-xs text-muted-foreground">{age === null ? "Time of this data unknown" : `As of ${duration(age)} ago`}</p>}
         <input type="search" aria-label="Search settings" placeholder="Search settings"
-          value={query} onChange={(event) => setQuery(event.target.value)} className={field} />
+          value={query} onChange={(event) => setQuery(event.target.value)} className={`${field} w-full sm:w-auto`} />
       </div>}>Settings</PageTitle>
       {state?.stale && <p role="status" className="text-sm text-warn">Showing the last settings read.</p>}
       {faults?.map((fault) => <p key={fault} className="text-sm text-warn wrap-anywhere">{fault}</p>)}

@@ -196,11 +196,11 @@ test("Telemetry names missing sources and exports the selected hourly rows", asy
   await page.getByRole("button", { name: "Own", exact: true }).click()
   await page.getByLabel("From (UTC)").fill(plus(60))
   await page.getByLabel("To (UTC)").fill(plus(180))
-  await expect(old).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Export Tokens", exact: true })).toHaveCount(0)
   await expect(hourly.getByRole("img")).toHaveCount(0)
   await expect(hourly.getByText("1", { exact: true })).toBeVisible()
-  await page.locator("summary").filter({ hasText: "2 charts without data" }).click()
-  await expect(page.getByRole("region", { name: "Tokens", exact: true })).toBeVisible()
+  const missingTokens = page.getByRole("region", { name: "Tokens", exact: true })
+  await expect(missingTokens.getByText("Writer records: last record of 2026-12-22.")).toBeVisible()
   await reloadOwn()
   await noSidewaysOverflow(page)
 
@@ -209,6 +209,42 @@ test("Telemetry names missing sources and exports the selected hourly rows", asy
     await expect(page.getByRole("button", { name: "Own", exact: true })).toHaveAttribute("aria-pressed", "true")
     await expect(page.getByLabel("From (UTC)")).toHaveValue(plus(60))
     await expect(page.getByLabel("To (UTC)")).toHaveValue(plus(180))
+  }
+})
+
+test("24-hour telemetry puts compact cards before plots at their own height", async ({ app, page }) => {
+  const names = ["Writers at work", "Items done", "Tokens", "Time to merge"] as const
+  const chart = (id: string, title: string, plotted = false) => ({
+    id, title, unit: "units", source: "Fixture", through: today + 7200, step: plotted ? 3600 : DAY,
+    series: [{ values: [{ at: today, value: 2, samples: 1 },
+      ...(plotted ? [{ at: today + 7200, value: 3, samples: 1 }] : [])] }],
+  })
+  app.files["telemetry.json"] = {
+    today, charts: [chart("writers", names[0], true), chart("items", names[1]), chart("tokens", names[2]), chart("merge_time", names[3])],
+  }
+  await app.open("#/telemetry?range=1")
+  const cards = page.getByRole("region").filter({ has: page.getByRole("button", { name: /^Export / }) })
+  await expect(cards.getByRole("heading")).toHaveText([...names.slice(1), names[0]].map((name) => `${name} · units`))
+  const boxes = await Promise.all((await cards.all()).map((entry) => entry.boundingBox()))
+  for (const box of boxes.slice(0, 3)) expect(box!.y + box!.height).toBeLessThanOrEqual(boxes[3]!.y)
+  if (page.viewportSize()!.width >= 700) expect(boxes.slice(0, 3).map((box) => box!.y)).toEqual(Array(3).fill(boxes[0]!.y))
+})
+
+test("writer axes end at publication in both longer ranges and by computer", async ({ app, page }) => {
+  app.files["telemetry.json"] = {
+    today, generated_at: today + 16 * 3600 + 600,
+    charts: [{
+      id: "writers", title: "Writers at work", unit: "writers", source: "Fixture", step: 3600, through: today + 16 * 3600,
+      series: [{ computer: "Fixture node", values: [{ at: today, value: 2, samples: 1 }, { at: today + 16 * 3600, value: 3, samples: 1 }] }],
+    }],
+  }
+  for (const group of ["kind", "computer"]) {
+    for (const range of ["7", "30"]) {
+      await app.open(`#/telemetry?range=${range}&group=${group}`)
+      const writers = page.getByRole("region", { name: /^Writers at work/ })
+      await expect(writers.getByRole("img")).toBeVisible()
+      await expect(writers.locator("time").last()).toHaveText(/16:10 UTC$/)
+    }
   }
 })
 
@@ -230,7 +266,7 @@ test("short resource ranges use and export the same five-minute readings", async
   await expect(disk.getByText("One value per day. Choose 7 days for a line.")).toBeVisible()
   expect(reads).toBe(0)
   await page.getByRole("button", { name: "24 h" }).click()
-  await expect(disk.getByText("92 % · 1.4 of 1.5 TB", { exact: true })).toBeVisible()
+  await expect(disk.getByText("92 % · 1.38 of 1.5 TB", { exact: true })).toBeVisible()
   for (const title of ["Processor load", "Memory used", "Disk used"]) {
     await expect(page.getByRole("region", { name: new RegExp(`^${title}`) }).getByRole("img").locator("path")).toHaveCount(2)
   }

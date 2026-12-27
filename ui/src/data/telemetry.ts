@@ -64,7 +64,7 @@ export function readTelemetry(value: unknown) {
     const step = num(row.step) === HOUR ? HOUR : DAY
     return [{ id, title, unit, source, series, step, reason: str(row.reason), average: row.average === true, through: num(row.through), missing: str(row.missing) ?? "Coverage unknown." }]
   })
-  return { today, charts }
+  return { today, generatedAt: num(file.generated_at), charts }
 }
 
 /** Offer filters only for dimensions supplied by the published data. */
