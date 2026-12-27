@@ -16,7 +16,9 @@ const INPUT: &str = "pick-input.json";
 const ANSWER: &str = "pick-run.json";
 const CURSOR: &str = "pick-admission-cursor.json";
 const REASON: &str = "eligible batch selected by the feeder";
+pub(super) const PREPARING_DISPATCH: &str = "preparing_dispatch";
 pub(super) const REFUSAL_PENDING_OWNER: &str = "refused_pending_owner";
+pub(super) const WITHDRAWING_DISPATCH: &str = "withdrawing_dispatch";
 
 /// Locate the feeder's private state for trial selection and spawn admission.
 pub(super) fn state_path(home: &Path) -> std::path::PathBuf {
@@ -40,10 +42,18 @@ pub(super) enum PickFailure {
     Uncertain,
 }
 
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct PickAdmission {
     pub run: String,
     pub computer: String,
     pub started: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+pub(super) struct OwnerScan {
+    attempt: u64,
+    pub cursor: Value,
+    pub found: Option<PickAdmission>,
 }
 
 pub(super) struct Saved {
@@ -192,6 +202,12 @@ impl Input {
         safe_value(&self.card, &safe_text) && safe_text(&self.brief)
     }
 
+    /// Only a safe native batch can use a trial proposal slot.
+    pub(super) fn eligible(row: &Value) -> Option<Self> {
+        Self::from_decision(row)
+            .filter(|input| input.card["run_kind"] == "native-codex" && input.is_safe())
+    }
+
     fn pin(&mut self, id: &str, base: &Value) -> Option<()> {
         use pg_worker_core::writer_batch_input::PREFIX;
         let old = Path::new(self.card["writer_status_path"].as_str()?);
@@ -316,7 +332,7 @@ impl Saved {
             "age_seconds":at.saturating_sub(self.receipt.detail.created.timestamp())})
     }
 
-    /// Durably authorize one dispatch with this request's identity and time.
+    /// Prepare an authorized dispatch whose journal booking has yet to be confirmed.
     pub(super) fn begin(
         &mut self,
         state: &Path,
@@ -331,7 +347,7 @@ impl Saved {
             return Err("start_giver_unavailable".into());
         }
         self.receipt.pin_batch_steps(steps)?;
-        self.receipt.common.state = "dispatching".into();
+        self.receipt.common.state = PREPARING_DISPATCH.into();
         self.receipt.common.reason = Some("waiting for launch admission".into());
         self.receipt.common.time = now(at)?;
         self.receipt.detail.start_given_by = giver.into();
@@ -339,14 +355,36 @@ impl Saved {
         write_receipt(state, &self.receipt)
     }
 
+    /// Persist the send boundary after the journal booking and just before starting the spawner.
+    pub(super) fn seal_dispatch(state: &Path, receipt: &mut Receipt<Pick>) -> Result<(), String> {
+        let mut sealed = receipt.clone();
+        sealed.common.state = "dispatching".into();
+        sealed.common.attempt += 1;
+        write_receipt(state, &sealed)?;
+        *receipt = sealed;
+        Ok(())
+    }
+
     /// Keep proof that the spawner was never called until the hourly charge is withdrawn.
     pub(super) fn withdraw_unsent(&mut self, state: &Path, at: i64) -> Result<(), String> {
-        if self.receipt.common.state != "withdrawing" {
-            self.receipt.common.state = "withdrawing".into();
+        if self.receipt.common.state == "dispatching" {
+            self.receipt.common.state = WITHDRAWING_DISPATCH.into();
             self.receipt.common.attempt += 1;
             write_receipt(state, &self.receipt)?;
         }
-        super::start_record::withdraw(state, at, self.status_path()?)?;
+        let attempt = self.receipt.common.attempt;
+        match self.receipt.common.state.as_str() {
+            PREPARING_DISPATCH => {
+                super::start_record::withdraw_pick(state, at, self.status_path()?, attempt)?
+            }
+            WITHDRAWING_DISPATCH => {
+                // Booking preceded both the seal and the recorded proof of no send.
+                let booked = attempt.checked_sub(2).ok_or("pick_state_invalid")?;
+                super::start_record::withdraw_pick(state, at, self.status_path()?, booked)?;
+            }
+            "withdrawing" => super::start_record::withdraw(state, at, self.status_path()?)?,
+            _ => return Err("pick_state_invalid".into()),
+        }
         self.defer(state, true, REASON)
     }
 
@@ -418,16 +456,31 @@ impl Saved {
         Ok(answer)
     }
 
-    pub(super) fn cursor(&self, state: &Path) -> Result<Value, String> {
+    /// Resume only a scan that saved evidence and cursor together for this attempt.
+    pub(super) fn owner_scan(&self, state: &Path) -> Result<OwnerScan, String> {
+        let attempt = self.receipt.common.attempt;
         match record_file::read_json(&file(state, self.id(), CURSOR)?) {
-            Ok(cursor) if cursor.is_object() => Ok(cursor),
-            Err(ReadError::Missing) => Ok(json!({})),
-            _ => Err("pick admission cursor unreadable".into()),
+            Ok(row) if row["attempt"] == attempt => {
+                if row.get("found").is_none() {
+                    return Err("pick admission cursor unreadable".into());
+                }
+                serde_json::from_value::<OwnerScan>(row)
+                    .ok()
+                    .filter(|scan| scan.cursor.is_object())
+                    .ok_or_else(|| "pick admission cursor unreadable".into())
+            }
+            Ok(_) | Err(ReadError::Missing) => Ok(OwnerScan {
+                attempt,
+                cursor: json!({}),
+                found: None,
+            }),
+            Err(ReadError::Invalid) => Err("pick admission cursor unreadable".into()),
         }
     }
 
-    pub(super) fn save_cursor(&self, state: &Path, cursor: &Value) -> Result<(), String> {
-        write_json(&file(state, self.id(), CURSOR)?, cursor)
+    /// Keep the unique match alongside the cursor so replay can compare it to later pages.
+    pub(super) fn save_owner_scan(&self, state: &Path, scan: &OwnerScan) -> Result<(), String> {
+        write_json(&file(state, self.id(), CURSOR)?, scan)
     }
 }
 
@@ -450,6 +503,28 @@ pub(super) fn waiting(state: &Path, at: i64) -> Result<Value, String> {
         .map_or(Value::Null, |saved| saved.summary(at)))
 }
 
+/// Require a pickable item and the same revision in ready and the authoritative snapshot.
+pub(super) fn eligible_item<'a>(
+    repo: &Path,
+    snapshot: &Prerequisites<'a>,
+    ready: &Value,
+) -> Option<(Item, &'a str)> {
+    let key = ready["key"].as_str()?;
+    let row = snapshot.member(key)?;
+    item_hold(repo, snapshot, row).ok()?;
+    let rev = revision(row)?;
+    if revision(ready) != Some(rev) {
+        return None;
+    }
+    Some((
+        Item {
+            key: key.into(),
+            revision: rev.into(),
+        },
+        wish(row)?,
+    ))
+}
+
 /// Keep the selectable proposal for one item, with an exact revision from Keeper.
 fn proposal(
     repo: &Path,
@@ -457,43 +532,24 @@ fn proposal(
     snapshot: &Prerequisites<'_>,
     row: &Value,
 ) -> Option<(Input, Vec<Item>, String)> {
-    let input = Input::from_decision(row)?;
-    let keys = row["item_keys"].as_array()?;
+    let input = Input::eligible(row)?;
+    let [key] = row["item_keys"].as_array()?.as_slice() else {
+        return None;
+    };
+    let key = key.as_str()?;
     let roster = receipts::roster(&input.card["item_keys"], &input.card["item_key"])?;
-    if keys.len() != 1
-        || keys.len() != roster.len()
-        || !input.is_safe()
-        || input.card["run_kind"] != "native-codex"
-    {
+    if roster.len() != 1 || !roster.contains(key) {
         return None;
     }
-    let mut batch_wish = None;
-    let ready = ready["items"].as_array()?;
-    let mut items = Vec::new();
-    for key in keys {
-        let key = key.as_str()?;
-        if !roster.contains(key) {
-            return None;
-        }
-        let row = snapshot.member(key)?;
-        item_hold(repo, snapshot, row).ok()?;
-        let rev = revision(row)?;
-        // Selection and the authoritative reread must describe the same revision.
-        if revision(ready.iter().find(|row| row["key"] == key)?) != Some(rev) {
-            return None;
-        }
-        let member_wish = wish(row)?;
-        if *batch_wish.get_or_insert(member_wish) != member_wish {
-            return None;
-        }
-        items.push(Item {
-            key: key.into(),
-            revision: rev.into(),
-        });
-    }
-    Some((input, items, batch_wish?.into()))
+    let ready = ready["items"]
+        .as_array()?
+        .iter()
+        .find(|row| row["key"] == key)?;
+    let (item, wish) = eligible_item(repo, snapshot, ready)?;
+    Some((input, vec![item], wish.into()))
 }
 
+/// Publish an eligible waiting pick under the lock shared with explicit dispatch.
 pub(super) fn record(
     state: &Path,
     repo: &Path,
@@ -504,11 +560,15 @@ pub(super) fn record(
 ) -> Result<Value, String> {
     fs::create_dir_all(state).map_err(|_| "pick state unavailable")?;
     let pointer = state.join(CURRENT);
-    let _guard = crate::atomic::try_lock(&pointer).map_err(|_| "pick state busy")?;
+    let _guard = lock(state)?;
     if let Some(mut saved) = current(state)? {
         if matches!(
             saved.receipt.common.state.as_str(),
-            "dispatching" | "withdrawing" | REFUSAL_PENDING_OWNER
+            PREPARING_DISPATCH
+                | "dispatching"
+                | WITHDRAWING_DISPATCH
+                | "withdrawing"
+                | REFUSAL_PENDING_OWNER
         ) && !saved.expired(at)
             && saved.answer(state)?.is_none()
         {

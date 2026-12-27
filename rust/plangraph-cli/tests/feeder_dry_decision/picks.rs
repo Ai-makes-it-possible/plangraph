@@ -108,6 +108,27 @@ fn a_second_tick_keeps_the_waiting_pick() {
     assert!(!feeder.at("claims").exists());
 }
 
+/// A higher-priority item that cannot be picked leaves the one slot available.
+#[test]
+fn an_ineligible_item_leaves_the_only_pick_slot_available() {
+    let feeder = trial_feeder();
+    let mut first = item();
+    first.as_object_mut().unwrap().remove("note");
+    let mut second = item();
+    second["key"] = json!("plangraph:AAA-2");
+    second["priority"] = json!(10);
+    let inventory = json!({"items":[first, second]}).to_string();
+    feeder.write("ready.json", &inventory);
+    feeder.write("snapshot.json", inventory);
+    let row = trial(&feeder);
+    assert_eq!(
+        row["waiting_pick"]["items"],
+        json!(["plangraph:AAA-2"]),
+        "{row}"
+    );
+    assert_eq!(row["would_start"].as_array().unwrap().len(), 1, "{row}");
+}
+
 #[test]
 fn an_expired_pick_is_not_started() {
     let feeder = trial_feeder();

@@ -20,7 +20,10 @@ fn fake_launcher(feeder: &Feeder, reply: &str) {
 case "$*" in
     *'cli ps'*) /bin/cat "$HOME/runs.json" ;;
     *'cli runs'*)
-        /bin/cat "$HOME/owner-pages.json" ;;
+        case "$*" in
+            *fixture_second_page*) /bin/cat "$HOME/owner-second-page.json" ;;
+            *) /bin/cat "$HOME/owner-pages.json" ;;
+        esac ;;
     *'cli spawn'*)
         [ -z "$PLANGRAPH_OVERFLOW_HOSTS" ] || exit 1
         for arg do
@@ -236,6 +239,11 @@ fn check_interrupted_settlement(recorded: bool) {
 #[test]
 fn a_terminal_run_without_a_supervisor_allows_one_retry() {
     let feeder = trial_feeder();
+    let policy = fs::read_to_string(feeder.at("deploy/feeder/policy.toml")).unwrap();
+    feeder.write(
+        "deploy/feeder/policy.toml",
+        format!("token_budget_per_hour = 1000\nestimate_tokens = 1000\n{policy}"),
+    );
     let id = pending(&feeder);
     let computer = "fixture-remote";
     let mut returned = item();
@@ -319,6 +327,149 @@ fn a_terminal_run_without_a_supervisor_allows_one_retry() {
         fs::read_to_string(feeder.at("spawns")).unwrap(),
         "spawn\nspawn\n"
     );
+}
+
+/// The operator may start a named pick with automatic starts disabled. The stop file wins.
+#[test]
+fn a_named_pick_records_automatic_starts_off_and_respects_the_stop_file() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    feeder.write(
+        ".config/plangraph/feeder-live.toml",
+        "live = false\nstarts_per_hour = 1\nwriters = 1\nprojects = [\"plangraph\"]\n",
+    );
+    fake_launcher(&feeder, "exit 1");
+    feeder.write(".config/plangraph/feeder.off", []);
+    refuses_pick(&feeder, &id, "kill_switch");
+    fs::remove_file(feeder.at(".config/plangraph/feeder.off")).unwrap();
+    assert_eq!(
+        start_pick(&feeder, &id).1["reason"],
+        "pick_launch_outcome_unknown"
+    );
+    assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
+    let start = fs::read_to_string(feeder.at(&format!("{STATE}/starts.jsonl"))).unwrap();
+    let start: Value = serde_json::from_str(start.trim()).unwrap();
+    assert_eq!(start["live_setting_hold"], "setting_off", "{start}");
+}
+
+/// An interrupted preparation is safe to retry both before and after booking the start.
+#[test]
+fn an_interrupted_preparation_dispatches_once() {
+    for (state, booked, prior) in [
+        ("preparing_dispatch", false, false),
+        ("preparing_dispatch", true, false),
+        ("withdrawing_dispatch", true, false),
+        ("preparing_dispatch", false, true),
+    ] {
+        let feeder = trial_feeder();
+        let id = pending(&feeder);
+        let path = pick_path(&id);
+        let mut pick: Value = serde_json::from_slice(&fs::read(feeder.at(&path)).unwrap()).unwrap();
+        pick["state"] = json!(state);
+        pick["attempt"] = if state == "withdrawing_dispatch" {
+            json!(6)
+        } else {
+            json!(4)
+        };
+        pick["start_given_by"] = json!("interrupted-giver");
+        feeder.write(&path, pick.to_string());
+        let limit = if prior { 2 } else { 1 };
+        feeder.write(
+            ".config/plangraph/feeder-live.toml",
+            format!("live = true\ndecision = \"D-1\"\nstarts_per_hour = {limit}\nwriters = 1\nprojects = [\"plangraph\"]\n"),
+        );
+        let journal = format!("{STATE}/starts.jsonl");
+        if booked || prior {
+            let input = fs::read(feeder.at(&format!("{STATE}/runs/{id}/pick-input.json"))).unwrap();
+            let input: Value = serde_json::from_slice(&input).unwrap();
+            let attempt = if prior { 2 } else { 4 };
+            let row = json!({"at":chrono::Utc::now().timestamp(),"event":"start",
+                "status_path":input["card"]["writer_status_path"],"pick_attempt":attempt});
+            feeder.write(&journal, format!("{row}\n"));
+        }
+        fake_launcher(&feeder, "exit 1");
+        owner_page(&feeder, HOST, &[]);
+        for _ in 0..2 {
+            let (_, row) = start_pick(&feeder, &id);
+            assert_eq!(row["reason"], "pick_launch_outcome_unknown", "{row}");
+        }
+        let records = fs::read_to_string(feeder.at(&journal)).unwrap();
+        let events: Vec<Value> = records
+            .lines()
+            .map(|row| serde_json::from_str(row).unwrap())
+            .collect();
+        let events: Vec<_> = events
+            .iter()
+            .map(|row| row["event"].as_str().unwrap())
+            .collect();
+        let expected = match (booked, prior) {
+            (true, _) => vec!["start", "withdrawn", "start"],
+            (false, true) => vec!["start", "start"],
+            (false, false) => vec!["start"],
+        };
+        assert_eq!(events, expected);
+        assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
+        let card: Value =
+            serde_json::from_slice(&fs::read(feeder.at("card-at-spawn")).unwrap()).unwrap();
+        assert_eq!(card["chain_pick"]["start_given_by"], "fixture");
+    }
+}
+
+/// A legacy dispatch with no surviving journal row carries no proof that it was unsent.
+#[test]
+fn a_legacy_dispatch_with_a_missing_booking_remains_uncertain() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    let path = pick_path(&id);
+    let mut pick: Value = serde_json::from_slice(&fs::read(feeder.at(&path)).unwrap()).unwrap();
+    pick["state"] = json!("dispatching");
+    feeder.write(&path, pick.to_string());
+    fake_launcher(&feeder, "exit 1");
+    owner_page(&feeder, HOST, &[]);
+    refuses_pick(&feeder, &id, "pick_launch_outcome_unknown");
+}
+
+/// A partial owner scan must never link a run before checking later pages for conflicts.
+#[test]
+fn conflicting_admissions_on_different_pages_do_not_settle_the_pick() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    fake_launcher(&feeder, "exit 1");
+    assert_eq!(
+        start_pick(&feeder, &id).1["reason"],
+        "pick_launch_outcome_unknown"
+    );
+    let first = owner_row(&feeder, &id, "run-first", HOST);
+    let second = owner_row(&feeder, &id, "run-second", HOST);
+    feeder.write(
+        "owner-pages.json",
+        json!({
+            "local":{"rows":[first],"more":true},"hosts":{},"next_cursor":{"fixture_second_page":1}
+        })
+        .to_string(),
+    );
+    feeder.write(
+        "owner-second-page.json",
+        json!({"local":{"rows":[],"more":false},"hosts":{HOST:{"error":"unavailable"}}})
+            .to_string(),
+    );
+    assert_eq!(
+        start_pick(&feeder, &id).1["reason"],
+        "pick_admission_unavailable"
+    );
+    fs::remove_file(feeder.at("owner-pages.json")).unwrap();
+    feeder.write(
+        "owner-second-page.json",
+        json!({"local":{"rows":[second],"more":false},"hosts":{}}).to_string(),
+    );
+    for _ in 0..2 {
+        let (code, row) = start_pick(&feeder, &id);
+        assert_eq!(code, 2, "{row}");
+        assert_eq!(row["reason"], "pick_admission_conflict", "{row}");
+    }
+    let records = fs::read_to_string(feeder.at(&format!("{STATE}/starts.jsonl"))).unwrap();
+    assert_eq!(records.lines().count(), 1, "{records}");
+    assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
 }
 
 /// A repeat completes an unsent withdrawal before checking the hourly budget.

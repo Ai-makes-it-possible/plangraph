@@ -323,13 +323,6 @@ fn start(
     crate::lane_admit::check_starter(starter)?;
     let claimant = service.principal(Some(deadline.work))?;
     let pick = crate::feeder_pick::RevisionCheck::capture(card, deadline.work)?;
-    if pick.is_some()
-        && card["claimant"]
-            .as_str()
-            .is_some_and(|name| name != claimant)
-    {
-        return Err("the authenticated Keeper login differs from the launch claimant".into());
-    }
     let finish = |grants: &[Grant]| {
         let snapshot = pg_spawnd::lane_keeper::claim_snapshot(deadline.work, pick.is_some())?;
         let revisions = Services::admission_revisions(items, &claimant, grants, &snapshot)?;

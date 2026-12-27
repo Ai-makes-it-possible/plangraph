@@ -3,7 +3,10 @@ use super::{decision_for_pick, Options};
 use crate::feeder::{
     adapters::{Adapters, Env, Keeper, Transport},
     deadline::{check_source, work_deadline, Deadlines},
-    picks::{self, PickAdmission, PickFailure, Saved, REFUSAL_PENDING_OWNER},
+    picks::{
+        self, PickAdmission, PickFailure, Saved, PREPARING_DISPATCH, REFUSAL_PENDING_OWNER,
+        WITHDRAWING_DISPATCH,
+    },
     places, start_record, TICK_DEADLINE_SECS, TICK_LAUNCH_SECS,
 };
 use pg_worker_core::{host_launch::feeder_off, run::chain_record::SUPERVISOR_START_FAILED};
@@ -14,8 +17,15 @@ use std::{
 };
 
 /// Report the admission or refusal of the coordinator's named pick.
-pub(super) fn run(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> i32 {
-    let row = match start(home, env, o, state, id) {
+pub(super) fn run(
+    home: &Path,
+    env: &Env,
+    o: &Options,
+    state: &Path,
+    id: &str,
+    setting_hold: Option<&str>,
+) -> i32 {
+    let row = match start(home, env, o, state, id, setting_hold) {
         Ok(answer) => json!({"decision":"started_pick", "run":answer}),
         Err(reason) => json!({"decision":"refused", "reason":reason, "pick_id":id, "error":true}),
     };
@@ -24,7 +34,22 @@ pub(super) fn run(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -
 }
 
 /// Authorize a waiting pick once, then settle it from its owner's receipts.
-fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<Value, String> {
+fn start(
+    home: &Path,
+    env: &Env,
+    o: &Options,
+    state: &Path,
+    id: &str,
+    setting_hold: Option<&str>,
+) -> Result<Value, String> {
+    let started = Instant::now();
+    let launch = started + Duration::from_secs(TICK_LAUNCH_SECS);
+    let deadlines = Deadlines {
+        work: launch,
+        launch,
+        hard: started + Duration::from_secs(TICK_DEADLINE_SECS),
+    };
+    let _deadline = deadlines.install();
     if !pg_worker_core::run::record::valid_run_id(id) || !state.is_dir() {
         return Err("unknown_pick".into());
     }
@@ -61,7 +86,10 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
         }
         return Ok(answer);
     }
-    if pick.receipt.common.state == "withdrawing" {
+    if matches!(
+        pick.receipt.common.state.as_str(),
+        PREPARING_DISPATCH | WITHDRAWING_DISPATCH | "withdrawing"
+    ) {
         pick.withdraw_unsent(state, (o.clock)())?;
     }
     if pick.receipt.common.state == REFUSAL_PENDING_OWNER {
@@ -87,11 +115,9 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     if !(1..TICK_LAUNCH_SECS).contains(&policy.tick_budget_seconds) {
         return Err("invalid tick_budget_seconds".into());
     }
-    let started = Instant::now();
-    let _deadline = Deadlines {
+    let _work_window = Deadlines {
         work: started + Duration::from_secs(policy.tick_budget_seconds),
-        launch: started + Duration::from_secs(TICK_LAUNCH_SECS),
-        hard: started + Duration::from_secs(TICK_DEADLINE_SECS),
+        ..deadlines
     }
     .install();
 
@@ -122,7 +148,7 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     let at = (o.clock)();
     let status = pick.status_path()?.to_owned();
     pick.begin(state, giver, at, &card["batch_steps"])?;
-    if let Err(error) = start_record::start(
+    start_record::start(
         state,
         at,
         &status,
@@ -130,16 +156,15 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
             "computer": judged["host"],
             "items": card["item_keys"],
             "reason": "authorized trial pick",
+            "pick_attempt": pick.receipt.common.attempt,
             "decision": o.setting.as_ref().map(|setting| setting.decision()),
+            "live_setting_hold": setting_hold,
             "estimate_tokens": policy.estimate_tokens,
         }),
-    ) {
-        pick.defer(state, true, &error)?;
-        return Err(error);
-    }
+    )?;
     card["chain_pick"] = json!(pick.record_for_run(pick.id()));
     card["pick_digest"] = json!(pick.digest());
-    let row = match adapter.launch_pick(home, &card, &pick.input.brief) {
+    let row = match adapter.launch_pick(home, &card, &mut pick) {
         Ok(row) => row,
         Err(PickFailure::Unsent(reason)) => {
             pick.withdraw_unsent(state, (o.clock)())?;
@@ -203,7 +228,7 @@ fn settle_refusal(
 fn settle(state: &Path, pick: &mut Saved, found: PickAdmission, at: i64) -> Result<Value, String> {
     if !found.started {
         let reason = SUPERVISOR_START_FAILED;
-        start_record::result(state, at, pick.status_path()?, Err(reason))?;
+        start_record::verified_unstarted(state, at, pick.status_path()?, &found.run, reason)?;
         pick.defer_unstarted(state, found.run, reason)?;
         return Err(reason.into());
     }

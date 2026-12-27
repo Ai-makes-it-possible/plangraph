@@ -42,6 +42,9 @@ pub struct Policy {
     /// Give the launcher an explicit roster even for a one-item pick.
     #[serde(skip)]
     pub pick_input: bool,
+    /// Only eligible native inputs may consume the trial timer's proposal slots.
+    #[serde(skip)]
+    pub trial_pick: bool,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -76,6 +79,7 @@ impl Default for Policy {
             dry_starts: None,
             one_start: false,
             pick_input: false,
+            trial_pick: false,
         }
     }
 }

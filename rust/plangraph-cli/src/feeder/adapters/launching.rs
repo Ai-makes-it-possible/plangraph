@@ -7,12 +7,13 @@ use crate::feeder::{
     picks::{PickFailure, Saved},
     receipts,
 };
+use pg_worker_core::run::chain_record::{Pick, Receipt};
 use std::fs::OpenOptions;
 use std::path::PathBuf;
 
 enum Start<'a> {
     Live(&'a BTreeMap<String, u64>),
-    Pick(&'a Path),
+    Pick(&'a Path, &'a mut Receipt<Pick>),
 }
 
 pub(super) fn pin_local(cmd: &mut Command, dir: &Path) -> io::Result<()> {
@@ -315,7 +316,7 @@ impl<T: Transport> Adapters<'_, T> {
         &self,
         card: &Value,
         brief: &str,
-        start: Start<'_>,
+        mut start: Start<'_>,
         spawner_ran: &mut bool,
     ) -> io::Result<Value> {
         if deadlines().is_some_and(|d| Instant::now() >= d.launch) {
@@ -329,7 +330,7 @@ impl<T: Transport> Adapters<'_, T> {
         let prompt_path = dir.path().join("brief.md");
         let sent = match start {
             Start::Live(claims) => launch::launch_card(card, claims),
-            Start::Pick(_) => card.clone(),
+            Start::Pick(..) => card.clone(),
         };
         fs::write(&card_path, sent.to_string())
             .map_err(|_| io::Error::other("cannot write card"))?;
@@ -366,11 +367,14 @@ impl<T: Transport> Adapters<'_, T> {
         if let Some(reason) = self.gate.as_ref().and_then(live::Gate::stop_before_spawn) {
             return Err(io::Error::other(receipts::NotSent(reason)));
         }
-        if matches!(start, Start::Pick(home) if pg_worker_core::host_launch::feeder_off(home)) {
-            return Err(io::Error::other(receipts::NotSent("kill_switch".into())));
-        }
-        if matches!(start, Start::Pick(_)) && !self.time_left() {
-            return Err(io::ErrorKind::TimedOut.into());
+        if let Start::Pick(home, receipt) = &mut start {
+            if pg_worker_core::host_launch::feeder_off(home) {
+                return Err(io::Error::other(receipts::NotSent("kill_switch".into())));
+            }
+            if !self.time_left() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            Saved::seal_dispatch(&self.state, receipt).map_err(io::Error::other)?;
         }
         let window = deadlines().map(|d| (d.launch, d.launch));
         let receipt = capture_until(cmd.stdin(Stdio::null()), window, spawner_ran, true, |out| {
@@ -410,19 +414,24 @@ impl<T: Transport> Adapters<'_, T> {
         &self,
         home: &Path,
         card: &Value,
-        brief: &str,
+        pick: &mut Saved,
     ) -> Result<Value, PickFailure> {
         let mut sent = false;
-        self.launch(card, brief, Start::Pick(home), &mut sent)
-            .map_err(|error| {
-                if receipts::definitive(&error) {
-                    PickFailure::Refused(receipts::outcome(&error).1)
-                } else if sent {
-                    PickFailure::Uncertain
-                } else {
-                    PickFailure::Unsent(command_error(error))
-                }
-            })
+        self.launch(
+            card,
+            &pick.input.brief,
+            Start::Pick(home, &mut pick.receipt),
+            &mut sent,
+        )
+        .map_err(|error| {
+            if receipts::definitive(&error) {
+                PickFailure::Refused(receipts::outcome(&error).1)
+            } else if sent {
+                PickFailure::Uncertain
+            } else {
+                PickFailure::Unsent(command_error(error))
+            }
+        })
     }
 
     /// Bind the batch registration pins to the current checkout and the named pick.

@@ -28,16 +28,36 @@ pub(super) fn records(state: &Path) -> Option<Vec<Value>> {
         .collect()
 }
 
-/// The starts of the hour before `now` that were not taken back.
-fn last_hour(rows: &[Value], now: i64) -> Vec<&Value> {
-    let mut starts: Vec<&Value> = Vec::new();
+struct Booking<'a> {
+    start: &'a Value,
+    result: Option<&'a Value>,
+}
+
+/// Match a named withdrawal to its own attempt and a legacy withdrawal to its path.
+fn matches_withdrawal(start: &Value, row: &Value) -> bool {
+    start["status_path"] == row["status_path"]
+        && (row["pick_attempt"].is_null() || start["pick_attempt"] == row["pick_attempt"])
+}
+
+/// The starts of the hour before `now` and the result belonging to each attempt.
+fn last_hour(rows: &[Value], now: i64) -> Vec<Booking<'_>> {
+    let mut starts: Vec<Booking<'_>> = Vec::new();
     for row in rows {
+        let matching = |booking: &Booking<'_>| booking.start["status_path"] == row["status_path"];
         match row["event"].as_str() {
-            Some("start") => starts.push(row),
+            Some("start") => starts.push(Booking {
+                start: row,
+                result: None,
+            }),
+            Some("result") => {
+                if let Some(start) = starts.iter_mut().rev().find(|booking| matching(booking)) {
+                    start.result = Some(row);
+                }
+            }
             Some("withdrawn") => {
                 let taken = starts
                     .iter()
-                    .rposition(|start| start["status_path"] == row["status_path"]);
+                    .rposition(|booking| matches_withdrawal(booking.start, row));
                 if let Some(taken) = taken {
                     starts.remove(taken);
                 }
@@ -45,8 +65,8 @@ fn last_hour(rows: &[Value], now: i64) -> Vec<&Value> {
             _ => {}
         }
     }
-    starts.retain(|row| {
-        row["at"]
+    starts.retain(|booking| {
+        booking.start["at"]
             .as_i64()
             .is_some_and(|at| now.saturating_sub(at) < HOUR)
     });
@@ -58,18 +78,19 @@ pub(super) fn starts_last_hour(rows: &[Value], now: i64) -> usize {
     last_hour(rows, now).len()
 }
 
-/// The estimated tokens of the last hour's starts whose run has not reported its own.
+/// Estimate the last hour's unreported starts, excluding verified unstarted supervisors.
 pub(super) fn outstanding_tokens(rows: &[Value], now: i64, reported: &BTreeSet<String>) -> u64 {
-    let has_reported = |start: &Value| {
-        rows.iter()
-            .filter(|row| row["event"] == "result" && row["status_path"] == start["status_path"])
-            .filter_map(|row| row["run_id"].as_str())
-            .any(|run| reported.contains(run))
-    };
     last_hour(rows, now)
         .into_iter()
-        .filter(|start| !has_reported(start))
-        .filter_map(|row| row["estimate_tokens"].as_u64())
+        .filter(|booking| {
+            !booking.result.is_some_and(|row| {
+                row["supervisor_unstarted"] == true
+                    || row["run_id"]
+                        .as_str()
+                        .is_some_and(|run| reported.contains(run))
+            })
+        })
+        .filter_map(|booking| booking.start["estimate_tokens"].as_u64())
         .fold(0, u64::saturating_add)
 }
 
@@ -97,21 +118,27 @@ fn keep_permitted(state: &Path, leaving: &[Value]) -> std::io::Result<()> {
 /// The caller holds the feeder's tick lock.
 pub(super) fn append(state: &Path, row: Value) -> Result<(), String> {
     let mut rows = records(state).ok_or("start_record_unreadable")?;
-    if row["event"] == "result"
-        && rows
+    if row["event"] == "result" {
+        if let Some(last) = rows
             .iter()
-            .rev()
-            .find(|old| old["status_path"] == row["status_path"])
-            .is_some_and(|old| old["event"] == "result")
-    {
-        return Ok(());
+            .rposition(|old| old["status_path"] == row["status_path"])
+            .filter(|&last| rows[last]["event"] == "result")
+        {
+            if row["supervisor_unstarted"] == true && rows[last]["run_id"].is_null() {
+                // A replay can finish a result written by an older feeder before it saved the receipt.
+                rows[last] = row;
+            } else {
+                return Ok(());
+            }
+            return save(state, rows);
+        }
     }
     if row["event"] == "withdrawn"
         && !rows
             .iter()
             .rev()
             .find(|old| {
-                old["status_path"] == row["status_path"]
+                matches_withdrawal(old, &row)
                     && matches!(old["event"].as_str(), Some("start" | "withdrawn"))
             })
             .is_some_and(|old| old["event"] == "start")
@@ -119,6 +146,11 @@ pub(super) fn append(state: &Path, row: Value) -> Result<(), String> {
         return Ok(());
     }
     rows.push(row);
+    save(state, rows)
+}
+
+/// Atomically replace the journal and retain permissions for starts aging out of it.
+fn save(state: &Path, mut rows: Vec<Value>) -> Result<(), String> {
     let leaving: Vec<Value> = rows.drain(..rows.len().saturating_sub(ROW_CAP)).collect();
     let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
     keep_permitted(state, &leaving)
@@ -142,6 +174,19 @@ pub(super) fn withdraw(state: &Path, at: i64, status: &str) -> Result<(), String
     )
 }
 
+/// Withdraw only the booking made for the prepared pick's attempt.
+pub(super) fn withdraw_pick(
+    state: &Path,
+    at: i64,
+    status: &str,
+    attempt: u64,
+) -> Result<(), String> {
+    append(
+        state,
+        json!({"at":at,"event":"withdrawn","status_path":status,"pick_attempt":attempt}),
+    )
+}
+
 /// Match the estimated start cost to the run owner or record a definitive failure.
 pub(super) fn result(
     state: &Path,
@@ -158,4 +203,19 @@ pub(super) fn result(
         Err(error) => row["error"] = json!(super::backoff::redacted(error)),
     }
     append(state, row)
+}
+
+/// Keep the hourly dispatch record and release its token booking after owner verification.
+pub(super) fn verified_unstarted(
+    state: &Path,
+    at: i64,
+    status: &str,
+    run: &str,
+    error: &str,
+) -> Result<(), String> {
+    append(
+        state,
+        json!({"at":at,"event":"result","status_path":status,"run_id":run,
+        "error":super::backoff::redacted(error),"supervisor_unstarted":true}),
+    )
 }

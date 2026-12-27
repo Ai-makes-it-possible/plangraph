@@ -40,6 +40,69 @@ fn fixture_pick(id: &str, at: i64) -> Saved {
     }
 }
 
+/// A blocked owner query uses the remaining feeder window, even late in a launch.
+#[cfg(unix)]
+#[test]
+fn pick_recovery_respects_the_feeder_hard_deadline() {
+    use super::super::{
+        adapters::{Adapters, Env, Keeper},
+        deadline::Deadlines,
+    };
+    use std::time::{Duration, Instant};
+
+    let root = tempfile::tempdir().unwrap();
+    let query = root.path().join("owner-query");
+    pg_worker_core::executable_test_support::write_executable(
+        &query,
+        b"#!/bin/sh\n/bin/sleep 3\nprintf '{\"local\":{\"rows\":[],\"more\":false},\"hosts\":{}}'\n",
+    );
+    let env = Env::from([("PLANGRAPH_PYTHON".into(), query.to_str().unwrap().into())]);
+    let adapter = Adapters {
+        keeper: Keeper { env: &env },
+        env: &env,
+        repo: root.path().into(),
+        state: root.path().into(),
+        host: String::new(),
+        gate: None,
+    };
+    let now = Instant::now();
+    let _deadline = Deadlines {
+        work: now,
+        launch: now,
+        hard: now + Duration::from_secs(1),
+    }
+    .install();
+    assert_eq!(
+        adapter
+            .recover_pick(&fixture_pick("run-pick", 1_800_000_000))
+            .err()
+            .as_deref(),
+        Some("pick_admission_unavailable"),
+    );
+}
+
+/// Timer publication respects the same waiting-pick lock as an explicit start.
+#[test]
+fn waiting_pick_publication_reports_the_shared_lock_error() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path();
+    fs::create_dir(state.join("waiting-pick.plangraph-lock")).unwrap();
+    let inventory = json!({"items":[]});
+    let snapshot = Prerequisites::read(&inventory).unwrap();
+    assert_eq!(
+        record(
+            state,
+            state,
+            1_800_000_000,
+            &inventory,
+            &snapshot,
+            &json!({})
+        )
+        .unwrap_err(),
+        lock(state).unwrap_err(),
+    );
+}
+
 /// A definitely unsent attempt does not authorize the next start.
 #[test]
 fn retry_has_its_own_authorization() {

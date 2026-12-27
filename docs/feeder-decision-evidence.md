@@ -8,6 +8,10 @@ publishes an atomic 30-minute observation, including a reason code for a failed
 evaluation. Readback makes no Keeper writes and publishes no scheduled
 observation.
 
+A hand-started [trial pick](writer-feeder.md#starting-a-trial-pick) records the
+automatic-start hold on its dispatch row when the setting is off. The stop file
+still refuses the launch.
+
 The [`feeder.shadow` check](operations/oversight-inbox.md#feeder-shadow) compares
 these observations with the writers that run. A feeder writer whose status file is
 on no start row of `feeder/starts.jsonl` raises an urgent finding, and a running

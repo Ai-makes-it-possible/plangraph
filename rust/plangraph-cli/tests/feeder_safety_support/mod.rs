@@ -296,12 +296,12 @@ esac
         );
     }
 
-    /// Use Cargo's CLI binary or a CLI installed in the fixture by a cross-crate test.
+    /// Use the CLI Cargo builds for the plangraph integration tests.
     pub fn command(&self) -> Command {
-        let program = option_env!("CARGO_BIN_EXE_plangraph")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| self.at("bin/plangraph"));
-        self.command_for(program.as_os_str())
+        let Some(program) = option_env!("CARGO_BIN_EXE_plangraph") else {
+            panic!("the CLI integration test requires Cargo's plangraph binary");
+        };
+        self.command_for(program.as_ref())
     }
 
     /// Start a child with fixture-owned state and no inherited runtime configuration.

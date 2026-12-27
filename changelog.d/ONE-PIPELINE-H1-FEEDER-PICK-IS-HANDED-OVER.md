@@ -6,3 +6,4 @@ A forwarded pick can recover its registration through a new placement branch at 
 The forwarding computer verifies the stored dispatch. The receiving computer checks the sender, dispatch ID and exact placement branch against the carried pick. The launcher resolves the base within its deadline before locks and claims and uses the saved values for replay.
 The native supervisor renders a picked writer's report path from the receiving run directory.
 The trial launch uses native batch registration and counts the writer as started once its supervisor takes ownership. Partial forwarded pick cards and picks carrying their own claim epochs are refused.
+Trial proposal slots go to eligible items. Named dispatches log the automatic-start setting, book before the send boundary, and unwind interrupted preparations. Owner recovery checks all pages within the feeder deadline. A verified unstarted supervisor releases its token estimate.

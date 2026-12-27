@@ -266,6 +266,21 @@ fn registration_publishes_the_pick_on_its_owner() {
     assert!(launch.register("run-retry", &changed).is_err());
 }
 
+/// The placed Keeper login owns the new claim, even if the origin card names another login.
+#[test]
+fn a_pick_uses_the_placed_hosts_keeper_login() {
+    let launch = Placed::new();
+    let mut card = launch.card.clone();
+    card["claimant"] = json!("fixture-coordinator");
+    let response = launch.register(RUN, &card).unwrap();
+    assert_eq!(response["registration"][1], true);
+    let page = lifecycle::page(launch.state.path(), 0).unwrap();
+    assert_eq!(
+        page["rows"][0]["chain"]["admission.json"]["claimant"],
+        "fixture-holder"
+    );
+}
+
 /// An edit inside the claim window releases just the epoch obtained by that registration.
 #[test]
 fn changed_revision_after_claim_prevents_registration() {

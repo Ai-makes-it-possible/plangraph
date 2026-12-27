@@ -148,11 +148,17 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
         }
     };
     let state = picks::state_path(home);
-    if o.start_pick.is_some() {
-        o.setting = live::Setting::read(home).ok();
-    }
     if let Some(id) = o.start_pick.as_deref() {
-        return pick_command::run(home, env, &o, &state, id);
+        // This is a hand-started proof. The live setting controls automatic starts.
+        // A named start still obeys feeder_off (kill_switch).
+        let setting_hold = match live::Setting::read(home) {
+            Ok(setting) => {
+                o.setting = Some(setting);
+                None
+            }
+            Err(reason) => Some(reason),
+        };
+        return pick_command::run(home, env, &o, &state, id, setting_hold);
     }
     // The tick's lock comes first, so that every reading of the tick is taken under it.
     let held_lock = (!o.dry).then(|| {

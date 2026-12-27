@@ -77,7 +77,13 @@ pub(super) fn decision_for_pick(
         }
     }
     let parked = inventory.filter(&mut ready, "plangraph");
-    let (admitted, no_spec) = super::with_spec_write_sets(&ready, &o.repo);
+    let (mut admitted, no_spec) = super::with_spec_write_sets(&ready, &o.repo);
+    if picking {
+        admitted["items"]
+            .as_array_mut()
+            .expect("validated items")
+            .retain(|row| picks::eligible_item(&o.repo, &inventory, row).is_some());
+    }
     let mut row = decide(
         home,
         env,

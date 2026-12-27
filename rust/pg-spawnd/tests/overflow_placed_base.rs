@@ -154,23 +154,6 @@ for pins, registered in [({}, False), ({'batch_steps': {}, 'claim_epochs': {'dem
     );
 }
 
-/// The detached supervisor and inline spawn share the adapter's outer admission window.
-#[test]
-fn both_spawn_entry_points_bind_the_outer_batch_deadline() {
-    let cli = include_str!("../../../src/plangraph/spawner/cli.py");
-    let (_, supervisor) = cli.split_once("def _supervise():").unwrap();
-    let (_, inline) = cli.split_once("async def fresh():").unwrap();
-    for route in [supervisor, inline] {
-        assert!(route
-            .split("return ")
-            .next()
-            .unwrap()
-            .contains("await admitted_spawn(service, payload)"));
-    }
-    let admission = include_str!("../../../src/plangraph/spawner/base_fresh.py");
-    assert!(admission.contains("ADMISSION_STARTED.set(time.monotonic())"));
-}
-
 /// Preserve the original SSH budget on ordinary forwarding and hand the batch cutoff to Rust.
 #[test]
 fn only_forwarded_linux_batch_registration_uses_the_caller_cutoff() {

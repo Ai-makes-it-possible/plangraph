@@ -194,6 +194,7 @@ fn decide(
     // A tick decides once, so it starts one batch; a dry one proposes what a real one starts.
     policy.one_start = o.setting.is_some();
     policy.pick_input = o.trial_pick || o.start_pick.is_some();
+    policy.trial_pick = o.trial_pick;
     // A dry decision proposes no more than a real one may still start this hour.
     policy.dry_starts = o
         .setting

@@ -170,6 +170,7 @@ The overflow caller passes the pinned commit and optional transferred ref to
 when configured, then `plangraph` or `pg-spawnd` on PATH. Both commands use the
 same Rust handler for the ref and pinned commit. When neither executable is
 available, admission reports a refusal for that host before trying another.
+Inline spawn and the detached supervisor enforce the same admission window.
 
 Host bootstrap checks cover both Linux systemd scheduling and Windows task
 registration. The Windows watchdog bridge uses the CLI selected by bootstrap,

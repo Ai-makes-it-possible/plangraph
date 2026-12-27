@@ -368,7 +368,8 @@ RAM is usable. An eligible tick prints `would_spawn`. See [feeder decision evide
 
 ### Starting a trial pick
 
-The trial timer keeps one waiting pick for one eligible item. The pick binds
+The trial timer checks item eligibility before assigning a proposal slot and
+keeps one waiting pick for one eligible item. The pick binds
 its Keeper revision and wish to the exact card and brief. The feeder's private
 state keeps the inputs. The timer logs the decision summary. It replaces the
 waiting pick after one hour or when Keeper shows that the item changed or was
@@ -376,18 +377,25 @@ claimed.
 
 `plangraph feed --once --readback` shows the waiting pick's ID, items, wish,
 reason and age. Give the start for that ID with
-`plangraph feed --once --start-pick ID`. The feeder reads Keeper and checks the
-live gates again and records the dispatch against the hourly start limit. A
-dispatch that never reaches the spawner gives back its hourly place before the
-pick returns to waiting. A repeat completes an interrupted withdrawal. The
+`plangraph feed --once --start-pick ID`. The `live = false` setting disables
+automatic starts. A hand-started proof can proceed with that setting off and
+records `live_setting_hold: setting_off` in the start journal. The stop file
+`feeder.off` refuses the start with `kill_switch`.
+
+The feeder reads Keeper and checks the live gates again. It books the dispatch
+against the hourly start limit before recording that the spawner may be called.
+An interrupted preparation can give back its own booking and retry. Once the
+spawner may have been called, the feeder requires an owner receipt. A repeat
+also completes an interrupted withdrawal of a dispatch known to be unsent. The
 spawner receives the named batch and owns placement and
 claims. Its native batch card uses the absolute provider paths from
 `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`. These paths
 identify installed executables on the computer that runs the batch.
 
 Repeat the same command if the launch reply is lost. The feeder checks the
-run-owner lifecycle pages for the pick's admission across the fleet. Once a
-dispatch is in doubt, repeating its ID checks for the existing admission.
+run-owner lifecycle pages across the fleet and settles only after a complete
+scan without conflicting receipts. Recovery uses the remaining feeder deadline.
+Once a dispatch is in doubt, repeating its ID checks for the existing admission.
 The feeder saves a definitive refusal before reading owner pages and reports
 that refusal while the pages are unavailable.
 It records the launch result once per dispatch before settling the pick.
@@ -396,9 +404,10 @@ The placed launcher checks the saved Keeper inputs before and after claiming and
 before publishing the run. The feeder links the run after seeing the owner's
 receipt and evidence that the supervisor took over from the starter. The
 registration's starter PID alone leaves the pick awaiting a start. A terminal owner run that
-never started a supervisor returns a refusal and permits one fresh authorization
-for the same pick when the Keeper status, dependencies, and launch inputs still
-agree with the original selection and the live gates pass.
+never started a supervisor releases its token estimate, returns a refusal and
+permits one fresh authorization for the same pick when the Keeper status,
+dependencies, and launch inputs still agree with the original selection and the
+live gates pass.
 Only document headings delimit the spec's open questions section. Credentials
 in either the Markdown or YAML hold a trial pick.
 

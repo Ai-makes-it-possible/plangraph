@@ -1,6 +1,159 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+/// Both public spawn routes refuse an admission that outlasts the shared window.
+#[cfg(unix)]
+#[test]
+fn both_spawn_entry_points_bind_the_outer_batch_deadline() {
+    use pyo3::{
+        prelude::*,
+        types::{PyCFunction, PyDict, PyList},
+    };
+    use serde_json::{json, Value};
+    use std::{
+        env,
+        process::Command,
+        time::{Duration, Instant},
+    };
+
+    const CHILD: &str = "PG_TEST_SPAWN_DEADLINE_CHILD";
+    if env::var_os(CHILD).is_none() {
+        let status = pg_worker_core::host_command::stream_until(
+            Command::new(env::current_exe().unwrap())
+                .env(CHILD, "1")
+                .args([
+                    "--exact",
+                    "both_spawn_entry_points_bind_the_outer_batch_deadline",
+                    "--nocapture",
+                ]),
+            Instant::now() + Duration::from_secs(15),
+        )
+        .unwrap();
+        assert!(status.success(), "deadline fixture exited with {status}");
+        return;
+    }
+
+    Python::attach(|py| -> PyResult<()> {
+        let python = test_python::command();
+        let source = python
+            .get_envs()
+            .find_map(|(key, value)| (key == "PYTHONPATH").then_some(value).flatten())
+            .unwrap();
+        let source = std::fs::canonicalize(source).unwrap();
+        let sys = py.import("sys")?;
+        sys.getattr("path")?
+            .call_method1("insert", (0, source.to_str().unwrap()))?;
+        let cli = py.import("plangraph.spawner.cli").unwrap_or_else(|error| {
+            panic!(
+                "cannot import the spawner from {}: {error}",
+                source.display()
+            )
+        });
+        let admission = py.import("plangraph.spawner.base_fresh")?;
+        let asyncio = py.import("asyncio")?;
+        let mock = py.import("unittest.mock")?;
+        let patch = mock.getattr("patch")?.getattr("object")?;
+        let io = py.import("io")?;
+        let context = py.import("contextlib")?.getattr("ExitStack")?;
+        let state = tempfile::tempdir().unwrap();
+        let card = json!({"estimate_tokens":1});
+        let payload = json!({"state":state.path(),"card":card,"role":"check"});
+
+        for detached in [false, true] {
+            let patches = context.call0()?;
+            let enter = |patch: Bound<'_, PyAny>| {
+                patches.call_method1("enter_context", (patch,)).map(|_| ())
+            };
+            let outcome = (|| -> PyResult<(i32, String)> {
+                let service = mock.getattr("MagicMock")?.call0()?;
+                service.setattr("tasks", PyDict::new(py))?;
+                service.setattr(
+                    "spawn",
+                    PyCFunction::new_closure(py, None, None, |args, _| {
+                        let py = args.py();
+                        let started = py
+                            .import("plangraph.spawner.base_fresh")?
+                            .getattr("ADMISSION_STARTED")?
+                            .call_method0("get")?;
+                        assert!(!started.is_none(), "spawn ran outside the admission window");
+                        let reply = PyDict::new(py);
+                        reply.set_item("run_id", "run-late")?;
+                        reply.set_item("status", "completed")?;
+                        reply.set_item("exit_code", 0)?;
+                        py.import("asyncio")?
+                            .call_method1("sleep", (0.2, reply))
+                            .map(Bound::unbind)
+                    })?,
+                )?;
+                service.getattr("save_refusal")?.setattr(
+                    "side_effect",
+                    PyCFunction::new_closure(py, None, None, |args, kwargs| {
+                        let reply = PyDict::new(args.py());
+                        reply.set_item("run_id", "run-refused")?;
+                        reply.set_item("status", "failed")?;
+                        reply.set_item("exit_code", 1)?;
+                        reply.set_item("reason", kwargs.unwrap().get_item("reason")?.unwrap())?;
+                        Ok::<_, PyErr>(reply.unbind())
+                    })?,
+                )?;
+                let input = io.getattr("StringIO")?.call1((payload.to_string(),))?;
+                let buffer = io.getattr("StringIO")?.call0()?;
+                let output = mock.getattr("MagicMock")?.call0()?;
+                output.setattr("closed", false)?;
+                output.setattr("write", buffer.getattr("write")?)?;
+                enter(patch.call1((&sys, "stdin", input))?)?;
+                enter(patch.call1((&sys, "stdout", output))?)?;
+                enter(patch.call1((&admission, "ADMISSION_TIMEOUT", 0.01))?)?;
+                // Keep this fixture's nonblocking callbacks on the event loop thread.
+                let local_call = PyCFunction::new_closure(py, None, None, |args, kwargs| {
+                    let result = args
+                        .get_item(0)?
+                        .call(args.get_slice(1, args.len()), kwargs)?;
+                    args.py()
+                        .import("asyncio")?
+                        .call_method1("sleep", (0.0, result))
+                        .map(Bound::unbind)
+                })?;
+                enter(patch.call1((&asyncio, "to_thread", local_call))?)?;
+                enter(patch.call1((
+                    &cli,
+                    "SpawnService",
+                    mock.getattr("Mock")?.call(
+                        (),
+                        Some(&{
+                            let options = PyDict::new(py);
+                            options.set_item("return_value", &service)?;
+                            options
+                        }),
+                    )?,
+                ))?)?;
+                let live_runner = PyCFunction::new_closure(py, None, None, |_, _| true)?;
+                enter(patch.call1((&cli, "live_runner", live_runner))?)?;
+                let card = card.to_string();
+                let argv = if detached {
+                    vec!["--supervise"]
+                } else {
+                    vec!["spawn", "--role", "check", "--card", &card]
+                };
+                let code = cli
+                    .call_method1("main", (PyList::new(py, argv)?,))?
+                    .extract()?;
+                Ok((code, buffer.call_method0("getvalue")?.extract()?))
+            })();
+            patches.call_method0("close")?;
+            let (code, reply) = outcome?;
+            assert_eq!(code, 1, "detached={detached}: {reply}");
+            let reply: Value = serde_json::from_str(reply.trim()).unwrap();
+            assert_eq!(
+                reply["reason"], "base_admission_timeout",
+                "detached={detached}: {reply}"
+            );
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// A failed or timed-out fallback helper refuses the host before starting a writer.
 #[test]
 fn fallback_helper_errors_are_checkout_refusals() {
