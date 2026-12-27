@@ -1,6 +1,7 @@
 //! Render the script that owns one remote worktree and bundle.
 
 use super::super::config::HostRun;
+use super::target_hold::HOLD_FD;
 use super::CLIENT_STREAM_FD;
 
 /// Single-quoted for a POSIX shell.
@@ -132,12 +133,29 @@ if [ -z "$W" ]; then
         s += &format!("W={}\n", work?);
     }
     s += &format!(
-        "PATH=\"{path}$PATH\" plangraph work-root --attach {root} \"$W\" {}\ncreated=1\ncd \"$W\"\nset +e\n",
+        "PATH=\"{path}$PATH\" plangraph work-root --attach {root} \"$W\" {}\ncreated=1\ncd \"$W\"\n",
         sh_quote(plan.git_ref)
     );
     s += &format!("export CARGO_TARGET_DIR={target} PATH=\"{path}$PATH\"\n");
     s += "export PLANGRAPH_CARGO_TARGET_DIR=\"$CARGO_TARGET_DIR\"\n";
-    s += "echo \"host-run HEAD $(git log --oneline -1)\"\nfails=0\nL=$(mktemp)\n";
+    s +=
+        "echo \"host-run HEAD $(git log --oneline -1)\"\nhead=$(git rev-parse HEAD)\nL=$(mktemp)\n";
+    let payload = command_list(cfg, plan);
+    s += &format!(
+        "plangraph host-run --hold-target \"$head\" \"$L\" {CLIENT_STREAM_FD}<&0 <<< {}\n",
+        sh_quote(&payload)
+    );
+    s += "IFS= read -r fails <\"$L\"\ncleanup_host_run || fails=$((fails+1))\ntrap - EXIT\n";
+    s += &format!(
+        "echo \"host-run done commands={} failed=$fails\"\n[ \"$fails\" = 0 ]\n",
+        plan.commands.len()
+    );
+    Ok(s)
+}
+
+/// Render the commands run by the lock-holding shell, leaving the outer shell to clean up Git.
+fn command_list(cfg: &HostRun, plan: &Plan) -> String {
+    let mut s = String::from("L=$1\nfails=0\n");
     let read_output = if plan.full_output {
         "cat".into()
     } else {
@@ -145,16 +163,12 @@ if [ -z "$W" ]; then
     };
     for command in plan.commands {
         s += &format!(
-            "echo {}\nplangraph host-run --build-step {} {} >\"$L\" 2>&1 {CLIENT_STREAM_FD}<&0 </dev/null\nrc=$?\n{read_output} \"$L\"\necho \"== rc=$rc\"\n[ \"$rc\" = 0 ] || fails=$((fails+1))\n",
+            "echo {}\nplangraph host-run --build-step {} {} \"$BASHPID\" >\"$L\" 2>&1 </dev/null\nrc=$?\n{read_output} \"$L\" {HOLD_FD}>&-\necho \"== rc=$rc\"\n[ \"$rc\" = 0 ] || fails=$((fails+1))\n",
             sh_quote(&format!("== {command}")),
             cfg.jobs,
             sh_quote(command),
         );
     }
-    s += "cleanup_host_run || fails=$((fails+1))\ntrap - EXIT\n";
-    s += &format!(
-        "echo \"host-run done commands={} failed=$fails\"\n[ \"$fails\" = 0 ]\n",
-        plan.commands.len()
-    );
-    Ok(s)
+    s += "printf '%s\\n' \"$fails\" >\"$L\"\n";
+    s
 }

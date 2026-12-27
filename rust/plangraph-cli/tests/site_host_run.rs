@@ -46,6 +46,10 @@ fn script_fetches_the_bundle_runs_each_command_and_counts_failures() {
         },
     )
     .unwrap();
+    let payload_fragment = sh_quote(
+        "echo '== cargo test -p x'\nplangraph host-run --build-step 16 'cargo test -p x' \"$BASHPID\" >\"$L\" 2>&1 </dev/null\n",
+    );
+    let echo_fragment = sh_quote("echo '== echo '\\''hi'\\'''\n");
     for needle in [
         "cd '/srv/main'\ngit fetch -q 'origin' 'main'\n",
         "git fetch -q '/tmp/b.bundle' +HEAD:'refs/host-run/wt'\n",
@@ -53,9 +57,10 @@ fn script_fetches_the_bundle_runs_each_command_and_counts_failures() {
         "plangraph work-root --attach '/srv/main' \"$W\" 'refs/host-run/wt'\n",
         "PATH=\"$HOME/.cargo/bin:$PATH\" plangraph work-root --detach '/srv/main' \"$W\"",
         "export CARGO_TARGET_DIR=\"$HOME/.cache/plangraph/cargo-target\" PATH=\"$HOME/.cargo/bin:$PATH\"\n",
-        "echo '== cargo test -p x'\nplangraph host-run --build-step 16 'cargo test -p x' >\"$L\" 2>&1 3<&0 </dev/null\n",
-        "tail -n 45 \"$L\"\n",
-        "echo '== echo '\\''hi'\\'''\n",
+        "plangraph host-run --hold-target \"$head\" \"$L\" 3<&0 <<< ",
+        &payload_fragment[1..payload_fragment.len() - 1],
+        "tail -n 45 \"$L\" 9>&-\n",
+        &echo_fragment[1..echo_fragment.len() - 1],
         "rm -f '/tmp/b.bundle'\n",
         "git -C '/srv/main' update-ref -d 'refs/host-run/wt'\n",
         "echo \"host-run done commands=2 failed=$fails\"\n[ \"$fails\" = 0 ]\n",

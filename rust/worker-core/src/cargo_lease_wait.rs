@@ -31,6 +31,11 @@ pub fn is_spent(failure: &str) -> bool {
     failure.contains(&format!("{SPENT}: cargo lease unavailable"))
 }
 
+/// The common wait message, attributed to the command whose launch is pending.
+pub fn waiting_message(waiter: &str, holder: &str) -> String {
+    format!("{waiter} waits for a Cargo lease: {holder}")
+}
+
 /// Retry `acquire` while it reports `WouldBlock`, for at most `bound`. `waiting` hears the holder
 /// before every retry and ends the wait by returning an error, for a stopped run. No attempt
 /// follows the deadline. The refusal names the holder that was still there, and after a real wait
@@ -38,7 +43,22 @@ pub fn is_spent(failure: &str) -> bool {
 pub fn wait_for_lease<T>(
     target: &Path,
     bound: Duration,
+    acquire: impl FnMut() -> io::Result<T>,
+    waiting: impl FnMut(&str) -> io::Result<()>,
+) -> io::Result<T> {
+    wait_for_lease_describing(
+        bound,
+        acquire,
+        || crate::disk_runtime::lease_holder(target),
+        waiting,
+    )
+}
+
+/// Wait with the same retry and refusal policy when the caller has its own holder details.
+pub fn wait_for_lease_describing<T>(
+    bound: Duration,
     mut acquire: impl FnMut() -> io::Result<T>,
+    mut describe: impl FnMut() -> String,
     mut waiting: impl FnMut(&str) -> io::Result<()>,
 ) -> io::Result<T> {
     let deadline = Instant::now() + bound;
@@ -47,7 +67,7 @@ pub fn wait_for_lease<T>(
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => error,
             outcome => return outcome,
         };
-        let holder = crate::disk_runtime::lease_holder(target);
+        let holder = describe();
         let left = deadline.saturating_duration_since(Instant::now());
         if !left.is_zero() {
             waiting(&holder)?;

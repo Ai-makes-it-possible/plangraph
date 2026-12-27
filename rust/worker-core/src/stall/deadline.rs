@@ -35,7 +35,6 @@ pub fn status_until_with(
 }
 
 /// Preserve the caller's stdio and reap the child group when its owner disappears.
-#[cfg(unix)]
 pub fn status_with_cancel(
     command: &mut Command,
     cancelled: impl Fn() -> bool,

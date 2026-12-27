@@ -114,6 +114,7 @@ ends the wait at once. After the bound the run ends `BLOCKED` with exit 12 and
 `cargo_lease_timeout`, which names the live holder; it is not retried as a
 preparation error. The launch itself takes no lease. The worker releases the writer
 lease before host push preflight and acquires a target lease for the Git push.
+[`host-run`](site-config.md#host-run) uses the same lease wait and refusal format with its own target lock and deadline.
 At terminal exit the worker can remove the target under its lease. A live Cargo
 lock defers removal to the idle-target sweep. Removal also requires process evidence that no
 process still references the target; without that evidence the target stays for the sweep. The [batch writer](../skills/batch-writer/SKILL.md) sets the workflow; the native worker drives its deployed steps in `rust/pg-spawnd/src/native_writer.rs`. The worker reads the writer's status file for each batch item. A turn that commits

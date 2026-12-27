@@ -8,6 +8,7 @@
 use super::config::{expand, SiteConfig};
 
 mod script;
+mod target_hold;
 use pg_worker_core::host_profile::{
     home_form, reserve_drive_cursor, Drive, DriveRole::Build, HostProfile, Selection,
 };
@@ -19,6 +20,7 @@ pub use script::{script, sh_quote, Plan};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+pub(super) use target_hold::hold_target;
 
 const USAGE: &str =
     "usage: plangraph host-run [--host ID] [--run-key KEY] [--full-output] CHECKOUT CMD [CMD...]";
@@ -93,10 +95,14 @@ pub fn run_name(checkout: &Path) -> String {
 }
 
 /// Execute one host-run command with a shared target lease and the pool's CPU budget.
-pub(super) fn build_step(limit: &str, script: &str) -> Result<i32, String> {
+pub(super) fn build_step(limit: &str, script: &str, owner: Option<&str>) -> Result<i32, String> {
     let limit: usize = limit
         .parse()
         .map_err(|_| "host-run build limit is invalid")?;
+    #[cfg(unix)]
+    let owner = owner.map(target_hold::step_owner).transpose()?;
+    #[cfg(not(unix))]
+    let _ = owner;
     let primary = PathBuf::from(
         std::env::var_os("CARGO_TARGET_DIR").ok_or("host-run build target is missing")?,
     );
@@ -116,10 +122,15 @@ pub(super) fn build_step(limit: &str, script: &str) -> Result<i32, String> {
     )
     .map_err(|error| error.to_string())?;
     #[cfg(unix)]
-    if std::env::var_os(CONNECTED).is_some() {
-        return pg_worker_core::stall::status_with_cancel(&mut command, client_disconnected)
+    {
+        let connected = std::env::var_os(CONNECTED).is_some();
+        if connected || owner.is_some() {
+            return pg_worker_core::stall::status_with_cancel(&mut command, || {
+                (connected && client_disconnected()) || owner.is_some_and(target_hold::owner_gone)
+            })
             .map(|status| status.code().unwrap_or(1))
             .map_err(|error| error.to_string());
+        }
     }
     let status = pg_worker_core::stall::spawn_retrying(&mut command)
         .and_then(|mut child| child.wait())
@@ -341,7 +352,11 @@ pub fn run(home: &Path, cfg: &SiteConfig, req: &Request) -> Result<Outcome, Stri
     let mut text = format!(
         "export {CONNECTED}=1; IFS= read -r -d '' body && exec bash /dev/fd/4 4<<<\"$body\"; exit \"$?\"\n"
     );
-    for key in ["CARGO_BUILD_JOBS", "RUST_TEST_THREADS"] {
+    for key in [
+        "CARGO_BUILD_JOBS",
+        "RUST_TEST_THREADS",
+        target_hold::WAIT_ENV,
+    ] {
         if let Ok(value) = std::env::var(key) {
             text += &format!("export {key}={}\n", sh_quote(&value));
         }

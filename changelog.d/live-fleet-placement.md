@@ -10,3 +10,4 @@
 - Use the same local probe command for managed placement and session placement. Give placement tests fixed fixture probes so the test host's load and disk space cannot change admission.
 - Preserve direct activation evidence and journaled telemetry setup across host releases. Verify that an expanded native writer resume uses its saved brief and commits against the admitted roster.
 - Resolve host-run work directories from the destination's own profile and show when the site fallback is used. Measure work and Cargo folders on their containing mounts and refuse paths backed only by the system root.
+- Hold the destination Cargo target through all commands of a host-run. Report the competing commit and start time while waiting, refuse after a bounded wait, and release the hold when the run ends or disconnects.

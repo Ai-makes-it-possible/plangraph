@@ -126,6 +126,10 @@ impl World {
 #[path = "disconnect.rs"]
 mod disconnect;
 
+#[cfg(target_os = "linux")]
+#[path = "target_hold.rs"]
+mod target_hold;
+
 #[test]
 fn an_unpushed_head_travels_as_a_bundle_and_failures_set_the_exit() {
     let w = World::new();

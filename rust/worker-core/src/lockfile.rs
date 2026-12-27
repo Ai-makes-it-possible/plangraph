@@ -32,6 +32,20 @@ pub struct LockGuard {
     file: File,
 }
 
+#[cfg(unix)]
+impl std::os::fd::AsFd for LockGuard {
+    /// Borrow the locked file when transferring the hold across exec.
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        self.file.as_fd()
+    }
+}
+
+/// Confirm that the recorded process still holds this lock when reporting its identity.
+#[cfg(target_os = "linux")]
+pub fn held_by(path: &Path, pid: u32) -> bool {
+    crate::disk_runtime::cargo_lock_holders::held_by(path, pid)
+}
+
 #[cfg(target_os = "linux")]
 impl LockGuard {
     /// Check that this held descriptor belongs to the expected lock anchor.
