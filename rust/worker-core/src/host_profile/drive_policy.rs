@@ -246,7 +246,7 @@ pub fn reserve_drive_cursor(path: &Path) -> io::Result<u64> {
 }
 
 /// Read an atomically published cursor, with a new role starting at the first drive.
-fn read_drive_cursor(path: &Path) -> io::Result<u64> {
+pub fn read_drive_cursor(path: &Path) -> io::Result<u64> {
     match fs::read_to_string(path) {
         Ok(value) => value.trim().parse::<u64>().map_err(io::Error::other),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),

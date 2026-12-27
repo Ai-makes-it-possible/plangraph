@@ -55,34 +55,65 @@ pub fn script(cfg: &HostRun, plan: &Plan) -> Result<String, String> {
     script_with_work_root(cfg, plan, None)
 }
 
-/// Render remote checkout creation using the destination's own work-root resolver.
-pub(super) fn script_with_work_root(
-    cfg: &HostRun,
-    plan: &Plan,
-    project: Option<&str>,
-) -> Result<String, String> {
-    let (remote, branch) = cfg
-        .base
-        .split_once('/')
-        .filter(|(r, b)| !r.is_empty() && !b.is_empty())
-        .ok_or("site config host_run.base must be REMOTE/BRANCH")?;
-    let work = remote_value(
-        "work_dir",
-        &format!("{}/host-run-{}", cfg.work_dir, plan.name),
+/// Set W and source on the destination, preserving the legacy resolver fallback.
+pub(super) fn work_root(cfg: &HostRun, project: &str) -> Result<String, String> {
+    let path = tool_path(cfg)?;
+    let project = sh_quote(project);
+    let work = remote_value("work_dir", &cfg.work_dir);
+    let mut text = format!(
+        r#"source=host-profile
+if W=$(PATH="{path}$PATH" plangraph work-root --host-run {project} 2>&1); then
+    :
+else
+    rc=$?
+    case "$rc:$W" in
+        '2:plangraph work-root: usage: plangraph work-root --project '*) W= ;;
+        *) printf '%s\n' "$W" >&2; exit "$rc" ;;
+    esac
+fi
+if [ -z "$W" ]; then
+"#
     );
-    let target = remote_value("target_dir", &cfg.target_dir)?;
+    match work {
+        Ok(work) => text += &format!("W={work}\nsource=site-config\n"),
+        Err(error) => text += &format!("printf '%s\\n' {} >&2; exit 2\n", sh_quote(&error)),
+    }
+    text += "fi\n";
+    Ok(text)
+}
+
+fn tool_path(cfg: &HostRun) -> Result<String, String> {
     let mut path = String::new();
     for dir in &cfg.path_prepend {
         let quoted = remote_value("path_prepend", dir)?;
         path.push_str(quoted.trim_matches('"'));
         path.push(':');
     }
-    // A profile checkout may start with $HOME, which the host's shell expands.
-    let root = if plan.root.starts_with("$HOME/") {
-        remote_value("checkout", plan.root)?
+    Ok(path)
+}
+
+pub(super) fn checkout_value(root: &str) -> Result<String, String> {
+    if root.starts_with("$HOME/") {
+        remote_value("checkout", root)
     } else {
-        sh_quote(plan.root)
-    };
+        Ok(sh_quote(root))
+    }
+}
+
+/// Render checkout creation at the work root already measured on the destination.
+pub(super) fn script_with_work_root(
+    cfg: &HostRun,
+    plan: &Plan,
+    work_root: Option<(&str, &str)>,
+) -> Result<String, String> {
+    let (remote, branch) = cfg
+        .base
+        .split_once('/')
+        .filter(|(r, b)| !r.is_empty() && !b.is_empty())
+        .ok_or("site config host_run.base must be REMOTE/BRANCH")?;
+    let target = remote_value("target_dir", &cfg.target_dir)?;
+    let path = tool_path(cfg)?;
+    let root = checkout_value(plan.root)?;
     let mut s = String::from("set -e\n");
     s += &format!(
         "cd {root}\ngit fetch -q {} {}\n",
@@ -106,31 +137,18 @@ pub(super) fn script_with_work_root(
         s += &format!("rm -f {}\n", sh_quote(bundle));
     }
     s += "return \"$cleanup_rc\"\n}\nL=\ncreated=0\ntrap cleanup_host_run EXIT\ntrap 'exit 1' PIPE\n";
-    if let Some(project) = project {
-        let project = sh_quote(project);
-        let name = sh_quote(&format!("host-run-{}", plan.name));
-        // An older resolver rejects the new mode with its usage. Other failures must
-        // survive, especially disk admission refusals on a configured destination.
+    if let Some((work, source)) = work_root {
         s += &format!(
-            r#"if W=$(PATH="{path}$PATH" plangraph work-root --host-run {project} 2>&1); then
-    if [ -n "$W" ]; then W="$W"/{name}; echo 'host-run work root source=host-profile'; fi
-else
-    rc=$?
-    case "$rc:$W" in
-        '2:plangraph work-root: usage: plangraph work-root --project '*) W= ;;
-        *) printf '%s\n' "$W" >&2; exit "$rc" ;;
-    esac
-fi
-if [ -z "$W" ]; then
-"#
+            "W={}\necho {}\n",
+            sh_quote(work),
+            sh_quote(&format!("host-run work root source={source}"))
         );
-        match work {
-            Ok(work) => s += &format!("W={work}\necho 'host-run work root source=site-config'\n"),
-            Err(error) => s += &format!("printf '%s\\n' {} >&2; exit 2\n", sh_quote(&error)),
-        }
-        s += "fi\n";
     } else {
-        s += &format!("W={}\n", work?);
+        let work = remote_value(
+            "work_dir",
+            &format!("{}/host-run-{}", cfg.work_dir, plan.name),
+        )?;
+        s += &format!("W={work}\n");
     }
     s += &format!(
         "PATH=\"{path}$PATH\" plangraph work-root --attach {root} \"$W\" {}\ncreated=1\ncd \"$W\"\n",

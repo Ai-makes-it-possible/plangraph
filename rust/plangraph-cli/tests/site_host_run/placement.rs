@@ -66,3 +66,35 @@ fn host_run_pins_an_explicit_host_and_ranks_the_unpinned_fleet() {
     let choice: Value = serde_json::from_str(journal.lines().last().unwrap()).unwrap();
     assert_eq!(choice["decision"]["host"], "far", "{choice}");
 }
+
+#[test]
+fn host_run_refuses_each_full_configured_volume() {
+    for volume in ["work", "target"] {
+        for host in ["here", "far"] {
+            let world = World::new();
+            let root = world.dir.path();
+            for path in ["work", "target"] {
+                fs::create_dir(root.join(path)).unwrap();
+            }
+            pg_worker_core::executable_test_support::write_executable(
+                root.join("bin/df"),
+                format!(
+                    "#!/bin/sh\nfor dir do :; done\ncase \"$dir\" in\n  \"$HOME/{volume}\"|\"$HOME/{volume}/\"*) free=0 ;;\n  *) free=83886080 ;;\nesac\nprintf 'device 100 10 %s 1%% /\\n' \"$free\"\n"
+                ),
+            );
+            let result = world.run(&[
+                "--host",
+                host,
+                world.local().to_str().unwrap(),
+                "echo unexpected",
+            ]);
+            assert!(!result.status.success(), "{host}/{volume}: {result:?}");
+            let disk = if volume == "work" { "work" } else { "cargo" };
+            assert!(
+                String::from_utf8_lossy(&result.stderr).contains(&format!("{disk} disk")),
+                "{host}/{volume}: {result:?}"
+            );
+            assert_eq!(fs::read_dir(root.join("work")).unwrap().count(), 0);
+        }
+    }
+}

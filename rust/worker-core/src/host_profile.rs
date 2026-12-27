@@ -7,7 +7,9 @@ mod limits;
 pub use limits::PlacementLimits;
 pub(crate) mod drive_policy;
 mod environment;
-pub use drive_policy::{reserve_drive_cursor, Selection, BUILD_POLICY, WORKTREE_POLICY};
+pub use drive_policy::{
+    read_drive_cursor, reserve_drive_cursor, Selection, BUILD_POLICY, WORKTREE_POLICY,
+};
 pub(crate) use environment::expand_home;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

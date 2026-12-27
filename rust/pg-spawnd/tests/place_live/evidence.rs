@@ -1,5 +1,42 @@
 use super::*;
 
+#[test]
+fn forwarded_session_refuses_missing_registry() {
+    let fleet = Fleet::new(&[]);
+    let root = fleet.root.path();
+    fs::remove_file(root.join("config/plangraph/hosts.json")).unwrap();
+    let policy = root.join("policy.json");
+    fs::write(
+        &policy,
+        r#"{"hosts":[{"name":"origin","memory_floor_gib":0}]}"#,
+    )
+    .unwrap();
+    let prompt = root.join("prompt");
+    fs::write(&prompt, "Fixture prompt").unwrap();
+    let mcp = root.join("mcp.json");
+    fs::write(&mcp, "{}").unwrap();
+    let result = fleet
+        .command(&["session", "review"])
+        .arg(root)
+        .args(["sonnet", "high"])
+        .arg(prompt)
+        .arg("--dry-run")
+        .arg("--mcp")
+        .arg(mcp)
+        .env("FLEET_LOCAL_HOST", "origin")
+        .env("FLEET_FORWARDED", "1")
+        .env("FLEET_HOST_POLICY", policy)
+        .env_remove("FLEET_HOST_REGISTRY")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("host registry is required for forwarded placement"),
+        "{result:?}"
+    );
+}
+
 /// A pinned checkout can be measured even without a configured worktree mount list.
 #[test]
 fn probe_measures_the_pinned_checkout_filesystem() {
@@ -256,7 +293,13 @@ esac
         } else {
             &repo
         };
-        let card = json!({"repo":source, "title":subject}).to_string();
+        let via_overflow = subject == "overflow checkout";
+        let card = if via_overflow {
+            json!({"title":subject})
+        } else {
+            json!({"repo":source, "title":subject})
+        }
+        .to_string();
         let fixture = fleet.command(&[]);
         let mut command = super::test_python::command();
         super::test_python::copy_command_env(&fixture, &mut command);
@@ -264,14 +307,32 @@ esac
             command.env("PLANGRAPH_PLACED_HOST", "origin");
         }
         command
-            .current_dir(&repo)
+            .current_dir(if via_overflow { &extra } else { &repo })
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .env("PLANGRAPH_SUPERVISOR_SCOPE", "0")
             .env("PLANGRAPH_DISK_FLOOR_GB", "0")
             .env("PLANGRAPH_ADMISSION_WAIT_S", "0")
             .args(["-c", SPAWN_FIXTURE, "--state"])
-            .arg(root)
-            .args([
+            .arg(root);
+        if via_overflow {
+            let card_path = root.join("card.json");
+            let prompt = root.join("prompt.txt");
+            fs::write(&card_path, &card).unwrap();
+            fs::write(&prompt, "fixture").unwrap();
+            command.env("FIXTURE_OVERFLOW", "1").args([
+                "spawn",
+                "--repo",
+                repo.to_str().unwrap(),
+                "--card",
+                card_path.to_str().unwrap(),
+                "--prompt",
+                prompt.to_str().unwrap(),
+                "--role",
+                "check",
+                "--json",
+            ]);
+        } else {
+            command.args([
                 "spawn",
                 "--json",
                 "--card",
@@ -281,9 +342,9 @@ esac
                 "--leg",
                 "fixture-leg",
                 "fixture",
-            ])
-            .output()
-            .unwrap()
+            ]);
+        }
+        command.output().unwrap()
     };
 
     let refused = spawn(48.0, "full");
@@ -354,7 +415,7 @@ esac
     assert_eq!(fs::read_to_string(root.join("starts")).unwrap(), "worker\n");
 
     fleet.host("backup", 0.0, 0, 0, Some(80 << 30));
-    fs::write(fail_staging, "").unwrap();
+    fs::write(&fail_staging, "").unwrap();
     let retried = spawn(0.0, "retry");
     assert!(retried.status.success(), "{retried:?}");
     let record: Value = serde_json::from_slice(&retried.stdout).unwrap();
@@ -363,15 +424,22 @@ esac
         fs::read_to_string(root.join("starts")).unwrap(),
         "worker\nbackup\n"
     );
+    fs::remove_file(fail_staging).unwrap();
+    fleet.host("backup", 48.0, 0, 0, Some(80 << 30));
+    let checkout = spawn(0.0, "overflow checkout");
+    assert!(checkout.status.success(), "{checkout:?}");
+    let checkout: Value = serde_json::from_slice(&checkout.stdout).unwrap();
+    assert_eq!(checkout["host"], "worker", "{checkout}");
     assert!(!ledger.exists());
 }
 
 const SPAWN_FIXTURE: &str = r#"
 import asyncio
 import faulthandler
+import os
 faulthandler.dump_traceback_later(15, exit=True)
 from unittest.mock import patch
-from plangraph.spawner import cli, host_ready, seat_spawn
+from plangraph.spawner import cli, host_ready, overflow, seat_spawn
 
 async def local_start(*args, **kwargs):
     return dict(run_id='run-local', status='completed', role='review', host='origin', exit_code=0)
@@ -383,5 +451,5 @@ with patch.object(cli, 'live_runner', return_value=True), \
      patch.object(asyncio, 'to_thread', call_inline), \
      patch.object(host_ready, 'local_disk_admission', return_value=(None, None)), \
      patch.object(seat_spawn, 'fresh_spawn', local_start):
-    raise SystemExit(cli.main())
+    raise SystemExit(overflow.main() if os.environ.get('FIXTURE_OVERFLOW') else cli.main())
 "#;

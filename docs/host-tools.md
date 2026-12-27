@@ -830,7 +830,9 @@ free space without advancing the round-robin cursor. Native starts prepare the
 checkout parent on the selected mount without choosing another drive.
 
 Host-run uses `plangraph work-root --host-run PROJECT` to prepare the checkout
-parent from the destination's profile. `--attach REPO PATH REV` and
+parent from the destination's profile. Admission measures the filesystems that
+hold this parent and the effective Cargo target, including site-config fallbacks.
+`--attach REPO PATH REV` and
 `--detach REPO PATH` take the repository lock and update the work-copy registry.
 `--copies` lists registered work copies, `--usage` reports measured bytes and
 copy counts by host and project, and `--reconcile` updates the current host's

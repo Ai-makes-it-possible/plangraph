@@ -21,21 +21,12 @@ struct Request {
     role: String,
     local: Option<String>,
     local_refusal: Option<String>,
-    remotes: Routes,
+    remotes: Adapter,
     checkout: Option<PathBuf>,
     preview: bool,
     card: Value,
     remote_first: bool,
     local_memory: (u64, u64),
-}
-
-type Refusals = BTreeMap<String, Option<String>>;
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Routes {
-    Refusals(Refusals),
-    SeatAdapter(Adapter),
 }
 
 #[derive(Deserialize)]
@@ -67,30 +58,22 @@ impl Adapter {
             Some(_) => None,
         }
     }
-}
 
-impl Routes {
     /// Keep launch refusals ahead of fresh leg evidence when offering a remote again.
-    fn refusals(&self) -> Refusals {
-        let adapter = match self {
-            Self::Refusals(refusals) => return refusals.clone(),
-            Self::SeatAdapter(adapter) => adapter,
-        };
+    fn refusals(&self) -> BTreeMap<String, Option<String>> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0.0, |elapsed| elapsed.as_secs_f64());
-        adapter
-            .rows
+        self.rows
             .iter()
             .map(|(host, row)| {
                 let refusal = row["dispatch_refusal"]
                     .as_str()
                     .filter(|reason| !reason.is_empty())
                     .map(str::to_owned)
-                    .or_else(|| adapter.held.get(host).cloned())
+                    .or_else(|| self.held.get(host).cloned())
                     .or_else(|| {
-                        adapter
-                            .leg
+                        self.leg
                             .as_deref()
                             .and_then(|leg| unserved_leg(row, leg, now))
                     });
@@ -172,14 +155,11 @@ pub(super) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
         Err(error) => json!({"host": null, "reason": format!("placement_unavailable: {error}"),
             "free_mb": null}),
     };
-    let Routes::SeatAdapter(adapter) = &request.remotes else {
-        return print_json(out, &result);
-    };
     let target = result["host"]
         .as_str()
         .filter(|host| Some(*host) != request.local.as_deref());
     let mut reason = result["reason"].as_str().unwrap_or_default().to_owned();
-    if target.is_none() && adapter.private_checkout {
+    if target.is_none() && request.remotes.private_checkout {
         reason.push_str("; explicit cwd cannot be placed: repository is not public");
     }
     let decision = json!({"host": target, "reason": reason});
@@ -190,18 +170,17 @@ pub(super) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
 
 /// Generic cached readiness does not override local admission and live probes.
 fn local_refusal(request: &Request) -> Option<&str> {
-    match (&request.remotes, request.local_refusal.as_deref()) {
-        (
-            Routes::SeatAdapter(adapter),
-            Some(
-                "local readiness failed"
-                | "local readiness stale"
-                | "local readiness missing or malformed",
-            ),
+    let adapter = &request.remotes;
+    match request.local_refusal.as_deref() {
+        Some(
+            "local readiness failed"
+            | "local readiness stale"
+            | "local readiness missing or malformed"
+            | "no_writer_place",
         ) => adapter
             .disk_refusal
             .as_deref()
-            .filter(|reason| !reason.is_empty())
+            .filter(|reason| !reason.is_empty() && *reason != "no_writer_place")
             .or_else(|| {
                 if request.remote_first {
                     adapter.local_health_refusal()
@@ -209,7 +188,7 @@ fn local_refusal(request: &Request) -> Option<&str> {
                     None
                 }
             }),
-        (_, refusal) => refusal,
+        refusal => refusal,
     }
 }
 
@@ -267,6 +246,10 @@ fn choose(
         }
     }
     let fleet = live::Fleet::new(state, registry, &candidates);
+    let fleet = match request.checkout.as_deref() {
+        Some(checkout) => fleet.with_checkout(checkout),
+        None => fleet,
+    };
     let mut input = fleet
         .read(|id| live::local_probe(id, request.checkout.as_deref(), registry_path))
         .map_err(|e| e.to_string())?
@@ -305,7 +288,13 @@ fn choose(
     let mut choice = if request.preview {
         ledger::preview(state, &mut input)
     } else {
-        live::observe(state, &mut input)
+        let observation =
+            if std::env::var("PLANGRAPH_PLACED_HOST").as_deref() == Ok(local.id.as_str()) {
+                live::Observation::TargetRecheck
+            } else {
+                live::Observation::Start
+            };
+        live::observe(state, &mut input, observation)
     }
     .map_err(|e| e.to_string())?;
     choice.refusals.extend(denied);

@@ -94,12 +94,36 @@ pub fn commit(
 }
 
 /// Record a start decision for a launcher that owns its existing dispatch and retry.
-pub fn observe(state: &Path, request: &mut Request) -> io::Result<Choice> {
-    let mut line = evidence(request, &crate::run::record::new_run_id());
+pub fn observe(
+    state: &Path,
+    request: &mut Request,
+    observation: Observation,
+) -> io::Result<Choice> {
     let choice = ledger::preview(state, request)?;
-    line["decision"] = serde_json::to_value(&choice)?;
-    publish_choice(state, None, &line);
+    record_observation(state, request, &choice, observation)?;
     Ok(choice)
+}
+
+/// Publish a choice that the launcher already checked against the ledger.
+pub fn record_observation(
+    state: &Path,
+    request: &Request,
+    choice: &Choice,
+    observation: Observation,
+) -> io::Result<()> {
+    let mut line = evidence(request, &crate::run::record::new_run_id());
+    line["decision"] = serde_json::to_value(choice)?;
+    if matches!(observation, Observation::TargetRecheck) {
+        line["target_recheck"] = Value::Bool(true);
+    }
+    publish_choice(state, None, &line);
+    Ok(())
+}
+
+/// A destination recheck keeps its evidence without counting another start.
+pub enum Observation {
+    Start,
+    TargetRecheck,
 }
 
 /// Record a start that failed before a complete placement decision could be written.

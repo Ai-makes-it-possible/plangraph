@@ -275,7 +275,7 @@ def admit(service, options, *, card=None, preview=False):
     state = getattr(service, 'state', None)
     live_registry = role is not None and state is not None and config.get('registry', config == {'hosts': {}, 'public_repos': []}) and os.path.lexists(registry_path := overflow.config_dir() / 'hosts.json')
     local_host = overflow.host_config(registry, local)
-    places = overflow.live_native_writers(dict(profile=(local_writer_profile := dict(overflow.native_writer_profile(registry, local), orchestration_only=orchestration_only)), card=card, places=overflow.local_writer_places(local_writer_profile)), 'limit') if native else None
+    places = overflow.live_native_writers(dict(profile=(local_writer_profile := dict(overflow.native_writer_profile(registry, local), orchestration_only=orchestration_only)), card=card, places=overflow.local_writer_places(local_writer_profile)), 'limit') if native and not live_registry else None
     remote_required = native and orchestration_only and places == 0
     placed = bool(local) and os.environ.get('PLANGRAPH_PLACED_HOST') == local
     local_repository_review = (role == 'review' and (card or {}).get('repository_review_required') is True
@@ -329,7 +329,7 @@ def admit(service, options, *, card=None, preview=False):
         options.pop('_cargo_build', None)
         if remote_required:
             return None, 'no_ready_host: local host is orchestration-only'
-        if refusal := writer_place_refusal():
+        if not live_registry and (refusal := writer_place_refusal()):
             return None, refusal
         if declared_bundle:
             return None, 'declared review bundle needs a registered remote worker'

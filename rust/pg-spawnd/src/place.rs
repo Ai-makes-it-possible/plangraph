@@ -14,7 +14,7 @@ mod live;
 mod seat;
 pub(crate) use live::enrich_probe;
 
-const USAGE: &str = "usage: pg-spawnd place --json --readings FILE [--log FILE]\n       pg-spawnd place --live --class writer|reviewer|research|session --hosts a,b,c --run-id RUN [--log FILE]\n       pg-spawnd place --refresh";
+const USAGE: &str = "usage: pg-spawnd place --json --readings FILE [--log FILE]\n       pg-spawnd place --live --class writer|reviewer|research|session --hosts a,b,c --run-id RUN [--log FILE]\n       pg-spawnd place --live --seat STATE REGISTRY\n       pg-spawnd place --refresh";
 const ROUTE_LOG_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Replay placement from a supplied snapshot. This form never reads host state or reserves a slot.

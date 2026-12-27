@@ -140,6 +140,9 @@ impl Placement {
             )?.name());
         }
         let Some(registry_path) = registry_path else {
+            if is_forwarded {
+                return Err("host registry is required for forwarded placement".into());
+            }
             let host = self.named(explicit.unwrap_or(&self.local))?;
             if !self.local(&host) {
                 return Err("host registry is required for forwarded placement".into());
@@ -178,7 +181,7 @@ impl Placement {
             if let Some(name) = explicit {
                 let host = self.named(name)?;
                 if host.last_resort() {
-                    let other = self.select(&registry, registry_path, class, None, cwd, false);
+                    let other = self.select(&registry, registry_path, class, None, cwd, None);
                     if let Ok(other) = other {
                         if !other.last_resort() {
                             let role = &request.args.role;
@@ -195,7 +198,11 @@ impl Placement {
             class,
             explicit,
             cwd,
-            !request.args.dry,
+            (!request.args.dry).then_some(if is_forwarded {
+                live::Observation::TargetRecheck
+            } else {
+                live::Observation::Start
+            }),
         )
     }
 
@@ -226,7 +233,7 @@ impl Placement {
         class: RunClass,
         explicit: Option<&str>,
         cwd: &Path,
-        report: bool,
+        observation: Option<live::Observation>,
     ) -> Result<Host, String> {
         let pool = self.pool(explicit)?;
         let mut candidates = Vec::new();
@@ -272,8 +279,8 @@ impl Placement {
             .read(|id| live::local_probe(id, Some(cwd), registry_path))
             .map_err(|error| format!("placement_unavailable: {error}"))?;
         let mut request = readings.request(class);
-        let choice = if report {
-            live::observe(&state, &mut request)
+        let choice = if let Some(observation) = observation {
+            live::observe(&state, &mut request, observation)
         } else {
             admission::ledger::preview(&state, &mut request)
         }

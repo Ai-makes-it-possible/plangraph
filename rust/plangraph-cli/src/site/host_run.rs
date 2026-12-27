@@ -10,17 +10,16 @@ use super::config::{expand, SiteConfig};
 mod placement;
 mod script;
 mod target_hold;
-use pg_worker_core::host_profile::{
-    home_form, reserve_drive_cursor, Drive, DriveRole::Build, HostProfile, Selection,
-};
+use pg_worker_core::host_profile::home_form;
 use pg_worker_core::hosts::{HostEntry, Transport};
 use pg_worker_core::run::record::new_run_id;
 use pg_worker_core::{cargo_cache, cargo_pool, host_command};
 use script::script_with_work_root;
 pub use script::{script, sh_quote, Plan};
-use std::io::Write;
+use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 pub(super) use target_hold::hold_target;
 
 const USAGE: &str =
@@ -217,25 +216,34 @@ fn feed(mut command: Command, input: &[u8], end: InputEnd) -> Result<i32, String
 /// GiB free on `path` of the host, measured there; `None` when the path is absent or unreadable.
 fn remote_free_gb(prefix: &[String], path: &str) -> Option<u64> {
     let drive = script::remote_value("drive", &home_form(path)).ok()?;
-    let script = format!("df -Pk -- {drive} 2>/dev/null | tail -n 1\n");
-    let mut child = command(prefix, &["bash", "-s"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    child.stdin.take()?.write_all(script.as_bytes()).ok()?;
-    let out = child.wait_with_output().ok()?;
-    let line = String::from_utf8_lossy(&out.stdout);
-    let kib: u64 = line.split_whitespace().nth(3)?.parse().ok()?;
-    Some(kib >> 20)
+    let line = remote_read(
+        prefix,
+        &format!("df -Pk -- {drive} 2>/dev/null | tail -n 1"),
+    )
+    .ok()?;
+    placement::df_free_bytes(&line).map(|bytes| bytes >> 30)
 }
 
-/// Reserve the next round-robin index for a drive role on this host.
-fn next_cursor(home: &Path, host: &str, role: &str) -> Result<u64, String> {
-    let dir = crate::paths::state(home).join("host-profile-cursor");
-    let file = dir.join(format!("{host}-{role}"));
-    reserve_drive_cursor(&file).map_err(|error| format!("{host} {role} drive cursor: {error}"))
+/// Read a bounded shell result from the same route that runs the checkout.
+fn remote_read(prefix: &[String], script: &str) -> Result<String, String> {
+    // The SSH route to WSL passes its arguments through the Windows shell.
+    let mut input = tempfile::tempfile().map_err(|error| error.to_string())?;
+    writeln!(input, "{script}").map_err(|error| error.to_string())?;
+    input.rewind().map_err(|error| error.to_string())?;
+    let output = host_command::capture_with_environment(
+        command(prefix, &["bash", "-s"]).stdin(input),
+        Duration::from_secs(10),
+    )
+    .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        return Err(if error.trim().is_empty() {
+            format!("host-run volume probe exited with {}", output.status)
+        } else {
+            error.trim().to_owned()
+        });
+    }
+    String::from_utf8(output.stdout).map_err(|error| error.to_string())
 }
 
 pub struct Outcome {
@@ -249,62 +257,34 @@ pub struct Outcome {
 pub fn run(home: &Path, cfg: &SiteConfig, req: &Request) -> Result<Outcome, String> {
     let registry_path = expand(home, &cfg.paths.hosts);
     let registry = pg_worker_core::admission::live::registry_at(&registry_path, home)?;
-    let host = placement::choose(
-        &registry,
-        &registry_path,
-        req.host.as_deref().or(cfg.host_run.host.as_deref()),
-        &cfg.host_run.repo,
-    )?;
-    let profile = super::host_profile::load_for_host(home, cfg, &host.id)?;
-    // The checkout holds the local checkout's history: the profile's checkout of the repository
-    // its origin names, else the registry's one repository.
     let origin = git(&req.checkout, &["remote", "get-url", "origin"])
         .ok()
         .filter(|out| out.status.success())
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned());
-    let profiled = profile
-        .as_ref()
-        .zip(origin.as_deref())
-        .and_then(|(p, origin)| p.checkout_for_origin(origin))
-        .map(|(_, path)| path.to_owned());
-    let root = match profiled {
-        Some(path) => path,
-        None => host
-            .repo(&cfg.host_run.repo)
-            .ok_or_else(|| {
-                format!(
-                    "host {} has no repo {} in the registry",
-                    host.id, cfg.host_run.repo
-                )
-            })?
-            .root
-            .clone(),
-    };
-    let prefix = route(host)?;
-    let root = home_form(&root);
-    let project = origin
-        .as_deref()
-        .and_then(HostProfile::repo_of_origin)
-        .unwrap_or(&cfg.host_run.repo);
-    let mut effective = cfg.host_run.clone();
-    if let Some(profile) = &profile {
-        if let Some(bin) = profile.python_bin() {
-            effective.path_prepend.insert(0, home_form(&bin));
-        }
-        if !profile.drives_for(Build).is_empty() {
-            let cursor = if profile.rule(Build) == Selection::RoundRobin {
-                next_cursor(home, &host.id, Build.name())?
-            } else {
-                0
-            };
-            let free = |drive: &Drive| remote_free_gb(&prefix, &drive.path);
-            let drive = profile
-                .pick(Build, cursor, &free)
-                .ok_or_else(|| format!("host profile: no build drive with room on {}", host.id))?;
-            let path = home_form(&drive.path);
-            effective.target_dir = format!("{}/plangraph/cargo-target", path.trim_end_matches('/'));
-        }
-    }
+    let run_id = new_run_id();
+    let label = req
+        .run_key
+        .clone()
+        .unwrap_or_else(|| run_name(&req.checkout));
+    let name = format!("{label}-{run_id}");
+    let destination = placement::choose(
+        home,
+        cfg,
+        req,
+        &registry,
+        &registry_path,
+        origin.as_deref(),
+        &name,
+    )?;
+    let placement::Destination {
+        host,
+        prefix,
+        root,
+        effective,
+        work,
+        source,
+        ..
+    } = destination;
     let head = git(&req.checkout, &["rev-parse", "HEAD"])?;
     if !head.status.success() {
         return Err("checkout has no HEAD commit".into());
@@ -316,12 +296,6 @@ pub fn run(home: &Path, cfg: &SiteConfig, req: &Request) -> Result<Outcome, Stri
     )?
     .status
     .success();
-    let run_id = new_run_id();
-    let label = req
-        .run_key
-        .clone()
-        .unwrap_or_else(|| run_name(&req.checkout));
-    let name = format!("{label}-{run_id}");
     let git_ref = format!("refs/host-run/{run_id}");
     let bundle_path = format!("/tmp/plangraph-host-run-{run_id}.bundle");
     if !on_base {
@@ -371,7 +345,7 @@ pub fn run(home: &Path, cfg: &SiteConfig, req: &Request) -> Result<Outcome, Stri
             commands: &req.commands,
             full_output: req.full_output,
         },
-        Some(project),
+        Some((&work, &source)),
     )?;
     if text.contains('\0') {
         return Err("host-run script contains a NUL byte".into());

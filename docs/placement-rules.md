@@ -29,7 +29,9 @@ workers are full or unavailable. A full fleet returns the per-host reasons to
 the writer queue. A repository build review requires a registered worker with
 room on both the work and Cargo volumes. Its dry run reports the selected host.
 The legacy local limits apply when the registry is absent.
-Healthy, fresh targets are ranked by available RAM above their floor, then name.
+Within each placement tier, the live chooser ranks healthy, fresh targets by RAM
+headroom, lower load per core, and higher work-disk headroom. Lower release lag,
+the chooser's candidate order, and host name break remaining ties.
 The overflow routing file supplies `hosts`, the `public_repos` allowlist and
 the orchestration thresholds below; legacy local limit overrides are ignored. A repository absent from the allowlist
 queues without copying. Repository identity is the Git common directory, so a

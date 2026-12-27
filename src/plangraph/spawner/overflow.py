@@ -1070,8 +1070,7 @@ def main(argv=None):
     try:
         registry = registry_caps()
         config = placement_config(registry, args.role)
-        if config.get('registry') or placement_policy(registry, config)[1]:
-            return cli.main([*local, Path(args.prompt).read_text(), *options])
+        if config.get('registry') or placement_policy(registry, config)[1]: return cli.main([*local[:-1], json.dumps({**card, 'repo': str(Path(args.repo).resolve())}) if config.get('registry') and args.role in ('check', 'implement') and not (args.cwd or (card := cli._card(local[-1])).get('cwd') or card.get('repo') or (card.get('diff_ref') or {}).get('repo')) else local[-1], Path(args.prompt).read_text(), *options])
         role_mb, floor_mb = local_limits(registry, args.role)
         _, memory = local_resources(args.state) if args.state is not None else local_resources()
         from .host_ready import local_disk_admission
