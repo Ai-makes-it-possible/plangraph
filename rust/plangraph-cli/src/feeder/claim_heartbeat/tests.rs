@@ -80,24 +80,18 @@ fn claim_heartbeat_renews_a_respawned_fleet_claim_for_the_original_run() {
         "claude",
         "#!/bin/sh\nprintf '%s' '[{\"sessionId\":\"live\",\"state\":\"working\"}]'\n",
     );
-    for (role, batch_admitted) in [
-        ("writer", false),
-        ("implement", false),
-        ("fix", false),
-        ("repair", true),
-    ] {
+    for role in ["writer", "repair"] {
         let mut keeper = Fake::new(vec![claim("demo:A", 1, "plan-order", LEASE)]);
         keeper.role = "spawner";
         let mut proof = Proof::default();
-        let mut replacement = run_row("run-replacement", "demo:A", "running");
+        let mut replacement = run_row("run-replacement", "fixture-label", "running");
         replacement["run_kind"] = json!("fleet-session");
         replacement["role"] = json!(role);
-        replacement["item_keys"] = json!(["demo:A"]);
         replacement["keeper_owned_epochs"] = json!({"demo:A":1});
         replacement["keeper_claim_run_id"] = json!("run-original");
         std::fs::write(
             sessions.join("replacement.json"),
-            json!({"name":role,"session_name":format!("{role}-0001"),"host":"fixture","batch_admitted":batch_admitted,
+            json!({"name":role,"session_name":format!("{role}-0001"),"host":"fixture","batch_admitted":true,
                 "session_id":"live","run_id":"run-replacement"})
             .to_string(),
         )
@@ -133,7 +127,7 @@ fn claim_heartbeat_renews_spawner_claims_with_the_owning_run() {
     ] {
         let mut row = run_row(id, key, "running");
         row["keeper_owned_epochs"][key] = json!(epoch);
-        add_runs(vec![row], &mut proof);
+        add_runs(vec![row], &mut proof, true);
     }
     let (report, code) = tick(&keeper, proof, &allowed(), now());
     assert_eq!(code, 0, "{report}");

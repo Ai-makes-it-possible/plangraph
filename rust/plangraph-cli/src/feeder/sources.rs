@@ -58,7 +58,7 @@ pub(super) fn non_writer_host(home: &Path, name: &str, policy: &Policy) -> Resul
                 .is_some_and(|roles| !roles.iter().any(|role| role == "implement"))
     }))
 }
-/// Read writer identity from admitted membership, with a fallback for older producers.
+// Older run producers stored the identity only in the launch card.
 pub(super) fn read_runs(data: &Value) -> Result<Vec<Run>, String> {
     let rows = data.get("runs").ok_or("ps missing runs")?;
     let mut runs: Vec<Run> =
@@ -80,19 +80,10 @@ pub(super) fn read_runs(data: &Value) -> Result<Vec<Run>, String> {
             run.item_keys =
                 serde_json::from_value(row["card"]["item_keys"].clone()).unwrap_or_default();
         }
-        let admitted = lanes::has_fleet_admission(row);
-        if admitted {
-            run.role = "implement".into();
-        }
         if lanes::is_fleet_row(row) && row["lane_card"] != true {
             // Registration can reach ps before fleet-launch publishes its session record.
             let card = std::mem::take(&mut run.item_key);
-            let card_keys = if admitted {
-                Vec::new()
-            } else {
-                lanes::item_keys(&card)
-            };
-            let keys = card_keys
+            let keys = lanes::item_keys(&card)
                 .into_iter()
                 .map(str::to_owned)
                 .chain(std::mem::take(&mut run.item_keys));

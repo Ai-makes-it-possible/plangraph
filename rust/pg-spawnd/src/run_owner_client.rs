@@ -1,6 +1,5 @@
 //! Refresh dispatcher mirrors from the admitting route's bounded lifecycle transport.
 use pg_worker_core::run::{
-    lifecycle::fleet_batch_keys,
     record::{is_terminal_status, valid_run_id},
     review_signal::is_origin_copy,
 };
@@ -119,10 +118,6 @@ impl Owner {
             });
             for key in METADATA {
                 metadata[*key] = row[*key].clone();
-            }
-            if let Some(keys) = fleet_batch_keys(row) {
-                metadata["batch_admitted"] = json!(true);
-                metadata["item_keys"] = json!(keys);
             }
             if let Some(error) = row["error"].as_str().filter(|error| error.len() <= 2048) {
                 metadata["error"] = json!(error);
@@ -313,39 +308,6 @@ pub(crate) fn settled(row: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// An owner-only run carries its whole admitted scope through the journal listing.
-    #[test]
-    fn owner_only_fleet_batch_lists_all_admitted_members() {
-        use pg_worker_core::run::lifecycle;
-
-        let state = tempfile::tempdir().unwrap();
-        let keys = json!(["plangraph:ONE", "plangraph:TWO", "plangraph:THREE"]);
-        let record = json!({"run_id":"run-batch", "status":"running", "role":"implement",
-            "run_kind":"fleet-session", "admitted_base":"fixture-base",
-            "item_key":keys[0], "item_keys":keys});
-        let path = state.path().join("runs/run-batch/record.json");
-        lifecycle::publish(state.path(), &path, &record).unwrap();
-        let mut owner = Owner::default();
-        let page = lifecycle::page(state.path(), 0).unwrap();
-        assert_eq!(
-            owner.apply(&page, |seq| panic!("bad row {seq}")),
-            Some(false)
-        );
-        let host = "fixture-owner".to_owned();
-        let view = View {
-            snapshot: Snapshot {
-                hosts: BTreeMap::from([(host.clone(), owner)]),
-                ..Snapshot::default()
-            },
-            known: BTreeSet::from([host.clone()]),
-            current: BTreeSet::from([host]),
-        };
-        let rows = view.fleet();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["item_keys"], keys);
-        assert_eq!(rows[0]["batch_admitted"], true);
-    }
 
     #[test]
     /// A bad row cannot prevent later rows or the page cursor from advancing.

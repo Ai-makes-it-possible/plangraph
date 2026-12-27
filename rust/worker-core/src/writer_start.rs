@@ -50,16 +50,7 @@ pub fn keep_built(record: &mut Value) {
 
 /// Identify writer records, including legacy records without an explicit role.
 pub fn is_writer_record(role: &str, run_kind: &str) -> bool {
-    run_kind != "affected-tests" && (role.is_empty() || writer_role(role).is_some())
-}
-
-/// Return the canonical run role for a named writer role.
-pub fn writer_role(role: &str) -> Option<&'static str> {
-    match role {
-        "writer" | "implement" => Some("implement"),
-        "fix" => Some("fix"),
-        _ => None,
-    }
+    run_kind != "affected-tests" && matches!(role, "" | "implement" | "writer" | "fix")
 }
 
 /// What a run record says of its build: `None` when it adds nothing to a drive's demand (no

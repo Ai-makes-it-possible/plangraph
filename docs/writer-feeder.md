@@ -114,11 +114,9 @@ Deploy this compatibility fix on every queried host. Host-health diagnostic rows
 without a run ID are not running writers and do not block selection; actual
 anonymous writers consume their host slot. Remote scope uses observed run records;
 unreachable-host diagnostics do not prove a writer exists.
-Fleet-launch writers also consume a slot on their host. An admitted batch holds
-every item in its stored `item_keys` and resolves each member's file scope. The
-feeder uses card labels and session role names for launches without batch
-admission. It matches launcher records to spawner rows by run ID and counts each
-run once. A recent working job record, an active Claude
+Fleet-launch writers also consume a slot on their host and hold every plangraph
+item key on their card. The feeder matches launcher records to spawner rows by
+run ID and counts each run once. A recent working job record, an active Claude
 roster entry or a live PID establishes liveness for sessions absent from ps. On
 Linux, the kernel can confirm a PID even when the feeder's procfs hides its entry.
 The feeder also recognizes its own PID as live.

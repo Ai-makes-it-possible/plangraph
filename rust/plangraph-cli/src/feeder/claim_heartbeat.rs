@@ -44,7 +44,7 @@ struct Proof {
 }
 
 struct RunProof {
-    run: Run,
+    legacy_run: Option<Run>,
     owned_epochs: BTreeMap<String, u64>,
     claim_run_id: Option<String>,
 }
@@ -67,17 +67,21 @@ fn listed_runs(listing: Result<Value, String>, proof: &mut Proof) {
         matches!(row["status"].as_str(), Some("running" | "queued"))
             && row["stale"] != true
             && !is_origin_copy(row)
-            && (!lanes::is_fleet_row(row)
-                || row["pid"].is_u64()
-                || row["run_id"]
-                    .as_str()
-                    .is_some_and(|id| proof.live_fleet.contains(id)))
     });
-    add_runs(rows, proof);
+    let (legacy, mut admitted): (Vec<_>, Vec<_>) = rows
+        .into_iter()
+        .partition(|row| !lanes::is_fleet_row(row) || row["pid"].is_u64());
+    admitted.retain(|row| {
+        row["run_id"]
+            .as_str()
+            .is_some_and(|id| proof.live_fleet.contains(id))
+    });
+    add_runs(legacy, proof, true);
+    add_runs(admitted, proof, false);
 }
 
 /// Pair each live run with the epochs its launcher acquired.
-fn add_runs(rows: Vec<Value>, proof: &mut Proof) {
+fn add_runs(rows: Vec<Value>, proof: &mut Proof, legacy: bool) {
     match read_runs(&json!({ "runs": rows })) {
         Ok(runs) => proof
             .runs
@@ -92,7 +96,7 @@ fn add_runs(rows: Vec<Value>, proof: &mut Proof) {
                 .filter(|id| pg_worker_core::run::record::valid_run_id(id))
                 .map(str::to_owned);
                 RunProof {
-                    run,
+                    legacy_run: legacy.then_some(run),
                     owned_epochs,
                     claim_run_id,
                 }
@@ -104,7 +108,7 @@ fn add_runs(rows: Vec<Value>, proof: &mut Proof) {
 /// The hand writer sessions of this host with a live process, roster entry or fresh job state.
 fn hand_runs(home: &Path, env: &Env, proof: &mut Proof) {
     let roster_failed = std::cell::Cell::new(false);
-    let rows = lanes::live_lane_runs(&lanes::Evidence {
+    let evidence = lanes::Evidence {
         sessions: &lanes::sessions_dir(home, env),
         jobs: &lanes::jobs_dir(home, env),
         now: std::time::SystemTime::now(),
@@ -116,7 +120,13 @@ fn hand_runs(home: &Path, env: &Env, proof: &mut Proof) {
         },
         pid_alive: &lanes::pid_alive,
         state_fresh: STATE_PROOF,
-    });
+    };
+    let rows = lanes::live_lane_runs_with_admission(
+        &evidence,
+        Some(&mut |id| {
+            proof.live_fleet.insert(id.to_owned());
+        }),
+    );
     if roster_failed.get() {
         proof.problems.push("session roster unavailable".into());
     }
@@ -124,7 +134,7 @@ fn hand_runs(home: &Path, env: &Env, proof: &mut Proof) {
         rows.iter()
             .filter_map(|row| row["run_id"].as_str().map(str::to_owned)),
     );
-    add_runs(rows, proof);
+    add_runs(rows, proof, true);
 }
 
 struct Claim {
@@ -282,11 +292,19 @@ fn tick(
 
 /// Find proof of the live epoch for a spawner login, or ordinary liveness for a legacy login.
 fn renewal_run<'a>(runs: &'a [RunProof], claim: &Claim, spawner: bool) -> Option<Option<&'a str>> {
-    let mut holders = runs.iter().filter(|entry| entry.run.holds(&claim.key));
     if !spawner {
-        return holders.next().map(|_| None);
+        return runs
+            .iter()
+            .any(|entry| {
+                entry
+                    .legacy_run
+                    .as_ref()
+                    .is_some_and(|run| run.holds(&claim.key))
+            })
+            .then_some(None);
     }
-    let mut bound = holders
+    let mut bound = runs
+        .iter()
         .filter(|entry| entry.owned_epochs.get(&claim.key) == Some(&claim.epoch))
         .filter_map(|entry| entry.claim_run_id.as_deref());
     let owner = bound.next()?;

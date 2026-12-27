@@ -77,12 +77,6 @@ impl Registered {
         self.record["admitted_base"].is_string()
     }
 
-    /// The exact batch members published with this run's registration.
-    pub(crate) fn admitted_item_keys(&self) -> Option<&Value> {
-        self.is_admitted_batch()
-            .then_some(&self.record["item_keys"])
-    }
-
     pub fn child(&mut self, pid: u32) -> io::Result<()> {
         self.save("external_child", process_identity(pid))
     }

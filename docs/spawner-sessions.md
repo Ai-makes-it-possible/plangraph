@@ -154,8 +154,6 @@ Each checked setting must appear once. Interactive roster entries require a live
 process identity before they can block a replacement session.
 Fleet launches also save the effective denied tools and appended system prompt
 in the launch record for the findings-resume wrapper.
-An admitted batch registers as `implement` and publishes its admitted `item_keys`
-in both the spawner run and the numbered session record.
 If a background launch acknowledges a short job ID and session resolution fails,
 the launcher records that ID and asks Claude to stop the job.
 

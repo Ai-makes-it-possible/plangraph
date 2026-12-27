@@ -55,8 +55,6 @@ expose reasons.
 The shared roster merger gives the owning host's observation priority when
 several rows carry the same run ID. The mirror can supply missing batch
 metadata. Process and host measurements come from the owning observation.
-An owner-only fleet batch listing carries its admitted `item_keys` so another
-host can account for the full writer scope from that listing.
 
 ## Owner projection
 

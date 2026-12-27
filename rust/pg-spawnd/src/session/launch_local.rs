@@ -275,15 +275,7 @@ pub(super) fn local(
         eprintln!("fleet-launch: fallback ledger unavailable; not starting");
         return Ok(2);
     }
-    let mut lifecycle = external_run::register(
-        external_run::spawner_state()?,
-        args,
-        &admission.fields["card"],
-        &name,
-        host,
-        &admitted,
-        &run_id,
-    )?;
+    let mut lifecycle = external_run::register(args, admission, &name, host, &admitted, &run_id)?;
     let launched_ms = storage::epoch_millis();
     if let Some(pin) = &pin {
         pin.revalidate()?;

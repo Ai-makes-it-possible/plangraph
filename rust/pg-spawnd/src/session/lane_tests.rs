@@ -2,56 +2,6 @@ use super::{external_run, tests::launch_git};
 use serde_json::{json, Value};
 use std::path::Path;
 
-/// The stored batch admission determines whether the listed session holds a writer place.
-#[test]
-fn admitted_fleet_launch_uses_one_writer_place_for_reader_suffixes() {
-    use super::arguments::Arguments;
-    use pg_worker_core::run::record::{counts_against_writer_cap, new_run_id, run_dir};
-
-    for suffix in ["review", "research"] {
-        for batch in [false, true] {
-            let state = tempfile::tempdir().unwrap();
-            let name = format!("fixture-{suffix}-0001");
-            let args = Arguments::parse(
-                [name.as_str(), "work", "model", "effort", "prompt"]
-                    .map(str::to_owned)
-                    .into(),
-            )
-            .unwrap();
-            let id = new_run_id();
-            let admitted = if batch {
-                json!({"admitted_base":"fixture-base","item_keys":["demo:ONE","demo:TWO"]})
-            } else {
-                json!({})
-            };
-            let run = external_run::register(
-                state.path().to_owned(),
-                &args,
-                &json!("demo:LABEL"),
-                &name,
-                "fixture",
-                &admitted,
-                &id,
-            )
-            .unwrap();
-            assert_eq!(run.is_admitted_batch(), batch);
-            assert_eq!(
-                run.admitted_item_keys(),
-                batch.then_some(&admitted["item_keys"])
-            );
-            let path = run_dir(state.path(), &id).unwrap().join("record.json");
-            let row = crate::record_file::read_json(&path).unwrap();
-            assert_eq!(row["run_id"], id);
-            assert_eq!(row["role"], if batch { "implement" } else { suffix });
-            assert_eq!(counts_against_writer_cap(&row), batch);
-            if batch {
-                assert_eq!(row["item_key"], "demo:ONE");
-                assert_eq!(row["item_keys"], admitted["item_keys"]);
-            }
-        }
-    }
-}
-
 #[test]
 fn writer_brief_checks_host_lanes_and_requires_an_explicit_keeper_lane_override() {
     let fixture = tempfile::tempdir().unwrap();

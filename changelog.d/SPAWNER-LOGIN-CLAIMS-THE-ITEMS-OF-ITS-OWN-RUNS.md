@@ -1,4 +1,3 @@
 - Spawner logins can claim items in Keeper with their run ID. Keeper records the run at the claim epoch and requires it for renewal and release.
 - Keeper audits and refuses other item and lease writes on launch-owned claims. Fleet respawns keep the original claim binding, and launch-owned returns use the configured Keeper or spawner interpreter.
-- Keeper keeps the run-bound write fence after a reopen and settles barred completion journal deliveries on the first refusal. The feeder recognizes all fleet writer roles when renewing inherited claims.
-- An admitted fleet batch holds every stored item and consumes one writer place, regardless of its card label, session name, or presence in the spawner listing.
+- Keeper keeps the run-bound write fence after a reopen and settles barred completion journal deliveries on the first refusal.

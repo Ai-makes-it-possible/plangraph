@@ -5,7 +5,6 @@
 use super::deadline::{check_source, source_deadline, SourceExpired};
 use super::{Env, Value};
 use pg_worker_core::host_command;
-use pg_worker_core::writer_start::writer_role;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -101,26 +100,10 @@ pub(super) fn pid_alive(_: u64) -> bool {
     false
 }
 
-/// The item scope of a launcher session comes from its admission or its legacy card label.
-fn session_item_keys(record: &Value) -> Option<Vec<&str>> {
-    if record["batch_admitted"] == true {
-        return record["item_keys"]
-            .as_array()?
-            .iter()
-            .map(Value::as_str)
-            .collect();
-    }
-    record["card"].as_str().map(item_keys)
-}
-
-/// The writer session's known item scope and whether it came from batch admission.
-pub(super) struct LaneCard {
-    keys: Vec<String>,
-    admitted: bool,
-}
-
-/// Index each writer session's item scope by its registered spawner run ID.
-pub(super) fn lane_cards(sessions: &Path) -> BTreeMap<String, LaneCard> {
+/// The plan item keys each launcher record names, by the spawner run id the launcher registered
+/// for the session. The spawner's own row holds the whole card as one `item_key` string; these
+/// keys replace it.
+pub(super) fn lane_cards(sessions: &Path) -> BTreeMap<String, Vec<String>> {
     let Ok(entries) = fs::read_dir(sessions) else {
         return BTreeMap::new();
     };
@@ -128,72 +111,30 @@ pub(super) fn lane_cards(sessions: &Path) -> BTreeMap<String, LaneCard> {
         .flatten()
         .filter_map(|e| fs::read_to_string(e.path()).ok())
         .filter_map(|t| serde_json::from_str::<Value>(&t).ok())
-        .filter(is_writer_session)
+        .filter(|r| r["name"].as_str() == Some("writer"))
         .filter_map(|r| {
             let id = r["run_id"].as_str().filter(|id| !id.is_empty())?;
-            let admitted = r["batch_admitted"] == true;
-            let keys = session_item_keys(&r).or_else(|| admitted.then(Vec::new))?;
-            let keys = keys.into_iter().map(str::to_owned).collect();
-            Some((id.to_owned(), LaneCard { keys, admitted }))
+            let keys = item_keys(r["card"].as_str()?);
+            Some((id.to_owned(), keys.into_iter().map(str::to_owned).collect()))
         })
         .collect()
 }
 
-/// Use the launcher's writer roles and its typed batch admission flag.
-fn is_writer_session(record: &Value) -> bool {
-    record["batch_admitted"] == true
-        || record["name"]
-            .as_str()
-            .and_then(|role| role.rsplit('-').next())
-            .and_then(writer_role)
-            .is_some()
-}
-
-/// Carry admitted scope onto listed runs and resolve older lane labels.
-pub(super) fn mark_lane_cards(data: &mut Value, cards: &BTreeMap<String, LaneCard>) {
+/// The spawner lists a launched session as one run whose `item_key` is the whole card string.
+/// Replace it with the keys the launcher record parsed from that card, and mark the row as a
+/// lane card so each key resolves on its own (a key that left the ready list never fails a tick).
+pub(super) fn mark_lane_cards(data: &mut Value, cards: &BTreeMap<String, Vec<String>>) {
     for row in data["runs"].as_array_mut().into_iter().flatten() {
-        let Some(card) = row["run_id"].as_str().and_then(|id| cards.get(id)) else {
+        let Some(keys) = row["run_id"].as_str().and_then(|id| cards.get(id)) else {
             continue;
         };
-        if card.admitted {
-            let mut seen = BTreeSet::new();
-            let keys = row["item_keys"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .chain(card.keys.iter().map(String::as_str))
-                .filter(|key| seen.insert(*key));
-            row["item_keys"] = json!(keys.collect::<Vec<_>>());
-            row["batch_admitted"] = json!(true);
-            row["role"] = json!("implement");
-            row["lane_card"] = json!(false);
-            continue;
-        }
-        if has_fleet_admission(row)
-            || is_fleet_row(row)
-                && row["item_keys"]
-                    .as_array()
-                    .is_some_and(|keys| !keys.is_empty())
-        {
-            continue;
-        }
-        row["item_key"] = json!(card.keys.first().map_or("", String::as_str));
-        row["item_keys"] = json!(card.keys.iter().skip(1).collect::<Vec<_>>());
+        row["item_key"] = json!(keys.first().map_or("", String::as_str));
+        row["item_keys"] = json!(keys.iter().skip(1).collect::<Vec<_>>());
         row["lane_card"] = json!(true);
     }
 }
-
-/// Identify a registered fleet batch or an admission carried by its compact projection.
-pub(super) fn has_fleet_admission(row: &Value) -> bool {
-    row["batch_admitted"] == true || is_fleet_row(row) && row["admitted_base"].is_string()
-}
-
-/// Identify a fleet session row across the supported listing formats.
 pub(super) fn is_fleet_row(row: &Value) -> bool {
-    row["run_kind"] == "fleet-session"
-        || row["card"]["run_kind"] == "fleet-session"
-        || row["batch_admitted"] == true
+    row["run_kind"] == "fleet-session" || row["card"]["run_kind"] == "fleet-session"
 }
 
 /// Where the lane evidence comes from; the roster and pid probes are injected for tests.
@@ -212,6 +153,14 @@ pub(super) struct Evidence<'a> {
 /// A fresh working job file, a live roster entry or a live PID is sufficient evidence.
 /// The spawner run ID is the same when both sources list the session.
 pub(super) fn live_lane_runs(ev: &Evidence) -> Vec<Value> {
+    live_lane_runs_with_admission(ev, None)
+}
+
+/// Observe live admitted sessions by run ID for lease renewal.
+pub(super) fn live_lane_runs_with_admission(
+    ev: &Evidence,
+    mut admitted_live: Option<&mut dyn FnMut(&str)>,
+) -> Vec<Value> {
     let Ok(entries) = fs::read_dir(ev.sessions) else {
         return vec![];
     };
@@ -239,7 +188,9 @@ pub(super) fn live_lane_runs(ev: &Evidence) -> Vec<Value> {
             .as_str()
             .filter(|id| !id.is_empty())
             .map_or_else(|| format!("{LANE_RUN_PREFIX}{name}"), str::to_owned);
-        if !is_writer_session(&record) || seen.contains(&id) {
+        let writer = record["name"] == "writer";
+        let observe_admission = admitted_live.is_some() && record["batch_admitted"] == true;
+        if !(writer || observe_admission) || seen.contains(&id) {
             continue;
         }
         let job = record["job_id"]
@@ -279,7 +230,13 @@ pub(super) fn live_lane_runs(ev: &Evidence) -> Vec<Value> {
         if !live {
             continue;
         }
-        let keys = session_item_keys(&record).unwrap_or_default();
+        if let Some(observe) = admitted_live.as_mut().filter(|_| observe_admission) {
+            observe(&id);
+        }
+        if !writer {
+            continue;
+        }
+        let keys = record["card"].as_str().map(item_keys).unwrap_or_default();
         seen.insert(id.clone());
         rows.push(json!({
             "run_id": id, "host": host, "status": "running",

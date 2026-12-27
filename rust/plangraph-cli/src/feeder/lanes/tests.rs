@@ -279,7 +279,7 @@ fn lane_cards_map_the_launcher_run_id_to_the_parsed_keys() {
     );
     let cards = lane_cards(d.path());
     assert_eq!(cards.len(), 1);
-    assert_eq!(cards["run-1"].keys, ["plangraph:A", "plangraph:B"]);
+    assert_eq!(cards["run-1"], ["plangraph:A", "plangraph:B"]);
 }
 
 #[test]
