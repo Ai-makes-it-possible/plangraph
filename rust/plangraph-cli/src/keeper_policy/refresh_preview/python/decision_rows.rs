@@ -92,7 +92,7 @@ fn all_projects(
 }
 
 /// Split project cells using the delimiters of historical decision rows.
-fn names(cell: &str) -> impl Iterator<Item = &str> {
+pub(super) fn names(cell: &str) -> impl Iterator<Item = &str> {
     cell.split(|ch: char| ch.is_whitespace() || [',', '+', '/'].contains(&ch))
         .filter(|name| !name.is_empty())
 }
@@ -193,7 +193,15 @@ unsafe extern "C" fn append(config: Raw, args: Raw) -> Raw {
                 );
             }
             if (!router || !projects.is_empty()) && !visible(&row.project, &projects) {
-                return refused(py, "forbidden", "not scoped to every requested project");
+                return refused(
+                    py,
+                    "forbidden",
+                    if router {
+                        "The principal must have access to every requested project."
+                    } else {
+                        "Only the router may record decisions outside the writer's project scope."
+                    },
+                );
             }
             authority::append(py, conn, row, &actor, router, &projects)
         })
@@ -240,8 +248,33 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
             let full = role != "l1" || all_projects(py, &config, &conn, &projects)?;
             let mut result = json!({"source":source(py,&config)?, "import_id":position.import_id,
             "seq":position.seq, "withheld":0, "partial":!full});
+            let router_ref = handler.method("_one", &[&query, &py.text("router_decision")?])?;
+            if router_ref.truth()? {
+                let reference = py.decode(&router_ref)?;
+                result["router_decision"] =
+                    json!(full && protected_decision(py, &conn, &position, &reference)?);
+                return Ok(Some(py.arguments(&[
+                    &py.json(&result)?,
+                    &py.module("builtins")?.attr("False")?,
+                ])?));
+            }
             let head_only = handler.method("_one", &[&query, &py.text("head")?])?;
             let since_seq = handler.method("_one", &[&query, &py.text("since")?])?;
+            if full
+                && handler
+                    .method("_one", &[&query, &py.text("router_gos")?])?
+                    .truth()?
+            {
+                let gos: Vec<String> = select(
+                    py,
+                    &conn,
+                    "SELECT COALESCE(json_agg('D-' || d.id),'[]')::text
+                    FROM decision_rows d JOIN principals p ON p.name=d.recorded_by
+                    WHERE d.seq<=? AND d.kind='go' AND p.role='router'",
+                    &[&py.int(position.seq)?],
+                )?;
+                result["router_gos"] = json!(gos);
+            }
             if head_only.truth()? {
                 let (commit, imported_through): (Option<String>, i64) = select(
                     py,
@@ -326,4 +359,35 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         })();
         store::recover_loss(py, &conn, result)
     })
+}
+
+/// A live gate that uses bare decision IDs needs a protected or router-authored row.
+fn protected_decision(
+    py: &Python,
+    conn: &Object<'_>,
+    at: &store::Head,
+    reference: &str,
+) -> Result<bool> {
+    let Some(id) = reference
+        .strip_prefix("D-")
+        .and_then(|digits| digits.parse::<i64>().ok())
+    else {
+        return Ok(false);
+    };
+    let log = document(py, conn, at)?;
+    if crate::decision_ledger::is_retired(&crate::decision_ledger::retired_ids(&log), reference) {
+        return Ok(false);
+    }
+    let adapter = py.module("plangraph.keeper.evidence_decisions")?;
+    let rows: std::collections::BTreeMap<String, Vec<String>> = adapter
+        .method("parse_rows", &[&py.text(&log)?])?
+        .decode_json()?;
+    let Some([line]) = rows.get(&format!("D-{id}")).map(Vec::as_slice) else {
+        return Ok(false);
+    };
+    if line.split('|').nth(1).map(str::trim) != Some(reference) {
+        return Ok(false);
+    }
+    Ok(store::provenance(py, conn, id, line)?
+        .is_none_or(|(kind, router)| router || kind == "carried"))
 }

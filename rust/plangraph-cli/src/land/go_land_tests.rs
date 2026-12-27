@@ -17,14 +17,18 @@ fn keeper_migration_go_matches_only_the_batch_head_and_project() {
     let foreign = approval(2, "other", 45, &batch_head);
     let wrong_head = approval(3, "name", 45, &evidence.head);
     let wrong = train + &foreign + &wrong_head;
-    let select =
-        |text: &str| super::go_land::ledger_migration_row(text, &evidence, 45, &batch_head);
+    let router_gos = [1, 2, 3, 4, 5, 7].map(|id| format!("D-{id}")).into();
+    let select = |text: &str| {
+        super::go_land::ledger_migration_row(text, &router_gos, &evidence, 45, &batch_head)
+    };
     assert!(select(&wrong)
         .unwrap_err()
         .contains("bound to the batch PR and head"));
     let batch = approval(4, "name", 45, &batch_head);
+    let old_l1 = approval(8, "name", 45, &batch_head);
+    assert!(select(&old_l1).is_err());
     assert_eq!(
-        select(&format!("{wrong}{batch}")).unwrap(),
+        select(&format!("{wrong}{batch}{old_l1}")).unwrap(),
         batch.trim_end()
     );
     assert!(
@@ -158,9 +162,9 @@ fn keeper_migration_ignores_the_supplied_go_file() {
     with_replies(
         dir.path(),
         &[(
-            "GET /v1/decision_document",
+            "GET /v1/decision_document?router_gos=1",
             json!({
-                "source":"keeper", "withheld":0, "partial":false, "document":""
+                "source":"keeper", "withheld":0, "partial":false, "document":"", "router_gos":[]
             }),
         )],
         |env| {

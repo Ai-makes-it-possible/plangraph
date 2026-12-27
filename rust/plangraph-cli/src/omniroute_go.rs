@@ -156,16 +156,14 @@ fn verify(args: &[String]) -> Result<String, String> {
         let environment = crate::env::configured_process()?;
         let home = decision_ledger::home(&environment);
         if decision_ledger::source(&home, &environment)? == Source::Keeper {
-            let text = decision_ledger::read_document(&home, &environment)?;
-            if text.lines().any(|line| {
-                line.split('|')
-                    .nth(1)
-                    .is_some_and(|id| id.trim() == reference)
-            }) {
+            let (client, profile) = decision_ledger::login(&home, &environment)?;
+            let proof =
+                decision_ledger::read(&client, &format!("?router_decision={reference}"), profile)?;
+            if proof["router_decision"] == true {
                 return Ok("GO-VERIFIED".into());
             }
             return Err(format!(
-                "{tool}: Keeper decision document has no {reference}"
+                "{tool}: Keeper has no active router or protected-log decision {reference}"
             ));
         }
     }

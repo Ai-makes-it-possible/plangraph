@@ -26,8 +26,10 @@ fn latest_native_schema_requires_its_migration_line() {
         g(repo, &["rev-parse", "HEAD"])
     };
     let base = revision("");
+    let indented = revision("    pub const LATEST: u32 = 99;\n");
     let head = revision("pub const LATEST: u32 = 31;\n");
     assert_eq!(at(repo, &base, &python), Ok(30));
+    assert_eq!(at(repo, &indented, &python), Ok(30));
     assert_eq!(rise(repo, &base, &head, &python), Ok(Some(31)));
     assert!(refused(&fx, &base, &head, "")
         .unwrap_err()

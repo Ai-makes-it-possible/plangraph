@@ -176,6 +176,39 @@ pub(in crate::keeper_policy::refresh_preview) fn head(
     )
 }
 
+/// Resolve the authenticated role of a native row, retaining protected import provenance.
+pub(in crate::keeper_policy::refresh_preview) fn provenance(
+    py: &Python,
+    conn: &Object<'_>,
+    id: i64,
+    line: &str,
+) -> Result<Option<(String, bool)>> {
+    select(
+        py,
+        conn,
+        "SELECT COALESCE((SELECT json_build_array(d.kind,COALESCE(p.role='router',false))::text
+        FROM decision_rows d LEFT JOIN principals p ON p.name=d.recorded_by
+        WHERE d.id=? AND d.line=?),'null')",
+        &[&py.int(id)?, &py.text(line)?],
+    )
+}
+
+/// Resolve a retry together with its authenticated author role.
+pub(super) fn receipt(
+    py: &Python,
+    conn: &Object<'_>,
+    hash: &str,
+) -> Result<Option<(i64, i64, bool)>> {
+    select(
+        py,
+        conn,
+        "SELECT COALESCE((SELECT json_build_array(d.id,d.seq,COALESCE(p.role='router',false))::text
+        FROM decision_rows d LEFT JOIN principals p ON p.name=d.recorded_by
+        WHERE d.request_sha256=?),'null')",
+        &[&py.text(hash)?],
+    )
+}
+
 /// Build the document at an exact immutable position. Import lines retain their delimiters.
 pub(in crate::keeper_policy::refresh_preview) fn document(
     py: &Python,

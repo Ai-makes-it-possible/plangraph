@@ -8,13 +8,27 @@ use crate::ci_watch::github::{self, Gh, Github};
 use crate::decision_ledger::{active_lines, retired_ids};
 use crate::keeper_commit_map::Aliases;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::Path, process::Command};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    process::Command,
+};
 
 /// Read active project-scoped GO decisions with their literal heads, including historical matches.
 pub(super) fn approvals(
     text: &str,
     observed: &Observed,
     aliases: &Aliases,
+) -> Result<Vec<Approval>, String> {
+    approvals_with_router_gos(text, observed, aliases, None)
+}
+
+/// Keeper migration proposals additionally need an authenticated router GO.
+fn approvals_with_router_gos(
+    text: &str,
+    observed: &Observed,
+    aliases: &Aliases,
+    router_gos: Option<&BTreeSet<String>>,
 ) -> Result<Vec<Approval>, String> {
     let project = observed.repo.rsplit('/').next().unwrap_or(&observed.repo);
     let mut result = BTreeMap::new();
@@ -36,6 +50,10 @@ pub(super) fn approvals(
         if pr != observed.pr || !aliases.same(&head, &observed.pr_head) {
             continue;
         }
+        let migration = go_statement::migration_field(statement);
+        if migration != Ok(None) && router_gos.is_some_and(|ids| !ids.contains(*id)) {
+            continue;
+        }
         let computed = super::go_publish::computed(statement, &observed.repo)?;
         if computed.is_some() && head != observed.pr_head {
             continue;
@@ -45,7 +63,7 @@ pub(super) fn approvals(
             repo: observed.repo.clone(),
             pr: observed.pr,
             head,
-            migration: go_statement::migration_field(statement)?,
+            migration: migration?,
             computed,
         };
         if result
@@ -64,13 +82,13 @@ fn decision_ledger(
     env: &BTreeMap<String, String>,
     data: &Path,
     observed: &Observed,
-    read_document: impl FnOnce(&str) -> Result<(String, Aliases), String>,
+    read_document: impl FnOnce(&str) -> Result<(String, BTreeSet<String>, Aliases), String>,
 ) -> Result<Vec<Approval>, String> {
     use crate::decision_ledger::{self, Source};
     if decision_ledger::source(home, env)? == Source::Keeper {
         let project = observed.repo.rsplit('/').next().unwrap_or(&observed.repo);
-        let (text, aliases) = read_document(project)?;
-        return approvals(&text, observed, &aliases);
+        let (text, router_gos, aliases) = read_document(project)?;
+        return approvals_with_router_gos(&text, observed, &aliases, Some(&router_gos));
     }
     let repo = origin(data)?;
     let mut data_gh = Gh { repo };
@@ -224,10 +242,8 @@ pub(super) fn collect_live(
             tree,
             workflow_sha256: format!("{:x}", Sha256::digest(workflow)),
             approvals: decision_ledger(home, &env, data, observed, |project| {
-                Ok((
-                    crate::decision_ledger::read_document(home, &env)?,
-                    Aliases::configured(project)?,
-                ))
+                let (text, router_gos) = crate::decision_ledger::read_go_document(home, &env)?;
+                Ok((text, router_gos, Aliases::configured(project)?))
             })?,
             delta,
             changed_paths,
@@ -300,6 +316,7 @@ mod tests {
                         "| D-42 | {project} | GO #{} GO-HEAD {} |",
                         observed.pr, observed.pr_head
                     ),
+                    BTreeSet::new(),
                     Aliases::default(),
                 ))
             },

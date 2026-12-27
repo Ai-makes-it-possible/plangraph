@@ -95,9 +95,14 @@ restore a withdrawn GO through the Git log or a retired Keeper receipt. Finish
 checks the withdrawn approval's PR, head, merge commit and CI run. A list
 in a withdrawal retires every named earlier decision, including live feeder
 grants, named merge-close grants, and idle-claim holds. A scoped writer needs
-authority over each decision in the list.
-An idle-claim hold must name a key, an integer epoch and an RFC 3339 expiry.
-An L1 can place a hold only on an item in its project scope. The router can hold any key.
+authority over each decision in the list. An L1 can record plain decisions, scoped GOs,
+`Closes:` for its own items and retirement of local decisions that carry no router authority.
+Only the router can record an idle-claim hold, a live feeder grant or a migration GO.
+A hold must name a key, an integer epoch and an RFC 3339 expiry. A row's cells must
+preserve the exported table's structure. If the router records a decision already
+written by an L1, the router's receipt has its own ID and author.
+Keeper-backed landing checks use the authenticated router approval for migration.
+OmniRoute accepts a Keeper decision ID only from the router or protected log history.
 
 If startup cannot fetch the protected log, it reports the fallback and checks the
 last fetched `origin/main`. Keep the log-edit refusal active for the entire switch.

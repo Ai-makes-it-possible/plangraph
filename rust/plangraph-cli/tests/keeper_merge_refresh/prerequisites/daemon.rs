@@ -74,21 +74,7 @@ impl Keeper {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("keeper.json");
         keeper_config(&config, repo, &schema, reference, 0, &setup.extra);
-        let admin_cli = |args: &[&str]| {
-            let mut command = Command::new(postgres.get_program());
-            copy_command_env(&postgres, &mut command);
-            command
-                .args(["-m", "plangraph.keeper.cli", "--config"])
-                .arg(&config)
-                .arg("admin")
-                .args(args);
-            test_process::execute(
-                &command,
-                Instant::now() + Duration::from_secs(30),
-                Streams::Capture,
-            )
-            .unwrap()
-        };
+        let admin_cli = |args: &[&str]| admin_cli(&postgres, &config, args);
         let token = mint(admin_cli(&["init", "--router", "fixture-router"]));
         let restricted = mint(admin_cli(&[
             "add-principal",
@@ -218,6 +204,23 @@ impl Keeper {
         )
     }
 
+    /// Mint another fixture credential through Keeper auth.
+    #[allow(dead_code)] // Only the decision-row tests add principals after startup.
+    pub(super) fn add_principal(&self, name: &str, role: &str, projects: &str) -> String {
+        mint(admin_cli(
+            &self.postgres,
+            &self.dir.path().join("keeper.json"),
+            &[
+                "add-principal",
+                name,
+                "--role",
+                role,
+                "--projects",
+                projects,
+            ],
+        ))
+    }
+
     /// Make an authenticated request and retain the actual HTTP status and body.
     pub(super) fn call(
         &self,
@@ -323,6 +326,27 @@ impl Keeper {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+/// Run Keeper administration against this fixture's configuration and database.
+fn admin_cli(
+    postgres: &keeper_postgres::KeeperCommand,
+    config: &Path,
+    args: &[&str],
+) -> std::process::Output {
+    let mut command = Command::new(postgres.get_program());
+    copy_command_env(postgres, &mut command);
+    command
+        .args(["-m", "plangraph.keeper.cli", "--config"])
+        .arg(config)
+        .arg("admin")
+        .args(args);
+    test_process::execute(
+        &command,
+        Instant::now() + Duration::from_secs(30),
+        Streams::Capture,
+    )
+    .unwrap()
 }
 
 /// Ensure child construction retains both fixture exports and sanitization.

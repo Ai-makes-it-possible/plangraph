@@ -1,0 +1,300 @@
+use super::*;
+
+/// Exercise the full effect policy with router, local L1, and foreign targets.
+#[test]
+fn decision_effects_require_the_expected_authority() {
+    let log = format!(
+        "{HEADER}| D-11 | demo | Local decision. | fixture-holder | |\n\
+         | D-12 | other | Foreign decision. | fixture-holder | |\n"
+    );
+    let (root, head) = log_repo(log.as_bytes());
+    let Some(keeper) = ledger(root.path(), "keeper", Some((&head, &log))) else {
+        return;
+    };
+    let mut foreign = daemon::lane("ITEM");
+    foreign["project"] = json!("other");
+    create_scoped_lanes(&keeper, daemon::lane("ITEM"), foreign, "ITEM");
+
+    let local_go = format!("GO demo PR #7 GO-HEAD {head} GO-KEYS [demo:ITEM]");
+    let foreign_go = format!("GO other PR #7 GO-HEAD {head} GO-KEYS [other:ITEM]");
+    let local_migration =
+        format!("GO demo PR #7 GO-HEAD {head}; MIGRATION 31; GO-KEYS [demo:ITEM]");
+    let foreign_migration =
+        format!("GO other PR #7 GO-HEAD {head}; MIGRATION 31; GO-KEYS [other:ITEM]");
+    let feeder = format!("Feeder-Live: fixture-host {head}");
+    let cases = [
+        ("plain", "A local decision.", "A local decision.", true),
+        ("operator By", "A decision.", "A decision.", false),
+        ("router By", "A decision.", "A decision.", false),
+        ("routing alias By", "A decision.", "A decision.", false),
+        ("Source", "Source: operator", "Source: operator", false),
+        (
+            "Waiver",
+            "Waiver: merged-without-witnesses",
+            "Waiver: merged-without-witnesses",
+            false,
+        ),
+        ("Waives", "Waives: demo:ITEM", "Waives: other:ITEM", false),
+        (
+            "Waives-seats",
+            "Waives-seats: demo:ITEM",
+            "Waives-seats: other:ITEM",
+            false,
+        ),
+        ("Cutoff", "Cutoff: 2026-11-13", "Cutoff: 2026-11-13", false),
+        ("Models", "Models: fixture", "Models: fixture", false),
+        ("Date", "Date: 2026-11-13", "Date: 2026-11-13", false),
+        ("Feeder-Live", &feeder, &feeder, false),
+        (
+            "Deploy-Hold",
+            "Deploy-Hold: host=fixture-host unit=fixture.service",
+            "Deploy-Hold: host=fixture-host unit=fixture.service",
+            false,
+        ),
+        (
+            "Gate-Edit",
+            "Gate-Edit: demo/path",
+            "Gate-Edit: other/path",
+            false,
+        ),
+        (
+            "main-red exception",
+            "EXCEPTION:main-red-fix",
+            "EXCEPTION:main-red-fix",
+            false,
+        ),
+        (
+            "PLAN conforms",
+            "PLAN demo:ITEM conforms=yes",
+            "PLAN other:ITEM conforms=yes",
+            false,
+        ),
+        (
+            "Closes",
+            "Closes: demo:ITEM@abcdef0",
+            "Closes: other:ITEM@abcdef0",
+            true,
+        ),
+        (
+            "premise reference",
+            "Change demo:ITEM.",
+            "Change other:ITEM.",
+            true,
+        ),
+        ("CLOSE", "CLOSE demo:ITEM", "CLOSE other:ITEM", false),
+        (
+            "Supersedes item",
+            "Supersedes: demo:ITEM",
+            "Supersedes: other:ITEM",
+            false,
+        ),
+        ("supersedes row", "supersedes D-11", "supersedes D-12", true),
+        ("corrects row", "corrects D-11", "corrects D-12", true),
+        ("withdraws row", "withdraws D-11", "withdraws D-12", true),
+        (
+            "Unicode withdrawal",
+            "withdraws D-١١",
+            "withdraws D-١٢",
+            true,
+        ),
+        ("replaces row", "replaces D-11", "replaces D-12", true),
+        (
+            "self-retirement",
+            "Withdrawn by D-99999",
+            "Withdrawn by D-99999",
+            true,
+        ),
+        (
+            "HOLD idle-claim",
+            "HOLD idle-claim demo:ITEM 1 2027-03-01T00:00:00Z",
+            "HOLD idle-claim other:ITEM 1 2027-03-01T00:00:00Z",
+            false,
+        ),
+        ("GO", &local_go, &foreign_go, true),
+        ("MIGRATION", &local_migration, &foreign_migration, false),
+    ];
+    for (effect, local, foreign, local_allowed) in cases {
+        let request = |project, text: &str| {
+            let mut row = decision(text);
+            row["project"] = json!(project);
+            row["by"] = json!(match effect {
+                "operator By" => "fixture-holder + Operator",
+                "router By" => "old-routeR-slot",
+                "routing alias By" => "fixture-routiNG-7-alias",
+                _ => "fixture-holder",
+            });
+            if text.starts_with("GO ") {
+                row["kind"] = json!("go");
+            }
+            row
+        };
+        let (code, reply) = keeper.post_as_holder("decision_rows", request("demo", local));
+        assert_eq!(
+            code,
+            if local_allowed { 200 } else { 403 },
+            "{effect}: {reply}"
+        );
+        if !local_allowed {
+            assert!(reply.to_string().contains("router"), "{effect}: {reply}");
+        }
+        let (code, reply) = keeper.post_as_holder("decision_rows", request("other", foreign));
+        assert_eq!(code, 403, "foreign {effect}: {reply}");
+        assert!(reply.to_string().contains("router"), "{effect}: {reply}");
+        if local != foreign {
+            let (code, reply) = keeper.post_as_holder("decision_rows", request("demo", foreign));
+            assert_eq!(code, 403, "foreign target of {effect}: {reply}");
+            assert!(reply.to_string().contains("router"), "{effect}: {reply}");
+        }
+        keeper.json("decision_rows", Some(request("demo", local)));
+        keeper.json("decision_rows", Some(request("other", foreign)));
+    }
+}
+
+/// A router retry cannot inherit the original L1's provenance.
+#[test]
+fn a_router_can_record_its_own_copy_of_an_l1_decision() {
+    let (root, head) = log_repo(HEADER.as_bytes());
+    let Some(mut keeper) = ledger(root.path(), "keeper", Some((&head, HEADER))) else {
+        return;
+    };
+    let request = decision("An otherwise ordinary decision.");
+    let (code, original) = keeper.post_as_holder("decision_rows", request.clone());
+    assert_eq!(code, 200, "{original}");
+    let id = |reply: &Value| reply["id"].as_i64().unwrap();
+    let router = keeper.json("decision_rows", Some(request.clone()));
+    assert_ne!(id(&original), id(&router));
+    for (reply, protected) in [(&original, false), (&router, true)] {
+        let proof = keeper.json(
+            &format!("decision_document?router_decision=D-{}", id(reply)),
+            None,
+        );
+        assert_eq!(proof["router_decision"], protected, "{proof}");
+    }
+    assert_eq!(keeper.json("decision_rows", Some(request.clone())), router);
+    assert_eq!(
+        keeper.post_as_holder("decision_rows", request),
+        (200, original)
+    );
+    let author: String = keeper
+        .admin
+        .query_one(
+            "SELECT recorded_by FROM decision_rows WHERE id=$1",
+            &[&id(&router)],
+        )
+        .unwrap()
+        .get(0);
+    assert_ne!(author, "fixture-holder");
+
+    let old_id = id(&router) + 1;
+    let go = format!("GO #7 GO-HEAD {head}; MIGRATION 31; GO-KEYS [demo:ITEM]");
+    let line = format!("| D-{old_id} | demo | {go} | fixture-holder |  |");
+    let request_hash = hash(&format!("demo\nfixture-holder\n{go}\n\ngo"));
+    keeper
+        .admin
+        .execute(
+            "INSERT INTO decision_rows(id,project,line,kind,request_sha256,recorded_by)
+         VALUES ($1,'demo',$2,'go',$3,'fixture-holder')",
+            &[&old_id, &line, &request_hash],
+        )
+        .unwrap();
+    let mut migration = decision(&go);
+    migration["kind"] = json!("go");
+    let router_go = keeper.json("decision_rows", Some(migration.clone()));
+    assert_ne!(id(&router_go), old_id);
+    assert_eq!(keeper.json("decision_rows", Some(migration)), router_go);
+    let view = keeper.json("decision_document?router_gos=1", None);
+    assert_eq!(view["router_gos"], json!([format!("D-{}", id(&router_go))]));
+}
+
+/// A plain decision cannot stale another project's newly created item via a shared bare name.
+#[test]
+fn decision_premises_stay_within_the_appended_projects() {
+    let (root, head) = log_repo(HEADER.as_bytes());
+    let Some(keeper) = ledger(root.path(), "keeper", Some((&head, HEADER))) else {
+        return;
+    };
+    let (code, reply) = keeper.post_as_holder("decision_rows", decision("Update SHARED-ITEM."));
+    assert_eq!(code, 200, "{reply}");
+    let mut local = daemon::lane("SHARED-ITEM");
+    local["title"] = json!("Work scoped by D-10");
+    let mut foreign = local.clone();
+    foreign["project"] = json!("other");
+    create_scoped_lanes(&keeper, local, foreign, "SHARED-ITEM");
+    let id = format!("D-{}", reply["id"]);
+    let local = keeper.json("show/demo:SHARED-ITEM?fmt=json", None);
+    let foreign = keeper.json("show/other:SHARED-ITEM?fmt=json", None);
+    assert_eq!(local["newer_decisions"], json!([id]));
+    assert_eq!(foreign["newer_decisions"], json!([]));
+}
+
+/// A scoped writer cannot close or retire existing foreign work or undo operator authority.
+#[test]
+fn scoped_decisions_cannot_affect_existing_foreign_items_or_operator_rows() {
+    let log = format!(
+        "{HEADER}| D-14 | other | Foreign decision. | fixture | |\n\
+         | D-15 | demo | Local operator decision. | operator | |\n\
+         | D-16 | demo | Local holder decision. | fixture-holder | |\n\
+         | D-13 | demo | decision | fixture-holder | by |\n\
+         | D-17 | demo | Imported operator decision. | operator | |\n"
+    );
+    let (root, head) = log_repo(log.as_bytes());
+    let Some(keeper) = ledger(root.path(), "keeper", Some((&head, &log))) else {
+        return;
+    };
+    let mut foreign = daemon::lane("ITEM");
+    foreign["project"] = json!("other");
+    create_scoped_lanes(&keeper, daemon::lane("ITEM"), foreign, "ITEM");
+    let mut header = decision("  DeCiSiOn  ");
+    header["why"] = json!("by");
+    let (header_code, header_reply) = keeper.post_as_holder("decision_rows", header);
+    assert_eq!(
+        keeper
+            .call("decision_rows", Some(&decision("decision")), None, false)
+            .status(),
+        400
+    );
+    let (retire_code, retire_reply) =
+        keeper.post_as_holder("decision_rows", decision("withdraws D-15"));
+    assert_eq!(header_code, 400, "{header_reply}");
+    assert_eq!(retire_code, 403, "{retire_reply}");
+    assert_eq!(keeper.json("decision_document", None)["document"], log);
+    for (text, expected) in [
+        ("Closes: other:ITEM", 403),
+        ("Supersedes: other:ITEM", 403),
+        ("withdraws D-14", 403),
+        ("withdraws D-15", 403),
+        ("withdraws D-17", 403),
+        ("withdraws D-16", 200),
+        ("`HOLD idle-claim demo:ITEM 1 2027-03-01T00:00:00Z`", 403),
+        ("`HOLD idle-claim other:ITEM 1 2027-03-01T00:00:00Z`", 403),
+        ("HOLD idle-claim demo:ITEM old 2027-03-01T00:00:00Z", 400),
+    ] {
+        let (code, response) = keeper.post_as_holder("decision_rows", decision(text));
+        assert_eq!(code, expected, "{text}: {response}");
+    }
+    assert!(keeper.json("decision_document", None)["document"]
+        .as_str()
+        .unwrap()
+        .contains("withdraws D-16"));
+
+    for (repo, key, expected) in [
+        ("demo", "other:ITEM", 403),
+        ("other", "demo:ITEM", 403),
+        ("demo", "demo:ITEM", 403),
+    ] {
+        let mut request = decision(&format!(
+            "GO {repo} PR #7 GO-HEAD {head}; MIGRATION 31; GO-KEYS [{key}]"
+        ));
+        request["kind"] = json!("go");
+        let (code, response) = keeper.post_as_holder("decision_rows", request);
+        assert_eq!(code, expected, "{repo} {key}: {response}");
+    }
+}
+
+/// Create both scoped targets and their dependency paths in one validated batch.
+fn create_scoped_lanes(keeper: &Keeper, local: Value, foreign: Value, lane: &str) {
+    keeper.json(
+        "create_items",
+        Some(json!({"items":[local, foreign, goal("demo", lane), goal("other", lane)]})),
+    );
+}

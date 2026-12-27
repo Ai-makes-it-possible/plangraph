@@ -125,34 +125,22 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
         .unwrap();
     let store = class.method("__call__", &[&conn]).unwrap();
     let auth = py.module("plangraph.keeper.auth").unwrap();
-    let router = auth
-        .method(
-            "Principal",
+    let add_principal = |name: &str, role: &str, projects: &[&str]| {
+        let name = py.text(name).unwrap();
+        auth.method(
+            "add_principal",
             &[
-                &py.text("fixture-router").unwrap(),
-                &py.text("router").unwrap(),
+                &conn,
+                &name,
+                &py.text(role).unwrap(),
+                &py.json(&projects).unwrap(),
             ],
         )
         .unwrap();
-    let principal = auth
-        .method(
-            "Principal",
-            &[
-                &py.text("fixture-l1").unwrap(),
-                &py.text("l1").unwrap(),
-                &py.json(&["demo"]).unwrap(),
-            ],
-        )
-        .unwrap();
-    admin
-        .batch_execute(
-            "
-        INSERT INTO principals(name,role,projects,token_sha256,active) VALUES
-        ('fixture-router','router','[]','fixture-router',1),
-        ('fixture-l1','l1','[\"demo\"]','fixture-l1',1)
-    ",
-        )
-        .unwrap();
+        auth.method("get_principal", &[&conn, &name]).unwrap()
+    };
+    let router = add_principal("fixture-router", "router", &[]);
+    let principal = add_principal("fixture-l1", "l1", &["demo"]);
     install(&py, &config).unwrap();
     let set = |source: &str| {
         config
@@ -210,11 +198,7 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
     let refs = crate::land::git::out(&remote, &["show-ref"]).unwrap();
     let request =
         json!({"project":"demo","by":"holder","text":"ordinary","why":"","kind":"decision"});
-    admin
-        .execute(
-            "UPDATE principals SET active=0 WHERE name='fixture-l1'",
-            &[],
-        )
+    auth.method("revoke", &[&conn, &py.text("fixture-l1").unwrap()])
         .unwrap();
     assert!(
         send(&py, &store, &principal, "decision_rows", request.clone())
@@ -232,6 +216,7 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
     )
     .unwrap_err()
     .contains("revoked or inactive"));
+    // The forged close and the two requests made after revocation are all audited.
     assert_eq!(
         admin
             .query_one(
@@ -240,14 +225,9 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
             )
             .unwrap()
             .get::<_, i64>(0),
-        2
+        3
     );
-    admin
-        .execute(
-            "UPDATE principals SET active=1 WHERE name='fixture-l1'",
-            &[],
-        )
-        .unwrap();
+    let principal = add_principal("fixture-active-l1", "l1", &["demo"]);
     let saved = send(&py, &store, &principal, "decision_rows", request.clone()).unwrap();
     assert_eq!(saved["id"], 9001);
     assert_eq!(

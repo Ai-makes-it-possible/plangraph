@@ -107,7 +107,10 @@ fn config(
 }
 
 /// Use the caller's authenticated Keeper credentials or the configured router profile.
-fn login(home: &Path, env: &BTreeMap<String, String>) -> Result<(Client, &'static str), String> {
+pub(crate) fn login(
+    home: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<(Client, &'static str), String> {
     if env.contains_key("PG_URL") || env.contains_key("PG_TOKEN_FILE") {
         return Client::new(env).map(|client| (client, "from the environment"));
     }
@@ -148,7 +151,26 @@ pub(crate) fn read_response(
 pub(crate) fn read_document(home: &Path, env: &BTreeMap<String, String>) -> Result<String, String> {
     let (client, profile) =
         login(home, env).map_err(|error| format!("Keeper decision source: {error}"))?;
-    read(&client, "", profile)?["document"]
+    document_text(&read(&client, "", profile)?, profile)
+}
+
+/// Read the document and authenticated GO IDs at the same Keeper position.
+pub(crate) fn read_go_document(
+    home: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<(String, BTreeSet<String>), String> {
+    let (client, profile) =
+        login(home, env).map_err(|error| format!("Keeper decision source: {error}"))?;
+    let response = read(&client, "?router_gos=1", profile)?;
+    let router_gos = serde_json::from_value(response["router_gos"].clone()).map_err(|error| {
+        format!("Keeper decision source, profile {profile}: invalid router GO IDs: {error}")
+    })?;
+    Ok((document_text(&response, profile)?, router_gos))
+}
+
+/// Require the text payload of a complete decision document response.
+fn document_text(response: &Value, profile: &str) -> Result<String, String> {
+    response["document"]
         .as_str()
         .map(str::to_owned)
         .ok_or_else(|| format!("Keeper decision source, profile {profile}: document missing"))

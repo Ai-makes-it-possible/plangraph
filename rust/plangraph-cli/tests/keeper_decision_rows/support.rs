@@ -3,6 +3,14 @@ use super::*;
 
 pub(super) const HEADER: &str = "| id | project | decision | by | why |\n|---|---|---|---|---|\n";
 
+/// Give a fixture lane a path to a goal in its own project.
+pub(super) fn goal(project: &str, lane: &str) -> Value {
+    json!({
+        "project":project,"id":"GOAL","title":"Finish the fixture work",
+        "kind":"goal","depends_on":[lane]
+    })
+}
+
 /// Use the existing daemon fixture with the real migration tables and optional initial document.
 pub(super) fn ledger(root: &Path, source: &str, initial: Option<(&str, &str)>) -> Option<Keeper> {
     try_ledger(root, source, initial).map(|result| result.expect("start decision ledger"))

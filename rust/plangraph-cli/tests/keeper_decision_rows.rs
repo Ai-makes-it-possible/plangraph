@@ -13,6 +13,8 @@ mod keeper_postgres;
 mod test_python;
 
 use daemon::{Keeper, Setup};
+#[path = "keeper_decision_rows/authority.rs"]
+mod authority;
 #[path = "keeper_decision_rows/repair.rs"]
 mod repair;
 #[path = "keeper_decision_rows/support.rs"]
@@ -236,10 +238,7 @@ fn only_router_and_l1_write_a_row() {
         Some(row("HOLD idle-claim other:UNKNOWN 1 2027-03-01T00:00:00Z")),
     );
     for role in ["worker", "reviewer", "spawner", "system"] {
-        let token = format!("fixture-principal-{role}");
-        let digest = hash(&token);
-        keeper.admin.execute("INSERT INTO principals(name,role,projects,token_sha256,active) VALUES ($1,$1,'[\"demo\"]',$2,1)",
-            &[&role,&digest]).unwrap();
+        let token = keeper.add_principal(role, role, "demo");
         let reply = keeper.call_as("decision_rows", Some(&row("not authorized")), None, &token);
         assert_eq!(reply.status(), 403, "{role}");
     }

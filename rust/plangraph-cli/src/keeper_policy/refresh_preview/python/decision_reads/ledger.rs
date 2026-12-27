@@ -6,10 +6,12 @@ use super::super::{
     MethodDef, Object, Python, Raw, Result,
 };
 use super::{scoped, HANDLER};
+use serde_json::{json, Value};
 use std::sync::Mutex;
 
 const CONFIG: &str = "_native_decision_ledger_config";
 static FETCH: MethodDef = method(c"native_decision_fetch_row", fetch);
+static PREMISE: MethodDef = method(c"native_decision_premise", premise);
 
 /// Bind an adapter's source once to the runtime configuration.
 pub(super) fn install(py: &Python, config: &Object<'_>) -> Result<()> {
@@ -21,7 +23,70 @@ pub(super) fn install(py: &Python, config: &Object<'_>) -> Result<()> {
         .attr("DecisionsAdapter")?;
     adapter.set(CONFIG, config)?;
     let close = py.module("plangraph.keeper.store_decision_close")?;
-    close.set("_fetch_row", &py.scoped_callable(&FETCH, config)?)
+    close.set("_fetch_row", &py.scoped_callable(&FETCH, config)?)?;
+    let context = py
+        .module("plangraph.keeper.store_context")?
+        .attr("ContextMixin")?;
+    super::wrap(py, &context, "_premise_context", &PREMISE)
+}
+
+/// Bare item names and cited IDs can overlap across projects and can precede item creation.
+/// Apply the native row's project scope before its staleness facts reach a claim or ready check.
+unsafe extern "C" fn premise(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let Some(reply) = original.forward_keywords(&args, std::ptr::null_mut())? else {
+            return Ok(None);
+        };
+        let mut context: Value = reply.decode_json()?;
+        let mut ids = Vec::new();
+        let number = |value: &Value| value.as_str()?.strip_prefix("D-")?.parse::<i64>().ok();
+        if let Some(newer) = context["newer_decisions"].as_array() {
+            ids.extend(newer.iter().filter_map(number));
+        }
+        if let Some(retirements) = context["superseded_premises"].as_object() {
+            ids.extend(retirements.values().filter_map(number));
+        }
+        if ids.is_empty() {
+            return Ok(Some(reply));
+        }
+        let adapter = args
+            .tuple_at(0)?
+            .method("_adapter", &[&py.text("decisions")?])?;
+        let Some(config) = config(&adapter)? else {
+            return Ok(Some(reply));
+        };
+        let project = py.decode(
+            &args
+                .tuple_at(1)?
+                .method("__getitem__", &[&py.text("project")?])?,
+        )?;
+        let scoped_rows: Vec<(i64, String)> = with_connection(py, &config, |conn| {
+            store::select(
+                py,
+                &conn,
+                "SELECT COALESCE(json_agg(json_build_array(d.id,d.project)),'[]')::text
+                FROM decision_rows d LEFT JOIN principals p ON p.name=d.recorded_by
+                WHERE d.id IN (SELECT value::bigint FROM json_array_elements_text(?::json))
+                AND d.kind<>'carried' AND p.role IS DISTINCT FROM 'router'",
+                &[&py.text(&json!(ids).to_string())?],
+            )
+        })?;
+        let allowed = |value: &Value| {
+            !number(value).is_some_and(|id| {
+                scoped_rows.iter().any(|(found, scope)| {
+                    *found == id
+                        && !super::super::decision_rows::names(scope).any(|name| name == project)
+                })
+            })
+        };
+        if let Some(newer) = context["newer_decisions"].as_array_mut() {
+            newer.retain(allowed);
+        }
+        if let Some(retirements) = context["superseded_premises"].as_object_mut() {
+            retirements.retain(|_, value| allowed(value));
+        }
+        py.json(&context).map(Some)
+    })
 }
 
 /// Get this adapter's configured ledger connection information.

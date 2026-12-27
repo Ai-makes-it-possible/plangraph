@@ -119,56 +119,6 @@ fn scoped_since_reports_the_import_boundary_and_keeps_advancing() {
     assert_eq!(boundary["seq"], appended["seq"]);
 }
 
-/// A scoped writer cannot close or retire existing foreign work or undo operator authority.
-#[test]
-fn scoped_decisions_cannot_affect_existing_foreign_items_or_operator_rows() {
-    let log = format!(
-        "{HEADER}| D-14 | other | Foreign decision. | fixture | |\n\
-         | D-15 | demo | Local operator decision. | operator | |\n\
-         | D-16 | demo | Local holder decision. | fixture-holder | |\n"
-    );
-    let (root, head) = log_repo(log.as_bytes());
-    let Some(keeper) = ledger(root.path(), "keeper", Some((&head, &log))) else {
-        return;
-    };
-    let mut foreign = daemon::lane("ITEM");
-    foreign["project"] = json!("other");
-    keeper.json(
-        "create_items",
-        Some(json!({"items":[daemon::lane("ITEM"), foreign]})),
-    );
-    for (text, expected) in [
-        ("Closes: other:ITEM", 403),
-        ("Supersedes: other:ITEM", 403),
-        ("withdraws D-14", 403),
-        ("withdraws D-15", 403),
-        ("withdraws D-16", 200),
-        ("`HOLD idle-claim demo:ITEM 1 2027-03-01T00:00:00Z`", 200),
-        ("`HOLD idle-claim other:ITEM 1 2027-03-01T00:00:00Z`", 403),
-        ("HOLD idle-claim demo:ITEM old 2027-03-01T00:00:00Z", 400),
-    ] {
-        let (code, response) = keeper.post_as_holder("decision_rows", decision(text));
-        assert_eq!(code, expected, "{text}: {response}");
-    }
-    assert!(keeper.json("decision_document", None)["document"]
-        .as_str()
-        .unwrap()
-        .contains("withdraws D-16"));
-
-    for (repo, key, expected) in [
-        ("demo", "other:ITEM", 403),
-        ("other", "demo:ITEM", 403),
-        ("demo", "demo:ITEM", 200),
-    ] {
-        let mut request = decision(&format!(
-            "GO {repo} PR #7 GO-HEAD {head}; MIGRATION 31; GO-KEYS [{key}]"
-        ));
-        request["kind"] = json!("go");
-        let (code, response) = keeper.post_as_holder("decision_rows", request);
-        assert_eq!(code, expected, "{repo} {key}: {response}");
-    }
-}
-
 /// An incomplete import must prevent the native HTTP server from becoming ready.
 #[test]
 fn native_startup_refuses_a_ledger_missing_a_protected_row() {
@@ -198,7 +148,11 @@ fn daemon_preview_preserves_the_moved_decision_head_refusal() {
     };
     let mut item = daemon::lane("A");
     item["evidence_kinds"] = json!(["decision"]);
-    keeper.json("create_items", Some(json!({"items":[item]})));
+    item["review_tier"] = json!("none");
+    keeper.json(
+        "create_items",
+        Some(json!({"items":[item, goal("demo", "A")]})),
+    );
     keeper.json(
         "apply_ops",
         Some(json!({
@@ -313,37 +267,35 @@ fn remote_reservation_floor_includes_large_ref_listings() {
 #[test]
 fn only_the_router_may_raise_the_protected_import_floor() {
     let (root, head) = log_repo(HEADER.as_bytes());
-    let Some(mut keeper) = ledger(root.path(), "log", None) else {
+    let Some(keeper) = ledger(root.path(), "log", None) else {
         return;
     };
-    keeper
-        .admin
-        .execute(
-            "UPDATE principals SET projects=$1 WHERE name='fixture-holder'",
-            &[&r#"["demo","other"]"#],
+    let token = keeper.add_principal("fixture-importer", "l1", "demo,other");
+    let post = |body: Value| {
+        let mut reply = keeper.call_as("decision_import", Some(&body), None, &token);
+        (
+            reply.status().as_u16(),
+            reply.body_mut().read_json::<Value>().unwrap(),
         )
-        .unwrap();
+    };
     let blob = hash(HEADER);
-    let (code, reply) = keeper.post_as_holder(
-        "decision_import",
-        json!({
-            "blob_sha256":blob,"part":1,"parts":1,"content":HEADER
-        }),
-    );
+    let (code, reply) = post(json!({
+        "blob_sha256":blob,"part":1,"parts":1,"content":HEADER
+    }));
     assert_eq!(code, 200, "{reply}");
     let close = |next_id| {
         json!({
             "commit_sha":head,"blob_sha256":blob,"parts":1,"next_id":next_id
         })
     };
-    let (code, reply) = keeper.post_as_holder("decision_import", close(9002));
+    let (code, reply) = post(close(9002));
     assert_eq!(code, 403, "{reply}");
     assert!(reply["msg"]
         .as_str()
         .unwrap()
         .contains("only router may reserve IDs"));
     assert!(keeper.json("decision_document", None)["import_id"].is_null());
-    let (code, reply) = keeper.post_as_holder("decision_import", close(9001));
+    let (code, reply) = post(close(9001));
     assert_eq!(code, 200, "{reply}");
     assert_eq!(reply["next_id"], 9001);
 }

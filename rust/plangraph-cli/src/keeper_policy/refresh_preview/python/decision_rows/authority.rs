@@ -1,15 +1,20 @@
 //! Check ledger row shape and authority before allocating its decision ID.
 use super::store::{self, document, head, select};
-use super::{refused, visible, Object, Python, Result};
+use super::{refused, Object, Python, Result};
 use crate::{
     decision_ledger::digest,
     keeper_policy::claim_activity::{hold_fields, seconds},
     land::{decision_go_statement, finish_row, go_statement},
 };
-use regex::Regex;
+use regex::RegexSet;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::LazyLock;
+
+mod scope;
+use scope::{foreign_premise, items_are_local, local_go, local_retirements};
+#[cfg(test)]
+mod tests;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,7 +27,7 @@ pub(super) struct Row {
 }
 
 impl Row {
-    /// Apply the same cell constraints as the Git decision recorder.
+    /// Keep appended rows out of the table-control syntax used by legacy readers.
     fn validate(&self) -> std::result::Result<(), String> {
         for (label, field) in [
             ("project", &self.project),
@@ -31,6 +36,15 @@ impl Row {
             ("text", &self.text),
         ] {
             crate::decision_record::one_line(label, field, self.kind == "go" && label == "text")?;
+            let trimmed = field.trim();
+            let separator = trimmed.trim_matches(':');
+            if (label == "text" && trimmed.eq_ignore_ascii_case("decision"))
+                || (separator.len() >= 3 && separator.bytes().all(|byte| byte == b'-'))
+            {
+                return Err(format!(
+                    "{label} cannot be a decision table header or separator"
+                ));
+            }
         }
         let mut names = super::names(&self.project).peekable();
         if names.peek().is_none()
@@ -47,138 +61,132 @@ impl Row {
             return Err("by and text must not be empty".into());
         }
         match self.kind.as_str() {
-            "decision" if decision_go_statement(self.text.trim()).is_some() => {
+            "decision" if self.statement().is_some() => {
                 Err("a decision cannot carry a GO statement".into())
             }
             "decision" | "go" => Ok(()),
             _ => Err("kind must be decision or go".into()),
         }
     }
+    /// Match both physical-cell readers and those that collapse whitespace before reading a GO.
+    fn statement(&self) -> Option<String> {
+        decision_go_statement(self.text.trim())
+            .map(str::to_owned)
+            .or_else(|| {
+                let normalized = self.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                decision_go_statement(&normalized).map(str::to_owned)
+            })
+    }
 }
 
-/// Check item effects and retirement targets against the principal's projects.
+/// Identify fields reserved for the router. Direct CLOSE scans the entire physical row.
+fn router_effect(cells: [&str; 3]) -> Option<&'static str> {
+    const EFFECTS: [(&str, &str); 15] = [
+        (
+            "Source: operator",
+            r"(?i)source\s*:\s*operator(?:$|[^A-Za-z0-9_])",
+        ),
+        ("Waiver:", r"(?i)waiver\s*:"),
+        ("Waives:", r"(?i)waives\s*:"),
+        ("Waives-seats:", r"(?i)waives-seats\s*:"),
+        ("Cutoff:", r"(?i)cutoff\s*:"),
+        ("Date:", r"(?i)date\s*:"),
+        ("Feeder-Live:", r"(?i)feeder-live\s*:"),
+        ("Deploy-Hold:", r"(?i)deploy-hold\s*:"),
+        ("Gate-Edit:", r"(?i)gate-edit\s*:"),
+        ("Models:", r"(?i)models\s*:"),
+        ("CLOSE", r"CLOSE [A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+"),
+        ("MIGRATION", r"MIGRATION\s+"),
+        ("EXCEPTION:main-red-fix", r"EXCEPTION:main-red-fix"),
+        ("PLAN conforms", r"PLAN\s+\S+\s+conforms="),
+        ("Supersedes: item retirement", r"(?i)supersedes\s*:"),
+    ];
+    // A reader's Unicode word boundary can be narrower than the Rust regex boundary.
+    static PATTERNS: LazyLock<RegexSet> = LazyLock::new(|| {
+        RegexSet::new(EFFECTS.map(|(_, pattern)| format!("(?:^|[^A-Za-z0-9_])(?:{pattern})")))
+            .unwrap()
+    });
+    for cell in cells {
+        if let Some(index) = PATTERNS.matches(cell).iter().next() {
+            return Some(EFFECTS[index].0);
+        }
+    }
+    if hold_fields(cells[0]).is_some() {
+        return Some("HOLD idle-claim");
+    }
+    None
+}
+
+/// Check the scoped effects granted to L1 and refuse every other authority-bearing field.
 fn scoped_effects(
     py: &Python,
     conn: &Object<'_>,
     row: &Row,
     projects: &[String],
     log: &str,
-    hold_key: Option<&str>,
-) -> Result<bool> {
-    static OPERATOR: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\b(?:source\s*:\s*operator\b|waiver\s*:|waives\s*:|waives-seats\s*:)")
-            .unwrap()
-    });
-    static CLOSE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\bCLOSE ([A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+)").unwrap());
+) -> Result<Option<&'static str>> {
     let runs = py.module("plangraph.keeper.store_runs")?;
-    if operator_by(py, &runs, &row.by)?
-        || OPERATOR.is_match(&row.text)
-        || OPERATOR.is_match(&row.why)
-    {
-        return Ok(false);
+    if privileged_by(py, &runs, &row.by)? {
+        return Ok(Some("operator authorship"));
     }
+    if let Some(effect) = router_effect([&row.text, &row.by, &row.why]) {
+        return Ok(Some(effect));
+    }
+
     let adapter = py.module("plangraph.keeper.evidence_decisions")?;
-    let cell = py.text(&row.text)?;
-    let pattern = adapter.attr("_CLOSES_RE")?;
-    let mut keys: Vec<String> = adapter
-        .method("close_commit_scope", &[&cell])?
-        .method("keys", &[])
-        .and_then(|keys| py.module("builtins")?.method("list", &[&keys]))?
+    let cell = py.text(row.text.trim())?;
+    let list = py.module("builtins")?.attr("list")?;
+    let closes: Vec<String> = list
+        .call(
+            &[&adapter
+                .method("close_commit_scope", &[&cell])?
+                .method("keys", &[])?],
+            &[],
+        )?
         .decode_json()?;
-    if pattern.method("search", &[&cell])?.truth()? && keys.is_empty() {
-        return Ok(false);
+    if (closes.is_empty()
+        && adapter
+            .attr("_CLOSES_RE")?
+            .method("search", &[&cell])?
+            .truth()?)
+        || !items_are_local(py, conn, projects, closes)?
+    {
+        return Ok(Some("Closes: outside the writer's project scope"));
     }
-    let supersedes = adapter.method(
-        "_listed_tokens",
-        &[&cell, &adapter.attr("_SUPERSEDES_ITEMS_RE")?],
-    )?;
-    let supersedes: Vec<String> = py
-        .module("builtins")?
-        .method("list", &[&supersedes])?
+    if row.kind == "go" && !local_go(py, conn, &runs, row, projects)? {
+        return Ok(Some("GO outside the writer's repository or item scope"));
+    }
+    if !local_retirements(py, conn, &adapter, row, projects, log)? {
+        return Ok(Some(
+            "retirement of a decision outside the writer's authority",
+        ));
+    }
+    let mentions: Vec<String> = adapter
+        .attr("_TOKEN_RE")?
+        .method("findall", &[&cell])?
         .decode_json()?;
-    keys.extend(supersedes);
-    keys.extend(hold_key.map(str::to_owned));
-    for text in [&row.text, &row.by, &row.why] {
-        keys.extend(
-            CLOSE
-                .captures_iter(text)
-                .map(|found| found[1].trim_end_matches('.').into()),
-        );
+    if foreign_premise(py, conn, &mentions, projects)? {
+        return Ok(Some("premise references to another project's items"));
     }
-    if row.kind == "go" {
-        let Some(statement) = decision_go_statement(row.text.trim()) else {
-            return Ok(false);
-        };
-        let Some((repository, _)) = go_statement::pull_request(statement) else {
-            return Ok(false);
-        };
-        if repository.is_some_and(|repo| !projects.iter().any(|project| project == repo)) {
-            return Ok(false);
-        }
-        let scope = runs.method("go_key_scope", &[&py.text(statement)?])?;
-        if !scope.truth()? {
-            return Ok(false);
-        }
-        let scope: Vec<String> = py
-            .module("builtins")?
-            .method("list", &[&scope])?
-            .decode_json()?;
-        keys.extend(scope);
-    }
-    for key in keys {
-        let item_project: Option<String> = select(
-            py,
-            conn,
-            "SELECT COALESCE((SELECT to_json(project)::text FROM items WHERE key=?),'null')",
-            &[&py.text(&key)?],
-        )?;
-        if !item_project.is_some_and(|p| projects.contains(&p)) {
-            return Ok(false);
-        }
-    }
-    let mut retirements = crate::decision_ledger::retirement_targets(&row.text).peekable();
-    if retirements.peek().is_some() {
-        let rows: std::collections::BTreeMap<String, Vec<String>> = adapter
-            .method("parse_rows", &[&py.text(log)?])?
-            .decode_json()?;
-        let reader =
-            adapter.method("DecisionsAdapter", &[&py.module("builtins")?.attr("None")?])?;
-        return py.with(&reader.method("snapshot", &[])?, |_| {
-            reader
-                .attr("_local")?
-                .attr("snapshot")?
-                .method("__setitem__", &[&py.text("text")?, &py.text(log)?])?;
-            for retired in retirements {
-                let id = format!("D-{}", store::canonical(retired));
-                let Some([line]) = rows.get(&id).map(Vec::as_slice) else {
-                    return Ok(false);
-                };
-                if !crate::decision_ledger::row_cells(line)
-                    .is_some_and(|(_, project)| visible(project, projects))
-                {
-                    return Ok(false);
-                }
-                let fields: std::collections::BTreeMap<String, String> =
-                    reader.method("fields", &[&py.text(&id)?])?.decode_json()?;
-                let Some(by) = fields.get("by") else {
-                    return Ok(false);
-                };
-                if operator_by(py, &runs, by)?
-                    || OPERATOR.is_match(fields.get("decision").map_or("", String::as_str))
-                    || OPERATOR.is_match(fields.get("why").map_or("", String::as_str))
-                {
-                    return Ok(false);
-                }
-            }
-            Ok(true)
-        });
-    }
-    Ok(true)
+    Ok(None)
 }
 
-/// Use the existing decision authority test for both new and retired authors.
-fn operator_by(py: &Python, runs: &Object<'_>, by: &str) -> Result<bool> {
+/// Treat an author containing `router` or `routing-` followed by an ASCII digit as router authorship, ignoring ASCII case.
+fn router_authorship(by: &str) -> bool {
+    let prefix = b"routing-";
+    let author = by.to_ascii_lowercase();
+    author.contains("router")
+        || author
+            .as_bytes()
+            .windows(prefix.len() + 1)
+            .any(|window| window.starts_with(prefix) && window[prefix.len()].is_ascii_digit())
+}
+
+/// Recognize the privileged authors used by Keeper and downstream export readers.
+fn privileged_by(py: &Python, runs: &Object<'_>, by: &str) -> Result<bool> {
+    if router_authorship(by) {
+        return Ok(true);
+    }
     runs.method("_operator_authority", &[&py.json(&json!({"by":by}))?])?
         .truth()
 }
@@ -195,7 +203,7 @@ pub(super) fn append<'py>(
     if let Err(reason) = row.validate() {
         return refused(py, "validation", &reason);
     }
-    let hold_key = if let Some(mut fields) = hold_fields(&row.text) {
+    if let Some(mut fields) = hold_fields(&row.text) {
         let invalid = "invalid claim hold: expected HOLD idle-claim KEY EPOCH EXPIRY";
         let (Some(key), Some(epoch), Some(expiry), None) =
             (fields.next(), fields.next(), fields.next(), fields.next())
@@ -212,10 +220,7 @@ pub(super) fn append<'py>(
         {
             return refused(py, "validation", invalid);
         }
-        Some(key)
-    } else {
-        None
-    };
+    }
     if row.kind == "go" {
         let (accepted, reason): (bool, String) = py
             .module("plangraph.keeper.store_runs")?
@@ -238,27 +243,37 @@ pub(super) fn append<'py>(
     } else {
         text
     };
-    let hash = digest([project, by, identity, why, kind].join("\n").as_bytes());
+    let request = [project, by, identity, why, kind].join("\n");
+    let mut hash = digest(request.as_bytes());
     let position = head(py, conn)?;
     let log = document(py, conn, &position)?;
-    if !router && !scoped_effects(py, conn, &row, projects, &log, hold_key)? {
-        return refused(
-            py,
-            "forbidden",
-            "only router may record operator or foreign-project authority",
-        );
+    if !router {
+        if let Some(effect) = scoped_effects(py, conn, &row, projects, &log)? {
+            return refused(
+                py,
+                "forbidden",
+                &format!("Only the router may record {effect}."),
+            );
+        }
     }
-    let existing: Option<(i64, i64)> = select(
-        py,
-        conn,
-        "SELECT COALESCE(
-        (SELECT json_build_array(id,seq)::text FROM decision_rows WHERE request_sha256=?),'null')",
-        &[&py.text(&hash)?],
-    )?;
-    let (id, seq) = if let Some(row) = existing {
-        row
+    let mut existing = store::receipt(py, conn, &hash)?;
+    let mut replaced = None;
+    if let (true, Some((id, _, false))) = (router, existing) {
+        hash = digest(format!("router\n{request}").as_bytes());
+        replaced = Some(id as u64);
+        existing = store::receipt(py, conn, &hash)?;
+    }
+    let (id, seq) = if let Some((id, seq, existing_router)) = existing {
+        if router && !existing_router {
+            return refused(
+                py,
+                "conflict",
+                "the prior router receipt has no router author",
+            );
+        }
+        (id, seq)
     } else {
-        if kind == "go" && finished_go_exists(&log, project, text) {
+        if kind == "go" && finished_go_exists(&log, project, text, replaced) {
             return refused(
                 py,
                 "conflict",
@@ -307,7 +322,7 @@ pub(super) fn append<'py>(
 }
 
 /// Check for an active finished GO with the same train binding.
-fn finished_go_exists(log: &str, project: &str, text: &str) -> bool {
+fn finished_go_exists(log: &str, project: &str, text: &str, replaced: Option<u64>) -> bool {
     let binding = |cell: &str| {
         let statement = go_statement::statement(cell)?;
         if !statement.starts_with("GO #") || !statement.contains(" merged as ") {
@@ -321,13 +336,14 @@ fn finished_go_exists(log: &str, project: &str, text: &str) -> bool {
     let retired = crate::decision_ledger::retired_ids(log);
     let mut active = crate::decision_ledger::active_lines(log, &retired);
     active.any(|line| {
-        crate::decision_ledger::row_cells(line).is_some_and(|(_, scope)| scope == project)
-            && line
-                .split('|')
-                .nth(3)
-                .map(str::trim)
-                .and_then(binding)
-                .is_some_and(|found| found == wanted)
+        crate::decision_ledger::row_cells(line).is_some_and(|(id, scope)| {
+            scope == project && !replaced.is_some_and(|prior| id.parse::<u64>() == Ok(prior))
+        }) && line
+            .split('|')
+            .nth(3)
+            .map(str::trim)
+            .and_then(binding)
+            .is_some_and(|found| found == wanted)
     })
 }
 
@@ -340,10 +356,30 @@ fn prose_table(py: &Python, log: &str) -> Result<bool> {
             .strip_suffix('\n')
             .filter(|line| line.starts_with("|---"))
         {
-            return Ok(super::prose(py, &prefix)?
-                .last()
-                .is_some_and(|line| line == separator));
+            let lines = super::prose(py, &prefix)?;
+            return Ok(matches!(lines.as_slice(), [.., header, last]
+                if last == separator && append_header(header)));
         }
     }
     Ok(false)
+}
+
+/// When named fields can read new rows, their author must come from the By cell.
+fn append_header(header: &str) -> bool {
+    let names: Vec<_> = header
+        .trim()
+        .trim_matches('|')
+        .split('|')
+        .map(str::trim)
+        .collect();
+    if !names
+        .get(2)
+        .is_some_and(|name| name.eq_ignore_ascii_case("decision"))
+    {
+        return false;
+    }
+    names.len() != 5
+        || names.iter().enumerate().all(|(index, name)| {
+            !name.eq_ignore_ascii_case("date") && (!name.eq_ignore_ascii_case("by") || index == 3)
+        })
 }

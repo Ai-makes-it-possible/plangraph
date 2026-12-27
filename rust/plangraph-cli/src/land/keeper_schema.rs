@@ -102,7 +102,7 @@ pub fn at(repo: &Path, rev: &str, python: &dyn Fn() -> Command) -> Result<u32, S
         .and_then(|source| {
             let declaration = |name| {
                 source.lines().find_map(|line| {
-                    let rest = line.trim().strip_prefix("pub const ")?.strip_prefix(name)?;
+                    let rest = line.strip_prefix("pub const ")?.strip_prefix(name)?;
                     (rest.is_empty()
                         || rest.starts_with(|ch: char| ch == ':' || ch.is_whitespace()))
                     .then_some(rest)

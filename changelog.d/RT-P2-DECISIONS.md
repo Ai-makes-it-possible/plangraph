@@ -2,4 +2,4 @@
 - Refuse Git landing retries that would republish withdrawn GOs. Apply the shared withdrawal list rule to live feeder grants, named merge-close grants, and idle-claim holds.
 - Match withdrawn finish approvals by PR, head, merge commit and CI run in both decision sources. Give a pending Git GO a fresh D-id when an unrelated withdrawn row took its original ID.
 - Refuse to merge a pending Git GO when protected main withdraws its still-unclaimed D-id.
-- Require the latest native migration in landing approvals and require a router principal to record Keeper-backed migration GOs. Validate idle-claim holds when written and limit L1 holds to their project scope.
+- Require the latest native migration in landing approvals and reserve migration GOs, idle-claim holds and feeder live grants for the router. Preserve table structure and authenticated authorship when appending decisions.

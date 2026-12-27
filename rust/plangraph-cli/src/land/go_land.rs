@@ -3,7 +3,7 @@ use super::go_verify::{self, Evidence, Pins};
 use crate::ci_watch::github::{Gh, Github};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -258,13 +258,14 @@ pub(super) fn migration_row(
         let path = land.go_row.as_ref().ok_or("missing migration GO row")?;
         return std::fs::read_to_string(path).map_err(|e| format!("migration GO row: {e}"));
     }
-    let text = decision_ledger::read_document(home, env)?;
-    ledger_migration_row(&text, evidence, batch_pr, batch_head)
+    let (text, router_gos) = decision_ledger::read_go_document(home, env)?;
+    ledger_migration_row(&text, &router_gos, evidence, batch_pr, batch_head)
 }
 
 /// Find one active Keeper migration approval for the batch being landed and its exact head.
 pub(super) fn ledger_migration_row(
     text: &str,
+    router_gos: &BTreeSet<String>,
     evidence: &Evidence,
     batch_pr: u64,
     batch_head: &str,
@@ -272,9 +273,9 @@ pub(super) fn ledger_migration_row(
     let retired = crate::decision_ledger::retired_ids(text);
     let mut matching = crate::decision_ledger::active_lines(text, &retired).filter(|line| {
         let project = evidence.repo.rsplit('/').next().unwrap_or(&evidence.repo);
-        if !crate::decision_ledger::row_cells(line)
-            .is_some_and(|(_, scope)| scope == project || scope == evidence.repo)
-        {
+        if !crate::decision_ledger::row_cells(line).is_some_and(|(id, scope)| {
+            (scope == project || scope == evidence.repo) && router_gos.contains(&format!("D-{id}"))
+        }) {
             return false;
         }
         let Some(statement) = line
