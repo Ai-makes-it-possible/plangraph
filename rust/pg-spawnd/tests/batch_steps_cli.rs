@@ -288,10 +288,12 @@ fn native_batch_steps_requires_a_launcher_admission_before_writing() {
     assert!(fixture.rows().is_empty());
 }
 
+/// A direct refusal ends the saved run as soon as its matching grants are returned.
 #[test]
 fn closing_round_refuses_old_supplied_batch_epochs_and_returns_the_saved_grants() {
     use pg_worker_core::{executable_test_support::write_private_executable, run::chain_record};
 
+    const REASON: &str = "batch-steps cannot resume with caller-supplied claim epochs";
     let fixture = Fixture::new();
     let root = fixture.root();
     let (mut command, mut request) = standalone_resume(&fixture);
@@ -315,8 +317,7 @@ fn closing_round_refuses_old_supplied_batch_epochs_and_returns_the_saved_grants(
     let output = command.output().unwrap();
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("batch-steps cannot resume with caller-supplied claim epochs"),
+        String::from_utf8_lossy(&output.stderr).contains(REASON),
         "{output:?}"
     );
     assert_eq!(
@@ -327,11 +328,21 @@ fn closing_round_refuses_old_supplied_batch_epochs_and_returns_the_saved_grants(
         .unwrap()
         .unwrap();
     assert_eq!(saved.common.state, "released");
+    let record_path = fixture.request().with_file_name("record.json");
+    let record = fs::read(&record_path).unwrap();
+    let row: serde_json::Value = serde_json::from_slice(&record).unwrap();
+    assert_eq!(row["status"], "failed", "{row}");
+    assert_eq!(row["exit_code"], 2, "{row}");
+    assert_eq!(row["reason"], REASON, "{row}");
+    assert_eq!(row["error"], REASON, "{row}");
+    assert!(row["ended"].is_number(), "{row}");
     assert!(!root.join("worktree").exists());
     assert!(!fixture.steps().exists());
 
     let replay = command.output().unwrap();
     assert_eq!(replay.status.code(), Some(2), "{replay:?}");
+    assert!(String::from_utf8_lossy(&replay.stderr).contains(REASON));
+    assert_eq!(fs::read(&record_path).unwrap(), record);
     assert_eq!(
         fs::read_to_string(root.join("repo/released")).unwrap(),
         "demo:ONE 7\ndemo:TWO 8\n"

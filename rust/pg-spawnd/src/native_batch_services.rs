@@ -190,26 +190,27 @@ impl Services {
             self.confirm(&admission.detail.claimant, &grants)?;
             return Self::claim_digest(&grants);
         }
-        let grants = match self.read_claim()? {
+        let saved = self.read_claim()?;
+        let needs_checkpoint = saved.is_none();
+        let grants = match saved {
             Some(ClaimRecord::Held { grants }) => grants,
             Some(ClaimRecord::Refused) => return Err("batch claim previously refused".into()),
-            None => {
-                let grants = self.claim_standalone(items)?;
-                if let Err(error) = self.save_claim(&ClaimRecord::Held {
-                    grants: grants.clone(),
-                }) {
-                    let reason = format!("cannot save batch claim: {error}");
-                    return match self.release_claims(&grants, None) {
-                        Ok(()) => Err(reason),
-                        Err(cleanup) => {
-                            Err(format!("{reason}; batch claim rollback failed: {cleanup}"))
-                        }
-                    };
-                }
-                grants
-            }
+            None => self.claim_standalone(items)?,
         };
+        // Keeper can replay the original grant response after those epochs were returned.
         self.verify(items, &grants)?;
+        if needs_checkpoint {
+            self.save_claim(&ClaimRecord::Held {
+                grants: grants.clone(),
+            })
+            .map_err(|error| {
+                let reason = format!("cannot save batch claim: {error}");
+                match self.release_claims(&grants, None) {
+                    Ok(()) => reason,
+                    Err(cleanup) => format!("{reason}; batch claim rollback failed: {cleanup}"),
+                }
+            })?;
+        }
         Self::claim_digest(&grants)
     }
 

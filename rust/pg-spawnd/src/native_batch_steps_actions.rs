@@ -285,6 +285,15 @@ impl Actions {
     }
 }
 
+/// Set the terminal fields shared by the step runner and admission refusals.
+pub(super) fn record_outcome(record: &mut Value, code: i32, reason: Option<&str>) {
+    record["exit_code"] = json!(code);
+    record["status"] = json!(if code == 0 { "completed" } else { "failed" });
+    record["reason"] = json!(reason);
+    record["error"] = json!(reason);
+    record["ended"] = json!(pg_worker_core::run::finalize::now());
+}
+
 impl StepActions for Actions {
     fn restore(&mut self, steps: &BatchSteps) -> Result<(), String> {
         self.restore_checkpoint(steps)
@@ -295,14 +304,10 @@ impl StepActions for Actions {
         if self.terminal_replay && self.record["exit_code"] == code {
             return Ok(());
         }
-        self.record["exit_code"] = json!(code);
         if let Ok(head) = self.host.head() {
             self.record["final_head"] = json!(head);
         }
-        self.record["status"] = json!(if code == 0 { "completed" } else { "failed" });
-        self.record["reason"] = json!(reason);
-        self.record["error"] = json!(reason);
-        self.record["ended"] = json!(pg_worker_core::run::finalize::now());
+        record_outcome(&mut self.record, code, reason);
         self.host.save(&self.record)
     }
 

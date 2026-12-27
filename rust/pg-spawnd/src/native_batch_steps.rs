@@ -1,6 +1,8 @@
 //! Bind the binary's batch command to an admitted native run under its supervisor lock.
 use super::{
-    batch_services::Services, batch_steps_actions::Actions, commands, output, Driver, Host,
+    batch_services::Services,
+    batch_steps_actions::{record_outcome, Actions},
+    commands, output, Driver, Host,
 };
 use pg_spawnd::batch_steps_cli::{self, Admitted, Args};
 use pg_worker_core::run::{
@@ -207,7 +209,22 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     if let Some(epochs) =
         pg_spawnd::lane_claim::supplied(card).map_err(|refusal| refusal.message)?
     {
-        return Err(refuse_supplied_epochs(&state, id, card, args, &epochs));
+        let reason = "batch-steps cannot resume with caller-supplied claim epochs";
+        let released = release_supplied_epochs(&state, id, card, args, &epochs, reason)
+            .map_err(|error| format!("{reason}; could not return saved claims: {error}"))?;
+        if released {
+            // The admission release republishes the run snapshot.
+            let current = commands::read_record(&path)?;
+            if current["status"] == "running" {
+                let mut ended = current.clone();
+                record_outcome(&mut ended, 2, Some(reason));
+                pg_worker_core::run::lifecycle::publish_recovered(&state, &path, &current, &ended)
+                    .map_err(|error| {
+                        format!("{reason}; could not finalize the run record: {error}")
+                    })?;
+            }
+        }
+        return Err(reason.into());
     }
     let launched = super::launch_claim::registered(card);
     if launched {
@@ -350,31 +367,30 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     ))
 }
 
-/// Refuse the old binding, releasing only the epochs in its matching local admission.
-fn refuse_supplied_epochs(
+/// Confirm release of a matching local admission, returning its epochs if still held.
+fn release_supplied_epochs(
     state: &Path,
     run: &str,
     card: &Value,
     args: &Args,
     epochs: &BTreeMap<String, u64>,
-) -> String {
-    let reason = "batch-steps cannot resume with caller-supplied claim epochs";
-    let release = || -> Result<(), String> {
-        let Some(admission) = chain_record::read::<Admission>(state, run)
-            .map_err(|error| error.to_string())?
-            .filter(|receipt| receipt.common.state != "released")
-        else {
-            return Ok(());
-        };
-        if card["admission_run_id"] != run
-            || card["batch_id"].as_str().unwrap_or(run) != admission.common.batch_id
-            || admission.detail.epochs != *epochs
-            || super::batch_services::launch_owned(&admission.detail)
-            || !chain_record::owned(state, run, false).contains_key(Admission::FILE)
-        {
-            return Err("caller-supplied epochs do not match a local admission".into());
-        }
-        super::launch_claim::bind(&admission, card, &args.items)?;
+    reason: &str,
+) -> Result<bool, String> {
+    let Some(admission) =
+        chain_record::read::<Admission>(state, run).map_err(|error| error.to_string())?
+    else {
+        return Ok(false);
+    };
+    if card["admission_run_id"] != run
+        || card["batch_id"].as_str().unwrap_or(run) != admission.common.batch_id
+        || admission.detail.epochs != *epochs
+        || super::batch_services::launch_owned(&admission.detail)
+        || !chain_record::owned(state, run, false).contains_key(Admission::FILE)
+    {
+        return Err("caller-supplied epochs do not match a local admission".into());
+    }
+    super::launch_claim::bind(&admission, card, &args.items)?;
+    if admission.common.state != "released" {
         let service = super::launch_claim::services(
             admission.common.repository.clone(),
             &admission.common.batch_id,
@@ -382,12 +398,9 @@ fn refuse_supplied_epochs(
             run,
             args.repo.clone(),
         );
-        super::claim_watch::release(state, admission, &service, reason, chrono::Utc::now(), None)
-    };
-    match release() {
-        Ok(()) => reason.into(),
-        Err(error) => format!("{reason}; could not return saved claims: {error}"),
+        super::claim_watch::release(state, admission, &service, reason, chrono::Utc::now(), None)?;
     }
+    Ok(true)
 }
 
 /// A fresh run needs canonical provider executables; every restart (`resume`) keeps the card's

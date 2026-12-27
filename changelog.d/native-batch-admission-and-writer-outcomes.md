@@ -9,3 +9,4 @@
 - Native batch retries without an explicit batch ID match the original card and prompt. A retry retires an abandoned registration before starting a replacement with a fresh run ID.
 - A batch-step launch admits one item and checks its self-acquired claim directly before each publication. Clean older multi-item checkpoints can finish. Saving pending edits requires one item and preserves edits on refusal.
 - Batch registration treats null and empty epoch maps as unsupplied and rejects malformed epochs. Forwarded launches have time to receive the placed writer's receipt. Late supervisors preserve retirement, interrupted worktree starts reuse their checkout, and an unsaved claim is returned.
+- Standalone batch resumes verify replayed Keeper epochs before saving a claim. A resume that returns caller-supplied epochs records its terminal refusal.

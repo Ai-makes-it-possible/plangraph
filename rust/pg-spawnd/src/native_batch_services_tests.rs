@@ -60,22 +60,52 @@ fn native_batch_provider_exact_attempt_and_idempotent_join() {
     );
 }
 
+/// Replaying a rolled-back Keeper request must leave the checkpoint absent.
 #[test]
-fn closing_round_returns_grants_when_the_claim_checkpoint_cannot_be_written() {
+fn closing_round_returns_grants_and_does_not_checkpoint_their_replay() {
     let dir = tempfile::tempdir().unwrap();
     let mut services = fixture(dir.path());
     services.claim_path = dir.path().join("checkpoint/claim.json");
-    write_private_executable(dir.path().join("pg"), format!(
-        "#!/bin/sh\ncase \"$1\" in\nclaim-batch)\n  touch checkpoint\n  printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}},{{\"key\":\"demo:TWO\",\"epoch\":18,\"lease_until\":\"{LEASE}\"}}]}}';;\nrelease) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released; printf '{{}}';;\n*) exit 99;;\nesac\n",
-    ));
-    let error = services
-        .claim(&["demo:ONE".into(), "demo:TWO".into()])
-        .unwrap_err();
+    write_private_executable(
+        dir.path().join("pg"),
+        format!(
+            r#"#!/bin/sh
+live='{{"results":[{{"key":"demo:ONE","epoch":17,"lease_until":"{LEASE}"}},{{"key":"demo:TWO","epoch":18,"lease_until":"{LEASE}"}}]}}'
+case "$1" in
+claim-batch)
+  if [ ! -e requested ]; then touch checkpoint; fi
+  printf '%s\n' "$PG_IDEMPOTENCY_KEY" >> requested
+  printf '%s\n' "$live";;
+heartbeat-batch)
+  if [ -e released ]; then
+    printf '%s\n' '{{"results":[{{"key":"demo:ONE","error":"bad_state"}},{{"key":"demo:TWO","error":"bad_state"}}]}}'
+    exit 2
+  fi
+  printf '%s\n' "$live";;
+release) printf '%s %s\n' "$3" "$PG_EPOCH" >> released; printf '{{}}';;
+*) exit 99;;
+esac
+"#,
+        ),
+    );
+    let items = ["demo:ONE".into(), "demo:TWO".into()];
+    let error = services.claim(&items).unwrap_err();
+    assert!(error.contains("cannot save batch claim"), "{error}");
     assert_eq!(
         fs::read_to_string(dir.path().join("released")).unwrap_or_default(),
         "demo:ONE 17\ndemo:TWO 18\n",
         "{error}"
     );
+    assert!(!services.claim_path.exists());
+
+    // The write failure is no longer present, but the process stopped before journaling it.
+    fs::remove_file(dir.path().join("checkpoint")).unwrap();
+    let error = services.claim(&items).unwrap_err();
+    assert!(error.contains("did not renew every saved epoch"), "{error}");
+    let requests = fs::read_to_string(dir.path().join("requested")).unwrap();
+    let requests: Vec<_> = requests.lines().collect();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0], requests[1]);
     assert!(!services.claim_path.exists());
 }
 
