@@ -265,6 +265,7 @@ fn release_preview_samples_tmpfs_only_when_it_has_cleanup_trees() {
     ]
     .map(str::to_owned);
     let pass = || {
+        let sample_root = scratch_root.clone();
         let mut report = execute_with(
             &args,
             linux_pass::ReleasePolicy::Host(false),
@@ -276,14 +277,14 @@ fn release_preview_samples_tmpfs_only_when_it_has_cleanup_trees() {
             &Budget::new(Instant::now(), &Instant::now),
             Duration::ZERO,
             |deadline| disk_runtime::hygiene_cleanup_references_from(&proc, deadline),
-            |path| {
+            move |path| {
                 Ok(disk_runtime::DiskSpace {
-                    free: if path.starts_with(&scratch_root) {
+                    free: if path.starts_with(&sample_root) {
                         1
                     } else {
                         100 << 30
                     },
-                    total: if path.starts_with(&scratch_root) {
+                    total: if path.starts_with(&sample_root) {
                         1 << 30
                     } else {
                         160 << 30

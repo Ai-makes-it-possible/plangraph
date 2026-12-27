@@ -26,7 +26,7 @@ pub(super) fn execute_with(
     budget: &Budget<'_>,
     started: Duration,
     inventory: impl Fn(Instant) -> io::Result<HygieneInventory>,
-    sample: impl Fn(&Path) -> io::Result<disk_runtime::DiskSpace>,
+    sample: impl Fn(&Path) -> io::Result<disk_runtime::DiskSpace> + Send + 'static,
     caches: impl FnOnce() -> io::Result<(Vec<PathBuf>, Vec<PathBuf>, Option<PathBuf>)>,
     build: (Vec<BuildRoot>, Vec<Sample>),
 ) -> io::Result<HygieneReport> {
@@ -160,10 +160,10 @@ pub(super) fn execute_with(
         writer_roots,
     };
     candidates.retain(|item| !stage.goes_with_run(&item.path));
-    let free = |path: &Path| Ok(sample(path)?.validate()?.free);
+    let free = move |path: &Path| Ok(sample(path)?.validate()?.free);
     let readable = initial.as_ref().err();
     if readable.is_none_or(|error| error.kind() == io::ErrorKind::TimedOut) {
-        stage.work_copies(&mut report, inventory, free);
+        stage.work_copies(&mut report, inventory, &free);
     }
     let initial = RefCell::new(Some(initial));
     let first_then_fresh = |end| {
@@ -234,7 +234,7 @@ pub(super) fn execute_with(
         let handled = targets.reclaim(&drives, &mut report, state, budget, &checks);
         candidates.retain(|item| !handled.iter().any(|root| item.path.starts_with(root)));
         if apply {
-            report.sample_devices(free);
+            report.sample_devices(&free);
         }
     }
     let checks = ReclaimChecks {
@@ -260,7 +260,7 @@ pub(super) fn execute_with(
                 }
                 .pin_protects(tree))
             };
-            finished = stage.finished_runs(report, inventory, &managed, in_unit, free);
+            finished = stage.finished_runs(report, inventory, &managed, in_unit, &free);
             watchdog::stage("reclaim");
         },
     );
@@ -271,7 +271,7 @@ pub(super) fn execute_with(
         .insert("inventory", inventory_seconds);
     let end = budget.start + budget.pass_for;
     if usable.get() {
-        report.sample_devices(free);
+        report.sample_devices(&free);
         stage.maintenance(
             &mut report,
             &repo,
@@ -280,11 +280,13 @@ pub(super) fn execute_with(
             &usable,
             first_then_fresh,
             final_protection,
-            free,
+            &free,
         )?;
     }
-    report.sample_devices(free);
-    disk_hygiene_drive::sample_final(&drives, &mut report, &free);
+    report.sample_devices(&free);
+    // Reserve half the watchdog grace to finish the normal receipt.
+    let (_, grace) = watchdog::times(budget.pass_for);
+    disk_hygiene_drive::sample_final(&drives, &mut report, end + grace / 2, free);
     report.keep_timed_out();
     report.sync_timing(budget);
     report.unreadable_processes = unreadable.into_inner();

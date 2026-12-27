@@ -78,6 +78,9 @@ fn drive_pressure_handoff_and_final_samples_follow_cleanup() {
         let state = fixture.path().join(case);
         fs::create_dir(&state).unwrap();
         let run = |mode: &str| {
+            let sampled_ordinary = ordinary.clone();
+            let sampled_pressure = pressure.clone();
+            let sampled_parked = parked_artifact.clone();
             execute_with(
                 &[
                     mode,
@@ -102,11 +105,11 @@ fn drive_pressure_handoff_and_final_samples_follow_cleanup() {
                 &Budget::new(Instant::now(), &Instant::now),
                 Duration::ZERO,
                 |_| Ok(HygieneInventory::default()),
-                |path| {
+                move |path| {
                     let free = match case {
-                        _ if !path.starts_with(mount) || !ordinary.exists() => 3 * GIB,
-                        "floor_met" if !pressure.exists() => 3 * GIB,
-                        "parked" if parked_artifact.as_ref().is_some_and(|path| !path.exists()) => {
+                        _ if !path.starts_with(mount) || !sampled_ordinary.exists() => 3 * GIB,
+                        "floor_met" if !sampled_pressure.exists() => 3 * GIB,
+                        "parked" if sampled_parked.as_ref().is_some_and(|path| !path.exists()) => {
                             3 * GIB / 4
                         }
                         _ => GIB / 2,
@@ -153,9 +156,10 @@ fn drive_pressure_handoff_and_final_samples_follow_cleanup() {
     }
 }
 
+/// Run a pass with a configured drive on a real mount and an injected sampler.
 fn drive_receipt_pass(
     pass_for: Duration,
-    sample: impl Fn(bool, Instant) -> io::Result<u64>,
+    sample: impl Fn(bool, Instant) -> io::Result<u64> + Send + 'static,
     verify: impl FnOnce(HygieneReport, &Path, &Path),
 ) {
     if !support::isolated_test(|_| {}) {
@@ -203,7 +207,7 @@ fn drive_receipt_pass(
         &budget,
         Duration::ZERO,
         |_| Ok(HygieneInventory::default()),
-        |path| {
+        move |path| {
             Ok(disk_runtime::DiskSpace {
                 free: sample(path == mount, end)?,
                 total: 4 * GIB,
@@ -221,7 +225,7 @@ fn drive_receipt_refreshes_after_the_initial_sample_fails() {
     let sampled = Cell::new(false);
     drive_receipt_pass(
         Duration::from_secs(30),
-        |outer, _| match outer {
+        move |outer, _| match outer {
             true if !sampled.replace(true) => Err(io::Error::other("initial outer probe failed")),
             true => Ok(GIB / 2),
             false => Ok(3 * GIB),
@@ -244,26 +248,29 @@ fn drive_receipt_refreshes_after_the_initial_sample_fails() {
     );
 }
 
+/// Expire the cleanup deadline inside the first configured outer-drive probe.
 #[test]
 fn drive_receipt_samples_after_the_cleanup_budget_expires() {
     let outer_seen = Cell::new(false);
     drive_receipt_pass(
         Duration::from_secs(2),
-        |outer, end| {
-            if outer {
-                outer_seen.set(true);
-            } else if outer_seen.get() {
+        move |outer, end| {
+            if outer && !outer_seen.replace(true) {
                 std::thread::sleep(end.saturating_duration_since(Instant::now()));
             }
             Ok(GIB)
         },
-        |mut report, state, _| {
+        |mut report, state, mount| {
             assert!(report.partial(), "{report:?}");
+            assert!(report
+                .summary
+                .skipped
+                .contains(&format!("{}: run_budget", mount.display())));
             let (receipt, queued) = report.persist(state, || Ok("fixture".into()));
             receipt.unwrap();
             queued.unwrap();
             assert!(report.summary.error.is_none(), "{report:?}");
-            assert_eq!(report.outer_drives[0].start_free_bytes, Some(GIB));
+            assert_eq!(report.outer_drives[0].start_free_bytes, None);
             assert_eq!(report.outer_drives[0].end_free_bytes, Some(GIB));
         },
     );

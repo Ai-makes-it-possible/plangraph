@@ -176,6 +176,7 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
         if preview {
             *args.last_mut().unwrap() = "--dry-run".into();
         }
+        let sample_root = second.path().to_path_buf();
         execute_with(
             &args,
             crate::release::ReleasePolicy::Unrestricted,
@@ -198,9 +199,9 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
                 }
                 HygieneInventory::decode(&serde_json::to_vec(&references).unwrap())
             },
-            |path| {
+            move |path| {
                 Ok(disk_runtime::DiskSpace {
-                    free: if path.starts_with(second.path()) {
+                    free: if path.starts_with(&sample_root) {
                         second_free
                     } else {
                         40 << 30

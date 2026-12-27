@@ -133,7 +133,7 @@ fn fourth_pass_ranks_ordinary_variants_by_size_and_legacy_variants_by_age() {
     }
 
     let now = SystemTime::now();
-    let age_unit = |unit: &Path, seconds| {
+    let age_unit = move |unit: &Path, seconds| {
         let seconds = if seconds > 3600 {
             seconds + 86400
         } else {
@@ -198,6 +198,11 @@ fn fourth_pass_ranks_ordinary_variants_by_size_and_legacy_variants_by_age() {
     let clock = || start;
     let mut budget = Budget::new(start, &clock);
     budget.candidate_entries = 2;
+    let sample_paths = [
+        legacy_first.clone(),
+        legacy_small.clone(),
+        legacy_large.clone(),
+    ];
     let report = execute_with(
         &args,
         crate::release::ReleasePolicy::Unrestricted,
@@ -209,12 +214,13 @@ fn fourth_pass_ranks_ordinary_variants_by_size_and_legacy_variants_by_age() {
         &budget,
         Duration::ZERO,
         |_| Ok(HygieneInventory::default()),
-        |_| {
+        move |_| {
+            let [legacy_first, legacy_small, legacy_large] = &sample_paths;
             if !legacy_first.exists() && !aged.replace(true) {
                 // Pass three freed the only eligible legacy unit. Publish two
                 // more for the same refresh that discovers the ordinary units.
-                age_unit(&legacy_small, 10000);
-                age_unit(&legacy_large, 9000);
+                age_unit(legacy_small, 10000);
+                age_unit(legacy_large, 9000);
             }
             Ok(disk_runtime::DiskSpace {
                 free: 100 << 30,

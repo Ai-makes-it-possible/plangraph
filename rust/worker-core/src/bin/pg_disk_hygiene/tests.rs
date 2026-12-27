@@ -13,6 +13,7 @@ use std::{
     fs, io,
     os::unix::{ffi::OsStringExt, fs::MetadataExt},
     path::Path,
+    sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -352,7 +353,7 @@ fn writer_age_and_diagnostics(age_minutes: u64, free: u64) {
             &Budget::new(Instant::now(), &Instant::now),
             Duration::ZERO,
             |_| HygieneInventory::decode(inventory.to_string().as_bytes()),
-            |_| {
+            move |_| {
                 Ok(pg_worker_core::disk_runtime::DiskSpace {
                     free,
                     total: 100 << 30,
@@ -785,7 +786,8 @@ fn discovers_all_mounted_build_pools() {
         "--shared-target-cap-bytes".into(),
         "1".into(),
     ];
-    let checked = RefCell::new(Vec::new());
+    let checked = Arc::new(Mutex::new(Vec::new()));
+    let (sampled, sample_root) = (checked.clone(), a.clone());
     let start = Instant::now();
     let clock = || start;
     let budget = Budget::new(start, &clock);
@@ -800,10 +802,14 @@ fn discovers_all_mounted_build_pools() {
         &budget,
         Duration::ZERO,
         |_| Ok(HygieneInventory::default()),
-        |path| {
-            checked.borrow_mut().push(path.to_path_buf());
+        move |path| {
+            sampled.lock().unwrap().push(path.to_path_buf());
             Ok(DiskSpace {
-                free: if path == a { 2 << 30 } else { 15 << 30 },
+                free: if path == sample_root {
+                    2 << 30
+                } else {
+                    15 << 30
+                },
                 total: 100 << 30,
             })
         },
@@ -818,7 +824,8 @@ fn discovers_all_mounted_build_pools() {
         ),
     )
     .unwrap();
-    assert!(checked.borrow().contains(&a) && checked.borrow().contains(&b));
+    let checked = checked.lock().unwrap();
+    assert!(checked.contains(&a) && checked.contains(&b));
     assert!(report.kept.iter().any(|row| row.path == offline));
     assert!(report.kept.iter().any(|row| row.path.starts_with(&kept)));
     let actions = report.summary.actions.join("\n");

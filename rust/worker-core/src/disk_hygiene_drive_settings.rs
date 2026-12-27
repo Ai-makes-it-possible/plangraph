@@ -1,7 +1,7 @@
 //! Local drive limits and outer-volume free-space readings.
 use crate::{
     cleanup_policy::in_time,
-    disk_hygiene::{display_path, Device, HygieneReport},
+    disk_hygiene::{display_path, Device, HygieneReport, KeptPath},
     disk_runtime,
     host_profile::expand_home,
 };
@@ -10,11 +10,14 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
+    sync::mpsc::{self, RecvTimeoutError},
+    thread,
     time::{Duration, Instant},
 };
 
 const SPACE_PROBE_FOR: Duration = Duration::from_secs(3);
 
+#[derive(Clone)]
 pub struct DriveLimits {
     pub(super) mount: PathBuf,
     pub(super) backing: Option<PathBuf>,
@@ -69,18 +72,58 @@ pub(super) fn read_space(
     Ok(free)
 }
 
-/// Give each configured outer volume a fresh probe budget after cleanup.
+/// Sample all configured outer volumes within one window reserved for final reads.
 pub fn sample_final(
     drives: &[DriveLimits],
     report: &mut HygieneReport,
-    sample: &dyn Fn(&Path) -> io::Result<u64>,
+    deadline: Instant,
+    sample: impl Fn(&Path) -> io::Result<u64> + Send + 'static,
 ) {
+    if drives.is_empty() {
+        return;
+    }
+    let end = deadline.min(Instant::now() + SPACE_PROBE_FOR);
+    let (send, receive) = mpsc::channel();
+    let work = drives.to_vec();
+    // Filesystem calls can block in the kernel. Only the worker waits for those calls.
+    let worker = thread::Builder::new()
+        .name("hygiene-final-space".into())
+        .spawn(move || {
+            for drive in work {
+                if Instant::now() >= end {
+                    break;
+                }
+                let reading = drive.sample_volume(end, &sample);
+                if Instant::now() >= end || send.send(reading).is_err() {
+                    break;
+                }
+            }
+        });
     for drive in drives {
+        let measured = match &worker {
+            Ok(_) => match receive.recv_timeout(end.saturating_duration_since(Instant::now())) {
+                Ok(reading) => reading,
+                Err(RecvTimeoutError::Timeout) => Err(io::ErrorKind::TimedOut.into()),
+                Err(RecvTimeoutError::Disconnected) if Instant::now() >= end => {
+                    Err(io::ErrorKind::TimedOut.into())
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    Err(io::Error::other("outer volume sampler stopped"))
+                }
+            },
+            Err(error) => Err(io::Error::new(error.kind(), error.to_string())),
+        };
+        drive.record_final(report, measured);
+    }
+}
+
+impl DriveLimits {
+    /// Update the final reading and retain earlier accounting for this mount.
+    fn record_final(&self, report: &mut HygieneReport, measured: io::Result<(u64, u64)>) {
         let row = report
             .outer_drives
             .iter_mut()
-            .find(|row| row.mount == drive.mount);
-        let measured = drive.sample_volume(Instant::now() + SPACE_PROBE_FOR, sample);
+            .find(|row| row.mount == self.mount);
         let (row, result) = match (row, measured) {
             (Some(row), measured) => {
                 let result = measured.and_then(|(device, free)| {
@@ -92,12 +135,12 @@ pub fn sample_final(
                 (row, result)
             }
             (None, Ok((device, free))) => {
-                let row = Device::new(device, drive.mount.clone(), None, drive.thresholds());
+                let row = Device::new(device, self.mount.clone(), None, self.thresholds());
                 (report.outer_drives.push_mut(row), Ok(free))
             }
             (None, Err(error)) => {
-                drive.record_error(report, error);
-                continue;
+                self.record_sample_failure(report, None, error);
+                return;
             }
         };
         row.observe(
@@ -107,13 +150,12 @@ pub fn sample_final(
                 .unwrap_or_default()
                 .as_secs(),
         );
+        let device = row.device;
         if let Err(error) = result {
-            drive.record_error(report, error);
+            self.record_sample_failure(report, Some(device), error);
         }
     }
-}
 
-impl DriveLimits {
     /// Identity of the configured inner mount which bounds owned build directories.
     fn device(&self) -> io::Result<u64> {
         crate::disk_pressure::validate_work_mount(&self.mount)?;
@@ -142,6 +184,7 @@ impl DriveLimits {
         end: Instant,
         sample: &dyn Fn(&Path) -> io::Result<u64>,
     ) -> io::Result<(u64, u64)> {
+        in_time(Some(end))?;
         let device = self.device()?;
         let backing = self
             .backing
@@ -154,6 +197,7 @@ impl DriveLimits {
                 "configured drive changed during measurement",
             ));
         }
+        in_time(Some(end))?;
         Ok((device, free))
     }
 
@@ -166,17 +210,41 @@ impl DriveLimits {
 
     /// Record a failed outer-volume sample without treating it as available space.
     pub fn record_error(&self, report: &mut HygieneReport, error: io::Error) {
+        let device = self.mount.metadata().ok().map(|meta| meta.dev());
+        self.record_sample_failure(report, device, error);
+    }
+
+    /// Record an unavailable or missed reading without touching the filesystem.
+    fn record_sample_failure(
+        &self,
+        report: &mut HygieneReport,
+        device: Option<u64>,
+        error: io::Error,
+    ) {
+        let reason = if error.kind() == io::ErrorKind::TimedOut {
+            report.budget_exhausted = true;
+            "drive_size_not_sampled"
+        } else {
+            report.summary.alarm = true;
+            report
+                .summary
+                .error
+                .get_or_insert_with(|| self.sample_error(error).to_string());
+            "drive_size_unavailable"
+        };
         if !report
             .kept
             .iter()
-            .any(|row| row.path == self.mount && row.reason == "drive_size_unavailable")
+            .any(|row| row.path == self.mount && row.reason == reason)
         {
-            report.keep_boundary(self.mount.clone(), "drive_size_unavailable");
+            report.kept.push(KeptPath {
+                device,
+                path: self.mount.clone(),
+                bytes: None,
+                bytes_is_lower_bound: false,
+                reason,
+            });
         }
-        report
-            .summary
-            .error
-            .get_or_insert_with(|| self.sample_error(error).to_string());
     }
 
     /// Name the configured drive that could not be read.
@@ -188,5 +256,64 @@ impl DriveLimits {
                 display_path(&self.mount)
             ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stalled outer read must leave enough time to publish a normal receipt.
+    #[test]
+    fn three_slow_drives_share_one_final_receipt_limit() {
+        let state = tempfile::tempdir().unwrap();
+        let drives = ["/dev", "/proc", "/sys"].map(|mount| DriveLimits {
+            mount: mount.into(),
+            backing: None,
+            alarm: Some(1),
+            cleanup: None,
+        });
+        let mut report = HygieneReport::new(Duration::ZERO, false);
+        for drive in &drives[..2] {
+            let mut row = Device::new(
+                drive.device().unwrap(),
+                drive.mount.clone(),
+                Some(10),
+                drive.thresholds(),
+            );
+            row.end_free_bytes = Some(10);
+            report.outer_drives.push(row);
+        }
+        let start = Instant::now();
+        // A short remaining window leaves room for the receipt's two filesystem writes.
+        let deadline = start + Duration::from_millis(500);
+        sample_final(&drives, &mut report, deadline, |_| {
+            std::thread::sleep(SPACE_PROBE_FOR + Duration::from_secs(1));
+            Ok(10)
+        });
+        assert!(start.elapsed() < Duration::from_secs(2));
+        let (receipt, queued) = report.persist(state.path(), || Ok("fixture".into()));
+        receipt.unwrap();
+        queued.unwrap();
+        assert!(state.path().join("disk-hygiene.json").is_file());
+        assert!(
+            start.elapsed() < SPACE_PROBE_FOR + Duration::from_secs(1),
+            "receipt took {:?}",
+            start.elapsed()
+        );
+        let receipt = fs::read(state.path().join("disk-hygiene.json")).unwrap();
+        let receipt: serde_json::Value = serde_json::from_slice(&receipt).unwrap();
+        assert_eq!(receipt["partial"], true);
+        assert_eq!(receipt["error"], serde_json::Value::Null);
+        for drive in &drives {
+            assert!(receipt["kept"].as_array().unwrap().iter().any(|row| {
+                row["path"] == drive.mount.to_str().unwrap()
+                    && row["reason"] == "drive_size_not_sampled"
+            }));
+        }
+        assert!(report
+            .outer_drives
+            .iter()
+            .all(|row| row.end_free_bytes.is_none()));
     }
 }

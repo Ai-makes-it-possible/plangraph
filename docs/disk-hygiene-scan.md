@@ -78,9 +78,11 @@ before and after. A `partially-removed` action credits successful unlinks when
 output remains parked for recovery. The outer and inner rows show this progress,
 and the pass total counts it once. A preview accounts for the parked path and
 its replacement separately. After cleanup, both filesystems are sampled again
-for the receipt and pressure alerts. A failed final sample reports free space
-as unavailable while preserving the deletion credit. Outer-drive alarms are
-queued separately for each configured mount. Kept paths and cleanup targets
+for the receipt and pressure alerts. All final outer probes share up to three
+seconds, capped at half the watchdog grace after the cleanup deadline. The
+normal receipt marks each missed reading as `drive_size_not_sampled`. A failed
+final sample reports free space as unavailable while preserving deletion credit.
+Outer-drive alarms are queued separately for each configured mount. Kept paths and cleanup targets
 belong to their innermost configured mount, including on a shared device.
 
 An apply pass writes `disk-hygiene-scan.json` in its state folder: per measured candidate the

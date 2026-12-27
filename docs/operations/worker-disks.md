@@ -159,6 +159,8 @@ against its pool while continuing discovery. Interrupted deletion and failed
 link repair preserve the credit for successful unlinks. Ordinary cleanup starts
 with fresh inner-device readings after drive pressure cleanup. The receipt and
 alarms use the inner and outer readings taken after the final cleanup stage.
+Final outer-drive reads share one deadline so a slow volume leaves time to
+publish the normal receipt. The receipt names mounts without a timely reading.
 
 ### Build admission holds
 
