@@ -404,7 +404,9 @@ impl Host {
         let split =
             !batch && pg_worker_core::review_split::needs_review_parts(&self.cwd, base, head)?;
         let pair =
-            self.review_override.is_none() && (!batch || writer["batch_review_pair"] == true);
+            writer["batch_review_pair"] == true || (!batch && self.review_override.is_none());
+        // Pair admission selects two independent legs. Its CLI has no single-leg override.
+        let pinned = !pair && self.review_override.is_some();
         let readiness = &writer["review_ready"];
         let admitted = if readiness["head"] == head && readiness["status"] == "passed" {
             readiness
@@ -431,7 +433,7 @@ impl Host {
                 // A late verdict for the same head may have reviewed a different basis.
                 let digest = Sha256::digest(checked.to_string().as_bytes());
                 (
-                    if batch { base } else { diff_base },
+                    diff_base,
                     self.reviews
                         .join(format!("late-review-{head}-{digest:x}.json")),
                 )
@@ -513,7 +515,7 @@ impl Host {
             }
             command
         };
-        if self.review_override.is_none() {
+        if !pinned {
             if let Some(deferred) = self.review_preflight(
                 &mut review_command(self.command(&self.review_cli[0])),
                 &self.repo,
@@ -577,7 +579,8 @@ impl Host {
             .arg(&self.state)
             .args(["spawn", "--card", &serialized_card, "--role", "review"])
             .args(families.iter().flat_map(|f| ["--exclude-family", f]));
-        if let Some((leg, reason)) = &self.review_override {
+        let review_override = self.review_override.as_ref().filter(|_| pinned);
+        if let Some((leg, reason)) = review_override {
             command.args([
                 "--leg",
                 leg,
@@ -671,7 +674,7 @@ impl Host {
         } else {
             review_group::attached(&self.state, &record)?
         };
-        let expected_leg = self.review_override.as_ref().map(|(leg, _)| leg.as_str());
+        let expected_leg = review_override.map(|(leg, _)| leg.as_str());
         if expected_leg.is_some() && group.is_some() {
             return Err("pinned review returned a seat group".into());
         }
@@ -824,6 +827,21 @@ pub(super) fn scoped_review_answer_verdict(
     verdict["host"] = record["host"].clone();
     verdict["served_family"] = record["served_family"].clone();
     verdict["served_model"] = record["served_model"].clone();
+    let witness = record["attempts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .find(|attempt| attempt["status"] != "skipped")
+        .and_then(crate::checked_run_result::serving_witness)
+        .filter(|serving| {
+            serving["model"] == record["served_model"]
+                && serving["family"] == record["served_family"]
+                && serving["kind"] == record["witness_kind"]
+        });
+    if let Some(witness) = witness {
+        verdict["serving_witness"] = witness["kind"].clone();
+    }
     if let Some(item) = record["item_key"].as_str() {
         verdict["item_key"] = json!(item);
     }

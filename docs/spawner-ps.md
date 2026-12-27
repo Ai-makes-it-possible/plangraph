@@ -62,6 +62,8 @@ The owner journal carries private chain receipts with the run projection.
 Receiver writes require a dispatcher receipt bound to the host that supplied
 the page. A fetched receipt may advance a prior copy from the same owner.
 Locally owned receipts retain their ownership and contents.
+Batch review serving provenance travels inside the writer's vote with each seat
+identified by its run ID.
 
 The dispatcher stores the latest owner metadata and the last contiguous cursor
 for each host in `run-lifecycle/owner-projection.json`. A successful read can

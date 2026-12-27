@@ -395,6 +395,15 @@ fn read_receipt<T: Step>(
 
 /// Read an owner-bound vote, checking any head already observed on the writer record.
 pub fn review_vote(state: &Path, writer: &Value) -> io::Result<Option<Receipt<Vote>>> {
+    read_vote(state, writer, |vote: &Vote| &vote.head)
+}
+
+/// Apply the writer and head binding to a vote payload that carries additional evidence.
+fn read_vote<T: Step>(
+    state: &Path,
+    writer: &Value,
+    vote_head: impl Fn(&T) -> &str,
+) -> io::Result<Option<Receipt<T>>> {
     let run = writer["run_id"]
         .as_str()
         .ok_or_else(|| io::Error::other("writer run id is missing"))?;
@@ -408,18 +417,22 @@ pub fn review_vote(state: &Path, writer: &Value) -> io::Result<Option<Receipt<Vo
     } else {
         None
     };
-    let vote = read_bound::<Vote>(state, run, owner)?;
+    let vote = read_bound::<T>(state, run, owner)?;
     let head = writer["final_head"]
         .as_str()
         .or(writer["head_sha"].as_str());
     if vote.as_ref().is_some_and(|vote| match head {
-        Some(head) => vote.detail.head != head,
+        Some(head) => vote_head(&vote.detail) != head,
         None => owner.is_none(),
     }) {
         return Err(io::Error::other("chain vote names another head"));
     }
     Ok(vote)
 }
+
+#[path = "chain_record_vote.rs"]
+mod vote_evidence;
+pub use vote_evidence::{is_batch_seat, review_vote_evidence, VoteEvidence, Witness};
 
 /// Publish an entire receipt once. Changes require exactly the next attempt for this run.
 pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {

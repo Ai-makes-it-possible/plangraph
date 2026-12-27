@@ -70,12 +70,19 @@ fn red_batch() -> (tempfile::TempDir, Actions, String) {
 /// A batch whose first check fails is no longer counted as unbuilt.
 #[test]
 fn a_failed_first_batch_check_is_recorded_as_ended() {
-    let (_root, mut actions, head) = red_batch();
+    use pg_worker_core::run::chain_record::{read_bound, Write};
+    let (root, mut actions, head) = red_batch();
     let failure = actions.fast_checks(&head).unwrap_err();
     for row in ["fixture::test_red", "fixture panic on stdout"] {
         assert!(failure.contains(row), "missing {row} in {failure}");
     }
     assert_eq!(actions.record["first_check_ended"], true, "{failure}");
+    let receipt = read_bound::<Write>(root.path(), "run-fixture", None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.common.state, "check_failed");
+    assert_eq!(receipt.detail.head, head);
+    assert!(receipt.detail.check_stamp.is_empty());
 }
 
 /// A step that fails before the check program is launched leaves the batch unbuilt.

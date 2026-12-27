@@ -29,10 +29,11 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
         "seats":[{"computer":"fixture","run_id":"run-review","served_family":"anthropic",
             "served_model":"claude-sonnet-5-6","from":base,"through":head,
             "verdict":"ACCEPT","high":0,"med":0,"low":0,"guarded_paths":"NO-CHECK-WEAKENED: deploy/unit.service"}],
-        "waiting":[]
+        "waiting":[],"witnesses":{"run-review":"witnessed"}
     });
     let vote: Receipt<Vote> = serde_json::from_value(receipt.clone()).unwrap();
     write(&state, &vote).unwrap();
+    fs::write(run.join("chain/vote.json"), receipt.to_string()).unwrap();
     let writers = BTreeSet::from(["openai".into()]);
     let keeper = |head: &str| {
         serde_json::from_value::<Request>(json!({
@@ -41,7 +42,7 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
         .unwrap()
         .read()
     };
-    let queue = read(home.path(), "demo/repo").unwrap();
+    let queue = read(&state, "demo/repo").unwrap();
     assert!(
         count(
             &queue.reviews[&head],
@@ -52,6 +53,7 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
         .counting
     );
     assert_eq!(keeper(&head)[0]["run_id"], "run-review");
+    assert_eq!(keeper(&head)[0]["witness_kind"], "witnessed");
     assert_eq!(keeper(&base), json!([]));
     for broken in [
         json!({"schema":2}),
@@ -65,7 +67,7 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
             .unwrap()
             .extend(broken.as_object().unwrap().clone());
         fs::write(run.join("chain/vote.json"), invalid.to_string()).unwrap();
-        let queue = read(home.path(), "demo/repo").unwrap();
+        let queue = read(&state, "demo/repo").unwrap();
         assert!(queue.damaged.contains(&head));
         assert_eq!(keeper(&head), json!([]));
     }
@@ -80,10 +82,7 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
     )
     .unwrap();
     fs::write(run.join("chain/vote.json"), receipt.to_string()).unwrap();
-    assert!(read(home.path(), "demo/repo")
-        .unwrap()
-        .damaged
-        .contains(&head));
+    assert!(read(&state, "demo/repo").unwrap().damaged.contains(&head));
     assert_eq!(keeper(&head), json!([]));
     fs::remove_file(run.join("chain/vote.json")).unwrap();
     fs::write(
@@ -102,9 +101,126 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
         false,
     )
     .unwrap();
-    assert!(read(home.path(), "demo/repo")
+    assert!(read(&state, "demo/repo")
         .unwrap()
         .reviews
         .contains_key(&head));
     assert_eq!(keeper(&head)[0]["run_id"], "run-review");
+}
+
+/// The independent HIGH survives receipt import, and a raw batch seat cannot vote.
+#[test]
+fn chain_vote_keeps_standalone_findings_and_requires_the_writer_owner() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join(".local/state/plangraph");
+    let head = "a".repeat(40);
+    let base = "b".repeat(40);
+    let reviewer = |run_id, family, answer| {
+        json!({"run_id":run_id,"role":"review","host":"fixture","status":"completed",
+            "head_sha":head,"exit_code":0,"served_family":family,"stdout_tail":answer})
+    };
+    let mut raw = reviewer("run-review", "anthropic", "VERDICT: PASS");
+    raw["native_writer_run"] = json!("run-writer");
+    raw["item_keys"] = json!(["demo:ONE"]);
+    save_record(&state, &raw);
+    let writers = BTreeSet::from(["openai".into()]);
+    let tally = || {
+        let rows = read(&state, "demo/repo").unwrap();
+        rows.for_head(&head, &BTreeSet::new(), &writers, &HashMap::new())
+            .unwrap()
+    };
+    assert!(!tally().counting);
+    save_record(
+        &state,
+        &reviewer(
+            "run-independent",
+            "google",
+            "HIGH: fixture.txt:1 - this head still leaks state\nVERDICT: REQUEST_CHANGES",
+        ),
+    );
+    assert!(tally().high);
+    save_record(
+        &state,
+        &json!({"run_id":"run-writer","role":"implement","host":"owner",
+        "origin_receipt":true,"status":"completed","final_head":head}),
+    );
+    chain_record::import(
+        &state,
+        "run-writer",
+        "owner",
+        "vote.json",
+        &json!({
+            "schema":1,"batch_id":"run-writer","writer_run_id":"run-writer",
+            "repository":"demo/repo","items":[{"key":"demo:ONE","revision":"r1"}],
+            "time":"2026-12-26T12:00:00Z","attempt":1,"state":"accepted",
+            "head":head,"basis":{"head":head,"base":base},"writer_families":["openai"],
+            "seats":[seat("run-review", "anthropic", "claude-sonnet-5-6", &base, &head)],
+            "waiting":[]
+        }),
+        false,
+    )
+    .unwrap();
+    let votes = tally();
+    assert!(votes.counting);
+    assert!(votes.high);
+}
+
+/// A seat citation identifies just that accepted seat and observes the CLI witness policy.
+#[test]
+fn keeper_chain_vote_binds_each_citation_and_witness() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let head = "a".repeat(40);
+    let base = "b".repeat(40);
+    save_record(
+        state,
+        &json!({"run_id":"run-writer","role":"implement","final_head":head}),
+    );
+    for id in ["run-first", "run-second", "run-unaccepted"] {
+        save_record(
+            state,
+            &json!({"run_id":id,"role":"review","native_writer_run":"run-writer"}),
+        );
+    }
+    let receipt = json!({
+        "schema":1,"batch_id":"run-writer","writer_run_id":"run-writer",
+        "repository":"demo/repo","items":[{"key":"demo:ONE","revision":"r1"}],
+        "time":"2026-12-26T12:00:00Z","attempt":1,"state":"accepted",
+        "head":head,"basis":{"head":head,"base":base},"writer_families":["openai"],
+        "seats":[seat("run-first", "anthropic", "claude-sonnet-5-6", &base, &head),
+                 seat("run-second", "google", "gemini-3.1-pro", &base, &head)],
+        "witnesses":{"run-first":"witnessed","run-second":"cli_reported"},"waiting":[]
+    });
+    let directory = state.join("runs/run-writer/chain");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("vote.json"), receipt.to_string()).unwrap();
+    let keeper = |id, allow_cli_reported| {
+        serde_json::from_value::<Request>(json!({
+        "state":state,"runs":[id],"key":"demo:ONE","head":head,"allow_cli_reported":allow_cli_reported
+    })).unwrap().read()
+    };
+    let first = keeper("run-first", false);
+    assert_eq!(first.as_array().unwrap().len(), 1);
+    assert_eq!(first[0]["run_id"], "run-first");
+    assert_eq!(keeper("run-unaccepted", true), json!([]));
+    assert_eq!(keeper("run-second", false), json!([]));
+    let second = keeper("run-second", true);
+    assert_eq!(second.as_array().unwrap().len(), 1);
+    assert_eq!(second[0]["run_id"], "run-second");
+    assert_eq!(second[0]["witness_kind"], "cli_reported");
+    assert_eq!(keeper("run-writer", false), first);
+}
+
+/// Store one run in the local fixture mirror.
+fn save_record(state: &Path, record: &Value) {
+    let directory = state.join("runs").join(record["run_id"].as_str().unwrap());
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("record.json"), record.to_string()).unwrap();
+}
+
+/// An accepted exact-head review for the fixture roster.
+fn seat(id: &str, family: &str, model: &str, base: &str, head: &str) -> Value {
+    json!({"computer":"fixture","run_id":id,"served_family":family,"served_model":model,
+        "from":base,"through":head,"verdict":"ACCEPT","high":0,"med":0,"low":0,
+        "guarded_paths":""})
 }

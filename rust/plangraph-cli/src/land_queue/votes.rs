@@ -31,10 +31,26 @@ pub(crate) struct Review {
 
 /// Every review seat per head, and the heads a damaged record names.
 #[derive(Default)]
-pub(crate) struct Records {
-    pub reviews: BTreeMap<String, Vec<Review>>,
-    pub damaged: BTreeSet<String>,
-    pub chain_heads: BTreeSet<String>,
+pub struct Records {
+    pub(crate) reviews: BTreeMap<String, Vec<Review>>,
+    pub(crate) damaged: BTreeSet<String>,
+}
+
+impl Records {
+    /// Evaluate the exact head's review records and any joined split approval.
+    pub fn for_head(
+        &self,
+        head: &str,
+        approval: &BTreeSet<String>,
+        writers: &BTreeSet<String>,
+        canonical: &HashMap<String, String>,
+    ) -> Result<Votes, String> {
+        if self.damaged.contains(head) {
+            return Err("a damaged run record names this head".into());
+        }
+        let reviews = self.reviews.get(head).map_or(&[][..], Vec::as_slice);
+        Ok(count(reviews, approval, writers, canonical))
+    }
 }
 
 /// The seat of a record. `None` for another role, an unfinished run, a shadow review, a copy of
@@ -44,6 +60,7 @@ fn review(record: &Value) -> Option<Review> {
         || !review_text::completed_seat(record)
         || record["review_shadow_for"].is_string()
         || review_signal::is_origin_copy(record)
+        || chain_record::is_batch_seat(record)
     {
         return None;
     }
@@ -66,12 +83,10 @@ fn review(record: &Value) -> Option<Review> {
 }
 
 /// Read every run record once. A missing or unlistable run folder is an unreadable source.
-pub(crate) fn read(home: &Path, repository: &str) -> Result<Records, String> {
-    let state = home.join(".local/state/plangraph");
+pub fn read(state: &Path, repository: &str) -> Result<Records, String> {
     let root = state.join("runs");
     let runs = fs::read_dir(root).map_err(|error| format!("run records: {}", error.kind()))?;
     let mut records = Records::default();
-    let mut chain = BTreeMap::new();
     for run in runs {
         let run = run.map_err(|error| format!("run records: {}", error.kind()))?;
         let path = run.path().join("record.json");
@@ -105,9 +120,9 @@ pub(crate) fn read(home: &Path, repository: &str) -> Result<Records, String> {
                     .is_some_and(|id| run.file_name() == id)
                     && run.path().join("chain").symlink_metadata().is_ok()
                 {
-                    match chain_record::review_vote(&state, &record) {
+                    match chain_record::review_vote(state, &record) {
                         Ok(Some(row)) if row.common.repository == repository => {
-                            let votes = chain.entry(row.detail.head).or_insert_with(Vec::new);
+                            let votes = records.reviews.entry(row.detail.head).or_default();
                             votes.extend(row.detail.seats.into_iter().map(|seat| Review {
                                 family: seat.served_family,
                                 part: false,
@@ -116,11 +131,6 @@ pub(crate) fn read(home: &Path, repository: &str) -> Result<Records, String> {
                                 high: seat.high != 0,
                                 answer: seat.guarded_paths,
                             }));
-                        }
-                        Ok(None) if run.path().join("chain/write.json").is_file() => {
-                            if let Some(head) = writer_head {
-                                chain.entry(head.to_owned()).or_default();
-                            }
                         }
                         Ok(_) => {}
                         Err(_) if writer_head.is_some() => {
@@ -135,8 +145,6 @@ pub(crate) fn read(home: &Path, repository: &str) -> Result<Records, String> {
                 .extend(crate::pull_requests::record_head(&bytes)),
         }
     }
-    records.chain_heads.extend(chain.keys().cloned());
-    records.reviews.extend(chain);
     Ok(records)
 }
 
@@ -219,4 +227,4 @@ pub(super) fn names_high(answer: &str) -> bool {
 
 #[cfg(test)]
 #[path = "vote_receipt_tests.rs"]
-mod receipt_tests;
+mod vote_receipt_tests;

@@ -4,7 +4,7 @@ use pg_spawnd::step_runner::ReviewAttempt;
 use pg_worker_core::{
     review_split::{key_tail, needs_review_parts, unquoted_lines},
     review_text::{finding_head, stated_identity},
-    run::chain_record::{self, Receipt, Seat, Vote, WaitingSeat, Write},
+    run::chain_record::{self, Receipt, Seat, Vote, VoteEvidence, WaitingSeat, Witness, Write},
     writer_families::{keeper_family_table, python_command, writer_families},
 };
 use serde_json::{json, Value};
@@ -35,7 +35,7 @@ impl Actions {
         let write = chain_record::read_bound::<Write>(&state, run, None)
             .map_err(|error| error.to_string())?
             .filter(|row| {
-                matches!(row.common.state.as_str(), "saved" | "checked")
+                row.common.state == "checked"
                     && row.common.repository == self.services.repo
                     && row
                         .common
@@ -44,15 +44,16 @@ impl Actions {
                         .map(|item| &item.key)
                         .eq(&self.items)
                     && row.detail.head == head
-                    && row.detail.basis["base"] == self.services.base
+                    && row.detail.basis == self.record["review_base"]
+                    && row.detail.basis["diff_base"] == self.services.base
                     && row.detail.check_stamp == stamp
                     && !row.detail.saved_step.is_empty()
             })
             .ok_or("review requires write.json for the admitted head and check stamp")?;
-        let previous = chain_record::read_bound::<Vote>(&state, run, None)
+        let previous = chain_record::read_bound::<VoteEvidence>(&state, run, None)
             .map_err(|error| error.to_string())?;
         let stale = previous.as_ref().is_some_and(|row| {
-            row.detail.head == head
+            row.detail.vote.head == head
                 && row.common.state == "waiting"
                 && row
                     .common
@@ -90,12 +91,15 @@ impl Actions {
         }
         let mut vote = Receipt {
             common: write.common,
-            detail: Vote {
-                head: head.into(),
-                basis: self.record["review_base"].clone(),
-                writer_families: families,
-                seats: Vec::new(),
-                waiting: Vec::new(),
+            detail: VoteEvidence {
+                vote: Vote {
+                    head: head.into(),
+                    basis: self.record["review_base"].clone(),
+                    writer_families: families,
+                    seats: Vec::new(),
+                    waiting: Vec::new(),
+                },
+                witnesses: Default::default(),
             },
         };
         let waiting = match result["status"].as_str() {
@@ -109,13 +113,13 @@ impl Actions {
                 let now = chrono::Utc::now();
                 let next_try = previous
                     .as_ref()
-                    .filter(|row| row.detail.head == head)
-                    .and_then(|row| row.detail.waiting.first())
+                    .filter(|row| row.detail.vote.head == head)
+                    .and_then(|row| row.detail.vote.waiting.first())
                     .filter(|wait| {
                         wait.seat == seat && wait.reason == reason && wait.next_try > now
                     })
                     .map_or(now + chrono::TimeDelta::seconds(60), |wait| wait.next_try);
-                vote.detail.waiting.push(WaitingSeat {
+                vote.detail.vote.waiting.push(WaitingSeat {
                     seat: seat.into(),
                     reason: reason.into(),
                     next_try,
@@ -123,15 +127,25 @@ impl Actions {
                 Some(reason.to_owned())
             }
             _ => {
-                let count = if self.record["batch_review_pair"] == true
-                    && self.host.review_override.is_none()
-                {
+                let count = if self.record["batch_review_pair"] == true {
                     2
                 } else {
                     1
                 };
-                vote.detail.seats =
-                    seats(&result, &self.services.base, head, count, &trusted_python)?;
+                let rows = seat_rows(&result);
+                vote.detail.vote.seats =
+                    seats(rows, &self.services.base, head, count, &trusted_python)?;
+                vote.detail.witnesses = vote
+                    .detail
+                    .vote
+                    .seats
+                    .iter()
+                    .zip(rows)
+                    .filter_map(|(seat, row)| {
+                        Witness::from_source(&row["serving_witness"])
+                            .map(|kind| (seat.run_id.clone(), kind))
+                    })
+                    .collect();
                 let accepted = result["verdict"] == "ACCEPT";
                 vote.common.state = if accepted {
                     "accepted"
@@ -159,17 +173,21 @@ impl Actions {
     }
 }
 
+/// Use individual results for a group and the top-level result for one seat.
+fn seat_rows(result: &Value) -> &[Value] {
+    result["seats"]
+        .as_array()
+        .map_or(std::slice::from_ref(result), Vec::as_slice)
+}
+
 /// Keep only exact-head seat decisions with a witnessed canonical family.
 fn seats(
-    result: &Value,
+    rows: &[Value],
     base: &str,
     head: &str,
     count: usize,
     python: &dyn Fn() -> std::process::Command,
 ) -> Result<Vec<Seat>, String> {
-    let rows = result["seats"]
-        .as_array()
-        .map_or(std::slice::from_ref(result), Vec::as_slice);
     if rows.len() != count {
         return Err(format!(
             "review returned {} decisions for {count} seats",
@@ -242,13 +260,13 @@ mod tests {
         let mut result = json!({"head":head,"host":"fixture","run_id":"run-review",
             "served_family":"anthropic","served_model":"claude-sonnet-5-6",
             "verdict":"ACCEPT","text":"NO-CHECK-WEAKENED: fixture.txt\n"});
-        let vote = seats(&result, &base, &head, 1, &python).unwrap();
+        let vote = seats(seat_rows(&result), &base, &head, 1, &python).unwrap();
         assert_eq!(vote.len(), 1);
         assert_eq!((&vote[0].from, &vote[0].through), (&base, &head));
         assert_eq!(vote[0].guarded_paths, "NO-CHECK-WEAKENED: fixture.txt");
-        assert!(seats(&result, &base, &head, 2, &python).is_err());
-        assert!(seats(&result, &base, &base, 1, &python).is_err());
+        assert!(seats(seat_rows(&result), &base, &head, 2, &python).is_err());
+        assert!(seats(seat_rows(&result), &base, &base, 1, &python).is_err());
         result["served_model"] = json!("gpt-6.2-sol");
-        assert!(seats(&result, &base, &head, 1, &python).is_err());
+        assert!(seats(seat_rows(&result), &base, &head, 1, &python).is_err());
     }
 }

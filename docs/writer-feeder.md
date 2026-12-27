@@ -387,6 +387,8 @@ the feeder checks the repository review route with its family excluded. The
 launch pins a routed leg and cannot fall through to a different one.
 A routed writer gets the assigned work and writes its report in an isolated
 worktree. The native writer continues to use its native batch supervisor.
+The native batch review step waits for an accepted vote for the exact checked head.
+After a restart it resumes the saved review attempt for that head and reuses any pending reviewer receipt.
 
 Each ordered decision and admitted start reports `writer_selection` with
 `chosen_model`, `leg` and the ordered `skipped` models. The skip reasons are
