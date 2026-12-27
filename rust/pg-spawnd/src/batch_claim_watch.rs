@@ -1,6 +1,8 @@
 //! Maintain the placed writer's epoch lease from the serving process.
+//! The launcher only returns epochs it acquired. The holder of a handoff keeps its
+//! own epochs, and a daemon using a different login only confirms them.
 use super::{
-    batch_services::Services,
+    batch_services::{ClaimCheck, Grant, Services},
     launch_claim::{self, pending},
 };
 use pg_worker_core::{
@@ -125,7 +127,7 @@ fn same_batch<T>(receipt: &Receipt<T>, admission: &Receipt<Admission>) -> bool {
 
 const LANDING_EXPIRED: &str = "successful writer has no landing receipt after 48 hours";
 const INTERRUPTION_EXPIRED: &str = "interrupted writer did not resume within six hours";
-const KEEPER_CLAIM_ENDED: &str = "Keeper no longer holds every saved batch epoch";
+pub(super) const KEEPER_CLAIM_ENDED: &str = "Keeper no longer holds every saved batch epoch";
 
 #[derive(Clone, Copy)]
 enum WriterState {
@@ -278,7 +280,7 @@ fn writer_state(
     WriterState::Active
 }
 
-/// A saved batch step transfers responsibility for the full admitted roster to the writer.
+/// Before the first step, a failed start has no saved work to resume.
 fn not_started(journal: &Value) -> bool {
     journal.is_null() || journal["rows"].as_array().is_some_and(Vec::is_empty)
 }
@@ -302,8 +304,8 @@ fn local_admission(state: &Path, run: &str) -> Result<Option<Receipt<Admission>>
     }))
 }
 
-/// Reconcile one admission using the same authenticated principal as the launcher.
-fn maintain(
+/// Reconcile a local admission, renewing only its launch-owned epochs under their holder.
+pub(super) fn maintain(
     state: &Path,
     run: &str,
     path: &Path,
@@ -376,27 +378,31 @@ fn maintain(
     );
     if let Some(reason) = release_reason(writer, &admission, landing.as_ref(), queue.as_ref(), now)
     {
-        release(
-            state,
-            admission,
-            &service,
-            reason,
-            now,
-            before_first_step || reason == INTERRUPTION_EXPIRED,
-            None,
-        )?;
+        release(state, admission, &service, reason, now, None)?;
         if matches!(reason, INTERRUPTION_EXPIRED | LANDING_EXPIRED) {
             eprintln!("batch claim alarm for {run}: {reason}");
         }
         return Ok(());
     }
-    let (items, grants) = authorised_grants(&admission, &service, None)?;
-    let live = service.renewed_grants(&items, &grants)?;
-    if live.len() < grants.len() {
-        for grant in live
-            .into_iter()
-            .filter(|grant| owns_epoch(&admission.detail, &grant.key))
-        {
+    let grants = admitted_grants(&admission)?;
+    let may_renew = may_manage(&admission.detail, &service, None)?;
+    let (owned, borrowed): (Vec<_>, Vec<_>) = grants
+        .into_iter()
+        .partition(|grant| may_renew && owns_epoch(&admission.detail, &grant.key));
+    let live = if owned.is_empty() {
+        Vec::new()
+    } else {
+        let items: Vec<_> = owned.iter().map(|grant| grant.key.clone()).collect();
+        service.renewed_grants(&items, &owned)?
+    };
+    let ended = live.len() < owned.len()
+        || match service.confirm(&admission.detail.claimant, &borrowed) {
+            Ok(()) => false,
+            Err(ClaimCheck::Ended(_)) => true,
+            Err(error) => return Err(error.reason()),
+        };
+    if ended {
+        for grant in live {
             service.release(grant, None)?;
         }
         save_release(state, admission, KEEPER_CLAIM_ENDED, now)?;
@@ -446,31 +452,31 @@ pub(crate) fn abort(
         &service,
         reason,
         chrono::Utc::now(),
-        true,
         Some(deadline),
     )
 }
 
-/// Verify that the serving Keeper login owns the recorded epochs.
-fn authorised_grants(
-    admission: &Receipt<Admission>,
+/// Only an authenticated holder may manage epochs that this launch acquired.
+fn may_manage(
+    admission: &Admission,
     service: &Services,
     deadline: Option<Instant>,
-) -> Result<(Vec<String>, Vec<super::batch_services::Grant>), String> {
+) -> Result<bool, String> {
+    Ok(admission
+        .launch_claimed
+        .as_ref()
+        .is_some_and(|keys| !keys.is_empty())
+        && service.principal(deadline)? == admission.claimant)
+}
+
+fn admitted_grants(admission: &Receipt<Admission>) -> Result<Vec<Grant>, String> {
     let items: Vec<_> = admission
         .common
         .items
         .iter()
         .map(|item| item.key.clone())
         .collect();
-    let grants = Services::admitted_grants(admission, &items)?;
-    if service.principal(deadline)? != admission.detail.claimant {
-        return Err(format!(
-            "serving Keeper login does not match claimant {}",
-            admission.detail.claimant
-        ));
-    }
-    Ok((items, grants))
+    Services::admitted_grants(admission, &items)
 }
 
 /// A rollback can release an epoch only when admission recorded that the launch acquired it.
@@ -488,20 +494,12 @@ fn release(
     service: &Services,
     reason: &str,
     now: chrono::DateTime<chrono::Utc>,
-    owned_only: bool,
     deadline: Option<Instant>,
 ) -> Result<(), String> {
-    if !owned_only
-        || admission
-            .detail
-            .epochs
-            .keys()
-            .any(|key| owns_epoch(&admission.detail, key))
-    {
-        let (_, grants) = authorised_grants(&admission, service, deadline)?;
-        for grant in grants
+    if may_manage(&admission.detail, service, deadline)? {
+        for grant in admitted_grants(&admission)?
             .iter()
-            .filter(|grant| !owned_only || owns_epoch(&admission.detail, &grant.key))
+            .filter(|grant| owns_epoch(&admission.detail, &grant.key))
         {
             service.release(grant, deadline)?;
         }
@@ -548,8 +546,8 @@ mod tests {
     }
 
     #[test]
-    /// A writer that failed after saving a step releases caller-provided epochs.
-    fn failure_after_first_step_releases_borrowed_claim() {
+    /// A writer that failed after saving a step leaves caller-provided epochs alone.
+    fn failure_after_first_step_keeps_borrowed_claim() {
         exercise_maintenance(Some("borrowed-failed-after-step"));
     }
 
@@ -840,8 +838,11 @@ mod tests {
                 .unwrap();
             }
             let heartbeat = match case {
-                "keeper-closed" | "keeper-closed-borrowed" => {
+                "keeper-closed" => {
                     r#"printf '%s\n' '{"results":[{"key":"demo:ONE","error":"locked"},{"key":"demo:TWO","epoch":8,"lease_until":"2099-01-01T00:00:00Z"}]}'; exit 2"#
+                }
+                "keeper-closed-borrowed" => {
+                    r#"printf '%s\n' '{"results":[{"key":"demo:ONE","error":"locked"}]}'; exit 2"#
                 }
                 "keeper-gone" => {
                     r#"printf '%s\n' '{"results":[{"key":"demo:ONE","error":"epoch_stale"}]}'; exit 2"#
@@ -907,7 +908,7 @@ esac
             let calls = fs::read_to_string(state.join("calls"));
             if release {
                 assert_eq!(saved.common.state, "released", "{case}");
-                if case.starts_with("borrowed-") && !case.ends_with("-after-step") {
+                if case.starts_with("borrowed-") {
                     assert_eq!(
                         calls.unwrap_err().kind(),
                         std::io::ErrorKind::NotFound,

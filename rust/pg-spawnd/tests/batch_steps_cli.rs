@@ -114,10 +114,10 @@ if [ "$first" = 1 ]; then
 fi
 if [ -e fixture-keeper-held ]; then
     test "$PG_IDEMPOTENCY_KEY" = "$(head -1 fixture-keeper-calls)" || exit 95
-    printf '%s\n' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"},{"key":"demo:TWO","error":"fixture_refused"}]}'
-    exit 2
+    printf '%s\n' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}'
+    exit 0
 fi
-printf '%s\n' '{"results":[{"key":"demo:ONE","error":"fixture_refused"},{"key":"demo:TWO","error":"fixture_refused"}]}'
+printf '%s\n' '{"results":[{"key":"demo:ONE","error":"fixture_refused"}]}'
 exit 2
 "#,
     );
@@ -210,7 +210,8 @@ fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
     request["card"]["batch_id"] = json!("pick-fixture");
     request["record"]["run_id"] = json!("run-launch");
     request["launch"] = json!({"record":request["record"], "places":1});
-    request["prompt"] = json!("Fixture work\n\nPlan-Item: demo:ONE\nPlan-Item: demo:TWO");
+    request["card"]["item_keys"] = json!(["demo:ONE"]);
+    request["prompt"] = json!("Fixture work\n\nPlan-Item: demo:ONE");
     let input = request.to_string();
     let launch = || {
         let mut child = Command::new(daemon)
@@ -520,6 +521,10 @@ done
 case "$arg" in
     */v1/snapshot) printf '%s' "$FIXTURE_SNAPSHOT";;
     */v1/show)
+        if [ "${PLANGRAPH_SPAWN_STATE:-}" = "$FIXTURE_STATE" ]; then
+            printf '%s\n' "$key" >> "$FIXTURE_REPO/first-step"
+            exit 93
+        fi
         printf '{"key":"%s","state":"claimed","epoch":7,"claimed_by":"fixture-claimant","lease_until":"2099-01-01T00:00:00Z","work_exists":{"lanes":[]}}' "$key";;
     *) exit 92;;
 esac
@@ -529,27 +534,26 @@ esac
         root.join("bin/pg"),
         r#"#!/bin/sh
 case "$1" in
-    whoami) printf '%s' '{"name":"fixture-claimant"}';;
-    show)
-        test "$PLANGRAPH_SPAWN_STATE" = "$FIXTURE_STATE" || exit 94
-        printf '%s\n' "$3" >> first-step
-        exit 93;;
+    whoami) printf '%s' '{"name":"fixture-spawner"}';;
+    claim-batch|heartbeat-batch) printf '%s' '{"error":"forbidden"}'; exit 2;;
     *) exit 92;;
 esac
 "#,
     );
     let mut request: Value = serde_json::from_slice(&fs::read(fixture.request()).unwrap()).unwrap();
     request["card"]["repo"] = json!(repo);
-    request["card"]["claim_epochs"] = json!({"demo:ONE":7,"demo:TWO":7});
+    request["card"]["item_keys"] = json!(["demo:ONE"]);
+    request["card"]["claim_epochs"] = json!({"demo:ONE":7});
+    request["card"]["claimant"] = json!("fixture-claimant");
     request["record"]["run_id"] = json!("run-explicit");
     request["launch"] = json!({
         "record": request["record"], "places": 1, "cargo_build": request["cargo_build"]
     });
-    request["prompt"] = json!("Fixture work\n\nPlan item: demo:ONE\nPlan item: demo:TWO");
-    let snapshot = json!({"items":ITEMS.map(|key| json!({
-        "key":key, "state":"claimed", "epoch":7, "claimed_by":"fixture-claimant",
+    request["prompt"] = json!("Fixture work\n\nPlan item: demo:ONE");
+    let snapshot = json!({"items":[json!({
+        "key":"demo:ONE", "state":"claimed", "epoch":7, "claimed_by":"fixture-claimant",
         "lease_until":"2099-01-01T00:00:00Z", "updated_at":"2026-12-26T11:20:30Z"
-    }))});
+    })]});
     let command = || {
         let mut command = Command::new(daemon_setup.get_program());
         command
@@ -565,6 +569,7 @@ esac
             .env("PG_URL", "http://127.0.0.1")
             .env("PG_TOKEN_FILE", &token)
             .env("FIXTURE_SNAPSHOT", snapshot.to_string())
+            .env("FIXTURE_REPO", &repo)
             .env("FIXTURE_STATE", &state);
         command
     };

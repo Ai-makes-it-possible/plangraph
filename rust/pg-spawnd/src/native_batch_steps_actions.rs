@@ -133,7 +133,9 @@ impl Actions {
         self.host.save(&self.record)?;
         drop(_guard);
         if self.services.claim_path.ends_with("admission.json") {
-            self.host.reserve_writer_branch()?;
+            let claim = self.claim.as_ref().ok_or("batch claim unavailable")?;
+            self.host
+                .reserve_writer_branch(|| self.services.renew(&self.items, claim))?;
         }
         Ok(Worktree {
             worktree: self
@@ -455,7 +457,10 @@ impl StepActions for Actions {
         }
         self.host.save(&self.record)?;
         self.host.check_publication(head)?;
-        let pushed = self.shell.push(head, stamp)?;
+        let claim = self.claim.as_ref().ok_or("batch claim unavailable")?;
+        let pushed = self
+            .shell
+            .push_checked(head, stamp, || self.services.renew(&self.items, claim))?;
         stage::reached(&mut self.record, stage::Reached::Pushed, head);
         self.host.save(&self.record)?;
         Ok(pushed)
@@ -483,13 +488,13 @@ impl StepActions for Actions {
         run: u64,
         attempt: u32,
     ) -> Result<TrainJoin, String> {
-        self.renew()?;
         let Some((saved_head, saved_pr, ci)) = &self.green else {
             return Err("recorded CI evidence unavailable".into());
         };
         if (saved_head.as_str(), *saved_pr, ci.run, ci.attempt) != (head, pr, run, attempt) {
             return Err("train join differs from the recorded CI attempt".into());
         }
+        self.renew()?;
         self.services.train_join(head, pr, ci)
     }
 }

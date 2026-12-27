@@ -204,7 +204,7 @@ request that curl ends before it has read its header counts as unanswered as wel
 - A refused `writer-resume` leaves the run's `cwd` as it was.
 - `plangraph claim-heartbeat` renews claims that have a live run
   ([claim heartbeat](keeper-operations.md#claim-heartbeat)).
-- The spawner's Keeper login needs the role that may claim.
+- A service with the Keeper spawner role reads the live handoff. Batch claims that the launcher takes itself require an l1 or worker login.
 Local admission and round-progress fixtures use an explicit local-only policy.
 The lane-admission CLI and MCP fixtures use isolated checkouts with a pinned
 `origin/main`, as does the return-plan test that checks admission before and

@@ -5,6 +5,35 @@ use pg_worker_core::{
 use serde_json::json;
 use std::fs;
 
+/// Provide Keeper configuration without changing the environment of concurrent tests.
+pub(super) fn isolate_keeper_fixture() -> bool {
+    const CHILD: &str = "PG_BATCH_KEEPER_FIXTURE";
+    if std::env::var_os(CHILD).is_some() {
+        return false;
+    }
+    let fixture = tempfile::tempdir().unwrap();
+    let token = fixture.path().join("token");
+    fs::write(&token, "fixture-token").unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            std::thread::current().name().unwrap(),
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .env("PG_URL", "http://127.0.0.1")
+        .env("PG_TOKEN_FILE", token)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    true
+}
+
 #[test]
 /// The worktree action can resume an admitted reservation whose push was already accepted.
 fn worktree_action_reuses_a_reserved_checkout_after_restart() {
@@ -12,6 +41,9 @@ fn worktree_action_reuses_a_reserved_checkout_after_restart() {
         fast_check_stamp,
         run::chain_record::{self, Admission, Common, Item, Receipt},
     };
+    if isolate_keeper_fixture() {
+        return;
+    }
     let (root, run, tools) = fixture();
     let repo = root.path().join("repo");
     let worktree = root.path().join("worktree");
@@ -67,7 +99,7 @@ fn worktree_action_reuses_a_reserved_checkout_after_restart() {
         },
     };
     chain_record::write(root.path(), &receipt).unwrap();
-    write_private_executable(tools.join("pg"), "#!/bin/sh\ntest \"$1\" = show || exit 99\nprintf '%s\\n' '{\"key\":\"demo:ONE\",\"state\":\"claimed\",\"claimed_by\":\"fixture\",\"epoch\":7,\"lease_until\":\"2099-01-01T00:00:00Z\"}'\n");
+    write_private_executable(tools.join("curl"), "#!/bin/sh\nprintf '%s\\n' '{\"key\":\"demo:ONE\",\"state\":\"claimed\",\"claimed_by\":\"fixture\",\"epoch\":7,\"lease_until\":\"2099-01-01T00:00:00Z\"}'\n");
     fast_check_stamp::publish(
         &worktree,
         &base,

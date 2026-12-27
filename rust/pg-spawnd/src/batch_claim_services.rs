@@ -1,6 +1,76 @@
 //! Read and verify launcher claim receipts through the Keeper boundary.
 use super::*;
 
+#[derive(Debug)]
+pub(in super::super) enum ClaimCheck {
+    Ended(String),
+    Unavailable(String),
+}
+
+impl ClaimCheck {
+    pub(in super::super) fn reason(self) -> String {
+        match self {
+            Self::Ended(reason) | Self::Unavailable(reason) => reason,
+        }
+    }
+}
+
+/// A declared handoff must name an epoch for every item and no others.
+pub(in super::super) fn handoff(
+    card: &Value,
+    items: &[String],
+) -> Result<Option<Vec<Grant>>, String> {
+    let Some(value) = card.get("claim_epochs") else {
+        return Ok(None);
+    };
+    let epochs = pg_spawnd::lane_claim::presented(value).map_err(|error| error.message)?;
+    if value
+        .as_object()
+        .is_some_and(|given| given.len() != epochs.len())
+    {
+        return Err(format!(
+            "duplicate claim epochs in handoff for {}",
+            items.join(", ")
+        ));
+    }
+    let grants = items
+        .iter()
+        .map(|key| {
+            let epoch = epochs
+                .get(key)
+                .ok_or_else(|| format!("claim epoch handoff is missing {key}"))?;
+            Ok(Grant {
+                key: key.clone(),
+                epoch: *epoch,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    if let Some(key) = epochs.keys().find(|key| !items.contains(key)) {
+        return Err(format!(
+            "claim epoch handoff contains unassigned item {key}"
+        ));
+    }
+    Ok(Some(grants))
+}
+
+pub(in super::super) fn requested_claimant<'a>(
+    card: &'a Value,
+    items: &[String],
+) -> Result<Option<&'a str>, String> {
+    card.get("claimant")
+        .map(|name| {
+            name.as_str()
+                .filter(|name| !name.trim().is_empty() && !name.chars().any(char::is_control))
+                .ok_or_else(|| {
+                    format!(
+                        "Keeper claim on {}: invalid claimant name",
+                        items.join(", ")
+                    )
+                })
+        })
+        .transpose()
+}
+
 impl Services {
     /// Confirm the process's configured login, without returning or storing its credential.
     pub(in super::super) fn principal(&self, deadline: Option<Instant>) -> Result<String, String> {
@@ -15,22 +85,26 @@ impl Services {
     /// Verify the live holder and epoch for every admitted item without renewing the lease.
     pub(in super::super) fn confirm(
         &self,
-        items: &[String],
         claimant: &str,
         grants: &[Grant],
-    ) -> Result<(), String> {
-        if items.len() != grants.len() {
-            return Err("claim roster length differs".into());
-        }
-        items.iter().zip(grants).try_for_each(|(key, grant)| {
-            let mut show = self.keeper("show");
-            show.arg(key);
-            let (code, row) = invoke(show, 15, None, "show live claim")?;
-            if code != 0 || row["key"] != *key {
-                return Err(format!("Keeper did not return the live claim on {key}"));
+    ) -> Result<(), ClaimCheck> {
+        grants.iter().try_for_each(|grant| {
+            let key = &grant.key;
+            let row = pg_spawnd::lane_keeper::live_claim(key, &self.tool_path)
+                .map_err(ClaimCheck::Unavailable)?;
+            if row["error"] == "not_found" {
+                return Err(ClaimCheck::Ended(format!(
+                    "Keeper claim on {key}: item missing"
+                )));
             }
-            live_grant(Some(&row), key, claimant, grant)?;
-            Ok(())
+            if row["key"] != *key || !row["state"].is_string() {
+                return Err(ClaimCheck::Unavailable(format!(
+                    "Keeper did not return the live claim on {key}"
+                )));
+            }
+            live_grant(Some(&row), key, claimant, grant)
+                .map(|_| ())
+                .map_err(ClaimCheck::Ended)
         })
     }
 
@@ -121,13 +195,15 @@ fn live_grant<'a>(
     claimant: &str,
     grant: &Grant,
 ) -> Result<&'a Value, String> {
-    row.filter(|row| {
-        key == grant.key
-            && row["key"] == key
-            && row["epoch"] == grant.epoch
-            && row["claimed_by"] == claimant
-            && row["state"] == "claimed"
-            && current_lease(row)
-    })
-    .ok_or_else(|| format!("Keeper claim on {key} does not match the admitted claimant and epoch"))
+    let reason = match row {
+        None => "item missing",
+        Some(row) if row["state"] != "claimed" => "item is no longer claimed",
+        Some(row) if row["claimed_by"] != claimant => "holder differs from the requested claimant",
+        Some(row) if grant.key != key || row["epoch"] != grant.epoch => {
+            "epoch differs from the handoff"
+        }
+        Some(row) if !current_lease(row) => "lease is missing or expired",
+        Some(row) => return Ok(row),
+    };
+    Err(format!("Keeper claim on {key}: {reason}"))
 }

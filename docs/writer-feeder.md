@@ -39,6 +39,7 @@ to adopt a unique admission that names the status file reserved for that attempt
 empty, unavailable or ambiguous, the result is unknown and the claims are kept; see
 [one decision](#one-decision-and-what-is-read-before-each-start). A later refusal preserves the
 successful decision and its earlier launches.
+Each launch card carries the held epochs and the Keeper name from the login that claimed them.
 Set `PLANGRAPH_PYTHON` to choose the adapter interpreter. The default is `python3`.
 There is no LLM in scheduling. Claims never update priority.
 

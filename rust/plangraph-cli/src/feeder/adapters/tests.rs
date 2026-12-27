@@ -242,6 +242,9 @@ impl Transport for Fake {
         if v.starts_with("feeder_backoff") {
             return Ok(json!({"granted":true,"dispatch":true,"settled":true}));
         }
+        if v == "whoami?fmt=json" {
+            return Ok(json!({"name":"fixture-holder"}));
+        }
         Ok(json!({"epoch":19}))
     }
 }

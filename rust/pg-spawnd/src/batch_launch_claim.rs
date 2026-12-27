@@ -1,6 +1,6 @@
 //! Acquire a batch's claim on the placed host before registering or opening the writer.
 use self::pending::PendingClaim;
-use super::batch_services::{Grant, Services};
+use super::batch_services::{handoff, requested_claimant, Grant, Services};
 use crate::{errors::ToolError, lane_admit::AdmissionDeadline, placement::Args};
 use pg_worker_core::{
     lockfile,
@@ -33,6 +33,10 @@ pub(crate) fn admit(
     let launch = LaunchKey::from_request(&args["card"], prompt)?;
     let keys = pg_worker_core::writer_batch_input::card_keys(&args["card"], None)?;
     let items = pg_spawnd::lane_guard::launch_keys(prompt, &keys)?;
+    if items.len() != 1 {
+        return Err("batch-steps requires exactly one item".into());
+    }
+    let presented = handoff(&args["card"], &items)?;
     pending::recover_batch(state, &launch, deadline.end)?;
     if Instant::now() >= deadline.work {
         return Err(pg_spawnd::lane_launch::ADMISSION_TIMEOUT.into());
@@ -46,7 +50,15 @@ pub(crate) fn admit(
             if admitted["card"]["item_keys"] != json!(items) {
                 return Err("launcher roster changed during claim admission".into());
             }
-            let receipt = start(state, &admitted["card"], &launch, run, &items, deadline)?;
+            let receipt = start(
+                state,
+                &admitted["card"],
+                &launch,
+                run,
+                &items,
+                presented,
+                deadline,
+            )?;
             Ok((receipt, admitted))
         },
         |saved| replayable(state, saved, &args["card"], &items, deadline.end),
@@ -134,6 +146,7 @@ pub(super) fn bind(
     items: &[String],
 ) -> Result<(), String> {
     let pins = &card["batch_steps"];
+    let epochs = handoff(card, items)?;
     if !matches!(receipt.common.state.as_str(), "admitted" | "released")
         || pins["repo"]
             .as_str()
@@ -141,9 +154,17 @@ pub(super) fn bind(
         || pins["base"] != receipt.detail.base_commit
         || card["push_ref"] != receipt.detail.branch
         || !receipt.common.items.iter().map(|item| &item.key).eq(items)
-        || card["claimant"]
-            .as_str()
-            .is_some_and(|name| name != receipt.detail.claimant)
+        || requested_claimant(card, items)?.is_some_and(|name| name != receipt.detail.claimant)
+        || receipt
+            .detail
+            .launch_claimed
+            .as_ref()
+            .is_some_and(|keys| keys.is_empty() != epochs.is_some())
+        || epochs.is_some_and(|grants| {
+            grants
+                .iter()
+                .any(|grant| receipt.detail.epochs.get(&grant.key) != Some(&grant.epoch))
+        })
     {
         return Err("saved launcher admission differs from the batch request".into());
     }
@@ -255,6 +276,7 @@ fn start(
     launch: &LaunchKey<'_>,
     run: &str,
     items: &[String],
+    presented: Option<Vec<Grant>>,
     deadline: AdmissionDeadline,
 ) -> Result<Receipt<Admission>, String> {
     let (batch, implicit) = launch.bindings(run);
@@ -313,15 +335,17 @@ fn start(
         .or_else(|| std::env::var("PLANGRAPH_HOST_NAME").ok())
         .unwrap_or_else(pg_spawnd::session::local_hostname);
     let service = services(repo.clone(), batch, base.clone(), run, repository);
-    let presented =
-        pg_spawnd::lane_claim::presented(&card["claim_epochs"]).map_err(|error| error.message)?;
-    let own = presented.is_empty();
-    let claimant = service.principal(Some(deadline.work))?;
-    if card["claimant"]
-        .as_str()
-        .is_some_and(|name| name != claimant)
-    {
-        return Err("the authenticated Keeper login differs from the launch claimant".into());
+    let own = presented.is_none();
+    let requested = requested_claimant(card, items)?;
+    let claimant = match (requested, own) {
+        (Some(name), false) => name.to_owned(),
+        _ => service.principal(Some(deadline.work))?,
+    };
+    if requested.is_some_and(|name| name != claimant) {
+        return Err(format!(
+            "Keeper claim on {}: holder differs from the authenticated login",
+            items.join(", ")
+        ));
     }
     let finish = |grants: &[Grant]| {
         let revisions = Services::admission_revisions(items, &claimant, grants, deadline.work)?;
@@ -348,11 +372,7 @@ fn start(
             detail: Admission {
                 claimant: claimant.clone(),
                 implicit_launch: implicit.map(str::to_owned),
-                launch_claimed: Some(if own {
-                    items.iter().cloned().collect()
-                } else {
-                    Default::default()
-                }),
+                launch_claimed: Some(items.iter().filter(|_| own).cloned().collect()),
                 epochs: grants
                     .iter()
                     .map(|grant| (grant.key.clone(), grant.epoch))
@@ -366,7 +386,9 @@ fn start(
         chain_record::write(state, &receipt).map_err(|error| error.to_string())?;
         Ok(receipt)
     };
-    if own {
+    if let Some(grants) = presented {
+        finish(&grants)
+    } else {
         let pending = PendingClaim {
             batch_id: batch.into(),
             implicit_launch: implicit.map(str::to_owned),
@@ -377,25 +399,8 @@ fn start(
             request: Services::new_claim_request(),
             grants: None,
         };
-        return pending.acquire(state, run, &service, deadline, finish);
+        pending.acquire(state, run, &service, deadline, finish)
     }
-    if presented.len() != items.len() {
-        return Err("claim epoch handoff differs from the batch roster".into());
-    }
-    let grants = items
-        .iter()
-        .map(|key| {
-            presented
-                .get(key)
-                .copied()
-                .map(|epoch| Grant {
-                    key: key.clone(),
-                    epoch,
-                })
-                .ok_or_else(|| format!("claim epoch handoff is missing {key}"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    finish(&grants)
 }
 
 /// Share the Keeper CLI implementation between launch, runner confirmation and daemon renewal.

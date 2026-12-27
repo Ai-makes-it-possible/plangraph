@@ -31,8 +31,11 @@ impl Host {
         Ok(())
     }
 
-    /// Commit staged, tracked and new work with the admitted roster after the staged gates pass.
+    /// Commit staged, tracked and new work for the one admitted item.
     pub(super) fn save_writer_changes(&self, items: &[String]) -> Result<(), String> {
+        let [item] = items else {
+            return Err("saving writer changes requires exactly one item".into());
+        };
         if self
             .git(&["status", "--porcelain", "--untracked-files=all"])?
             .is_empty()
@@ -54,11 +57,10 @@ impl Host {
             &pg_worker_core::writer_hooks::host_registry(),
         )?;
         self.git(&["add", "-A", "--", "."])?;
-        let mut message = String::from("Save the writer's work\n\n");
-        for item in items {
-            message.push_str(&format!("Plan-Item: {item}\n"));
-        }
-        message.push_str(&format!("Writer: {WRITER_MODEL} {}\n", self.run_id));
+        let message = format!(
+            "Save the writer's work\n\nPlan-Item: {item}\nWriter: {WRITER_MODEL} {}\n",
+            self.run_id
+        );
         let directory = self
             .record_path
             .parent()
@@ -78,7 +80,10 @@ impl Host {
     }
 
     /// Reserve the forge lane before opening the first writer turn.
-    pub(super) fn reserve_writer_branch(&mut self) -> Result<(), String> {
+    pub(super) fn reserve_writer_branch(
+        &mut self,
+        confirm: impl Fn() -> Result<(), String>,
+    ) -> Result<(), String> {
         let mut admission = chain_record::read::<Admission>(&self.state, &self.run_id)
             .map_err(|error| error.to_string())?
             .ok_or("launcher admission missing")?;
@@ -111,6 +116,9 @@ impl Host {
             |args| {
                 let mut git = self.command("git");
                 self.apply_cargo_target(&mut git)?;
+                if args.starts_with(&["--no-replace-objects", "push"]) {
+                    confirm()?;
+                }
                 output(
                     git.current_dir(&self.cwd)
                         .args(args)
@@ -127,7 +135,7 @@ mod tests {
     use std::{fs, path::Path};
 
     #[test]
-    /// Saved work keeps its staged edits after a refusal and uses the full admitted roster on success.
+    /// Saved work keeps its staged edits after a refusal and records its one item on success.
     fn batch_save_keeps_edits_on_refusal_and_records_writer() {
         let dir = tempfile::tempdir().unwrap();
         let (mut host, _, worktree) = super::super::sandbox_tests::fixture_host(&dir);
@@ -183,7 +191,7 @@ exec '{}' "$@"
             ),
         );
         fs::write(worktree.join("new.txt"), "writer edit \n").unwrap();
-        let items = ["demo:ONE".into(), "demo:TWO".into()];
+        let items = ["demo:ONE".into()];
         let error = host.save_writer_changes(&items).unwrap_err();
         assert!(error.contains("trailing whitespace"), "{error}");
         assert_eq!(host.git(&["rev-parse", "HEAD"]).unwrap(), original);
@@ -192,12 +200,18 @@ exec '{}' "$@"
             "new.txt"
         );
         fs::write(worktree.join("new.txt"), "writer edit\n").unwrap();
+        let error = host
+            .save_writer_changes(&["demo:ONE".into(), "demo:TWO".into()])
+            .unwrap_err();
+        assert!(error.contains("exactly one item"), "{error}");
+        assert_eq!(host.git(&["rev-parse", "HEAD"]).unwrap(), original);
+        assert_eq!(
+            fs::read_to_string(worktree.join("new.txt")).unwrap(),
+            "writer edit\n"
+        );
         host.save_writer_changes(&items).unwrap();
         let message = host.git(&["log", "-1", "--format=%B"]).unwrap();
-        assert!(
-            message.contains("Plan-Item: demo:ONE\nPlan-Item: demo:TWO"),
-            "{message}"
-        );
+        assert!(message.contains("Plan-Item: demo:ONE"), "{message}");
         assert!(
             message.contains(&format!("Writer: {WRITER_MODEL} {}", host.run_id)),
             "{message}"

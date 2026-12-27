@@ -182,7 +182,8 @@ impl Services {
                 return Err("launcher claim has been released".into());
             }
             let grants = Self::admitted_grants(&admission, items)?;
-            self.confirm(items, &admission.detail.claimant, &grants)?;
+            self.confirm(&admission.detail.claimant, &grants)
+                .map_err(ClaimCheck::reason)?;
             return Self::claim_digest(&grants);
         }
         let Some(ClaimRecord::Held { grants }) = self.read_claim()? else {
@@ -307,7 +308,9 @@ impl Services {
             if claim.claim != Self::claim_digest(&grants)?.claim {
                 return Err("saved epoch receipt differs from the batch claim".into());
             }
-            return self.confirm(items, &admission.detail.claimant, &grants);
+            return self
+                .confirm(&admission.detail.claimant, &grants)
+                .map_err(ClaimCheck::reason);
         }
         let Some(ClaimRecord::Held { grants }) = self.read_claim()? else {
             return Err("saved batch claim unavailable".into());
@@ -424,3 +427,4 @@ mod tests;
 
 #[path = "batch_claim_services.rs"]
 mod launch_receipt;
+pub(super) use launch_receipt::{handoff, requested_claimant, ClaimCheck};

@@ -119,6 +119,15 @@ exec "$FIXTURE_PYTHON" "$@" 2> "$FIXTURE_ROUTE_ERRORS"
 #[test]
 fn writer_order_pins_the_leg_in_the_spawner_argv() {
     struct Grant;
+    struct ClaimLogin;
+
+    impl Transport for ClaimLogin {
+        fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+            assert_eq!(verb, "whoami?fmt=json");
+            assert!(body.is_none());
+            Ok(json!({"name":"fixture-claim-holder"}))
+        }
+    }
 
     impl Transport for Grant {
         /// Allow the fixture's reservation and subsequent dispatch.
@@ -129,6 +138,10 @@ fn writer_order_pins_the_leg_in_the_spawner_argv() {
                 Some("dispatch") => Ok(json!({"dispatch":true})),
                 other => panic!("unexpected Keeper operation {other:?}"),
             }
+        }
+
+        fn claimant(&self) -> Option<&dyn Transport> {
+            Some(&ClaimLogin)
         }
     }
 
@@ -145,12 +158,16 @@ fn writer_order_pins_the_leg_in_the_spawner_argv() {
     let brief = start["brief"].as_str().unwrap();
     let root = live.dir.path();
     let argv = root.join("spawn-argv");
+    let sent = root.join("spawn-card");
     let spawner = pg_worker_core::executable_test_support::write_script(
         &root.join("bin"),
         "capture-spawn",
         r#"#!/bin/sh
 [ "$1:$2:$3" = "-m:plangraph.spawner.cli:spawn" ] || exit 1
 printf '%s\n' "$@" > "$FIXTURE_SPAWN_ARGV"
+for arg do
+    case "$arg" in @*) /bin/cat "${arg#@}" > "$FIXTURE_SPAWN_CARD";; esac
+done
 printf '{"status":"running","run_id":"fixture-routed"}'
 "#,
     );
@@ -158,6 +175,7 @@ printf '{"status":"running","run_id":"fixture-routed"}'
     env.extend([
         ("PLANGRAPH_PYTHON".into(), spawner.display().to_string()),
         ("FIXTURE_SPAWN_ARGV".into(), argv.display().to_string()),
+        ("FIXTURE_SPAWN_CARD".into(), sent.display().to_string()),
     ]);
     let mut adapter = Adapters {
         keeper: Grant,
@@ -171,6 +189,9 @@ printf '{"status":"running","run_id":"fixture-routed"}'
     assert!(adapter.reserve(&claims).unwrap().is_empty());
     let run = adapter.start(card, brief, &claims).unwrap();
     assert_eq!(run["run_id"], "fixture-routed");
+    let sent: Value = serde_json::from_slice(&fs::read(sent).unwrap()).unwrap();
+    assert_eq!(sent["claimant"], "fixture-claim-holder");
+    assert_eq!(sent["claim_epochs"], json!(claims));
     let argv = fs::read_to_string(argv).unwrap();
     let args: Vec<_> = argv.lines().collect();
     assert!(

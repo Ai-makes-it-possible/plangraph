@@ -6,4 +6,5 @@
 - A commit hook refusal belongs to its writer turn. A finished turn can continue in the same session to address the refusal, and a usage limit keeps its status.
 - Native launch rollback preserves caller-supplied epochs. Git and Keeper admission reads share a deadline.
 - Forwarded native batches keep their admission budget through SSH and pass the registered state directory to the supervisor. Recovery checks the pending epochs even when a retry reuses a run ID. Waiting spawn commands print the supervisor startup failure.
-- Native batch retries without an explicit batch ID reuse their registration when the card and prompt match. Admission reserves time to return its claims before a timeout, and failed starts preserve caller epochs until the first saved step.
+- Native batch retries without an explicit batch ID match the original card and prompt. A retry retires an abandoned registration before it starts a replacement.
+- Spawners verify the holder, epoch and live lease of a handed-over claim and watch it read-only. A batch-step launch admits one item. The runner checks its claim directly before each publication and leaves working-tree edits in place when a multi-item save is refused.

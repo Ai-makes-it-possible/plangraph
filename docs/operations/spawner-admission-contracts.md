@@ -39,6 +39,9 @@ The first receipt includes the session recipient and wait command. Its branches,
 paths and commit identities remain exact while credentials are masked.
 The `lane-admit` verb receives registration in a `launch` object and returns a
 lane-check response when called without it.
+A batch retry checks the original starter's process identity and registration deadline.
+Under the supervisor lock it closes an abandoned registration, returns any epochs acquired
+under its login, and registers the replacement. A live supervisor keeps its registration.
 
 Native writers and batches publish startup cancellations, drive reservations,
 and startup refusals under the same lifecycle journal lock. This also applies

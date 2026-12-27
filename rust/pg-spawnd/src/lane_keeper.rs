@@ -238,6 +238,7 @@ pub fn claim_snapshot(deadline: Instant) -> Result<Value, String> {
         &target,
     ];
     request(
+        Command::new("curl"),
         token_file,
         &args,
         "the claim snapshot",
@@ -247,10 +248,45 @@ pub fn claim_snapshot(deadline: Instant) -> Result<Value, String> {
 
 /// Read the existing show endpoint.
 fn show(url: &str, token_file: &OsStr, key: &str, deadline: Instant) -> Result<Value, String> {
+    show_with(
+        Command::new("curl"),
+        url,
+        token_file,
+        key,
+        deadline,
+        "--fail",
+    )
+}
+
+/// Read a claim from Keeper itself, without the CLI's offline snapshot fallback.
+#[cfg(target_os = "linux")]
+pub fn live_claim(key: &str, tools: &str) -> Result<Value, String> {
+    let login = Login::from_env().ok_or("PG_URL is required to confirm a claim")?;
+    let (url, token_file) = login.parts()?;
+    let mut curl = Command::new("curl");
+    curl.env("PATH", tools);
+    show_with(
+        curl,
+        url,
+        token_file,
+        key,
+        Instant::now() + Duration::from_secs(15),
+        "--fail-with-body",
+    )
+}
+
+fn show_with(
+    curl: Command,
+    url: &str,
+    token_file: &OsStr,
+    key: &str,
+    deadline: Instant,
+    failure_mode: &str,
+) -> Result<Value, String> {
     let key_field = format!("key={key}");
     let target = format!("{}/v1/show", url.trim_end_matches('/'));
     let args = [
-        "--fail",
+        failure_mode,
         "--get",
         "--data-urlencode",
         &key_field,
@@ -259,7 +295,7 @@ fn show(url: &str, token_file: &OsStr, key: &str, deadline: Instant) -> Result<V
         "--",
         &target,
     ];
-    request(token_file, &args, key, deadline)
+    request(curl, token_file, &args, key, deadline)
 }
 
 /// Send one claim write. A refusal is a JSON answer too (`error`, `msg`), so the HTTP status
@@ -282,11 +318,12 @@ fn post(
         &target,
     ];
     let key = body["key"].as_str().unwrap_or_default();
-    request(token_file, &args, key, deadline)
+    request(Command::new("curl"), token_file, &args, key, deadline)
 }
 
 /// Run one curl request with the authorization header carried on stdin.
 fn request(
+    mut command: Command,
     token_file: &OsStr,
     args: &[&str],
     key: &str,
@@ -309,7 +346,6 @@ fn request(
     if timeout < Duration::from_millis(1) {
         return Err(format!("keeper request timed out for {key}"));
     }
-    let mut command = Command::new("curl");
     command
         .args([
             "-q",
@@ -335,10 +371,13 @@ fn request(
     if out.status.code() == Some(28) {
         return Err(format!("keeper request timed out for {key}"));
     }
-    if !out.status.success() {
+    let answer = serde_json::from_slice::<Value>(&out.stdout);
+    let missing = out.status.code() == Some(22)
+        && answer.as_ref().is_ok_and(|row| row["error"] == "not_found");
+    if !(out.status.success() || missing) {
         return Err(format!("keeper unreachable for {key}"));
     }
-    serde_json::from_slice(&out.stdout).map_err(|_| "keeper returned invalid JSON".into())
+    answer.map_err(|_| "keeper returned invalid JSON".into())
 }
 
 #[cfg(test)]
