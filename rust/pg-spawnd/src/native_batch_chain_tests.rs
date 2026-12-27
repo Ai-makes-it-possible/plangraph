@@ -352,51 +352,6 @@ fn native_batch_pending_seat_takes_priority_over_old_invalid_result() {
     );
 }
 
-#[test]
-fn native_batch_restart_recovers_a_reader_saved_before_step_receipts() {
-    isolated(
-        "native_batch_restart_recovers_a_reader_saved_before_step_receipts",
-        "pending-legacy",
-        |actions| {
-            let (head, _, stamp) = first_head(actions);
-            assert!(matches!(
-                actions.review_attempt(&head, &stamp).unwrap(),
-                ReviewAttempt::Waiting(_)
-            ));
-            let pending = fs::read_dir(&actions.host.reviews)
-                .unwrap()
-                .map(|entry| entry.unwrap().path())
-                .find(|path| {
-                    commands::read_record(path)
-                        .is_ok_and(|request| request["run_id"] == "run-accepted")
-                })
-                .unwrap();
-            let request = commands::read_record(&pending).unwrap();
-            crate::late_review::save_pending(
-                &pending,
-                &json!({"head":head,"run_id":"run-accepted",
-                    "expected_end":request["expected_end"],"changed_paths":request["changed_paths"]}),
-            )
-            .unwrap();
-            let run = actions.host.state.join("runs/run-accepted/record.json");
-            let mut reader = commands::read_record(&run).unwrap();
-            reader["review_base"] = actions.record["review_base"]["diff_base"].clone();
-            crate::late_review::save_pending(&run, &reader).unwrap();
-
-            actions.bind_review_attempt(4, 1);
-            assert!(matches!(
-                actions.review_attempt(&head, &stamp).unwrap(),
-                ReviewAttempt::Waiting(_)
-            ));
-            assert_eq!(review_starts(actions), 1);
-            complete_review(&actions.host.state, "run-accepted");
-            let review = decided(actions.review_attempt(&head, &stamp).unwrap());
-            assert_eq!(review.review, "run-accepted");
-            assert_eq!(review_starts(actions), 1);
-        },
-    );
-}
-
 /// The batch command settles a live review in the process that dispatched it.
 #[test]
 fn native_batch_command_collects_a_running_reviewer() {
@@ -435,31 +390,66 @@ fn native_batch_command_resumes_a_running_reviewer() {
     );
 }
 
-/// A dead reviewer ends the command at its own deadline without another dispatch.
+/// A verdict received after an observed timeout cannot decide the interrupted attempt.
 #[test]
-fn native_batch_command_reports_a_review_deadline() {
+fn native_batch_command_retries_a_timed_out_review_after_restart() {
     isolated_actions(
-        "native_batch_command_reports_a_review_deadline",
+        "native_batch_command_retries_a_timed_out_review_after_restart",
         "pending-dead",
         |actions, args| {
             let state = actions.host.state.clone();
-            let receipt = run_command(actions, &args);
-            assert_eq!(receipt["step"], "review", "{receipt}");
-            let reason = receipt["reason"].as_str().unwrap();
+            if std::env::var_os("PG_BATCH_CHAIN_RESUME").is_none() {
+                let intent = args.steps.with_file_name("batch-steps-intent.json");
+                run_command_with_clock(actions, &args, &mut || {
+                    if commands::read_record(&intent).is_ok_and(|row| row["step"] == "review") {
+                        // The action returned, and the runner has yet to save the row.
+                        std::process::exit(77);
+                    }
+                    chrono::Utc::now().timestamp_millis()
+                });
+                panic!("the review did not return its timeout");
+            }
+            run_command(actions, &args);
+            let rows = commands::read_record(&args.steps).unwrap();
+            let failed = &rows["rows"][4];
+            assert_eq!(failed["stage"]["attempt"], 1);
+            assert_eq!(failed["step"]["result"]["status"], "failed", "{failed}");
+            let reason = failed["step"]["result"]["reason"].as_str().unwrap();
             assert!(
                 reason.contains("deadline") && reason.contains("run-accepted"),
-                "{receipt}"
+                "{failed}"
+            );
+            let retried = &rows["rows"][5];
+            assert_eq!(retried["stage"]["attempt"], 2);
+            assert_eq!(
+                retried["step"]["result"]["output"]["review"],
+                "run-refreshed"
             );
             assert_eq!(
                 fs::read_to_string(state.join("review-starts")).unwrap(),
-                "start\n"
+                "start\nstart\n"
             );
+            let reviews = state.join("runs/run-fixture/reviews");
+            assert!(!fs::read_dir(reviews).unwrap().flatten().any(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".run-accepted.txt")
+            }));
         },
     );
 }
 
 /// Drive the real command dispatcher and native Actions against fixture admission.
 fn run_command(actions: Actions, args: &pg_spawnd::batch_steps_cli::Args) -> Value {
+    run_command_with_clock(actions, args, &mut || chrono::Utc::now().timestamp_millis())
+}
+
+fn run_command_with_clock(
+    actions: Actions,
+    args: &pg_spawnd::batch_steps_cli::Args,
+    clock: &mut dyn FnMut() -> i64,
+) -> Value {
     use pg_spawnd::batch_steps_cli::{dispatch_native, Admitted};
     let mut argv = Vec::new();
     for (flag, value) in [
@@ -486,10 +476,7 @@ fn run_command(actions: Actions, args: &pg_spawnd::batch_steps_cli::Args) -> Val
         _owner: crate::writer_control::supervisor_guard(&actions.host.record_path).unwrap(),
     };
     let mut out = Vec::new();
-    dispatch_native(&argv, 3, |_| Ok((admitted, actions)), &mut out, &mut || {
-        chrono::Utc::now().timestamp_millis()
-    })
-    .unwrap();
+    dispatch_native(&argv, 3, |_| Ok((admitted, actions)), &mut out, clock).unwrap();
     serde_json::from_slice(&out).unwrap()
 }
 
@@ -791,6 +778,22 @@ exec "$PG_BATCH_REVIEW_TEST" --exact "$PG_BATCH_REVIEW_NODE" --nocapture
         complete_review(root, "run-accepted");
         command.env("PG_BATCH_CHAIN_RESUME", "1");
     }
+    if case == "pending-dead" {
+        let output = command.output().unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(77),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let run = root.join("runs/run-fixture");
+        let intent = commands::read_record(&run.join("batch-steps-intent.json")).unwrap();
+        assert_eq!(intent["step"], "review");
+        assert_eq!(intent["attempt"], 1);
+        complete_review(root, "run-accepted");
+        command.env("PG_BATCH_CHAIN_RESUME", "1");
+    }
     let output = command.output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
@@ -870,7 +873,7 @@ assert proof and proof['diff_base'] == proof['base'], proof
         "run-rejected"
     } else if case.starts_with("invalid") && first {
         "run-invalid"
-    } else if case == "pending-accept-moved" && !first {
+    } else if matches!(case.as_str(), "pending-accept-moved" | "pending-dead") && !first {
         "run-refreshed"
     } else {
         "run-accepted"

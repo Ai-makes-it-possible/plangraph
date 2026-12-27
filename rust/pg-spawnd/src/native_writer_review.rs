@@ -450,7 +450,7 @@ impl Host {
         let recovered = if batch {
             late_review::recover_batch(&self.state, &pending, head, checked)?
         } else if !base_stale {
-            late_review::recover_review(&self.state, &pending, head, None)?
+            late_review::recover(&self.state, &pending, head)?
         } else {
             None
         };
@@ -629,11 +629,8 @@ impl Host {
             late_review::save_pending(&pending, &request)?;
         }
         let recover_dispatch = || {
-            let mut result =
-                late_review::recover_review(&self.state, &pending, head, Some(checked))?
-                    .ok_or("saved reader launch disappeared")?;
-            result["batch_review_receipt"] = json!(pending);
-            Ok(result)
+            late_review::recover_batch(&self.state, &pending, head, checked)?
+                .ok_or_else(|| "saved reader launch disappeared".into())
         };
         use std::process::Stdio;
         let child = match command

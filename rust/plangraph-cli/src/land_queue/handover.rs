@@ -13,6 +13,12 @@ use std::{
     path::PathBuf,
 };
 
+struct GroupFailure {
+    run: Option<u64>,
+    tests: Vec<String>,
+    check: Option<CheckEvidence>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Selection {
     None,
@@ -429,36 +435,53 @@ impl Named {
             return Ok(Some(self.row(None, true)));
         }
         let observed = sources.receipts.merge_group(number, self.head());
-        if let Some(group) = observed {
-            if let Some(row) = self.group_failure(ctx, world, sources, group, None)? {
-                return Ok(Some(row));
-            }
+        let observed_result = observed.map_or(Ok(None), |group| {
+            Self::group_failure(world, sources, group, None)
+        });
+        let replacement_result = self.replacement_failure(world, sources, observed);
+        let GroupFailure { run, tests, check } = match (observed_result, replacement_result) {
+            (Ok(Some(failure)), _) | (_, Ok(Some(failure))) => failure,
+            (Err(error), _) | (_, Err(error)) => return Err(error),
+            (Ok(None), Ok(None)) => return Ok(None),
+        };
+        let mut detail = self.receipt.detail.clone();
+        detail.merge_run_id = run.map(|id| format!("run-{id}"));
+        let mut row = self.refusal(ctx, "merge-run-red", detail)?;
+        if let Some(id) = run {
+            row["merge_run"] = json!(id);
         }
+        if let Some(check) = check {
+            row["ci_failure"] = json!(check);
+        }
+        row["failed_tests"] = json!(tests);
+        Ok(Some(row))
+    }
+
+    fn replacement_failure(
+        &self,
+        world: &mut World<'_>,
+        sources: &Sources,
+        observed: Option<&str>,
+    ) -> Result<Option<GroupFailure>, String> {
+        let number = self.receipt.detail.number;
         let Some(sent) = sources.receipts.sent_at(number, self.head()) else {
             return Ok(None);
         };
-        let replacement = match dropped_run(world.gh, number, self.head(), sent, observed) {
-            // The observed group is already classified, and the sent receipt still fences the head.
-            Err(_) if observed.is_some() => None,
-            result => result?,
-        };
-        let Some(replacement) = replacement else {
+        let Some(replacement) = dropped_run(world.gh, number, self.head(), sent, observed)? else {
             return Ok(None);
         };
         let group = replacement["head_sha"]
             .as_str()
             .ok_or("missing merge group commit")?;
-        self.group_failure(ctx, world, sources, group, Some(&replacement))
+        Self::group_failure(world, sources, group, Some(&replacement))
     }
 
     fn group_failure(
-        &self,
-        ctx: &Ctx<'_>,
         world: &mut World<'_>,
         sources: &Sources,
         group: &str,
         replacement: Option<&Value>,
-    ) -> Result<Option<Value>, String> {
+    ) -> Result<Option<GroupFailure>, String> {
         if !pg_worker_core::lane_delete::valid_sha(group) {
             return Err("invalid merge group commit".into());
         }
@@ -469,7 +492,7 @@ impl Named {
             &sources.required,
             |row| evidence = CheckEvidence::from_observation(row),
         )?;
-        let (run, tests, failure) = if let Gate::Red(context) = gate {
+        let (run, tests, check) = if let Gate::Red(context) = gate {
             (
                 replacement.map(run_id).transpose()?,
                 vec![context],
@@ -500,17 +523,7 @@ impl Named {
                 .collect();
             (Some(id), tests, None)
         };
-        let mut detail = self.receipt.detail.clone();
-        detail.merge_run_id = run.map(|id| format!("run-{id}"));
-        let mut row = self.refusal(ctx, "merge-run-red", detail)?;
-        if let Some(id) = run {
-            row["merge_run"] = json!(id);
-        }
-        if let Some(failure) = failure {
-            row["ci_failure"] = json!(failure);
-        }
-        row["failed_tests"] = json!(tests);
-        Ok(Some(row))
+        Ok(Some(GroupFailure { run, tests, check }))
     }
 }
 
@@ -542,7 +555,7 @@ fn dropped_run(
             .filter(|head| pg_worker_core::lane_delete::valid_sha(head))
             .ok_or("invalid dropped merge group commit")?;
         if observed == Some(group) {
-            return Ok(Some(run));
+            continue;
         }
         let commit = gh.value(&format!("commits/{group}"))?;
         if commit["sha"] != group {

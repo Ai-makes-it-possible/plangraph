@@ -27,8 +27,9 @@ A restart completes an interrupted save from the staged bytes. An old-format
 step list is refused before any step is interpreted.
 
 A dispatched review can wait for its saved retry time or deadline. Restart
-collects the same review for the saved head. A part review waits until it can
-produce a batch vote.
+collects the same review for the saved head while its attempt is pending. An
+observed timeout remains a failed attempt after restart and consumes one retry
+slot. A part review waits until it can produce a batch vote.
 
 The dispatcher emits one JSON receipt with `batch_key`, `steps`, and `outcome`.
 The `queued` outcome names the PR handed to land-queue. The controller's

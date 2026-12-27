@@ -253,6 +253,11 @@ fn a_dropped_replacement_can_refuse_the_head_after_an_older_group_was_observed()
     fixture.forge.queue.clear();
     fixture.now += 30;
     dropped(&mut fixture, &"9".repeat(40), &head);
+    fixture.now += 1;
+    dropped(&mut fixture, &format!("{:040}", 7), &head);
+    let observed = fixture.forge.dropped_runs.last_mut().unwrap();
+    observed["status"] = json!("in_progress");
+    observed["conclusion"] = Value::Null;
     let tick = fixture
         .run_selected(true, Selection::Batches, false)
         .unwrap();
@@ -324,6 +329,45 @@ fn an_unreadable_replacement_cannot_hide_the_observed_groups_failure() {
     assert_eq!(refusals(&tick, 7), ["merge-run-red"]);
     assert_eq!(tick["pulls"][0]["ci_failure"]["id"], 61);
     assert_eq!(run_record(&path)["state"], "refused");
+}
+
+#[test]
+fn a_replacement_failure_and_unreadable_group_reads_are_reconciled() {
+    for (broken, has_replacement, expected) in [
+        ("merge-run-for-head", true, "merge-run-red"),
+        ("merge-run-for-head", false, "unreadable"),
+        ("replacement-parent", true, "unreadable"),
+    ] {
+        let mut fixture = Fixture::new();
+        let head = fit(&mut fixture, 7);
+        let path = hand_over(&fixture, 7, &head, true);
+        fixture.forge.queue.push(7);
+        fixture.forge.runs.insert(7, MergeRun::placed(1));
+        fixture
+            .run_selected(true, Selection::Batches, false)
+            .unwrap();
+        fixture.forge.queue.clear();
+        fixture.now += 30;
+        if has_replacement {
+            dropped(&mut fixture, &"9".repeat(40), &head);
+        }
+        fixture.forge.broken = Some(broken);
+        let tick = fixture
+            .run_selected(true, Selection::Batches, false)
+            .unwrap();
+        assert_eq!(
+            refusals(&tick, 7),
+            [expected],
+            "{broken}, {has_replacement}"
+        );
+        if expected == "unreadable" {
+            assert_eq!(tick["pulls"][0]["detail"], "GitHub is away");
+            assert_eq!(run_record(&path)["state"], "queued");
+        } else {
+            assert_eq!(tick["pulls"][0]["merge_run"], 7);
+            assert_eq!(run_record(&path)["state"], "refused");
+        }
+    }
 }
 
 /// Confirm a missed red group applies only to its verified pull request head.

@@ -16,8 +16,6 @@ use state::State;
 mod ports;
 pub use ports::{ReviewAttempt, StageSink, StepActions};
 
-/// The pending seat outlived its deadline, so this step cannot dispatch another seat.
-pub const REVIEW_DEADLINE_EXCEEDED: &str = "review deadline exceeded:";
 pub const BATCH_REVIEW_TOO_LARGE: &str =
     "batch exceeds the limit of one review; split batch review is unavailable";
 
@@ -251,7 +249,6 @@ impl Runner {
                 (matches!(row.step, Step::Review { .. })
                     && self.progress.attempt > self.limits.attempts)
                     || reason.starts_with("gate timed out:")
-                    || reason.starts_with(REVIEW_DEADLINE_EXCEEDED)
                     || *reason == BATCH_REVIEW_TOO_LARGE
             }) {
                 return Some(Outcome::Failed {

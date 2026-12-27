@@ -70,6 +70,7 @@ impl Forge {
         }
         self.fails("merge-runs")?;
         if let Some(sha) = rest.strip_prefix("?head_sha=") {
+            self.fails("merge-run-for-head")?;
             let sha = sha.split('&').next().unwrap();
             if let Some(id) = self.merged_runs.get(sha) {
                 return Ok(vec![
@@ -135,6 +136,7 @@ impl Github for Forge {
     }
     fn value(&mut self, endpoint: &str) -> Result<Value, String> {
         if let Some(group) = endpoint.strip_prefix("commits/") {
+            self.fails("replacement-parent")?;
             return Ok(json!({"sha":group,"parents":[{"sha":"8".repeat(40)},
                 {"sha":self.group_parents.get(group)}]}));
         }

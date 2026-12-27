@@ -286,6 +286,8 @@ A deferred review records `review_status: deferred_to_batch_seat`.
 `review_causes` copies skipped legs, reasons and evidence from the review route.
 Quota resets appear as `evidence.reset_at`. Before batch review, the worker runs
 fast checks, verifies the head and records acceptance in `writer_checks_only`.
+Batch review records an observed timeout in the attempt receipt so a restarted
+writer records the failure before starting the next review attempt.
 If missing test evidence alone prevents a verdict, single, paired and split
 reviews end after one attempt as `review_setup_gap` and record the head locally.
 Each split scope needs two independently served seats accounted for before a test gap can end the review. A resumed writer can issue a fresh ticket after a late review returns a test gap.

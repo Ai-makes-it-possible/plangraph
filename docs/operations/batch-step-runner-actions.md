@@ -21,10 +21,12 @@ same head's checks. Once a reviewer has started, the runner collects its answer
 for the exact head and the originally checked basis. A rejection proceeds to
 fixes. An acceptance on a stale basis triggers fresh checks before another seat
 is requested.
-The batch runner saves the reader's launch ticket before dispatch and recovers
-the same reader on restart when the receipt matches the checked basis. Older
-receipts use the reader's recorded head and base. A reader on an obsolete basis
-keeps its seat until it finishes. Review artifacts use the reader's run ID, so
+The batch runner saves the reader's launch ticket before dispatch and reads
+only the current attempt's receipt on restart. A receipt must carry the checked
+review basis. A reader on an obsolete basis keeps its seat until it finishes
+or the runner observes its timeout. The runner saves an observed timeout in
+the attempt receipt before recording the failed step, then retries within the
+review attempt limit. Review artifacts use the reader's run ID, so
 an acceptance continues to cite its own review after checks are refreshed.
 A launch error ends the attempt immediately when the launcher could not start.
 A head that needs a split review fails the batch with an explicit reason,

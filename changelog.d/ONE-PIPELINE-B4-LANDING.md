@@ -2,4 +2,4 @@
 - A restarted batch recovers its dispatched reader and its saved landing handover. The land queue reconciles each pull request independently and records the completed run for the exact merged group.
 - Feeder commit attribution uses the served writer model across native and routed launches.
 - Batch restarts bind reader tickets to their checked basis and recover an unstarted writer turn. Required checks and commit statuses settle CI, and dropped merge groups are matched to the exact reviewed head.
-- Batch review recovery adopts matching legacy readers and keeps each reader's artifact. The land queue settles an observed group failure before looking for a replacement.
+- Batch review recovery reads the current attempt's bound receipt, saves observed timeouts before retrying, and keeps each reader's artifact. The land queue reports refusals from either the observed or replacement merge group and surfaces unreadable evidence when neither group supplies a refusal.
