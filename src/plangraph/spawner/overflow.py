@@ -820,7 +820,7 @@ def remote_spawn(name, host, card, prompt, options, *, automatic=False, checkout
             env['PLANGRAPH_REVIEW_BUNDLE_INPUT'] = json.dumps(dict(
                 bundle_proof, directory=directory, repo=checkout,
                 base=diff['base'], head=diff['head']))
-        if batch: env.update(PG_SPAWND_BATCH_RUN_ID='run-' + nonce, PG_SPAWND_BATCH_ADAPTER_UNTIL=str(time.time() + ADMISSION_TIMEOUT - (time.monotonic() - (ADMISSION_STARTED.get() or time.monotonic()))))
+        if batch: env.update(PG_SPAWND_BATCH_RUN_ID='run-' + nonce, PG_SPAWND_BATCH_ADAPTER_UNTIL=str(ADMISSION_TIMEOUT - (time.monotonic() - started if (started := ADMISSION_STARTED.get()) is not None else 0)))
         assignments = ' '.join(f'{key}={q(value)}' for key, value in env.items())
         commands.append('{ ' + assignments + ' ' + spawn
                         + "; rc=$?; printf '\n%s\n' " + q(end) + ' ; exit "$rc"; }')
@@ -987,9 +987,9 @@ async def native_spawn(self, card, options):
         profile = dict(profile, orchestration_only=True)
     places = local_writer_places(profile)
     if batch:
-        launched = await asyncio.to_thread(subprocess.run, [binary, 'lane-admit', '--state', str(self.state)], input=json.dumps(dict(card=card, prompt=options.get('prompt', ''), launch=dict(record=record, profile=profile, places=places, cargo_build=CARGO_BUILD.get(), start=True, starter_pid=os.getpid(), admission_until=time.time() + ADMISSION_TIMEOUT - (time.monotonic() - (time.monotonic() if options.get('_writer_queue') else ADMISSION_STARTED.get() or time.monotonic()))))), capture_output=True, text=True, encoding='utf-8', errors='replace', env=cargo_child_env(os.environ))
+        launched = await asyncio.to_thread(subprocess.run, [binary, 'lane-admit', '--state', str(self.state)], input=json.dumps(dict(card=card, prompt=options.get('prompt', ''), launch=dict(record=record, profile=profile, places=places, cargo_build=CARGO_BUILD.get(), start=True, starter_pid=os.getpid(), wait_seconds=options.get('wait_seconds'), admission_until=time.time() + ADMISSION_TIMEOUT - (time.monotonic() - (time.monotonic() if options.get('_writer_queue') else ADMISSION_STARTED.get() or time.monotonic()))))), capture_output=True, text=True, encoding='utf-8', errors='replace', env=cargo_child_env(os.environ))
         if launched.returncode: raise (WriterPlaceUnavailable if launched.returncode == 3 else SpawnRefused)(launched.stderr.strip())
-        return record if (record := json.loads(launched.stdout)['registration'][0]) and options.get('wait_seconds') == 0 else await self.wait(record['run_id'], options.get('wait_seconds'))
+        return record if (record := json.loads(launched.stdout)['registration'][0]) and options.get('wait_seconds') is not None else await self.wait(record['run_id'])
     # The target's run records are authoritative. Readiness is only a placement hint.
     with inbox_lock(self.state / 'native-writer-admission'):
         active, places = live_native_writers(dict(profile=profile, card=card, places=places, state=str(self.state)), 'capacity')

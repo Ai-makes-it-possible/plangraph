@@ -212,6 +212,135 @@ fn batch_registration_times_out_a_hanging_git_read() {
     assert!(!state.path().join("runs/run-timeout/record.json").exists());
 }
 
+/// Forwarded registration counts connection time and never uses the dispatcher's wall clock.
+#[test]
+fn forwarded_batch_uses_the_target_monotonic_budget() {
+    use pg_worker_core::executable_test_support::write_script;
+    use std::os::unix::ffi::OsStringExt;
+    for (skew, slow, budget, starts) in [
+        (-70, false, Some("90"), true),
+        (70, false, Some("90"), true),
+        (-70, true, Some("56"), false),
+        (70, true, Some("56"), false),
+        (0, false, None, false),
+        (0, false, Some("invalid"), false),
+        (0, false, Some("-1"), false),
+        (0, false, Some("181"), false),
+    ] {
+        let state = tempfile::tempdir().unwrap();
+        let state = state.path();
+        let repo = pg_worker_core::git_test_support::main_checkout();
+        let batch = keeper_batch(state, repo.path());
+        let wall = pg_worker_core::run::finalize::now() + f64::from(skew);
+        let target = json!({"card":{"repo":repo.path(),"batch_steps":batch,
+            "push_ref":"refs/heads/lane/skew"},"prompt":"Plan item: demo:SKEW",
+            "launch":{"start":true,"starter_pid":314159,"places":1,"admission_until":wall+65.0,
+            "record":{"run_id":"run-forwarded","run_kind":"native-codex","role":"implement",
+                "status":"running","repo":repo.path(),"started":wall}}});
+        write_script(
+            state,
+            "ssh",
+            r#"#!/bin/sh
+case "$7" in cat\ *) exec sh -c "$7";; esac
+test "$FIXTURE_SLOW" = 0 || sleep 2
+touch "$PG_TOKEN_FILE.connected"
+exec sh -c "$7"
+"#,
+        );
+        write_script(
+            state,
+            "fixture-launch",
+            r#"#!/bin/sh
+printf 'BEGIN\n'
+sed "s/\"starter_pid\":314159/\"starter_pid\":$$/" "$FIXTURE_TARGET" > "$PG_TOKEN_FILE.launch"
+if "$FIXTURE_SPAWND" lane-admit --state "$FIXTURE_STATE" < "$PG_TOKEN_FILE.launch" > "$PG_TOKEN_FILE.reply" 2>"$PG_TOKEN_FILE.refusal"; then
+    printf '{"run_id":"run-forwarded","status":"running"}\n'
+else
+    printf '{"run_id":"run-forwarded","status":"refused"}\n'
+fi
+printf 'END\n'
+"#,
+        );
+        std::fs::write(state.join("request"), target.to_string()).unwrap();
+        let mut request = json!({"alias":"fixture",
+            "command":format!("PG_SPAWND_BATCH_RUN_ID=run-forwarded PG_SPAWND_BATCH_ADAPTER_UNTIL={} fixture-launch",budget.unwrap_or("")),
+            "step":{"env":{"PG_SPAWND_BATCH_RUN_ID":"run-forwarded"},"receipt":{"begin":"BEGIN","end":"END"}}});
+        if let Some(budget) = budget {
+            request["step"]["env"]["PG_SPAWND_BATCH_ADAPTER_UNTIL"] = json!(budget);
+        }
+        let mut command = Command::new(binary::spawnd());
+        local_lane_environment(&mut command);
+        keeper_environment(&mut command, state, "demo:SKEW");
+        let mut child = command
+            .args(["lane-admit", "--forward"])
+            .env("FIXTURE_SPAWND", binary::spawnd())
+            .env("FIXTURE_STATE", state)
+            .env("FIXTURE_TARGET", state.join("request"))
+            .env("FIXTURE_SLOW", if slow { "1" } else { "0" })
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(request.to_string().as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let output = String::from_utf8(output.stdout).unwrap();
+        let reply: Value = serde_json::from_str(output.lines().nth(1).unwrap()).unwrap();
+        let path = state.join("runs/run-forwarded/record.json");
+        assert_eq!(
+            path.exists(),
+            starts,
+            "skew={skew}, budget={budget:?}: {reply}"
+        );
+        if starts {
+            let row = pg_spawnd::record_file::read_json(&path).unwrap();
+            assert_eq!(row["started"], target["launch"]["record"]["started"]);
+            assert_ne!(
+                row["registration_starter_pid"], row["supervisor_pid"],
+                "{row}"
+            );
+        } else {
+            assert_eq!(reply["status"], "refused", "{reply}");
+            assert!(!state.join("token.claimed").exists());
+            if slow {
+                assert!(state.join("token.connected").is_file());
+                assert!(std::fs::read_to_string(state.join("token.refusal"))
+                    .unwrap()
+                    .contains("writer admission timed out"));
+            }
+        }
+    }
+    // A forwarded identity with an absent or unreadable budget must never use the local default.
+    let state = tempfile::tempdir().unwrap();
+    for budget in [
+        None,
+        Some(std::ffi::OsString::from_vec(vec![0xff])),
+        Some("broken".into()),
+    ] {
+        let result = super::lane_request_with(
+            state.path(),
+            json!({"card":{"batch_steps":{}},
+            "prompt":"Plan item: demo:SKEW","launch":{"record":{"run_id":"run-forwarded"},"places":1}}),
+            |command| {
+                command.env("PG_SPAWND_BATCH_RUN_ID", "run-forwarded");
+                if let Some(budget) = budget {
+                    command.env("PG_SPAWND_BATCH_ADAPTER_UNTIL", budget);
+                } else {
+                    command.env_remove("PG_SPAWND_BATCH_ADAPTER_UNTIL");
+                }
+            },
+        );
+        assert_eq!(result.unwrap_err(), "writer admission timed out");
+        assert!(!state.path().join("runs").exists());
+    }
+}
+
 /// Standalone lane checks bound the branch lookup without an admission deadline.
 #[test]
 fn lane_check_bounds_symbolic_ref_without_a_launch_deadline() {
@@ -331,17 +460,23 @@ fn start_true_hands_off_or_returns_the_stored_rollback() {
 /// The detached CLI returns the real claim and run while its Rust writer is still preparing.
 #[test]
 fn detached_batch_acknowledges_before_slow_base_admission() {
-    spawn_with_blocked_batch_base(false);
+    spawn_with_blocked_batch_base(false, false);
 }
 
 /// A waiting caller receives the eventual failure code from the saved run.
 #[test]
 fn detached_batch_wait_returns_the_later_base_failure() {
-    spawn_with_blocked_batch_base(true);
+    spawn_with_blocked_batch_base(true, false);
+}
+
+/// A direct spawn whose wait expires returns the admitted writer's latest record.
+#[test]
+fn direct_batch_wait_returns_the_live_run_on_timeout() {
+    spawn_with_blocked_batch_base(false, true);
 }
 
 /// Block the Rust supervisor's first Git read until the caller has its admission reply.
-fn spawn_with_blocked_batch_base(wait: bool) {
+fn spawn_with_blocked_batch_base(wait: bool, direct: bool) {
     use pg_worker_core::{
         executable_test_support::write_private_executable, lockfile::lock_private,
     };
@@ -387,7 +522,7 @@ probe = AsyncMock(returncode=0)
 probe.communicate.return_value = (json.dumps(dict(tool_path=os.environ['PATH'], sandbox_ok=True)).encode(), b'')
 
 with patch.object(base_fresh, 'ADMISSION_TIMEOUT', 20), \
-     patch.object(SpawnService, 'spawn', spawn), \
+     patch.object(SpawnService, 'admit_spawn', return_value=None), \
      patch.object(asyncio, 'create_subprocess_exec', return_value=probe), \
      patch.object(asyncio, 'to_thread', local_call), \
      patch('plangraph.fleet_snapshot._projection_binary', return_value=os.environ['FIXTURE_SPAWND']), \
@@ -398,7 +533,14 @@ with patch.object(base_fresh, 'ADMISSION_TIMEOUT', 20), \
      patch.object(overflow, 'placement_config', return_value={}), \
      patch.object(overflow, 'placement_policy', return_value=('fixture-host', False)), \
      patch.object(overflow, 'native_writer_profile', return_value={'writer_places': 1}):
-    raise SystemExit(cli.main(['--supervise']))
+    if os.environ.get('FIXTURE_DIRECT_WAIT') == '1':
+        with open(os.environ['FIXTURE_INPUT']) as stream:
+            request = json.load(stream)
+        service = SpawnService(state=request.pop('state'))
+        print(json.dumps(asyncio.run(service.spawn(**request, wait_seconds=0.2))))
+    else:
+        with patch.object(SpawnService, 'spawn', spawn):
+            raise SystemExit(cli.main(['--supervise']))
 "#;
     let input = state.join("detach.input");
     std::fs::write(
@@ -440,11 +582,24 @@ with patch.object(base_fresh, 'ADMISSION_TIMEOUT', 20), \
     }
     let stdout = state.join("detach.stdout");
     let stderr = state.join("detach.stderr");
-    let mut command = spawn
-        .stdout(std::fs::File::create(&stdout).unwrap())
-        .stderr(std::fs::File::create(&stderr).unwrap())
-        .spawn()
-        .unwrap();
+    let mut direct_command = Command::new(&adapter);
+    direct_command
+        .envs(
+            spawn
+                .get_envs()
+                .filter_map(|(key, value)| value.map(|value| (key, value))),
+        )
+        .env("FIXTURE_DIRECT_WAIT", "1")
+        .current_dir(repo.path());
+    let mut command = if direct {
+        &mut direct_command
+    } else {
+        &mut spawn
+    }
+    .stdout(std::fs::File::create(&stdout).unwrap())
+    .stderr(std::fs::File::create(&stderr).unwrap())
+    .spawn()
+    .unwrap();
     let mut latest = std::time::Instant::now() + Duration::from_secs(15);
     let mut handoff_limit = None;
     let caller_status = loop {
@@ -508,7 +663,11 @@ with patch.object(base_fresh, 'ADMISSION_TIMEOUT', 20), \
         assert_eq!(receipt["status"], "running", "{receipt}");
         assert_eq!(receipt["run_id"], saved["run_id"]);
         assert_eq!(receipt["supervisor_pid"], saved["supervisor_pid"]);
-        assert_eq!(receipt["base_admitted"], true);
+        if direct {
+            assert_eq!(receipt, saved);
+        } else {
+            assert_eq!(receipt["base_admitted"], true);
+        }
         assert_eq!(saved["status"], "running", "{saved}");
         assert!(saved["base_admitted"].is_null());
     }
@@ -595,4 +754,58 @@ printf '%s' '{"batch_exception":{"reason":"owner_incident","decision_id":"D-9"},
     assert_eq!(admitted["registration"][0]["batch_exception_count"], 1);
     assert_eq!(admitted["registration"][0]["lane_admitted"], true);
     assert!(!state.path().join("runs/run-forged/record.json").exists());
+}
+
+/// The owner-incident command gets the caller's shorter budget and returns its claim on timeout.
+#[test]
+fn owner_incident_timeout_leaves_no_writer_or_claim() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let repo = pg_worker_core::git_test_support::main_checkout();
+    let batch = keeper_batch(state, repo.path());
+    pg_worker_core::executable_test_support::write_ready_script(
+        state,
+        "plangraph",
+        "#!/bin/sh\ntest \"$1 $2 $3\" = 'batch admit --record-owner-incident' || exit 91\nprintf '%s\\n' \"$$\" > \"$PG_TOKEN_FILE.incident\"\nexec sleep 20\n",
+    );
+    let error = super::lane_request_with(
+        state,
+        json!({"prompt":"Plan item: demo:INCIDENT","card":{"repo":repo.path(),
+            "batch_exception":{"reason":"owner_incident","decision_id":"D-9"},"batch_steps":batch,
+            "push_ref":"refs/heads/lane/incident"},"launch":{"places":1,"admission_until":pg_worker_core::run::finalize::now()+63.0,
+            "record":{"run_id":"run-incident","run_kind":"native-codex","role":"implement","status":"running"}}}),
+        |command| keeper_environment(command, state, "demo:INCIDENT"),
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("owner_incident admission timed out"),
+        "{error}"
+    );
+    let pid = std::fs::read_to_string(state.join("token.incident"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(pg_spawnd::unix_process::pid_gone(pid, None));
+    for name in ["token.claimed", "token.released"] {
+        assert_eq!(
+            std::fs::read_to_string(state.join(name)).unwrap(),
+            "demo:INCIDENT\n"
+        );
+    }
+    for name in [
+        "record.json",
+        "pending-batch-claim.json",
+        "native-request.json",
+    ] {
+        assert!(
+            !state.join("runs/run-incident").join(name).exists(),
+            "{name}"
+        );
+    }
+    use pg_worker_core::run::chain_record::{self, Admission};
+    let admission = chain_record::read::<Admission>(state, "run-incident")
+        .unwrap()
+        .unwrap();
+    assert_eq!(admission.common.state, "released");
 }

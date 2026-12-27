@@ -185,7 +185,7 @@ for pins, os_name, forwarded in [({}, 'linux', False), ({'batch_steps': {}, 'cla
             relay.append(request)
             assert ' --state /fixture/alternate-state spawn ' in request['command']
             env = step['env']
-            assert 28 < float(env['PG_SPAWND_BATCH_ADAPTER_UNTIL']) - time.time() <= 31
+            assert 28 < float(env['PG_SPAWND_BATCH_ADAPTER_UNTIL']) <= 31
             record = json.dumps(dict(run_id=env['PG_SPAWND_BATCH_RUN_ID'], status='unknown'))
             return subprocess.CompletedProcess(argv, 0, '\n'.join([step['receipt']['begin'], record, step['receipt']['end']]))
         if argv[0] != 'ssh':
@@ -205,6 +205,7 @@ for pins, os_name, forwarded in [({}, 'linux', False), ({'batch_steps': {}, 'cla
     token = ADMISSION_STARTED.set(time.monotonic() - 150)
     try:
         with patch.object(subprocess, 'run', transport), \
+             patch.object(time, 'time', side_effect=AssertionError('forwarding read the wall clock')), \
              patch.object(overflow, 'host_config', return_value={'os': os_name}), \
              patch.object(overflow, 'native_placement', return_value=None):
             result = overflow.remote_spawn('fixture-host', host, card, 'fixture', [], automatic=True)

@@ -33,11 +33,14 @@ and acquires the claim under the batch lock, then counts places and publishes
 the private supervisor request and run record under the host lock.
 The detached caller shares its 180-second admission window with the registration.
 Git and Keeper calls stop early enough to replay and return a late grant. The
-final SSH hop carries the target cutoff and a run ID. If the reply is lost,
-the origin returns that ID so the caller can query the target's state.
+final SSH hop carries the remaining seconds, a target uptime sample, and a run ID.
+The target checks its boot identity and counts the time spent opening the final
+SSH channel against the budget. If the reply is lost, the origin returns the run ID
+and obtains the start time from the target with the run's state.
 The private request carries the state selected by `--state`.
 After publication, the receipt identifies the durable run while the supervisor
 prepares the checkout.
+When a direct spawn's positive wait expires, it returns the latest record of the admitted run.
 The first receipt includes the session recipient and wait command. Its branches,
 paths and commit identities remain exact while credentials are masked.
 The `lane-admit` verb receives batch registration in a `launch` object. The
