@@ -133,14 +133,15 @@ protected decision log must name the full item key as a separate token, for
 example `demo:INCIDENT` in backticks. The usual prerequisite and lane checks apply.
 The target rechecks the final roster with `plangraph batch admit --record-owner-incident`
 and saves `batch_exception` and `batch_exception_count: 1` on the run record.
+This check waits up to 45 seconds, because it reads Keeper and then the decision log, 20 seconds each at most.
 
 ## Writer model and effort
 
 The feeder's native writer uses the `native-codex` leg and takes its model from the current
 Codex subscription entry in `catalog/ai-registry.json`. Cards carry `model` and
 `effort` with `effort_decision` set to D-7758. Clear work requests medium effort.
-A high review tier, open specification points or open card approvals requests
-high effort. A batch uses high effort if any member does. The existing hold for
+The deployed selector takes the highest effort requested by review tiers, spec points or card approvals.
+Follow the [batch writer effort policy](../skills/batch-writer/SKILL.md) for orchestration. The existing hold for
 high-tier specifications with unresolved points still applies.
 
 Use `{{writer_trailer}}` in custom feeder house rules for the Writer trailer

@@ -67,6 +67,25 @@ pub fn command(program: &str, args: &[&str]) -> Result<String, String> {
         return reply;
     }
     let output = run(program, args)?;
+    stdout(program, output)
+}
+
+/// Run the existing GitHub CLI client with a token supplied by this caller alone.
+pub(crate) fn authenticated_api(token: &str, args: &[&str]) -> Result<Value, String> {
+    let mut gh = Command::new("gh");
+    gh.arg("api")
+        .args(args)
+        .env_remove("GITHUB_TOKEN")
+        .env("GH_TOKEN", token);
+    let response = stdout("gh", execute(gh, "gh")?)?;
+    if response.trim().is_empty() && args.windows(2).any(|pair| pair == ["-X", "DELETE"]) {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(&response).map_err(|_| "the forge returned unreadable JSON".into())
+}
+
+/// Keep command output and credentials out of failure messages.
+fn stdout(program: &str, output: Output) -> Result<String, String> {
     if !output.status.success() {
         return Err(format!("{program} request failed (details suppressed)"));
     }
@@ -77,6 +96,11 @@ pub fn command(program: &str, args: &[&str]) -> Result<String, String> {
 fn run(program: &str, args: &[&str]) -> Result<Output, String> {
     let mut command = Command::new(program);
     command.args(args);
+    execute(command, program)
+}
+
+/// Apply the caller's deadline to its command.
+fn execute(mut command: Command, program: &str) -> Result<Output, String> {
     match DEADLINE.get() {
         None => command.output(),
         Some(deadline) => {
@@ -108,11 +132,16 @@ pub fn repository(remote: &str) -> Result<String, String> {
     Ok(repo)
 }
 
+/// Compare GitHub owner/repository names without changing either stored spelling.
+pub(crate) fn same_repository(left: &str, right: &str) -> bool {
+    left.eq_ignore_ascii_case(right)
+}
+
 /// Match the forge's head repository to an origin slug regardless of name capitalization.
 pub(crate) fn same_head_repository(pull: &Value, repository: &str) -> bool {
     pull["head"]["repo"]["full_name"]
         .as_str()
-        .is_some_and(|name| name.eq_ignore_ascii_case(repository))
+        .is_some_and(|name| same_repository(name, repository))
 }
 
 pub(super) fn capped_log(reader: impl Read) -> std::io::Result<(Vec<u8>, bool)> {

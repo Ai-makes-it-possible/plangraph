@@ -6,6 +6,8 @@ use std::{fs, path::Path, process::Command};
 mod refresh_main;
 #[path = "host_sync_release/restart_plan.rs"]
 mod restart_plan;
+#[path = "host_sync_release/telemetry.rs"]
+mod telemetry;
 
 /// Record the manifest field that an older release decoder refused before reaching Cargo.
 #[test]
@@ -65,7 +67,7 @@ fn release_install_fixture(candidate: bool) {
     fs::create_dir_all(repo.join("deploy")).unwrap();
     git(&["init", "-q"]);
     fs::write(repo.join("rust/test.rs"), "// before\n").unwrap();
-    fs::write(repo.join("deploy/manifest.toml"), "# fixture manifest\n").unwrap();
+    fs::write(repo.join("deploy/manifest.toml"), telemetry::COMPONENT).unwrap();
     git(&["add", "rust", "deploy"]);
     git(&[
         "-c",
@@ -95,7 +97,7 @@ fn release_install_fixture(candidate: bool) {
         .unwrap();
         fs::write(
             repo.join("deploy/manifest.toml"),
-            format!("[[unit]]\n{FUTURE_UNIT}"),
+            format!("[[unit]]\n{FUTURE_UNIT}{}", telemetry::COMPONENT),
         )
         .unwrap();
     }
@@ -143,7 +145,8 @@ case "$2" in
       done ;;
 esac
 exit 0
-"#,
+"#
+            .replace("  is-active)", telemetry::SYSTEMCTL_CASE),
         );
     }
     // Use small artifacts so the fleet readback's production deadline measures its own work.
@@ -318,6 +321,8 @@ done
         git(&["rev-parse", "HEAD:rust"])
     );
     if candidate {
+        assert!(!config.join("throughput.env").exists());
+        assert!(!config.join("five-numbers.env").exists());
         assert!(String::from_utf8_lossy(&output.stdout).contains("RELEASE HANDOFF v1"));
         assert!(home.join(".config/systemd/user/fixture.service").is_file());
         let checked = run_mode("--check-release", &[&head]);
@@ -378,6 +383,8 @@ done
         let receipt: serde_json::Value = serde_json::from_slice(&readback.stdout).unwrap();
         assert_eq!(receipt["head"], new_head);
         assert_eq!(receipt["activated_head"], head);
+        role.set("keeper");
+        telemetry::verify(home, &repo, &tools, &config, git, run);
         return;
     }
     stale();
@@ -485,12 +492,13 @@ done
         receipt["binaries"]["pg-keeper-backup"]
     );
 
-    // The keeper role alone selects the backup, and a stale one fails the readback.
+    telemetry::configure_origin(home, &repo, git);
     role.set("keeper");
     fs::remove_file(&backup).unwrap();
     let output = run(&[]);
     assert!(output.status.success(), "{output:?}");
     assert!(backup.is_file());
+    assert!(!config.join("throughput.env").exists());
     assert!(check_release(&head, &[]).status.success());
     fs::write(&backup, "an older program").unwrap();
     let stale = check_release(&head, &[]);
@@ -589,7 +597,7 @@ fn a_host_binaries_mark_of_the_wrong_type_fails_the_install_before_any_build() {
     fs::create_dir_all(repo.join("deploy")).unwrap();
     git(&["init", "-q"]);
     fs::write(repo.join("rust/test.rs"), "// x\n").unwrap();
-    fs::write(repo.join("deploy/manifest.toml"), "# fixture manifest\n").unwrap();
+    fs::write(repo.join("deploy/manifest.toml"), telemetry::COMPONENT).unwrap();
     git(&["add", "rust", "deploy"]);
     git(&["commit", "-qm", "x"]);
     fs::create_dir_all(&tools).unwrap();

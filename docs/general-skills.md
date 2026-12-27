@@ -5,7 +5,8 @@ Plangraph publishes six reusable skills under `skills/`: coding practices
 (`test-coverage`), review (`review`), parallel work (`parallel-work`), and research
 (`research`). Each skill's `Project fit` heading lists the choices a project makes.
 The `<!-- end general skill -->` line ends the general text. Plangraph's own guidance
-below that line applies when working in this repository.
+below that line applies when working in this repository. For work that spans plan items,
+follow [phase-batch orchestration](../skills/phase-batch-orchestration/SKILL.md).
 
 ## Apply and check a project fit
 

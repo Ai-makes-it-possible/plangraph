@@ -1,13 +1,13 @@
 # Batch files (`tools/apply_batch.py`)
 
-A **batch** is an ordered list of ops the router replays against the keeper
+A Keeper **batch file** is an ordered list of ops the router replays against the keeper
 HTTP API as the token's principal. The applier verifies the batch's
 `source_sha256` against its `source` file *before any call* (live and
 `--dry-run` alike). The sha256 pins the exact content of the source file
 (its bytes); any change to the source file invalidates the batch. The batch
 applies the ops as ONE atomic `apply_ops` call by default (all or nothing;
 see "Atomic mode"); `--per-op` replays them one verb at a time and stops at
-the first refusal.
+the first refusal. For implementation work, use [phase-batch orchestration](../skills/phase-batch-orchestration/SKILL.md).
 
 ## Format (YAML)
 

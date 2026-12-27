@@ -5,6 +5,7 @@ import { chosenWords, type Answer } from "@/data/owner"
 import { changeOf, type Answers, type AnswerStatus } from "@/data/useAnswers"
 import type { Owner } from "@/data/useOwner"
 import { changeNote, savedUnder, timedWayLine, UNREADABLE } from "@/lib/format"
+import { useFormats } from "@/lib/locale"
 import { copyText } from "@/lib/clipboard"
 import { hasOptions, isClosed, waitsForOwner } from "@/model/counts"
 import { answerable, marks, unanswered, type Question } from "@/model/questions"
@@ -16,6 +17,7 @@ const EMPTY: Pick<Answer, "options" | "labels" | "text"> = { options: [], labels
 const FIELD = "w-full rounded-lg border bg-card p-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-60"
 
 export function AnswerForm({ question, owner, answers }: { question: Question; owner: Owner; answers: Answers }) {
+  const { time } = useFormats()
   const { item } = question
   const { key } = item
   const answer = owner.state?.answers.get(key)
@@ -80,14 +82,14 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
   const words = () => {
     if (newer) {
       const note = changeNote(newer.itemChanged)
-      return `A newer answer is saved. ${savedUnder(newer.login, newer.at, owner.state?.login ?? null)}: ${chosenWords(newer)}.${note ? ` ${note}` : ""} Replace it with yours?`
+      return `A newer answer is saved. ${savedUnder(newer.login, newer.at, owner.state?.login ?? null, time)}: ${chosenWords(newer)}.${note ? ` ${note}` : ""} Replace it with yours?`
     }
     if (status?.kind === "saving") return "Saving…"
     if (status?.kind === "unconfirmed") return "Not confirmed yet"
     if (status?.kind === "refused") return `Not saved: ${status.reason}`
     // An answer saved before the change is not one to the question shown now.
     if (unreadable || changed) return null
-    if (answer) return savedUnder(answer.login, answer.at, owner.state!.login)
+    if (answer) return savedUnder(answer.login, answer.at, owner.state!.login, time)
     // The service tells only who may write which questions are answered.
     return open && !question.later && owner.state?.canWrite ? "Not answered yet" : null
   }
@@ -105,9 +107,9 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
             <p data-testid="your-answer" className="text-sm [overflow-wrap:anywhere]">
               Your answer: {chosenWords(answer)}
             </p>
-            {timedWayLine(answer) && (
+            {timedWayLine(answer, time) && (
               <p data-testid="delivery" className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                {timedWayLine(answer)}
+                {timedWayLine(answer, time)}
               </p>
             )}
             {answer.itemChanged !== false && (

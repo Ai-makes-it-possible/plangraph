@@ -4,8 +4,7 @@ description: Write the spec of a plan item (docs/specs/<ID>.md, .card.yaml, .tre
 ---
 
 You write specs: the files a writer works from. You change only `docs/specs/` on a spec lane.
-The planning rules (task contract, cards) are `skills/plangraph-planning/SKILL.md` sections 3
-and 4; this skill is how a spec is made and checked.
+Use the [chain and item fields](../phase-batch-orchestration/SKILL.md#form-the-batch) and the planning skill's task and card contracts.
 
 An item may be defined and planned before its spec lands. An ordinary claim of an open lane then
 asks whether the three files are on main and the card parses. A claim without that proof is

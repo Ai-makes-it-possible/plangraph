@@ -18,8 +18,9 @@ fn keeper_admit(answer: &str, card: Value) -> Result<Value, String> {
         state.path(),
         "curl",
         r#"#!/bin/sh
-        for arg do case "$arg" in *fixture-token*) exit 90;; esac; done
         IFS= read -r header || exit 91
+        cat >/dev/null
+        for arg do case "$arg" in *fixture-token*) exit 90;; esac; done
         test "$header" = 'header = "Authorization: Bearer fixture-token"' || exit 92
         printf '%s' "$FIXTURE_KEEPER_REPLY"
         "#,

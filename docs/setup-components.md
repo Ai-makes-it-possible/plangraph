@@ -37,6 +37,7 @@ sync include it; it prints no row where there is nothing to name.
 | `opencode-memory` | `keeper`, `worker`, `wsl` | A lasting `MemoryHigh` and `MemoryMax` drop-in on the opencode service, 3584M each, with `OOMScoreAdjust=500`. |
 | `oom-order` | `keeper` | Reads whether earlyoom avoids the Keeper. [The root step](../deploy/oom-policy.md#the-earlyoom-root-step) is an operator input. |
 | `fleet-revive` | `keeper` | Installs `pg-fleet-revive.service` and `.timer`, the [restart pass](SESSION-LIFECYCLE.md#restart-pass-for-required-roles), and switches off the interim units `plangraph-session-revive`. |
+| `telemetry` | `keeper` | Checks and fills hourly collector and weekly report environment settings. Host sync refreshes both after publishing the controller release binaries. A malformed environment file has its own status row. With neither a readable checkout origin nor a stored repository, setup waits to create the hourly settings file. When `host-sync --install-env throughput` cannot read the origin while creating that file, the error names the checkout. See [throughput telemetry](throughput-telemetry.md). |
 
 The dump path must be absolute and free of symlink traversal, with an existing
 parent on the deepest matching drive in the local `host-profile.toml`. If

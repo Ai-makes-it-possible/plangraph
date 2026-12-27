@@ -2,7 +2,7 @@ use super::*;
 use crate::throughput::database::SCHEMA;
 use serde_json::json;
 
-/// Missing and unpopulated collectors differ from a date range with no observations.
+/// Empty stores, readings for another repository and empty spans need distinct chart messages.
 #[test]
 fn telemetry_distinguishes_an_inactive_collector_from_an_empty_span() {
     let home = tempfile::tempdir().unwrap();
@@ -19,15 +19,20 @@ fn telemetry_distinguishes_an_inactive_collector_from_an_empty_span() {
         )
     };
     let inactive = "The collector is not running on the controller.";
+    let other_repo = "The store has no readings for this repository.";
     assert_eq!(read().items.missing, inactive);
     let db = Connection::open(path).unwrap();
     db.execute_batch(SCHEMA).unwrap();
+    assert_eq!(read().items.missing, inactive);
     db.execute(
         "INSERT INTO throughput_hourly VALUES ('other',86400,90000,2,3)",
         [],
     )
     .unwrap();
-    assert_eq!(read().items.missing, inactive);
+    for chart in read().into_list() {
+        assert!(chart.series.is_empty());
+        assert_eq!(chart.missing, other_repo);
+    }
     db.execute(
         "INSERT INTO throughput_hourly VALUES ('demo',86400,90000,2,3)",
         [],
@@ -35,6 +40,7 @@ fn telemetry_distinguishes_an_inactive_collector_from_an_empty_span() {
     .unwrap();
     let items = read().items;
     assert_ne!(items.missing, inactive);
+    assert_ne!(items.missing, other_repo);
     assert!(items.series.is_empty());
 }
 
@@ -212,8 +218,9 @@ fn telemetry_charts_name_the_missing_source() {
     std::fs::remove_file(&path).unwrap();
     let db = Connection::open(path).unwrap();
     db.execute_batch(SCHEMA).unwrap();
+    let checked = chrono::Utc::now().timestamp();
     let states = |rows: &[(&str, &str, Option<i64>)]| {
-        crate::throughput::sources::tests_table(&db, "demo", 3 * DAY, rows);
+        crate::throughput::sources::tests_table(&db, "demo", checked, rows);
     };
     states(&[
         ("writer_records", "stale", Some(DAY)),
@@ -242,6 +249,8 @@ fn telemetry_charts_name_the_missing_source() {
         read(3 * DAY).duration.reason.as_deref(),
         Some("Writer records: unreadable.")
     );
+    db.execute("UPDATE throughput_source SET checked=?1", [3 * DAY])
+        .unwrap();
     assert_eq!(
         read(4 * DAY).merged.reason.as_deref(),
         Some("Collector: last record of 1970-01-04.")
@@ -319,7 +328,7 @@ fn telemetry_keeps_the_waiting_count_beside_the_failed_lookup() {
     crate::throughput::sources::tests_table(
         &db,
         "demo",
-        3 * DAY,
+        chrono::Utc::now().timestamp(),
         &[("forge_lookup", "unreadable", None)],
     );
     let charts = read(

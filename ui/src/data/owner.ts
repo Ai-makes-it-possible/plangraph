@@ -1,5 +1,6 @@
 import { isRaw, list, num, raw, str, strings } from "./check"
 import { loadFile, type Loaded } from "./load"
+import { readEditBounds, readWishes, type EditBounds, type SettingWish } from "./settings"
 import type { Colours } from "@/shell/theme"
 
 /** The paths of the service that saves under the owner's login (docs/specs/PG-ANSWER-UI.md). */
@@ -70,6 +71,7 @@ export interface Asked {
 export interface Profile {
   name: string
   colours: Colours
+  language?: string
   order: string[]
   seq: number
 }
@@ -87,6 +89,9 @@ export interface OwnerState {
   loginHeader: boolean
   /** Each is absent where the service names none. */
   profile?: Profile
+  editableSettings?: Map<string, EditBounds>
+  settings?: Map<string, SettingWish>
+  settingsUnreadable?: boolean
   /** The projects given to a login that reads them and writes nothing but its profile. */
   reader?: string[]
   /** The sign-out address of the login proxy. */
@@ -147,7 +152,7 @@ function readProfile(value: unknown): Profile | null {
   const seq = num(p.seq)
   if (seq === null) return null
   const colours = p.colours === "light" || p.colours === "dark" ? p.colours : "system"
-  return { name: str(p.name) ?? "", colours, order: strings(p.order), seq }
+  return { name: str(p.name) ?? "", colours, order: strings(p.order), seq, ...(typeof p.language === "string" && { language: p.language }) }
 }
 
 /** The address that ends the login and comes back to `page`. */
@@ -207,6 +212,9 @@ export function readState(value: unknown): OwnerState {
     order: { order: strings(order.order), login: str(order.login), at: str(order.at), seq, ...(order.unreadable === true && { unreadable: true }) },
     canUndo: file.can_undo === true,
     ...(profile && { profile }),
+    ...(file.can_write && isRaw(file.editable_settings) && { editableSettings: readEditBounds(file.editable_settings) }),
+    ...(file.can_write && isRaw(file.settings) && { settings: readWishes(file.settings) }),
+    ...(file.can_write && file.settings_unreadable === true && { settingsUnreadable: true }),
     ...(isRaw(file.reader) && { reader: strings(file.reader.projects) }),
     // A link of the page may lead nowhere but to a web address.
     ...(signOut && /^https?:\/\//.test(signOut) && { signOut }),
@@ -299,7 +307,8 @@ export function merge(held: OwnerState | null, read: OwnerState): OwnerState {
   const profile = (held.profile?.seq ?? 0) > (read.profile?.seq ?? 0) ? held.profile : read.profile
   const later = newest(held.later, read.later)
   const asked = newest(held.asked, read.asked)
-  return { ...taken, ...(profile && { profile }), ...(later && { later }), ...(asked && { asked }), order: older ? granted(held.order, read) : read.order, canUndo: older ? held.canUndo : read.canUndo }
+  const settings = read.settings ? newest(held.settings, read.settings) : undefined
+  return { ...taken, ...(profile && { profile }), ...(later && { later }), ...(asked && { asked }), ...(settings && { settings }), order: older ? granted(held.order, read) : read.order, canUndo: older ? held.canUndo : read.canUndo }
 }
 
 /** The service has refused a save because the question changed: what is held was not given to the new one. */
