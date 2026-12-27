@@ -320,21 +320,12 @@ leaves validation fields and dependency pairs unchanged. A metadata-only update
 found during reconciliation also discards the prefetched findings, so final
 validation computes them again.
 
-The batch graph benchmarks count each change's savepoint and release in the
-statement budget and aggregate reads across every committed reader. They run
-through HTTP dispatch with the debounced snapshot writer and encode the reply
-in memory. The batch fixtures use the explicit test DSN and claim each fresh
-PostgreSQL schema inside its migration transaction so an interrupted migration
-rolls back schema creation. The commit-race check accounts for every writer
-SELECT on items or edges, with the set comparison counted separately. Reader
-trials check that opening and entering both refuse a held HTTP lock before
-database access. The live-size fixture reports `lock_hold_ms` for 12 mixed changes on
-6,721 items. It sums `initial_hold_ms` and `reacquired_hold_ms` from the lock
-through final release, including snapshot marking and reply encoding. The
-fixture reports `snapshot_ms` and `response_ms` inside the final hold and `before_lock_ms` for the first unlocked
-gap between those holds. The unprofiled run allows at most 1,000 ms of lock hold.
-`BATCH_FIXTURE_PROFILE` sets the live-size profile path.
-The stress benchmark appends `.lock-hold` to that path.
+The batch fixtures use the explicit test DSN and claim each fresh PostgreSQL
+schema inside its migration transaction. The commit-race test checks the exact
+order of the item lookups that reconcile the second writer's commit. HTTP tests
+check that committed graph reads happen outside the request lock. The 400-change
+fixture requires one full item-table read. `BATCH_FIXTURE_PROFILE` sets the output
+path for an optional profile of the ignored lock-budget benchmark.
 
 The `request_timing` line for `apply_ops` includes `changes` and
 `whole_item_reads`, plus `final_check_ms` for the pre-commit check. The

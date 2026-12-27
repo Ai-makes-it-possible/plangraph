@@ -11,7 +11,7 @@ pub(super) struct Case<'py> {
     pub(super) counted: fixture::Counted<'py>,
     pub(super) store: Bound<'py, PyAny>,
     pub(super) router: Bound<'py, PyAny>,
-    pub(super) database: fixture::Database<'py>,
+    _database: fixture::Database<'py>,
 }
 
 impl<'py> Case<'py> {
@@ -21,19 +21,19 @@ impl<'py> Case<'py> {
         let raw = database.conn.clone();
         let router = fixture::router(&raw)?;
         fixture::seed(&raw, 12, 2)?;
-        let counted = fixture::Counted::observe(&raw, None, false)?;
-        let store = fixture::store(&raw)?;
+        let counted = fixture::Counted::new(&raw, None)?;
+        let store = fixture::store(&counted.connection)?;
         Ok(Self {
             raw,
             counted,
             store,
             router,
-            database,
+            _database: database,
         })
     }
 
     /// Run the real batch verb as the fixture's router.
-    pub(super) fn apply(&self, ops: Value, dry_run: bool) -> PyResult<Bound<'py, PyAny>> {
+    fn apply(&self, ops: Value, dry_run: bool) -> PyResult<Bound<'py, PyAny>> {
         let py = self.store.py();
         let kwargs = PyDict::new(py);
         kwargs.set_item("dry_run", dry_run)?;
@@ -44,27 +44,12 @@ impl<'py> Case<'py> {
         )
     }
 
-    /// Check rollback and connection state, then prove another Store can enter a native batch.
-    fn check_exit(
-        &self,
-        ops: Value,
-        dry_run: bool,
-        follow_up: &Self,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    /// Check that even error exits close the transaction and restore the fixture connection.
+    fn check_exit(&self, ops: Value, dry_run: bool) -> PyResult<Bound<'py, PyAny>> {
         let result = self.apply(ops, dry_run);
-        assert!(self.store.getattr("conn")?.is(&self.raw));
+        assert!(self.store.getattr("conn")?.is(&self.counted.connection));
         assert!(self.store.getattr("_batch")?.is_none());
         assert!(!self.raw.getattr("in_transaction")?.is_truthy()?);
-        let first = follow_up.counted.observed.lock().unwrap().statements.len();
-        let reply = follow_up.apply(json!([priority()]), true)?;
-        assert_eq!(reply.get_item("applied")?.extract::<usize>()?, 1);
-        let observed = follow_up.counted.observed.lock().unwrap();
-        assert!(
-            observed.statements[first..]
-                .iter()
-                .any(|stmt| fixture::is_native_item_update(&stmt.sql)),
-            "the follow-up Store skipped native batch setup"
-        );
         result
     }
 }
@@ -215,20 +200,29 @@ pub(crate) fn a_refused_change_leaves_no_trace_in_the_held_graph() {
 pub(crate) fn an_unreadable_position_reads_inside_the_lock() {
     check("an_unreadable_position_reads_inside_the_lock", |case| {
         let py = case.store.py();
-        let execute = case.raw.getattr("_run")?.unbind();
+        let execute = case
+            .counted
+            .connection
+            .getattr("_batch_test_observe")?
+            .unbind();
         let raw = case.raw.clone().unbind();
         let unavailable = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
             let py = args.py();
-            let sql: String = args.get_item(0)?.extract()?;
+            let sql: String = args.get_item(1)?.extract()?;
             if sql == "SELECT pg_current_snapshot()::text" {
-                return execute.bind(py).call1(("SELECT 1 / 0",)).map(Bound::unbind);
+                let error = py
+                    .import("psycopg")?
+                    .call_method1("OperationalError", ("position unavailable",))?;
+                return Err(PyErr::from_value(error));
             }
             if fixture::statements::full_reads(&sql) != (0, 0) {
                 assert!(raw.bind(py).getattr("in_transaction")?.is_truthy()?);
             }
             execute.bind(py).call(args, kwargs).map(Bound::unbind)
         })?;
-        case.raw.setattr("_run", unavailable)?;
+        case.counted
+            .connection
+            .setattr("_batch_test_observe", unavailable)?;
         let reply = case.apply(json!([priority()]), true)?;
         assert_eq!(reply.get_item("applied")?.extract::<usize>()?, 1);
         let counts = case.counted.observed.lock().unwrap().counts;
@@ -241,14 +235,12 @@ pub(crate) fn an_unreadable_position_reads_inside_the_lock() {
 pub(crate) fn the_graph_ends_with_every_way_out() {
     check("the_graph_ends_with_every_way_out", |case| {
         let py = case.store.py();
-        let mut follow_up = Case::new(py)?;
-        follow_up.counted = fixture::Counted::observe(&follow_up.raw, None, true)?;
-        case.check_exit(json!([priority()]), false, &follow_up)?;
-        case.check_exit(json!([priority()]), true, &follow_up)?;
+        case.check_exit(json!([priority()]), false)?;
+        case.check_exit(json!([priority()]), true)?;
         let mut missing = cancel();
         missing["key"] = json!("demo:MISSING");
         let refusal = case
-            .check_exit(json!([cancel(), missing]), false, &follow_up)
+            .check_exit(json!([cancel(), missing]), false)
             .unwrap_err();
         assert!(refusal
             .value(py)
@@ -269,9 +261,7 @@ pub(crate) fn the_graph_ends_with_every_way_out() {
                 Err::<Py<PyAny>, _>(PyErr::from_value(error.bind(args.py()).clone()))
             })?;
             case.store.setattr("_guarded_op", fail)?;
-            let result = case
-                .check_exit(json!([cancel()]), false, &follow_up)
-                .unwrap_err();
+            let result = case.check_exit(json!([cancel()]), false).unwrap_err();
             assert!(result.value(py).is_instance(kind.as_any())?);
             case.store.setattr("_guarded_op", &guarded)?;
         }

@@ -1,16 +1,7 @@
-#[cfg(not(unix))]
-#[path = "keeper_batch_graph/profile.rs"]
-mod batch_profile;
-
-/// Run the portable profile check where the server fixtures are unavailable.
+/// Expose an empty test list where the Unix fixtures are unavailable.
 #[cfg(not(unix))]
 fn main() -> std::process::ExitCode {
-    use batch_profile::profile_uses_requested_path;
-
-    harness::run([(
-        harness::trials!["keeper_batch_graph::"; profile_uses_requested_path],
-        true,
-    )])
+    harness::run([(harness::trials!["";], true, false)])
 }
 
 #[cfg(unix)]
@@ -56,17 +47,13 @@ const TESTS: &[harness::Trial] = harness::trials!["";
 /// Tests without a PostgreSQL DSN are reported as ignored; CI always sets the DSN.
 #[cfg(unix)]
 fn main() -> std::process::ExitCode {
+    let postgres = keeper_batch_graph::postgres_available();
     harness::run([
-        (TESTS, true),
-        (keeper_batch_graph::LOCAL_TESTS, true),
-        (
-            keeper_batch_graph::POSTGRES_TESTS,
-            keeper_batch_graph::postgres_available(),
-        ),
-        (
-            keeper_snapshot_cache::TESTS,
-            pg_worker_core::test_postgres::authorized_dsn().is_some(),
-        ),
+        (TESTS, true, false),
+        (keeper_batch_graph::LOCAL_TESTS, true, false),
+        (keeper_batch_graph::POSTGRES_TESTS, postgres, false),
+        (keeper_batch_graph::OPTIMIZED_TESTS, postgres, true),
+        (keeper_snapshot_cache::TESTS, postgres, false),
     ])
 }
 

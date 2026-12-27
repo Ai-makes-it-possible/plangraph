@@ -505,6 +505,8 @@ and reports those cases as ignored when the setting is absent. To run them
 with an authorized test DSN, use
 `cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_storage_schema keeper_batch_graph::`
 from the repository root.
+The optimized lock-budget benchmark is opt-in through `-- --ignored` with its
+test name and an authorized test DSN.
 The routed part-credit test requires both native binaries. It starts the
 split route against a disposable checkout and reads both item receipts from
 Keeper after restarting the delivery client. It checks each family's exact

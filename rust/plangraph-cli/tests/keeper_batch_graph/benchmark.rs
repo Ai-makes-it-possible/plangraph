@@ -1,50 +1,39 @@
 //! Measure the mixed batch with counters on the actual SQL calls.
-use super::{
-    fixture, http,
-    profile::{lock_hold_profile_path, write_profile},
-    reader::Reader,
-    request_timing::{self, milliseconds},
+use super::fixture;
+use pyo3::{
+    exceptions::PyValueError,
+    prelude::*,
+    types::{PyCFunction, PyDict},
 };
-use pyo3::{exceptions::PyValueError, prelude::*, types::PyCFunction};
 use serde_json::{json, Value};
 use std::{
-    ops::Range,
+    path::Path,
     sync::{Arc, Mutex},
     time::Instant,
 };
 
-struct PhaseReading {
-    ms: f64,
-    statements: Range<usize>,
-}
-
-type Phase = Arc<Mutex<Option<PhaseReading>>>;
+type Phase = Arc<Mutex<Option<f64>>>;
 
 /// An undersized sample must fail before it opens or seeds a database.
 pub(crate) fn rejects_an_undersized_fixture_before_seeding() {
     Python::attach(|py| {
-        let error =
-            run_with_database(py, 1, 1, || panic!("opened an undersized fixture")).unwrap_err();
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("fixture.db");
+        let error = run(py, &path, 1, 1).unwrap_err();
         assert!(error.is_instance_of::<PyValueError>(py));
+        assert!(!path.exists());
     });
 }
 
 /// Time one of the existing batch phases without changing its outcome.
-fn phase(store: &Bound<'_, PyAny>, name: &str, writer: &fixture::Counted<'_>) -> PyResult<Phase> {
+fn phase(store: &Bound<'_, PyAny>, name: &str) -> PyResult<Phase> {
     let original = store.getattr(name)?.unbind();
     let elapsed = Phase::default();
     let record = Arc::clone(&elapsed);
-    let observed = Arc::clone(&writer.observed);
     let observe = PyCFunction::new_closure(store.py(), None, None, move |args, kwargs| {
-        let first = observed.lock().unwrap().counts.sql;
         let started = Instant::now();
         let result = original.bind(args.py()).call(args, kwargs);
-        let ms = started.elapsed().as_secs_f64() * 1000.0;
-        let last = observed.lock().unwrap().counts.sql;
-        *record.lock().unwrap() = Some(PhaseReading {
-            ms,
-            statements: first..last,
-        });
+        *record.lock().unwrap() = Some(started.elapsed().as_secs_f64() * 1000.0);
         result.map(Bound::unbind)
     })?;
     store.setattr(name, observe)?;
@@ -52,28 +41,18 @@ fn phase(store: &Bound<'_, PyAny>, name: &str, writer: &fixture::Counted<'_>) ->
 }
 
 /// Measure one disposable fixture with enough lanes for all changes.
-pub(super) fn run(py: Python<'_>, n: usize, groups: usize) -> PyResult<Value> {
-    run_with_database(py, n, groups, || fixture::Database::new(py))
-}
-
-/// Check the workload dimensions before creating its schema.
-fn run_with_database<'py>(
-    py: Python<'py>,
-    n: usize,
-    groups: usize,
-    open: impl FnOnce() -> PyResult<fixture::Database<'py>>,
-) -> PyResult<Value> {
+pub(super) fn run(py: Python<'_>, path: &Path, n: usize, groups: usize) -> PyResult<Value> {
     if groups == 0 || groups > n.saturating_sub(2) / 4 {
         return Err(PyValueError::new_err(format!(
             "batch fixture needs at least one group and 4 lane items per group plus 2 root items (items={n}, groups={groups})"
         )));
     }
-    let database = open()?;
-    let raw = &database.conn;
-    let token = fixture::router_token(raw)?;
-    fixture::seed(raw, n, groups)?;
-    let counted = fixture::Counted::observe(raw, None, false)?;
-    let store = fixture::store(raw)?;
+    let database = fixture::Database::new_at(py, path.to_owned())?;
+    let raw = database.conn.clone();
+    let router = fixture::router(&raw)?;
+    fixture::seed(&raw, n, groups)?;
+    let counted = fixture::Counted::new(&raw, None)?;
+    let store = fixture::store(&counted.connection)?;
     let mut ops = Vec::with_capacity(groups * 4);
     for i in 0..groups {
         let mut item = fixture::definition(&format!("X{i:04}"));
@@ -86,37 +65,54 @@ fn run_with_database<'py>(
             json!({"op":"priority", "key":format!("demo:K{:04}",i+3*groups), "priority":3}),
         ]);
     }
-    let changes = phase(&store, "_execute_ops", &counted)?;
-    let validation = phase(&store, "_final_validation", &counted)?;
-    let lock = request_timing::lock(py)?;
-    let reader = Reader::new(&database, &lock)?;
-    let handler = http::make_handler(&store, &lock, &database.schema, reader.open.as_any())?;
-    let body = json!({"ops":ops});
-    let (result, timing) = request_timing::measure(&handler, &lock, &body, &token)?;
-    assert_eq!(result["applied"].as_u64(), Some(ops.len() as u64));
-    let read = reader.verify(1, |_| {});
+    let per_change = Arc::new(Mutex::new(Vec::new()));
+    let record = Arc::clone(&per_change);
+    let guarded = store.getattr("_guarded_op")?.unbind();
+    let measured = Arc::clone(&counted.observed);
+    let observe = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
+        let before = measured.lock().unwrap().counts;
+        let result = guarded.bind(args.py()).call(args, kwargs);
+        let after = measured.lock().unwrap().counts;
+        record.lock().unwrap().push((
+            after.sql - before.sql,
+            after.items - before.items,
+            after.edges - before.edges,
+        ));
+        result.map(Bound::unbind)
+    })?;
+    store.setattr("_guarded_op", observe)?;
+    let changes = phase(&store, "_execute_ops")?;
+    let validation = phase(&store, "_final_validation")?;
+    let started = Instant::now();
+    let lock = py.import("threading")?.call_method0("RLock")?;
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("verb", "apply_ops")?;
+    let timer = py.import("plangraph.keeper.timing")?.call_method(
+        "RequestTimer",
+        (lock, "write"),
+        Some(&kwargs),
+    )?;
+    let result = super::in_context(&timer, || {
+        store.call_method1("apply_ops", (&router, fixture::payload(py, json!(ops))?))
+    })?;
+    assert_eq!(result.get_item("applied")?.extract::<usize>()?, ops.len());
     let observed = counted.observed.lock().unwrap();
-    assert!(observed.counts.reconciliations <= 1);
-    let changes = changes.lock().unwrap();
-    let changes = changes.as_ref().expect("batch executed its operations");
-    let validation = validation.lock().unwrap().as_ref().map(|phase| phase.ms);
-    let per_change = observed.changes.within(&changes.statements);
-    assert_eq!(per_change.len(), ops.len());
+    let changes = *changes.lock().unwrap();
+    let validation = *validation.lock().unwrap();
+    let per_change = per_change.lock().unwrap();
     let ms = |later: Instant, earlier| later.duration_since(earlier).as_secs_f64() * 1000.0;
-    let sql = read.sql + observed.counts.sql;
     Ok(json!({
-        "ops": ops.len(), "sql": sql,
-        "reconciliations": observed.counts.reconciliations,
-        "items": read.items + observed.counts.items, "edges": read.edges + observed.counts.edges,
-        "per_op": sql as f64 / ops.len() as f64,
-        "statements_per_change": [per_change.iter().map(|op| op.statements.len()).min(), per_change.iter().map(|op| op.statements.len()).max()],
-        "max_item_reads_per_change": per_change.iter().map(|op| op.items).max(),
-        "max_edge_reads_per_change": per_change.iter().map(|op| op.edges).max(),
-        "before_lock_ms": milliseconds(timing.before_lock_ns),
-        "changes_ms": changes.ms, "final_ms": validation,
+        "ops": ops.len(), "sql": observed.counts.sql,
+        "items": observed.counts.items, "edges": observed.counts.edges,
+        "per_op": observed.counts.sql as f64 / ops.len() as f64,
+        "statements_per_change": [per_change.iter().map(|op| op.0).min(), per_change.iter().map(|op| op.0).max()],
+        "max_item_reads_per_change": per_change.iter().map(|op| op.1).max(),
+        "max_edge_reads_per_change": per_change.iter().map(|op| op.2).max(),
+        "before_lock_ms": ms(observed.before.unwrap(), started),
+        "changes_ms": changes, "final_ms": validation,
         "commit_ms": ms(observed.commit.unwrap(), observed.committing.unwrap()),
         "tx_ms": ms(observed.commit.unwrap(), observed.begin.unwrap()),
-        "hold_ms": milliseconds(timing.lock_hold_ns),
+        "hold_ms": timer.getattr("hold_ms")?.extract::<u64>()?,
     }))
 }
 
@@ -127,8 +123,10 @@ pub(super) fn sample(py: Python<'_>) -> PyResult<Value> {
             .ok()
             .map_or(default, |value| value.parse().unwrap())
     };
+    let temp = tempfile::tempdir()?;
     run(
         py,
+        &temp.path().join("fixture.db"),
         size("BATCH_FIXTURE_ITEMS", 3400),
         size("BATCH_FIXTURE_GROUPS", 100),
     )
@@ -142,7 +140,7 @@ pub(super) fn profile(py: Python<'_>) -> PyResult<()> {
         })?;
         let profiler = py.import("cProfile")?.getattr("Profile")?.call0()?;
         profiler.call_method1("runcall", (sample,))?;
-        write_profile(&profiler, lock_hold_profile_path(path))?;
+        profiler.call_method1("dump_stats", (std::path::PathBuf::from(path),))?;
     }
     Ok(())
 }

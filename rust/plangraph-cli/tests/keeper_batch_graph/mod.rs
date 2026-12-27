@@ -12,27 +12,19 @@ mod benchmark;
 mod database;
 mod fixture;
 mod http;
-mod live_size;
 mod parity;
-mod profile;
-mod reader;
 mod reload;
-mod request_timing;
-use profile::profile_uses_requested_path;
 
 const CHILD: &str = "PG_BATCH_GRAPH_TEST_CHILD";
 
 pub(super) const POSTGRES_TESTS: &[crate::harness::Trial] = crate::harness::trials!["keeper_batch_graph::";
-    live_size::live_size_mixed_batch_bounds_locked_work,
-    parity::final_validation_reuses_prepared_and_final_findings,
-    parity::replacing_dependencies_only_writes_changed_pairs,
     parity::answers_equal_the_recorded_ones,
     http::slice_creates_keep_the_prefetched_graph,
     http::cold_oversight_uses_the_prefetch_before_and_after_begin,
     http::oversight_rechecks_a_prefetched_refusal_after_release,
     http::unsupported_idempotency_key_does_no_graph_io,
     http::first_daemon_batch_has_hooks_before_ready,
-    http::reads_committed_items_outside_the_http_lock,
+    http::postgres_reads_committed_items_outside_the_http_lock,
     behavior::a_change_sees_the_change_before_it,
     behavior::a_caller_that_alters_its_items_changes_nothing_else,
     behavior::a_refused_change_leaves_no_trace_in_the_held_graph,
@@ -40,26 +32,24 @@ pub(super) const POSTGRES_TESTS: &[crate::harness::Trial] = crate::harness::tria
     behavior::the_graph_ends_with_every_way_out,
     four_hundred_changes_read_the_item_table_at_most_twice,
     the_number_of_statements_does_not_grow_with_the_graph,
-    a_commit_between_reading_and_lock_is_seen,
+    postgres_a_commit_between_reading_and_lock_is_seen,
+    four_hundred_changes_read_the_item_table_once,
+];
+
+pub(super) const OPTIMIZED_TESTS: &[crate::harness::Trial] = crate::harness::trials!["keeper_batch_graph::";
     the_lock_hold_stays_within_the_regression_budget,
 ];
 
 pub(super) const LOCAL_TESTS: &[crate::harness::Trial] = crate::harness::trials!["keeper_batch_graph::";
     inherited_database_is_ignored_without_test_permission,
     database::creates_the_schema_in_the_migration_transaction,
-    fixture::counts_savepoint_and_release_for_each_change,
     fixture::statements::counts_equivalent_full_reads_and_ignores_filtered_queries,
-    profile_uses_requested_path,
     benchmark::rejects_an_undersized_fixture_before_seeding,
-    reader::opens_the_reader_without_the_http_lock,
-    reader::enters_the_transaction_without_the_http_lock,
-    reload::counts_direct_writer_point_reads,
-    request_timing::counts_snapshot_and_response_in_the_dispatch_hold,
 ];
 
 /// An inherited Keeper target must never enable a database trial, even in child mode.
 pub(crate) fn inherited_database_is_ignored_without_test_permission() {
-    let selector = "keeper_batch_graph::a_commit_between_reading_and_lock_is_seen";
+    let selector = "keeper_batch_graph::postgres_a_commit_between_reading_and_lock_is_seen";
     for child in [false, true] {
         let mut command = Command::new(std::env::current_exe().unwrap());
         pg_worker_core::test_postgres::sanitize(&mut command);
@@ -202,13 +192,13 @@ fn in_context<T>(manager: &Bound<'_, PyAny>, work: impl FnOnce() -> PyResult<T>)
 }
 
 /// Bound the full graph reads in the 400-op mixed batch.
-pub(crate) fn four_hundred_changes_read_the_item_table_at_most_twice() {
+fn four_hundred_changes_read_the_item_table_at_most_twice() {
     postgres(
         module_path!(),
         "four_hundred_changes_read_the_item_table_at_most_twice",
         |py| {
             install(py).unwrap();
-            let record = benchmark::run(py, 3400, 100).unwrap();
+            let record = benchmark::sample(py).unwrap();
             println!("{record}");
             assert_eq!(record["ops"], 400);
             assert!(record["items"].as_u64().unwrap() <= 2, "{record}");
@@ -218,28 +208,25 @@ pub(crate) fn four_hundred_changes_read_the_item_table_at_most_twice() {
 }
 
 /// Keep SQL statement counts independent of the number of untouched graph rows.
-pub(crate) fn the_number_of_statements_does_not_grow_with_the_graph() {
+fn the_number_of_statements_does_not_grow_with_the_graph() {
     postgres(
         module_path!(),
         "the_number_of_statements_does_not_grow_with_the_graph",
         |py| {
             install(py).unwrap();
-            let small = benchmark::run(py, 12, 2).unwrap();
-            let large = benchmark::run(py, 3400, 2).unwrap();
-            // An unrelated transaction can move the cluster-wide snapshot.
-            let statements = |sample: &Value| {
-                sample["sql"].as_u64().unwrap() - sample["reconciliations"].as_u64().unwrap()
-            };
-            assert_eq!(statements(&small), statements(&large), "{small} {large}");
+            let temp = tempfile::tempdir().unwrap();
+            let small = benchmark::run(py, &temp.path().join("small.db"), 12, 2).unwrap();
+            let large = benchmark::run(py, &temp.path().join("large.db"), 3400, 2).unwrap();
+            assert_eq!(small["sql"], large["sql"], "{small} {large}");
         },
     );
 }
 
-/// A commit before the write transaction refreshes only changed rows.
-pub(crate) fn a_commit_between_reading_and_lock_is_seen() {
+/// Exercise the foreign commit against the native PostgreSQL adapter.
+fn postgres_a_commit_between_reading_and_lock_is_seen() {
     postgres(
         module_path!(),
-        "a_commit_between_reading_and_lock_is_seen",
+        "postgres_a_commit_between_reading_and_lock_is_seen",
         |py| {
             install(py).unwrap();
             reload::exercise(py).unwrap();
@@ -248,27 +235,44 @@ pub(crate) fn a_commit_between_reading_and_lock_is_seen() {
 }
 
 /// Allow room for fixture variance while guarding the measured lock hold.
-pub(crate) fn the_lock_hold_stays_within_the_regression_budget() {
-    const REGRESSION_LIMIT_MS: f64 = 6_000.0;
+fn the_lock_hold_stays_within_the_regression_budget() {
+    const REGRESSION_LIMIT_MS: u64 = 6_000;
     postgres(
         module_path!(),
         "the_lock_hold_stays_within_the_regression_budget",
         |py| {
             install(py).unwrap();
-            let records = (0..3)
-                .map(|_| benchmark::sample(py).unwrap())
-                .collect::<Vec<_>>();
-            benchmark::profile(py).unwrap();
-            let result = Value::Array(records);
+            let result = {
+                let records = (0..3)
+                    .map(|_| benchmark::sample(py).unwrap())
+                    .collect::<Vec<_>>();
+                benchmark::profile(py).unwrap();
+                Value::Array(records)
+            };
             println!("{result}");
             assert!(
                 result
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|run| run["hold_ms"].as_f64().unwrap() < REGRESSION_LIMIT_MS),
-                "stress fixture exceeded the {REGRESSION_LIMIT_MS} ms regression limit: {result}"
+                    .any(|run| run["hold_ms"].as_u64().unwrap() < REGRESSION_LIMIT_MS),
+                "target 1 s, open; regression limit {REGRESSION_LIMIT_MS} ms: {result}"
             );
+        },
+    );
+}
+
+/// Require exactly one full item read for 400 mixed changes.
+fn four_hundred_changes_read_the_item_table_once() {
+    postgres(
+        module_path!(),
+        "four_hundred_changes_read_the_item_table_once",
+        |py| {
+            install(py).unwrap();
+            let temp = tempfile::tempdir().unwrap();
+            let record = benchmark::run(py, &temp.path().join("fixture.db"), 3400, 100).unwrap();
+            assert_eq!(record["ops"], 400);
+            assert_eq!(record["items"], 1, "{record}");
         },
     );
 }

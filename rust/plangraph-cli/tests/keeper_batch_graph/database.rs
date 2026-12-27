@@ -35,15 +35,21 @@ pub(super) struct Database<'py> {
     pub(super) schema: Bound<'py, PyAny>,
     pub(super) dsn: String,
     pub(super) path: PathBuf,
-    _root: tempfile::TempDir,
+    _root: Option<tempfile::TempDir>,
 }
 
 impl<'py> Database<'py> {
     /// Claim a fresh schema before migrating it so cleanup cannot drop an existing schema.
     pub(super) fn new(py: Python<'py>) -> PyResult<Self> {
-        let dsn = super::batch_dsn();
         let root = tempfile::tempdir()?;
-        let path = root.path().join("keeper.db");
+        let mut database = Self::new_at(py, root.path().join("keeper.db"))?;
+        database._root = Some(root);
+        Ok(database)
+    }
+
+    /// Use the caller's logical database path with an isolated PostgreSQL schema.
+    pub(super) fn new_at(py: Python<'py>, path: PathBuf) -> PyResult<Self> {
+        let dsn = super::batch_dsn();
         let mut nonce = [0; 16];
         getrandom::fill(&mut nonce).map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
         let name = format!("k_batch_{:032x}", u128::from_ne_bytes(nonce));
@@ -60,7 +66,7 @@ impl<'py> Database<'py> {
             schema,
             dsn,
             path,
-            _root: root,
+            _root: None,
         })
     }
 
