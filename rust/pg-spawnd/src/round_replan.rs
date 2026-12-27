@@ -90,7 +90,8 @@ pub(crate) trait Ports {
     fn define_slice(&self, slice: &Slice) -> Result<(), ToolError>;
     fn close_pr_unmerged(&self, pr: &str) -> Result<(), ToolError>;
     /// Settle only the given epoch. An already absent or replaced claim is settled.
-    fn release_claim(&self, item: &str, epoch: u64) -> Result<(), ToolError>;
+    /// Return the original epoch and supply its run ID when the original launch took it.
+    fn release_claim(&self, item: &str, epoch: u64, run_id: Option<&str>) -> Result<(), ToolError>;
     /// Deliver `line`; `key` is the same on every retry of this job's report, so a receiver can
     /// drop a repeat. Return Ok only after the receiver or its durable spool took the line.
     fn send_routing(&self, key: &str, line: &str) -> Result<(), ToolError>;

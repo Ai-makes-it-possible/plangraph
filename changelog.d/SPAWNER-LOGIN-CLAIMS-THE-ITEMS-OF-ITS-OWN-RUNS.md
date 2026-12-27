@@ -1,0 +1,1 @@
+- Spawner logins can claim items in Keeper with their run ID. Keeper records the run at the claim epoch and requires it for renewal and release.

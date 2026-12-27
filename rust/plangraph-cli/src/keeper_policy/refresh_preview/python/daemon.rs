@@ -41,11 +41,13 @@ impl Python {
     ) -> Result<i32> {
         self.bind_store_rules()?;
         let store = self.module("plangraph.keeper.store")?.attr("Store")?;
+        super::spawner_claims::install_preflight(self, &store)?;
         self.bind_spec_gate(&store, &config.attr("_data")?)?;
         super::http_errors::install(self)?;
         super::project_access::install(self, &store)?;
         super::dep_audit::install(self, &store)?;
         super::claim_activity::install(self, &store, &config.attr("_data")?)?;
+        super::spawner_claims::install(self, &store)?;
         super::batch_graph::install(self)?;
         self.call_daemon(config, &self.daemon_ready(settings)?)
     }

@@ -865,7 +865,7 @@ pub(crate) use batch_steps::execute as execute_batch_steps;
 mod base;
 #[cfg(target_os = "linux")]
 #[path = "native_batch_services.rs"]
-mod batch_services;
+pub(crate) mod batch_services;
 #[cfg(target_os = "linux")]
 #[path = "batch_launch_claim.rs"]
 mod launch_claim;

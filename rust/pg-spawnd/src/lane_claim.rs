@@ -296,6 +296,7 @@ pub fn for_run(
         atomic_write_private(&file, json!(claims.held).to_string().as_bytes())
             .map_err(|error| format!("lane claim could not be saved: {error}"))?;
         claims.file = Some(file);
+        record["keeper_owned_epochs"] = json!(claims.epochs());
     }
     Ok(claims)
 }

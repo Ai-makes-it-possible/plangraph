@@ -195,7 +195,7 @@ request that curl ends before it has read its header counts as unanswered as wel
 - A key added to a run by a scope addition starts on the launch parent's claim while
   the parent holds it; that claim is never released here.
 - A claim is used again only while its lease runs. A resume gives its own lapsed claim
-  back and claims anew; a lapsed claim of a launcher or parent refuses like any other.
+  back. If a spawner login held it, a fresh run is required to claim the item again.
 - A failed launch or a run that ends releases the claims the guard took. A stopped
   native writer keeps them for its resume (`lane-claim.json` beside the run record).
   A crashed launch leaves them to the lease, and so does a fleet launch whose command
@@ -204,7 +204,7 @@ request that curl ends before it has read its header counts as unanswered as wel
 - A refused `writer-resume` leaves the run's `cwd` as it was.
 - `plangraph claim-heartbeat` renews claims that have a live run
   ([claim heartbeat](keeper-operations.md#claim-heartbeat)).
-- A service with the Keeper spawner role reads the live handoff. Batch claims that the launcher takes itself require an l1 or worker login.
+- A service with the Keeper spawner role sends its run ID when it claims, renews or returns an epoch it acquired. A Keeper that refuses the spawner claim stops the launch before the writer runs. An expired claim requires a new run ID to claim the item again.
 Local admission and round-progress fixtures use an explicit local-only policy.
 The lane-admission CLI and MCP fixtures use isolated checkouts with a pinned
 `origin/main`, as does the return-plan test that checks admission before and

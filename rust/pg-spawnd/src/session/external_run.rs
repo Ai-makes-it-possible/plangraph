@@ -150,9 +150,13 @@ pub(super) fn claim(keeper: Option<Call>, admitted: &mut Value) -> io::Result<Cl
 }
 
 /// Immediately before launch registration: check the lanes again, then claim.
-pub(super) fn recheck(cwd: &Path, admitted: &mut Value) -> io::Result<Claims> {
+pub(super) fn recheck(cwd: &Path, admitted: &mut Value, run_id: &str) -> io::Result<Claims> {
     recheck_with(cwd, admitted, check_writer_lanes)?;
-    claim(crate::lane_keeper::login(), admitted)
+    let claims = claim(crate::lane_keeper::login(run_id), admitted)?;
+    if !claims.epochs().is_empty() {
+        admitted["keeper_owned_epochs"] = json!(claims.epochs());
+    }
+    Ok(claims)
 }
 
 /// Recheck the keys recorded in the prepared fleet launch with the supplied lane source. The
@@ -182,6 +186,7 @@ pub(super) fn register(
     name: &str,
     host: &str,
     admitted: &Value,
+    run_id: &str,
 ) -> io::Result<Registered> {
     let state = spawner_state()?;
     let role = match args.role.rsplit('-').next().unwrap_or_default() {
@@ -194,6 +199,9 @@ pub(super) fn register(
         "harness":"claude", "requested_model":args.model, "effort":args.effort,
         "item_key":admission.fields["card"],
     });
+    if let Some(epochs) = admitted.get("keeper_owned_epochs") {
+        record["keeper_owned_epochs"] = epochs.clone();
+    }
     for key in ADMITTED_FIELDS {
         if let Some(value) = admitted.get(key) {
             record[key] = value.clone();
@@ -204,7 +212,7 @@ pub(super) fn register(
     if let Some(parent) = args.option("parent").filter(|p| safe_name(p)) {
         record["parent_session"] = json!(parent);
     }
-    Registered::start(state, record)
+    Registered::start_with_id(state, record, run_id)
 }
 
 pub(crate) fn agent_roster() -> io::Result<Vec<Value>> {

@@ -32,12 +32,12 @@ const PASS_INTERVAL: Duration = Duration::from_secs(30);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const RELEASE_REFUSED: &str = "replan_keeper_release_refused: ";
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Tool {
     Spawner,
     Gh,
     Keeper,
-    KeeperRelease(u64),
+    KeeperRelease(u64, Option<String>),
     Bus,
 }
 
@@ -79,8 +79,14 @@ impl Exec for SystemExec<'_> {
                 run_command(cmd, COMMAND_TIMEOUT)?
             }
             Tool::Keeper => run_command(module("plangraph.keeper.cli"), COMMAND_TIMEOUT)?,
-            Tool::KeeperRelease(epoch) => {
-                let mut command = module("plangraph.keeper.cli");
+            Tool::KeeperRelease(epoch, ref run_id) => {
+                let mut command = if let Some(run_id) = run_id {
+                    let mut command = pg_spawnd::lane_keeper::lease_cli(run_id);
+                    command.args(args);
+                    command
+                } else {
+                    module("plangraph.keeper.cli")
+                };
                 // The CLI otherwise resolves the current epoch through Keeper before writing.
                 command.env("PG_EPOCH", epoch.to_string());
                 let (code, stdout, stderr) = run_command(command, COMMAND_TIMEOUT)?;
@@ -257,9 +263,13 @@ impl Ports for CommandPorts<'_> {
             .map(|_| ())
     }
 
-    fn release_claim(&self, item: &str, epoch: u64) -> Result<(), ToolError> {
+    /// Use the run ID bound by the original receipt for the epoch being returned.
+    fn release_claim(&self, item: &str, epoch: u64, run_id: Option<&str>) -> Result<(), ToolError> {
         let args = strings(&["--json", "release", "--", item]);
-        match self.exec.run(Tool::KeeperRelease(epoch), &args) {
+        match self
+            .exec
+            .run(Tool::KeeperRelease(epoch, run_id.map(str::to_owned)), &args)
+        {
             Ok(out) if parse(&out, "keeper_release")?["key"] == item => Ok(()),
             Ok(_) => Err(parameter(
                 "replan_keeper_release_unacknowledged: wrong item",

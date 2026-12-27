@@ -852,8 +852,8 @@ mod tests {
                     r#"printf '%s\n' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}'"#
                 }
             };
-            pg_worker_core::executable_test_support::write_private_executable(
-                state.join("pg"),
+            crate::native_writer_host::batch_services::tests::write_keeper_fixture(
+                state,
                 format!(
                     r#"#!/bin/sh
 printf '%s\n' "$1" >> calls

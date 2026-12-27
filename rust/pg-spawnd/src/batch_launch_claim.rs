@@ -875,7 +875,7 @@ pub(super) mod pending {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use pg_worker_core::{executable_test_support::write_private_executable, host_command};
+        use pg_worker_core::host_command;
         use serde_json::json;
         use std::{fs, process::Command};
 
@@ -912,8 +912,8 @@ pub(super) mod pending {
                 service.tool_path = format!("{}:/usr/bin:/bin", state.display());
                 service
             };
-            write_private_executable(
-                state.join("pg"),
+            crate::native_writer_host::batch_services::tests::write_keeper_fixture(
+                state,
                 r#"#!/bin/sh
     case "$1" in
     whoami) printf '%s\n' '{"name":"fixture"}';;
@@ -934,9 +934,10 @@ pub(super) mod pending {
     "#,
             );
             let now = Instant::now();
+            // Leave time for each child to start when other fixtures are running.
             let deadline = AdmissionDeadline {
-                work: now + Duration::from_secs(2),
-                end: now + Duration::from_secs(4),
+                work: now + Duration::from_secs(10),
+                end: now + Duration::from_secs(20),
             };
             let keeper = service(&pending);
             let lock = super::super::lock_launch(
@@ -960,13 +961,12 @@ pub(super) mod pending {
                     .map_err(|error| format!("Keeper snapshot: {error}"))
                 })
                 .unwrap_err();
-            assert!(
-                error.contains("Keeper snapshot") && error.contains("claim release failed"),
-                "{error}"
-            );
+            let snapshot_timeout = "Keeper snapshot: command timed out";
+            assert!(error.contains(snapshot_timeout), "{error}");
+            assert!(error.contains("claim release failed"), "{error}");
             assert!(state.join("held").exists());
-            assert!(state.join("snapshot-request").exists());
-            assert!(state.join("release-request").exists());
+            assert!(state.join("snapshot-request").exists(), "{error}");
+            assert!(state.join("release-request").exists(), "{error}");
             let saved = PendingClaim::read(state, run).unwrap().unwrap();
             assert_eq!(saved.grants.unwrap()[0].epoch, 7);
             assert_eq!(

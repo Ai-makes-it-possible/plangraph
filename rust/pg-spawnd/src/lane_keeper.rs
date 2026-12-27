@@ -198,23 +198,39 @@ fn from_env(deadline: Instant) -> Option<Fetch> {
 }
 
 /// The claim requests of this process's login; `None` is local-only (PG_URL unset).
-pub fn login() -> Option<Call> {
+pub fn login(run_id: &str) -> Option<Call> {
     let login = Login::from_env()?;
+    let run_id = run_id.to_owned();
     Some(Arc::new(move |verb| {
         let (url, token_file) = login.parts()?;
         let timeout = Instant::now() + Duration::from_secs(15);
         match verb {
             Verb::Show(key) => show(url, token_file, key, timeout),
-            Verb::Claim(key) => post(url, token_file, "claim", &json!({"key":key}), timeout),
+            Verb::Claim(key) => post(
+                url,
+                token_file,
+                "claim",
+                &json!({"key":key,"run_id":run_id}),
+                timeout,
+            ),
             Verb::Release(key, epoch) => post(
                 url,
                 token_file,
                 "release",
-                &json!({"key":key,"epoch":epoch}),
+                &json!({"key":key,"epoch":epoch,"run_id":run_id}),
                 timeout,
             ),
         }
     }))
+}
+
+/// Invoke the Keeper client that carries the launch's run ID in its write body.
+pub fn lease_cli(run_id: &str) -> Command {
+    let mut command = Command::new("plangraph");
+    command
+        .args(["keeper-policy", "client", "--"])
+        .env("PG_CLAIM_RUN_ID", run_id);
+    command
 }
 
 /// Read current claim identities and item update timestamps from the Keeper snapshot.

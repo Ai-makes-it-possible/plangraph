@@ -1,5 +1,6 @@
 //! Bind a PR-less return to the original run before settling any of its claims.
 use super::{job_dir, parameter, report, save, Ports, ToolError};
+use pg_worker_core::run::chain_record::{self, Admission};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -81,21 +82,42 @@ fn original_receipts(state: &Path, job: &Value) -> Result<Value, ToolError> {
     if candidates.next().is_some() || !crate::round_progress::released(&original) {
         return Err(missing());
     }
-    let receipts = original["claim_epochs"]
+    let run = original["run_id"].as_str().ok_or_else(missing)?;
+    let mut owned = original["keeper_owned_epochs"]
         .as_object()
-        .filter(|map| !map.is_empty())
-        .ok_or_else(missing)?;
+        .cloned()
+        .unwrap_or_default();
+    if let Some(admission) = chain_record::read::<Admission>(state, run).map_err(|_| missing())? {
+        for key in admission.detail.launch_claimed.unwrap_or_default() {
+            let epoch = json!(admission.detail.epochs[&key]);
+            if owned
+                .insert(key, epoch.clone())
+                .is_some_and(|old| old != epoch)
+            {
+                return Err(missing());
+            }
+        }
+    }
+    let mut receipts = original["claim_epochs"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    receipts.extend(owned.clone());
+    if receipts.is_empty() {
+        return Err(missing());
+    }
     let mut claims = serde_json::Map::new();
     for (key, epoch) in receipts {
-        if !crate::records::valid_item(key) || !epoch.as_u64().is_some_and(|e| e > 0) {
+        if !crate::records::valid_item(&key) || !epoch.as_u64().is_some_and(|e| e > 0) {
             return Err(missing());
         }
-        let previous = &job["claims"][key];
+        let run_id = owned.contains_key(&key).then_some(run);
+        let previous = &job["claims"][&key];
         claims.insert(
-            key.clone(),
-            json!({"epoch":epoch,
+            key,
+            json!({"epoch":epoch, "run_id":run_id,
             "released":job["origin_run_id"] == original["run_id"]
-                && previous["epoch"] == *epoch && previous["released"] == true}),
+                && previous["epoch"] == epoch && previous["released"] == true}),
         );
     }
     Ok(json!({"run_id":original["run_id"],"claims":claims}))
@@ -115,7 +137,11 @@ pub(super) fn drive(
     }
     for (key, receipt) in original["claims"].as_object().unwrap() {
         if receipt["released"] != true {
-            ports.release_claim(key, receipt["epoch"].as_u64().unwrap())?;
+            ports.release_claim(
+                key,
+                receipt["epoch"].as_u64().unwrap(),
+                receipt["run_id"].as_str(),
+            )?;
             job["claims"][key]["released"] = json!(true);
             save(path, job)?;
         }

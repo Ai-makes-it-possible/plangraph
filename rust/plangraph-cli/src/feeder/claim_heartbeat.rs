@@ -38,8 +38,13 @@ fn projects(env: &Env) -> Result<BTreeSet<String>, String> {
 /// The runs that prove work, and the sources that could not be read completely.
 #[derive(Default)]
 struct Proof {
-    runs: Vec<Run>,
+    runs: Vec<RunProof>,
     problems: Vec<String>,
+}
+
+struct RunProof {
+    run: Run,
+    owned_epochs: BTreeMap<String, u64>,
 }
 
 /// Add the runs of a spawner listing that are running or queued and not stale. A mirror of a
@@ -65,9 +70,16 @@ fn listed_runs(listing: Result<Value, String>, proof: &mut Proof) {
     add_runs(rows, proof);
 }
 
+/// Pair each live run with the epochs its launcher acquired.
 fn add_runs(rows: Vec<Value>, proof: &mut Proof) {
     match read_runs(&json!({ "runs": rows })) {
-        Ok(runs) => proof.runs.extend(runs),
+        Ok(runs) => proof
+            .runs
+            .extend(runs.into_iter().zip(rows).map(|(run, row)| {
+                let owned_epochs =
+                    serde_json::from_value(row["keeper_owned_epochs"].clone()).unwrap_or_default();
+                RunProof { run, owned_epochs }
+            })),
         Err(error) => proof.problems.push(error),
     }
 }
@@ -151,11 +163,14 @@ fn results<'a>(reply: &'a Value, chunk: &[&Claim]) -> Option<&'a Vec<Value>> {
 /// unknown, the later chunks are not sent, and the next tick reads everything again.
 fn renew(
     keeper: &impl Transport,
-    live: &[&Claim],
+    live: BTreeMap<Option<&str>, Vec<&Claim>>,
     outcomes: &mut BTreeMap<String, String>,
 ) -> Option<String> {
     let mut failure = None;
-    for chunk in live.chunks(CHUNK) {
+    let chunks = live
+        .iter()
+        .flat_map(|(run_id, claims)| claims.chunks(CHUNK).map(move |chunk| (*run_id, chunk)));
+    for (run_id, chunk) in chunks {
         if failure.is_some() {
             for claim in chunk {
                 outcomes.insert(claim.key.clone(), "unattempted".into());
@@ -166,7 +181,11 @@ fn renew(
             .iter()
             .map(|claim| json!({"key":claim.key,"epoch":claim.epoch}))
             .collect();
-        let reply = keeper.call("heartbeat_batch", Some(json!({ "claims": claims })));
+        let mut body = json!({"claims":claims});
+        if let Some(run_id) = run_id {
+            body["run_id"] = json!(run_id);
+        }
+        let reply = keeper.call("heartbeat_batch", Some(body));
         let rows = match &reply {
             Ok(reply) => results(reply, chunk).ok_or("malformed renewal reply".to_owned()),
             Err(error) => Err(error.clone()),
@@ -207,17 +226,17 @@ fn tick(
             .to_owned();
         let snapshot = keeper.call("snapshot?fmt=json", None)?;
         let claims = held(&snapshot, &name, projects, now).ok_or("snapshot has no items")?;
-        Ok((name, claims))
+        Ok((name, who["role"] == "spawner", claims))
     });
     match read {
-        Ok((name, claims)) => {
+        Ok((name, spawner, claims)) => {
             let mut outcomes = BTreeMap::new();
-            let mut live = Vec::new();
+            let mut live = BTreeMap::<Option<&str>, Vec<&Claim>>::new();
             for claim in &claims {
                 let outcome = if claim.lapsed {
                     "lapsed"
-                } else if proof.runs.iter().any(|run| run.holds(&claim.key)) {
-                    live.push(claim);
+                } else if let Some(run_id) = renewal_run(&proof.runs, claim, spawner) {
+                    live.entry(run_id).or_default().push(claim);
                     continue;
                 } else if complete {
                     "inactive"
@@ -226,7 +245,7 @@ fn tick(
                 };
                 outcomes.insert(claim.key.clone(), outcome.to_owned());
             }
-            problems.extend(renew(keeper, &live, &mut outcomes));
+            problems.extend(renew(keeper, live, &mut outcomes));
             report["principal"] = name.into();
             report["items"] = claims
                 .iter()
@@ -238,6 +257,20 @@ fn tick(
     let code = i32::from(!problems.is_empty());
     report["problems"] = json!(problems);
     (report, code)
+}
+
+/// Find proof of the live epoch for a spawner login, or ordinary liveness for a legacy login.
+fn renewal_run<'a>(runs: &'a [RunProof], claim: &Claim, spawner: bool) -> Option<Option<&'a str>> {
+    let mut holders = runs.iter().filter(|entry| entry.run.holds(&claim.key));
+    if !spawner {
+        return holders.next().map(|_| None);
+    }
+    let mut bound = holders.filter(|entry| {
+        entry.owned_epochs.get(&claim.key) == Some(&claim.epoch)
+            && pg_worker_core::run::record::valid_run_id(&entry.run.run_id)
+    });
+    let run = &bound.next()?.run;
+    bound.next().is_none().then_some(Some(run.run_id.as_str()))
 }
 
 /// The command: read the proof of life first, then the claims, and print one JSON report.

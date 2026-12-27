@@ -322,8 +322,13 @@ fn a_plan_that_drops_a_file_is_refused_and_nothing_is_closed() {
         fn close_pr_unmerged(&self, p: &str) -> Result<(), ToolError> {
             self.0.close_pr_unmerged(p)
         }
-        fn release_claim(&self, item: &str, epoch: u64) -> Result<(), ToolError> {
-            self.0.release_claim(item, epoch)
+        fn release_claim(
+            &self,
+            item: &str,
+            epoch: u64,
+            run_id: Option<&str>,
+        ) -> Result<(), ToolError> {
+            self.0.release_claim(item, epoch, run_id)
         }
         fn send_routing(&self, k: &str, l: &str) -> Result<(), ToolError> {
             self.0.send_routing(k, l)

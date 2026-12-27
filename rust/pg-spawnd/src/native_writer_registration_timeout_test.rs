@@ -1,6 +1,6 @@
 //! Exercise registration rollback after Keeper grants a claim but its reply misses the cutoff.
 use super::*;
-use pg_worker_core::{executable_test_support::write_private_executable, git_test_support};
+use pg_worker_core::git_test_support;
 use std::{fs, process::Command};
 
 /// A timed-out registration recovers its exact request and returns the acquired epoch.
@@ -14,8 +14,8 @@ fn timed_out_registration_returns_the_claim_when_keeper_answers() {
                 .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
         )
         .unwrap();
-        write_private_executable(
-            state.path().join("pg"),
+        crate::native_writer_host::batch_services::tests::write_keeper_fixture(
+            state.path(),
             r#"#!/bin/sh
 case "$1" in
 whoami) printf '%s' '{"name":"fixture"}';;

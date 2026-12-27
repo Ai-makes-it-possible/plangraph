@@ -33,8 +33,8 @@ case "$target" in
 esac
 "#,
     );
-    write_private_executable(
-        path.join("pg"),
+    crate::native_writer_host::batch_services::tests::write_keeper_fixture(
+        path,
         r#"#!/bin/sh
 cd "$PG_LAUNCH_CLAIM_FIXTURE" || exit 99
 printf '%s\n' "$1" >> calls

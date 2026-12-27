@@ -159,6 +159,8 @@ the launcher records that ID and asks Claude to stop the job.
 
 ## Remote writer checkout identity
 
+Before a fleet writer acquires Keeper claims, the launcher allocates the ID it will register for that run. The same ID accompanies release, and the run record identifies the epochs it acquired for renewal.
+
 An explicit writer checkout starts on its pinned commit. The overflow caller
 uses a transferred worker ref when one exists. If a registered worker already
 has the commit and no bundle is needed, the Rust placement command supplies

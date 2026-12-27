@@ -325,7 +325,7 @@ fn command_port_settles_only_the_supplied_keeper_epoch() {
     }
     impl Exec for Release {
         fn run(&self, tool: Tool, args: &[String]) -> Result<String, ToolError> {
-            assert_eq!(tool, Tool::KeeperRelease(7));
+            assert_eq!(tool, Tool::KeeperRelease(7, Some("run-original".into())));
             assert_eq!(args, ["--json", "release", "--", "p:I"]);
             self.reply.clone().map_err(parameter)
         }
@@ -366,7 +366,10 @@ fn command_port_settles_only_the_supplied_keeper_epoch() {
             exec: &exec,
             state: Path::new("unused"),
         };
-        assert_eq!(ports.release_claim("p:I", 7).is_ok(), settles);
+        assert_eq!(
+            ports.release_claim("p:I", 7, Some("run-original")).is_ok(),
+            settles
+        );
     }
 }
 

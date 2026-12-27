@@ -12,6 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const RUN_BOUND_REQUEST: &str = "v2-";
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Grant {
@@ -111,6 +113,14 @@ fn decode_response(
     if bytes.len() >= 4 * 1024 * 1024 {
         return Err(format!("{label}: response exceeds the record limit"));
     }
+    // The compatibility Keeper's role refusal reaches the CLI as a diagnostic.
+    if label == "claim-batch"
+        && code == 2
+        && bytes.is_empty()
+        && diagnostic == "forbidden: role 'spawner' may not do this"
+    {
+        return Ok((code, json!({"error":"forbidden","msg":diagnostic})));
+    }
     let value = serde_json::from_slice(bytes)
         .map_err(|_| format!("{label}: invalid JSON response (exit {code}): {diagnostic}"))?;
     Ok((code, value))
@@ -148,8 +158,12 @@ fn exact_fields(response: &Value, request: &Value, label: &str) -> Result<(), St
 }
 
 impl Services {
+    /// Mark the request body version so persisted requests can replay the same body.
     pub(super) fn new_claim_request() -> String {
-        key(&pg_worker_core::run::record::new_run_id())
+        format!(
+            "{RUN_BOUND_REQUEST}{}",
+            key(&pg_worker_core::run::record::new_run_id())
+        )
     }
 
     fn command(&self, path: &Path) -> Command {
@@ -160,8 +174,22 @@ impl Services {
         let mut command = self.command(Path::new("pg"));
         command
             .args([verb, "--json"])
+            .env_remove("PG_CLAIM_RUN_ID")
             .env_remove("PG_IDEMPOTENCY_KEY")
             .env_remove("PG_EPOCH");
+        command
+    }
+
+    /// Run a lease write under the identity of this launch.
+    fn keeper_lease(&self, verb: &str) -> Command {
+        let mut command = pg_spawnd::lane_keeper::lease_cli(&self.run_id);
+        command
+            .current_dir(&self.repo_dir)
+            .env("PATH", &self.tool_path)
+            .env_remove("GH_REPO")
+            .env_remove("PG_IDEMPOTENCY_KEY")
+            .env_remove("PG_EPOCH")
+            .args([verb, "--json"]);
         command
     }
 
@@ -200,12 +228,25 @@ impl Services {
         request: &str,
         deadline: Instant,
     ) -> Result<ClaimAnswer, String> {
-        let mut command = self.keeper("claim-batch");
+        let mut command = if request.starts_with(RUN_BOUND_REQUEST) {
+            self.keeper_lease("claim-batch")
+        } else {
+            self.keeper("claim-batch")
+        };
         command.args(items).env("PG_IDEMPOTENCY_KEY", request);
         let (code, answer) = invoke_keeper(command, 45, Some(deadline), "claim-batch")
             .map_err(|reason| format!("{reason}; claim outcome unknown, retaining request key"))?;
         if !matches!(code, 0 | 2) {
             return Err(format!("claim-batch: outcome unknown (exit {code})"));
+        }
+        if let Some(reason) = answer["msg"]
+            .as_str()
+            .filter(|_| code == 2 && answer["error"] == "forbidden")
+        {
+            return Ok(ClaimAnswer {
+                grants: Vec::new(),
+                refusal: Some(ClaimRefusal::Denied(reason.into())),
+            });
         }
         let rows = ordered_rows(&answer, items)?;
         let mut grants = Vec::new();
@@ -270,7 +311,7 @@ impl Services {
 
     /// Return one fenced epoch and confirm a release that did not report success.
     pub(super) fn release(&self, grant: &Grant, deadline: Option<Instant>) -> Result<(), String> {
-        let mut command = self.keeper("release");
+        let mut command = self.keeper_lease("release");
         command
             .arg(&grant.key)
             .env("PG_EPOCH", grant.epoch.to_string());
@@ -344,7 +385,7 @@ impl Services {
         {
             return Err("saved claims do not match the ordered batch items".into());
         }
-        let mut command = self.keeper("heartbeat-batch");
+        let mut command = self.keeper_lease("heartbeat-batch");
         for grant in grants {
             command.args(["--claim", &grant.key, &grant.epoch.to_string()]);
         }
@@ -423,7 +464,7 @@ impl Services {
 
 #[cfg(test)]
 #[path = "native_batch_services_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[path = "batch_claim_services.rs"]
 mod launch_receipt;
