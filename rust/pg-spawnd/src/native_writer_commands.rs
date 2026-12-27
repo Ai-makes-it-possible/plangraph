@@ -171,7 +171,7 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     let (request, request_digest) =
         crate::native_writer_scope::read_request(Path::new(request_path))?;
     #[cfg(target_os = "linux")]
-    if request["card"]["admission_run_id"].is_string() {
+    if request["state_root"].is_string() && super::launch_claim::registered(&request["card"]) {
         return super::batch_steps::start_registered(&request, Path::new(request_path));
     }
     let record_path = PathBuf::from(
@@ -179,12 +179,9 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
             .as_str()
             .ok_or("record_path missing")?,
     );
+    let _owner = crate::writer_control::supervisor_guard(&record_path)?;
     #[cfg(target_os = "linux")]
     super::batch_steps::refuse_legacy(&record_path)?;
-    let _owner = crate::writer_control::supervisor_guard(&record_path)?;
-    if request["card"]["work_mode"] == "batch" || request["card"]["batch_steps"].is_object() {
-        return Err("batch card requires a registered batch-steps admission".into());
-    }
     let mut record = request["record"].clone();
     record["native_request_sha256"] = json!(request_digest);
     let directory = record_path.parent().ok_or("record directory missing")?;

@@ -60,27 +60,8 @@ fn batch_review_recovers_a_reader_when_dispatch_loses_its_stdout() {
     );
 }
 
-/// The earlier seat deadline applies whether the CLI returns the group or only saves it.
-#[test]
-fn batch_review_uses_the_same_group_deadline_without_cli_output() {
-    isolated(
-        "batch_review_uses_the_same_group_deadline_without_cli_output",
-        "pair-deadline",
-        |actions| {
-            actions.record["batch_review_pair"] = json!(true);
-            let (head, _, stamp) = first_head(actions);
-            let direct = actions.review_attempt(&head, &stamp);
-            actions.bind_review_attempt(4, 2);
-            let recovered = actions.review_attempt(&head, &stamp);
-            for result in [direct, recovered] {
-                assert!(
-                    matches!(result, Err(ref reason) if reason.contains("deadline exceeded: late completion"))
-                );
-            }
-            assert_eq!(review_starts(actions), 2);
-        },
-    );
-}
+#[path = "native_batch_chain_deadline_tests.rs"]
+mod deadline_tests;
 
 /// A process that returns a completed reader after its deadline cannot cast a vote.
 #[test]
@@ -572,11 +553,12 @@ fn complete_review(state: &Path, id: &str) {
 /// A fix after a rejected head gets a new receipt covering the full admitted range.
 #[test]
 fn native_batch_reviews_the_checked_fix_after_rejection() {
-    isolated(
+    isolated_actions(
         "native_batch_reviews_the_checked_fix_after_rejection",
         "fix",
-        |actions| {
-            let (head, session, stamp) = first_head(actions);
+        |mut actions, args| {
+            let (head, session, stamp) = first_head(&mut actions);
+            actions.bind_review_attempt(4, 1);
             let rejected = decided(actions.review_attempt(&head, &stamp).unwrap());
             assert!(matches!(rejected.verdict, Verdict::RequestChanges));
             actions.record["batch_turn_intent"] = json!({"step":"fix","from":head,"session":session,"log_offset":0,"launch_marker":true});
@@ -586,10 +568,23 @@ fn native_batch_reviews_the_checked_fix_after_rejection() {
                 .unwrap()
                 .contains("fix the fixture turn"));
             assert_eq!(actions.record["session_id"], session);
-            let stamp = actions.fast_checks(&fixed).unwrap().stamp;
-            let accepted = decided(actions.review_attempt(&fixed, &stamp).unwrap());
+            let record = commands::read_record(&actions.host.record_path).unwrap();
+            let mut resumed = Actions::new(
+                actions.host,
+                record,
+                actions.services,
+                &args,
+                "lane/fixture".into(),
+            );
+            resumed.claim = actions.claim;
+            resumed.bind_review_attempt(7, 1);
+            assert_eq!(resumed.record["session_id"], session);
+            let stamp = resumed.fast_checks(&fixed).unwrap().stamp;
+            let accepted = decided(resumed.review_attempt(&fixed, &stamp).unwrap());
             assert!(matches!(accepted.verdict, Verdict::Accept));
-            check_vote(actions, &fixed, 2);
+            assert_eq!(accepted.review, "run-accepted");
+            assert_eq!(resumed.record["session_id"], session);
+            check_vote(&resumed, &fixed, 2);
         },
     );
 }
@@ -889,7 +884,10 @@ assert proof and proof['diff_base'] == proof['base'], proof
         String::from_utf8_lossy(&output.stderr)
     );
     let case = std::env::var("PG_BATCH_REVIEW_CASE").unwrap();
-    let pair = matches!(case.as_str(), "pair" | "pair-deadline");
+    let pair = matches!(
+        case.as_str(),
+        "pair" | "pair-deadline" | "pair-live-expired"
+    );
     assert_eq!(std::env::var_os("PG_BATCH_REVIEW_SEATS").is_some(), pair);
     assert!(std::env::var_os("PG_BATCH_REVIEW_LEG").is_none());
     assert_eq!(card["required_review_pair"], pair);
@@ -947,13 +945,18 @@ assert proof and proof['diff_base'] == proof['base'], proof
         "attempts":[{"status":"completed","served_model":"claude-sonnet-5-6","served_family":"anthropic",
                      "witness_kind":"native_harness","finish_reason":"stop"}],
         "rendered_review_answer":format!("HEAD: {head}\n{text}\n")});
-    if case == "pair-deadline" {
+    if matches!(case.as_str(), "pair-deadline" | "pair-live-expired") {
         let group = format!("seats-{}", "a".repeat(32));
         let second_id = "run-earlydeadline";
         record["seat_group"] = json!(group);
         let mut second = record.clone();
         second["run_id"] = json!(second_id);
         second["expected_end"] = json!(now - 1.0);
+        second["ended"] = json!(now - 2.0);
+        if case == "pair-live-expired" {
+            record["status"] = json!("running");
+            record["ended"] = Value::Null;
+        }
         for row in [&record, &second] {
             let path = root
                 .join("runs")

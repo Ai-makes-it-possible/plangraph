@@ -610,9 +610,9 @@ fn writer_commits_refuse_staged_whitespace_and_unassigned_items() {
     assert!(accepted.status.success(), "{accepted:?}");
 }
 
-/// Partial work must carry an assigned item, just like a completed item.
+/// A rejected commit leaves its diagnostic, and a successful retry clears it.
 #[test]
-fn writer_partial_trailer_requires_an_assigned_item() {
+fn writer_hook_records_refusal_and_clears_it_on_success() {
     let dir = repo();
     let root = dir.path();
     assert!(git(
@@ -622,38 +622,27 @@ fn writer_partial_trailer_requires_an_assigned_item() {
     .status
     .success());
     let receipt = root.join("refusal.json");
-    let attempt = |trailer: &str| {
+    let attempt = |message: &str| {
         pg_worker_core::git_test_support::command(root)
-            .args([
-                "-c",
-                "trailer.separators==",
-                "commit",
-                "--allow-empty",
-                "-m",
-                &format!("fixture\n\nWriter: codex\n{trailer}"),
-            ])
+            .args(["commit", "--allow-empty", "-m", message])
             .env("PG_WRITER_PLAN_ITEMS", "[\"plangraph:ASSIGNED\"]")
             .env(pg_worker_core::writer_publish::COMMIT_REFUSAL, &receipt)
             .output()
             .unwrap()
     };
-    for (trailer, reason) in [
-        ("", "missing Plan-Item trailer"),
+    for (message, reason) in [
+        ("fixture\n\nWriter: codex", "missing Plan-Item trailer"),
         (
-            "Plan-Item-Part: plangraph:OTHER",
+            "fixture\n\nWriter: codex\nPlan-Item: plangraph:OTHER",
             "Plan-Item outside writer brief",
         ),
     ] {
-        let out = attempt(trailer);
+        let out = attempt(message);
         assert!(!out.status.success(), "{out:?}");
-        assert!(
-            String::from_utf8_lossy(&out.stderr).contains(reason),
-            "{out:?}"
-        );
         let text: String = serde_json::from_slice(&std::fs::read(&receipt).unwrap()).unwrap();
         assert!(text.contains(reason), "{text}");
     }
-    let out = attempt("Plan-Item-Part: plangraph:ASSIGNED");
+    let out = attempt("fixture\n\nWriter: codex\nPlan-Item: plangraph:ASSIGNED");
     assert!(out.status.success(), "{out:?}");
     assert!(!receipt.exists());
 }
@@ -776,3 +765,51 @@ fn writer_gate_refuses_removed_tests_missing_docs_private_words_and_unformatted_
 
 #[path = "commit_message/writer_language.rs"]
 mod writer_language;
+
+/// Partial work must carry an assigned item, just like a completed item.
+#[test]
+fn writer_partial_trailer_requires_an_assigned_item() {
+    let dir = repo();
+    let root = dir.path();
+    assert!(git(
+        root,
+        &["commit", "--allow-empty", "-qm", "base\n\nWriter: codex"]
+    )
+    .status
+    .success());
+    let receipt = root.join("refusal.json");
+    let attempt = |trailer: &str| {
+        pg_worker_core::git_test_support::command(root)
+            .args([
+                "-c",
+                "trailer.separators==",
+                "commit",
+                "--allow-empty",
+                "-m",
+                &format!("fixture\n\nWriter: codex\n{trailer}"),
+            ])
+            .env("PG_WRITER_PLAN_ITEMS", "[\"plangraph:ASSIGNED\"]")
+            .env(pg_worker_core::writer_publish::COMMIT_REFUSAL, &receipt)
+            .output()
+            .unwrap()
+    };
+    for (trailer, reason) in [
+        ("", "missing Plan-Item trailer"),
+        (
+            "Plan-Item-Part: plangraph:OTHER",
+            "Plan-Item outside writer brief",
+        ),
+    ] {
+        let out = attempt(trailer);
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(reason),
+            "{out:?}"
+        );
+        let text: String = serde_json::from_slice(&std::fs::read(&receipt).unwrap()).unwrap();
+        assert!(text.contains(reason), "{text}");
+    }
+    let out = attempt("Plan-Item-Part: plangraph:ASSIGNED");
+    assert!(out.status.success(), "{out:?}");
+    assert!(!receipt.exists());
+}

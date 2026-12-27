@@ -134,13 +134,14 @@ pub(crate) fn recover_batch(
                 return Ok(None);
             }
             if let Err(error) = bind_launch(state, &mut request) {
-                return wait_or_expire(&request, head, &error);
+                return wait_or_expire(&request, head, &error).map(Some);
             }
         }
         let record = match read_run(state, &request) {
             Ok(record) => record,
             Err(error) => {
-                return wait_or_expire(&request, head, &format!("record unavailable: {error}"));
+                return wait_or_expire(&request, head, &format!("record unavailable: {error}"))
+                    .map(Some);
             }
         };
         let deadline = batch_review_deadline(batch_deadline(&request)?, &record)?;
@@ -152,7 +153,7 @@ pub(crate) fn recover_batch(
             if unbound {
                 save_pending(pending, &request)?;
             }
-            return Ok(waiting);
+            return Ok(Some(waiting));
         }
         check_batch_completion(
             deadline,
@@ -292,14 +293,14 @@ pub(crate) fn check_batch_completion(
 }
 
 /// The batch owns the dispatch deadline even if the worker leaves a live record behind.
-fn wait_or_expire(request: &Value, head: &str, detail: &str) -> Result<Option<Value>, String> {
+pub(crate) fn wait_or_expire(request: &Value, head: &str, detail: &str) -> Result<Value, String> {
     if now() >= batch_deadline(request)? {
         let run = request["run_id"].as_str().unwrap_or("unknown run");
         return Err(format!("review deadline exceeded: {detail} ({run})"));
     }
     let mut result = pending_result(request);
     result["head"] = json!(head);
-    Ok(Some(result))
+    Ok(result)
 }
 
 /// Report a completed attempt without a usable decision.

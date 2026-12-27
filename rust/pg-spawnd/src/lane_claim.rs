@@ -126,7 +126,13 @@ impl Drop for Claims {
     }
 }
 
-/// Read `claim_epochs`: the claims a launcher holds, as positive epochs by item key.
+/// Read a card's caller-supplied claims. Only a nonempty, valid map supplies epochs.
+pub fn supplied(card: &Value) -> Result<Option<BTreeMap<String, u64>>, Refusal> {
+    let epochs = presented(&card["claim_epochs"])?;
+    Ok((!epochs.is_empty()).then_some(epochs))
+}
+
+/// Validate a map of positive claim epochs by item key.
 pub fn presented(value: &Value) -> Result<BTreeMap<String, u64>, Refusal> {
     let invalid = || Refusal {
         code: "batch_input",
@@ -151,6 +157,16 @@ pub fn presented(value: &Value) -> Result<BTreeMap<String, u64>, Refusal> {
 
 /// Describe a Keeper claim when the claiming principal, epoch and lease are the only evidence.
 pub fn holder(show: &Value) -> String {
+    describe_holder(show, "")
+}
+
+/// Describe the holder of a Keeper claim without an attached run receipt.
+pub fn launch_holder(show: &Value) -> String {
+    describe_holder(show, ", run not known yet")
+}
+
+/// Format the claims named by the lane checks.
+fn describe_holder(show: &Value, hint: &str) -> String {
     let text = |field: &str| {
         show[field]
             .as_str()
@@ -161,7 +177,7 @@ pub fn holder(show: &Value) -> String {
         .as_u64()
         .map_or_else(|| "unknown".into(), |epoch| epoch.to_string());
     format!(
-        "claim of {} (epoch {epoch}, lease until {}, run not known yet)",
+        "claim of {} (epoch {epoch}, lease until {}{hint})",
         text("claimed_by"),
         text("lease_until")
     )
@@ -275,7 +291,9 @@ pub fn for_run(
         .collect();
     let file = directory.join(FILE);
     let held = Held {
-        presented: presented(&card["claim_epochs"]).map_err(|refusal| refusal.message)?,
+        presented: supplied(card)
+            .map_err(|refusal| refusal.message)?
+            .unwrap_or_default(),
         // An unreadable file names no claim: the Keeper then refuses the key as claimed.
         own: read_json(&file)
             .ok()

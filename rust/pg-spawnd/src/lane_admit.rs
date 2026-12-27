@@ -1,4 +1,6 @@
 //! Target-host lane checks and native writer registration.
+#[path = "lane_admit_forward.rs"]
+mod forward;
 #[path = "native_writer_registration.rs"]
 mod registration;
 use crate::{
@@ -8,23 +10,27 @@ use crate::{
 use pg_worker_core::test_postgres::{
     local_status_before, request_bit, request_repo, Requirements, Status, UNAVAILABLE,
 };
+pub(crate) use registration::awaiting_supervisor;
 #[cfg(target_os = "linux")]
-pub(crate) use registration::START_FAILED;
+pub(crate) use registration::{check_starter, supervisor_cutoff, ABANDONED, SUPERVISOR_LOG};
 use serde_json::Value;
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 const USAGE: &str = "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin)";
 pub(crate) const NO_WRITER_PLACE: &str = "no_writer_place:";
-const DIRECT_LIMIT: Duration = Duration::from_secs(60);
 
-/// A forwarded batch has an 810-second launch call inside a sequence of staging,
-/// checkout verification and cleanup calls. This budget covers the adapter as a whole.
-pub(crate) fn spawn_adapter_budget(batch: bool) -> Duration {
-    Duration::from_secs(if batch { 2400 } else { 380 })
+/// Only a Linux batch writer without supplied epochs claims at registration.
+pub(crate) fn claims_at_launch(card: &Value, writer_os: &str) -> bool {
+    writer_os == "linux"
+        && card["batch_steps"].is_object()
+        && (card["claim_epochs"].is_null()
+            || card["claim_epochs"]
+                .as_object()
+                .is_some_and(|epochs| epochs.is_empty()))
 }
 
 /// The batch's work cutoff leaves time to return acquired epochs before the hard limit.
@@ -66,14 +72,8 @@ fn execute_with(
     args: &[String],
     mut input: impl Read,
     out: &mut dyn Write,
-    admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
+    admit: impl FnOnce(&Path, &Args, Option<Instant>) -> Result<Args, ToolError>,
 ) -> Result<(), String> {
-    let [flag, state] = args else {
-        return Err(USAGE.into());
-    };
-    if flag != "--state" {
-        return Err(USAGE.into());
-    }
     let mut text = String::new();
     input
         .by_ref()
@@ -84,12 +84,17 @@ fn execute_with(
         return Err("lane-admit input too large".into());
     }
     let request: Value = serde_json::from_str(&text).map_err(|_| "lane-admit input is not JSON")?;
+    if args == ["--forward"] {
+        return forward::execute(&request, out);
+    }
+    let [flag, state] = args else {
+        return Err(USAGE.into());
+    };
+    if flag != "--state" {
+        return Err(USAGE.into());
+    }
     let state = PathBuf::from(state);
     let launch = request.get("launch").filter(|value| !value.is_null());
-    if let Some(failed) = launch.and_then(|value| value.get("abort")) {
-        let record = registration::abort_launch(&state, failed)?;
-        return writeln!(out, "{record}").map_err(|error| error.to_string());
-    }
     let mut args = Args::new();
     for key in ["prompt", "card"] {
         args.insert(key.into(), request[key].clone());
@@ -98,24 +103,32 @@ fn execute_with(
         return Err("lane-admit input needs a string prompt and an object card".into());
     }
     // The options no host state decides are refused before any run record is read.
-    crate::card_sandbox::refuse(&args["card"])?;
     crate::native_writer_host::check_launch_card(&args["card"])?;
-    let card = args
-        .get_mut("card")
-        .and_then(Value::as_object_mut)
-        .expect("validated card");
-    card.remove("admission_run_id");
-    card.remove("lane_admitted");
     let result = if let Some(launch) = launch {
+        pg_spawnd::lane_claim::presented(&args["card"]["claim_epochs"])
+            .map_err(|error| error.message)?;
+        if !claims_at_launch(&args["card"], std::env::consts::OS) {
+            return Err(
+                "launch registration requires a Linux batch without supplied epochs".into(),
+            );
+        }
+        crate::card_sandbox::refuse(&args["card"])?;
+        let card = args.get_mut("card").unwrap().as_object_mut().unwrap();
+        card.remove("admission_run_id");
+        card.remove("lane_admitted");
         let mut launch = launch
             .as_object()
             .ok_or("invalid launch registration")?
             .clone();
         launch.extend(args.clone());
-        registration::register(&state, &Value::Object(launch), &args, admit)?
+        registration::register(
+            &state,
+            &Value::Object(launch),
+            &args,
+            |state, args, deadline| admit(state, args, Some(deadline)),
+        )?
     } else {
-        admit(&state, &args, Instant::now() + DIRECT_LIMIT).map_err(admission_message)?["card"]
-            .clone()
+        admit(&state, &args, None).map_err(admission_message)?["card"].clone()
     };
     writeln!(out, "{result}").map_err(|error| error.to_string())
 }
@@ -128,10 +141,14 @@ fn admit_card(
     admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
 ) -> Result<Args, String> {
     #[cfg(target_os = "linux")]
-    if args["card"]["batch_steps"].is_object() {
-        return crate::native_writer_host::admit_batch_launch_claim(state, args, deadline, admit);
+    {
+        crate::native_writer_host::admit_batch_launch_claim(state, args, deadline, admit)
     }
-    admit(state, args, deadline.work).map_err(admission_message)
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (state, args, deadline, admit);
+        Err("launch registration requires a Linux batch without supplied epochs".into())
+    }
 }
 
 /// Render an admission refusal without the CLI error envelope.
@@ -141,10 +158,18 @@ pub(super) fn admission_message(error: ToolError) -> String {
 
 /// Refuse a held item with the visible run or Keeper claim. A run whose liveness cannot be
 /// decided refuses with `lane_unreadable`. The admitted keys and mark replace caller values.
-pub(crate) fn admit_lane(state: &Path, args: &Args, deadline: Instant) -> Result<Args, ToolError> {
-    admit_with(state, args, deadline, |keys, repo, reason| {
-        let presented = pg_spawnd::lane_claim::presented(&args["card"]["claim_epochs"])?;
-        pg_spawnd::lane_keeper::admit_before(keys, repo, reason, &presented, deadline)
+pub(crate) fn admit_lane(
+    state: &Path,
+    args: &Args,
+    deadline: Option<Instant>,
+) -> Result<Args, ToolError> {
+    let presented = pg_spawnd::lane_claim::presented(&args["card"]["claim_epochs"])
+        .map_err(|error| parameter(error.message))?;
+    admit_with(state, args, deadline, |keys, repo, reason| match deadline {
+        Some(deadline) => {
+            pg_spawnd::lane_keeper::admit_before(keys, repo, reason, &presented, Some(deadline))
+        }
+        None => pg_spawnd::lane_keeper::admit(keys, repo, reason, &presented),
     })
 }
 
@@ -152,7 +177,7 @@ pub(crate) fn admit_lane(state: &Path, args: &Args, deadline: Instant) -> Result
 fn admit_with(
     state: &Path,
     args: &Args,
-    deadline: Instant,
+    deadline: Option<Instant>,
     keeper: impl FnOnce(
         &[String],
         Option<&Path>,
@@ -173,7 +198,7 @@ fn admit_with(
     }
     let repo = request_repo(card).map_err(parameter)?;
     check_postgres_fixture(repo, card, &keys, deadline, |project| {
-        local_status_before(project, Some(deadline))
+        local_status_before(project, deadline)
     })?;
     let reason = card
         .get("lane_override_reason")
@@ -205,12 +230,20 @@ fn admit_with(
     let card = admitted["card"].as_object_mut().expect("card is an object");
     card.remove("item_keys");
     card.remove("lane_override");
-    let primary = ["item_key", "item"]
-        .into_iter()
-        .filter_map(|field| card.get(field).and_then(Value::as_str))
-        .find(|key| !key.is_empty())
-        .unwrap_or(&keys[0]);
-    card.insert("item_key".into(), serde_json::json!(primary));
+    if deadline.is_some()
+        || ["item_key", "item"].iter().all(|field| {
+            card.get(*field)
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+        })
+    {
+        let primary = ["item_key", "item"]
+            .into_iter()
+            .filter_map(|field| card.get(field).and_then(Value::as_str))
+            .find(|key| !key.is_empty())
+            .unwrap_or(&keys[0]);
+        card.insert("item_key".into(), serde_json::json!(primary));
+    }
     card.insert("item_keys".into(), serde_json::json!(keys));
     card.insert("lane_admitted".into(), Value::Bool(true));
     if let Some(reason) = override_used {
@@ -224,13 +257,13 @@ fn check_postgres_fixture(
     repo: Option<&Path>,
     card: &Value,
     keys: &[String],
-    deadline: Instant,
+    deadline: Option<Instant>,
     probe: impl FnOnce(&Path) -> Status,
 ) -> Result<(), ToolError> {
     let explicit = request_bit(card).map_err(parameter)?;
     let repo = repo.unwrap_or(Path::new("."));
     let specs = (!keys.is_empty())
-        .then(|| Requirements::new_before(repo, Some(deadline)))
+        .then(|| Requirements::new_before(repo, deadline))
         .transpose()
         .map_err(parameter)?;
     let pinned = specs
@@ -244,12 +277,11 @@ fn check_postgres_fixture(
         let project = if let Some(specs) = &specs {
             specs.repo()
         } else {
-            checkout =
-                Requirements::checkout_root_before(repo, Some(deadline)).map_err(parameter)?;
+            checkout = Requirements::checkout_root_before(repo, deadline).map_err(parameter)?;
             &checkout
         };
         let status = probe(project);
-        if Instant::now() >= deadline {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Err(parameter(pg_spawnd::lane_launch::ADMISSION_TIMEOUT));
         }
         if status != Status::Present {
@@ -279,9 +311,7 @@ fn check_postgres_fixture(
 /// Admit against fixture run records and a Keeper response with no open lanes.
 #[cfg(test)]
 pub(crate) fn admit_fixture(state: &Path, args: &Args) -> Result<Args, ToolError> {
-    admit_with(state, args, Instant::now() + DIRECT_LIMIT, |_, _, _| {
-        Ok(false)
-    })
+    admit_with(state, args, None, |_, _, _| Ok(false))
 }
 
 #[cfg(test)]

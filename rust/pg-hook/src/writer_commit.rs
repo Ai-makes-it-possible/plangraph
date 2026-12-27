@@ -225,23 +225,6 @@ fn record_language_refusal(path: &Path, refusal: &str) -> Result<(), Box<dyn std
     Ok(())
 }
 
-/// Leave the latest rejecting hook's words for the supervisor, or clear them on commit-msg success.
-pub fn record_hook_result(refusal: Option<&str>) -> std::io::Result<()> {
-    let Some(path) = std::env::var_os(pg_worker_core::writer_publish::COMMIT_REFUSAL) else {
-        return Ok(());
-    };
-    let path = Path::new(&path);
-    if let Some(refusal) = refusal {
-        let refusal = pg_worker_core::redact::redact(refusal);
-        pg_worker_core::run::record_io::atomic_write_private(path, &serde_json::to_vec(&refusal)?)
-    } else {
-        match std::fs::remove_file(path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
-    }
-}
-
 /// Give the range validators an unreferenced commit containing the index.
 fn staged_tip(tree: &str, parent: Option<&str>, message: &[u8]) -> Result<String, String> {
     let mut git = Command::new("git");

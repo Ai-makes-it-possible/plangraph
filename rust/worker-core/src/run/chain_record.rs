@@ -69,6 +69,9 @@ pub struct Admission {
     /// Keys whose recorded epochs this launch acquired. Older receipts prove no ownership.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_claimed: Option<BTreeSet<String>>,
+    /// Identifies retries of the same card and brief when the caller supplied no batch ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implicit_launch: Option<String>,
     pub computer: String,
     pub branch: String,
     pub base_commit: String,

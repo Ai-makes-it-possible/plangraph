@@ -41,6 +41,15 @@ struct AdmittedTools {
     deadline: Option<Instant>,
 }
 
+/// Set the terminal fields shared by the step runner and admission refusals.
+pub(super) fn record_outcome(record: &mut Value, code: i32, reason: Option<&str>) {
+    record["exit_code"] = json!(code);
+    record["status"] = json!(if code == 0 { "completed" } else { "failed" });
+    record["reason"] = json!(reason);
+    record["error"] = json!(reason);
+    record["ended"] = json!(pg_worker_core::run::finalize::now());
+}
+
 impl CommandRunner for AdmittedTools {
     fn run(&mut self, dir: &Path, argv: &[String]) -> Result<String, String> {
         let (program, args) = argv.split_first().ok_or("empty batch command")?;
@@ -144,6 +153,7 @@ impl Actions {
         let sample = disk_free(&mut self.host)?;
         self.require_disk(sample)?;
         let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
+        let launched = self.services.uses_launcher_admission();
         if self.host.cwd.is_dir() {
             self.host.verify_reserved_checkout(base)?;
         } else {
@@ -156,8 +166,10 @@ impl Actions {
         self.record["admitted_base_sha"] = json!(base);
         self.host.save(&self.record)?;
         drop(_guard);
-        if self.services.claim_path.ends_with("admission.json") {
-            self.host.reserve_writer_branch()?;
+        if launched {
+            let claim = self.claim.as_ref().ok_or("batch claim unavailable")?;
+            self.host
+                .reserve_writer_branch(|| self.services.renew(&self.items, claim))?;
         }
         Ok(Worktree {
             worktree: self
@@ -324,14 +336,10 @@ impl StepActions for Actions {
         {
             return Ok(());
         }
-        self.record["exit_code"] = json!(code);
         if let Ok(head) = self.host.head() {
             self.record["final_head"] = json!(head);
         }
-        self.record["status"] = json!(if code == 0 { "completed" } else { "failed" });
-        self.record["reason"] = json!(reason);
-        self.record["error"] = json!(reason);
-        self.record["ended"] = json!(pg_worker_core::run::finalize::now());
+        record_outcome(&mut self.record, code, reason);
         self.host.save(&self.record)
     }
 
@@ -493,7 +501,15 @@ impl StepActions for Actions {
         self.host.save(&self.record)?;
         self.host.check_publication(head)?;
         let body = self.pull_request_body(head)?;
-        self.shell.publish(head, stamp)?;
+        let services = &self.services;
+        let items = &self.items;
+        let claim = self.claim.as_ref().ok_or("batch claim unavailable")?;
+        self.shell.publish(head, stamp, || {
+            if services.uses_launcher_admission() {
+                services.renew(items, claim)?;
+            }
+            Ok(())
+        })?;
         let pushed = self.ready_pull_request(head, &body)?;
         self.record["pull_request"] = json!({"repository":self.services.repo,
             "number":pushed.pr,"reviewed_head":head,"items":self.items});

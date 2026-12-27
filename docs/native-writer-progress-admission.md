@@ -11,10 +11,11 @@ native-spawner implement runs with an item identity.
 Native Codex lane admission derives the writer roster from the launch card and
 brief. If both lack an item, it refuses the launch even when the spawning process
 has `PLANGRAPH_SPAWN_ITEM` set.
-Placed batches record each item's revision from the live Keeper snapshot's
+A placed batch that takes its own claim records its revision from the live Keeper snapshot's
 `updated_at` after verifying the claimant, epoch and lease in that snapshot.
-Each batch admission records which epochs the launcher acquired. Failed
-startup and recovery of an unpublished registration preserve caller epochs.
+The admission records the epochs the launcher acquired and reserves time to return
+them before its caller's deadline. Cards with a nonempty map of positive `claim_epochs`
+use the existing lane guard and retain responsibility for their leases.
 
 The first batch launch defaults to `round_cause: initial` and holds the ledger
 while it runs. Numbered fixes start at 1 and share one sequence across causes.
@@ -180,10 +181,12 @@ listed give no branch lanes.
 
 ### Claim before start
 
+Lane checks bound Git branch reads to ten seconds per command or the remaining registration budget, whichever is shorter.
+
 For a batch launch, lane and Keeper admission precede the locked host capacity check and journaled start. The native writer
 supervisor (manual resume included) and the fleet launch claim every key; the
 Keeper's compare-and-set lets one of two starts win, on one host or two. The refusal
-names the item, claiming login, epoch and lease. When only the Keeper claim is visible, it says `run not known yet`. A key
+names the item, claiming login, epoch and lease. A concurrent batch claim without a run receipt says `run not known yet`. A key
 the Keeper cannot claim (not open, unfinished dependencies, unknown) starts
 unclaimed; any other refusal or an unreadable answer refuses, override or not. A
 request that curl ends before it has read its header counts as unanswered as well.
@@ -202,7 +205,7 @@ request that curl ends before it has read its header counts as unanswered as wel
 - A refused `writer-resume` leaves the run's `cwd` as it was.
 - `plangraph claim-heartbeat` renews claims that have a live run
   ([claim heartbeat](keeper-operations.md#claim-heartbeat)).
-- The spawner's Keeper login needs the role that may claim.
+- Batch claims that the launcher takes itself require an l1 or worker login.
 Local admission and round-progress fixtures use an explicit local-only policy.
 The lane-admission CLI and MCP fixtures use isolated checkouts with a pinned
 `origin/main`, as does the return-plan test that checks admission before and

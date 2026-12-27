@@ -254,8 +254,10 @@ esac
 fn one_card_reaches_the_merged_row_through_two_daemon_restarts() {
     let site = Site::new();
     let daemon = site.daemon();
+    let base = site.git(&site.repo, &["rev-parse", "HEAD"]);
     let card = json!({"run_kind":"native-codex","repo":site.repo,"work_mode":"batch",
-        "item_keys":[ITEM],"batch_id":"restart","push_ref":format!("refs/heads/{BRANCH}")});
+        "item_keys":[ITEM],"batch_id":"restart","push_ref":format!("refs/heads/{BRANCH}"),
+        "batch_steps":{"batch_key":"restart","repo":"demo/repo","origin":ORIGIN,"base":base}});
     let mut spawn = site.command(env!("CARGO_BIN_EXE_plangraph-spawn"));
     let spawn = Process(
         spawn

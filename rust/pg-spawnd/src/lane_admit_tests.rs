@@ -2,6 +2,16 @@ use super::*;
 use serde_json::json;
 use std::fs;
 
+#[test]
+fn only_batches_without_supplied_epochs_register_on_linux() {
+    let card = json!({"batch_steps":{},"claim_epochs":null});
+    assert!(claims_at_launch(&card, "linux"));
+    assert!(!claims_at_launch(&card, "macos"));
+    let supplied = json!({"batch_steps":{},"claim_epochs":{"demo:ONE":7}});
+    assert!(!claims_at_launch(&supplied, "linux"));
+    assert!(!claims_at_launch(&json!({}), "linux"));
+}
+
 /// Run the lane check with the standard deadline and the fixture's Keeper response.
 fn admit_with(
     state: &Path,
@@ -12,7 +22,7 @@ fn admit_with(
         Option<&str>,
     ) -> Result<bool, pg_spawnd::lane_guard::Refusal>,
 ) -> Result<Args, ToolError> {
-    super::admit_with(state, args, Instant::now() + DIRECT_LIMIT, keeper)
+    super::admit_with(state, args, None, keeper)
 }
 
 /// Refuse an empty writer roster before any local state or Keeper admission is needed.
@@ -179,19 +189,13 @@ fn keyless_postgres_request_probes_the_checkout_root() {
     let subdir = repo.path().join("subdir");
     fs::create_dir(&subdir).unwrap();
     let card = json!({"requires_postgres_test_fixture":true});
-    check_postgres_fixture(
-        Some(&subdir),
-        &card,
-        &[],
-        Instant::now() + DIRECT_LIMIT,
-        |project| {
-            assert_eq!(
-                project.canonicalize().unwrap(),
-                repo.path().canonicalize().unwrap()
-            );
-            Status::Present
-        },
-    )
+    check_postgres_fixture(Some(&subdir), &card, &[], None, |project| {
+        assert_eq!(
+            project.canonicalize().unwrap(),
+            repo.path().canonicalize().unwrap()
+        );
+        Status::Present
+    })
     .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
 }
 

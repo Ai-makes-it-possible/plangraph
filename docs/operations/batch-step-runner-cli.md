@@ -1,9 +1,10 @@
 # Batch step runner command
 
-The Linux spawner registers a native batch and saves its Keeper admission before
-starting the writer supervisor. Registration resolves the repository, origin,
-base and batch key on the placed host. The supervisor dispatches the batch
-runner with the admitted item. Batch registration requires exactly one item and
+The Linux spawner registers a writer card with `batch_steps` and no supplied
+epochs and saves its Keeper admission before starting the writer supervisor.
+Registration verifies the card's repository, origin, base and lane on the
+placed host. The supervisor dispatches the batch runner with the admitted item.
+Batch registration requires exactly one item and
 refuses any other roster before claiming it. The feeder's `feeder.off` hold applies to feeder
 dispatch. The spawner's registered launch uses its own admission.
 

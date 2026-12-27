@@ -133,6 +133,7 @@ impl Actions {
         }
     }
 
+    /// Create a ready pull request only while the launcher still holds its claim.
     pub(super) fn ready_pull_request(&mut self, head: &str, body: &str) -> Result<Push, String> {
         let branch = self.shell.config.branch.clone();
         let pr = match self.find_pull_request(&branch, head)? {
@@ -140,6 +141,9 @@ impl Actions {
             None => {
                 let slug = self.services.repo.clone();
                 let title = self.shell.config.pr_title.clone();
+                if self.services.uses_launcher_admission() {
+                    self.renew()?;
+                }
                 self.gh(&[
                     "pr", "create", "--repo", &slug, "--base", "main", "--head", &branch,
                     "--title", &title, "--body", body,
@@ -603,6 +607,41 @@ mod fixture_tests {
             )
             .unwrap_err()
             .contains("different handover"));
+    }
+
+    /// A failed handover can retry with the same exact CI attempt and publish once.
+    #[test]
+    fn native_batch_exact_attempt_and_idempotent_handover() {
+        let (root, mut actions, head) = setup();
+        actions.claim(&["demo:ONE".into()]).unwrap();
+        assert!(actions
+            .ci_class(&"0".repeat(40), 7)
+            .unwrap_err()
+            .contains("head"));
+        let ci = actions.ci_class(&head, 7).unwrap();
+        assert_eq!(
+            ci.evidence,
+            LandingCi::Workflow {
+                run: 19,
+                attempt: 2
+            }
+        );
+
+        let path = root.path().join("runs/run-fixture/chain/landing.json");
+        fs::create_dir(&path).unwrap();
+        assert!(actions.handover(&head, 7, &ci.evidence).is_err());
+        fs::remove_dir(&path).unwrap();
+        assert_eq!(actions.handover(&head, 7, &ci.evidence).unwrap().pr, 7);
+        let bytes = fs::read(&path).unwrap();
+        assert_eq!(actions.handover(&head, 7, &ci.evidence).unwrap().pr, 7);
+        assert_eq!(fs::read(path).unwrap(), bytes);
+        let receipt: Receipt<Landing> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(receipt.common.repository, "demo/repo");
+        assert_eq!(receipt.common.batch_id, "run-fixture");
+        assert_eq!(receipt.common.attempt, 1);
+        assert_eq!(receipt.detail.reviewed_head, head);
+        assert_eq!(receipt.detail.number, 7);
+        assert_eq!(receipt.detail.ci, Some(ci.evidence));
     }
 
     #[test]

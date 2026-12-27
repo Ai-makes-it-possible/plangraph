@@ -144,22 +144,37 @@ impl<R: CommandRunner> ShellSteps<R> {
         })
     }
 
-    /// Push the accepted head as a fast-forward and return the draft pull request of the branch.
-    pub fn push(&mut self, head: &str, stamp: &str) -> Result<Push, String> {
-        self.publish(head, stamp)?;
+    /// Recheck publication authority before pushing or creating a draft pull request.
+    pub fn push_checked(
+        &mut self,
+        head: &str,
+        stamp: &str,
+        confirm: impl Fn() -> Result<(), String>,
+    ) -> Result<Push, String> {
+        self.publish(head, stamp, &confirm)?;
         let dir = self.config.worktree_dir.clone();
         let pr = draft_pr(
             &self.config.branch,
             None,
             &self.config.pr_title,
             &self.config.pr_body,
-            |args| self.runner.run(&dir, args),
+            |args| {
+                if args.starts_with(&argv(&["gh", "pr", "create"])) {
+                    confirm()?;
+                }
+                self.runner.run(&dir, args)
+            },
         )?;
         Ok(Push { pr })
     }
 
-    /// Publish only the verified head and its green receipt.
-    pub fn publish(&mut self, head: &str, stamp: &str) -> Result<(), String> {
+    /// Publish the verified head and its green receipt after checking authority at transport.
+    pub fn publish(
+        &mut self,
+        head: &str,
+        stamp: &str,
+        confirm: impl Fn() -> Result<(), String>,
+    ) -> Result<(), String> {
         let expected = self.stamp_path(head)?;
         let green = std::fs::read_to_string(&expected)
             .is_ok_and(|text| pg_worker_core::fast_check_stamp::text_is_green(&text, head));
@@ -175,6 +190,11 @@ impl<R: CommandRunner> ShellSteps<R> {
             |args| {
                 let mut command = argv(&["git"]);
                 command.extend(argv(args));
+                if args.starts_with(&["--no-replace-objects", "push"])
+                    || args.starts_with(&["push"])
+                {
+                    confirm()?;
+                }
                 self.runner.run(&dir, &command)
             },
         )

@@ -755,8 +755,8 @@ impl Host {
             if batch {
                 request["review_basis"] = checked.clone();
             }
-            if let Some(group) = group {
-                let ids = review_group::run_ids(&group)?;
+            if let Some(group) = &group {
+                let ids = review_group::run_ids(group)?;
                 // Keep only the original receipt identities. The finisher re-reads the
                 // authoritative seat records before it judges any member.
                 request["group"] = json!({"seat_group":group["seat_group"],
@@ -767,11 +767,12 @@ impl Host {
                 request["python_src"] = json!(self.python_src);
             }
             late_review::save_pending(&pending, &request)?;
+            if batch {
+                let status = response["status"].as_str().unwrap_or("seat group pending");
+                return late_review::wait_or_expire(&request, head, status);
+            }
             let mut result = late_review::pending_result(&request);
-            if let Err(error) = (!batch)
-                .then(|| late_review::start(&self.state, &pending))
-                .transpose()
-            {
+            if let Err(error) = late_review::start(&self.state, &pending) {
                 result["reason"] = json!(format!(
                     "{}; finisher launch failed: {error}",
                     result["reason"].as_str().unwrap_or("review_running")

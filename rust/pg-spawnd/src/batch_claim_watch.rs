@@ -1,6 +1,7 @@
 //! Maintain the placed writer's epoch lease from the serving process.
+//! Only admissions for claims acquired by the placed launcher participate.
 use super::{
-    batch_services::Services,
+    batch_services::{launch_owned, Grant, Services},
     launch_claim::{self, pending},
 };
 use pg_worker_core::{
@@ -124,7 +125,7 @@ fn same_batch<T>(receipt: &Receipt<T>, admission: &Receipt<Admission>) -> bool {
 
 const LANDING_EXPIRED: &str = "successful writer has no landing receipt after 48 hours";
 const INTERRUPTION_EXPIRED: &str = "interrupted writer did not resume within six hours";
-const KEEPER_CLAIM_ENDED: &str = "Keeper no longer holds every saved batch epoch";
+pub(super) const KEEPER_CLAIM_ENDED: &str = "Keeper no longer holds every saved batch epoch";
 
 #[derive(Clone, Copy)]
 enum WriterState {
@@ -217,22 +218,35 @@ fn saved_decision(
 }
 
 /// Distinguish a saved terminal decision from the supervisor disappearing mid-step.
-fn writer_state(path: &Path, row: Option<&Value>, admission: &Receipt<Admission>) -> WriterState {
+fn writer_state(
+    path: &Path,
+    row: Option<&Value>,
+    journal: &Value,
+    before_first_step: bool,
+    admission: &Receipt<Admission>,
+) -> WriterState {
     let Some(row) = row else {
         return WriterState::RegisteringFailed;
     };
-    if row["status"] == "failed" && row["reason"] == crate::lane_admit::START_FAILED {
-        return WriterState::RegisteringFailed;
+    let lost_supervisor = row["status"] == "running" && crate::records::supervisor_gone(row);
+    let interrupted = row["reason"] == "orphaned"
+        || row["status"] == "orphaned"
+        || pg_worker_core::run::record::native_supervisor_signalled(row)
+        || lost_supervisor;
+    // Registration can publish a running record before the supervisor saves its PID.
+    // Only a recorded end or a proven interruption ends an unstarted writer.
+    let terminal = row["ended"].is_number()
+        || row["status"]
+            .as_str()
+            .is_some_and(pg_worker_core::run::record::is_terminal_status);
+    if before_first_step && (terminal || interrupted) {
+        return WriterState::Ended;
     }
     if row["status"] == "cancelled" {
         return WriterState::Ended;
     }
-    let interrupted = row["reason"] == "orphaned"
-        || row["status"] == "orphaned"
-        || pg_worker_core::run::record::native_supervisor_signalled(row)
-        || row["status"] == "running"
-            && (crate::records::supervisor_gone(row)
-                || row["pid"].is_null() && row["supervisor_pid"].is_null());
+    let interrupted = interrupted
+        || row["status"] == "running" && row["pid"].is_null() && row["supervisor_pid"].is_null();
     let written = row["status"] == "completed"
         && row["final_head"].as_str().is_some_and(|head| {
             head != admission.detail.base_commit
@@ -240,13 +254,11 @@ fn writer_state(path: &Path, row: Option<&Value>, admission: &Receipt<Admission>
                 && head.bytes().all(|byte| byte.is_ascii_hexdigit())
         });
     if interrupted || written {
-        let journal = pg_spawnd::record_file::read_json(&path.with_file_name("batch-steps.json"))
-            .unwrap_or_default();
-        let last_saved = last_saved_step(&journal, row, admission.common.time);
+        let last_saved = last_saved_step(journal, row, admission.common.time);
         if written {
             return WriterState::Written(last_saved);
         }
-        return match saved_decision(path, journal, admission) {
+        return match saved_decision(path, journal.clone(), admission) {
             Some(pg_spawnd::step_runner::Outcome::Queued { .. }) => {
                 WriterState::Written(last_saved)
             }
@@ -266,18 +278,33 @@ fn writer_state(path: &Path, row: Option<&Value>, admission: &Receipt<Admission>
     WriterState::Active
 }
 
+/// Before the first step, a failed start has no saved work to resume.
+fn not_started(journal: &Value) -> bool {
+    journal.is_null() || journal["rows"].as_array().is_some_and(Vec::is_empty)
+}
+
+/// Missing journals are normal before startup. An unreadable journal cannot prove that fact.
+fn step_journal(path: &Path) -> Result<Value, String> {
+    match pg_spawnd::record_file::read_json(&path.with_file_name("batch-steps.json")) {
+        Ok(journal) if journal["rows"].is_array() => Ok(journal),
+        Err(pg_spawnd::record_file::ReadError::Missing) => Ok(Value::Null),
+        _ => Err("writer batch step journal unreadable".into()),
+    }
+}
+
 /// Only locally authored admissions can control Keeper epochs on this machine.
 fn local_admission(state: &Path, run: &str) -> Result<Option<Receipt<Admission>>, String> {
     let admission =
         chain_record::read::<Admission>(state, run).map_err(|error| error.to_string())?;
     Ok(admission.filter(|row| {
         row.common.state == "admitted"
+            && launch_owned(&row.detail)
             && chain_record::owned(state, run, false).contains_key(Admission::FILE)
     }))
 }
 
-/// Reconcile one admission using the same authenticated principal as the launcher.
-fn maintain(
+/// Reconcile a local admission for claims acquired by its launcher.
+pub(super) fn maintain(
     state: &Path,
     run: &str,
     path: &Path,
@@ -295,7 +322,11 @@ fn maintain(
         let Some(admission) = local_admission(state, run)? else {
             return Ok(());
         };
-        let lock = launch_claim::lock_path(state, &admission.common.batch_id);
+        let lock = launch_claim::lock_path(
+            state,
+            &admission.common.batch_id,
+            admission.detail.implicit_launch.as_deref(),
+        );
         ensure_private_dir(lock.parent().expect("batch lock directory"))
             .map_err(|error| error.to_string())?;
         let Some(lock) = lockfile::try_lock(&lock).map_err(|error| error.to_string())? else {
@@ -335,7 +366,15 @@ fn maintain(
     let queue =
         chain_record::read::<LandingQueue>(state, run).map_err(|error| error.to_string())?;
     let landing = chain_record::read::<Landing>(state, run).map_err(|error| error.to_string())?;
-    let writer = writer_state(path, record.as_ref(), &admission);
+    let journal = step_journal(path)?;
+    let before_first_step = not_started(&journal);
+    let writer = writer_state(
+        path,
+        record.as_ref(),
+        &journal,
+        before_first_step,
+        &admission,
+    );
     let current = record.as_ref().and_then(|row| row["final_head"].as_str());
     let landing = landing
         .as_ref()
@@ -344,22 +383,14 @@ fn maintain(
         .as_ref()
         .filter(|row| current == Some(row.detail.landing.reviewed_head.as_str()));
     if let Some(reason) = release_reason(writer, &admission, landing, queue, now) {
-        let before_start = matches!(writer, WriterState::RegisteringFailed)
-            || record.as_ref().is_some_and(|row| {
-                matches!(
-                    row["status"].as_str(),
-                    Some("running" | "orphaned" | "cancelled" | "failed")
-                ) && row["pid"].is_null()
-                    && row["supervisor_pid"].is_null()
-                    && !path.with_file_name("batch-steps.json").exists()
-            });
-        release(state, admission, &service, reason, now, before_start, None)?;
+        release(state, admission, &service, reason, now, None)?;
         if matches!(reason, INTERRUPTION_EXPIRED | LANDING_EXPIRED) {
             eprintln!("batch claim alarm for {run}: {reason}");
         }
         return Ok(());
     }
-    let (items, grants) = authorised_grants(&admission, &service, None)?;
+    let grants = admitted_grants(&admission)?;
+    let items: Vec<_> = grants.iter().map(|grant| grant.key.clone()).collect();
     let live = service.renewed_grants(&items, &grants)?;
     if live.len() < grants.len() {
         for grant in live {
@@ -411,57 +442,34 @@ pub(crate) fn abort(
         &service,
         reason,
         chrono::Utc::now(),
-        true,
         Some(deadline),
     )
 }
 
-/// Verify that the serving Keeper login owns the recorded epochs.
-fn authorised_grants(
-    admission: &Receipt<Admission>,
-    service: &Services,
-    deadline: Option<Instant>,
-) -> Result<(Vec<String>, Vec<super::batch_services::Grant>), String> {
+fn admitted_grants(admission: &Receipt<Admission>) -> Result<Vec<Grant>, String> {
     let items: Vec<_> = admission
         .common
         .items
         .iter()
         .map(|item| item.key.clone())
         .collect();
-    let grants = Services::admitted_grants(admission, &items)?;
-    if service.principal(deadline)? != admission.detail.claimant {
-        return Err(format!(
-            "serving Keeper login does not match claimant {}",
-            admission.detail.claimant
-        ));
-    }
-    Ok((items, grants))
+    Services::admitted_grants(admission, &items)
 }
 
 /// Release the recorded epochs and persist the terminal disposition before another pass.
-fn release(
+pub(super) fn release(
     state: &Path,
     admission: Receipt<Admission>,
     service: &Services,
     reason: &str,
     now: chrono::DateTime<chrono::Utc>,
-    before_start: bool,
     deadline: Option<Instant>,
 ) -> Result<(), String> {
-    let claimed = admission.detail.launch_claimed.as_ref();
-    if !before_start || claimed.is_some_and(|keys| !keys.is_empty()) {
-        let (_, grants) = authorised_grants(&admission, service, deadline)?;
-        for grant in grants
-            .iter()
-            .filter(|grant| !before_start || claimed.is_some_and(|keys| keys.contains(&grant.key)))
-        {
-            service.release(grant, deadline)?;
-        }
-    }
+    service.release_claims(&admitted_grants(&admission)?, deadline)?;
     save_release(state, admission, reason, now)
 }
 
-/// Retire the local admission after releasing its grants or abandoning an unaccepted handoff.
+/// Retire the local admission after its grants are released.
 fn save_release(
     state: &Path,
     mut admission: Receipt<Admission>,
@@ -484,6 +492,11 @@ mod tests {
     #[test]
     /// Run maintenance twice after a terminal disposition and count the actual Keeper requests.
     fn maintain_renews_resumable_runs_and_releases_ended_runs_once() {
+        exercise_maintenance();
+    }
+
+    /// Drive maintenance through the saved state and Keeper calls for each case.
+    fn exercise_maintenance() {
         let now = chrono::Utc::now();
         for (case, status, head, handoff, queue, interrupted, release) in [
             ("live", "running", false, false, None, false, false),
@@ -562,33 +575,6 @@ mod tests {
             ("interrupted", "orphaned", false, false, None, true, false),
             ("expired", "orphaned", false, false, None, true, true),
             ("registration-failed", "", false, false, None, false, true),
-            (
-                "borrowed-registration-failed",
-                "",
-                false,
-                false,
-                None,
-                false,
-                true,
-            ),
-            (
-                "borrowed-supervisor-exited",
-                "failed",
-                false,
-                false,
-                None,
-                false,
-                true,
-            ),
-            (
-                "borrowed-start-failed",
-                "failed",
-                false,
-                false,
-                None,
-                false,
-                true,
-            ),
         ] {
             let root = tempfile::tempdir().unwrap();
             let state = root.path();
@@ -613,11 +599,8 @@ mod tests {
                     reason: None,
                 },
                 detail: Admission {
-                    launch_claimed: Some(if case.starts_with("borrowed-") {
-                        Default::default()
-                    } else {
-                        ["demo:ONE".into()].into()
-                    }),
+                    implicit_launch: None,
+                    launch_claimed: Some(["demo:ONE".into()].into()),
                     claimant: "fixture".into(),
                     epochs: [("demo:ONE".into(), 7)].into(),
                     computer: "fixture".into(),
@@ -641,18 +624,29 @@ mod tests {
             }
             chain_record::write(state, &admission).unwrap();
             if !status.is_empty() {
-                let reason = if case == "borrowed-start-failed" {
-                    crate::lane_admit::START_FAILED
-                } else {
-                    case
-                };
                 fs::write(&path, json!({"run_id":run, "status":status, "host":"fixture", "run_kind":"native-codex",
-                    "started":started.timestamp(), "reason":reason, "exit_code": (case == "signalled").then_some(-9), "pid": (status == "running").then_some(std::process::id()),
+                    "started":started.timestamp(), "reason":case, "exit_code": (case == "signalled").then_some(-9), "pid": (status == "running").then_some(std::process::id()),
                     "ended": (status != "running").then_some(now.timestamp()),
                     "final_head":if head { "2".repeat(40) } else { base.clone() },
                 }).to_string()).unwrap();
             }
-            if interrupted || matches!(case, "finished" | "landing-expired" | "old-head") {
+            if interrupted
+                || matches!(
+                    case,
+                    "merged"
+                        | "refused"
+                        | "handed-over"
+                        | "finished"
+                        | "landing-expired"
+                        | "queued"
+                        | "no-head"
+                        | "cancelled"
+                        | "failed"
+                        | "blocked"
+                        | "repair-rounds-used-up"
+                        | "old-head"
+                )
+            {
                 let step = if case == "landing-expired" {
                     now - chrono::TimeDelta::hours(48)
                 } else if case == "expired" {
@@ -721,7 +715,6 @@ mod tests {
                     r#"#!/bin/sh
 printf '%s\n' "$1" >> calls
 case "$1" in
-whoami) printf '%s\n' '{{"name":"fixture"}}';;
 release)
     case "$3:$PG_EPOCH" in
         demo:ONE:7) printf '%s\n' '{{}}';;
@@ -743,7 +736,7 @@ esac
                 service
             };
             let _registration = status.is_empty().then(|| {
-                let lock = launch_claim::lock_path(state, "fixture");
+                let lock = launch_claim::lock_path(state, "fixture", None);
                 fs::create_dir_all(lock.parent().unwrap()).unwrap();
                 lockfile::try_lock(&lock).unwrap().unwrap()
             });
@@ -766,23 +759,17 @@ esac
             let calls = fs::read_to_string(state.join("calls"));
             if release {
                 assert_eq!(saved.common.state, "released", "{case}");
-                if case.starts_with("borrowed-") {
-                    assert_eq!(
-                        calls.unwrap_err().kind(),
-                        std::io::ErrorKind::NotFound,
-                        "{case}"
-                    );
-                } else if matches!(case, "keeper-closed" | "keeper-gone") {
+                if matches!(case, "keeper-closed" | "keeper-gone") {
                     let expected = if case == "keeper-closed" {
-                        "whoami\nheartbeat-batch\nrelease\n"
+                        "heartbeat-batch\nrelease\n"
                     } else {
-                        "whoami\nheartbeat-batch\n"
+                        "heartbeat-batch\n"
                     };
                     assert_eq!(calls.unwrap(), expected, "{case}");
                     assert_eq!(saved.common.reason.as_deref(), Some(KEEPER_CLAIM_ENDED));
                     assert_eq!(saved.common.attempt, 2);
                 } else {
-                    assert_eq!(calls.unwrap(), "whoami\nrelease\n", "{case}");
+                    assert_eq!(calls.unwrap(), "release\n", "{case}");
                 }
                 if case == "landing-expired" {
                     assert_eq!(saved.common.reason.as_deref(), Some(LANDING_EXPIRED));
@@ -791,7 +778,7 @@ esac
                 assert_eq!(saved, admission, "{case}");
                 assert_eq!(
                     calls.unwrap(),
-                    "whoami\nheartbeat-batch\nwhoami\nheartbeat-batch\n",
+                    "heartbeat-batch\nheartbeat-batch\n",
                     "{case}"
                 );
             }

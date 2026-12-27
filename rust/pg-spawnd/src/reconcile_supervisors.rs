@@ -29,6 +29,16 @@ pub(super) fn gone(record: &Value) -> Option<u32> {
         if let Some((pid, start)) = native_pid.zip(record["pid_start"].as_u64()) {
             return pid_gone(pid, Some(start)).then_some(pid);
         }
+        #[cfg(target_os = "linux")]
+        if crate::lane_admit::awaiting_supervisor(record) {
+            if let Some((pid, start)) = record["registration_starter_pid"]
+                .as_u64()
+                .and_then(valid_pid)
+                .zip(record["registration_starter_start"].as_u64())
+            {
+                return pid_gone(pid, Some(start)).then_some(pid);
+            }
+        }
     }
     let child = record["pid"].as_u64().and_then(valid_pid);
     let child_start = record["pid_start"].as_u64();
@@ -104,6 +114,17 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
     if dead_supervisor(&record, id).is_none() {
         return record;
     }
+    // A native batch between fork and PID publication owns the supervisor lock.
+    let _starting = if record["registration_starter_pid"].is_u64()
+        && crate::lane_admit::awaiting_supervisor(&record)
+    {
+        match crate::writer_control::try_supervisor_guard(path) {
+            Ok(Some(guard)) => Some(guard),
+            _ => return super::read_record_file(path).unwrap_or(record),
+        }
+    } else {
+        None
+    };
     // Match the detached supervisor's save lock and recheck before publishing to the lifecycle journal.
     let Ok(_lock) = crate::reconcile_store::lock(dir, &dir.join("record.json.lock")) else {
         return super::read_record_file(path).unwrap_or(record);
@@ -125,6 +146,13 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
         finished["exit_code"] = json!(1);
         finished["reason"] = json!("orphaned");
         finished["error"] = json!(format!("orphaned: supervisor pid {pid} is gone"));
+        #[cfg(target_os = "linux")]
+        if current["registration_starter_pid"].is_u64()
+            && crate::lane_admit::awaiting_supervisor(&current)
+        {
+            finished["reason"] = json!(crate::lane_admit::ABANDONED);
+            finished["error"] = finished["reason"].clone();
+        }
     }
     if let Err(error) = publish_recovered(state, path, &current, &finished) {
         eprintln!("supervisor reconciliation for {id}: {error}");
