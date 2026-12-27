@@ -8,7 +8,7 @@
 
 ## Objective
 
-One row per running agent of Claude, Codex, OpenCode, Gemini and agy, with or without a record of the spawner. A place counts whether the spawner or a hand took it.
+One row per running agent of Claude, Codex, OpenCode, Gemini and agy, with or without a record of the spawner. A place counts whether the spawner or a hand took it. A hand-started agent on a batch writer branch gets the implement role.
 
 ## Decision sources
 

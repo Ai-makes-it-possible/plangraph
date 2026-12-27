@@ -8,8 +8,9 @@ use std::{
 
 #[derive(Default)]
 pub(super) struct Inputs {
-    records: BTreeMap<String, Value>,
+    pub(super) records: BTreeMap<String, Value>,
     pub(super) quota: Option<Value>,
+    pub(super) joined_usage: BTreeMap<String, pg_worker_core::resource_history::harness::Session>,
 }
 
 #[derive(Default)]
@@ -137,7 +138,7 @@ impl Inputs {
         Ok(inputs)
     }
 
-    /// Read records for the requested cohort without opening each run's usage ledger.
+    /// Read cohort and session bindings without opening the usage ledgers.
     pub(super) fn for_heads(
         env: &Env,
         heads: &std::collections::BTreeSet<&str>,
@@ -151,6 +152,12 @@ impl Inputs {
                 record["final_head"]
                     .as_str()
                     .is_some_and(|head| heads.contains(head))
+                    || record["session_id"].is_string()
+                    || record["sessionId"].is_string()
+                    || record["head_sha"]
+                        .as_str()
+                        .is_some_and(|head| heads.contains(head))
+                    || record["round_pr"].is_u64()
             },
             false,
             Err,
@@ -284,6 +291,21 @@ impl Inputs {
                     total.checked_add(row["tokens"].as_u64()?)
                 })
             });
+            let (model, tokens) = if tokens.is_some() {
+                (model, tokens)
+            } else {
+                let summary = ["session_id", "sessionId", "run_id"]
+                    .into_iter()
+                    .find_map(|key| {
+                        let id = run[key].as_str()?;
+                        self.joined_usage
+                            .get(&pg_worker_core::resource_history::harness::session_tag(id))
+                    });
+                (
+                    summary.and_then(|row| row.model.as_deref()).or(model),
+                    summary.and_then(|row| row.tokens).map(|usage| usage.total),
+                )
+            };
             let candidate = Accepted {
                 seconds: wait,
                 commits: 0,

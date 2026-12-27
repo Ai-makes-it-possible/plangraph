@@ -1,0 +1,3 @@
+- Read Codex and Claude session telemetry through the fleet inventory and count hand-started batch writers.
+- Count distinct reviewed heads per merged pull request and identify missing review evidence.
+- Resolve the checkout origin through the forge before repairing collector settings after a repository rename.

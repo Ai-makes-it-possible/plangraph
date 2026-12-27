@@ -185,12 +185,15 @@ impl<'a> Labels<'a> {
         (self.models.contains(name) && self.allowed(name)).then(|| name.to_owned())
     }
 
-    /// Filter stored project and model dimensions before grouping their measurements.
+    /// Filter stored project, computer and model dimensions before grouping their measurements.
     fn scrub(&self, mut dimensions: Dimensions) -> Dimensions {
         dimensions.project = dimensions
             .project
             .as_deref()
             .and_then(|name| self.project(name));
+        dimensions.computer = dimensions
+            .computer
+            .filter(|name| self.computers.contains(name.as_str()));
         dimensions.model = dimensions
             .model
             .as_deref()

@@ -12,6 +12,7 @@ pub(crate) mod page;
 mod readiness;
 mod report;
 pub(crate) mod repository_move;
+mod run_sessions;
 mod run_sources;
 mod runs;
 pub(crate) mod sources;

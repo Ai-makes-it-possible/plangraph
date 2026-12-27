@@ -62,7 +62,7 @@ and the family of the declared leg never stands in. A shadow review and a copy o
 computer's run are no vote. A record of one part of a split review does not count; the stored
 joined approval of the whole review does. The gate sentence of a part counts only with that
 approval and a `PASS` of the part. An ordinary approval records only the declared legs and
-does not vote by itself.
+does not vote by itself. The telemetry publisher also uses completed seat results to identify reviewed heads on landed pull requests.
 
 ## Joined pull requests
 

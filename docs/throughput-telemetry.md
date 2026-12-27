@@ -70,19 +70,24 @@ under `~/.local/share/plangraph/weekly-evidence`. Setup supplies the export path
 `QUOTA_SNAPSHOT_DB` when it finds a readable quota database. The hourly tick refreshes the
 export before import. Setup reports an unavailable database and retains operator paths.
 
-When the forge confirms that the configured repository redirects to the checkout
-origin, setup updates the repository setting and records the former name. The tick
-rechecks the redirect, syncs a SQLite backup before moving former keys in one
-transaction, and retains the backup on success. A failed move discards its staged
-copy. Indexed collector keys match GitHub names without
-regard to ASCII case. Existing keys keep their stored spelling on updates, and
-collection consolidates older duplicate keys and recomputes daily totals. Duplicate
-hourly observations keep the furthest coverage. Duplicate quota samples keep
-the first measurement and combine publication bounds and conflict evidence. A move
-keeps destination rows on collision and updates moved membership envelopes and
-digests. The tick logs the backup path and counts. A rollback journal a tick
-finds still present after an hour causes a reported failure. An unverified
-origin mismatch leaves the repository setting as entered.
+Setup asks the forge for the current name of the checkout's origin, including
+when the saved name and origin still use the former spelling. Check shows
+`renamed`, while apply changes the repository setting and records the former
+name. Specific `not-checked-forge-*` rows distinguish an access failure, time
+limit or malformed response and leave the settings files intact. A configured
+name different from the origin must independently redirect to the same current
+repository. Setup leaves the Git remote as configured.
+
+The tick rechecks the redirect, syncs a SQLite backup before moving former keys
+in one transaction, and retains the backup on success. A failed move discards
+its staged copy. Indexed collector keys match GitHub names without regard to
+ASCII case. Existing keys keep their stored spelling on updates, and collection
+consolidates older duplicate keys and recomputes daily totals. Duplicate hourly
+observations keep the furthest coverage. Duplicate quota samples keep the first
+measurement and combine publication bounds and conflict evidence. A move keeps
+destination rows on collision and updates moved membership envelopes and digests.
+The tick logs the backup path and counts. A rollback journal a tick finds still
+present after an hour causes a reported failure.
 
 The previous release's hourly upsert also uses the case-insensitive unique
 index when it writes a case variant of an existing key.
@@ -103,6 +108,7 @@ but missing, or that is no database, as unreadable.
 
 | Source | Out of date when |
 | --- | --- |
+| `harness_sessions` | the newest unmatched summary is older than 24 hours |
 | `writer_records` | the newest record is older than 24 hours |
 | `quota` | the newest observation is older than 3 hours |
 | `keeper_snapshot` | it was generated before the tick's cutoff |
@@ -114,6 +120,32 @@ leaves them out and a later tick with a snapshot fills them, with the releases
 observed in them. `throughput report`
 counts such an hour as zero items until then. Writer records that are out of date
 still give their rows.
+
+## Harness sessions and review rounds
+
+Each agents-view collection reads new Codex rollout and Claude transcript lines
+within its time budget. The private cursor file retains offsets and metadata for
+seven days and leaves a partial line for the next pass. The fleet inventory
+carries a session digest, recorded times, model, branch, item, role and numeric
+usage. The checkout path, raw transcript, prompts and answers stay on the
+source computer. Codex supplies a cumulative usage snapshot and an end-of-turn
+marker. Claude supplies usage per assistant message, without a session-end
+marker. Duplicate updates to a Claude message count once.
+
+A known run role takes precedence over inference from a `codex/batch-*` branch.
+The hourly collector reports the state of the harness inventory beside its run
+records. A matching spawner ledger supplies token usage first, and its session
+summary fills missing accepted-part usage. Remaining session totals use the latest activity day
+and retain its role. A hand-started writer start is attributed only when its
+branch or item identifies one merged PR with a single candidate writer. The five-minute
+writer counts use the running process inventory, including hand-started agents
+on writer branches.
+
+Review rounds count distinct heads in the recorded review results for each
+merged PR. The accepted landed head anchors native review history, and a
+completed witness can supply the exact landed head. A PR without readable
+results is named below the chart. The Keeper's published review list names
+reviewers and their families without retaining each reviewed head.
 
 ## Time to merge
 

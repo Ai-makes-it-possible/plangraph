@@ -1,6 +1,7 @@
 //! The agent processes of one computer, read from its process table.
 //!
 //! A command line is read and dropped: only the fields of `Running` leave this module.
+use crate::agent_view_harness::checkout;
 use crate::agent_view_programs::{classify, item_key, Agent};
 use crate::agent_view_signs::session_sign;
 use crate::agent_view_waits::{rank, started_in, wait_of, Wait};
@@ -20,6 +21,7 @@ const BYTES: u64 = 262_144;
 
 /// One running agent, reduced to what may be published and what joins it to a record.
 pub(super) struct Running {
+    pub(super) writer: bool,
     pub(super) program: &'static str,
     pub(super) name: String,
     pub(super) model: Option<String>,
@@ -132,22 +134,9 @@ fn brief_item(folder: &Path) -> Option<String> {
     item_key(&text(&input)?).map(str::to_owned)
 }
 
-/// The last part of the branch checked out at `folder`, when it has the shape of an item.
-fn branch_item(folder: &Path) -> Option<String> {
-    let (at, marker) = folder
-        .ancestors()
-        .take(32)
-        .map(|at| (at, at.join(".git")))
-        .find(|(_, marker)| marker.exists())?;
-    let git = if marker.is_dir() {
-        marker
-    } else {
-        at.join(text(&marker)?.strip_prefix("gitdir: ")?.trim())
-    };
-    let head = text(&git.join("HEAD"))?;
-    let branch = head.trim().strip_prefix("ref: refs/heads/")?;
+/// The last part of the checked-out branch, when it has the shape of an item.
+fn branch_item(branch: &str) -> Option<String> {
     let last = branch.rsplit('/').next()?;
-    // The shape of an item key, with a project put before it for the one test of that shape.
     let key = format!("any:{last}");
     (item_key(&key) == Some(key.as_str())).then(|| last.to_owned())
 }
@@ -285,18 +274,23 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
         });
         let session = registry(home, pid, process.start);
         let folder_name = cwd.as_deref().and_then(|cwd| named(cwd, home));
+        let branch = cwd
+            .as_deref()
+            .and_then(checkout::branch)
+            .map(|(_, branch)| branch);
         let item = process
             .item
             .clone()
             .or_else(|| first.item.clone())
             .or_else(|| brief_item(&folder))
-            .or_else(|| cwd.as_deref().and_then(branch_item));
+            .or_else(|| branch.as_deref().and_then(branch_item));
         let mut wait = below(&table, &children, pid);
         if asks(&session, &wait) {
             wait = Some(Wait::Code("owner"));
         }
         let own = session["sessionId"].as_str();
         found.push(Running {
+            writer: branch.as_deref().is_some_and(checkout::writer_branch),
             program: agent.program,
             name: session_name(&session, folder_name.as_deref())
                 .unwrap_or_else(|| format!("{}-{pid}", agent.program)),

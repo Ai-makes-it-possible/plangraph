@@ -1,0 +1,86 @@
+use super::*;
+use crate::agent_view_projection::session_wire::transfer;
+use std::{fs::File, io::Write};
+
+const ID: &str = "01234567-0123-4567-8123-0123456789ab";
+const AT: &str = "2026-11-21T11:00:00Z";
+
+/// Append a fixture row as the harness would.
+fn append(file: &mut File, row: Value) {
+    writeln!(file, "{row}").unwrap();
+}
+
+/// A growing rollout advances its checkpoint only through complete records.
+#[test]
+fn codex_offsets_and_partial_lines_keep_only_telemetry() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("rollout.jsonl");
+    let mut file = File::create(&path).unwrap();
+    append(
+        &mut file,
+        json!({"type":"session_meta","timestamp":AT,
+        "payload":{"id":ID,"timestamp":AT,"cwd":"/fixture/private","instructions":"fixture secret"}}),
+    );
+    append(
+        &mut file,
+        json!({"type":"turn_context","timestamp":AT,"payload":{"model":"gpt-fixture"}}),
+    );
+    append(
+        &mut file,
+        json!({"type":"event_msg","timestamp":AT,"payload":{
+        "type":"token_count","info":{"total_token_usage":{"input_tokens":11,"cached_input_tokens":5,"output_tokens":3,"reasoning_output_tokens":2,"total_tokens":14}}}}),
+    );
+    write!(file, "{{\"type\":\"event_msg\",\"timestamp\":\"{AT}\"").unwrap();
+    let mut cursor = Cursor::default();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    cursor.scan(&path, Harness::Codex, deadline).unwrap();
+    assert!(cursor.offset < file.metadata().unwrap().len());
+    assert_eq!(cursor.summary.tokens.unwrap().total, 14);
+    let first = cursor.offset;
+    cursor.scan(&path, Harness::Codex, deadline).unwrap();
+    assert_eq!(cursor.offset, first);
+    writeln!(file, ",\"payload\":{{\"type\":\"task_complete\"}}}}").unwrap();
+    cursor.scan(&path, Harness::Codex, deadline).unwrap();
+    assert_eq!(cursor.offset, file.metadata().unwrap().len());
+    assert_eq!(cursor.summary.ended, cursor.summary.last);
+    let public = serde_json::to_string(&cursor.summary).unwrap();
+    assert!(!public.contains("fixture secret"));
+    assert!(!public.contains("/fixture/private"));
+    assert!(!public.contains(ID));
+}
+
+/// Claude usage is per message and may repeat a message as its output grows.
+#[test]
+fn claude_usage_is_counted_once_and_has_no_session_end_marker() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("transcript.jsonl");
+    let mut file = File::create(&path).unwrap();
+    let mut row = json!({"type":"assistant","timestamp":AT,"sessionId":ID,
+        "cwd":"/fixture/private","message":{"id":"one","model":"claude-fixture",
+        "usage":{"input_tokens":2,"cache_read_input_tokens":10,"cache_creation_input_tokens":3,"output_tokens":1}}});
+    append(&mut file, row.clone());
+    row["message"]["usage"]["output_tokens"] = json!(4);
+    append(&mut file, row);
+    let mut cursor = Cursor::default();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    cursor.scan(&path, Harness::Claude, deadline).unwrap();
+    assert_eq!(cursor.summary.tokens.unwrap().total, 19);
+    cursor.scan(&path, Harness::Claude, deadline).unwrap();
+    assert_eq!(cursor.summary.tokens.unwrap().total, 19);
+    assert!(cursor.summary.ended.is_none());
+}
+
+/// A remote answer cannot forward transcript fields or a checkout path as a branch name.
+#[test]
+fn fleet_transfer_accepts_only_the_session_wire_fields() {
+    let source = json!({"harness_sessions":{"complete":true,"records":[{
+        "id":"0123456701234567","started":1,"last":2,"prompt":"fixture secret",
+        "branch":"/fixture/private","cwd":"/fixture/private"
+    }]}});
+    let mut host = json!({});
+    transfer(&mut host, &source);
+    let projected = host.to_string();
+    assert!(projected.contains("0123456701234567"));
+    assert!(!projected.contains("fixture secret"));
+    assert!(!projected.contains("/fixture/private"));
+}

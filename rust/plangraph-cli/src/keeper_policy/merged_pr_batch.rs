@@ -103,6 +103,7 @@ impl Request {
             if let Some(row) = row.as_object_mut() {
                 row.remove("opened_at");
                 row.remove("ready_at");
+                row.remove("head_branch");
             }
             (sha, row)
         }));
@@ -170,7 +171,7 @@ pub(crate) fn read_associations(
 #[path = "merged_pr_diagnostics.rs"]
 mod diagnostics;
 use diagnostics::{read_batches, repository_name, Failure};
-pub(crate) use diagnostics::{redirect, telemetry_associations};
+pub(crate) use diagnostics::{redirect, resolve_repository, telemetry_associations};
 
 /// Read the few Git repository facts needed to establish scope.
 fn git(program: Option<&Path>, cwd: &str, args: &[&str], deadline: Instant) -> Option<String> {
@@ -193,7 +194,7 @@ fn query(gh: &Path, slug: &str, shas: &[&str], deadline: Instant) -> Result<Valu
     let (owner, name) = split_slug(slug).ok_or(Failure::BadAnswer)?;
     let mut document = format!("query {{ repository(owner: \"{owner}\", name: \"{name}\") {{ nameWithOwner defaultBranchRef {{ name }} ");
     for (index, sha) in shas.iter().enumerate() {
-        write!(document, "c{index}: object(oid: \"{sha}\") {{ ... on Commit {{ oid associatedPullRequests(first: 10) {{ totalCount pageInfo {{ hasNextPage }} nodes {{ number mergedAt baseRefName baseRepository {{ nameWithOwner }} mergeCommit {{ oid }} headRefOid commits {{ totalCount }} createdAt timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) {{ nodes {{ ... on ReadyForReviewEvent {{ createdAt }} }} }} }} }} }} }} ").map_err(|_| Failure::BadAnswer)?;
+        write!(document, "c{index}: object(oid: \"{sha}\") {{ ... on Commit {{ oid associatedPullRequests(first: 10) {{ totalCount pageInfo {{ hasNextPage }} nodes {{ number mergedAt baseRefName baseRepository {{ nameWithOwner }} mergeCommit {{ oid }} headRefOid headRefName headRepository {{ nameWithOwner }} commits {{ totalCount }} createdAt timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) {{ nodes {{ ... on ReadyForReviewEvent {{ createdAt }} }} }} }} }} }} }} ").map_err(|_| Failure::BadAnswer)?;
     }
     document.push_str("} }");
     let mut body = tempfile::tempfile().map_err(Failure::command)?;
@@ -255,6 +256,13 @@ fn parse(response: &Value, slug: &str, branch: &str, shas: &[&str]) -> BTreeMap<
                         json!({"number":number,"merged_at":merged_at,"head":{"sha":head}});
                     if let Some(count) = pr["commits"]["totalCount"].as_u64() {
                         association["commit_count"] = json!(count);
+                    }
+                    if pr["headRepository"]["nameWithOwner"]
+                        .as_str()
+                        .is_some_and(|name| same_repository(name, slug))
+                        && pr["headRefName"].is_string()
+                    {
+                        association["head_branch"] = pr["headRefName"].clone();
                     }
                     review_times(pr, &mut association);
                     matches.push(association);

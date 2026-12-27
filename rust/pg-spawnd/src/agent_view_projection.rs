@@ -2,6 +2,8 @@
 use pg_worker_core::private_words::PrivateWords;
 use serde_json::{json, Value};
 use std::path::Path;
+#[path = "agent_view_harness_wire.rs"]
+pub(crate) mod session_wire;
 
 // Never expose private patterns or source strings in diagnostics.
 pub(super) fn mask_words(data: &mut Value, path: &Path) {
@@ -31,6 +33,7 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
                 disk["name"] = json!(mask(name));
             }
         }
+        session_wire::mask(host, &mask, &mask_item);
         for row in host["agents"].as_array_mut().into_iter().flatten() {
             for (key, value) in row
                 .as_object_mut()
@@ -218,6 +221,7 @@ pub(super) fn project_view(data: &Value) -> Value {
                 json!(entry["last_contact_at"].as_str().filter(|s| valid_stamp(s)));
             view["resources"] = entry["resources"].clone();
             view["disks"] = disks(&entry["disks"]);
+            session_wire::transfer(&mut view, entry);
             keep_drive(&mut view, entry);
             view
         })
@@ -266,6 +270,7 @@ pub(super) fn complete(data: &mut Value) {
         entry["last_contact_at"] = entry["last_contact_at"].clone();
         entry["resources"] = resources(&entry["resources"]);
         entry["disks"] = disks(&entry["disks"]);
+        entry["harness_sessions"] = entry["harness_sessions"].clone();
     }
 }
 /// The failed source that names a broken host configuration.

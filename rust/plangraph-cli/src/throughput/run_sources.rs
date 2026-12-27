@@ -16,7 +16,7 @@ impl Inputs {
         env: &Env,
         now: i64,
         quota_failed: bool,
-    ) -> (Self, [Source; 2]) {
+    ) -> (Self, [Source; 3]) {
         const RECORDS: &str = "writer_records";
         const QUOTA: &str = "quota";
         let configured = |name| env.get(name).filter(|value: &&String| !value.is_empty());
@@ -63,6 +63,31 @@ impl Inputs {
                 _ => Source::new(QUOTA, State::Unreadable),
             },
         };
-        (inputs, [records, quota])
+        let harness = match super::run_sessions::home(env) {
+            Some(home) => match inputs.sessions(home) {
+                Ok(sessions) => {
+                    let latest = sessions
+                        .rows
+                        .iter()
+                        .map(|(_, row)| row)
+                        .chain(sessions.joined.values())
+                        .filter_map(|row| row.last)
+                        .max();
+                    inputs.joined_usage = sessions.joined;
+                    if sessions.incomplete {
+                        let mut source = Source::new("harness_sessions", State::Unreadable);
+                        source.last = latest;
+                        source
+                    } else if latest.is_none() {
+                        Source::new("harness_sessions", State::Empty)
+                    } else {
+                        Source::aged("harness_sessions", latest, now, 86_400)
+                    }
+                }
+                Err(_) => Source::new("harness_sessions", State::Unreadable),
+            },
+            None => Source::new("harness_sessions", State::NotSet),
+        };
+        (inputs, [records, quota, harness])
     }
 }

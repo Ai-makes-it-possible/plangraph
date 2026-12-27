@@ -77,8 +77,8 @@ fn telemetry_day_has_hand_counted_observations_and_an_empty_day_stays_absent() {
         std::convert::identity,
     );
     let records = [
-        json!({"final_head":"one","review":{"verdict":"ACCEPT","head":"one"},"started":86400,"review_rounds":1}),
-        json!({"final_head":"two","review":{"verdict":"ACCEPT","head":"two"},"started":86410,"review_rounds":2}),
+        json!({"run_kind":"native-codex","final_head":"one","review":{"verdict":"ACCEPT","head":"one"},"started":86400,"review_rounds":1,"reviews":[{"head":"one","verdict":"ACCEPT"}]}),
+        json!({"run_kind":"native-codex","final_head":"two","review":{"verdict":"ACCEPT","head":"two"},"started":86410,"review_rounds":2,"reviews":[{"head":"older","verdict":"REQUEST_CHANGES"},{"head":"two","verdict":"ACCEPT"}]}),
     ];
     page.writers(&landings, records.iter(), |_| Dimensions::default());
     let Charts {

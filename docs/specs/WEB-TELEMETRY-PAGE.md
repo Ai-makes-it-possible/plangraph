@@ -16,13 +16,13 @@ Batch ui-16 item B and docs/throughput-telemetry.md. Installed collector schedul
 | --- | --- | --- |
 | Merged pull requests | Throughput merge ledger, throughput/landings.rs::report, distinct proved forge PR numbers | Hourly collector, last captured hour. Legacy landing parts are not PR observations. |
 | Items done | throughput_hourly.items_closed, throughput/page.rs::read | Hourly collector, last captured hour. Source counts Keeper closures for the configured project. |
-| Start to merge | Proved merge ledger joined to Inputs::load native writer accepted final heads and started timestamp | Hourly merge cohort with retained run records, exact matches only. |
-| Review rounds | Inputs::load native writer review_rounds for the same proved merged heads | As of matched runs in the merge cohort. A review seat or Keeper review-passed event is not a round. |
+| Start to merge | Proved merge ledger joined to accepted spawner heads and identifiable writer sessions | A session supplies a start when one branch or item joins one PR and one unmatched writer. |
+| Review rounds | Exact-head review witnesses and recorded review histories joined to merged PRs | Distinct reviewed heads per PR. Missing results name the affected PRs. |
 | CI minutes | weekly_five_numbers, written by throughput/weekly.rs::publish, reads completed GitHub job attempts with weekly_ci::collect | Weekly UTC cohort. No daily CI minute total is persisted. Report the covered intervals without distributing a weekly total across days. |
-| Tokens | Throughput accept parts from run attempt ledgers, using the same accepted part source as Db::report | Hourly cohort, only complete recorded usage. |
+| Tokens | Accepted-part attempt ledgers and unmatched harness session totals by role | Accepted tokens follow landing time. Session totals follow last activity. |
 | Computer load | worker-core resource_history from agents-view --write | Five minutes, new history starts on deployment. Seven days of full readings with hourly thinning afterward. |
 | Time to merge | The legacy `landing` table matches the repository key without regard to case and measures build start to landing. Queue lookups in `throughput_pr_time` measure ready for review to merge. | Hourly collector. One value per pull request in the window, with the legacy measurement taking precedence. |
-| Writers at work | writer counts in resource_history frames, live_page/web_telemetry_load.rs | Hourly means per computer for the last seven days, from five-minute samples. Only agents with a recorded writer role. Tokens of these sessions are not measured. |
+| Writers at work | Writer counts in resource-history frames | Hourly means per computer from five-minute samples. Hand-started processes on batch writer branches count alongside recorded implement and fix roles. |
 | Keeper context | pg-telemetry::report_client | Reads current PostgreSQL events, gives event counts and weekly seat evidence, which cannot supply missing per-day PRs, proof of rounds or CI minutes. |
 
 ## State and ownership

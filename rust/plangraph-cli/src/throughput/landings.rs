@@ -220,6 +220,14 @@ fn equivalent(old: &str, current: &Value) -> bool {
         omit_unproved_linear_attribution(&mut old);
         omit_unproved_linear_attribution(&mut current);
     }
+    if old.pointer("/parts/0/source_receipt/head_branch").is_none() {
+        if let Some(receipt) = current
+            .pointer_mut("/parts/0/source_receipt")
+            .and_then(Value::as_object_mut)
+        {
+            receipt.remove("head_branch");
+        }
+    }
     canonical(&old) == canonical(&current)
 }
 

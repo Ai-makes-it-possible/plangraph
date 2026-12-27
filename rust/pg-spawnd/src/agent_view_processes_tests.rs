@@ -335,3 +335,22 @@ fn a_process_table_that_cannot_be_read_fails_only_its_own_part() {
         json!([{"source":"processes","reason":"missing"}])
     );
 }
+
+/// Count an unrecorded batch writer in the normal resource frame.
+#[test]
+fn hand_started_writer_branch_is_counted_in_resource_history() {
+    let computer = Computer::new();
+    let tree = "home/trees/build";
+    computer.put(
+        &format!("{tree}/.git/HEAD"),
+        "ref: refs/heads/codex/batch-fixture\n",
+    );
+    computer.process(11, 1, 100, &["codex"], tree);
+    computer.process(12, 1, 100, &["claude", "-p"], "home/trees/review");
+    fs::remove_dir(computer.path("state/runs")).unwrap();
+    let mut host = computer.view();
+    host["last_contact_at"] = json!("2026-11-21T11:00:00Z");
+    let frame =
+        pg_worker_core::resource_history::Frame::capture(NOW as i64, &json!({"hosts":[host]}));
+    assert_eq!(frame.hosts[HERE].writers, Some(1));
+}

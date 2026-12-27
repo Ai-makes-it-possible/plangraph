@@ -34,6 +34,7 @@ The batch brief. Decisions taken by the writer:
 ## State and ownership
 
 `pg-spawnd agents-view` owns `~/.local/state/plangraph/agents-view.json`. The previous file is the only store of last good rows. `age_s` of a kept row is its age at `collected_at`. `stale` is true when `collected_at` is older than 900 seconds or the host configuration is broken, recomputed at publication.
+The remote inventory also carries allowlisted harness session summaries. Private offsets and transcript paths remain on the originating computer.
 
 ## Call paths
 

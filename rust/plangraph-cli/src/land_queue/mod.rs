@@ -23,7 +23,7 @@ mod stops;
 mod stops_tests;
 #[cfg(all(test, unix))]
 mod tests;
-mod votes;
+pub(crate) mod votes;
 
 use crate::{
     ci_watch::github::{self, Gh, Github},

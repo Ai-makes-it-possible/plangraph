@@ -650,7 +650,7 @@ pending keys. The journal reports partial deliveries as `merged-part`.
 Throughput uses the same bounded forge reader for first-parent commits on main.
 The ledger keeps the original PR head and landed commit separately. Single-parent
 attribution requires a forge-proved single-commit PR. The collector distinguishes
-redirects, access errors, deadlines and invalid answers while requiring the exact repository.
+redirects, access errors, deadlines and invalid answers. Setup uses that repository lookup to resolve former names. The throughput receipt records the head branch when the forge confirms that it belongs to the same repository.
 
 `plangraph pull-requests [--json] [--out PATH]` lists every open pull request with the one reason it waits for, and
 `plangraph-pull-requests.timer` writes that list every two minutes. It changes no Keeper state; see the

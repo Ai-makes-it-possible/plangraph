@@ -7,6 +7,11 @@ use crate::{
 };
 use std::{fs, io, path::Path};
 
+#[path = "host_sync_telemetry_origin.rs"]
+mod checkout_origin;
+use checkout_origin::current_repository;
+pub(super) use checkout_origin::initial_repository;
+
 pub(crate) const COMPONENT: &str = "telemetry";
 pub(crate) const REPO: &str = "PLANGRAPH_THROUGHPUT_REPO";
 pub(crate) const WEEKLY_ENV: &str = ".config/plangraph/five-numbers.env";
@@ -14,25 +19,6 @@ const QUOTA_SOURCE: &str = "QUOTA_SNAPSHOT_DB";
 const QUOTA_EXPORT: &str = "PLANGRAPH_THROUGHPUT_QUOTA";
 pub(in crate::host_sync) const FILE_IO_FAILURE: &str = "unreadable-or-unwritable";
 type Row = (&'static str, &'static str, i32);
-
-/// Locate the configured checkout repository through its origin.
-pub(super) fn origin(checkout: &Path) -> io::Result<String> {
-    let mut git = std::process::Command::new("git");
-    pg_worker_core::host_command::isolate_git(&mut git);
-    git.current_dir(checkout)
-        .args(["remote", "get-url", "origin"]);
-    pg_worker_core::host_command::output(&mut git, std::time::Duration::from_secs(2))
-        .and_then(|remote| {
-            crate::ci_watch::github::repository(String::from_utf8_lossy(&remote).trim())
-                .map_err(io::Error::other)
-        })
-        .map_err(|error| {
-            io::Error::new(
-                error.kind(),
-                format!("cannot read origin in {}: {error}", checkout.display()),
-            )
-        })
-}
 
 /// Read one simple named assignment while retaining its byte position for a verified repair.
 fn setting<'a>(text: &'a str, name: &str) -> io::Result<Option<(usize, &'a str, &'a str)>> {
@@ -91,7 +77,12 @@ fn ensure(
 }
 
 /// Repair a repository mismatch only after the forge confirms where the former name leads.
-fn repair_repo(text: &mut String, repo: &str, mode: Mode, rows: &mut Vec<Row>) -> io::Result<()> {
+fn repair_repo(
+    text: &mut String,
+    (origin, repo): &(String, String),
+    mode: Mode,
+    rows: &mut Vec<Row>,
+) -> io::Result<()> {
     let Some((offset, line, old)) = setting(text, REPO)? else {
         return ensure(
             text,
@@ -106,9 +97,16 @@ fn repair_repo(text: &mut String, repo: &str, mode: Mode, rows: &mut Vec<Row>) -
         rows.push((REPO, "ok", 0));
         return Ok(());
     }
-    if !crate::keeper_policy::merged_pr_batch::redirect(Path::new("gh"), old, repo) {
-        rows.push((REPO, "origin-mismatch-without-verified-redirect", 1));
-        return Ok(());
+    if !same_repository(old, origin) {
+        let refusal = match checkout_origin::resolve(old) {
+            Ok(name) if same_repository(&name, repo) => None,
+            Ok(_) => Some("origin-mismatch-without-verified-redirect"),
+            Err(reason) => Some(reason),
+        };
+        if let Some(reason) = refusal {
+            rows.push((REPO, reason, 1));
+            return Ok(());
+        }
     }
     if mode != Mode::Apply {
         rows.push((
@@ -147,6 +145,11 @@ fn repair_repo(text: &mut String, repo: &str, mode: Mode, rows: &mut Vec<Row>) -
     }
     rows.push((REPO, "repaired-rename", 0));
     Ok(())
+}
+
+/// An unavailable forge must leave both settings files untouched.
+fn forge_unavailable(status: &str) -> bool {
+    status.starts_with("not-checked-forge-")
 }
 
 /// Edit a single environment file with one atomic replacement.
@@ -194,10 +197,20 @@ pub(crate) fn configure_before(
     let data = home.join(".local/share/plangraph");
     let mut throughput_rows = Vec::new();
     let rows = &mut throughput_rows;
-    let origin = origin(&checkout);
+    let origin = current_repository(&checkout);
+    if let Err(status) = origin {
+        if status != "checkout-origin-unavailable" {
+            return Ok(vec![(REPO, status, 1)]);
+        }
+    }
     let throughput = file(&path, mode, |text| {
         match &origin {
-            Ok(repo) => repair_repo(text, repo, mode, rows)?,
+            Ok(repo) => {
+                repair_repo(text, repo, mode, rows)?;
+                if rows.iter().any(|(_, status, _)| forge_unavailable(status)) {
+                    return Ok(());
+                }
+            }
             Err(_) if setting(text, REPO)?.is_some_and(|(_, _, value)| !value.is_empty()) => {
                 rows.push((REPO, "checkout-origin-unavailable", 1));
             }
@@ -276,6 +289,9 @@ pub(crate) fn configure_before(
         Ok(())
     });
     let mut rows = file_rows("throughput.env", throughput, throughput_rows);
+    if rows.iter().any(|(_, status, _)| forge_unavailable(status)) {
+        return Ok(rows);
+    }
     let mut weekly_rows = Vec::new();
     let weekly = file(&home.join(WEEKLY_ENV), mode, |text| {
         const EVIDENCE: &str = "PLANGRAPH_WEEKLY_EVIDENCE_DIR";
@@ -336,16 +352,21 @@ pub(in crate::host_sync) fn require_settings(
 
 /// Repair a verified rename while the caller holds the throughput environment lock.
 pub(super) fn repair_existing_repository(home: &Path, path: &Path) -> io::Result<()> {
-    if let Ok(repo) = origin(&home.join("code/plangraph")) {
-        let mut rows = Vec::new();
-        file(path, Mode::Apply, |text| {
-            if setting(text, REPO)?.is_some() {
-                repair_repo(text, &repo, Mode::Apply, &mut rows)?;
+    let mut rows = Vec::new();
+    file(path, Mode::Apply, |text| {
+        if setting(text, REPO)?.is_some() {
+            match current_repository(&home.join("code/plangraph")) {
+                Ok(repo) => repair_repo(text, &repo, Mode::Apply, &mut rows)?,
+                Err("checkout-origin-unavailable") => {}
+                Err(status) => rows.push((REPO, status, 1)),
             }
-            Ok(())
-        })?;
-        for (name, status, _) in rows.into_iter().filter(|(_, status, _)| *status != "ok") {
-            println!("telemetry {name} {status}");
+        }
+        Ok(())
+    })?;
+    for (name, status, _) in rows.into_iter().filter(|(_, status, _)| *status != "ok") {
+        println!("telemetry {name} {status}");
+        if forge_unavailable(status) {
+            return Err(io::Error::other(format!("{name} {status}")));
         }
     }
     Ok(())

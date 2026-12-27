@@ -79,7 +79,7 @@ fn telemetry_reads_the_database_project_and_runs_from_the_collector_environment(
     )
     .unwrap();
     site.write("run records/one/record.json", &json!({"run_id":"one","run_kind":"native-codex","role":"implement","final_head":"one",
-        "review":{"verdict":"ACCEPT","head":"one"},"started":start,"review_rounds":3,"host":"fixture-node"}).to_string());
+        "review":{"verdict":"ACCEPT","head":"one"},"started":start,"review_rounds":3,"reviews":[{"head":"earlier","verdict":"REQUEST_CHANGES"},{"head":"previous","verdict":"REQUEST_CHANGES"},{"head":"one","verdict":"ACCEPT"}],"host":"fixture-node"}).to_string());
     site.write("home/.config/plangraph/throughput.env", &format!(
         "PLANGRAPH_LANDING_DB=\"{}\"\nPLANGRAPH_THROUGHPUT_REPO=fixture/collector\nPLANGRAPH_THROUGHPUT_PROJECT=fixture\nPLANGRAPH_THROUGHPUT_RUNS=\"{}\"\n",
         site.path("collector db").display(), site.path("run records").display()));

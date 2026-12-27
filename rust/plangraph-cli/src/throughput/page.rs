@@ -23,8 +23,13 @@ pub(crate) use crate::throughput::sources::{sentence, State};
 pub(crate) use chart::{Chart, Dimensions, Point};
 #[path = "page_merge_time.rs"]
 mod merge_time;
+#[path = "page_sessions.rs"]
+mod page_sessions;
 #[path = "page_sources.rs"]
 mod page_sources;
+#[path = "page_writers.rs"]
+mod page_writers;
+use page_writers::Cohort;
 
 pub(crate) const COLLECTOR_INACTIVE: &str = "The collector is not running on the controller.";
 
@@ -45,10 +50,10 @@ impl Default for Charts {
             merge_time: Chart::new("merge_time", "Time to merge", "seconds", "Pull request lookup of queue landings · rows of the old landing program", true, "One value per pull request: ready for review to merged for queue landings, build start to landing for rows of the old landing program."),
             merged: Chart::new("merged", "Merged pull requests", "PRs", "Throughput merge ledger · proved forge associations", false, "Days without a proved merge have no observation. Incomplete memberships can leave additional PRs uncounted."),
             items: Chart::new("items", "Items done", "items", "Throughput hourly · Keeper item closures", false, "Totals cover captured hours only. Uncaptured hours and days are missing."),
-            duration: Chart::new("duration", "Start to merge", "seconds", "Throughput merge ledger and spawner native writer records", true, "Mean of matched native writers in the merge cohort. Unmatched or ambiguous writers are missing."),
-            rounds: Chart::new("rounds", "Review rounds", "rounds", "Spawner native writer review rounds, with proved merge heads", false, "Totals include recorded rounds for matched writers. Unmatched or ambiguous writers are missing."),
+            duration: Chart::new("duration", "Start to merge", "seconds", "Merge ledger · spawner records and harness sessions", true, "Mean of matched writers in the merge cohort. Unmatched or ambiguous writers are missing."),
+            rounds: Chart::new("rounds", "Review rounds", "rounds", "Review witnesses joined to merged pull requests", false, "Totals count distinct reviewed heads for each merged pull request."),
             ci: Chart::new("ci", "CI minutes", "minutes", "Weekly landing metrics · completed tests workflow job attempts", false, "Published UTC weeks are shown as complete intervals, including weeks that overlap the selected span. Daily CI minutes are unavailable."),
-            tokens: Chart::new("tokens", "Tokens", "tokens", "Throughput accepted parts · writer attempt ledgers", false, "Totals include measured tokens on accepted parts. Missing usage and unjoined runs leave coverage gaps. Tokens of lasting sessions without a writer record are not measured."),
+            tokens: Chart::new("tokens", "Tokens", "tokens", "Writer attempt ledgers · harness session usage", false, "Totals include measured tokens on accepted parts and unmatched harness sessions. Missing usage leaves coverage gaps."),
         }
     }
 }
@@ -92,7 +97,7 @@ impl Charts {
         until: i64,
         scope: &Dimensions,
         scrub: impl Fn(Dimensions) -> Dimensions,
-    ) -> BTreeMap<String, i64> {
+    ) -> Cohort {
         // An hour collected without the Keeper snapshot has no item count, not zero.
         let measured = match table_exists(db, "throughput_items_gap") {
             Ok(true) => {
@@ -124,7 +129,7 @@ impl Charts {
             }
             Err(_) => self.items.missing = "The Keeper closure totals could not be read.",
         }
-        let mut heads = BTreeMap::new();
+        let mut cohort = Cohort::default();
         match landings::within(db, repo, start, until) {
             Ok((rows, _gaps)) => {
                 let mut prs = BTreeSet::new();
@@ -157,7 +162,7 @@ impl Charts {
                                 note(&mut self.merged.through, at);
                             }
                             if let Some(head) = part["head"].as_str() {
-                                heads.entry(head.to_owned()).or_insert(at);
+                                cohort.add(pr, at, head, part);
                             }
                         }
                     }
@@ -168,48 +173,7 @@ impl Charts {
         self.read_merge_time(db, repo, start, until, scope);
         self.read_usage(db, repo, start, until, scrub);
         self.read_ci(db, repo, start, until);
-        heads
-    }
-
-    /// Join verified final heads to one unambiguous writer with the same accepted review head.
-    fn writers<'a>(
-        &mut self,
-        heads: &BTreeMap<String, i64>,
-        records: impl Iterator<Item = &'a Value>,
-        dimensions: impl Fn(&Value) -> Dimensions,
-    ) {
-        let mut matched = BTreeMap::new();
-        for record in records {
-            let Some(head) = record["final_head"]
-                .as_str()
-                .filter(|head| heads.contains_key(*head))
-            else {
-                continue;
-            };
-            if record["review"]["verdict"] == "ACCEPT" && record["review"]["head"] == head {
-                matched
-                    .entry(head)
-                    .and_modify(|row| *row = None)
-                    .or_insert(Some(record));
-            }
-        }
-        for (head, record) in matched {
-            let Some(record) = record else { continue };
-            let at = heads[head];
-            let dimensions = dimensions(record);
-            if let Some(seconds) = runs::seconds(&record["started"])
-                .and_then(|start| at.checked_sub(start))
-                .filter(|n| *n >= 0)
-            {
-                self.duration
-                    .add(dimensions.clone(), point(at, seconds as f64));
-                note(&mut self.duration.through, at);
-            }
-            if let Some(rounds) = record["review_rounds"].as_u64() {
-                self.rounds.add(dimensions, point(at, rounds as f64));
-                note(&mut self.rounds.through, at);
-            }
-        }
+        cohort
     }
 
     /// Keep only the cohort covered by a captured hour and sum measured usage by recorded model.
@@ -366,7 +330,7 @@ pub(crate) fn read(
                 project: env.get("PLANGRAPH_THROUGHPUT_PROJECT").cloned(),
                 ..Dimensions::default()
             }),
-            scrub,
+            &scrub,
         );
         if let Some(reason) = page_sources::hourly_empty_reason(&tx, repo) {
             charts.explain_empty(reason);
@@ -381,15 +345,49 @@ pub(crate) fn read(
             return charts;
         }
     };
-    if !heads.is_empty() {
-        match Inputs::for_heads(env, &heads.keys().map(String::as_str).collect()) {
-            Ok(inputs) => charts.writers(&heads, inputs.writers(), dimensions),
-            Err(_) => {
+    let scope = || {
+        scrub(Dimensions {
+            project: env.get("PLANGRAPH_THROUGHPUT_PROJECT").cloned(),
+            ..Dimensions::default()
+        })
+    };
+    let records = Inputs::for_heads(env, &heads.heads.keys().map(String::as_str).collect());
+    let join_unreadable = records.is_err() && !charts.tokens.series.is_empty();
+    let inputs = match records {
+        Ok(inputs) => {
+            charts.writers(&heads, inputs.records.values(), dimensions);
+            inputs
+        }
+        Err(_) => {
+            if !heads.heads.is_empty() {
                 charts.duration.missing =
                     "Spawner run records are unavailable or their roots are not configured.";
-                charts.rounds.missing = charts.duration.missing;
+                charts.review_gaps(heads.parts.keys().copied());
             }
+            Inputs::default()
         }
+    };
+    if join_unreadable {
+        charts.session_gap(
+            "Harness usage is unavailable because the matching spawner runs could not be read.",
+        );
+    } else if let Ok(sessions) = inputs.sessions(home) {
+        let native_heads = inputs
+            .writers()
+            .filter_map(|run| {
+                run["final_head"].as_str().filter(|head| {
+                    run["review"]["head"] == *head && run["review"]["verdict"] == "ACCEPT"
+                })
+            })
+            .collect();
+        charts.harness_sessions(
+            &heads,
+            sessions,
+            *window.start()..=*window.end(),
+            scope(),
+            &native_heads,
+            scrub,
+        );
     }
     charts
 }

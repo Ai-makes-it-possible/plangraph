@@ -5,8 +5,8 @@ use crate::agent_view_processes::Running;
 use crate::agent_view_projection::project;
 use crate::agent_view_signs::{limit_of, mark, newer, record_age};
 use crate::agent_view_waits::{relate, Relation};
+use pg_worker_core::resource_history::harness::session_tag as tag;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     fs, io,
@@ -268,6 +268,10 @@ impl<'a> Inventory<'a> {
     fn fill(&mut self, at: usize, process: Running) {
         let mut row = self.agents[at].take();
         row["folder"] = json!(process.folder);
+        if row["role"].is_null() && process.writer {
+            row["role"] = json!("implement");
+            row["writer"] = json!(true);
+        }
         newer(
             &mut row,
             process.sign.map(|sign| (self.now - sign).max(0.0)),
@@ -288,6 +292,7 @@ impl<'a> Inventory<'a> {
         let id = id.map(|(pid, start)| tag(&format!("{pid}-{start}")));
         let source = json!({"id":id,"name":process.name,"model":process.model,"item":process.item,
             "state":"running","age_s":age,"started_by":by,"folder":process.folder,
+            "role":process.writer.then_some("implement"),"writer":process.writer,
             "sign_s":process.sign.map(|sign| (self.now - sign).max(0.0))});
         let row = project(&source, self.host, Some(process.program), None);
         self.agents.push(row);
@@ -323,11 +328,6 @@ impl<'a> Inventory<'a> {
             }
         }
     }
-}
-/// A short stable form of an id, which tells two agents of one name apart. A run id itself
-/// would be masked as a secret.
-fn tag(id: &str) -> String {
-    format!("{:x}", Sha256::digest(id.as_bytes()))[..16].to_owned()
 }
 /// The name of the folder that holds `path`: for a job, its id.
 fn folder(path: &Path) -> Option<&str> {

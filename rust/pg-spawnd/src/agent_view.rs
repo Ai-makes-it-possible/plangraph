@@ -65,7 +65,7 @@ pub(super) fn stamp(seconds: f64) -> Result<String, String> {
 /// private-word list and the secret redactor, so an older file never bypasses either.
 fn publish(home: &Path, words: &Path, out: &mut dyn Write) -> Result<(), String> {
     let stored =
-        read(&home.join(".local/state/plangraph/agents-view.json")).map_err(|e| e.to_string())?;
+        read(&home.join(resource_history::harness::INVENTORY)).map_err(|e| e.to_string())?;
     if !stored["hosts"].is_array() {
         return Err("stored inventory has no hosts array".into());
     }
@@ -134,6 +134,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     let me = Computer::read(&config, host);
     // The measurement runs while the rows are collected, here and on the other hosts.
     let measurement = super::agent_view_measure::start(&state);
+    let sessions = super::agent_view_harness::start(&home, &state, now as i64);
     let running = super::agent_view_processes::running(&home);
     let mut hosts = vec![inventory::local(
         &home,
@@ -154,6 +155,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         });
         let (numbers, drive, late) = measurement.finish();
         super::agent_view_measure::enter(&mut hosts[0], numbers, drive, late);
+        hosts[0]["harness_sessions"] = sessions();
         hosts[0]["last_contact_at"] = json!(stamp(clock()?)?);
         others
             .join()
@@ -166,7 +168,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         entry["collected_at"] = json!(started);
     }
     let words = scrub_words(&home);
-    let stored = home.join(".local/state/plangraph/agents-view.json");
+    let stored = home.join(resource_history::harness::INVENTORY);
     let mut data = json!({"generated_at":started,"hosts":hosts});
     super::agent_view_projection::mask_words(&mut data, &words);
     let frame = seen

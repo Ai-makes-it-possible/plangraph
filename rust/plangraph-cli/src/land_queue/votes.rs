@@ -64,6 +64,12 @@ fn review(record: &Value) -> Option<Review> {
     })
 }
 
+/// The exact head of a witness that returned a usable review result.
+pub(crate) fn decided_head(record: &Value) -> Option<&str> {
+    review(record).filter(|seat| seat.decided)?;
+    record["head_sha"].as_str().filter(|head| !head.is_empty())
+}
+
 /// Read every run record once. A missing or unlistable run folder is an unreadable source.
 pub(crate) fn read(home: &Path) -> Result<Records, String> {
     let root = home.join(".local/state/plangraph/runs");
