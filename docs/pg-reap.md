@@ -239,6 +239,7 @@ On each Linux host, set `PLANGRAPH_HAND_WRITER_ROOTS` to a colon-separated list
 of canonical absolute directories in the user configuration file
 `plangraph/hand-writer-reaper.env`. Each root contains the writer clones as
 immediate children. With the setting absent, the scheduled pass has no candidates.
+An unreadable or malformed settings file stops the cleanup pass and reports the fault.
 See [the environment example](../deploy/systemd/hand-writer-reaper.env.example).
 The timer runs `pg-worktree-sweep --reap-hand-writers` before the worktree
 approval report. Unavailable hand-writer safety evidence fails this pre-start
@@ -246,11 +247,18 @@ command and stops the approval report for that timer run. The pass uses GitHub
 authentication for each clone's origin and the shared observable Linux process
 inventory for local evidence. A usable inventory includes at least one working
 directory and complete evidence for the cleanup account's live processes.
-Readable references from other accounts still protect output. The output
-moves atomically into private checkout-local recovery state before the final
-process read. A reference restores the old name when it is available. If a
-new build has already taken that name, the pass keeps both and reports where
-the earlier output was parked.
+The pass tolerates unreadable fields from recognized `(sd-pam)`, SSH session,
+and `ssh-agent` helpers. Other unreadable tasks of the account block cleanup
+with their PID and name. Readable references from every account protect output.
+The output moves atomically into private checkout-local recovery state before the
+pass rechecks the whole checkout, including the parked output. A live reference
+or incomplete process read restores intact output when the old name is free.
+If that name is occupied, the pass keeps the parked directory and reports its
+location. The receipt records the start of deletion before contents are
+unlinked. Recovery can finish a partial deletion or leave the output parked.
+Links inside an approved tree are unlinked in place. A symlink at the output
+directory or on the way to it, a mount boundary, or foreign ownership keeps the
+output.
 
 Hand-writer cleanup starts in report-only mode for both the scheduled reaper
 the host-sync cache pass and the disk-pressure hygiene pass.

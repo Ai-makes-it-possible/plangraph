@@ -16,7 +16,9 @@ use proof::{CloneProof, UnfinishedPull};
 use std::{
     env,
     ffi::OsString,
-    fs, io,
+    fs,
+    io::{self, Read as _},
+    os::unix::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -28,11 +30,8 @@ pub(crate) fn hand_writer_environment(
     home: &Path,
 ) -> io::Result<impl Fn(&str) -> Option<OsString>> {
     let file = home.join(".config/plangraph/hand-writer-reaper.env");
-    let settings = match fs::read_to_string(file) {
-        Ok(text) => crate::remote_steps::parse_env_file(&text).map_err(io::Error::other)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-        Err(error) => return Err(unavailable("hand-writer settings unavailable", error)),
-    };
+    let settings = read_settings(&file)
+        .map_err(|error| unavailable("hand-writer settings unavailable", error))?;
     Ok(move |key: &str| {
         env::var_os(key).or_else(|| {
             settings
@@ -44,20 +43,43 @@ pub(crate) fn hand_writer_environment(
     })
 }
 
+/// Treat only an absent file as empty and reject non-regular inputs without blocking.
+fn read_settings(path: &Path) -> io::Result<Vec<(String, String)>> {
+    let mut file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return match path.symlink_metadata() {
+                Err(missing) if missing.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+                Err(other) => Err(other),
+                Ok(_) => Err(error),
+            };
+        }
+        Err(error) => return Err(error),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other(
+            "expected a regular hand-writer settings file",
+        ));
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    crate::remote_steps::parse_env_file(&text).map_err(io::Error::other)
+}
+
 /// Parse the configured root list for both cleanup and manual writer builds.
 pub(crate) fn hand_writer_roots_with(lookup: &dyn Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
     crate::work_disks::configured_list(lookup(ROOTS_ENV).as_deref()).unwrap_or_default()
 }
 
 /// Read the same site root list for maintenance and disk-pressure passes.
-pub fn hand_writer_roots() -> Vec<PathBuf> {
-    if env::var_os(ROOTS_ENV).is_some() {
-        return hand_writer_roots_with(&|key| env::var_os(key));
-    }
-    env::var_os("HOME")
-        .and_then(|home| hand_writer_environment(Path::new(&home)).ok())
-        .map(|lookup| hand_writer_roots_with(&lookup))
-        .unwrap_or_default()
+pub fn hand_writer_roots() -> io::Result<Vec<PathBuf>> {
+    let home = env::var_os("HOME").ok_or_else(|| io::Error::other("HOME unset"))?;
+    let lookup = hand_writer_environment(Path::new(&home))?;
+    Ok(hand_writer_roots_with(&lookup))
 }
 
 /// Apply the writer-root exclusion to other cleanup providers and whole-checkout sweeps.
@@ -85,7 +107,7 @@ pub fn hand_writer_apply() -> bool {
 
 /// Inspect configured roots and report or apply the authorized removals.
 pub fn reap_hand_writers(mode: Mode) -> io::Result<Report> {
-    let roots = hand_writer_roots();
+    let roots = hand_writer_roots()?;
     let dry_run = !hand_writer_apply();
     if roots.is_empty() {
         return Ok(Report {
@@ -93,7 +115,7 @@ pub fn reap_hand_writers(mode: Mode) -> io::Result<Report> {
             ..Report::default()
         });
     }
-    match with_cleanup(Duration::from_secs(600), |cleanup, report| {
+    match with_cleanup(Duration::from_secs(600), &roots, |cleanup, report| {
         cleanup.hand_writers(&roots, mode, &sweep_facts::origin_branch_pulls, report);
         if let Err(error) =
             AutomaticDetails::persist(report, cleanup.state, "hand-writer-reap.json")

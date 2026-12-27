@@ -64,10 +64,10 @@ fn checkout_target_paths(checkout: &Path) -> impl Iterator<Item = (&'static str,
 /// Serialize concurrent sweeps and load the site's existing pin, run and unit evidence.
 pub(crate) fn with_cleanup(
     budget: Duration,
+    roots: &[PathBuf],
     inspect: impl FnOnce(&Cleanup<'_>, &mut Report),
 ) -> io::Result<Report> {
-    let roots = hand_writer_roots();
-    let in_use = |path: &Path, end| process_use(path, end, overlaps_hand_writer_root(path, &roots));
+    let in_use = |path: &Path, end| process_use(path, end, overlaps_hand_writer_root(path, roots));
     with_cleanup_using(budget, &in_use, inspect)
 }
 
@@ -76,9 +76,7 @@ fn process_use(path: &Path, end: Instant, hand_writer: bool) -> io::Result<bool>
     let inventory = disk_runtime::hygiene_references(end)?;
     if hand_writer {
         return match inventory.hand_writer_blocking_reason(path, Path::new(""), &[]) {
-            Some("process_inventory_unreadable") => {
-                Err(io::Error::other("process_inventory_unreadable"))
-            }
+            Some("process_inventory_unreadable") => Err(inventory.hand_writer_inventory_error()),
             reason => Ok(reason.is_some()),
         };
     }
@@ -275,7 +273,8 @@ impl Cleanup<'_> {
                 if !crate::private_targets::has_cache_tag(path) {
                     return Err(io::Error::other("Cargo cache marker changed"));
                 }
-                authorize()
+                authorize()?;
+                Ok(Vec::new())
             },
             report,
         )?;
@@ -299,7 +298,7 @@ impl Cleanup<'_> {
         meta: &fs::Metadata,
         bytes: u64,
         (apply, rule, output): (bool, &str, Option<&Path>),
-        confirm: impl FnOnce() -> io::Result<()>,
+        confirm: impl FnOnce() -> io::Result<Vec<crate::cargo_cache::CacheLease>>,
         report: &mut Report,
     ) -> io::Result<bool> {
         let identity = crate::main_target::file_identity(meta);
@@ -315,7 +314,7 @@ impl Cleanup<'_> {
             if original == path {
                 self.check_use(path)?;
             }
-            confirm()?;
+            let leases = confirm()?;
             if apply {
                 self.refresh_ownership(repo)?;
             }
@@ -329,14 +328,20 @@ impl Cleanup<'_> {
                     rule,
                     Some(self.end),
                     || {
-                        crate::hand_writer_output::reclaim(
-                            repo,
-                            original,
-                            identity,
-                            original != path,
-                            Some(self.end),
-                            || Ok(()),
-                            |parked| self.check_use(parked),
+                        disk_runtime::with_cleanup_fds(
+                            leases.iter().map(crate::cargo_cache::CacheLease::file),
+                            || {
+                                crate::hand_writer_output::reclaim(
+                                    repo,
+                                    original,
+                                    identity,
+                                    original != path,
+                                    Some(self.end),
+                                    || Ok(()),
+                                    // The checkout also contains the parked output.
+                                    |_| self.check_use(repo),
+                                )
+                            },
                         )
                     },
                 )?;
@@ -350,6 +355,7 @@ impl Cleanup<'_> {
             true
         } else {
             let mut proof = Ok(());
+            let mut leases = Vec::new();
             let removed = cargo_pool_trim::remove_guarded_if(
                 root,
                 path,
@@ -362,7 +368,7 @@ impl Cleanup<'_> {
                         }
                         check_identity()?;
                         self.check_use(path)?;
-                        confirm()?;
+                        leases = confirm()?;
                         if apply {
                             self.refresh_ownership(path)?;
                         }
@@ -405,7 +411,7 @@ fn target_lease(path: &Path, required: bool) -> io::Result<Option<cargo_cache::C
 }
 
 /// Honor the substring protection on both lookup paths and the contents of a removal tree.
-fn reject_protected(path: &Path) -> io::Result<()> {
+pub(crate) fn reject_protected(path: &Path) -> io::Result<()> {
     if cleanup_policy::Policy::contains_reserved_project_name(&path.to_string_lossy()) {
         return Err(cleanup_policy::protected());
     }

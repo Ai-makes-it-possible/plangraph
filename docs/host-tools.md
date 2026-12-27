@@ -145,6 +145,9 @@ process name in `unreadable_processes`, with the total in
 `unreadable_process_count`. The service rechecks process evidence, leases, pins
 and run ownership at removal. Kernel threads and exited tasks have no live
 references.
+Hand-writer cleanup reports the PID and name of an unreadable process that
+blocks its account-wide check. It accepts missing fields from recognized
+session helpers and still uses any readable references they supply.
 
 Host-sync installs `pg-process-cwds` with the other user binaries. Its
 `--hygiene-references` reply preserves absolute paths as byte arrays in the
@@ -855,6 +858,8 @@ and verifies the environment of any active service it restarts.
 An assignment in an environment file that a shipped unit reads, including
 `hand-writer-reaper.env` for `pg-disk-hygiene.service` and
 `pg-spawnd-serve.service`, overrides the profile default.
+An unreadable or malformed hand-writer settings file stops maintenance whose
+writer-root exclusions depend on it.
 
 A line the operator wrote in `plangraph.env` wins over the profile: the generated
 block leaves out its key, so no key stands twice. Before the installer replaces

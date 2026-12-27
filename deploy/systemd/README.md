@@ -258,6 +258,8 @@ eligible paths. The complete receipt is written to `host-sync-reap.json`
 under the host's spawner state directory. The release log's `report_only`
 and the receipt's `dry_run` describe the hand-writer gate. Run-cache
 removals can appear alongside hand-writer proposals.
+An unreadable or malformed hand-writer settings file stops this cache pass
+and reports the settings fault.
 See [scheduled hand-writer cleanup](../../docs/pg-reap.md#scheduled-hand-writer-cleanup).
 A remaining refusal reports the fresh measurements, reclaimed paths and
 bytes, and why candidate targets were retained, including an error when the

@@ -57,10 +57,17 @@ fn built(fixture: &Fixture, name: &str) -> (PathBuf, [PathBuf; 2]) {
     (clone, [target, modules])
 }
 
+/// Remove ignored npm links while preserving the checkout and the external referent.
 #[test]
 fn hand_writer_idle_build_output_goes_and_the_clone_stays() {
     let fixture = Fixture::new();
     let (clone, outputs) = built(&fixture, "open");
+    let bin = outputs[1].join(".bin");
+    fs::create_dir(&bin).unwrap();
+    let outside = fixture.tmp.path().join("outside");
+    fs::write(&outside, "outside").unwrap();
+    std::os::unix::fs::symlink("../package/index.js", bin.join("npm-tool")).unwrap();
+    std::os::unix::fs::symlink(&outside, bin.join("external-tool")).unwrap();
     fs::create_dir(clone.join("__pycache__")).unwrap();
     fs::write(clone.join("__pycache__/a.pyc"), "ignored").unwrap();
 
@@ -69,8 +76,30 @@ fn hand_writer_idle_build_output_goes_and_the_clone_stays() {
         assert!(!output.exists(), "{output:?}: {report:?}");
     }
     assert!(clone.join("source").exists() && clone.join("__pycache__/a.pyc").exists());
+    assert_eq!(fs::read_to_string(outside).unwrap(), "outside");
     kept(&report, &clone, "open PR");
     assert_eq!(report.actions.len(), 2, "{report:?}");
+}
+
+/// Detect a producer that takes its cwd in the clone after the final pre-rename scan.
+#[test]
+fn hand_writer_idle_restores_output_for_a_late_checkout_user() {
+    let fixture = Fixture::new();
+    let (clone, [target, _]) = built(&fixture, "open");
+    let busy = std::cell::Cell::new(false);
+    let report = pass_after(&fixture, 3 * HOUR, &|path, _| {
+        let active = busy.get();
+        if path == clone && target.exists() {
+            busy.set(true);
+            // The first two checkout probes precede the rename of the first output.
+            return Ok(false);
+        }
+        Ok(active && clone.starts_with(path))
+    });
+    assert!(target.join("CACHEDIR.TAG").is_file(), "{report:?}");
+    assert!(crate::hand_writer_output::pending(&clone)
+        .unwrap()
+        .is_none());
 }
 
 #[test]
@@ -164,16 +193,24 @@ fn hand_writer_idle_age_is_shorter_while_the_disk_is_held() {
     assert!(outputs.iter().all(|output| !output.exists()), "{report:?}");
 }
 
+/// Remove a finished clone after two days, including an external symlink in its tracked files.
 #[test]
 fn hand_writer_idle_clone_itself_waits_two_days() {
     let fixture = Fixture::new();
     let (clone, outputs) = built(&fixture, "merged");
+    let outside = fixture.tmp.path().join("outside");
+    fs::write(&outside, "outside").unwrap();
+    std::os::unix::fs::symlink(&outside, clone.join("tracked-link")).unwrap();
+    git(&clone, &["add", "tracked-link"]);
+    git(&clone, &["commit", "-m", "Keep a tracked link"]);
+    git(&clone, &["push", "origin", "HEAD"]);
     let report = pass_after(&fixture, 47 * HOUR, &|_, _| Ok(false));
     assert!(outputs.iter().all(|output| !output.exists()), "{report:?}");
     assert!(clone.exists(), "{report:?}");
     kept(&report, &clone, "changed too recently");
     let report = pass_after(&fixture, 49 * HOUR, &|_, _| Ok(false));
     assert!(!clone.exists(), "{report:?}");
+    assert_eq!(fs::read_to_string(outside).unwrap(), "outside");
 }
 
 #[test]

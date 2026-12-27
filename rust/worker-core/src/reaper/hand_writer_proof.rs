@@ -307,7 +307,6 @@ impl<'a> CloneProof<'a> {
             return Err(io::Error::other("nested Git repository retained"));
         }
         super::idle::require_drive_size(crate::disk_runtime::disk_space(self.clone))?;
-        let _leases = checkout_leases(std::iter::once(self.clone))?;
         cleanup.remove(
             self.root,
             parked,
@@ -319,7 +318,10 @@ impl<'a> CloneProof<'a> {
                 "hand-writer-output-recovery",
                 Some(original),
             ),
-            || self.unchanged(),
+            || {
+                self.unchanged()?;
+                checkout_leases(std::iter::once(self.clone))
+            },
             report,
         )?;
         Ok(())
@@ -394,7 +396,6 @@ impl<'a> CloneProof<'a> {
             Some(_) => "finished-cargo-target",
             None => "finished-hand-writer-clone",
         };
-        let mut leases = Vec::new();
         let mut nested_fault = None;
         let result = cleanup.remove(
             self.root,
@@ -434,17 +435,17 @@ impl<'a> CloneProof<'a> {
                 cleanup.check_use(scope)?;
                 // A scan before acquisition sees producers' descriptors without
                 // mistaking this reaper's own cache locks for producer references.
-                leases = checkout_leases(
+                let leases = checkout_leases(
                     std::iter::once(self.clone).chain(refreshed.iter().map(PathBuf::as_path)),
                 )?;
                 // A build that wrote since the first look keeps what it wrote.
                 cleanup.directory_metadata(self.root, self.clone)?;
                 let newest = newest_change(cleanup, self.clone)?;
-                require_age(cleanup, self.clone, output, newest, self.pass.now)
+                require_age(cleanup, self.clone, output, newest, self.pass.now)?;
+                Ok(leases)
             },
             report,
         );
-        drop(leases);
         if let Some((repo, error)) = nested_fault {
             keep(report, &repo, error);
         }

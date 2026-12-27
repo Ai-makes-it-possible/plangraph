@@ -28,7 +28,12 @@ pub(super) fn observable_owner(pid: &Path) -> Option<u32> {
 }
 
 /// Record the PID and the kernel's short process name, if either name source is readable.
-pub(super) fn record_unreadable(pid: &Path, name: Option<String>, row: &mut HygieneInventory) {
+pub(super) fn record_unreadable(
+    pid: &Path,
+    name: Option<String>,
+    blocks: bool,
+    row: &mut HygieneInventory,
+) {
     if let Some(id) = pid.file_name().and_then(OsStr::to_str) {
         let name = name.or_else(|| {
             let stat = fs::read_to_string(pid.join("stat")).ok()?;
@@ -45,6 +50,9 @@ pub(super) fn record_unreadable(pid: &Path, name: Option<String>, row: &mut Hygi
                     .collect()
             },
         );
+        if blocks {
+            row.blocking_processes.insert(id.to_owned());
+        }
         row.unreadable_processes.insert(id.to_owned(), name);
     }
 }

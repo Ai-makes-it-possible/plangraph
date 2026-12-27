@@ -110,6 +110,54 @@ fn next_pass_recovers_an_interrupted_rename() {
     assert!(pending(&clone).unwrap().is_none());
 }
 
+/// A stopped deletion leaves a partial result that cannot be put back into service.
+#[test]
+fn recovery_never_restores_output_after_an_unlink() {
+    let (_temp, clone, target, id) = fixture();
+    fs::remove_file(target.join("nested/artifact")).unwrap();
+    fs::create_dir(target.join("second")).unwrap();
+    let mut entries = fs::read_dir(&target)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name());
+    let first = entries.next().unwrap();
+    let second = entries.next().unwrap();
+    drop(entries);
+    // A protected entry becomes visible only after the rename, in the second directory.
+    let refused = reclaim(
+        &clone,
+        &target,
+        id,
+        false,
+        None,
+        || Ok(()),
+        |parked| fs::write(parked.join(&second).join("basic-analysis"), "keep"),
+    )
+    .unwrap_err();
+    assert!(
+        refused.to_string().contains("protected project"),
+        "{refused}"
+    );
+    let (_, parked) = pending(&clone).unwrap().unwrap();
+    let receipt = state_path(&clone).join(RECORD);
+    let record: Record = serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
+    assert_eq!(record.deleting, Some(true));
+    assert!(!parked.join(first).exists());
+    let result = reclaim(
+        &clone,
+        &target,
+        id,
+        true,
+        None,
+        || Ok(()),
+        |_| Err(io::Error::other("clone in use")),
+    );
+    assert!(result.is_err());
+    assert!(!target.exists());
+    fs::remove_file(parked.join(second).join("basic-analysis")).unwrap();
+    reclaim(&clone, &target, id, true, None, || Ok(()), |_| Ok(())).unwrap();
+    assert!(!parked.exists());
+}
+
 /// If the original name was taken again, keep both separate outputs.
 #[test]
 fn occupied_original_preserves_both_on_restore() {
@@ -150,9 +198,9 @@ fn post_rename_inventory_ignores_only_the_pinned_descriptor() {
         || Ok(()),
         |parked| {
             let inventory = || hygiene_cleanup_references(Instant::now() + Duration::from_secs(5));
-            assert!(!inventory()?.blocks(parked));
+            assert!(!inventory()?.blocks(&clone));
             let other = File::open(parked)?;
-            assert!(inventory()?.blocks(parked));
+            assert!(inventory()?.blocks(&clone));
             drop(other);
             Ok(())
         },

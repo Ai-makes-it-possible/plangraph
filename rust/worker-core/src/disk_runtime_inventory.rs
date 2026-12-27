@@ -3,10 +3,10 @@ use super::*;
 use crate::disk_hygiene::{invalid_inventory, HygieneInventory};
 use crate::private_targets::process_cargo_path;
 use std::{
-    cell::Cell,
+    cell::RefCell,
     ffi::OsStr,
     os::{
-        fd::{AsRawFd as _, RawFd},
+        fd::{AsRawFd, RawFd},
         unix::ffi::OsStrExt,
     },
     time::{Duration, Instant},
@@ -21,36 +21,44 @@ use paths::{foreign_mounts, insert_link};
 mod observable;
 use observable::{observable_owner, observe, record_unreadable, scan_maps};
 
-// The optional helper inherits the exact pinned directory descriptor number of its parent.
+// The optional helper receives the exact descriptor numbers held by its parent.
 const CLEANUP_FD_ENV: &str = "PG_HYGIENE_PARENT_FD";
 thread_local! {
-    static CLEANUP_FD: Cell<Option<RawFd>> = const { Cell::new(None) };
+    static CLEANUP_FDS: RefCell<Vec<RawFd>> = const { RefCell::new(Vec::new()) };
 }
 
-struct IgnoredFd {
+struct IgnoredFds {
     pid: String,
-    number: String,
+    numbers: Vec<String>,
 }
 
-impl IgnoredFd {
-    /// Identify one descriptor by its owning process and descriptor number.
-    fn new(pid: u32, number: RawFd) -> Self {
+impl IgnoredFds {
+    /// Identify cleanup descriptors by their owner PID and their exact numbers.
+    fn new(pid: u32, numbers: &[RawFd]) -> Self {
         Self {
             pid: pid.to_string(),
-            number: number.to_string(),
+            numbers: numbers.iter().map(ToString::to_string).collect(),
         }
     }
 }
 
-/// Keep the cleaner's held directory out of its own process scan while its fd cannot be reused.
-pub(crate) fn with_cleanup_fd<T>(file: &fs::File, scan: impl FnOnce() -> T) -> T {
-    struct Restore(Option<RawFd>);
+/// Omit only the cleaner's held directories and locks for the duration of a nested scan.
+pub(crate) fn with_cleanup_fds<'a, T>(
+    files: impl IntoIterator<Item = &'a fs::File>,
+    scan: impl FnOnce() -> T,
+) -> T {
+    struct Restore(usize);
     impl Drop for Restore {
+        /// Remove the descriptors added by this scope.
         fn drop(&mut self) {
-            CLEANUP_FD.set(self.0);
+            CLEANUP_FDS.with_borrow_mut(|fds| fds.truncate(self.0));
         }
     }
-    let _restore = Restore(CLEANUP_FD.replace(Some(file.as_raw_fd())));
+    let _restore = CLEANUP_FDS.with_borrow_mut(|fds| {
+        let restore = Restore(fds.len());
+        fds.extend(files.into_iter().map(AsRawFd::as_raw_fd));
+        restore
+    });
     scan()
 }
 
@@ -86,11 +94,15 @@ pub fn hygiene_cleanup_references_from(
 
 /// Emit the same observable inventory in the unprivileged helper.
 pub fn hygiene_references_direct() -> io::Result<HygieneInventory> {
-    let parent_fd = std::env::var(CLEANUP_FD_ENV)
-        .ok()
-        .and_then(|value| value.parse().ok());
+    let parent_fds = std::env::var(CLEANUP_FD_ENV).ok().and_then(|value| {
+        value
+            .split(',')
+            .map(str::parse)
+            .collect::<Result<Vec<_>, _>>()
+            .ok()
+    });
     // SAFETY: getppid takes no arguments.
-    let ignored = parent_fd.map(|fd| IgnoredFd::new(unsafe { libc::getppid() } as u32, fd));
+    let ignored = parent_fds.map(|fds| IgnoredFds::new(unsafe { libc::getppid() } as u32, &fds));
     scan_processes(
         Path::new("/proc"),
         Instant::now() + Duration::from_secs(30),
@@ -104,9 +116,12 @@ pub fn read_hygiene_processes(reader: &Path, deadline: Instant) -> io::Result<Hy
     command
         .arg("--hygiene-references")
         .env_remove(CLEANUP_FD_ENV);
-    if let Some(fd) = CLEANUP_FD.get() {
-        command.env(CLEANUP_FD_ENV, fd.to_string());
-    }
+    CLEANUP_FDS.with_borrow(|fds| {
+        if !fds.is_empty() {
+            let numbers: Vec<_> = fds.iter().map(ToString::to_string).collect();
+            command.env(CLEANUP_FD_ENV, numbers.join(","));
+        }
+    });
     let output =
         crate::host_command::capture_before(&mut command, Duration::from_secs(30), Some(deadline))?;
     if !output.status.success() {
@@ -199,9 +214,29 @@ pub(crate) fn process_stat(pid: &Path) -> io::Result<Option<ProcStat>> {
     }))
 }
 
-/// Identify the live userspace process, ignoring kernel threads and exited tasks.
-fn start_time(pid: &Path) -> io::Result<Option<u64>> {
-    Ok(process_stat(pid)?.map(|stat| stat.started))
+/// Identify session helpers from visible proc names, owners and parent relationships.
+fn session_helper(pid: &Path, name: Option<&str>, stat: Option<ProcStat>, uid: u32) -> bool {
+    let name = name.map(str::trim);
+    if name == Some("ssh-agent") {
+        return stat.is_some();
+    }
+    let parent = match (name, stat) {
+        (Some("(sd-pam)" | "sshd" | "sshd-session"), Some(stat)) if stat.parent != 0 => {
+            pid.with_file_name(stat.parent.to_string())
+        }
+        _ => return false,
+    };
+    let parent_name = fs::read_to_string(parent.join("comm")).ok();
+    let parent_name = parent_name.as_deref().map(str::trim);
+    match name {
+        Some("(sd-pam)") => {
+            parent_name == Some("systemd") && observable_owner(&parent) == Some(uid)
+        }
+        _ => {
+            matches!(parent_name, Some("sshd" | "sshd-session"))
+                && observable_owner(&parent) == Some(0)
+        }
+    }
 }
 
 /// Collect readable evidence from each process independently within the caller's budget.
@@ -209,17 +244,15 @@ pub(super) fn scan_hygiene_processes(
     root: &Path,
     deadline: Instant,
 ) -> io::Result<HygieneInventory> {
-    let ignored = CLEANUP_FD
-        .get()
-        .map(|fd| IgnoredFd::new(std::process::id(), fd));
-    scan_processes(root, deadline, ignored.as_ref())
+    let ignored = CLEANUP_FDS.with_borrow(|fds| IgnoredFds::new(std::process::id(), fds));
+    scan_processes(root, deadline, Some(&ignored))
 }
 
 /// Inspect processes while ignoring only the designated descriptor held by the cleaner.
 fn scan_processes(
     root: &Path,
     deadline: Instant,
-    ignored: Option<&IgnoredFd>,
+    ignored: Option<&IgnoredFds>,
 ) -> io::Result<HygieneInventory> {
     let mut rows = HygieneInventory::default();
     for pid in process_dirs(root)? {
@@ -237,13 +270,13 @@ fn scan_processes(
 fn scan_pid(
     pid: &Path,
     deadline: Instant,
-    ignored: Option<&IgnoredFd>,
+    ignored: Option<&IgnoredFds>,
 ) -> io::Result<Option<HygieneInventory>> {
     let mut row = HygieneInventory::default();
     let unreadable = std::cell::Cell::new(false);
-    let start = match observe(start_time(pid), &unreadable)? {
+    let start = match observe(process_stat(pid), &unreadable)? {
         Some(None) => return Ok(None),
-        start => start.flatten(),
+        start => start.flatten().map(|stat| stat.started),
     };
     let name = observe(fs::read_to_string(pid.join("comm")), &unreadable)?;
     let scanned = (|| {
@@ -269,8 +302,12 @@ fn scan_pid(
                 remaining(deadline)?;
                 match fd {
                     Ok(fd)
-                        if ignored
-                            .is_some_and(|entry| fd.file_name() == OsStr::new(&entry.number)) => {}
+                        if ignored.is_some_and(|entry| {
+                            entry
+                                .numbers
+                                .iter()
+                                .any(|number| fd.file_name() == OsStr::new(number))
+                        }) => {}
                     Ok(fd) => link(&fd.path(), &mut row.open_paths)?,
                     Err(error) if vanished(&error) => continue,
                     Err(error) => {
@@ -298,20 +335,25 @@ fn scan_pid(
         Ok(())
     })();
     let owner = unreadable.get().then(|| observable_owner(pid)).flatten();
-    let after = observe(start_time(pid), &unreadable);
+    let after = observe(process_stat(pid), &unreadable);
     match (after, scanned) {
         (Ok(Some(None)), _) => Ok(None),
-        (Ok(Some(time)), _) if start.is_some() && time != start => Ok(None),
+        (Ok(Some(Some(ref stat))), _) if start.is_some_and(|time| time != stat.started) => Ok(None),
         (_, Err(error)) | (Err(error), _) => Err(error),
-        (Ok(_), Ok(())) => {
+        (Ok(after), Ok(())) => {
             row.building = name
                 .as_ref()
                 .is_some_and(|name| BUILD_TOOLS.contains(&name.trim()));
             if unreadable.get() {
-                record_unreadable(pid, name, &mut row);
                 // SAFETY: geteuid has no preconditions.
-                row.own_processes_complete =
-                    Some(owner.is_some_and(|owner| owner != unsafe { libc::geteuid() }));
+                let uid = unsafe { libc::geteuid() };
+                let foreign = owner.is_some_and(|owner| owner != uid);
+                let session = owner == Some(uid)
+                    && start.is_some()
+                    && session_helper(pid, name.as_deref(), after.flatten(), uid);
+                let blocks = !foreign && !session;
+                record_unreadable(pid, name, blocks, &mut row);
+                row.own_processes_complete = Some(!blocks);
             }
             Ok(Some(row))
         }

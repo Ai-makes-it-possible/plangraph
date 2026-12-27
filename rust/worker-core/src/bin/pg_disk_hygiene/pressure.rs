@@ -41,7 +41,7 @@ pub(super) fn tick() -> io::Result<()> {
         roots.into_iter().chain(env_roots),
         verified,
         work_mounts,
-        automatic_reap::hand_writer_roots(),
+        automatic_reap::hand_writer_roots()?,
         complete,
         disk_pressure::Limits::configured()?,
         request_cleanup,
@@ -332,12 +332,10 @@ mod stopped_tests {
         let during_stop = std::panic::catch_unwind(|| {
             tick();
             assert!(alarms().is_empty());
-            let save_old_start = |gap: bool| {
+            let save_old_start = |gap: u64| {
                 let mut row = snapshot();
-                if gap {
-                    let last = &mut row["stopped_builds"]["last_at"];
-                    *last = (last.as_u64().unwrap() - 60).into();
-                }
+                let last = &mut row["stopped_builds"]["last_at"];
+                *last = (last.as_u64().unwrap() - gap).into();
                 let since = row["stopped_builds"]["since"].as_object_mut().unwrap();
                 let start = since
                     .iter_mut()
@@ -347,10 +345,12 @@ mod stopped_tests {
                 *start = (start.as_u64().unwrap() - 11 * 60).into();
                 fs::write(&ledger, serde_json::to_vec(&row).unwrap()).unwrap();
             };
-            save_old_start(true);
+            save_old_start(120);
             tick();
             assert!(alarms().is_empty());
-            save_old_start(false);
+            save_old_start(60);
+            tick();
+            save_old_start(120);
             tick();
             tick();
             let queued = alarms();

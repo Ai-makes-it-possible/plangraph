@@ -63,7 +63,7 @@ fn execute(
         &home,
         &units,
         work_disks::configured_mounts(),
-        &pg_worker_core::automatic_reap::hand_writer_roots(),
+        &pg_worker_core::automatic_reap::hand_writer_roots()?,
         budget,
         started,
         disk_runtime::hygiene_cleanup_references,

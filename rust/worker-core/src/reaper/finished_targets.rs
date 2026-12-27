@@ -20,7 +20,8 @@ mod tests;
 
 /// Reclaim reproducible targets of verified inactive runs and opted-in hand-writer clones.
 pub fn reap_finished_targets() -> io::Result<Report> {
-    with_cleanup(Duration::from_secs(90), |cleanup, report| {
+    let roots = hand_writer_roots()?;
+    with_cleanup(Duration::from_secs(90), &roots, |cleanup, report| {
         let (builds, _) = crate::cargo_build_target::inventory();
         let mut primaries: Vec<_> = builds.into_iter().map(|build| build.primary).collect();
         match cargo_cache::shared_cache_roots() {
@@ -32,7 +33,7 @@ pub fn reap_finished_targets() -> io::Result<Report> {
         let managed: Vec<_> = crate::work_disks::configured_roots().collect();
         reap_run_targets(cleanup, &managed, &primaries, report);
         cleanup.hand_writers(
-            &hand_writer_roots(),
+            &roots,
             Mode::TargetsOnly,
             &sweep_facts::origin_branch_pulls,
             report,

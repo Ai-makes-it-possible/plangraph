@@ -154,10 +154,12 @@ and retries on the next tick. Only verified task identities receive signals.
 The sampler excludes its own process and ancestor builds from pause selection.
 Each tick also observes stopped Cargo and rustc processes owned by the worker
 account. An observed stop lasting more than ten minutes queues one host alarm
-through the same routing and attended inboxes. A gap beyond the timer's
-20-second cadence and one-second accuracy window restarts the observation
-clock. When the prolonged stop clears, the sampler writes one recovery line
-to the journal.
+through the same routing and attended inboxes. A gap longer than 81 seconds
+restarts the observation clock for unreported stops, allowing three missed
+20-second ticks plus the one-second accuracy window. A reported alarm stays
+active across gaps until a sample finds no stopped builds. The sampler then
+writes one recovery line to the journal.
+The pressure tick reports invalid hand-writer settings before requesting cleanup.
 The pressure CLI smoke test uses a disposable Cargo process and a local
 cleanup-command fixture to exercise hold, opt-in and opt-out through
 `pg-disk-hygiene --sample-pressure`.

@@ -20,6 +20,9 @@ pub struct HygieneInventory {
     /// Process IDs and names that the observable inventory could only partially inspect.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unreadable_processes: BTreeMap<String, String>,
+    /// Unreadable processes that prevent certifying the cleanup account's activity.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) blocking_processes: BTreeSet<String>,
     /// A reader that omits this field cannot certify all processes of the cleanup user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) own_processes_complete: Option<bool>,
@@ -40,6 +43,7 @@ impl Default for HygieneInventory {
             cargo_targets: BTreeSet::new(),
             building: false,
             unreadable_processes: BTreeMap::new(),
+            blocking_processes: BTreeSet::new(),
             own_processes_complete: Some(true),
         }
     }
@@ -57,6 +61,7 @@ impl HygieneInventory {
             .map(|(complete, next)| complete && next);
         self.unreadable_processes
             .append(&mut row.unreadable_processes);
+        self.blocking_processes.append(&mut row.blocking_processes);
     }
 
     /// Decode and validate the path inventory returned by a process reader.
@@ -117,6 +122,19 @@ impl HygieneInventory {
             (self.own_processes_complete != Some(true) || self.cwds.is_empty())
                 .then_some("process_inventory_unreadable")
         })
+    }
+
+    /// Report the first unreadable task that prevents hand-writer cleanup.
+    pub(crate) fn hand_writer_inventory_error(&self) -> io::Error {
+        let reason = "process_inventory_unreadable";
+        let Some(pid) = self.blocking_processes.first() else {
+            return io::Error::other(reason);
+        };
+        let name = self
+            .unreadable_processes
+            .get(pid)
+            .map_or("unknown", String::as_str);
+        io::Error::other(format!("{reason}: PID {pid} ({name})"))
     }
 
     pub(crate) fn blocking_reason(

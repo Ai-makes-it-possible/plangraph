@@ -296,7 +296,7 @@ mod artifact_walk {
                 _ => "probe_unavailable",
             })?;
             let kind = meta.file_type();
-            if hand_writer && kind.is_symlink() {
+            if hand_writer && path == root && kind.is_symlink() {
                 return Err("symlink");
             }
             if meta.dev() != dev

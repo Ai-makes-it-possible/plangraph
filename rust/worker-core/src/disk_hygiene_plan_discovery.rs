@@ -743,7 +743,7 @@ fn sweep_idle(
 pub struct FinalProof {
     pub(super) item: Candidate,
     uid: u32,
-    _lease: Option<ExclusiveLease>,
+    lease: Option<ExclusiveLease>,
     walk: ArtifactWalk,
 }
 
@@ -759,7 +759,7 @@ impl FinalProof {
         Ok(Self {
             item,
             uid,
-            _lease: lease,
+            lease,
             walk: ArtifactWalk::default(),
         })
     }
@@ -831,14 +831,19 @@ impl FinalProof {
                 end,
                 || {
                     crate::cleanup_policy::last_step(end, before_unlink, || {
-                        crate::hand_writer_output::reclaim(
-                            &self.item.scope,
-                            original,
-                            self.item.identity,
-                            self.item.hand_writer_original.is_some(),
-                            end,
-                            || Ok(()),
-                            check_parked,
+                        crate::disk_runtime::with_cleanup_fds(
+                            self.lease.iter().map(ExclusiveLease::file),
+                            || {
+                                crate::hand_writer_output::reclaim(
+                                    &self.item.scope,
+                                    original,
+                                    self.item.identity,
+                                    self.item.hand_writer_original.is_some(),
+                                    end,
+                                    || Ok(()),
+                                    check_parked,
+                                )
+                            },
                         )
                     })
                 },

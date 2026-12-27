@@ -29,6 +29,9 @@ const CONFINED: u64 = libc::RESOLVE_BENEATH | libc::RESOLVE_NO_SYMLINKS | libc::
 struct Record {
     original: PathBuf,
     identity: Identity,
+    // An older receipt cannot say whether any files were already removed.
+    #[serde(default)]
+    deleting: Option<bool>,
 }
 
 /// Locate the one possible parked output without walking arbitrary checkout directories.
@@ -88,6 +91,16 @@ fn load(git: &File) -> io::Result<Record> {
     Ok(record)
 }
 
+/// Persist the receipt before moving or mutating output.
+fn save(state: &File, record: &Record, end: Option<Instant>) -> io::Result<()> {
+    record_io::atomic_write_private_checked(
+        &descriptor_path(state).join(RECORD),
+        &serde_json::to_vec(record)?,
+        &|| in_time(end),
+    )?;
+    state.sync_all()
+}
+
 /// Rename under two held directory descriptors without replacing anything at the destination.
 fn rename(from: &File, source: &Path, to: &File, destination: &Path) -> io::Result<()> {
     let source = CString::new(source.as_os_str().as_bytes())?;
@@ -121,6 +134,7 @@ pub(crate) fn reclaim(
 ) -> io::Result<()> {
     before_rename()?;
     in_time(end)?;
+    crate::automatic_reap::reject_protected(original)?;
     let relative = relative_output(clone, original)?;
     let parent_name = relative
         .parent()
@@ -140,51 +154,57 @@ pub(crate) fn reclaim(
     }
     let state_path = state_path(clone);
     let state_fd_path = descriptor_path(&state);
-    let _lock = lockfile::lock_private(&state_fd_path.join(LOCK), Duration::ZERO)
+    let lock = lockfile::lock_private(&state_fd_path.join(LOCK), Duration::ZERO)
         .map_err(io::Error::other)?;
     let parent = directory_at(&checkout, parent_name)?;
     require_location(&parent, original.parent().unwrap())?;
     require_location(&state, &state_path)?;
     let parked = Path::new(PARKED);
-    let output = if recovery {
+    let (output, mut record) = if recovery {
         let record = load(&state)?;
         if record.original != relative || record.identity != id {
             return Err(io::Error::other("parked output receipt changed"));
         }
-        checked_directory(&state, parked, id)?
+        (checked_directory(&state, parked, id)?, record)
     } else {
         match state_fd_path.join(parked).symlink_metadata() {
             Ok(_) => return Err(io::Error::other("previous hand-writer output still parked")),
             Err(error) if error.kind() == io::ErrorKind::NotFound => (),
             Err(error) => return Err(error),
         }
-        record_io::atomic_write_private_checked(
-            &state_fd_path.join(RECORD),
-            &serde_json::to_vec(&Record {
-                original: relative.to_owned(),
-                identity: id,
-            })?,
-            &|| in_time(end),
-        )?;
+        let record = Record {
+            original: relative.to_owned(),
+            identity: id,
+            deleting: Some(false),
+        };
+        save(&state, &record, end)?;
         let output = checked_directory(&parent, leaf, id)?;
         require_location(&parent, original.parent().unwrap())?;
         require_location(&state, &state_path)?;
         in_time(end)?;
         rename(&parent, leaf, &state, parked)?;
-        output
+        (output, record)
     };
 
     let parked_path = state_path.join(parked);
     let eligible = (|| {
         require_location(&output, &parked_path)?;
-        crate::disk_runtime::with_cleanup_fd(&output, || check_processes(&parked_path))?;
+        crate::disk_runtime::with_cleanup_fds(
+            [&checkout, &git, &state, &parent, &output, lock.file()],
+            || check_processes(&parked_path),
+        )?;
         require_location(&parent, original.parent().unwrap())?;
         in_time(end)
     })();
     if let Err(reason) = eligible {
-        if recovery {
-            checked_directory(&state, parked, id)?;
+        if record.deleting != Some(false) {
+            return Err(io::Error::other(format!(
+                "{reason}; parked output retained: {}",
+                parked_path.display()
+            )));
         }
+        checked_directory(&state, parked, id)?;
+        require_location(&state, &state_path)?;
         if let Err(error) = require_location(&parent, original.parent().unwrap())
             .and_then(|()| rename(&state, parked, &parent, leaf))
         {
@@ -204,6 +224,10 @@ pub(crate) fn reclaim(
     // empty directory at the still-verified parked name.
     require_location(&output, &parked_path)?;
     crate::cargo_pool_trim::mount_guard(clone, &parked_path)?;
+    if record.deleting != Some(true) {
+        record.deleting = Some(true);
+        save(&state, &record, end)?;
+    }
     remove_contents(&output, end)?;
     checked_directory(&state, parked, id)?;
     unlink(&state, parked, libc::AT_REMOVEDIR)?;
@@ -280,6 +304,7 @@ fn remove_contents(dir: &File, end: Option<Instant>) -> io::Result<()> {
         in_time(end)?;
         let name = entry?.file_name();
         let name = Path::new(&name);
+        crate::automatic_reap::reject_protected(name)?;
         let node = open_at(
             dir.as_raw_fd(),
             name,
@@ -287,9 +312,9 @@ fn remove_contents(dir: &File, end: Option<Instant>) -> io::Result<()> {
             CONFINED,
         )?;
         let meta = node.metadata()?;
-        if !owned(&meta) || meta.is_symlink() {
+        if !owned(&meta) {
             return Err(io::Error::other(
-                "hand-writer output contains a symlink or another owner's file",
+                "hand-writer output contains another owner's file",
             ));
         }
         if meta.is_dir() {

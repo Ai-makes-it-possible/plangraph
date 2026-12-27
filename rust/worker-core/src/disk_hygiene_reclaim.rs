@@ -1,6 +1,6 @@
 //! The removal rounds of a pass, each removal behind a final proof and a fresh protection read.
 use super::{scan::Scan, *};
-use rows::{close_streams, keep, protected_rows, run_between, timed_out};
+use rows::{close_streams, hand_writer_reason, keep, protected_rows, run_between, timed_out};
 use std::collections::BTreeMap;
 #[path = "disk_hygiene_rows.rs"]
 mod rows;
@@ -258,10 +258,11 @@ pub fn reclaim_in_order(
                     // A reference to parked output calls for restoration at the rename boundary.
                     None
                 } else if item.hand_writer {
-                    inventory.hand_writer_blocking_reason(
-                        &item.scope,
+                    hand_writer_reason(
+                        &inventory,
+                        item,
                         Path::new(&lease),
-                        &item.nested,
+                        &mut report.summary.skipped,
                     )
                 } else {
                     inventory.blocking_reason(&item.scope, Path::new(&lease), &item.nested)
@@ -312,9 +313,13 @@ pub fn reclaim_in_order(
             };
             let before_unlink = || budget.before_unlink(end);
             let result = if item.hand_writer {
-                held.remove_hand_writer(apply, state, Some(end), allowed, before_unlink, |parked| {
+                held.remove_hand_writer(apply, state, Some(end), allowed, before_unlink, |_| {
                     let inventory = (checks.inventory)(end)?;
-                    match inventory.hand_writer_blocking_reason(parked, Path::new(""), &[]) {
+                    // Checking the whole checkout also covers its parked output.
+                    match inventory.hand_writer_blocking_reason(&item.scope, Path::new(""), &[]) {
+                        Some("process_inventory_unreadable") => {
+                            Err(inventory.hand_writer_inventory_error())
+                        }
                         Some(reason) => Err(io::Error::other(reason)),
                         None => Ok(()),
                     }

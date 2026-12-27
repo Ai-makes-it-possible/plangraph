@@ -48,11 +48,11 @@ impl Cleanup<'_> {
                     return Err(cleanup_policy::protected());
                 }
                 let meta = fs::symlink_metadata(&path).map_err(unreadable)?;
-                if hand_writer.is_some_and(|root| {
-                    meta.uid() != root.uid() || meta.dev() != root.dev() || meta.is_symlink()
-                }) {
+                if hand_writer
+                    .is_some_and(|root| meta.uid() != root.uid() || meta.dev() != root.dev())
+                {
                     return Err(io::Error::other(
-                        "cleanup tree contains a symlink, mount or another owner's file",
+                        "cleanup tree contains a mount or another owner's file",
                     ));
                 }
                 if meta.is_dir()

@@ -50,7 +50,7 @@ pub(super) fn hand_writer_targets(
                 continue;
             };
             let tree = entry.path();
-            if policy.protects_path(&tree) {
+            if automatic_reap::reject_protected(&tree).is_err() || policy.protects_path(&tree) {
                 report.keep_boundary(tree, "protected_project");
                 continue;
             }
@@ -153,6 +153,9 @@ pub(super) fn hand_writer_protection(item: &Candidate, end: Instant) -> Option<&
         return Some("unrecognized");
     }
     if let Some(original) = &item.hand_writer_original {
+        if automatic_reap::reject_protected(original).is_err() {
+            return Some("parked_output_protected");
+        }
         return match crate::cleanup_policy::Policy::load()
             .and_then(|policy| policy.check_until(original, Some(&item.scope), Some(end)))
         {

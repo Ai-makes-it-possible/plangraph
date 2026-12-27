@@ -245,3 +245,61 @@ fn hand_writer_inventory_requires_only_live_own_process_fields() {
     );
     fs::remove_dir_all(foreign).unwrap();
 }
+
+/// Unreadable session helpers leave other evidence usable, while builders and unknown tasks block.
+#[test]
+fn unreadable_session_helpers_allow_hand_writer_cleanup() {
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    let temp = tempfile::tempdir().unwrap();
+    let proc = temp.path().join("proc");
+    let task = |id: &str, name: &str, parent: u32, owner| {
+        let path = fixture_process(&proc, id, owner, temp.path());
+        fs::write(path.join("comm"), name).unwrap();
+        fs::write(
+            path.join("stat"),
+            format!("{id} ({name}) S {parent} {} 42\n", "0 ".repeat(17)),
+        )
+        .unwrap();
+        path
+    };
+    for (id, name, owner) in [("1", "systemd", uid), ("2", "sshd", 0)] {
+        let path = task(id, name, 0, owner);
+        for field in ["root", "exe"] {
+            symlink(temp.path(), path.join(field)).unwrap();
+        }
+        fs::write(path.join("maps"), "").unwrap();
+    }
+    for (id, name, parent) in [
+        ("3", "(sd-pam)", 1),
+        ("4", "sshd", 2),
+        ("5", "ssh-agent", 1),
+        ("6", "sshd-session", 2),
+    ] {
+        task(id, name, parent, uid);
+    }
+    let check = || scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(2)).unwrap();
+    let clone = temp.path().join("clone");
+    assert_eq!(
+        check().hand_writer_blocking_reason(&clone, Path::new(""), &[]),
+        None
+    );
+    for (name, parent) in [
+        ("cargo", 1),
+        ("unrecognized", 1),
+        ("(sd-pam)", 2),
+        ("sshd", 1),
+    ] {
+        let path = task("7", name, parent, uid);
+        let inventory = check();
+        assert_eq!(
+            inventory.hand_writer_blocking_reason(&clone, Path::new(""), &[]),
+            Some("process_inventory_unreadable"),
+        );
+        assert!(inventory
+            .hand_writer_inventory_error()
+            .to_string()
+            .contains(&format!("PID 7 ({name})")));
+        fs::remove_dir_all(path).unwrap();
+    }
+}

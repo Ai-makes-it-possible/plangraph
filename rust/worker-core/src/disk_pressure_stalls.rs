@@ -10,8 +10,8 @@ use std::{
 };
 
 const ALARM_AFTER: u64 = 10 * 60;
-// pg-disk-pressure.timer schedules a 20 s interval with 1 s accuracy.
-const SAMPLE_INTERVAL: u64 = 20 + 1;
+// Allow three missed 20 s timer ticks and the timer's 1 s accuracy window.
+const MAX_SAMPLE_GAP: u64 = 4 * 20 + 1;
 
 #[derive(Default, Deserialize, Serialize)]
 pub(super) struct Stops {
@@ -31,7 +31,7 @@ impl Stops {
             && self
                 .last_at
                 .and_then(|last| at.checked_sub(last))
-                .is_some_and(|gap| gap <= SAMPLE_INTERVAL);
+                .is_some_and(|gap| gap <= MAX_SAMPLE_GAP);
         if !continuous {
             self.since.clear();
         }
@@ -50,12 +50,11 @@ impl Stops {
             .min()
             .copied()
             .filter(|since| at - since > ALARM_AFTER);
-        self.alerted = oldest.is_some();
+        self.alerted = oldest.is_some() || was_alerted && !self.since.is_empty();
         if let Some(since) = oldest.filter(|_| !was_alerted) {
             self.pending.push(since);
-            self.alerted = true;
         }
-        was_alerted && !self.alerted && (continuous || self.since.is_empty())
+        was_alerted && !self.alerted
     }
 
     /// Whether the outbox still owes a stopped-build alarm.
@@ -148,13 +147,15 @@ mod tests {
         sample(&mut stops, 100);
         sample(&mut stops, 701);
         assert!(!stops.pending());
-        for at in (721..=1321).step_by(20) {
+        for at in (723..=1329).step_by(22) {
             sample(&mut stops, at);
         }
         assert!(stops.pending());
         stops.acknowledge();
-        sample(&mut stops, 1400);
-        assert!(!stops.alerted);
+        sample(&mut stops, 1600);
+        assert!(stops.alerted);
         assert!(!stops.pending());
+        assert!(stops.observe(1640, "boot".into(), vec![]));
+        assert!(!stops.alerted);
     }
 }

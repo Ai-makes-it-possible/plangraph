@@ -83,6 +83,63 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
     let (holder, open) = built(&writers[1], "open-file", 30);
     let (_, locked) = built(&writers[1], "locked", 30);
     let (_, young) = built(&writers[1], "young", 10);
+    let (excluded, protected) = built(&writers[1], "notes-basic-analysis-data", 180);
+    let (_, inner) = built(&writers[1], "nested-protected", 180);
+    fs::create_dir(inner[1].join("basic-analysis")).unwrap();
+    let external = first.path().join("external");
+    fs::create_dir(&external).unwrap();
+    fs::write(external.join("artifact"), "outside").unwrap();
+    let (_, links) = built(&writers[1], "symlink-output", 180);
+    fs::remove_dir_all(&links[0]).unwrap();
+    std::os::unix::fs::symlink(&external, &links[0]).unwrap();
+    let bin = outputs[1].join(".bin");
+    fs::create_dir(&bin).unwrap();
+    for (name, destination) in [
+        ("npm-tool", Path::new("../artifact")),
+        ("external-tool", external.as_path()),
+    ] {
+        let link = bin.join(name);
+        std::os::unix::fs::symlink(destination, &link).unwrap();
+        let name = std::ffi::CString::new(link.as_os_str().as_encoded_bytes()).unwrap();
+        let at = libc::timespec {
+            tv_sec: 1,
+            tv_nsec: 0,
+        };
+        // SAFETY: name is terminated and the times array has two initialized entries.
+        let result = unsafe {
+            libc::utimensat(
+                libc::AT_FDCWD,
+                name.as_ptr(),
+                [at, at].as_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        assert_eq!(result, 0);
+    }
+    let old_time = SystemTime::now() - Duration::from_secs(30 * 60);
+    for directory in [&bin, &outputs[1]] {
+        fs::File::open(directory)
+            .unwrap()
+            .set_modified(old_time)
+            .unwrap();
+    }
+    // A parked receipt claiming an output under an excluded name must keep it parked.
+    let (parked_clone, old) = built(&writers[1], "parked-protected", 180);
+    let protected_parent = parked_clone.join("ui/notes-basic-analysis-data");
+    fs::create_dir(&protected_parent).unwrap();
+    let state = parked_clone.join(".git/plangraph-output-reclaim");
+    pg_worker_core::run::record_io::create_private_dir(&state).unwrap();
+    let identity = old[1].metadata().unwrap();
+    fs::rename(&old[1], state.join("output")).unwrap();
+    fs::write(
+        state.join("receipt.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "original": "ui/notes-basic-analysis-data/node_modules",
+            "identity": [identity.dev(), identity.ino()],
+        }))
+        .unwrap(),
+    )
+    .unwrap();
     let _lease = pg_worker_core::cargo_cache::writer_lease(&locked[0]).unwrap();
 
     let pins = first.path().join("pins.json");
@@ -114,7 +171,7 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
         "open_paths": [file.as_os_str().as_encoded_bytes()], "cargo_targets": [],
         "own_processes_complete": true
     });
-    let run = |second_free, interrupt_after_rename| {
+    let run = |second_free, interrupt_after_rename, start_in_clone| {
         execute_with(
             &args,
             crate::release::ReleasePolicy::Unrestricted,
@@ -126,8 +183,14 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
             &Budget::new(Instant::now(), &Instant::now),
             Duration::ZERO,
             |_| {
-                if interrupt_after_rename && outputs.iter().any(|path| !path.exists()) {
+                let was_parked = outputs.iter().any(|path| !path.exists());
+                if interrupt_after_rename && was_parked {
                     panic!("pass interrupted after rename");
+                }
+                if start_in_clone && was_parked {
+                    let mut late = references.clone();
+                    late["cwds"] = serde_json::json!([idle.as_os_str().as_encoded_bytes()]);
+                    return HygieneInventory::decode(&serde_json::to_vec(&late).unwrap());
                 }
                 HygieneInventory::decode(&serde_json::to_vec(&references).unwrap())
             },
@@ -147,10 +210,10 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
         .unwrap()
     };
 
-    let moderate = run(15 << 30, false);
+    let moderate = run(15 << 30, false, false);
     assert!(outputs.iter().all(|path| path.exists()), "{moderate:?}");
     if apply == "0" {
-        let report = run(0, false);
+        let report = run(0, false, false);
         assert!(outputs.iter().all(|path| path.exists()), "{report:?}");
         assert!(
             report
@@ -162,18 +225,36 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
         assert_eq!(report.devices[&id(second.path())].freed_bytes, 0);
         return;
     }
-    let stopped = std::panic::catch_unwind(|| run(0, true));
+    let late = run(0, false, true);
+    assert!(
+        outputs.iter().all(|path| path.join("artifact").is_file()),
+        "{late:?}"
+    );
+    let stopped = std::panic::catch_unwind(|| run(0, true, false));
     assert!(stopped.is_err());
     assert_eq!(outputs.iter().filter(|path| !path.exists()).count(), 1);
-    let recovery = run(40 << 30, false);
+    let recovery = run(40 << 30, false, false);
     assert!(
         recovery.devices[&id(second.path())].freed_bytes > 0,
         "{recovery:?}"
     );
     assert_eq!(outputs.iter().filter(|path| path.exists()).count(), 1);
-    let report = run(0, false);
+    let report = run(0, false, false);
     assert!(outputs.iter().all(|path| !path.exists()), "{report:?}");
     assert!(healthy.iter().all(|path| path.exists()), "{report:?}");
+    assert!(links[0].is_symlink());
+    assert_eq!(
+        fs::read_to_string(external.join("artifact")).unwrap(),
+        "outside"
+    );
+    assert!(protected.iter().all(|path| path.exists()));
+    assert!(report
+        .kept
+        .iter()
+        .any(|row| row.path == excluded && row.reason == "protected_project"));
+    assert!(inner[1].join("basic-analysis").is_dir());
+    assert!(state.join("output/artifact").is_file());
+    assert!(!protected_parent.join("node_modules").exists());
     assert_eq!(
         fs::read_to_string(idle.join("source")).unwrap(),
         "in progress"
