@@ -1,6 +1,6 @@
 //! A private host journal. Each immutable row carries the record publication
 //! obligation, and the watermark advances only after the projection is durable.
-use super::record::valid_run_id;
+use super::record::{valid_item_key, valid_run_id, MAX_ITEM_KEYS};
 use super::record_io::{atomic_write_private, ensure_private_dir};
 use crate::lockfile::{lock_with_retry, LockGuard};
 use serde::{Deserialize, Serialize};
@@ -158,6 +158,18 @@ impl<'a> Journal<'a> {
     }
 }
 
+/// Read valid admitted fleet members from a run record or its owner projection.
+pub fn fleet_batch_keys(row: &Value) -> Option<&[Value]> {
+    let keys = row["item_keys"].as_array()?;
+    (row["run_kind"] == "fleet-session"
+        && (row["admitted_base"].is_string() || row["batch_admitted"] == true)
+        && (1..=MAX_ITEM_KEYS).contains(&keys.len())
+        && keys
+            .iter()
+            .all(|key| key.as_str().is_some_and(valid_item_key)))
+    .then_some(keys.as_slice())
+}
+
 /// Project bounded execution metadata for owner reads and fleet review reports.
 fn projection(record: &Value) -> Value {
     let phase = match record["status"].as_str() {
@@ -190,6 +202,10 @@ fn projection(record: &Value) -> Value {
         {
             event[key] = value.clone();
         }
+    }
+    if let Some(keys) = fleet_batch_keys(record) {
+        event["batch_admitted"] = json!(true);
+        event["item_keys"] = json!(keys);
     }
     if record["ended"].is_number()
         && matches!(record["status"].as_str(), Some("failed" | "refused"))

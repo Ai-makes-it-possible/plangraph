@@ -79,11 +79,18 @@ fn ready_routes(py: &super::Python, fixture: &Fixture<'_>) {
     let config = types.method("SimpleNamespace", &[]).unwrap();
     config
         .set(
+            "db",
+            &py.json(&fixture.root.path().join("items.db")).unwrap(),
+        )
+        .unwrap();
+    let proof = fixture.root.path().join("proof");
+    pg_worker_core::run::record_io::create_private_dir(&proof).unwrap();
+    config
+        .set(
             "_data",
             &py.json(&json!({
                 "lift":{"owner_login":"fixture-owner"},
-                "part_review_reconciliation":{"dispatcher":"fixture-dispatcher",
-                    "proof_root":fixture.root.path().join("proof")},
+                "part_review_reconciliation":{"dispatcher":"fixture-dispatcher","proof_root":proof},
             }))
             .unwrap(),
         )
@@ -95,10 +102,37 @@ fn ready_routes(py: &super::Python, fixture: &Fixture<'_>) {
     let routes = py.module("plangraph.keeper.api_routes").unwrap();
     let refresh = routes.method("MergeRefresh", &[&server]).unwrap();
     server.set("merge_refresh", &refresh).unwrap();
-    py.daemon_ready(&py.dict().unwrap())
+    let ready = py.daemon_ready(&py.dict().unwrap()).unwrap();
+    if ready
+        .call_preserving_error(&[&server], || Ok(()))
         .unwrap()
-        .call(&[&server], &[])
-        .unwrap();
+        .is_none()
+    {
+        let (kind, error, _) = py.take_exception().unwrap();
+        let kind = py.decode(&kind.attr("__name__").unwrap()).unwrap();
+        let message = py.module("builtins").unwrap().method("str", &[&error]);
+        panic!(
+            "Keeper ready callback: {kind}: {}",
+            py.decode(&message.unwrap()).unwrap()
+        );
+    }
+}
+
+/// A configured DSN selects schema derivation during ready, even with an in-memory Store.
+#[test]
+fn spawner_login_ready_routes_derive_the_configured_schema() {
+    let Some(py) = interpreter_with(
+        module_path!(),
+        "spawner_login_ready_routes_derive_the_configured_schema",
+        |child| {
+            child.env("PG_DSN", "fixture").env_remove("PG_SCHEMA");
+        },
+    ) else {
+        return;
+    };
+    let fixture = Fixture::unbound(&py);
+    start_daemon_without_serving(&py);
+    ready_routes(&py, &fixture);
 }
 
 /// An ignored member may contain a JSON number outside Rust's finite float range.

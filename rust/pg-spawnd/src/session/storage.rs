@@ -302,8 +302,9 @@ pub(super) fn publish(
     spec["seq"] = json!(seq);
     spec["session_id"] = json!(sid);
     spec["run_id"] = json!(lifecycle.id());
-    if lifecycle.is_admitted_batch() {
+    if let Some(keys) = lifecycle.admitted_item_keys() {
         spec["batch_admitted"] = json!(true);
+        spec["item_keys"] = keys.clone();
     }
     spec["job_id"] = json!(sid.map(|id| &id[..8]));
     let path = record_path(request);

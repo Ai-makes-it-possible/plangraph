@@ -1,6 +1,6 @@
 //! Fleet session registration and roster evidence for lifecycle recovery.
 
-use super::{arguments::Arguments, policy::Admission, process};
+use super::{arguments::Arguments, process};
 use crate::{
     external_run::Registered,
     lane_claim::{Call, Claims, Held},
@@ -214,23 +214,28 @@ pub(super) fn recheck_with(
 
 /// Register the fleet child and retain the verified admission data from its launch.
 pub(super) fn register(
+    state: PathBuf,
     args: &Arguments,
-    admission: &Admission,
+    card: &Value,
     name: &str,
     host: &str,
     admitted: &Value,
     run_id: &str,
 ) -> io::Result<Registered> {
-    let state = spawner_state()?;
-    let suffix = args.role.rsplit('-').next().unwrap_or_default();
-    let role = writer_role(suffix).unwrap_or(match suffix {
-        "review" | "judge" | "research" => suffix,
-        _ => "orchestrate",
-    });
+    let (role, item_key) = if admitted["admitted_base"].is_string() {
+        ("implement", &admitted["item_keys"][0])
+    } else {
+        let suffix = args.role.rsplit('-').next().unwrap_or_default();
+        let role = writer_role(suffix).unwrap_or(match suffix {
+            "review" | "judge" | "research" => suffix,
+            _ => "orchestrate",
+        });
+        (role, card)
+    };
     let mut record = json!({
         "run_kind":"fleet-session", "fleet_session_name":name, "host":host, "role":role,
         "harness":"claude", "requested_model":args.model, "effort":args.effort,
-        "item_key":admission.fields["card"],
+        "item_key":item_key,
     });
     for key in ADMITTED_FIELDS
         .into_iter()

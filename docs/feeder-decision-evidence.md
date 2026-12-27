@@ -26,6 +26,10 @@ malformed journal lines and returns their count in `skipped_lines`. Starts and
 candidates recorded under a former computer name share the count and placement history of its
 [registry id](writer-feeder.md#one-name-per-computer).
 
+The feeder's live inventory counts an admitted fleet batch once by run ID. Its
+overlap checks use the file scope of every admitted item, including items found
+only in the Keeper snapshot.
+
 `pg-fleet-series.timer` publishes a private writer request at
 `placement-shadow/implement.json` in the spawner state directory. It combines
 the minute probes with the existing local or Keeper `host-ready` evidence.

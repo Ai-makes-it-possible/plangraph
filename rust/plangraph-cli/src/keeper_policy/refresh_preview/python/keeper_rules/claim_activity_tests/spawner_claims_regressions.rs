@@ -106,7 +106,7 @@ fn postgres_spawner_login_reopen_keeps_run_bound_writes_fenced() {
                 .call(
                     "create_items",
                     "router",
-                    &[json!([{"project":"demo","id":"ORPHAN",
+                    &[json!([{"project":"demo","id":"ORPHAN","under":"GOAL",
             "title":"Orphaned claim","done_criteria":"The record is fenced.",
             "description":"Why: ownership.\nHow: require a binding."}])],
                 )
@@ -176,7 +176,6 @@ fn postgres_spawner_login_configured_dispatcher_cannot_reconcile_run_bound_item(
             VALUES ('{KEY}',{epoch},'commit+ci','{{\"commit\":\"{head}\"}}',1,'2027-01-01T00:00:00Z')"));
             let request = dissent(epoch, &head);
             let proof = fixture.root.path().join("proof");
-            pg_worker_core::run::record_io::create_private_dir(&proof).unwrap();
             let proof = proof.join(format!("{}-{}.json", "f".repeat(64), "a".repeat(64)));
             pg_worker_core::run::record_io::atomic_write_private(
                 &proof,

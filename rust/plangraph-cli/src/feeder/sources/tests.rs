@@ -97,6 +97,58 @@ fn a_session_both_listed_by_the_spawner_and_recorded_is_counted_once() {
     assert!(runs[0].holds("plangraph:ALPHA-1") && runs[0].holds("plangraph:BETA-1"));
 }
 
+/// The batch's complete file scope holds with or without its spawner listing.
+#[test]
+fn admitted_fleet_scope_uses_all_members_even_when_the_label_is_incomplete() {
+    let fixture = tempfile::tempdir().unwrap();
+    let env = Env::new();
+    let keys = ["plangraph:ALPHA-1", "plangraph:BETA-1", "plangraph:GAMMA-1"];
+    let ready = json!({"items":[
+        {"key":"plangraph:COLLISION-1","priority":10,"files":["src/c.rs"]},
+        {"key":"plangraph:OTHER-1","priority":9,"files":["src/d.rs"]},
+    ]});
+    let snapshot = json!({"in_progress":[
+        {"key":keys[0],"files":["src/a.rs"]},
+        {"key":keys[1],"files":["src/b.rs"]},
+        {"key":keys[2],"files":["src/c.rs"]},
+    ]});
+    for card in ["lane/one", "lane/one plangraph:ALPHA-1"] {
+        let id = working_lane(fixture.path(), card);
+        let session = lanes::sessions_dir(fixture.path(), &env).join("writer-fixture.json");
+        let mut record = read_json(&session).unwrap();
+        record["name"] = json!("fixture-review");
+        record["batch_admitted"] = json!(true);
+        record["item_keys"] = json!(keys);
+        fs::write(session, record.to_string()).unwrap();
+
+        let run = json!({"run_id":id,"host":"dell","status":"running","role":"implement",
+            "run_kind":"fleet-session","item_key":card,"item_keys":keys,"admitted_base":"fixture-base"});
+        let mut compact_run = run.clone();
+        compact_run.as_object_mut().unwrap().remove("admitted_base");
+        compact_run["item_key"] = json!("plangraph:LABEL-1");
+        compact_run["item_keys"] = json!([keys[0]]);
+        compact_run["role"] = json!("review");
+        for rows in [vec![run], vec![compact_run], vec![]] {
+            let mut data = json!({"runs":rows});
+            merge_hand_lanes(&mut data, fixture.path(), &env, Default::default()).unwrap();
+            let runs = decode_runs(&data, &ready, &snapshot, &[]).unwrap();
+            assert_eq!(runs.len(), 1, "{card}");
+            assert_eq!(runs.iter().filter(|run| run.writer()).count(), 1, "{card}");
+            assert!(keys.iter().all(|key| runs[0].holds(key)), "{card}");
+            assert!(!runs[0].holds("plangraph:LABEL-1"), "{card}");
+            assert_eq!(
+                runs[0].files,
+                ["src/a.rs", "src/b.rs", "src/c.rs"],
+                "{card}"
+            );
+            assert_eq!(
+                pick(&ready, &runs, &Policy::default()).unwrap().key,
+                "plangraph:OTHER-1"
+            );
+        }
+    }
+}
+
 /// Incomplete quota still carries the same local writer count and RAM accounting.
 #[test]
 fn a_stale_quota_notice_keeps_the_writers_and_ram_reservation_of_a_fresh_tick() {
