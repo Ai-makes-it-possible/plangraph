@@ -63,7 +63,7 @@ impl Actions {
                     ));
                     self.terminal_replay = matches!(output.classification, Classification::Red);
                 }
-                Step::TrainJoin {
+                Step::Handover {
                     result: ResultOf::Completed { .. },
                     ..
                 } => self.terminal_replay = true,
@@ -114,19 +114,14 @@ mod tests {
             brief: brief.clone(),
             steps,
             request: directory.join("native-request.json"),
-            ci_class_command: root.path().join("ci"),
-            train_join_command: root.path().join("train"),
         };
         let services = Services {
             repo: "demo/repo".into(),
-            batch: args.batch_key.clone(),
             base: base.clone(),
             run_id: "run-fixture".into(),
             repo_dir: args.repo.clone(),
             tool_path: "/usr/bin:/bin".into(),
             claim_path: directory.join("claim.json"),
-            ci: args.ci_class_command.clone(),
-            train: args.train_join_command.clone(),
         };
         let mut actions = Actions::new(host, record, services, &args, "lane/fixture".into());
         let done = |payload| json!({"status":"completed","output":payload});
@@ -139,7 +134,7 @@ mod tests {
         ].into_iter().enumerate().map(|(index, step)| json!({"step":step,"stage":{
             "step_index":index,"attempt":1,"started_at_ms":index,"ended_at_ms":index}})).collect::<Vec<_>>();
         let saved: BatchSteps = serde_json::from_value(
-            json!({"version":1,"repo":"demo/repo","batch_key":"fixture","rows":rows}),
+            json!({"version":2,"repo":"demo/repo","batch_key":"fixture","rows":rows}),
         )
         .unwrap();
         saved.validate().unwrap();

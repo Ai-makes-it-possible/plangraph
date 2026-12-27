@@ -73,7 +73,6 @@ impl Fixture {
     }
 
     pub fn args(&self) -> Vec<String> {
-        let provider = std::env::current_exe().unwrap();
         [
             ("--repo", self.root().join("repo").to_str().unwrap()),
             ("--batch-key", "batch-1"),
@@ -83,12 +82,17 @@ impl Fixture {
             ("--brief", self.brief().to_str().unwrap()),
             ("--steps", self.steps().to_str().unwrap()),
             ("--request", self.request().to_str().unwrap()),
-            ("--ci-class-command", provider.to_str().unwrap()),
-            ("--train-join-command", provider.to_str().unwrap()),
         ]
         .into_iter()
         .flat_map(|(flag, value)| [flag.into(), value.into()])
         .collect()
+    }
+
+    pub fn single_item_args(&self) -> Vec<String> {
+        let mut args = self.args();
+        let second = args.iter().position(|arg| arg == ITEMS[1]).unwrap();
+        args.drain(second - 1..=second);
+        args
     }
 
     fn command(&self, mode: &str, args: &[String]) -> Command {
@@ -372,18 +376,15 @@ impl StepActions for Actions {
             attempt: 1,
         })
     }
-    fn train_join(
+    fn handover(
         &mut self,
         commit: &str,
         pr: u64,
         run: u64,
         attempt: u32,
-    ) -> Result<TrainJoin, String> {
-        self.step("train_join");
+    ) -> Result<Handover, String> {
+        self.step("handover");
         assert_eq!((commit, pr, run, attempt), (head(2).as_str(), 7, 9, 1));
-        Ok(TrainJoin {
-            train: "fixture-train".into(),
-            manifest: "fixture-manifest".into(),
-        })
+        Ok(Handover { pr })
     }
 }

@@ -1,7 +1,7 @@
 # Land queue
 
-`plangraph land-queue tick` puts every open pull request that passes the landing rule (D-7658)
-into the GitHub merge queue. A user timer on the keeper host starts it each minute; no session
+`plangraph land-queue tick` evaluates open pull requests under the landing rule (D-7658)
+and sends the selected eligible heads to the GitHub merge queue. A user timer on the keeper host starts it each minute; no session
 and no script does this work. The tick never removes a queue entry and never reruns a run. It
 cancels only [runs nobody needs](#runs-nobody-needs).
 
@@ -19,9 +19,8 @@ Older receipts that lack the writer-family binding remain readable as chain
 records. The queue requires that binding for review evidence.
 
 Without `PG_LAND_QUEUE_MODE=act` the tick is the shadow: it enqueues nothing and appends what it
-would do to `~/.local/state/plangraph/land-queue/shadow.jsonl`. Switching after the shadow day is
-one line in `~/.config/plangraph/land-queue.env`, template
-`deploy/systemd/land-queue.env.example`. The token of the unit must then be able to queue.
+would do to `~/.local/state/plangraph/land-queue/shadow.jsonl`. Configure the act scope
+and the unit's queue token using `deploy/systemd/land-queue.env.example`.
 In act mode the tick can also renew the runner pool. See
 [merge-queue runner pool settings](operations/ci-runners.md#merge-queue-canary-and-pool)
 for the optional publisher settings in that environment file.
@@ -46,17 +45,16 @@ ahead. A head is queued when none of these refusals holds; a pull request lists 
 | `deploy` | The deployment guard of [`queue-admit`](landing-train.md#queue-a-reviewed-pull-request) refuses the tip of `main`. It is asked only for a head without another refusal. |
 | `unreadable` | The commits, paths, reviews or checks of this one pull request cannot be read; the others go on. |
 
-A HIGH counts wherever the answer writes it: the word `HIGH` in any line outside quotes and code
-fences, unless the words around it say there is none (`0 HIGH`, `no HIGH`, `HIGH: none`). A
-finding line that says more after that, as in `HIGH: none of the callers checks it`, is a HIGH; a
-line that only says there is none names no finding. A `REQUEST_CHANGES` answer that names no
-finding is no HIGH and no vote.
+A vote answer has one `VERDICT:` field. It may include the exact `HEAD:` and use
+`FILES READ:`, `TESTS:` and `TEST-GAMING:` for evidence. Put each finding on one
+severity line. A `REQUEST_CHANGES` answer must name a finding to count. An answer
+with extra fields or prose cannot vote. Existing HIGH evidence still blocks entry.
 
 The gate sentence is one line in the answer of a counting review, naming every changed gate path
-and every lost test (the test name, or `file::name`):
+and every lost test. Separate identifiers with commas when listing bare test names.
 
 ```
-NO-CHECK-WEAKENED: deploy/manifest.toml tests::refuses_an_empty_head
+NO-CHECK-WEAKENED: deploy/manifest.toml, tests::refuses_an_empty_head
 ```
 
 A gate path (not a lost test) also counts when the review says it is the planned addition of one
@@ -80,8 +78,9 @@ does not vote by itself.
 A pull request whose commits since `main` are only merges that Git makes by itself joins the
 heads it merges, its parts. It then counts their votes: it has a vote when every part has one, a
 HIGH on any part refuses it, and its gate paths and lost tests are covered when each part's
-reviews cover that part's. A commit of its own, or a change made inside a merge, leaves the part
-votes out, and only reviews of the joined head count.
+reviews cover that part's. A commit of its own, or a change made inside a merge, requires a
+review of the joined head from a family outside all its writers. The resolver's
+`Writer:` trailer names one model and may identify its run.
 
 ## Order and pace
 
@@ -119,8 +118,8 @@ once more right before each cancel; a cancel is written to `cancelled-queue-runs
 is sent. The token must be allowed to cancel runs.
 
 The shadow cancels nothing and names each run once. One line per run, with head, reason and
-`would-stop`, `stopped` or `failed`, goes to `stops.jsonl`. The same switch,
-`PG_LAND_QUEUE_MODE=act`, turns on the queueing and the stops.
+`would-stop`, `stopped` or `failed`, goes to `stops.jsonl`.
+`PG_LAND_QUEUE_STOPS=act` enables stopping discarded runs independently of queue selection.
 
 ## State
 
@@ -143,3 +142,18 @@ The tick then queues nothing and judges nothing. `last.json` names the source: `
 is named when the runs of the queue cannot be read; only the third entry then waits. The oversight check
 `landing.queue` raises one alarm while the last tick names one or `last.json` is older than
 10 minutes, and clears it by itself.
+
+## Native batch handovers
+
+Set `PG_LAND_QUEUE_MODE=act` and `PG_LAND_QUEUE_ACT_PR=batches` to queue
+exact heads in a writer's `chain/landing.json` when its `chain/pick.json`
+identifies who gave the start. A single positive pull request number selects
+that PR for a named trial. Other pull requests still receive shadow decisions.
+An invalid selector prevents queue writes.
+
+The tick reads GitHub for each selected handover and records the first time
+each refusal held in `last.json`. The controller writes `landing-queue.json`
+with the reviewed head and PR number, and adds the merge commit, merge time
+and merge run when it observes a merge. A failed merge group keeps its PR
+out of the queue and reports the run and failing jobs. Sent receipts continue
+to fence the head when a request's outcome is uncertain.

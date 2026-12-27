@@ -86,13 +86,7 @@ fn worktree_action_reuses_a_reserved_checkout_after_restart() {
         |args| pg_worker_core::git::git(&worktree, args).map_err(|error| error.to_string()),
     )
     .unwrap();
-    let args = args(
-        &run,
-        &repo,
-        &root.path().join("brief.md"),
-        &tools.join("pg"),
-        &base,
-    );
+    let args = args(&run, &repo, &root.path().join("brief.md"), &base);
     let host = Host::from_request(&request(), &record, run.join("record.json")).unwrap();
     let mut actions = Actions::new(host, record, services, &args, "lane/fixture".into());
     let claim = actions.claim(&args.items).unwrap();
@@ -151,8 +145,6 @@ fn worktree_start_checks_the_disk_floor_before_and_after_prepare() {
         let worktree = root.path().join("worktree");
         let brief = root.path().join("brief.md");
         fs::write(&brief, "fixture prompt\n").unwrap();
-        let provider = tools.join("provider");
-        write_private_executable(&provider, "#!/bin/sh\nexit 0\n");
         let base = git(&repo, &["rev-parse", "HEAD"]);
         fs::create_dir_all(run.join("cargo")).unwrap();
         let record = json!({
@@ -163,7 +155,7 @@ fn worktree_start_checks_the_disk_floor_before_and_after_prepare() {
             "cargo_build": Placement::legacy(run.join("cargo")),
         });
         fs::write(run.join("record.json"), record.to_string()).unwrap();
-        let args = args(&run, &repo, &brief, &provider, &base);
+        let args = args(&run, &repo, &brief, &base);
         let items: Vec<String> = ITEMS.map(str::to_owned).into();
         let mut actions = Actions::new(
             Host::from_request(&request(), &record, run.join("record.json")).unwrap(),
@@ -204,7 +196,6 @@ fn failed_batch_finish_then_restart_appends_the_next_resume_number() {
         &run,
         &root.path().join("repo"),
         &root.path().join("brief.md"),
-        &root.path().join("provider"),
         &base,
     );
     fs::create_dir_all(run.join("reviews")).unwrap();
@@ -252,13 +243,7 @@ fn native_batch_write_recovers_after_receipt_publication_fails() {
     let (root, run, tools) = fixture();
     let repo = root.path().join("repo");
     let base = git(&repo, &["rev-parse", "HEAD"]);
-    let args = args(
-        &run,
-        &repo,
-        &root.path().join("brief"),
-        &tools.join("pg"),
-        &base,
-    );
+    let args = args(&run, &repo, &root.path().join("brief"), &base);
     let record = json!({"run_id":"run-fixture","run_kind":"native-codex","host":"fixture",
         "status":"running","role":"implement","cwd":repo,"repo":repo});
     fs::write(run.join("record.json"), record.to_string()).unwrap();
@@ -301,4 +286,56 @@ fn native_batch_write_recovers_after_receipt_publication_fails() {
         .unwrap()
         .unwrap();
     assert_eq!(receipt.detail.head, saved);
+}
+
+#[test]
+fn a_stop_after_writer_completion_reuses_the_original_turn() {
+    let (root, run, tools) = fixture();
+    let repo = root.path().join("repo");
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    git(
+        &repo,
+        &["commit", "--allow-empty", "-qm", "Saved writer turn"],
+    );
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    let args = args(&run, &repo, &root.path().join("brief.md"), &base);
+    fs::write(
+        run.join("native.log"),
+        [
+            r#"{"type":"thread.started","thread_id":"fixture-other-turn"}"#,
+            r#"{"type":"turn.completed"}"#,
+        ]
+        .join("\n")
+            + "\n",
+    )
+    .unwrap();
+    let length = fs::metadata(run.join("native.log")).unwrap().len();
+    use std::io::Write;
+    writeln!(
+        fs::OpenOptions::new()
+            .append(true)
+            .open(run.join("native.log"))
+            .unwrap(),
+        "{}\n{}",
+        json!({"type":"thread.started","thread_id":"fixture-original-turn"}),
+        json!({"type":"turn.completed"})
+    )
+    .unwrap();
+    let record = json!({"run_id":"run-fixture","status":"running","host":"fixture",
+        "batch_turn_intent":{"step":"write","from":base,"log_offset":length}});
+    let mut actions = Actions::new(
+        host(root.path(), &run, &repo, &tools),
+        record,
+        services(root.path(), &run, &tools, &base),
+        &args,
+        "lane/fixture".into(),
+    );
+    let _stand_in =
+        crate::native_writer_host::test_seam::install(Some(node("turn_stand_in")), None);
+    actions.claim(&args.items).unwrap();
+
+    let written = actions.write(repo.to_str().unwrap(), "").unwrap();
+    assert_eq!(written.head, head);
+    assert_eq!(written.session, "fixture-original-turn");
+    assert!(!root.path().join("turn-count").exists());
 }

@@ -35,6 +35,7 @@ impl MergeRun {
 #[derive(Default, Clone)]
 pub(in crate::land_queue) struct Forge {
     pub pulls: Vec<Value>,
+    pub details: BTreeMap<u64, Value>,
     pub queue: Vec<u64>,
     /// The conclusion of the required check per head; a missing head has none.
     pub checks: BTreeMap<String, String>,
@@ -66,7 +67,8 @@ impl Forge {
                 .get(&number)
                 .map(|run| {
                     json!({"id": number, "status": run.status, "event": "merge_group",
-                        "path": run.path})
+                        "path": run.path, "head_sha":sha.split('&').next().unwrap(),
+                        "conclusion": if run.status == "completed" { "failure" } else { "" }})
                 })
                 .into_iter()
                 .collect());
@@ -75,7 +77,7 @@ impl Forge {
         Ok(self.runs[&number]
             .jobs
             .iter()
-            .map(|(name, status)| json!({"name": name, "status": status}))
+            .map(|(name, status)| json!({"name": name, "status": status, "conclusion": if *status == "completed" { "failure" } else { "" }}))
             .collect())
     }
 }
@@ -105,7 +107,14 @@ impl Github for Forge {
     fn rerun(&mut self, _: u64) -> Result<(), String> {
         panic!("the tick never reruns a run")
     }
-    fn value(&mut self, _: &str) -> Result<Value, String> {
+    fn value(&mut self, endpoint: &str) -> Result<Value, String> {
+        if let Some(number) = endpoint.strip_prefix("pulls/") {
+            return self
+                .details
+                .get(&number.parse().map_err(|_| "invalid pull request")?)
+                .cloned()
+                .ok_or_else(|| "missing pull request detail".into());
+        }
         self.fails("required-checks")?;
         Ok(json!({"checks": [{"context": "ci-gate", "app_id": 1}]}))
     }

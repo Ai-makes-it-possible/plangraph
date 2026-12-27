@@ -25,6 +25,7 @@ pub(super) fn send(
     candidate: &collect::Candidate,
     entry: &mut Entry,
     unread: &mut Vec<String>,
+    act: bool,
 ) -> Outcome {
     let (number, head) = (candidate.number, candidate.head.as_str());
     let receipts: &mut Receipts = &mut sources.receipts;
@@ -32,7 +33,7 @@ pub(super) fn send(
         eprintln!("land-queue: unreadable queued-json: {error}");
         unread.push("queued-json".into());
     };
-    if ctx.act {
+    if act {
         if let Err(error) = receipts.set(number, head, ctx.now, Sent::Checking) {
             failed(unread, error);
             return Outcome {
@@ -53,9 +54,12 @@ pub(super) fn send(
     ]
     .map(str::to_owned)
     .to_vec();
-    args.extend(ctx.act.then(|| "--apply".to_owned()));
+    args.extend(act.then(|| "--apply".to_owned()));
     let (mut sending, mut unwritten) = (false, None);
     let answer = (world.admit)(&args, &mut || {
+        if !act {
+            return Err("shadow queue admission attempted a mutation".into());
+        }
         if let Err(error) = receipts.set(number, head, ctx.now, Sent::Sent) {
             unwritten = Some(error.clone());
             return Err(error);
@@ -79,7 +83,7 @@ pub(super) fn send(
             }
             entry.queued = true;
             // Also a head that admission found queued already is one the program tried.
-            if ctx.act {
+            if act {
                 if let Err(error) = receipts.set(number, head, ctx.now, Sent::Sent) {
                     failed(unread, error);
                     stop = true;

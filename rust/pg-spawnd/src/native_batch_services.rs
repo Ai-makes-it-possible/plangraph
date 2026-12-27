@@ -1,13 +1,13 @@
-//! The batch's existing Keeper CLI and exact-tuple executable provider boundaries.
+//! The batch's Keeper claim and lease operations.
 use pg_worker_core::{
-    batch_steps::{CiClass, Claim, Classification, TrainJoin},
+    batch_steps::Claim,
     run::chain_record::{self, Admission, Receipt},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::Command,
     time::{Duration, Instant},
 };
@@ -39,38 +39,20 @@ enum ClaimRecord {
 
 pub(super) struct Services {
     pub(super) repo: String,
-    pub(super) batch: String,
     pub(super) base: String,
     pub(super) run_id: String,
     pub(super) repo_dir: PathBuf,
     pub(super) tool_path: String,
     pub(super) claim_path: PathBuf,
-    pub(super) ci: PathBuf,
-    pub(super) train: PathBuf,
 }
 
 fn key(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
-fn provider_command(program: &Path, directory: &Path, tools: &str) -> Command {
-    let mut command = Command::new(program);
-    command
-        .current_dir(directory)
-        .env("PATH", tools)
-        .env_remove("GH_REPO");
-    command
-}
-
-fn invoke(
-    command: Command,
-    timeout: u64,
-    input: Option<&Value>,
-    label: &str,
-) -> Result<(i32, Value), String> {
-    let input = input.map(Value::to_string);
+fn invoke(command: Command, timeout: u64, label: &str) -> Result<(i32, Value), String> {
     let (code, bytes, diagnostic) =
-        crate::adapter::run_command_input(command, Duration::from_secs(timeout), input.as_deref())
+        crate::adapter::run_command(command, Duration::from_secs(timeout))
             .map_err(|error| format!("{label}: {}", error.into_error_data().message))?;
     decode_response(code, &bytes, &diagnostic, label)
 }
@@ -83,7 +65,7 @@ fn invoke_keeper(
     label: &str,
 ) -> Result<(i32, Value), String> {
     let Some(end) = deadline else {
-        return invoke(command, timeout, None, label);
+        return invoke(command, timeout, label);
     };
     let end = end.min(Instant::now() + Duration::from_secs(timeout));
     command.stdin(std::process::Stdio::null());
@@ -101,7 +83,7 @@ fn invoke_keeper(
     )
 }
 
-/// Decode the Keeper or provider response without dropping the refusal diagnostic.
+/// Decode the Keeper response without dropping the refusal diagnostic.
 fn decode_response(
     code: i32,
     bytes: &[u8],
@@ -138,27 +120,16 @@ fn current_lease(row: &Value) -> bool {
         .is_some_and(|until| until > chrono::Utc::now())
 }
 
-fn exact_fields(response: &Value, request: &Value, label: &str) -> Result<(), String> {
-    for (field, value) in request.as_object().expect("typed request") {
-        if response.get(field) != Some(value) {
-            return Err(format!("{label}: response does not match {field}"));
-        }
-    }
-    Ok(())
-}
-
 impl Services {
     pub(super) fn new_claim_request() -> String {
         key(&pg_worker_core::run::record::new_run_id())
     }
 
-    fn command(&self, path: &Path) -> Command {
-        provider_command(path, &self.repo_dir, &self.tool_path)
-    }
-
     fn keeper(&self, verb: &str) -> Command {
-        let mut command = self.command(Path::new("pg"));
+        let mut command = Command::new("pg");
         command
+            .current_dir(&self.repo_dir)
+            .env("PATH", &self.tool_path)
             .args([verb, "--json"])
             .env_remove("PG_IDEMPOTENCY_KEY")
             .env_remove("PG_EPOCH");
@@ -361,7 +332,7 @@ impl Services {
         for grant in grants {
             command.args(["--claim", &grant.key, &grant.epoch.to_string()]);
         }
-        let (code, answer) = invoke(command, 120, None, "heartbeat-batch")?;
+        let (code, answer) = invoke(command, 120, "heartbeat-batch")?;
         if !matches!(code, 0 | 2) {
             return Err("Keeper did not renew every saved epoch".into());
         }
@@ -383,54 +354,6 @@ impl Services {
             return Err("Keeper did not renew every saved epoch".into());
         }
         Ok(live)
-    }
-
-    pub(super) fn ci_class(&self, head: &str, pr: u64) -> Result<CiClass, String> {
-        let request = json!({"repo":self.repo,"head":head,"pr":pr});
-        let (code, response) = invoke(
-            self.command(&self.ci),
-            1800,
-            Some(&request),
-            "CI classifier",
-        )?;
-        if code != 0 {
-            return Err(format!("CI classifier refused (exit {code})"));
-        }
-        exact_fields(&response, &request, "CI classifier")?;
-        let result: CiClass = serde_json::from_value(json!({
-            "classification": response["classification"], "run": response["run"], "attempt": response["attempt"],
-        })).map_err(|_| "CI classifier did not return completed classification evidence")?;
-        if result.run == 0 || result.attempt == 0 {
-            return Err("CI classifier returned a zero run or attempt".into());
-        }
-        Ok(result)
-    }
-
-    pub(super) fn train_join(
-        &self,
-        head: &str,
-        pr: u64,
-        ci: &CiClass,
-    ) -> Result<TrainJoin, String> {
-        if !matches!(ci.classification, Classification::Green) {
-            return Err("train join requires the recorded green CI attempt".into());
-        }
-        let request = json!({"repo":self.repo,"batch_key":self.batch,"head":head,"pr":pr,"run":ci.run,"attempt":ci.attempt});
-        let mut command = self.command(&self.train);
-        command.env("PG_IDEMPOTENCY_KEY", key(&request.to_string()));
-        let (code, response) = invoke(command, 120, Some(&request), "train join")?;
-        if code != 0 {
-            return Err(format!("train join refused (exit {code})"));
-        }
-        exact_fields(&response, &request, "train join")?;
-        let output: TrainJoin = serde_json::from_value(
-            json!({"train":response["train"],"manifest":response["manifest"]}),
-        )
-        .map_err(|_| "train join missing manifest evidence")?;
-        if output.train.trim().is_empty() || output.manifest.trim().is_empty() {
-            return Err("train join missing manifest evidence".into());
-        }
-        Ok(output)
     }
 }
 

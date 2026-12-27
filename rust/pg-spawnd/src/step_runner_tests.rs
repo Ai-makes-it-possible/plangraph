@@ -119,12 +119,9 @@ impl StepActions for Script {
             attempt: 1,
         })
     }
-    fn train_join(&mut self, _: &str, _: u64, _: u64, _: u32) -> Result<TrainJoin, String> {
-        self.enter("train_join")?;
-        Ok(TrainJoin {
-            train: "train-1".into(),
-            manifest: "manifest-1".into(),
-        })
+    fn handover(&mut self, _: &str, pr: u64, _: u64, _: u32) -> Result<Handover, String> {
+        self.enter("handover")?;
+        Ok(Handover { pr })
     }
 }
 
@@ -156,15 +153,15 @@ fn names(runner: &Runner) -> Vec<&'static str> {
 }
 
 #[test]
-fn one_list_runs_from_claim_to_train_join_with_a_stage_row_per_step() {
+fn one_list_runs_from_claim_to_handover_with_a_stage_row_per_step() {
     let mut actions = Script::new(&[Verdict::RequestChanges, Verdict::Accept]);
     let (mut runner, mut sink) = (Runner::new(inputs(), Limits::default()), Rows::default());
     let outcome = runner.run(&mut actions, &mut sink, &mut tick());
     assert_eq!(
         outcome,
-        Outcome::Joined {
-            train: "train-1".into(),
-            manifest: "manifest-1".into()
+        Outcome::Queued {
+            head: FIXED.into(),
+            pr: 7
         }
     );
     assert_eq!(
@@ -180,7 +177,7 @@ fn one_list_runs_from_claim_to_train_join_with_a_stage_row_per_step() {
             "review",
             "push",
             "ci_class",
-            "train_join"
+            "handover"
         ]
     );
     assert_eq!(
@@ -261,7 +258,7 @@ fn a_spent_review_budget_stays_spent_on_resume() {
 }
 
 #[test]
-fn a_red_ci_class_ends_the_list_without_a_train_join() {
+fn a_red_ci_class_ends_the_list_without_a_handover() {
     let mut actions = Script::new(&[]);
     actions.green = false;
     let mut runner = Runner::new(inputs(), Limits::default());
@@ -273,7 +270,7 @@ fn a_red_ci_class_ends_the_list_without_a_train_join() {
             pr: 7
         }
     );
-    assert!(!actions.calls.contains(&"train_join"));
+    assert!(!actions.calls.contains(&"handover"));
 }
 
 #[test]
@@ -322,8 +319,8 @@ fn output_the_contract_refuses_is_not_recorded() {
         fn ci_class(&mut self, h: &str, p: u64) -> Result<CiClass, String> {
             self.0.ci_class(h, p)
         }
-        fn train_join(&mut self, h: &str, p: u64, r: u64, a: u32) -> Result<TrainJoin, String> {
-            self.0.train_join(h, p, r, a)
+        fn handover(&mut self, h: &str, p: u64, r: u64, a: u32) -> Result<Handover, String> {
+            self.0.handover(h, p, r, a)
         }
     }
     let mut runner = Runner::new(inputs(), Limits::default());
@@ -355,8 +352,8 @@ fn a_recorded_prefix_resumes_without_repeating_its_steps() {
     let mut resumed = Runner::resume(inputs(), Limits::default(), prefix).unwrap();
     let mut second = Script::new(&[]);
     let outcome = resumed.run(&mut second, &mut Rows::default(), &mut tick());
-    assert!(matches!(outcome, Outcome::Joined { .. }));
-    assert_eq!(second.calls, ["push", "ci_class", "train_join"]);
+    assert!(matches!(outcome, Outcome::Queued { .. }));
+    assert_eq!(second.calls, ["push", "ci_class", "handover"]);
     assert_eq!(
         resumed.steps().rows[before].stage.attempt,
         3,
@@ -392,8 +389,8 @@ fn a_waiting_review_resumes_on_the_saved_head() {
     .unwrap();
     let mut second = Script::new(&[]);
     let out = resumed.run(&mut second, &mut Rows::default(), &mut tick());
-    assert!(matches!(out, Outcome::Joined { .. }));
-    assert_eq!(second.calls, ["review", "push", "ci_class", "train_join"]);
+    assert!(matches!(out, Outcome::Queued { .. }));
+    assert_eq!(second.calls, ["review", "push", "ci_class", "handover"]);
     assert_eq!(resumed.steps().rows[4].stage.attempt, 1);
     assert!(matches!(&resumed.steps().rows[4].step, Step::Review { head, .. } if head == HEAD));
 }
@@ -401,7 +398,7 @@ fn a_waiting_review_resumes_on_the_saved_head() {
 #[test]
 fn resume_refuses_the_steps_of_another_batch() {
     let steps = BatchSteps {
-        version: 1,
+        version: pg_worker_core::batch_steps::VERSION,
         repo: "demo/repo".into(),
         batch_key: "other".into(),
         rows: vec![],
@@ -436,7 +433,13 @@ fn journal_rows_cover_the_keeper_stages_with_a_unique_attempt() {
     let mut actions = Script::new(&[Verdict::RequestChanges, Verdict::Accept]);
     let mut runner = Runner::new(inputs(), Limits::default());
     let outcome = runner.run(&mut actions, &mut journal, &mut tick());
-    assert!(matches!(outcome, Outcome::Joined { .. }));
+    assert!(matches!(outcome, Outcome::Queued { .. }));
+    let checkpoint: BatchSteps =
+        serde_json::from_slice(&std::fs::read(&journal.log.path).unwrap()).unwrap();
+    assert!(matches!(
+        checkpoint.rows.last().unwrap().step,
+        Step::Handover { .. }
+    ));
     let journal = journal.rows;
     let stages: Vec<_> = journal
         .iter()
@@ -454,18 +457,17 @@ fn journal_rows_cover_the_keeper_stages_with_a_unique_attempt() {
             "fast_checks",
             "review",
             "push",
-            "ci_class",
-            "train_join"
+            "ci_class"
         ]
     );
     assert_eq!(journal[0]["head"], BASE);
     assert_eq!(journal[1]["head"], BASE);
-    assert_eq!(journal[10]["head"], FIXED);
+    assert_eq!(journal[9]["head"], FIXED);
     let attempts: Vec<_> = journal
         .iter()
         .map(|row| row["attempt"].as_u64().unwrap())
         .collect();
-    assert_eq!(attempts, (1..=11).collect::<Vec<_>>());
+    assert_eq!(attempts, (1..=10).collect::<Vec<_>>());
     assert_eq!(journal[5]["head"], FIXED);
 }
 
@@ -689,4 +691,35 @@ fn journal_rows_are_written_per_item_key() {
     let row = &runner.steps().rows[2];
     let journal = journal_row("demo/repo", "demo:ITEM", BASE, 3, row);
     assert_eq!(journal["batch_key"], "demo:ITEM");
+}
+
+#[test]
+fn a_restart_in_each_step_goes_on_there() {
+    let mut complete = Runner::new(inputs(), Limits::default());
+    let mut actions = Script::new(&[Verdict::RequestChanges, Verdict::Accept]);
+    let outcome = complete.run(&mut actions, &mut Rows::default(), &mut tick());
+    for split in 0..=actions.calls.len() {
+        let mut saved = serde_json::to_value(complete.steps()).unwrap();
+        saved["rows"].as_array_mut().unwrap().truncate(split);
+        let prefix = serde_json::from_value(saved).unwrap();
+        let mut resumed = Runner::resume(inputs(), Limits::default(), prefix).unwrap();
+        let mut fresh = Script::new(&[Verdict::RequestChanges, Verdict::Accept]);
+        for call in &actions.calls[..split] {
+            match *call {
+                "review" => {
+                    fresh.verdicts.pop_front();
+                }
+                "fix" => {
+                    fresh.fixes += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            resumed.run(&mut fresh, &mut Rows::default(), &mut tick()),
+            outcome,
+            "{split}"
+        );
+        assert_eq!(fresh.calls, actions.calls[split..]);
+    }
 }

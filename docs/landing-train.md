@@ -826,6 +826,8 @@ cause. It needs the GitHub CLI `gh` with access to the repository.
 
 `plangraph land-queue tick` ([land queue](land-queue.md)) uses this same admission and records each
 send right before the enqueue; when the record cannot be written, nothing is sent.
+The tick and native batch runner use the same required-check classifier for the exact
+pull request head.
 
 Without `--apply` it changes nothing on GitHub and writes nothing on any host: each
 host is asked with `plangraph deploy-status --json --no-record`, so a host whose release

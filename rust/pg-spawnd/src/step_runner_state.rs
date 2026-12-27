@@ -34,15 +34,15 @@ pub(super) enum State {
         head: String,
         pr: u64,
     },
-    TrainJoin {
+    Handover {
         head: String,
         pr: u64,
         run: u64,
         attempt: u32,
     },
-    Joined {
-        train: String,
-        manifest: String,
+    Queued {
+        head: String,
+        pr: u64,
     },
     Red {
         head: String,
@@ -142,7 +142,7 @@ impl State {
                     result: Completed { output },
                 },
             ) => match output.classification {
-                Classification::Green => State::TrainJoin {
+                Classification::Green => State::Handover {
                     head: head.clone(),
                     pr: *pr,
                     run: output.run,
@@ -154,14 +154,16 @@ impl State {
                 },
             },
             (
-                State::TrainJoin { .. },
-                Step::TrainJoin {
-                    result: Completed { output },
+                State::Handover { .. },
+                Step::Handover {
+                    head,
+                    pr,
+                    result: Completed { .. },
                     ..
                 },
-            ) => State::Joined {
-                train: output.train.clone(),
-                manifest: output.manifest.clone(),
+            ) => State::Queued {
+                head: head.clone(),
+                pr: *pr,
             },
             _ => return None,
         })

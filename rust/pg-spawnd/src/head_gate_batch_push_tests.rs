@@ -27,8 +27,6 @@ fn try_publication(refuse: bool) {
     let repo = root.path().join("repo");
     let brief = root.path().join("brief.md");
     fs::write(&brief, "fixture prompt\n").unwrap();
-    let provider = tools.join("provider");
-    write_private_executable(&provider, "#!/bin/sh\nexit 0\n");
     write_private_executable(
         tools.join("gh"),
         "#!/bin/sh\n: > \"$0.called\"\nprintf '7\\n'\n",
@@ -69,7 +67,7 @@ fn try_publication(refuse: bool) {
         "cargo_build": Placement::legacy(run.join("cargo")),
     });
     fs::write(run.join("record.json"), record.to_string()).unwrap();
-    let args = args(&run, &repo, &brief, &provider, &base);
+    let args = args(&run, &repo, &brief, &base);
     let items: Vec<String> = ITEMS.map(str::to_owned).into();
     let _stand_ins = test_seam::install(
         Some(node("turn_stand_in")),
@@ -121,7 +119,7 @@ fn try_publication(refuse: bool) {
             json!({"step":step,"stage":{"step_index":index,"attempt":1,"started_at_ms":index,"ended_at_ms":index}})
         }).collect();
         let saved = serde_json::from_value(
-            json!({"version":1,"repo":"demo/repo","batch_key":"fixture","rows":rows}),
+            json!({"version":2,"repo":"demo/repo","batch_key":"fixture","rows":rows}),
         )
         .unwrap();
         let mut runner = Runner::resume(
@@ -155,6 +153,9 @@ fn try_publication(refuse: bool) {
         assert_progress(&run, "reviewed", &head);
         return;
     }
+    super::landing::write_fixture_vote(root.path(), &base, &head);
+    let body = actions.pull_request_body(&head).unwrap();
+    super::landing::fixture_github(&tools, &head, &body);
     let pushed = actions
         .push(&head, &checks.stamp, &accepted.review)
         .unwrap();
@@ -173,6 +174,24 @@ fn try_publication(refuse: bool) {
         head
     );
     assert!(tools.join("gh.called").is_file());
+
+    let ci = actions.ci_class(&head, pushed.pr).unwrap();
+    assert!(matches!(
+        ci.classification,
+        pg_worker_core::batch_steps::Classification::Green
+    ));
+    assert_eq!((ci.run, ci.attempt), (19, 2));
+    actions
+        .handover(&head, pushed.pr, ci.run, ci.attempt)
+        .unwrap();
+    let receipt = pg_worker_core::run::chain_record::read::<
+        pg_worker_core::run::chain_record::Landing,
+    >(root.path(), "run-fixture")
+    .unwrap()
+    .unwrap();
+    assert_eq!(receipt.common.state, "handed over");
+    assert_eq!(receipt.detail.reviewed_head, head);
+    assert_eq!(receipt.detail.number, pushed.pr);
 }
 
 /// Check the evidence available to a reader before the next batch step can run.

@@ -4,6 +4,8 @@ mod batch_review;
 #[cfg(all(test, unix))]
 #[path = "native_batch_chain_tests.rs"]
 mod chain_tests;
+#[path = "native_batch_landing.rs"]
+mod landing;
 #[path = "native_batch_steps_replay.rs"]
 mod replay;
 #[path = "native_batch_write.rs"]
@@ -22,7 +24,7 @@ use pg_spawnd::{
 };
 use pg_worker_core::{
     batch_steps::{
-        BatchSteps, CiClass, Claim, FastChecks, Fix, Push, Review, TrainJoin, Verdict, Worktree,
+        BatchSteps, CiClass, Claim, FastChecks, Fix, Handover, Push, Review, Verdict, Worktree,
         Write,
     },
     run::record::valid_run_id,
@@ -31,10 +33,13 @@ use serde_json::{json, Value};
 use std::{
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-struct AdmittedTools(String);
+struct AdmittedTools {
+    path: String,
+    deadline: Option<Instant>,
+}
 
 impl CommandRunner for AdmittedTools {
     fn run(&mut self, dir: &Path, argv: &[String]) -> Result<String, String> {
@@ -42,12 +47,19 @@ impl CommandRunner for AdmittedTools {
         let mut cmd = Command::new(program);
         cmd.current_dir(dir)
             .args(args)
-            .env("PATH", &self.0)
+            .env("PATH", &self.path)
             .env_remove("GH_REPO")
             // A batch push holds the control lock: its hook never waits there for a lease.
             .env(pg_worker_core::cargo_lease_wait::BOUND_ENV, "0");
-        super::python::apply(&mut cmd, dir, &self.0, true);
-        let (code, stdout, stderr) = crate::adapter::run_command(cmd, Duration::from_secs(120))
+        super::python::apply(&mut cmd, dir, &self.path, true);
+        let cap = Duration::from_secs(120);
+        let timeout = self.deadline.map_or(cap, |end| {
+            cap.min(end.saturating_duration_since(Instant::now()))
+        });
+        if timeout.is_zero() {
+            return Err("gate timed out: reading exact pull request CI".into());
+        }
+        let (code, stdout, stderr) = crate::adapter::run_command(cmd, timeout)
             .map_err(|error| error.into_error_data().message.into_owned())?;
         if code != 0 {
             return Err(format!("{program} exited {code}: {stderr}"));
@@ -96,7 +108,10 @@ impl Actions {
                 pr_title: args.batch_key.clone(),
                 pr_body: format!("Items: {}", args.items.join(", ")),
             },
-            runner: AdmittedTools(host.tool_path.clone()),
+            runner: AdmittedTools {
+                path: host.tool_path.clone(),
+                deadline: None,
+            },
         };
         Self {
             host,
@@ -127,7 +142,7 @@ impl Actions {
         let sample = disk_free(&mut self.host)?;
         self.require_disk(sample)?;
         let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
-        if self.record["base_admitted"] == true && self.host.cwd.is_dir() {
+        if self.host.cwd.is_dir() {
             self.host.verify_reserved_checkout(base)?;
         } else {
             self.host.prepare_at(Some(base))?;
@@ -317,9 +332,23 @@ impl StepActions for Actions {
         self.restore_checkpoint(steps)
     }
 
+    fn recover_attempt(&mut self, step: &str) -> Result<bool, String> {
+        Ok(match step {
+            "worktree" | "push" | "handover" | "review" => true,
+            "write" | "fix" => {
+                self.record["batch_saved_turn"]["step"] == step
+                    || self.record["batch_turn_intent"]["step"] == step
+            }
+            _ => false,
+        })
+    }
+
     /// Save the terminal outcome and the last head observed in the writer checkout.
     fn finish(&mut self, code: i32, reason: Option<&str>) -> Result<(), String> {
-        if self.terminal_replay && self.record["exit_code"] == code {
+        if self.terminal_replay
+            && self.record["ended"].is_number()
+            && self.record["exit_code"] == code
+        {
             return Ok(());
         }
         self.record["exit_code"] = json!(code);
@@ -356,7 +385,9 @@ impl StepActions for Actions {
         let (session, head) = match self.saved_turn("write", &base, None)? {
             Some(turn) => turn,
             None => {
-                self.clean_head(Some(&base))?;
+                if !self.interrupted_turn("write", &base) {
+                    self.clean_head(Some(&base))?;
+                }
                 let brief = self.host.brief.clone();
                 let skill = self.host.skill(crate::role_header::skill_name(&brief)).ok();
                 let prompt = crate::role_header::compose("codex", &brief, skill.as_deref());
@@ -447,6 +478,13 @@ impl StepActions for Actions {
             self.load_review(head, review, Verdict::RequestChanges)?;
             return self.publish_fix(head, fixed);
         }
+        if self.interrupted_turn("fix", head) {
+            let receipt = self.load_review(head, review, Verdict::RequestChanges)?;
+            let text = receipt["text"].as_str().ok_or("missing review findings")?;
+            let prompt = native_writer::fix_prompt(head, text);
+            let (_, fixed) = self.turn("fix", head, Some(session), &prompt)?;
+            return self.publish_fix(head, fixed);
+        }
         native_writer::verify_round_head(&mut self.host, &self.record, session, head)
             .map_err(|(_, reason)| reason)?;
         self.clean_head(Some(head))?;
@@ -488,7 +526,11 @@ impl StepActions for Actions {
         }
         self.host.save(&self.record)?;
         self.host.check_publication(head)?;
-        let pushed = self.shell.push(head, stamp)?;
+        let body = self.pull_request_body(head)?;
+        self.shell.publish(head, stamp)?;
+        let pushed = self.ready_pull_request(head, &body)?;
+        self.record["pull_request"] = json!({"repository":self.services.repo,
+            "number":pushed.pr,"reviewed_head":head,"items":self.items});
         stage::reached(&mut self.record, stage::Reached::Pushed, head);
         self.host.save(&self.record)?;
         Ok(pushed)
@@ -496,7 +538,7 @@ impl StepActions for Actions {
 
     fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String> {
         self.renew()?;
-        let output = self.services.ci_class(head, pr)?;
+        let output = self.wait_for_ci(head, pr)?;
         self.green = Some((
             head.into(),
             pr,
@@ -509,21 +551,22 @@ impl StepActions for Actions {
         Ok(output)
     }
 
-    fn train_join(
+    fn handover(
         &mut self,
         head: &str,
         pr: u64,
         run: u64,
         attempt: u32,
-    ) -> Result<TrainJoin, String> {
+    ) -> Result<Handover, String> {
         self.renew()?;
         let Some((saved_head, saved_pr, ci)) = &self.green else {
             return Err("recorded CI evidence unavailable".into());
         };
         if (saved_head.as_str(), *saved_pr, ci.run, ci.attempt) != (head, pr, run, attempt) {
-            return Err("train join differs from the recorded CI attempt".into());
+            return Err("handover differs from the recorded CI attempt".into());
         }
-        self.services.train_join(head, pr, ci)
+        self.verify_pull_request(head, pr)?;
+        self.write_handover(head, pr, run, attempt)
     }
 }
 
@@ -602,14 +645,11 @@ pub(in crate::native_writer_host) mod tests {
         .unwrap();
         Services {
             repo: "demo/repo".into(),
-            batch: "fixture".into(),
             base: base.into(),
             run_id: "run-fixture".into(),
             repo_dir: root.into(),
             tool_path: format!("{}:/usr/bin:/bin", tools.display()),
             claim_path,
-            ci: tools.join("ci"),
-            train: tools.join("train"),
         }
     }
 
@@ -617,7 +657,6 @@ pub(in crate::native_writer_host) mod tests {
         run: &Path,
         repo: &Path,
         brief: &Path,
-        provider: &Path,
         base: &str,
     ) -> Args {
         Args {
@@ -628,8 +667,6 @@ pub(in crate::native_writer_host) mod tests {
             brief: brief.into(),
             steps: run.join("steps.json"),
             request: run.join("native-request.json"),
-            ci_class_command: provider.into(),
-            train_join_command: provider.into(),
         }
     }
 
@@ -804,8 +841,6 @@ pub(in crate::native_writer_host) mod tests {
         let repo = root.path().join("repo");
         let brief = root.path().join("brief.md");
         fs::write(&brief, "fixture prompt\n").unwrap();
-        let provider = tools.join("provider");
-        write_private_executable(&provider, "#!/bin/sh\nexit 0\n");
         let head = git(&repo, &["rev-parse", "HEAD"]);
         fs::create_dir_all(run.join("cargo")).unwrap();
         let record = json!({
@@ -816,7 +851,7 @@ pub(in crate::native_writer_host) mod tests {
             "cargo_build": Placement::legacy(run.join("cargo")),
         });
         fs::write(run.join("record.json"), record.to_string()).unwrap();
-        let args = args(&run, &repo, &brief, &provider, &head);
+        let args = args(&run, &repo, &brief, &head);
         let items: Vec<String> = ITEMS.map(str::to_owned).into();
         let _stand_ins = test_seam::install(None, Some(node("stale_review_stand_in")));
         let mut actions = Actions::new(
@@ -844,8 +879,6 @@ pub(in crate::native_writer_host) mod tests {
         let repo_text = repo.to_str().unwrap().to_owned();
         let brief = root.path().join("brief.md");
         fs::write(&brief, "fixture prompt\n").unwrap();
-        let provider = tools.join("provider");
-        write_private_executable(&provider, "#!/bin/sh\nexit 0\n");
         let base = git(&repo, &["rev-parse", "HEAD"]);
         fs::create_dir_all(run.join("cargo")).unwrap();
         let record = json!({
@@ -856,7 +889,7 @@ pub(in crate::native_writer_host) mod tests {
             "cargo_build": Placement::legacy(run.join("cargo")),
         });
         fs::write(run.join("record.json"), record.to_string()).unwrap();
-        let args = args(&run, &repo, &brief, &provider, &base);
+        let args = args(&run, &repo, &brief, &base);
         let items: Vec<String> = ITEMS.map(str::to_owned).into();
         let _stand_ins =
             test_seam::install(Some(node("turn_stand_in")), Some(node("review_stand_in")));
@@ -902,7 +935,7 @@ pub(in crate::native_writer_host) mod tests {
         assert_eq!(read_write(&head2, "saved", 3).saved_step, "fix");
 
         let saved: BatchSteps = serde_json::from_value(json!({
-            "version":1,"repo":"demo/repo","batch_key":"fixture",
+            "version":2,"repo":"demo/repo","batch_key":"fixture",
             "rows":[
                 {"step":{"type":"claim","items":items.clone(),"result":{"status":"completed","output":{"claim":claim.claim.clone()}}},
                  "stage":{"step_index":0,"attempt":1,"started_at_ms":0,"ended_at_ms":0}},

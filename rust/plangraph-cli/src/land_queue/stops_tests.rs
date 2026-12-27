@@ -124,6 +124,15 @@ fn thrown_away() -> Forge {
 
 /// One step: its rows, whether it could read, and how long it waited.
 fn step(forge: &mut Forge, home: &Path, act: bool) -> (Vec<Value>, Result<(), String>, u64) {
+    step_with_modes(forge, home, act, act)
+}
+
+fn step_with_modes(
+    forge: &mut Forge,
+    home: &Path,
+    act: bool,
+    stops_act: bool,
+) -> (Vec<Value>, Result<(), String>, u64) {
     fs::create_dir_all(super::state::dir(home)).unwrap();
     let python = || std::process::Command::new("false");
     let ctx = Ctx {
@@ -131,6 +140,8 @@ fn step(forge: &mut Forge, home: &Path, act: bool) -> (Vec<Value>, Result<(), St
         repo: home,
         slug: SLUG,
         act,
+        selection: crate::land_queue::handover::Selection::None,
+        stops_act,
         now: 1_798_200_000,
         python: &python,
         unread: Vec::new(),
@@ -326,4 +337,21 @@ fn the_shadow_stops_nothing_and_writes_each_run_once() {
     }
     assert!(forge.cancelled.is_empty());
     assert_eq!(log(home.path()), 3);
+}
+
+#[test]
+fn the_stop_switch_is_separate() {
+    let home = tempfile::tempdir().unwrap();
+    let mut forge = thrown_away();
+    let (rows, result, waited) = step_with_modes(&mut forge, home.path(), true, false);
+    result.unwrap();
+    assert_eq!(waited, 0);
+    assert!(rows.iter().all(|row| row["outcome"] == "would-stop"));
+    assert!(forge.cancelled.is_empty());
+
+    let (rows, result, waited) = step_with_modes(&mut forge, home.path(), false, true);
+    result.unwrap();
+    assert!(waited > 0);
+    assert!(rows.iter().any(|row| row["outcome"] == "stopped"));
+    assert!(!forge.cancelled.is_empty());
 }

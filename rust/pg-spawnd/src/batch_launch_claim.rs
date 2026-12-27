@@ -213,6 +213,9 @@ pub(crate) fn saved_run(
     };
     let keys = pg_worker_core::writer_batch_input::card_keys(card, None)?;
     let items = pg_spawnd::lane_guard::launch_keys(prompt, &keys)?;
+    if items.len() != 1 {
+        return Err(super::batch_steps::ONE_ITEM.into());
+    }
     bind(&receipt, card, &items)?;
     Ok(Some(receipt.common.writer_run_id))
 }
@@ -280,7 +283,7 @@ fn start(
         .map(|registry| registry.self_host().id.clone())
         .or_else(|| std::env::var("PLANGRAPH_HOST_NAME").ok())
         .unwrap_or_else(pg_spawnd::session::local_hostname);
-    let service = services(repo.clone(), batch, base.clone(), run, repository);
+    let service = services(repo.clone(), base.clone(), run, repository);
     let presented =
         pg_spawnd::lane_claim::presented(&card["claim_epochs"]).map_err(|error| error.message)?;
     let own = presented.is_empty();
@@ -365,23 +368,14 @@ fn start(
 }
 
 /// Share the Keeper CLI implementation between launch, runner confirmation and daemon renewal.
-pub(super) fn services(
-    repo: String,
-    batch: &str,
-    base: String,
-    run: &str,
-    repo_dir: PathBuf,
-) -> Services {
+pub(super) fn services(repo: String, base: String, run: &str, repo_dir: PathBuf) -> Services {
     Services {
         repo,
-        batch: batch.into(),
         base,
         run_id: run.into(),
         repo_dir,
         tool_path: std::env::var("PATH").unwrap_or_default(),
         claim_path: PathBuf::new(),
-        ci: PathBuf::new(),
-        train: PathBuf::new(),
     }
 }
 
@@ -740,7 +734,6 @@ pub(super) mod pending {
         fn service(&self, state: &Path, run: &str) -> Services {
             services(
                 self.repository.clone(),
-                &self.batch_id,
                 self.base.clone(),
                 run,
                 state.into(),

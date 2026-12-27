@@ -249,6 +249,7 @@ impl Site {
             &json!({"data": {"repository": {"mergeQueue": {"entries": page(&[])}}}}),
         );
         let head = &self.heads[&complete];
+        write(self.home(), "forge/selected-pr", &complete.to_string());
         self.answer(
             "pull.json",
             &json!({"data": {"repository": {"pullRequest": {"id": "PR_1", "state": "OPEN",
@@ -319,6 +320,11 @@ impl Site {
             .env("PG_URL", "http://keeper.invalid")
             .env("PG_TOKEN_FILE", home.join("keeper-token"))
             .env("PG_LAND_QUEUE_MODE", "act")
+            .env(
+                "PG_LAND_QUEUE_ACT_PR",
+                fs::read_to_string(home.join("forge/selected-pr")).unwrap_or_else(|_| "1".into()),
+            )
+            .env("PG_LAND_QUEUE_STOPS", "act")
             .envs(extra.iter().copied())
             .args(["land-queue", "tick"]);
         command

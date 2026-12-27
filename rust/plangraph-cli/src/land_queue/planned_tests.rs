@@ -59,10 +59,13 @@ fn a_planned_addition_of_an_older_item_covers_its_gate_paths() {
             "PLANNED-ADDITION: plangraph:OTHER deploy/unit.service",
             Some(0),
         ),
-        ("no path", "PLANNED-ADDITION: plangraph:DEMO-ITEM", Some(0)),
     ] {
         assert_eq!(judged(&GATE, lines, created), ["gate-sentence"], "{case}");
     }
+    assert_eq!(
+        judged(&GATE, "PLANNED-ADDITION: plangraph:DEMO-ITEM", Some(0)),
+        ["no-vote", "gate-sentence"]
+    );
 }
 
 #[test]

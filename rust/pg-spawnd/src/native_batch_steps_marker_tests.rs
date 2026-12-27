@@ -1,6 +1,5 @@
 use super::tests::{args, fixture, git, host, services, ITEMS};
 use super::*;
-use pg_worker_core::executable_test_support::write_private_executable;
 use serde_json::json;
 use std::{fs, path::Path};
 
@@ -46,15 +45,13 @@ fn red_batch() -> (tempfile::TempDir, Actions, String) {
     let head = git(&repo, &["rev-parse", "HEAD"]);
     let pinned = "refs/plangraph/native/run-fixture/base";
     git(&repo, &["update-ref", pinned, &head]);
-    let provider = tools.join("provider");
-    write_private_executable(&provider, "#!/bin/sh\nexit 0\n");
     let record = json!({
         "run_id":"run-fixture","run_kind":"native-codex","host":"fixture","status":"running",
         "repo":repo,"cwd":repo,"review_dir":run.join("reviews"),
         "tool_path":format!("{}:/usr/bin:/bin", tools.display()),
         "base_ref":"refs/heads/main",
     });
-    let args = args(&run, &repo, &brief, &provider, &head);
+    let args = args(&run, &repo, &brief, &head);
     let items: Vec<String> = ITEMS.map(str::to_owned).into();
     let mut actions = Actions::new(
         host(root.path(), &run, &repo, &tools),

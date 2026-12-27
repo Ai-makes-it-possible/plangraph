@@ -177,13 +177,13 @@ pub(super) fn step(
     let job = Job {
         repo: ctx.slug,
         dir: &dir,
-        dry: !ctx.act,
+        dry: !ctx.stops_act,
         now: ctx.now,
         each: true,
     };
     // The shadow cancels nothing, so it does not wait for the second reading.
     let pause = |time| {
-        if ctx.act {
+        if ctx.stops_act {
             wait(time);
         }
     };

@@ -122,7 +122,8 @@ fn an_unreadable_token_file_asks_github_nothing() {
     let missing = site.home().join("no-such-file");
     let record = site.tick_with(&[("PLANGRAPH_GH_TOKEN_FILE", missing.to_str().unwrap())]);
     assert_eq!(record["unreadable"], json!(["token"]), "{record}");
-    assert_eq!(record["pulls"], json!([]));
+    assert_eq!(refusals(&record, 1), json!(["unreadable"]));
+    assert!(record["pulls"][0]["head"].is_null());
     assert!(!site.home().join("forge/calls").exists(), "gh was asked");
 }
 
@@ -237,4 +238,76 @@ fn pool_refresh_failure_or_hang_leaves_landing_done() {
         let calls = forge_calls(&site);
         assert!(calls.find("enqueuePullRequest").unwrap() < calls.find("variable list").unwrap());
     }
+}
+
+#[test]
+fn a_vote_fetched_from_the_writer_counts_in_the_queue_and_keeper_reader() {
+    use pg_worker_core::run::chain_record;
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+
+    let mut site = Site::new();
+    let head = site.pull(
+        1,
+        &format!("Plan-Item-Part: {ITEM}\nWriter: claude-sonnet-5-6"),
+    );
+    let state = site.home().join(".local/state/plangraph");
+    let run = "run-writer";
+    let base = "b".repeat(40);
+    write(
+        site.home(),
+        ".local/state/plangraph/runs/run-writer/record.json",
+        &json!({
+            "run_id":run,"host":"fixture-origin","role":"implement","origin_receipt":true,
+            "status":"completed","final_head":head
+        })
+        .to_string(),
+    );
+    chain_record::import(
+        &state,
+        run,
+        "fixture-origin",
+        "vote.json",
+        &json!({
+            "schema":1,"batch_id":run,"writer_run_id":run,"repository":"fleet/plangraph",
+            "items":[{"key":ITEM,"revision":"r1"}],"time":"2026-12-26T12:00:00Z","attempt":1,
+            "state":"accepted","head":head,"basis":{"head":head,"base":base,"diff_base":base},
+            "writer_families":["anthropic"],
+            "seats":[{"computer":"fixture-reader","run_id":"run-reader","served_family":"openai",
+                    "served_model":"gpt-6.2-sol","from":base,"through":head,"verdict":"ACCEPT",
+                    "high":0,"med":0,"low":0,"guarded_paths":""}],
+            "waiting":[],"witnesses":{"run-reader":"witnessed"}
+        }),
+        false,
+    )
+    .unwrap();
+
+    site.publish("success", 1);
+    let result = site.tick();
+    assert_eq!(refusals(&result, 1), json!([]), "{result}");
+    assert!(site.enqueued().contains(&format!("head={head}")));
+
+    let mut keeper = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .env_clear()
+        .env("HOME", site.home())
+        .args(["keeper-policy", "review-vote"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    write!(
+        keeper.stdin.take().unwrap(),
+        "{}",
+        json!({
+            "state":state,"runs":[run],"key":ITEM,"head":head,"require_diff_head":true
+        })
+    )
+    .unwrap();
+    let output = keeper.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(answer[0]["run_id"], "run-reader", "{answer}");
 }

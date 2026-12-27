@@ -1,0 +1,171 @@
+//! The fields allowed to supply a landing vote and its guarded-path evidence.
+use crate::{review_split::key_tail, review_text::finding_head, run::record::valid_item_key};
+
+pub const UNWEAKENED: &str = "NO-CHECK-WEAKENED:";
+const PLANNED: &str = "PLANNED-ADDITION:";
+
+/// Output instructions for reviews that publish a landing vote.
+pub const INSTRUCTIONS: &str = "\nReturn only labeled vote fields. Use one line per finding, starting with HIGH, MED or LOW. Use FILES READ, TESTS and TEST-GAMING for evidence, and one HEAD and one VERDICT. For unchanged guard strength, use NO-CHECK-WEAKENED followed by the gate paths or test names. For a planned addition, use PLANNED-ADDITION followed by the item key and gate paths. Separate coverage identifiers with commas.\n";
+
+pub enum Coverage<'a> {
+    Unweakened(Vec<&'a str>),
+    Planned(&'a str, Vec<&'a str>),
+}
+
+fn reference(path: &str) -> bool {
+    path.bytes()
+        .all(|c| c.is_ascii_alphanumeric() || b"._-/:".contains(&c))
+        && (path.contains(['/', '.'])
+            || path.split("::").all(|part| {
+                part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                    && part.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+            }))
+        && !path.replace("::", "").contains(':')
+}
+
+/// Read one coverage field. Each entry is a path or Rust test name.
+pub fn coverage(line: &str) -> Option<Coverage<'_>> {
+    let line = line.trim().trim_start_matches(['-', '*', ' ']);
+    let (planned, value) = if let Some(value) = line.strip_prefix(UNWEAKENED) {
+        (false, value)
+    } else {
+        (true, line.strip_prefix(PLANNED)?)
+    };
+    let value = value.trim();
+    let (item, rest) = if planned {
+        let (item, rest) = value.split_once(char::is_whitespace)?;
+        (Some(item).filter(|key| valid_item_key(key)), rest)
+    } else {
+        (None, value)
+    };
+    if planned && item.is_none() {
+        return None;
+    }
+    let mut paths = Vec::new();
+    for group in rest.split([',', ';']) {
+        let entries = group
+            .split_whitespace()
+            .map(|entry| entry.trim_matches(['`', '*']).trim_end_matches('.'));
+        let multiple = entries.clone().count() > 1;
+        for entry in entries {
+            if !reference(entry)
+                || (multiple && !entry.contains(['/', '.']) && !entry.contains("::"))
+            {
+                return None;
+            }
+            paths.push(entry);
+        }
+    }
+    if paths.is_empty() {
+        return None;
+    }
+    Some(match item {
+        Some(item) => Coverage::Planned(item, paths),
+        None => Coverage::Unweakened(paths),
+    })
+}
+
+/// A complete answer has one verdict and can carry an exact head, evidence and findings.
+pub fn valid_answer(answer: &str, head: &str) -> bool {
+    let mut verdict = false;
+    let mut named_head = false;
+    for line in answer
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
+        if line.starts_with('>') || line.starts_with("```") || line.starts_with("~~~") {
+            return false;
+        }
+        if let Some(value) = key_tail(line, "VERDICT") {
+            if verdict
+                || !matches!(
+                    field(value).to_ascii_uppercase().as_str(),
+                    "PASS"
+                        | "ACCEPT"
+                        | "APPROVE"
+                        | "GO"
+                        | "REQUEST_CHANGES"
+                        | "REQUEST CHANGES"
+                        | "REQUEST-CHANGES"
+                        | "FIX"
+                        | "REJECT"
+                        | "CHANGE"
+                        | "CHANGES"
+                        | "FAIL"
+                        | "HALT"
+                        | "NO"
+                        | "NO-GO"
+                        | "BLOCKED"
+                )
+            {
+                return false;
+            }
+            verdict = true;
+        } else if let Some(value) = key_tail(line, "HEAD") {
+            if named_head || field(value) != head {
+                return false;
+            }
+            named_head = true;
+        } else if !evidence(line) {
+            return false;
+        }
+    }
+    verdict
+}
+
+fn field(value: &str) -> &str {
+    value.trim().trim_end_matches(['*', '`', '.']).trim_end()
+}
+
+fn evidence(line: &str) -> bool {
+    coverage(line).is_some()
+        || ["FILES READ", "TESTS"]
+            .iter()
+            .any(|key| key_tail(line, key).is_some_and(|value| !field(value).is_empty()))
+        || ["TEST-GAMING", "TEST_GAMING"].iter().any(|key| {
+            key_tail(line, key).is_some_and(|value| {
+                let token = value.split_once(" - ").map_or(value, |(token, _)| token);
+                matches!(
+                    field(token).to_ascii_lowercase().as_str(),
+                    "yes" | "no" | "unsure"
+                )
+            })
+        })
+        || (!line.starts_with(['>', '`', '~'])
+            && finding_head(line).is_some_and(|(level, tail)| {
+                matches!(level, "HIGH" | "MED" | "LOW" | "P1" | "P2" | "NEW-REQ")
+                    && !tail.trim_matches([' ', ':', '*', '-']).is_empty()
+            }))
+        || no_findings(line)
+}
+
+fn no_findings(line: &str) -> bool {
+    // Existing review answers use these spellings for a zero tally.
+    if line == "HIGH-free" {
+        return true;
+    }
+    line.split(',').all(|entry| {
+        ["HIGH", "HIGH findings", "MED", "LOW"].iter().any(|key| {
+            key_tail(entry, key)
+                .is_some_and(|value| matches!(field(value), "0" | "none" | "zero" | "n/a"))
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coverage_cannot_turn_unlabeled_prose_into_paths() {
+        assert!(coverage("NO-CHECK-WEAKENED: deploy/unit.service is a high finding").is_none());
+        assert!(coverage("NO-CHECK-WEAKENED: deploy/unit.service Final decision: FAIL").is_none());
+        assert!(coverage("NO-CHECK-WEAKENED: deploy/unit.service, loses_a_test").is_some());
+    }
+
+    #[test]
+    fn quoted_metadata_is_an_extra_line() {
+        assert!(!valid_answer("> TESTS: example\nVERDICT: PASS", "head"));
+    }
+}

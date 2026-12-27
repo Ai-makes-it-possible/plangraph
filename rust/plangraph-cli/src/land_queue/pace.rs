@@ -23,15 +23,23 @@ pub(super) const FEEDS: [&str; 5] = [
     "Build the web check executables",
 ];
 
-/// Whether the merge run of one queued commit leaves room for another entry.
-fn placed(gh: &mut dyn Github, commit: &str) -> Result<bool, String> {
+/// The newest test workflow for a merge group commit.
+pub(super) fn merge_run(gh: &mut dyn Github, commit: &str) -> Result<Option<Value>, String> {
     let endpoint = format!("actions/runs?head_sha={commit}&event=merge_group&per_page=100");
     let runs = gh.pages(&endpoint, Some("workflow_runs"))?;
-    let Some(run) = runs
-        .iter()
-        .filter(|run| run["path"] == WORKFLOW && run["event"] == "merge_group")
-        .max_by_key(|run| run["id"].as_u64())
-    else {
+    Ok(runs
+        .into_iter()
+        .filter(|run| {
+            run["path"] == WORKFLOW
+                && run["event"] == "merge_group"
+                && run["head_sha"].as_str().is_none_or(|head| head == commit)
+        })
+        .max_by_key(|run| run["id"].as_u64()))
+}
+
+/// Whether the merge run of one queued commit leaves room for another entry.
+fn placed(gh: &mut dyn Github, commit: &str) -> Result<bool, String> {
+    let Some(run) = merge_run(gh, commit)? else {
         return Ok(false);
     };
     if run["status"] == "completed" {

@@ -12,6 +12,46 @@ use std::{
     time::UNIX_EPOCH,
 };
 
+/// A hand-resolved merge needs an identified resolver in the exclusion set.
+fn writers(ctx: &Ctx<'_>, base: &str, head: &str) -> Result<BTreeSet<String>, String> {
+    let attribution = writer_families::commit_families(ctx.repo, base, head, &[], ctx.python)?;
+    let ranges = super::git::text(
+        ctx.repo,
+        &[
+            "rev-list",
+            "--merges",
+            "--parents",
+            &format!("{base}..{head}"),
+        ],
+    )?;
+    for row in ranges.lines() {
+        let commits: Vec<_> = row.split_whitespace().collect();
+        let Some(merge) = commits.first() else {
+            continue;
+        };
+        if attribution
+            .per_commit
+            .iter()
+            .any(|(id, families)| id == *merge && !families.is_empty())
+        {
+            continue;
+        }
+        if let [_, first, second] = commits.as_slice() {
+            if super::git::merges_to(ctx.repo, first, second, merge)? {
+                continue;
+            }
+        }
+        return Err(format!(
+            "hand-resolved merge {merge} has no identified writer"
+        ));
+    }
+    Ok(attribution
+        .per_commit
+        .into_iter()
+        .flat_map(|(_, families)| families)
+        .collect())
+}
+
 const WIDTH: usize = 4;
 const FRESH_SECS: i64 = 30 * 60;
 
@@ -127,9 +167,7 @@ impl Check<'_> {
 
     fn run(&self, ctx: &Ctx<'_>) -> Result<Value, String> {
         if self.kind == "writers" {
-            let found =
-                writer_families::writer_families(ctx.repo, self.base, self.head, &[], ctx.python)?;
-            return Ok(json!(found));
+            return Ok(json!(writers(ctx, self.base, self.head)?));
         }
         let lost = crate::ci_select::lost_tests(ctx.repo, self.base, self.head)?;
         Ok(json!(lost

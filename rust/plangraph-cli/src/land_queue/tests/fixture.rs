@@ -1,5 +1,5 @@
 //! A checkout with a real remote, stored GitHub answers and stored review records.
-use super::super::{tick, Ctx, World};
+use super::super::{handover::Selection, tick, Ctx, World};
 #[path = "forge.rs"]
 pub(in crate::land_queue) mod forge;
 use crate::land::main_state::{Answer, State};
@@ -200,7 +200,13 @@ impl Fixture {
             write(&work, path, "own\n");
             git(&work, &["add", "-A"]);
             let how: &[&str] = if amend {
-                &["commit", "-q", "--amend", "--no-edit"]
+                &[
+                    "commit",
+                    "-q",
+                    "--amend",
+                    "-m",
+                    "Resolve the join\n\nWriter: gpt-6.2-sol",
+                ]
             } else {
                 &["commit", "-qm", "own work"]
             };
@@ -247,6 +253,15 @@ impl Fixture {
 
     /// Run one tick; the record is `None` when another tick holds the lock.
     pub(in crate::land_queue) fn run(&mut self, act: bool) -> Option<Value> {
+        self.run_selected(act, Selection::All, act)
+    }
+
+    pub(in crate::land_queue) fn run_selected(
+        &mut self,
+        act: bool,
+        selection: Selection,
+        stops_act: bool,
+    ) -> Option<Value> {
         let (home, checkout, tip) = (self.home(), self.checkout(), self.tip.clone());
         let broken = self.python_broken;
         let count = self.python_calls.clone();
@@ -263,6 +278,8 @@ impl Fixture {
             repo: &checkout,
             slug: SLUG,
             act,
+            selection,
+            stops_act,
             now: self.now,
             python: &python,
             unread: Vec::new(),

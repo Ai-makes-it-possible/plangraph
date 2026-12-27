@@ -16,16 +16,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const USAGE: &str = "usage: pg-spawnd batch-steps --repo DIR --batch-key KEY --item ITEM [--item ITEM ...] --base SHA --brief FILE --steps FILE --request FILE --ci-class-command FILE --train-join-command FILE";
-const REQUIRED: [&str; 8] = [
+const USAGE: &str = "usage: pg-spawnd batch-steps --repo DIR --batch-key KEY --item ITEM --base SHA --brief FILE --steps FILE --request FILE";
+const REQUIRED: [&str; 6] = [
     "--repo",
     "--batch-key",
     "--base",
     "--brief",
     "--steps",
     "--request",
-    "--ci-class-command",
-    "--train-join-command",
 ];
 
 pub struct Args {
@@ -36,8 +34,6 @@ pub struct Args {
     pub brief: PathBuf,
     pub steps: PathBuf,
     pub request: PathBuf,
-    pub ci_class_command: PathBuf,
-    pub train_join_command: PathBuf,
 }
 
 /// Facts pinned by the caller's admission checks. Keep the supervisor guard through dispatch.
@@ -154,8 +150,6 @@ impl Args {
             brief: path("--brief")?,
             steps: path("--steps")?,
             request: path("--request")?,
-            ci_class_command: path("--ci-class-command")?,
-            train_join_command: path("--train-join-command")?,
         })
     }
 }
@@ -175,9 +169,9 @@ enum ReceiptOutcome {
         head: String,
         reason: String,
     },
-    Joined {
-        train: String,
-        manifest: String,
+    Queued {
+        head: String,
+        pr: u64,
     },
     CiRed {
         head: String,
@@ -211,14 +205,14 @@ impl ReceiptOutcome {
             | Self::Invalid { reason, .. } => Some(reason),
             Self::CiRed { .. } => Some("pull request checks are red"),
             Self::FixRoundsExhausted { .. } => Some("writer fix rounds exhausted"),
-            Self::Joined { .. } | Self::Waiting { .. } => None,
+            Self::Queued { .. } | Self::Waiting { .. } => None,
         }
     }
 
     fn report(outcome: Outcome) -> (i32, Self) {
         match outcome {
             Outcome::Waiting { head, reason } => (0, Self::Waiting { head, reason }),
-            Outcome::Joined { train, manifest } => (0, Self::Joined { train, manifest }),
+            Outcome::Queued { head, pr } => (0, Self::Queued { head, pr }),
             Outcome::CiRed { head, pr } => (3, Self::CiRed { head, pr }),
             Outcome::Failed {
                 step,
@@ -288,6 +282,18 @@ pub fn dispatch_native<A: StepActions>(
     run(args, maximum_reviews, admit, out, clock)
 }
 
+/// Dispatch a placed writer whose registration owns admission.
+pub fn dispatch_registered<A: StepActions>(
+    argv: &[String],
+    maximum_reviews: u64,
+    admit: impl FnOnce(&Args) -> Result<(Admitted, A), String>,
+    out: &mut dyn Write,
+    clock: &mut dyn FnMut() -> i64,
+) -> Result<i32, Refusal> {
+    let args = Args::parse(argv)?;
+    run(args, maximum_reviews, admit, out, clock)
+}
+
 /// Allow a fix round only when another review will still fit in the shared review budget.
 pub fn review_limits(maximum_reviews: u64) -> Result<Limits, Refusal> {
     let fix_rounds = maximum_reviews
@@ -314,12 +320,14 @@ fn run<A: StepActions>(
     let files = state::Files::open(&args).map_err(Refusal::Binding)?;
     let (admitted, mut actions) = admit(&args).map_err(Refusal::Binding)?;
     let (mut runner, mut sink) = files
-        .open_runner(&args, &admitted, limits)
+        .open_runner(&args, &admitted, limits, &mut actions)
         .map_err(Refusal::Binding)?;
     actions.restore(runner.steps()).map_err(Refusal::Binding)?;
     let (code, outcome) = ReceiptOutcome::report(runner.run(&mut actions, &mut sink, clock));
     match &outcome {
-        ReceiptOutcome::Waiting { reason, .. } => actions.finish_waiting(reason),
+        ReceiptOutcome::Waiting { reason, .. } | ReceiptOutcome::NotSaved { reason, .. } => {
+            actions.finish_waiting(reason)
+        }
         _ => actions.finish(code, outcome.reason()),
     }
     .map_err(Refusal::Output)?;

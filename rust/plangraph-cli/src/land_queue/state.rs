@@ -28,6 +28,8 @@ pub(crate) struct Receipt {
     pub head: String,
     pub at: i64,
     pub state: Sent,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_group: Option<String>,
 }
 
 /// The receipts in `queued.json`; a missing file is empty, a damaged one is an error.
@@ -56,8 +58,48 @@ impl Receipts {
             .any(|row| row.pr == pr && row.head == head && row.state == Sent::Sent)
     }
 
+    /// Read the last GitHub merge group observed for this exact pull request head.
+    pub(crate) fn merge_group(&self, pr: u64, head: &str) -> Option<&str> {
+        self.rows
+            .iter()
+            .find(|row| row.pr == pr && row.head == head)?
+            .merge_group
+            .as_deref()
+    }
+
+    /// Remember the merge group even after GitHub removes the head from the queue.
+    pub(crate) fn observe_group(
+        &mut self,
+        pr: u64,
+        head: &str,
+        at: i64,
+        group: &str,
+    ) -> Result<(), String> {
+        if self.merge_group(pr, head) == Some(group) {
+            return Ok(());
+        }
+        self.update(pr, head, at, Sent::Sent, Some(group.into()))
+    }
+
     /// Record a head's state and publish the file before the caller goes on.
     pub(crate) fn set(&mut self, pr: u64, head: &str, at: i64, state: Sent) -> Result<(), String> {
+        self.update(
+            pr,
+            head,
+            at,
+            state,
+            self.merge_group(pr, head).map(str::to_owned),
+        )
+    }
+
+    fn update(
+        &mut self,
+        pr: u64,
+        head: &str,
+        at: i64,
+        state: Sent,
+        merge_group: Option<String>,
+    ) -> Result<(), String> {
         let mut rows = self.rows.clone();
         rows.retain(|row| row.pr != pr || row.head != head);
         rows.push(Receipt {
@@ -65,6 +107,7 @@ impl Receipts {
             head: head.to_owned(),
             at,
             state,
+            merge_group,
         });
         let bytes = serde_json::to_vec(&rows).map_err(|error| error.to_string())?;
         crate::atomic::write(&self.path, &bytes)
@@ -104,4 +147,34 @@ pub(crate) fn append(path: &Path, line: &str) -> io::Result<()> {
     }
     file.write_all(line.as_bytes())?;
     file.sync_all()
+}
+
+/// Preserve the start time of each refusal while it still applies to the same reviewed head.
+pub(super) fn refusal_times(dir: &Path, rows: &mut [Value], now: i64) {
+    let last = fs::read(dir.join("last.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let previous = last.as_ref().and_then(|last| last["pulls"].as_array());
+    for row in rows {
+        let prior = previous.and_then(|previous| {
+            previous
+                .iter()
+                .find(|prior| prior["pr"] == row["pr"] && prior["head"] == row["head"])
+        });
+        let since = row["refusals"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|reason| {
+                (
+                    reason.into(),
+                    serde_json::json!(prior
+                        .and_then(|prior| prior["refusal_since"][reason].as_i64())
+                        .unwrap_or(now)),
+                )
+            })
+            .collect::<serde_json::Map<String, Value>>();
+        row["refusal_since"] = Value::Object(since);
+    }
 }

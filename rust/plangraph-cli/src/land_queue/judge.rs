@@ -1,14 +1,11 @@
 //! The landing rule (D-7658) over the facts of one head. No I/O: every refusal of one pull
 //! request is listed, and a head without any may be queued.
 use super::Items;
+use pg_worker_core::landing_vote::{coverage, Coverage};
 use std::collections::BTreeSet;
 
 /// The most code pull requests the merge queue may hold (D-7449).
 pub(crate) const QUEUE_CAP: usize = 3;
-/// The line of a review that names every changed gate path and lost test.
-pub(crate) const SENTENCE: &str = "NO-CHECK-WEAKENED:";
-/// The line of a review that names gate paths as the planned addition of one item.
-const PLANNED: &str = "PLANNED-ADDITION:";
 
 /// What one counting review names for a change of gates or tests.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -133,32 +130,24 @@ pub(crate) struct Place {
     pub queued_code: usize,
 }
 
-/// The words of every line of a review that starts with `prefix`.
-fn listed<'a>(answer: &'a str, prefix: &'a str) -> impl Iterator<Item = Vec<String>> + 'a {
-    pg_worker_core::review_split::unquoted_lines(answer).filter_map(move |line| {
-        let line = line
-            .trim()
-            .trim_start_matches(['-', '*', ' '])
-            .strip_prefix(prefix)?;
-        Some(
-            line.split(|c: char| c.is_whitespace() || c == ',' || c == ';')
-                .map(|word| word.trim_matches(['`', '*']).trim_end_matches('.'))
-                .filter(|word| !word.is_empty())
-                .map(str::to_owned)
-                .collect(),
-        )
-    })
-}
-
 /// What one review names: a sentence per `NO-CHECK-WEAKENED:` line, each with its planned
 /// additions.
 pub(crate) fn sentences(answer: &str) -> Vec<Sentence> {
-    let planned: Vec<_> = listed(answer, PLANNED)
-        .filter_map(|mut words| (words.len() > 1).then(|| (words.remove(0), words)))
-        .collect();
-    let mut lines: Vec<BTreeSet<String>> = listed(answer, SENTENCE)
-        .map(|words| words.into_iter().collect())
-        .collect();
+    let mut planned = Vec::new();
+    let mut lines = Vec::new();
+    for field in answer.lines().filter_map(coverage) {
+        match field {
+            Coverage::Unweakened(paths) => {
+                lines.push(paths.into_iter().map(str::to_owned).collect())
+            }
+            Coverage::Planned(item, paths) => {
+                planned.push((
+                    item.to_owned(),
+                    paths.into_iter().map(str::to_owned).collect(),
+                ));
+            }
+        }
+    }
     if lines.is_empty() && !planned.is_empty() {
         lines.push(BTreeSet::new());
     }

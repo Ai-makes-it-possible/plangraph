@@ -1,0 +1,1 @@
+- Native batch supervisors publish ready pull requests and hand over green reviewed heads to the GitHub merge queue with a durable landing record.

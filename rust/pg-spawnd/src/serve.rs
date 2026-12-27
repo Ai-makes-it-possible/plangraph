@@ -153,6 +153,8 @@ fn start_background(
     recovery: &mut crate::reconcile_serve::Guard,
     rss: Arc<rss::Watch>,
 ) {
+    #[cfg(target_os = "linux")]
+    crate::native_writer_host::recover_batches(state);
     recovery.start_watchers(state);
     crate::round_replan_ports::start(state.into(), rss);
 }

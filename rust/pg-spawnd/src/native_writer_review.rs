@@ -545,8 +545,11 @@ impl Host {
         });
         let versioned =
             pg_worker_core::writer_families::render_review_brief(&context, "", &trusted_python)?;
-        let prompt =
+        let mut prompt =
             self.review_prompt((base, diff_base), head, prev, &families, &versioned, &skill)?;
+        if batch {
+            prompt.push_str(pg_worker_core::landing_vote::INSTRUCTIONS);
+        }
         let prompt_path = self.reviews.join(format!("review-{tag}.prompt.txt"));
         atomic_write_private(&prompt_path, prompt.as_bytes()).map_err(|e| e.to_string())?;
         if split {

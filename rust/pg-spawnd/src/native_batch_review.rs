@@ -3,7 +3,8 @@ use super::{Actions, Driver, StepActions};
 use crate::late_review;
 use pg_spawnd::step_runner::ReviewAttempt;
 use pg_worker_core::{
-    review_split::{key_tail, needs_review_parts, unquoted_lines},
+    landing_vote,
+    review_split::{needs_review_parts, unquoted_lines},
     review_text::{finding_head, high_findings, stated_identity},
     run::{
         chain_record::{self, Receipt, Seat, Step, Vote, WaitingSeat, Witness, Write},
@@ -32,7 +33,9 @@ impl Actions {
             return Err("review repository is not configured".into());
         }
         if needs_review_parts(&self.host.cwd, &self.services.base, head)? {
-            return self.review(head, stamp).map(ReviewAttempt::Decided);
+            return Ok(ReviewAttempt::Waiting(
+                "a review in parts cannot yet publish vote.json".into(),
+            ));
         }
         self.renew()?;
         let state = self.host.state.clone();
@@ -315,6 +318,9 @@ fn seats(
                 })
                 .ok_or("review model does not witness the served family")?;
             let text = row["text"].as_str().unwrap_or_default();
+            if !landing_vote::valid_answer(text, head) {
+                return Err("review answer has missing or invalid landing vote fields".into());
+            }
             let mut med = 0;
             let mut low = 0;
             let mut guarded = Vec::new();
@@ -324,10 +330,7 @@ fn seats(
                     Some("LOW") => low += 1,
                     _ => {}
                 }
-                if ["NO-CHECK-WEAKENED", "PLANNED-ADDITION"]
-                    .iter()
-                    .any(|label| key_tail(line, label).is_some())
-                {
+                if landing_vote::coverage(line).is_some() {
                     guarded.push(line);
                 }
             }
@@ -362,14 +365,17 @@ mod tests {
         let python = || python_command(Some(&root));
         let mut result = json!({"head":head,"host":"fixture","run_id":"run-review",
             "served_family":"anthropic","served_model":"claude-sonnet-5-6",
-            "verdict":"ACCEPT","text":"NO-CHECK-WEAKENED: fixture.txt\n"});
+            "verdict":"ACCEPT","text":"NO-CHECK-WEAKENED: fixture.txt\nVERDICT: ACCEPT\n"});
         let vote = seats(seat_rows(&result), &base, &head, 1, &python).unwrap();
         assert_eq!(vote.len(), 1);
         assert_eq!((&vote[0].from, &vote[0].through), (&base, &head));
         assert_eq!(vote[0].guarded_paths, "NO-CHECK-WEAKENED: fixture.txt");
         assert!(seats(seat_rows(&result), &base, &head, 2, &python).is_err());
         assert!(seats(seat_rows(&result), &base, &base, 1, &python).is_err());
-        result["text"] = json!("HIGH: 0\n| fixture.txt | HIGH | skip the gate |");
+        result["text"] = json!("HIGH: 0\n| fixture.txt | HIGH | skip the gate |\nVERDICT: ACCEPT");
+        assert!(seats(seat_rows(&result), &base, &head, 1, &python).is_err());
+        result["text"] = json!("HIGH: fixture.txt:1 - skips the gate\nVERDICT: REQUEST_CHANGES");
+        result["verdict"] = json!("REQUEST_CHANGES");
         let vote = seats(seat_rows(&result), &base, &head, 1, &python).unwrap();
         assert_eq!(vote[0].high, 1);
         result["served_model"] = json!("gpt-6.2-sol");

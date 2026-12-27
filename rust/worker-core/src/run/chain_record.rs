@@ -148,10 +148,19 @@ pub struct WaitingSeat {
     pub next_try: DateTime<Utc>,
 }
 
+/// The GitHub pull-request workflow attempt that preceded handover.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct LandingCi {
+    pub run: u64,
+    pub attempt: u32,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Landing {
     pub number: u64,
     pub reviewed_head: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci: Option<LandingCi>,
     pub merge_run_id: Option<String>,
     pub merge_commit: Option<String>,
     pub merge_time: Option<DateTime<Utc>>,
@@ -218,7 +227,12 @@ impl Step for Landing {
     const GOOD: &'static [&'static str] = &["handed over"];
 
     fn valid(&self, _: &Common) -> bool {
-        self.number > 0 && commit_id(&self.reviewed_head)
+        self.number > 0
+            && commit_id(&self.reviewed_head)
+            && self
+                .ci
+                .as_ref()
+                .is_none_or(|ci| ci.run > 0 && ci.attempt > 0)
     }
 }
 
@@ -309,6 +323,20 @@ fn directory(state: &Path, run: &str) -> io::Result<PathBuf> {
 /// Read one bounded receipt. An invalid file never counts as a missing or complete step.
 pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> {
     read_receipt(state, run, None)
+}
+
+/// Identify the daemon that must have fetched a remote writer's receipt.
+pub fn writer_owner(writer: &Value) -> io::Result<Option<&str>> {
+    Ok(if crate::run::review_signal::is_origin_copy(writer) {
+        Some(
+            writer["host"]
+                .as_str()
+                .filter(|host| nonblank(host))
+                .ok_or_else(|| io::Error::other("writer run owner is missing"))?,
+        )
+    } else {
+        None
+    })
 }
 
 /// Read a local receipt or require the named provenance recorded by the daemon.

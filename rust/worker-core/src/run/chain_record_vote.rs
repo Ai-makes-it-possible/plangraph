@@ -52,6 +52,10 @@ impl Step for Vote {
                     && Some(seat.from.as_str()) == base
                     && seat.through == self.head
                     && matches!(seat.verdict.as_str(), "ACCEPT" | "REQUEST_CHANGES")
+                    && seat
+                        .guarded_paths
+                        .lines()
+                        .all(|line| crate::landing_vote::coverage(line).is_some())
             })
             && self
                 .witnesses
@@ -93,16 +97,7 @@ pub fn review_vote(state: &Path, writer: &Value) -> io::Result<Option<Receipt<Vo
     let run = writer["run_id"]
         .as_str()
         .ok_or_else(|| io::Error::other("writer run id is missing"))?;
-    let owner = if crate::run::review_signal::is_origin_copy(writer) {
-        Some(
-            writer["host"]
-                .as_str()
-                .filter(|host| nonblank(host))
-                .ok_or_else(|| io::Error::other("writer run owner is missing"))?,
-        )
-    } else {
-        None
-    };
+    let owner = writer_owner(writer)?;
     let vote = read_bound::<Vote>(state, run, owner)?;
     let head = writer["final_head"]
         .as_str()

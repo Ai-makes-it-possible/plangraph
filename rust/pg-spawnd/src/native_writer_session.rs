@@ -251,6 +251,49 @@ pub(super) fn execute_with_disk_guard(
     result
 }
 
+/// Recover a completed or interrupted harness turn only from this attempt's log interval.
+#[cfg(target_os = "linux")]
+pub(super) fn recover_turn(
+    host: &Host,
+    intent: &Value,
+    expected: Option<&str>,
+) -> Result<(String, bool), String> {
+    let offset = intent["log_offset"]
+        .as_u64()
+        .ok_or("writer turn intent has no log offset")?;
+    let mut log = fs::File::open(host.record_path.with_file_name("native.log"))
+        .map_err(|_| "interrupted writer turn has no readable log")?;
+    log.seek(SeekFrom::Start(offset))
+        .map_err(|error| error.to_string())?;
+    let mut session = intent["session"].as_str().map(str::to_owned);
+    let mut completed = false;
+    for line in BufReader::new(log).lines() {
+        let line = line.map_err(|error| error.to_string())?;
+        let Ok(event) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        match event["type"].as_str() {
+            Some("thread.started") => {
+                let actual = event["thread_id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .ok_or("interrupted writer turn reported no session id")?;
+                if session.as_deref().is_some_and(|session| session != actual) {
+                    return Err("interrupted writer turn reported a different session".into());
+                }
+                session = Some(actual.into());
+            }
+            Some("turn.completed") => completed = true,
+            _ => {}
+        }
+    }
+    let session = session.ok_or("interrupted writer turn has not reported a session id")?;
+    if expected.is_some_and(|expected| expected != session) {
+        return Err("interrupted writer turn does not match the saved session".into());
+    }
+    Ok((session, completed))
+}
+
 /// Test the resolved Codex executable and its sandbox in the actual writer checkout.
 fn preflight(host: &Host, codex: &Path, writer: &Command) -> Result<(), String> {
     let setting = |name: &str| {

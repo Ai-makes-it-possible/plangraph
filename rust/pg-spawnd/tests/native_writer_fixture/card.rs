@@ -101,7 +101,7 @@ fn emit_card() {
             card["review_dir"] = json!(review);
             card["writer_status_path"] = json!(review.join(&scenario).with_extension("txt"));
         }
-        "lifecycle" => {}
+        "lifecycle" => card["work_mode"] = json!("piecewise"),
         _ => panic!("unexpected native writer fixture scenario {scenario:?}"),
     }
     let mut stdout = std::io::stdout().lock();

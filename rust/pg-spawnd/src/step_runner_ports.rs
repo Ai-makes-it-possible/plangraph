@@ -1,6 +1,6 @@
 //! Action and persistence interfaces of the batch step runner.
 use pg_worker_core::batch_steps::{
-    BatchSteps, CiClass, Claim, FastChecks, Fix, Push, Review, TrainJoin, Worktree, Write,
+    BatchSteps, CiClass, Claim, FastChecks, Fix, Handover, Push, Review, Worktree, Write,
 };
 
 /// An admitted review either decides the head or waits without consuming a step attempt.
@@ -14,6 +14,11 @@ pub trait StepActions {
     /// Restore action state only from the validated, bound checkpoint.
     fn restore(&mut self, _steps: &BatchSteps) -> Result<(), String> {
         Ok(())
+    }
+
+    /// Confirm that an unfinished action has enough durable evidence to reconcile safely.
+    fn recover_attempt(&mut self, _step: &str) -> Result<bool, String> {
+        Ok(false)
     }
 
     /// Record the disposition while the admitted supervisor lock is still held.
@@ -45,13 +50,8 @@ pub trait StepActions {
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String>;
     fn push(&mut self, head: &str, stamp: &str, review: &str) -> Result<Push, String>;
     fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String>;
-    fn train_join(
-        &mut self,
-        head: &str,
-        pr: u64,
-        run: u64,
-        attempt: u32,
-    ) -> Result<TrainJoin, String>;
+    fn handover(&mut self, head: &str, pr: u64, run: u64, attempt: u32)
+        -> Result<Handover, String>;
 }
 
 /// Receives the whole list after every recorded attempt; the last row is the new one. An

@@ -1,6 +1,12 @@
 #![cfg(target_os = "linux")]
 
 mod batch_steps_cli_fixture;
+#[path = "batch_steps_cli_fixture/landing_restart.rs"]
+mod landing_restart;
+#[path = "../../test_support/spawnd_socket.rs"]
+mod spawnd_socket;
+#[path = "../../test_support/python.rs"]
+mod test_python;
 #[path = "batch_steps_cli_fixture/work_root.rs"]
 mod work_root;
 
@@ -36,7 +42,7 @@ fn native_batch_steps_registers_and_honors_the_feeder_hold() {
     assert!(String::from_utf8_lossy(&help.stdout).contains("batch-steps --repo DIR"));
 
     let mut args = vec!["batch-steps".into()];
-    args.extend(fixture.args());
+    args.extend(fixture.single_item_args());
     let refused = |reason: &str| {
         let output = command(&args);
         assert_eq!(output.status.code(), Some(2), "{output:?}");
@@ -114,10 +120,10 @@ if [ "$first" = 1 ]; then
 fi
 if [ -e fixture-keeper-held ]; then
     test "$PG_IDEMPOTENCY_KEY" = "$(head -1 fixture-keeper-calls)" || exit 95
-    printf '%s\n' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"},{"key":"demo:TWO","error":"fixture_refused"}]}'
+    printf '%s\n' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}'
     exit 2
 fi
-printf '%s\n' '{"results":[{"key":"demo:ONE","error":"fixture_refused"},{"key":"demo:TWO","error":"fixture_refused"}]}'
+printf '%s\n' '{"results":[{"key":"demo:ONE","error":"fixture_refused"}]}'
 exit 2
 "#,
     );
@@ -137,23 +143,16 @@ exit 2
         fixture.request(),
         json!({"record_path":record_path, "record":record,
         "prompt":"fixture prompt\n", "cargo_build":Placement::legacy(placement),
-        "card":{"base_ref":"refs/heads/main", "lane_admitted":true,"item_keys":ITEMS,
+        "card":{"base_ref":"refs/heads/main", "lane_admitted":true,"item_keys":[ITEMS[0]],
             "push_ref":"refs/heads/lane/fixture", "batch_steps":{"batch_key":"batch-1",
-                "repo":"demo/repo", "origin":origin, "base":base,
-                "ci_class_command":provider,"train_join_command":provider}}})
+                "repo":"demo/repo", "origin":origin, "base":base}}})
         .to_string(),
     )
     .unwrap();
 
-    let mut args = fixture.args();
-    for (flag, value) in [
-        ("--base", base),
-        ("--ci-class-command", provider.display().to_string()),
-        ("--train-join-command", provider.display().to_string()),
-    ] {
-        let pos = args.iter().position(|arg| arg == flag).unwrap();
-        args[pos + 1] = value;
-    }
+    let mut args = fixture.single_item_args();
+    let pos = args.iter().position(|arg| arg == "--base").unwrap();
+    args[pos + 1] = base;
     let daemon = Path::new(env!("CARGO_BIN_EXE_pg-spawnd"))
         .canonicalize()
         .unwrap();
@@ -210,7 +209,7 @@ fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
     request["card"]["batch_id"] = json!("pick-fixture");
     request["record"]["run_id"] = json!("run-launch");
     request["launch"] = json!({"record":request["record"], "places":1});
-    request["prompt"] = json!("Fixture work\n\nPlan-Item: demo:ONE\nPlan-Item: demo:TWO");
+    request["prompt"] = json!("Fixture work\n\nPlan-Item: demo:ONE");
     let input = request.to_string();
     let launch = || {
         let mut child = Command::new(daemon)
@@ -304,7 +303,7 @@ fn killed_batch_steps_resumes_with_original_session() {
     assert_eq!(finished.stdout.lines().next(), Some("fixture launch began"));
     assert_eq!(finished.stdout.lines().last(), Some("fixture launch ended"));
     let expected = json!({"batch_key":"batch-1", "steps":fixture.steps(),
-        "outcome":"joined", "train":"fixture-train", "manifest":"fixture-manifest"});
+        "outcome":"queued", "head":format!("{:040x}", 2), "pr":7});
     finished.receipt(0, expected.clone());
     assert_eq!(&fixture.rows()[..prefix.len()], prefix);
     let resumed = fs::read(fixture.steps()).unwrap();
@@ -321,7 +320,7 @@ fn killed_batch_steps_resumes_with_original_session() {
             "review",
             "push",
             "ci_class",
-            "train_join"
+            "handover"
         ]
     );
     let joined = fixture.rows();
@@ -346,7 +345,7 @@ fn batch_steps_waits_then_reviews_once_without_another_write() {
 
     let resumed = fixture.run("accept");
     assert_eq!(resumed.code, Some(0));
-    assert_eq!(resumed.json()["outcome"], "joined");
+    assert_eq!(resumed.json()["outcome"], "queued");
     assert_eq!(fixture.rows()[4]["step"]["head"], head);
     assert_eq!(fixture.rows()[4]["stage"]["attempt"], 1);
     assert_eq!(
@@ -360,7 +359,7 @@ fn batch_steps_waits_then_reviews_once_without_another_write() {
             "review",
             "push",
             "ci_class",
-            "train_join",
+            "handover",
         ]
     );
 }
@@ -421,20 +420,25 @@ fn batch_steps_checks_the_cli_before_starting_actions() {
     args.truncate(args.len() - 2);
     fixture
         .run_args("accept", &args)
-        .refusal("--train-join-command is required");
+        .refusal("--request is required");
     let mut args = fixture.args();
     *args.last_mut().unwrap() = "relative".into();
     fixture.run_args("accept", &args).refusal("absolute");
-    let mut args = fixture.args();
-    *args.last_mut().unwrap() = fixture
-        .root()
-        .join("missing-provider")
-        .to_str()
-        .unwrap()
-        .into();
-    fixture.run_args("accept", &args).refusal("provider");
+    for obsolete in ["--ci-class-command", "--train-join-command"] {
+        let mut args = fixture.args();
+        args.extend([obsolete.into(), "/fixture/program".into()]);
+        fixture.run_args("accept", &args).refusal("unknown option");
+    }
     assert!(fixture.calls().is_empty());
     assert!(!fixture.steps().exists());
+}
+
+#[test]
+fn no_outside_program_is_asked_for() {
+    let fixture = Fixture::new();
+    let finished = fixture.run("accept");
+    assert_eq!(finished.code, Some(0), "{finished:?}");
+    assert_eq!(finished.json()["outcome"], "queued");
 }
 
 #[test]
@@ -504,7 +508,30 @@ fn batch_steps_refuses_an_edited_valid_checkpoint() {
     assert_eq!(fixture.calls(), calls);
     assert_eq!(fs::read(fixture.steps()).unwrap(), edited);
     fs::write(fixture.steps(), saved).unwrap();
-    assert_eq!(fixture.run("accept").json()["outcome"], "joined");
+    assert_eq!(fixture.run("accept").json()["outcome"], "queued");
+}
+
+#[test]
+fn a_restart_during_checkpoint_publication_recovers_the_saved_step() {
+    let fixture = Fixture::new();
+    fixture.interrupt("after-review");
+    let calls = fixture.calls();
+    let steps = fixture.steps();
+    let staged = steps.with_file_name("batch-steps-next.json");
+    fs::rename(steps, &staged).unwrap();
+    fixture.intent(json!({"step":"review","step_index":4,"attempt":1}));
+
+    assert_eq!(fixture.run("accept").code, Some(0));
+    assert_eq!(&fixture.calls()[..calls.len()], calls);
+    assert_eq!(
+        fixture
+            .calls()
+            .iter()
+            .filter(|call| *call == "write")
+            .count(),
+        1
+    );
+    assert!(!staged.exists());
 }
 
 #[test]
@@ -575,16 +602,16 @@ esac
     );
     let mut request: Value = serde_json::from_slice(&fs::read(fixture.request()).unwrap()).unwrap();
     request["card"]["repo"] = json!(repo);
-    request["card"]["claim_epochs"] = json!({"demo:ONE":7,"demo:TWO":7});
+    request["card"]["claim_epochs"] = json!({"demo:ONE":7});
     request["record"]["run_id"] = json!("run-explicit");
     request["launch"] = json!({
         "record": request["record"], "places": 1, "cargo_build": request["cargo_build"]
     });
-    request["prompt"] = json!("Fixture work\n\nPlan item: demo:ONE\nPlan item: demo:TWO");
-    let snapshot = json!({"items":ITEMS.map(|key| json!({
-        "key":key, "state":"claimed", "epoch":7, "claimed_by":"fixture-claimant",
+    request["prompt"] = json!("Fixture work\n\nPlan item: demo:ONE");
+    let snapshot = json!({"items":[{
+        "key":ITEMS[0], "state":"claimed", "epoch":7, "claimed_by":"fixture-claimant",
         "lease_until":"2099-01-01T00:00:00Z", "updated_at":"2026-12-26T11:20:30Z"
-    }))});
+    }]});
     let command = || {
         let mut command = Command::new(daemon_setup.get_program());
         command
@@ -647,4 +674,48 @@ esac
         !output.status.success(),
         "fixture should stop in its first claim check"
     );
+}
+
+#[test]
+fn an_old_steps_file_is_refused_with_its_reason() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.steps(),
+        br#"{"version":1,"rows":[{"step":{"type":"train_join"}}]}"#,
+    )
+    .unwrap();
+    fixture
+        .run("accept")
+        .refusal("old train format cannot be resumed");
+    assert!(fixture.calls().is_empty());
+}
+
+#[test]
+fn a_registered_batch_does_not_use_the_feeder_hold() {
+    let fixture = Fixture::new();
+    let command = real_batch_steps_command(&fixture);
+    let root = fixture.root();
+    let marker = root.join(".config/plangraph/feeder.off");
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    fs::write(marker, "").unwrap();
+    let mut request: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture.request()).unwrap()).unwrap();
+    request["card"]["admission_run_id"] = json!("run-fixture");
+    fs::write(fixture.request(), serde_json::to_vec(&request).unwrap()).unwrap();
+
+    let mut registered = Command::new(command.get_program());
+    registered.env_clear().envs(
+        command
+            .get_envs()
+            .filter_map(|(key, value)| Some((key, value?))),
+    );
+    let output = registered
+        .arg("native-writer")
+        .arg(fixture.request())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("launcher admission missing"), "{error}");
+    assert!(!error.contains("feeder.off"));
 }

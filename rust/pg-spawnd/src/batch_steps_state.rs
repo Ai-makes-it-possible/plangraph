@@ -2,7 +2,7 @@
 use super::{Admitted, Args};
 use crate::{
     record_file::{open_record, MAX_RECORD_BYTES},
-    step_runner::{step_name, Inputs, Limits, Runner, StageSink},
+    step_runner::{step_name, Inputs, Limits, Runner, StageSink, StepActions},
     step_runner_log::StepLog,
 };
 use pg_worker_core::{
@@ -18,6 +18,7 @@ use std::{
 };
 
 const INPUTS: &str = "batch-steps-inputs.json";
+const NEXT: &str = "batch-steps-next.json";
 const INTENT: &str = "batch-steps-intent.json";
 
 #[derive(Deserialize, PartialEq, Eq, Serialize)]
@@ -28,8 +29,6 @@ pub(super) struct Files {
     steps: PathBuf,
     brief: PathBuf,
     brief_sha256: String,
-    ci_class_command: PathBuf,
-    train_join_command: PathBuf,
 }
 
 #[derive(Deserialize, PartialEq, Eq, Serialize)]
@@ -97,34 +96,6 @@ fn save(path: &Path, value: &impl Serialize, kind: &str) -> Result<(), String> {
         .map_err(|error| format!("{kind} {}: {error}", path.display()))
 }
 
-fn provider_path(path: &Path) -> Result<PathBuf, String> {
-    match path.canonicalize() {
-        Ok(path) => Ok(path),
-        // A terminal replay may be reported after a provider was decommissioned.
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(path.into()),
-        Err(error) => Err(format!("provider {}: {error}", path.display())),
-    }
-}
-
-fn executable(path: &Path) -> Result<(), String> {
-    let metadata =
-        fs::metadata(path).map_err(|error| format!("provider {}: {error}", path.display()))?;
-    #[cfg(unix)]
-    let has_execute_bit = {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
-    };
-    #[cfg(not(unix))]
-    let has_execute_bit = true;
-    if !metadata.is_file() || !has_execute_bit {
-        return Err(format!(
-            "provider {} is not an executable file",
-            path.display()
-        ));
-    }
-    Ok(())
-}
-
 impl Files {
     pub(super) fn open(args: &Args) -> Result<Self, String> {
         let repo = canonical(&args.repo, "repo")?;
@@ -149,6 +120,7 @@ impl Files {
         if name.ends_with(".lock")
             || [
                 INPUTS,
+                NEXT,
                 INTENT,
                 "record.json",
                 "native-request.json",
@@ -184,8 +156,6 @@ impl Files {
             steps,
             brief,
             brief_sha256: digest(&brief_bytes),
-            ci_class_command: provider_path(&args.ci_class_command)?,
-            train_join_command: provider_path(&args.train_join_command)?,
         })
     }
 
@@ -194,6 +164,7 @@ impl Files {
         args: &Args,
         admitted: &Admitted,
         limits: Limits,
+        actions: &mut dyn StepActions,
     ) -> Result<(Runner, BatchSink), String> {
         if admitted.base != args.base {
             return Err("requested base differs from the admitted base".into());
@@ -237,8 +208,32 @@ impl Files {
             item_keys: inputs.items.clone(),
             base: inputs.base.clone(),
         };
-        let saved = read_optional(&log.path, "steps file")?;
+        let mut saved = read_optional(&log.path, "steps file")?;
+        if let Some(bytes) = &saved {
+            let preview: serde_json::Value = decode(bytes, &log.path, "steps file")?;
+            if preview["version"] != pg_worker_core::batch_steps::VERSION {
+                return Err(
+                    "unsupported batch steps version; the old train format cannot be resumed"
+                        .into(),
+                );
+            }
+        }
         let previous = read_json::<Checkpoint<Binding>>(&binding_path, "saved batch inputs")?;
+        if let Some(checkpoint) = &previous {
+            let durable = saved
+                .as_deref()
+                .is_some_and(|bytes| digest(bytes) == checkpoint.steps_sha256);
+            if !durable {
+                let next = binding_path.with_file_name(NEXT);
+                if let Some(bytes) = read_optional(&next, "staged steps file")?
+                    .filter(|bytes| digest(bytes) == checkpoint.steps_sha256)
+                {
+                    fs::rename(&next, &log.path)
+                        .map_err(|error| format!("recover staged steps: {error}"))?;
+                    saved = Some(bytes);
+                }
+            }
+        }
         let intent = read_json::<Intent>(&intent_path, "step intent")?;
         let mut sink = BatchSink {
             log,
@@ -248,8 +243,6 @@ impl Files {
         };
         let runner = match (previous, saved) {
             (None, None) if intent.is_none() => {
-                executable(&sink.binding.files.ci_class_command)?;
-                executable(&sink.binding.files.train_join_command)?;
                 let runner = Runner::new(inputs, limits);
                 sink.record_checkpoint(runner.steps())?;
                 runner
@@ -272,7 +265,7 @@ impl Files {
                     .map_err(|error| format!("steps file {}: {error}", path.display()))?;
                 verify_worktree(runner.steps(), &sink.binding.worktree)?;
                 if let Some(intent) = intent {
-                    settle_intent(&sink.intent_path, &intent, runner.steps())?;
+                    settle_intent(&sink.intent_path, &intent, &runner, actions)?;
                 }
                 runner
             }
@@ -316,22 +309,37 @@ struct Intent {
 }
 
 fn needs_intent(step: &str) -> bool {
-    matches!(step, "worktree" | "write" | "review" | "fix" | "push")
+    matches!(
+        step,
+        "worktree" | "write" | "review" | "fix" | "push" | "handover"
+    )
 }
 
 fn remove_intent(path: &Path) -> Result<(), String> {
     fs::remove_file(path).map_err(|error| format!("clear step intent {}: {error}", path.display()))
 }
 
-fn settle_intent(path: &Path, intent: &Intent, steps: &BatchSteps) -> Result<(), String> {
+fn settle_intent(
+    path: &Path,
+    intent: &Intent,
+    runner: &Runner,
+    actions: &mut dyn StepActions,
+) -> Result<(), String> {
     // The intent is for the last published row, since a later attempt cannot begin before cleanup.
-    if steps.rows.last().is_some_and(|row| {
+    let completed = runner.steps().rows.last().is_some_and(|row| {
         needs_intent(&intent.step)
             && step_name(&row.step) == intent.step
             && row.stage.step_index == intent.step_index
             && row.stage.attempt == intent.attempt
-    }) {
+    });
+    if completed {
         return remove_intent(path);
+    }
+    if runner.pending(&intent.step, intent.step_index, intent.attempt)
+        && actions.recover_attempt(&intent.step)?
+    {
+        // Keep the intent until the reconciled step is saved.
+        return Ok(());
     }
     Err(format!(
         "uncertain {} at step {} attempt {}; retained intent {}",
@@ -355,13 +363,22 @@ impl BatchSink {
             if bytes.len() as u64 > MAX_RECORD_BYTES {
                 return Err("steps file exceeds the record size limit".into());
             }
-            // Publish the digest first so a partially saved checkpoint cannot resume stale rows.
+            // Keep the bound bytes available until the public step list has been replaced.
+            let next = self.binding_path.with_file_name(NEXT);
+            atomic_write_private(&next, bytes)
+                .map_err(|error| format!("stage step list: {error}"))?;
             let checkpoint = Checkpoint {
                 inputs: &self.binding,
                 steps_sha256: digest(bytes),
             };
-            save(&self.binding_path, &checkpoint, "batch inputs not saved")
-        })
+            save(&self.binding_path, &checkpoint, "batch inputs not saved")?;
+            Ok(())
+        })?;
+        match fs::remove_file(self.binding_path.with_file_name(NEXT)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(format!("remove staged steps: {error}")),
+        }
     }
 }
 
@@ -417,8 +434,6 @@ mod tests {
             brief: root.join("brief.md"),
             steps: run.join(name),
             request: run.join("native-request.json"),
-            ci_class_command: root.join("ci"),
-            train_join_command: root.join("train"),
         }
     }
 

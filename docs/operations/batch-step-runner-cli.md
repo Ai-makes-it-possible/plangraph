@@ -1,30 +1,42 @@
 # Batch step runner command
 
-The Linux `pg-spawnd` binary registers `batch-steps`. A local `$HOME/.config/plangraph/feeder.off` hold refuses the command before it opens the request. The command uses an existing, locally admitted native run. Feeder dispatch is pending. The [chain workflow](../../skills/phase-batch-orchestration/SKILL.md#run-the-chain) describes how the runner is to be called.
+The Linux spawner registers a native batch and saves its Keeper admission before
+starting the writer supervisor. Registration resolves the repository, origin,
+base and batch key on the placed host. The supervisor dispatches the batch
+runner with the admitted item. Batch registration requires exactly one item and
+refuses any other roster before claiming it. The feeder's `feeder.off` hold applies to feeder
+dispatch. The spawner's registered launch uses its own admission.
 
-The offline runner test feeds a synthetic JSON plan to `pg-spawnd steps`. Its fixture agent calls the same command dispatcher with fake actions, interrupts after the first saved review, and checks that the saved rows and writer session survive relaunch.
-
-The Linux command accepts the following arguments.
+For a local diagnostic invocation, the binary exposes the command below. The
+request must belong to an admitted run in the configured state directory.
 
 ```text
-pg-spawnd batch-steps --repo DIR --batch-key KEY --item ITEM [--item ITEM ...]
+pg-spawnd batch-steps --repo DIR --batch-key KEY --item ITEM
     --base SHA --brief FILE --steps FILE --request FILE
-    --ci-class-command FILE --train-join-command FILE
 ```
 
-Pass an absolute canonical repository directory, absolute file paths, the full lowercase Git commit ID, and the ordered item keys from the card. The brief must match the request prompt byte for byte. The CI classification and train-join providers must be executable files for a fresh run. A restart skips that executability check because a terminal replay may outlive a decommissioned provider; a provider that disappeared mid-run surfaces later when `ci_class` or `train_join` invokes it.
+Use absolute canonical paths, the full lowercase base commit ID and the item
+key from admission. The brief must match the request prompt byte for byte.
+The supervisor locks the run while it validates the repository, pinned branch,
+local host, tool PATH, and checkpoint inputs.
 
-The admitted card must bind `batch_steps` with `base`, `batch_key`, `repo`, `origin`, `ci_class_command` and `train_join_command`. The existing `base_ref`, `push_ref`, local host, tool PATH and admitted item keys must match the native record. The command checks both origin fetch and push destinations. It refuses legacy writer start or resume after the record is bound to a batch steps file.
+At startup the service finds unfinished local batch runs and restarts their
+registered supervisor. The original request and state supply the arguments.
+Checkpoint version 2 stages the exact row bytes before publishing their digest.
+A restart completes an interrupted save from the staged bytes. An old-format
+step list is refused before any step is interpreted.
 
-Restart with the same arguments and admitted run. Before dispatch, the runner validates the saved inputs, checks the steps file against the SHA-256 in `batch-steps-inputs.json`, and validates the v1 rows. An intent whose exact row is present can be cleared on restart. Preserve the steps file and sidecars together. An interrupted checkpoint write can leave the digest ahead of the rows. That mismatch, an older binding without a digest, or an intent without a matching row requires reconciliation before another attempt.
+A dispatched review can wait for its saved retry time or deadline. Restart
+collects the same review for the saved head. A part review waits until it can
+produce a batch vote.
 
-The steps file may not use a name the runner keeps in the run directory: `native.log`, `native.last`, `ledger.jsonl`, `ledger.lock`, `reviews` and `worktree` are reserved, alongside the request, record and checkpoint files. A restart reports its own terminal row with `resume_number` advanced by one from the saved record, so the writer ledger accepts the new row.
-
-The dispatcher emits one JSON receipt with `batch_key`, `steps`, and `outcome`. Usage and binding errors use stderr.
+The dispatcher emits one JSON receipt with `batch_key`, `steps`, and `outcome`.
+The `queued` outcome names the PR handed to land-queue. The controller's
+`landing-queue.json` reports when GitHub accepts that PR into its merge queue.
 
 | Exit | Outcome |
 |---|---|
-| 0 | `joined` or `waiting` for review admission |
+| 0 | `queued` for handover or `waiting` for review admission |
 | 2 | Usage or binding refusal |
 | 3 | `ci_red` |
 | 4 | `failed` |
@@ -32,8 +44,4 @@ The dispatcher emits one JSON receipt with `batch_key`, `steps`, and `outcome`. 
 | 6 | `not_saved` or receipt output error |
 | 7 | `invalid` |
 
-The supervisor lock spans admission, checkpoint replay and execution. CI and train admission require the configured providers to support the [exact tuple contract](batch-step-runner-actions.md).
-
-While a dispatched review is queued or running, the settled review checkpoint
-lets the command wait until the saved next try or review deadline. Restarting
-with the same arguments resumes collection of that reviewer.
+See the [step actions](batch-step-runner-actions.md) and [land queue](../land-queue.md).

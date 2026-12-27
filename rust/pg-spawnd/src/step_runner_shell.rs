@@ -3,7 +3,7 @@
 
 use crate::step_runner::StepActions;
 use pg_worker_core::batch_steps::{
-    CiClass, Claim, FastChecks, Fix, Push, Review, TrainJoin, Worktree, Write,
+    CiClass, Claim, FastChecks, Fix, Handover, Push, Review, Worktree, Write,
 };
 use std::path::{Path, PathBuf};
 
@@ -150,6 +150,20 @@ impl<R: CommandRunner> ShellSteps<R> {
 
     /// Push the accepted head as a fast-forward and return the draft pull request of the branch.
     pub fn push(&mut self, head: &str, stamp: &str) -> Result<Push, String> {
+        self.publish(head, stamp)?;
+        let dir = self.config.worktree_dir.clone();
+        let pr = draft_pr(
+            &self.config.branch,
+            None,
+            &self.config.pr_title,
+            &self.config.pr_body,
+            |args| self.runner.run(&dir, args),
+        )?;
+        Ok(Push { pr })
+    }
+
+    /// Publish only the verified head and its green receipt.
+    pub fn publish(&mut self, head: &str, stamp: &str) -> Result<(), String> {
         let expected = self.stamp_path(head)?;
         let green = std::fs::read_to_string(&expected)
             .is_ok_and(|text| pg_worker_core::fast_check_stamp::text_is_green(&text, head));
@@ -167,15 +181,7 @@ impl<R: CommandRunner> ShellSteps<R> {
                 command.extend(argv(args));
                 self.runner.run(&dir, &command)
             },
-        )?;
-        let pr = draft_pr(
-            &branch,
-            None,
-            &self.config.pr_title,
-            &self.config.pr_body,
-            |args| self.runner.run(&dir, args),
-        )?;
-        Ok(Push { pr })
+        )
     }
 }
 
@@ -240,13 +246,13 @@ impl<R: CommandRunner, A: StepActions> StepActions for Composite<R, A> {
     fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String> {
         self.rest.ci_class(head, pr)
     }
-    fn train_join(
+    fn handover(
         &mut self,
         head: &str,
         pr: u64,
         run: u64,
         attempt: u32,
-    ) -> Result<TrainJoin, String> {
-        self.rest.train_join(head, pr, run, attempt)
+    ) -> Result<Handover, String> {
+        self.rest.handover(head, pr, run, attempt)
     }
 }

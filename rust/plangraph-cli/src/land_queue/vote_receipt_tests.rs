@@ -3,6 +3,33 @@ use crate::keeper_policy::review_vote::Request;
 use pg_worker_core::run::chain_record::{write, Receipt, Vote};
 use serde_json::json;
 
+fn gate_reason_does_not_vote(reason: &str) {
+    let head = "a".repeat(40);
+    let answer = format!(
+        "NO-CHECK-WEAKENED: deploy/unit.service\nGATE: deploy/unit.service | not weaker | {reason}\nVERDICT: PASS"
+    );
+    let record = json!({"role":"review","status":"completed","exit_code":0,
+        "head_sha":head,"served_family":"anthropic","stdout_tail":answer});
+    let votes = count(
+        &review(&record).into_iter().collect::<Vec<_>>(),
+        &BTreeSet::new(),
+        &BTreeSet::from(["openai".into()]),
+        &HashMap::new(),
+    );
+    assert!(!votes.counting, "{votes:?}");
+    assert!(votes.sentences.is_empty(), "{votes:?}");
+}
+
+#[test]
+fn a_high_finding_in_a_gate_reason_cannot_vote() {
+    gate_reason_does_not_vote("This is a high finding");
+}
+
+#[test]
+fn a_fail_decision_in_a_gate_reason_cannot_vote() {
+    gate_reason_does_not_vote("Final decision: FAIL");
+}
+
 /// A chain directory alone supplies no seat and does not block other citations.
 #[test]
 fn keeper_skips_a_writer_without_a_vote() {
@@ -114,6 +141,16 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
             .unwrap()
             .contains("accepted chain vote"));
     }
+    let mut invalid = receipt.clone();
+    invalid["seats"][0]["guarded_paths"] = json!(
+        "NO-CHECK-WEAKENED: deploy/unit.service\nGATE: deploy/unit.service | not weaker | Final decision: FAIL"
+    );
+    fs::write(run.join("chain/vote.json"), invalid.to_string()).unwrap();
+    assert!(read(&state, "demo/repo").unwrap().damaged.contains(&head));
+    assert!(keeper(&head)["reason"]
+        .as_str()
+        .unwrap()
+        .contains("accepted chain vote"));
 
     fs::write(
         run.join("record.json"),

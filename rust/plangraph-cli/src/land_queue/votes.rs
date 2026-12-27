@@ -2,6 +2,7 @@
 use super::judge::{sentences, Votes};
 pub(super) use pg_worker_core::review_text::names_high;
 use pg_worker_core::{
+    landing_vote,
     review_split::SeatVerdict,
     review_text,
     run::{chain_record, review_signal},
@@ -65,7 +66,11 @@ fn review(record: &Value) -> Option<Review> {
     }
     let family = review_text::stated_identity(&record["served_family"])?;
     let answer = review_text::record_answer(record).unwrap_or_default();
-    let verdict = review_text::completed_seat_verdict(record, &answer).map(|d| d.verdict());
+    let head = record["head_sha"].as_str()?;
+    let verdict = landing_vote::valid_answer(&answer, head)
+        .then(|| review_text::completed_seat_verdict(record, &answer))
+        .flatten()
+        .map(|d| d.verdict());
     let has_findings = !crate::review::part_report::findings(record).is_empty();
     let passed = verdict == Some(SeatVerdict::Pass);
     let high = names_high(&answer);

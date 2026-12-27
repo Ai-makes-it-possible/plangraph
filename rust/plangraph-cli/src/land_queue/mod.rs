@@ -7,6 +7,7 @@ mod checks;
 mod checks_tests;
 mod collect;
 mod git;
+mod handover;
 #[cfg(all(test, unix))]
 mod joined_tests;
 pub(crate) mod judge;
@@ -55,6 +56,8 @@ pub(crate) struct Ctx<'a> {
     pub repo: &'a Path,
     pub slug: &'a str,
     pub act: bool,
+    pub selection: handover::Selection,
+    pub stops_act: bool,
     pub now: i64,
     pub python: &'a (dyn Fn() -> Command + Sync),
     /// Sources that failed before the tick could start.
@@ -91,9 +94,17 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
         Err(error) => return Err(format!("tick lock: {}", error.kind())),
     };
     let (mut unread, mut pulls) = (ctx.unread.clone(), Vec::new());
+    let handed = handover::read(ctx).unwrap_or_else(|error| {
+        eprintln!(
+            "land-queue: unreadable batch handovers: {}",
+            public(&error, ctx.home)
+        );
+        unread.push("batch-handovers".into());
+        BTreeMap::new()
+    });
     if unread.is_empty() {
         match collect::sources(ctx, world) {
-            Ok(sources) => judge_all(ctx, world, sources, &mut unread, &mut pulls),
+            Ok(sources) => judge_all(ctx, world, sources, &handed, &mut unread, &mut pulls),
             Err(failed) => unread = failed,
         }
     }
@@ -108,9 +119,27 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
         }
         stopped = rows;
     }
+    handover::record_unreadable(ctx, &handed, &unread, &mut pulls);
+    state::refusal_times(&dir, &mut pulls, ctx.now);
     let record = json!({"at": ctx.now, "mode": if ctx.act { "act" } else { "shadow" },
         "unreadable": unread, "pulls": pulls, "stops": stopped});
     state::publish(&dir, &record, !ctx.act)?;
+    if ctx.act {
+        let shadow = record["pulls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row["act"] == false)
+            .cloned()
+            .collect::<Vec<_>>();
+        if !shadow.is_empty() {
+            let mut report = record.clone();
+            report["mode"] = json!("shadow");
+            report["pulls"] = json!(shadow);
+            state::append(&dir.join("shadow.jsonl"), &format!("{report}\n"))
+                .map_err(|error| format!("shadow.jsonl: {}", error.kind()))?;
+        }
+    }
     Ok(Some(record))
 }
 
@@ -119,6 +148,7 @@ fn judge_all(
     ctx: &Ctx<'_>,
     world: &mut World<'_>,
     mut sources: collect::Sources,
+    handed: &handover::Handovers,
     unread: &mut Vec<String>,
     rows: &mut Vec<Value>,
 ) {
@@ -133,10 +163,25 @@ fn judge_all(
             return;
         }
     };
+    let observations = handover::observe(ctx, world, &mut sources, handed, rows);
     let mut queued_code = collect::queued_code(&sources.queue, &candidates);
-    let (mut stopped, mut third) = (false, None);
+    let mut shadow_code = queued_code.clone();
+    let (mut stopped, mut third, mut shadow_third) = (false, None, None);
     for candidate in &candidates {
+        if observations.contains(&candidate.number) {
+            continue;
+        }
+        let act = ctx.act
+            && ctx
+                .selection
+                .allows(candidate.number, &candidate.head, handed);
         let in_queue = sources.queue.contains_key(&candidate.number);
+        let code = if act {
+            &mut queued_code
+        } else {
+            &mut shadow_code
+        };
+        let third = if act { &mut third } else { &mut shadow_third };
         let entry = match &candidate.facts {
             Err(cause) => {
                 let mut refusals = judge::listed_refusals(&candidate.listed);
@@ -151,8 +196,7 @@ fn judge_all(
                 let place = judge::Place {
                     in_queue,
                     sent_before: sources.receipts.sent(candidate.number, &candidate.head),
-                    queued_code: queued_code.len()
-                        - usize::from(queued_code.contains(&candidate.number)),
+                    queued_code: code.len() - usize::from(code.contains(&candidate.number)),
                 };
                 let refusals = judge::judge(&candidate.listed, facts, place, &sources.known);
                 let mut entry = Entry {
@@ -163,7 +207,7 @@ fn judge_all(
                 let behind_two = !in_queue && !facts.spec_only;
                 if entry.refusals.is_empty() && behind_two && place.queued_code == pace::ALWAYS {
                     let room = *third.get_or_insert_with(|| {
-                        let fits = pace::third_fits(world.gh, &sources.queue, &queued_code);
+                        let fits = pace::third_fits(world.gh, &sources.queue, code);
                         fits.unwrap_or_else(|error| {
                             let error = public(&error, ctx.home);
                             eprintln!("land-queue: unreadable merge-runs: {error}");
@@ -176,23 +220,25 @@ fn judge_all(
                     }
                 }
                 // A queued head needs no send; the shadow still asks about it.
-                if entry.refusals.is_empty() && !(ctx.act && in_queue) && !stopped {
-                    let sent = send::send(ctx, world, &mut sources, candidate, &mut entry, unread);
-                    stopped = sent.stop;
+                if entry.refusals.is_empty() && !(act && (in_queue || stopped)) {
+                    let sent =
+                        send::send(ctx, world, &mut sources, candidate, &mut entry, unread, act);
+                    stopped |= sent.stop;
                     if sent.counts && !facts.spec_only {
-                        queued_code.insert(candidate.number);
+                        code.insert(candidate.number);
                     }
                 }
                 entry
             }
         };
         let mut row = json!({"pr": candidate.number, "head": candidate.head,
-            "refusals": entry.refusals, "queued": entry.queued, "in_queue": in_queue});
+            "refusals": entry.refusals, "queued": entry.queued, "in_queue": in_queue, "act": act});
         if let Some(detail) = entry.detail {
             row["detail"] = json!(public(&detail, ctx.home));
         }
         rows.push(row);
     }
+    handover::read_back(ctx, world, handed, &mut sources, rows, unread);
     if let Err(error) = sources.checks.save() {
         eprintln!("land-queue: checks.json not written: {error}");
     }
@@ -237,12 +283,22 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
     let (named, ledger) = main_gh::repo_and_ledger(home, Some(&slug), "main")?;
     let matrix = main_gh::matrix_from_toml(main_gh::MATRIX)?;
     let python = || pg_worker_core::writer_families::python_command(Some(&repo));
+    let selection = handover::Selection::parse(env.get("PG_LAND_QUEUE_ACT_PR").map(String::as_str))
+        .unwrap_or_else(|error| {
+            eprintln!("land-queue: {error}");
+            unread.push(error);
+            handover::Selection::None
+        });
     let ctx = Ctx {
         home,
         repo: &repo,
         slug: &slug,
         act: env
             .get("PG_LAND_QUEUE_MODE")
+            .is_some_and(|mode| mode == "act"),
+        selection,
+        stops_act: env
+            .get("PG_LAND_QUEUE_STOPS")
             .is_some_and(|mode| mode == "act"),
         now: chrono::Utc::now().timestamp(),
         python: &python,
@@ -269,7 +325,8 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
         return Ok(0);
     };
     for row in record["pulls"].as_array().into_iter().flatten() {
-        let state = match (row["queued"] == true, ctx.act) {
+        let state = match (row["queued"] == true, row["act"] == true) {
+            _ if row["merged"] == true => "merged",
             _ if row["in_queue"] == true => "in queue",
             (true, true) => "queued",
             (true, false) => "would queue",

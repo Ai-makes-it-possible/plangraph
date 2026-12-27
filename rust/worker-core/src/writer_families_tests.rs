@@ -69,6 +69,24 @@ fn every_writer_family_of_the_range_comes_from_its_trailers() {
 }
 
 #[test]
+fn a_writer_trailer_cannot_hide_a_second_author_in_brackets() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    git(repo, &["init", "-q", "-b", "main"]);
+    commit(repo, "base.txt", "base");
+    let base = git(repo, &["rev-parse", "HEAD"]);
+    commit(
+        repo,
+        "a.txt",
+        "edit\n\nWriter: gpt-6.2 (edits by cohere command r)",
+    );
+    let head = git(repo, &["rev-parse", "HEAD"]);
+    assert!(writer_families(repo, &base, &head, &[], &python)
+        .unwrap_err()
+        .contains("malformed Writer trailer"));
+}
+
+#[test]
 fn a_merge_commits_writer_trailer_counts_next_to_ordinary_commits() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();

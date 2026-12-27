@@ -14,6 +14,8 @@ use std::{
     process::Command,
 };
 
+pub(super) const ONE_ITEM: &str = "batch-steps requires exactly one item";
+
 pub(crate) fn execute(argv: &[String], out: &mut dyn Write) -> Result<(), String> {
     pg_worker_core::priority::enter(pg_worker_core::priority::Class::AGENT);
     let result = batch_steps_cli::dispatch_native(
@@ -23,6 +25,10 @@ pub(crate) fn execute(argv: &[String], out: &mut dyn Write) -> Result<(), String
         out,
         &mut || chrono::Utc::now().timestamp_millis(),
     );
+    finish(result)
+}
+
+fn finish(result: Result<i32, batch_steps_cli::Refusal>) -> Result<(), String> {
     match result {
         Ok(0) => Ok(()),
         Ok(code) => std::process::exit(code),
@@ -34,8 +40,76 @@ pub(crate) fn execute(argv: &[String], out: &mut dyn Write) -> Result<(), String
     }
 }
 
+/// Resolve the batch inputs at the placed launcher, before binding the claim.
+pub(crate) fn bind_batch_start(card: &mut Value, prompt: &str, run: &str) -> Result<(), String> {
+    let keys = pg_worker_core::writer_batch_input::card_keys(card, None)?;
+    let explicit_batch = card["work_mode"] == "batch"
+        || card["item_keys"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
+        || pg_worker_core::writer_batch_input::decode(prompt).is_some();
+    if !card["batch_steps"].is_object()
+        && (card["work_mode"] == "piecewise" || card["lab_required"] == true || !explicit_batch)
+    {
+        return Ok(());
+    }
+    if pg_spawnd::lane_guard::launch_keys(prompt, &keys)?.len() != 1 {
+        return Err(ONE_ITEM.into());
+    }
+    let base_ref = card["base_ref"].as_str().unwrap_or("refs/heads/main");
+    let push_ref = card["push_ref"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("refs/heads/lane/{run}"));
+    if !pg_worker_core::fast_check_stamp::is_lane_target(&push_ref) {
+        return Err("batch launch requires a lane push ref".into());
+    }
+    let base_ref = base_ref.to_owned();
+    let repo = Path::new(text(card, "repo")?);
+    let git = |args: &[&str]| {
+        let mut command = pg_worker_core::workspace_resolver::git_command(repo);
+        let output = pg_worker_core::host_command::capture_before(
+            command.args(args),
+            std::time::Duration::from_secs(10),
+            None,
+        )
+        .map_err(|error| format!("read batch launch Git pins: {error}"))?;
+        if !output.status.success() {
+            return Err(format!("batch launch could not resolve {}", args[0]));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+    let origin = git(&["remote", "get-url", "origin"])?;
+    let repository = pg_worker_core::lane_repo::destination(repo, "origin")?;
+    if repository.host.is_empty() || repository.path.split('/').count() != 2 {
+        return Err("batch launch origin must name a forge owner and repository".into());
+    }
+    // Older cards can carry a commit pin. Validate it at admission against this repository.
+    let base = match card["batch_steps"]["base"].as_str() {
+        Some(pin) => pin.to_owned(),
+        None => {
+            let branch = base_ref
+                .strip_prefix("refs/heads/")
+                .ok_or("batch base must name a branch")?;
+            git(&[
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                &format!("refs/remotes/origin/{branch}^{{commit}}"),
+            ])?
+        }
+    };
+    let batch = card["batch_id"].as_str().unwrap_or(run);
+    card["batch_steps"] =
+        json!({"repo":repository.path, "origin":origin, "base":base, "batch_key":batch});
+    card["base_ref"] = json!(base_ref);
+    card["push_ref"] = json!(push_ref);
+    Ok(())
+}
+
 /// Hand the placed launcher registration to the existing step runner.
 pub(super) fn start_registered(request: &Value, path: &Path) -> Result<(), String> {
+    pg_worker_core::priority::enter(pg_worker_core::priority::Class::AGENT);
     let record = &request["record"];
     let card = &request["card"];
     let pins = &card["batch_steps"];
@@ -65,8 +139,6 @@ pub(super) fn start_registered(request: &Value, path: &Path) -> Result<(), Strin
             "--request",
             path.to_str().ok_or("request path is not UTF-8")?,
         ),
-        ("--ci-class-command", text(pins, "ci_class_command")?),
-        ("--train-join-command", text(pins, "train_join_command")?),
     ] {
         args.extend([flag.to_owned(), value.to_owned()]);
     }
@@ -83,11 +155,18 @@ pub(super) fn start_registered(request: &Value, path: &Path) -> Result<(), Strin
     std::env::set_var("PATH", text(record, "tool_path")?);
     std::env::set_var("PLANGRAPH_HOST_NAME", text(record, "host")?);
     std::env::set_var("PLANGRAPH_SPAWN_STATE", state);
-    execute(&args, &mut std::io::stdout())
+    let result = batch_steps_cli::dispatch_registered(
+        &args,
+        crate::round_progress::MAX_ROUNDS,
+        admit,
+        &mut std::io::stdout(),
+        &mut || chrono::Utc::now().timestamp_millis(),
+    );
+    finish(result)
 }
 
 pub(super) fn check_legacy(record: &Value) -> Result<(), String> {
-    if record["batch_steps_file"].is_string() {
+    if record["native_batch"] == true || record["batch_steps_file"].is_string() {
         return Err("run is bound to batch-steps; use that command to resume".into());
     }
     Ok(())
@@ -190,12 +269,22 @@ fn configured_run<'a>(
 
 /// Validate a bound batch and reserve drives for its first activation.
 fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
+    if args.items.len() != 1 {
+        return Err(ONE_ITEM.into());
+    }
     let state = pg_spawnd::state::resolve_state(None, |key| std::env::var_os(key))?;
     let (state, directory, id) = configured_run(&state, &args.request)?;
     let path = directory.join("record.json");
     let owner = crate::writer_control::supervisor_guard(&path)?;
-    let request = commands::read_record(&args.request)?;
     let mut record = commands::read_record(&path)?;
+    let (request, digest) = crate::native_writer_scope::read_request(&args.request)?;
+    if record["native_request_sha256"]
+        .as_str()
+        .is_some_and(|saved| saved != digest)
+    {
+        return Err("native-request.json changed since batch activation".into());
+    }
+    record["native_request_sha256"] = json!(digest);
     validate_identity(&request, &record, id, args, &path)?;
 
     let card = &request["card"];
@@ -220,25 +309,10 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
             return Err("launcher admission differs from the placed writer identity".into());
         }
     }
-    if pins["base"] != args.base
-        || pins["batch_key"] != args.batch_key
-        || pins["ci_class_command"] != json!(args.ci_class_command)
-        || pins["train_join_command"] != json!(args.train_join_command)
-    {
-        return Err("batch base, key, or provider differs from the admitted card".into());
+    if pins["base"] != args.base || pins["batch_key"] != args.batch_key {
+        return Err("batch base or key differs from the admitted card".into());
     }
-    // Any restart of a bound run skips the provider check, not only a terminal replay: the
-    // card's pins are kept so a decommissioned provider cannot stop the saved run from being
-    // re-reported. A provider that disappears mid-run then surfaces at `ci_class` or
-    // `train_join`, not at admission.
     let resume = record["batch_steps_file"].is_string();
-    require_providers(
-        [
-            args.ci_class_command.as_path(),
-            args.train_join_command.as_path(),
-        ],
-        resume,
-    )?;
     let lane = text(card, "push_ref")?;
     let branch = lane
         .strip_prefix("refs/heads/lane/")
@@ -278,6 +352,8 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
             "native batch origin or tool repository differs from the admitted repository".into(),
         );
     }
+    // Both the API and PR command must address the host validated for origin.
+    std::env::set_var("GH_HOST", &destination.host);
     // A resumed run stays on its drives; a new one takes the drives that have room for it.
     if resume {
         let placement = commands::cargo_admission(record.get("cargo_build"), true, &record)?;
@@ -303,6 +379,9 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     pg_spawnd::lane_guard::publish_marker(&request, &mut record);
     let mut host = Host::from_request(&request, &record, path)?;
     host.configure(&request)?;
+    if host.lab.enabled {
+        return Err("a lab writer requires the draft publication path".into());
+    }
     if !resume && record["round_cause"].is_null() {
         let admission = crate::native_writer::rounds::admit(&state, &request, &mut record)?;
         host.save(&record)?;
@@ -310,7 +389,6 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     }
     let services = Services {
         repo: repo.clone(),
-        batch: args.batch_key.clone(),
         base: base.clone(),
         run_id: id.into(),
         repo_dir: args.repo.clone(),
@@ -320,8 +398,6 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         } else {
             "batch-steps-claim.json"
         }),
-        ci: args.ci_class_command.clone(),
-        train: args.train_join_command.clone(),
     };
     let actions = Actions::new(host, record, services, args, format!("lane/{branch}"));
     Ok((
@@ -341,37 +417,111 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     ))
 }
 
-/// A fresh run needs canonical provider executables; every restart (`resume`) keeps the card's
-/// pins even after a provider was decommissioned. Such a missing provider is reported when its
-/// step runs, not at admission.
-fn require_providers(providers: [&Path; 2], resume: bool) -> Result<(), String> {
-    if resume {
-        return Ok(());
-    }
-    for provider in providers {
-        if provider.canonicalize().ok().as_deref() != Some(provider) {
-            return Err("batch providers must be canonical executables".into());
+/// Restart unfinished local batches from their registered request.
+pub(crate) fn recover_batches(state: &Path) {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let Ok(binary) = std::env::current_exe() else {
+        return;
+    };
+    for path in crate::records::run_record_paths(state) {
+        let Ok(record) = commands::read_record(&path) else {
+            continue;
+        };
+        if record["native_batch"] != true
+            || record["overflow_remote"] == true
+            || record["origin_receipt"] == true
+            || !matches!(
+                record["status"].as_str(),
+                Some("running" | "waiting" | "orphaned" | "failed")
+            )
+            || (record["ended"].is_number()
+                && record["reason"] != "orphaned"
+                && !pg_worker_core::run::record::native_supervisor_signalled(&record))
+        {
+            continue;
+        }
+        let Ok(lock) = crate::writer_control::supervisor_guard(&path) else {
+            continue;
+        };
+        let request = path.with_file_name("native-request.json");
+        if crate::native_writer_scope::read_verified_request(&record, &request).is_err() {
+            continue;
+        }
+        drop(lock);
+        match Command::new(&binary)
+            .arg("native-writer")
+            .arg(&request)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+        {
+            Ok(mut child) => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+            }
+            Err(error) => eprintln!("resume registered batch: {error}"),
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::require_providers;
-    use std::fs;
+    use super::*;
+    use pg_worker_core::git_test_support;
 
     #[test]
-    fn terminal_replay_tolerates_a_decommissioned_provider() {
+    fn a_card_with_items_starts_the_batch_runner() {
         let dir = tempfile::tempdir().unwrap();
-        let live = dir.path().join("provider");
-        fs::write(&live, "").unwrap();
-        let missing = dir.path().join("decommissioned");
-        assert!(require_providers([live.as_path(), live.as_path()], false).is_ok());
-        let gone = [missing.as_path(), missing.as_path()];
-        assert!(require_providers(gone, false)
-            .unwrap_err()
-            .contains("canonical executables"));
-        assert!(require_providers(gone, true).is_ok());
+        let repo = dir.path();
+        let git = |args: &[&str]| {
+            let out = git_test_support::command(repo).args(args).output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "-qb", "main"]);
+        git(&["commit", "--allow-empty", "-qm", "fixture"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        git(&["update-ref", "refs/remotes/origin/main", &base]);
+        git(&[
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/demo/repo.git",
+        ]);
+        let mut card = json!({"repo":repo,"work_mode":"batch","item_keys":["demo:ONE"]});
+        bind_batch_start(&mut card, "Fixture", "run-fixture").unwrap();
+        assert_eq!(
+            card["batch_steps"],
+            json!({"repo":"demo/repo","base":base,
+            "batch_key":"run-fixture","origin":"https://example.invalid/demo/repo.git"})
+        );
+        assert_eq!(card["push_ref"], "refs/heads/lane/run-fixture");
+    }
+
+    #[test]
+    fn a_card_with_more_than_one_item_is_refused_before_git_or_keeper() {
+        let mut card = json!({"work_mode":"batch","item_keys":["demo:ONE","demo:TWO"]});
+        assert_eq!(
+            bind_batch_start(&mut card, "Fixture", "run-fixture").unwrap_err(),
+            "batch-steps requires exactly one item"
+        );
+        assert!(card["batch_steps"].is_null());
+    }
+
+    #[test]
+    fn a_card_without_items_keeps_its_path() {
+        for mut card in [
+            json!({}),
+            json!({"item_keys":[]}),
+            json!({"work_mode":"piecewise"}),
+            json!({"lab_required":true}),
+        ] {
+            let original = card.clone();
+            bind_batch_start(&mut card, "Fixture", "run-fixture").unwrap();
+            assert_eq!(card, original);
+        }
     }
 }

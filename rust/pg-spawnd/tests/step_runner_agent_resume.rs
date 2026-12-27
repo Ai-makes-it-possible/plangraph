@@ -1,7 +1,7 @@
 use pg_spawnd::step_runner::{step_name, Inputs, Limits, Outcome, Runner, StageSink, StepActions};
 use pg_spawnd::step_runner_log::StepLog;
 use pg_worker_core::batch_steps::{
-    BatchSteps, CiClass, Claim, Classification, FastChecks, Fix, Push, Review, TrainJoin, Verdict,
+    BatchSteps, CiClass, Claim, Classification, FastChecks, Fix, Handover, Push, Review, Verdict,
     Worktree, Write,
 };
 use std::{fs, path::Path};
@@ -82,11 +82,8 @@ impl StepActions for Agent {
         })
     }
 
-    fn train_join(&mut self, _: &str, _: u64, _: u64, _: u32) -> Result<TrainJoin, String> {
-        Ok(TrainJoin {
-            train: "fixture-train".into(),
-            manifest: "fixture-manifest".into(),
-        })
+    fn handover(&mut self, _: &str, pr: u64, _: u64, _: u32) -> Result<Handover, String> {
+        Ok(Handover { pr })
     }
 }
 
@@ -139,9 +136,9 @@ fn resumes_from_disk_into_the_same_writer_session_after_review() {
     let mut successor = Agent::default();
     assert_eq!(
         resumed.run(&mut successor, &mut log, &mut || 20),
-        Outcome::Joined {
-            train: "fixture-train".into(),
-            manifest: "fixture-manifest".into(),
+        Outcome::Queued {
+            head: FIXED.into(),
+            pr: 7,
         }
     );
     assert_eq!(successor.calls, ["fix", "review"]);

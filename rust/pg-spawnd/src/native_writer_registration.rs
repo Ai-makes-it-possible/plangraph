@@ -23,6 +23,27 @@ pub(super) fn register(
     args: &Args,
     admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
 ) -> Result<Value, String> {
+    // A published batch can be replayed by its existing pins without issuing a new run ID.
+    #[cfg(target_os = "linux")]
+    if let Some(record) = replay(state, args, &Value::Null)? {
+        return Ok(response(record, false));
+    }
+    let run = request["record"]["run_id"]
+        .as_str()
+        .filter(|id| pg_worker_core::run::record::valid_run_id(id))
+        .ok_or("missing or invalid launch run id")?;
+    #[cfg(target_os = "linux")]
+    let bound = {
+        let mut bound = args.clone();
+        crate::native_writer_host::bind_batch_start(
+            bound.get_mut("card").expect("validated launch card"),
+            args["prompt"].as_str().ok_or("missing launch prompt")?,
+            run,
+        )?;
+        bound
+    };
+    #[cfg(target_os = "linux")]
+    let args = &bound;
     let batch = cfg!(target_os = "linux") && args["card"]["batch_steps"].is_object();
     let end = Instant::now()
         + if batch {
@@ -44,9 +65,6 @@ pub(super) fn register(
     if batch && !crate::adapter::batch_launch_fits() {
         return Err("batch launch adapter deadline leaves no time for registration".into());
     }
-    let run = request["record"]["run_id"]
-        .as_str()
-        .ok_or("missing launch run id")?;
     let directory = run_dir(state, run).map_err(|error| error.to_string())?;
     ensure_private_dir(state).map_err(|error| error.to_string())?;
     #[cfg(target_os = "linux")]
@@ -109,6 +127,11 @@ pub(super) fn register(
             .ok_or("missing launch record")?
             .extend(fields.as_object().expect("writer policy fields").clone());
         record["lane_admitted"] = card["lane_admitted"].clone();
+        if batch {
+            record["native_batch"] = json!(true);
+            record["base_ref"] = card["base_ref"].clone();
+            record["push_ref"] = card["push_ref"].clone();
+        }
         annotate_provenance(&mut record, deadline.work);
         annotate_creator(&mut record, card, state, run);
         if Instant::now() >= deadline.work {

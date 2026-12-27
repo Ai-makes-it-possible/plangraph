@@ -53,6 +53,16 @@ fn work_of_its_own_leaves_the_part_votes_out() {
 }
 
 #[test]
+fn the_resolver_of_a_manual_merge_cannot_vote_on_it() {
+    let extra = Some(("src/resolution.txt", true));
+    assert_eq!(
+        joined("src/b.txt", extra, &[(2, "openai", PASS)]),
+        ["no-vote"]
+    );
+    assert!(joined("src/b.txt", extra, &[(2, "google", PASS)]).is_empty());
+}
+
+#[test]
 fn a_gate_path_of_a_part_needs_the_sentence_of_that_part() {
     assert_eq!(joined("deploy/b.service", None, &BOTH), ["gate-sentence"]);
     let named = format!("NO-CHECK-WEAKENED: deploy/b.service\n{PASS}");

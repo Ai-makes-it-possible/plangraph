@@ -73,7 +73,6 @@ impl ClaimWatch {
                     let services = |admission: &Receipt<Admission>| {
                         launch_claim::services(
                             admission.common.repository.clone(),
-                            &admission.common.batch_id,
                             admission.detail.base_commit.clone(),
                             run,
                             state.clone(),
@@ -248,7 +247,7 @@ fn writer_state(path: &Path, row: Option<&Value>, admission: &Receipt<Admission>
             return WriterState::Written(last_saved);
         }
         return match saved_decision(path, journal, admission) {
-            Some(pg_spawnd::step_runner::Outcome::Joined { .. }) => {
+            Some(pg_spawnd::step_runner::Outcome::Queued { .. }) => {
                 WriterState::Written(last_saved)
             }
             Some(_) => WriterState::Ended,
@@ -337,8 +336,14 @@ fn maintain(
         chain_record::read::<LandingQueue>(state, run).map_err(|error| error.to_string())?;
     let landing = chain_record::read::<Landing>(state, run).map_err(|error| error.to_string())?;
     let writer = writer_state(path, record.as_ref(), &admission);
-    if let Some(reason) = release_reason(writer, &admission, landing.as_ref(), queue.as_ref(), now)
-    {
+    let current = record.as_ref().and_then(|row| row["final_head"].as_str());
+    let landing = landing
+        .as_ref()
+        .filter(|row| current == Some(row.detail.reviewed_head.as_str()));
+    let queue = queue
+        .as_ref()
+        .filter(|row| current == Some(row.detail.landing.reviewed_head.as_str()));
+    if let Some(reason) = release_reason(writer, &admission, landing, queue, now) {
         let before_start = matches!(writer, WriterState::RegisteringFailed)
             || record.as_ref().is_some_and(|row| {
                 matches!(
@@ -396,7 +401,6 @@ pub(crate) fn abort(
     launch_claim::bind(&admission, card, items)?;
     let service = launch_claim::services(
         admission.common.repository.clone(),
-        &admission.common.batch_id,
         admission.detail.base_commit.clone(),
         run,
         state.into(),
@@ -511,6 +515,15 @@ mod tests {
                 Some("refused"),
                 false,
                 true,
+            ),
+            (
+                "old-head",
+                "completed",
+                true,
+                false,
+                Some("merged"),
+                false,
+                false,
             ),
             ("handed-over", "completed", true, true, None, false, false),
             ("finished", "completed", true, false, None, false, false),
@@ -639,7 +652,7 @@ mod tests {
                     "final_head":if head { "2".repeat(40) } else { base.clone() },
                 }).to_string()).unwrap();
             }
-            if interrupted || case == "finished" || case == "landing-expired" {
+            if interrupted || matches!(case, "finished" | "landing-expired" | "old-head") {
                 let step = if case == "landing-expired" {
                     now - chrono::TimeDelta::hours(48)
                 } else if case == "expired" {
@@ -657,8 +670,9 @@ mod tests {
             }
             let merged = queue == Some("merged");
             let landing = Landing {
+                ci: None,
                 number: 7,
-                reviewed_head: "2".repeat(40),
+                reviewed_head: if case == "old-head" { "4" } else { "2" }.repeat(40),
                 merge_run_id: merged.then(|| "run-merge".into()),
                 merge_commit: merged.then(|| "3".repeat(40)),
                 merge_time: merged.then_some(now),
@@ -723,13 +737,8 @@ esac
                 ),
             );
             let service = |_: &Receipt<Admission>| {
-                let mut service = launch_claim::services(
-                    "demo/repo".into(),
-                    "fixture",
-                    base.clone(),
-                    run,
-                    state.into(),
-                );
+                let mut service =
+                    launch_claim::services("demo/repo".into(), base.clone(), run, state.into());
                 service.tool_path = format!("{}:/usr/bin:/bin", state.display());
                 service
             };

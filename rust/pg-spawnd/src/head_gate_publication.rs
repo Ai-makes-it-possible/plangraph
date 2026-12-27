@@ -324,7 +324,7 @@ pub(super) mod tests {
         let mut host = batch::host(temp.path(), &run, &repo, &tools);
         host.cwd = temp.path().join("worktree");
         let base = host.repo_git(&["rev-parse", "HEAD"]).unwrap();
-        let args = batch::args(&run, &repo, &brief, &tools.join("provider"), &base);
+        let args = batch::args(&run, &repo, &brief, &base);
         let record = json!({"run_id":host.run_id,"status":"running","host":"fixture",
             "batch_steps_file":args.steps,"reason":"previous hook refusal"});
         host.save(&record).unwrap();

@@ -298,14 +298,6 @@ fn run_command(actions: Actions, args: &pg_spawnd::batch_steps_cli::Args) -> Val
         ("--brief", args.brief.to_str().unwrap()),
         ("--steps", args.steps.to_str().unwrap()),
         ("--request", args.request.to_str().unwrap()),
-        (
-            "--ci-class-command",
-            args.ci_class_command.to_str().unwrap(),
-        ),
-        (
-            "--train-join-command",
-            args.train_join_command.to_str().unwrap(),
-        ),
         ("--item", ITEMS[0]),
     ] {
         argv.extend([flag.into(), value.into()]);
@@ -478,7 +470,7 @@ fn isolated_actions(
             &repo,
             &["rev-parse", "refs/plangraph/native/run-fixture/base"],
         );
-        let args = args(&run, &repo, &brief, &tools.join("provider"), &base);
+        let args = args(&run, &repo, &brief, &base);
         fs::create_dir_all(run.join("cargo")).unwrap();
         let record = json!({"run_id":"run-fixture","run_kind":"native-codex","host":"fixture",
             "status":"running","role":"implement","base_admitted":true,"base_sha":base,
@@ -527,7 +519,6 @@ fn isolated_actions(
         json!({"prompt":"fixture prompt\n"}).to_string(),
     )
     .unwrap();
-    write_private_executable(tools.join("provider"), "#!/bin/sh\nexit 1\n");
     write_private_executable(
         tools.join("git-ssh"),
         "#!/bin/sh\ncase \"$2\" in git-upload-pack*) exec git-upload-pack \"$PG_BATCH_CHAIN_FIXTURE/origin.git\";; *) exit 1;; esac\n",

@@ -136,6 +136,64 @@ struct CommitText {
     merge: bool,
 }
 
+/// The model is a single token. A legacy run identifier and its known label carry no authorship.
+fn writer_model(value: &str) -> Option<&str> {
+    let mut words = value.splitn(3, ' ');
+    let model = words.next()?;
+    let valid_model = model
+        .split('/')
+        .all(crate::writer_publish::valid_writer_model);
+    let run = words.next();
+    let note = words.next();
+    if !valid_model
+        || run.is_some_and(|run| {
+            !matches!(run, "low" | "medium" | "high" | "xhigh") && !writer_id(run)
+        })
+        || note.is_some_and(|note| {
+            !run.is_some_and(writer_id)
+                || !note
+                    .strip_prefix('(')
+                    .and_then(|note| note.strip_suffix(')'))
+                    .is_some_and(|label| {
+                        matches!(label, "codex" | "claude")
+                            || session_label(label.strip_suffix(" hand edit").unwrap_or(label))
+                    })
+        })
+    {
+        return None;
+    }
+    Some(model)
+}
+
+fn writer_id(value: &str) -> bool {
+    crate::run::record::valid_run_id(value)
+        || ["session_", "ses_"].iter().any(|prefix| {
+            value.strip_prefix(prefix).is_some_and(|tail| {
+                !tail.is_empty() && tail.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            })
+        })
+        || (value.len() == 36
+            && value.bytes().enumerate().all(|(index, byte)| {
+                if matches!(index, 8 | 13 | 18 | 23) {
+                    byte == b'-'
+                } else {
+                    byte.is_ascii_hexdigit()
+                }
+            }))
+        || session_label(value)
+}
+
+fn session_label(value: &str) -> bool {
+    value.rsplit_once('-').is_some_and(|(label, number)| {
+        !label.is_empty()
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            && number.len() >= 4
+            && number.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
 fn short(sha: &str) -> &str {
     &sha[..12.min(sha.len())]
 }
@@ -299,7 +357,15 @@ fn read_commit_families(
             };
             let val = val.trim().to_owned();
             match key.trim().to_ascii_lowercase().as_str() {
-                "writer" => commit.writers.push(val),
+                "writer" => {
+                    let model = writer_model(&val).ok_or_else(|| {
+                        format!(
+                            "refused: malformed Writer trailer on {}",
+                            short(&commit.sha)
+                        )
+                    })?;
+                    commit.writers.push(model.to_owned());
+                }
                 "hand-edit" => commit.hand_edits.push(val),
                 "author" | "co-authored-by" | "signed-off-by" => commit.fallback.push(val),
                 _ => {}

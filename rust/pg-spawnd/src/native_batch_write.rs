@@ -4,6 +4,11 @@ use pg_worker_core::run::chain_record::{self, Admission, Common, Receipt, Write}
 use serde_json::{json, Value};
 
 impl Actions {
+    pub(super) fn interrupted_turn(&self, step: &str, from: &str) -> bool {
+        self.record["batch_turn_intent"]["step"] == step
+            && self.record["batch_turn_intent"]["from"] == from
+    }
+
     /// Save the step input and the committed turn together before publishing its receipt.
     pub(super) fn turn(
         &mut self,
@@ -12,9 +17,55 @@ impl Actions {
         session: Option<&str>,
         prompt: &str,
     ) -> Result<(String, String), String> {
-        let actual = native_writer::batch_turn(&mut self.host, &mut self.record, session, prompt)
-            .map_err(|(_, reason)| reason)?;
-        if actual.is_empty() || session.is_some_and(|expected| actual != expected) {
+        let recovering = self.interrupted_turn(step, from);
+        let (session, completed) = if recovering {
+            let (actual, completed) = super::super::session::recover_turn(
+                &self.host,
+                &self.record["batch_turn_intent"],
+                session,
+            )?;
+            (Some(actual), completed)
+        } else {
+            (session.map(str::to_owned), false)
+        };
+        let actual = if completed {
+            session
+                .clone()
+                .expect("completed turn reported its session")
+        } else {
+            let log = self.host.record_path.with_file_name("native.log");
+            let offset = match std::fs::metadata(log) {
+                Ok(metadata) => metadata.len(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+                Err(error) => return Err(error.to_string()),
+            };
+            self.record["batch_turn_intent"] =
+                json!({"step":step,"from":from,"session":session,"log_offset":offset});
+            self.host.save(&self.record)?;
+            let prompt = if recovering {
+                "Continue the interrupted turn on this same checkout. Check your saved work and finish the assigned turn."
+            } else {
+                prompt
+            };
+            match native_writer::batch_turn(
+                &mut self.host,
+                &mut self.record,
+                session.as_deref(),
+                prompt,
+            ) {
+                Ok(actual) => actual,
+                Err((_, reason)) => {
+                    // The driver returned from this attempt. Only a lost supervisor leaves an
+                    // uncertain turn that must be reconstructed from the harness log.
+                    if !recovering {
+                        self.record["batch_turn_intent"] = Value::Null;
+                        self.host.save(&self.record)?;
+                    }
+                    return Err(reason);
+                }
+            }
+        };
+        if actual.is_empty() || session.as_ref().is_some_and(|expected| actual != *expected) {
             return Err("native turn returned another writer session".into());
         }
         self.host.save_writer_changes(&self.items)?;
@@ -24,6 +75,7 @@ impl Actions {
                 "native turn failed to return the bound session and a committed head".into(),
             );
         }
+        self.record["batch_turn_intent"] = Value::Null;
         self.record["session_id"] = json!(actual);
         self.record["final_head"] = json!(head);
         if head != from {

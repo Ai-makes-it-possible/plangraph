@@ -1,7 +1,7 @@
 //! Runs the per-batch step list of the batch step contract (`pg_worker_core::batch_steps`).
 //!
 //! The runner owns the order: claim, worktree, write, then fast checks and review with fix
-//! rounds until a review accepts, then push, CI class and train join. Every attempt of every
+//! rounds until a review accepts, then push, CI class and landing handover. Every attempt of every
 //! step becomes one contract row (`StepAttempt`) that is validated by the contract itself
 //! before it is recorded, so a stage row exists per step and the list can be resumed.
 //! What a step does is behind `StepActions`; deterministic and agent steps use one seam.
@@ -57,9 +57,9 @@ pub enum Outcome {
         head: String,
         reason: String,
     },
-    Joined {
-        train: String,
-        manifest: String,
+    Queued {
+        head: String,
+        pr: u64,
     },
     /// CI classified the head red; the autofix item decides what follows.
     CiRed {
@@ -109,7 +109,7 @@ pub fn step_name(step: &Step) -> &'static str {
         Step::Fix { .. } => "fix",
         Step::Push { .. } => "push",
         Step::CiClass { .. } => "ci_class",
-        Step::TrainJoin { .. } => "train_join",
+        Step::Handover { .. } => "handover",
     }
 }
 
@@ -131,7 +131,7 @@ fn failure(step: &Step) -> Option<&str> {
         Step::Fix { result, .. } => failed!(result),
         Step::Push { result, .. } => failed!(result),
         Step::CiClass { result, .. } => failed!(result),
-        Step::TrainJoin { result, .. } => failed!(result),
+        Step::Handover { result, .. } => failed!(result),
     }
 }
 
@@ -171,7 +171,7 @@ pub struct Runner {
 impl Runner {
     pub fn new(inputs: Inputs, limits: Limits) -> Self {
         let steps = BatchSteps {
-            version: 1,
+            version: pg_worker_core::batch_steps::VERSION,
             repo: inputs.repo.clone(),
             batch_key: inputs.batch_key.clone(),
             rows: Vec::new(),
@@ -223,6 +223,25 @@ impl Runner {
         &self.steps
     }
 
+    /// Bind an unfinished intent to the next attempt of the durable prefix.
+    #[cfg(target_os = "linux")]
+    pub(super) fn pending(&self, step: &str, index: usize, attempt: u32) -> bool {
+        use State::*;
+        let name = match &self.progress.state {
+            Claim => "claim",
+            Worktree { .. } => "worktree",
+            Write { .. } => "write",
+            FastChecks { .. } => "fast_checks",
+            Review { .. } => "review",
+            Fix { .. } => "fix",
+            Push { .. } => "push",
+            CiClass { .. } => "ci_class",
+            Handover { .. } => "handover",
+            Queued { .. } | Red { .. } => return false,
+        };
+        (name, self.progress.index, self.progress.attempt) == (step, index, attempt)
+    }
+
     /// Report a terminal outcome from the saved prefix without opening another step.
     pub fn terminal(&self) -> Option<Outcome> {
         if let Some(row) = self.steps.rows.last() {
@@ -240,9 +259,9 @@ impl Runner {
             }
         }
         match &self.progress.state {
-            State::Joined { train, manifest } => Some(Outcome::Joined {
-                train: train.clone(),
-                manifest: manifest.clone(),
+            State::Queued { head, pr } => Some(Outcome::Queued {
+                head: head.clone(),
+                pr: *pr,
             }),
             State::Red { head, pr } => Some(Outcome::CiRed {
                 head: head.clone(),
@@ -333,19 +352,19 @@ impl Runner {
                 pr: *pr,
                 result: attempt!("ci_class", actions.ci_class(head, *pr)),
             },
-            State::TrainJoin {
+            State::Handover {
                 head,
                 pr,
                 run,
                 attempt,
-            } => Step::TrainJoin {
+            } => Step::Handover {
                 head: head.clone(),
                 pr: *pr,
                 run: *run,
                 attempt: *attempt,
-                result: attempt!("train_join", actions.train_join(head, *pr, *run, *attempt)),
+                result: attempt!("handover", actions.handover(head, *pr, *run, *attempt)),
             },
-            State::Joined { .. } | State::Red { .. } => unreachable!("terminal state"),
+            State::Queued { .. } | State::Red { .. } => unreachable!("terminal state"),
         }))
     }
 

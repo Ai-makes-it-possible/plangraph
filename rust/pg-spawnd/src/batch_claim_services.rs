@@ -25,7 +25,7 @@ impl Services {
         items.iter().zip(grants).try_for_each(|(key, grant)| {
             let mut show = self.keeper("show");
             show.arg(key);
-            let (code, row) = invoke(show, 15, None, "show live claim")?;
+            let (code, row) = invoke(show, 15, "show live claim")?;
             if code != 0 || row["key"] != *key {
                 return Err(format!("Keeper did not return the live claim on {key}"));
             }
