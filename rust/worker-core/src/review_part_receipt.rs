@@ -156,12 +156,13 @@ pub(super) fn reused_index(
     Ok(index)
 }
 
-/// Find compatible witnesses. The caller carries the prior manifest once for the whole join.
+/// Find compatible witnesses from a bounded prior manifest for the new plan.
 pub fn reusable_part_receipts(current: &ReviewManifest, prior: &Value) -> Vec<Value> {
-    let Ok(previous) = serde_json::from_value::<ReviewManifest>(prior["manifest"].clone()) else {
+    let Ok(previous) = ReviewManifest::deserialize(&prior["manifest"]) else {
         return Vec::new();
     };
-    if current.base != previous.base
+    if previous.require_part_limit().is_err()
+        || current.base != previous.base
         || current.criteria_digest.is_empty()
         || current.criteria_digest != previous.criteria_digest
     {

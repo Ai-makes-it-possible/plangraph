@@ -58,7 +58,7 @@ fn placed_host_identity_is_scrubbed_by_both_test_entry_points() {
         .collect();
     let native = include_str!("../src/native_writer_review.rs");
     let (_, launch) = native.split_once("let review_command = ").unwrap();
-    let (launch, _) = launch.split_once("if self.review_override").unwrap();
+    let (launch, _) = launch.split_once("let review_override = ").unwrap();
     let export = Regex::new(r#"\.env\(\s*"(PLANGRAPH_[A-Z0-9_]+)""#).unwrap();
     let native = export
         .captures_iter(launch)
