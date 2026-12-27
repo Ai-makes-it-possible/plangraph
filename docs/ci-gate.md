@@ -67,6 +67,8 @@ job, or compiles itself when that job was skipped. A failed build job skips
 `postgres-fixtures` and keeps `ci-gate` red. The `pg-telemetry` parity test
 runs in the first PostgreSQL shard. After a failed helper both are skipped and
 `ci-gate` is red, because a full run needs the helper and every selected suite.
+Keeper's storage-schema target lists database-dependent daemon fixtures using
+the DSN available to the Nextest run, including when using an archived build.
 
 ### Interface checks
 

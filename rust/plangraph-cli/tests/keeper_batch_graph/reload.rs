@@ -70,8 +70,10 @@ pub(super) fn exercise(py: Python<'_>) -> PyResult<()> {
         assert_eq!(deps["demo:K0006"], ["demo:K0001"]);
         assert_eq!(deps["demo:NEW"], ["demo:ROOT"]);
         assert!(!deps.contains_key("demo:K0005"));
+        let mut looked_up = refreshed.lock().unwrap().clone();
+        looked_up.sort_unstable();
         assert_eq!(
-            *refreshed.lock().unwrap(),
+            looked_up,
             [
                 "demo:K0002",
                 "demo:K0003",

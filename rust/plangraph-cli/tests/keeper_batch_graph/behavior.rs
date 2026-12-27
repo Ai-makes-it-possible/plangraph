@@ -44,12 +44,27 @@ impl<'py> Case<'py> {
         )
     }
 
-    /// Check that even error exits close the transaction and restore the fixture connection.
-    fn check_exit(&self, ops: Value, dry_run: bool) -> PyResult<Bound<'py, PyAny>> {
+    /// Check rollback and connection state, then prove another Store can enter a native batch.
+    fn check_exit(
+        &self,
+        ops: Value,
+        dry_run: bool,
+        follow_up: &Self,
+    ) -> PyResult<Bound<'py, PyAny>> {
         let result = self.apply(ops, dry_run);
         assert!(self.store.getattr("conn")?.is(&self.raw));
         assert!(self.store.getattr("_batch")?.is_none());
         assert!(!self.raw.getattr("in_transaction")?.is_truthy()?);
+        let first = follow_up.counted.observed.lock().unwrap().statements.len();
+        let reply = follow_up.apply(json!([priority()]), true)?;
+        assert_eq!(reply.get_item("applied")?.extract::<usize>()?, 1);
+        let observed = follow_up.counted.observed.lock().unwrap();
+        assert!(
+            observed.statements[first..]
+                .iter()
+                .any(|stmt| fixture::is_native_item_update(&stmt.sql)),
+            "the follow-up Store skipped native batch setup"
+        );
         result
     }
 }
@@ -92,15 +107,13 @@ fn assert_state(graph: &Bound<'_, PyAny>, expected: &str) -> PyResult<()> {
 /// Run each native-only scenario in an isolated interpreter.
 fn check(name: &str, test: impl FnOnce(Case<'_>) -> PyResult<()>) {
     postgres(module_path!(), name, |py| {
-        install(py, false).unwrap();
+        install(py).unwrap();
         test(Case::new(py).unwrap()).unwrap();
     });
 }
 
 /// A later edit sees a cancellation in the same transaction.
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
-fn a_change_sees_the_change_before_it() {
+pub(crate) fn a_change_sees_the_change_before_it() {
     check("a_change_sees_the_change_before_it", |case| {
         let result = case.apply(json!([cancel(), edit()]), true)?;
         let warning = result
@@ -117,9 +130,7 @@ fn a_change_sees_the_change_before_it() {
 }
 
 /// Changes to even the mutable nested values of a detached row stay local.
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
-fn a_caller_that_alters_its_items_changes_nothing_else() {
+pub(crate) fn a_caller_that_alters_its_items_changes_nothing_else() {
     check(
         "a_caller_that_alters_its_items_changes_nothing_else",
         |case| {
@@ -161,9 +172,7 @@ fn a_caller_that_alters_its_items_changes_nothing_else() {
 }
 
 /// The next op sees restored rows after a write followed by an op-level refusal.
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
-fn a_refused_change_leaves_no_trace_in_the_held_graph() {
+pub(crate) fn a_refused_change_leaves_no_trace_in_the_held_graph() {
     check(
         "a_refused_change_leaves_no_trace_in_the_held_graph",
         |case| {
@@ -203,9 +212,7 @@ fn a_refused_change_leaves_no_trace_in_the_held_graph() {
 }
 
 /// The explicitly supported failure fallback reads the fresh graph in the transaction.
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
-fn an_unreadable_position_reads_inside_the_lock() {
+pub(crate) fn an_unreadable_position_reads_inside_the_lock() {
     check("an_unreadable_position_reads_inside_the_lock", |case| {
         let py = case.store.py();
         let execute = case.raw.getattr("_run")?.unbind();
@@ -231,17 +238,17 @@ fn an_unreadable_position_reads_inside_the_lock() {
 }
 
 /// Commit, dry run, refusal, timeout and lost connection all clear the batch.
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
-fn the_graph_ends_with_every_way_out() {
+pub(crate) fn the_graph_ends_with_every_way_out() {
     check("the_graph_ends_with_every_way_out", |case| {
         let py = case.store.py();
-        case.check_exit(json!([priority()]), false)?;
-        case.check_exit(json!([priority()]), true)?;
+        let mut follow_up = Case::new(py)?;
+        follow_up.counted = fixture::Counted::observe(&follow_up.raw, None, true)?;
+        case.check_exit(json!([priority()]), false, &follow_up)?;
+        case.check_exit(json!([priority()]), true, &follow_up)?;
         let mut missing = cancel();
         missing["key"] = json!("demo:MISSING");
         let refusal = case
-            .check_exit(json!([cancel(), missing]), false)
+            .check_exit(json!([cancel(), missing]), false, &follow_up)
             .unwrap_err();
         assert!(refusal
             .value(py)
@@ -262,7 +269,9 @@ fn the_graph_ends_with_every_way_out() {
                 Err::<Py<PyAny>, _>(PyErr::from_value(error.bind(args.py()).clone()))
             })?;
             case.store.setattr("_guarded_op", fail)?;
-            let result = case.check_exit(json!([cancel()]), false).unwrap_err();
+            let result = case
+                .check_exit(json!([cancel()]), false, &follow_up)
+                .unwrap_err();
             assert!(result.value(py).is_instance(kind.as_any())?);
             case.store.setattr("_guarded_op", &guarded)?;
         }

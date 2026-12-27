@@ -1,5 +1,9 @@
 //! Exercise the native batch graph on isolated Keeper PostgreSQL schemas.
-use pyo3::prelude::*;
+use pyo3::{
+    exceptions::PyRuntimeError,
+    prelude::*,
+    types::{PyCFunction, PyDict},
+};
 use serde_json::Value;
 use std::{path::Path, process::Command};
 
@@ -9,15 +13,52 @@ mod fixture;
 mod http;
 mod live_size;
 mod parity;
+mod profile;
 mod reader;
 mod reload;
+use profile::profile_uses_requested_path;
+
+const CHILD: &str = "PG_BATCH_GRAPH_TEST_CHILD";
+
+pub(super) const POSTGRES_TESTS: &[crate::harness::Trial] = crate::harness::trials!["keeper_batch_graph::";
+    live_size::live_size_mixed_batch_bounds_locked_work,
+    parity::final_validation_reuses_prepared_and_final_findings,
+    parity::replacing_dependencies_only_writes_changed_pairs,
+    parity::answers_equal_the_recorded_ones,
+    http::slice_creates_keep_the_prefetched_graph,
+    http::cold_oversight_uses_the_prefetch_before_and_after_begin,
+    http::oversight_rechecks_a_prefetched_refusal_after_release,
+    http::unsupported_idempotency_key_does_no_graph_io,
+    http::first_daemon_batch_has_hooks_before_ready,
+    http::reads_committed_items_outside_the_http_lock,
+    behavior::a_change_sees_the_change_before_it,
+    behavior::a_caller_that_alters_its_items_changes_nothing_else,
+    behavior::a_refused_change_leaves_no_trace_in_the_held_graph,
+    behavior::an_unreadable_position_reads_inside_the_lock,
+    behavior::the_graph_ends_with_every_way_out,
+    four_hundred_changes_read_the_item_table_at_most_twice,
+    the_number_of_statements_does_not_grow_with_the_graph,
+    a_commit_between_reading_and_lock_is_seen,
+    the_lock_hold_stays_within_the_regression_budget,
+];
+
+pub(super) const LOCAL_TESTS: &[crate::harness::Trial] = crate::harness::trials!["keeper_batch_graph::";
+    fixture::counts_savepoint_and_release_for_each_change,
+    fixture::statements::counts_equivalent_full_reads_and_ignores_filtered_queries,
+    profile_uses_requested_path,
+    benchmark::rejects_an_undersized_fixture_before_seeding,
+];
+
+/// Check fixture availability at runtime, including inside the sanitized child.
+pub(super) fn postgres_available() -> bool {
+    std::env::var_os(CHILD).is_some() || pg_worker_core::test_postgres::authorized_dsn().is_some()
+}
 
 /// Isolate Python class hooks and require the same explicit DSN as the CI fixture.
 fn postgres(module: &str, name: &str, test: impl FnOnce(Python<'_>)) {
-    const CHILD: &str = "PG_BATCH_GRAPH_TEST_CHILD";
-    let dsn = pg_worker_core::test_postgres::authorized_dsn()
-        .expect("batch graph fixture requires PLANGRAPH_TEST_PG_DSN");
     if std::env::var_os(CHILD).is_none() {
+        let dsn = pg_worker_core::test_postgres::authorized_dsn()
+            .expect("batch graph fixture requires PLANGRAPH_TEST_PG_DSN");
         let (_, module) = module.split_once("::").unwrap();
         let selector = format!("{module}::{name}");
         let python = crate::test_python::command();
@@ -57,11 +98,32 @@ fn postgres(module: &str, name: &str, test: impl FnOnce(Python<'_>)) {
     });
 }
 
-/// Place the observer underneath the same bindings installed by the daemon.
-fn install(py: Python<'_>, with_store_rules: bool) -> PyResult<()> {
+/// Install the bindings by starting the production daemon with a socket-free serve callback.
+fn install(py: Python<'_>) -> PyResult<()> {
+    start_daemon(py, |_| Ok(()))
+}
+
+/// Keep the observer below the production bindings and run the probe before ready.
+fn start_daemon(py: Python<'_>, probe: fn(Python<'_>) -> PyResult<()>) -> PyResult<()> {
     fixture::Counted::install(py)?;
-    plangraph_cli::keeper_policy::bind_embedded_batch_graph(py, with_store_rules)
-        .map_err(pyo3::exceptions::PyRuntimeError::new_err)
+    let run = PyCFunction::new_closure(py, None, None, move |args, _| {
+        probe(args.py())?;
+        Ok::<_, PyErr>(0)
+    })?;
+    let daemon = py.import("plangraph.keeper.daemon")?;
+    let patch = py
+        .import("unittest.mock")?
+        .getattr("patch")?
+        .call_method1("object", (&daemon, "run", run))?;
+    let config = py.import("types")?.call_method0("SimpleNamespace")?;
+    config.setattr("_data", PyDict::new(py))?;
+    in_context(&patch, || {
+        let status =
+            plangraph_cli::keeper_policy::run_keeper_daemon(&config, PyDict::new(py).as_any())
+                .map_err(PyRuntimeError::new_err)?;
+        assert_eq!(status, 0);
+        Ok(())
+    })
 }
 
 /// Leave a Python context manager with its original exception on error.
@@ -80,15 +142,13 @@ fn in_context<T>(manager: &Bound<'_, PyAny>, work: impl FnOnce() -> PyResult<T>)
 }
 
 /// Bound the full graph reads in the 400-op mixed batch.
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
-fn four_hundred_changes_read_the_item_table_at_most_twice() {
+pub(crate) fn four_hundred_changes_read_the_item_table_at_most_twice() {
     postgres(
         module_path!(),
         "four_hundred_changes_read_the_item_table_at_most_twice",
         |py| {
-            install(py, false).unwrap();
-            let record = benchmark::sample(py).unwrap();
+            install(py).unwrap();
+            let record = benchmark::run(py, 3400, 100).unwrap();
             println!("{record}");
             assert_eq!(record["ops"], 400);
             assert!(record["items"].as_u64().unwrap() <= 2, "{record}");
@@ -98,14 +158,12 @@ fn four_hundred_changes_read_the_item_table_at_most_twice() {
 }
 
 /// Keep SQL statement counts independent of the number of untouched graph rows.
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
-fn the_number_of_statements_does_not_grow_with_the_graph() {
+pub(crate) fn the_number_of_statements_does_not_grow_with_the_graph() {
     postgres(
         module_path!(),
         "the_number_of_statements_does_not_grow_with_the_graph",
         |py| {
-            install(py, false).unwrap();
+            install(py).unwrap();
             let small = benchmark::run(py, 12, 2).unwrap();
             let large = benchmark::run(py, 3400, 2).unwrap();
             // An unrelated transaction can move the cluster-wide snapshot.
@@ -118,29 +176,25 @@ fn the_number_of_statements_does_not_grow_with_the_graph() {
 }
 
 /// A commit before the write transaction refreshes only changed rows.
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
-fn a_commit_between_reading_and_lock_is_seen() {
+pub(crate) fn a_commit_between_reading_and_lock_is_seen() {
     postgres(
         module_path!(),
         "a_commit_between_reading_and_lock_is_seen",
         |py| {
-            install(py, false).unwrap();
+            install(py).unwrap();
             reload::exercise(py).unwrap();
         },
     );
 }
 
 /// Allow room for fixture variance while guarding the measured lock hold.
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
-fn the_lock_hold_stays_within_the_regression_budget() {
+pub(crate) fn the_lock_hold_stays_within_the_regression_budget() {
     const REGRESSION_LIMIT_MS: u64 = 6_000;
     postgres(
         module_path!(),
         "the_lock_hold_stays_within_the_regression_budget",
         |py| {
-            install(py, false).unwrap();
+            install(py).unwrap();
             let records = (0..3)
                 .map(|_| benchmark::sample(py).unwrap())
                 .collect::<Vec<_>>();
@@ -153,31 +207,8 @@ fn the_lock_hold_stays_within_the_regression_budget() {
                     .unwrap()
                     .iter()
                     .any(|run| run["hold_ms"].as_u64().unwrap() < REGRESSION_LIMIT_MS),
-                "target 1 s, open; regression limit {REGRESSION_LIMIT_MS} ms: {result}"
+                "stress fixture exceeded the {REGRESSION_LIMIT_MS} ms regression limit: {result}"
             );
         },
     );
-}
-
-/// Use the requested file path directly now that there is one live profile.
-fn write_profile(profile: &Bound<'_, PyAny>, path: std::ffi::OsString) -> PyResult<()> {
-    profile.call_method1("dump_stats", (std::path::PathBuf::from(path),))?;
-    Ok(())
-}
-
-#[test]
-/// A profile goes to the requested path and is readable by the profiler tools.
-fn profile_uses_requested_path() {
-    Python::attach(|py| -> PyResult<()> {
-        let temp = tempfile::tempdir()?;
-        let path = temp.path().join("keeper.profile");
-        let profile = py.import("cProfile")?.getattr("Profile")?.call0()?;
-        let len = py.import("builtins")?.getattr("len")?;
-        profile.call_method1("runcall", (len, [1]))?;
-        write_profile(&profile, path.clone().into_os_string())?;
-        py.import("pstats")?
-            .call_method1("Stats", (path.to_str().unwrap(),))?;
-        Ok(())
-    })
-    .unwrap();
 }

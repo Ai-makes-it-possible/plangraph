@@ -500,10 +500,10 @@ The Keeper PostgreSQL job runs both part-credit service tests in
 `ci` profile leaves these two cases to the PostgreSQL job while keeping the
 part-credit dry run.
 The `postgres-fixtures` job runs the batch graph cases in
-`keeper_storage_schema`. Its fixture build enables those cases, and a regular
-Cargo build marks them ignored. To run them with a designated
-`PLANGRAPH_TEST_PG_DSN`, use
-`cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_storage_schema keeper_batch_graph:: -- --include-ignored`
+`keeper_storage_schema`. The runner checks `PLANGRAPH_TEST_PG_DSN` at runtime
+and reports those cases as ignored when the setting is absent. To run them
+with an authorized test DSN, use
+`cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_storage_schema keeper_batch_graph::`
 from the repository root.
 The routed part-credit test requires both native binaries. It starts the
 split route against a disposable checkout and reads both item receipts from

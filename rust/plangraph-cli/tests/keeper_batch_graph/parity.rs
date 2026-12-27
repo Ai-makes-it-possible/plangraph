@@ -11,9 +11,7 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
 /// Count real validator calls below the native reuse layer.
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
-fn final_validation_reuses_prepared_and_final_findings() {
+pub(crate) fn final_validation_reuses_prepared_and_final_findings() {
     postgres(
         module_path!(),
         "final_validation_reuses_prepared_and_final_findings",
@@ -42,7 +40,7 @@ fn check_validation_reuse(py: Python<'_>) -> PyResult<()> {
             .map(Bound::unbind)
     })?;
     views.setattr("validate", count)?;
-    install(py, false)?;
+    install(py)?;
     for (ops, expected) in [(json!([priority()]), 0), (json!([cancel(), edit()]), 1)] {
         let case = Case::new(py)?;
         let final_validation = case.store.getattr("_final_validation")?.unbind();
@@ -74,9 +72,7 @@ fn check_validation_reuse(py: Python<'_>) -> PyResult<()> {
 }
 
 /// A replacement must leave the retained pair physically untouched.
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
-fn replacing_dependencies_only_writes_changed_pairs() {
+pub(crate) fn replacing_dependencies_only_writes_changed_pairs() {
     postgres(
         module_path!(),
         "replacing_dependencies_only_writes_changed_pairs",
@@ -84,9 +80,9 @@ fn replacing_dependencies_only_writes_changed_pairs() {
     );
 }
 
-/// Record each physical edge insert and delete on the writer's session.
+/// Record each physical edge write on the writer's session.
 fn check_changed_pairs(py: Python<'_>) -> PyResult<()> {
-    install(py, false)?;
+    install(py)?;
     let case = Case::new(py)?;
     case.raw.call_method1("execute", (
             "INSERT INTO edges(src,dst) VALUES ('demo:K0002','demo:K0006'),('demo:K0002','demo:K0007')",
@@ -100,7 +96,7 @@ fn check_changed_pairs(py: Python<'_>) -> PyResult<()> {
                  IF TG_OP = 'DELETE' THEN
                      INSERT INTO pg_temp.edge_writes VALUES ('delete', OLD.dst);
                  ELSE
-                     INSERT INTO pg_temp.edge_writes VALUES ('insert', NEW.dst);
+                     INSERT INTO pg_temp.edge_writes VALUES (lower(TG_OP), NEW.dst);
                  END IF;
                  RETURN NULL;
              END; $$",
@@ -108,6 +104,8 @@ fn check_changed_pairs(py: Python<'_>) -> PyResult<()> {
              FOR EACH ROW WHEN (OLD.src='demo:K0002') EXECUTE FUNCTION record_edge_write()",
         "CREATE TRIGGER record_edge_insert AFTER INSERT ON edges
              FOR EACH ROW WHEN (NEW.src='demo:K0002') EXECUTE FUNCTION record_edge_write()",
+        "CREATE TRIGGER record_edge_update AFTER UPDATE ON edges
+             FOR EACH ROW WHEN (OLD.src='demo:K0002' OR NEW.src='demo:K0002') EXECUTE FUNCTION record_edge_write()",
     ] {
         admin.call_method1("execute", (sql,))?;
     }
@@ -141,13 +139,11 @@ fn check_changed_pairs(py: Python<'_>) -> PyResult<()> {
 }
 
 /// All accepted and refused fixture cases preserve their original wire and journal data.
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
-fn answers_equal_the_recorded_ones() {
+pub(crate) fn answers_equal_the_recorded_ones() {
     postgres(module_path!(), "answers_equal_the_recorded_ones", |py| {
         fixture::Counted::install(py).unwrap();
         let before = record(py).unwrap();
-        install(py, false).unwrap();
+        install(py).unwrap();
         let after = record(py).unwrap();
         assert_eq!(after, before);
     });

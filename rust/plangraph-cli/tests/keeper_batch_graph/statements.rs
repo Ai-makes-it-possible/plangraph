@@ -1,6 +1,53 @@
 // SQL observation is independent of the Keeper graph reader's projection and spelling.
+use super::Counts;
 use regex::Regex;
-use std::sync::LazyLock;
+use std::{ops::Range, sync::LazyLock};
+
+pub(super) const OP_SAVEPOINT: &str = "SAVEPOINT KEEPER_BATCH_OP";
+pub(super) const OP_RELEASE: &str = "RELEASE SAVEPOINT KEEPER_BATCH_OP";
+
+pub(crate) struct ChangeWork {
+    pub(crate) statements: Range<usize>,
+    pub(crate) items: usize,
+    pub(crate) edges: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct ChangeMeter {
+    starts: Vec<Counts>,
+    completed: Vec<ChangeWork>,
+}
+
+impl ChangeMeter {
+    /// Include the savepoint, intervening SQL, and release in the same operation.
+    pub(super) fn observe(&mut self, control: &str, before: Counts, after: Counts) {
+        match control {
+            OP_SAVEPOINT => self.starts.push(before),
+            OP_RELEASE => {
+                let start = self.starts.pop().expect("change opened a savepoint");
+                if self.starts.is_empty() {
+                    self.completed.push(ChangeWork {
+                        statements: start.sql..after.sql,
+                        items: after.items - start.items,
+                        edges: after.edges - start.edges,
+                    });
+                }
+            }
+            "COMMIT" | "ROLLBACK" => self.starts.clear(),
+            _ => {}
+        }
+    }
+
+    /// Select only operation savepoints because snapshot reconciliation uses the same name.
+    pub(crate) fn within(&self, phase: &Range<usize>) -> &[ChangeWork] {
+        let first = self
+            .completed
+            .partition_point(|work| work.statements.start < phase.start);
+        let remaining = &self.completed[first..];
+        let count = remaining.partition_point(|work| work.statements.end <= phase.end);
+        &remaining[..count]
+    }
+}
 
 /// Count unrestricted table reads while excluding keyed lookups and delta subqueries.
 pub(crate) fn full_reads(sql: &str) -> (usize, usize) {
@@ -106,8 +153,7 @@ fn literal_true(mut predicate: &[String]) -> bool {
 }
 
 /// Count equivalent reads without treating a delta comparison as a full fetch.
-#[test]
-fn counts_equivalent_full_reads_and_ignores_filtered_queries() {
+pub(crate) fn counts_equivalent_full_reads_and_ignores_filtered_queries() {
     for sql in [
         "SELECT * FROM items ORDER BY key",
         " select i.key, i.state\n from /* fixture */ \"items\" as i ",

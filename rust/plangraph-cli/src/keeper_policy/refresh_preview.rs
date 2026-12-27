@@ -364,17 +364,4 @@ pub fn bind_embedded_snapshot_cache(_python: pyo3::Python<'_>) -> Result<()> {
     python::bind_embedded_snapshot_cache()
 }
 
-/// Install the native batch hooks in an initialized interpreter, optionally with Store rules.
-#[doc(hidden)]
-pub fn bind_embedded_batch_graph(_python: pyo3::Python<'_>, with_store_rules: bool) -> Result<()> {
-    python::bind_embedded_batch_graph(with_store_rules)
-}
-
-/// Start Keeper through its native daemon entry in an already initialized interpreter.
-#[doc(hidden)]
-pub fn run_embedded_keeper_daemon(
-    config: &pyo3::Bound<'_, pyo3::PyAny>,
-    settings: &pyo3::Bound<'_, pyo3::PyAny>,
-) -> Result<i32> {
-    python::run_embedded_keeper_daemon(config, settings)
-}
+pub use python::run_keeper_daemon;

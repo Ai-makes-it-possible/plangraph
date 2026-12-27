@@ -1,6 +1,8 @@
 //! Exercise the native class hook with a PostgreSQL connection and a stub transport.
-use super::{install, request, BatchConnection, ACTIVE};
-use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
+use super::{request, BatchConnection, ACTIVE};
+use crate::keeper_policy::refresh_preview::daemon::test_support::{
+    interpreter_for, start_daemon_without_serving,
+};
 use pyo3::{prelude::*, types::PyCFunction};
 use std::sync::{Arc, Mutex};
 
@@ -13,7 +15,7 @@ fn raw_writer_hook_sends_rewritten_update_to_adapter() {
     ) else {
         return;
     };
-    install(&native).unwrap();
+    start_daemon_without_serving(&native);
     Python::attach(|py| -> PyResult<()> {
         let postgres = py.import("plangraph.keeper.db_pg")?;
         let raw = postgres

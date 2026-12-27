@@ -2,6 +2,7 @@
 
 The [Keeper batch graph](keeper-operations.md#batch-graph-reads) validates
 delivery changes against PostgreSQL rows before committing a batch.
+Native daemon startup installs the graph hooks before the first HTTP request can arrive.
 
 ## Merge hints
 

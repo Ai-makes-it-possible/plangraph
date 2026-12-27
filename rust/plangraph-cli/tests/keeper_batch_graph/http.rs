@@ -5,7 +5,10 @@ use pyo3::{
     types::{PyCFunction, PyDict},
 };
 use serde_json::{json, Value};
-use std::sync::Mutex;
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy)]
 enum Case {
@@ -16,47 +19,37 @@ enum Case {
     Startup,
 }
 
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
 /// A slice parent lineage query must leave the graph available for the next op.
-fn slice_creates_keep_the_prefetched_graph() {
+pub(crate) fn slice_creates_keep_the_prefetched_graph() {
     check("slice_creates_keep_the_prefetched_graph", Case::Slice);
 }
 
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
 /// Neither oversight gate should fetch the graph under the HTTP lock.
-fn cold_oversight_uses_the_prefetch_before_and_after_begin() {
+pub(crate) fn cold_oversight_uses_the_prefetch_before_and_after_begin() {
     check(
         "cold_oversight_uses_the_prefetch_before_and_after_begin",
         Case::Oversight,
     );
 }
 
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
 /// A release after prefetch must prevent a stale refusal from using the denied budget.
-fn oversight_rechecks_a_prefetched_refusal_after_release() {
+pub(crate) fn oversight_rechecks_a_prefetched_refusal_after_release() {
     check(
         "oversight_rechecks_a_prefetched_refusal_after_release",
         Case::OversightRelease,
     );
 }
 
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
 /// The original header refusal still applies and opens no graph reader.
-fn unsupported_idempotency_key_does_no_graph_io() {
+pub(crate) fn unsupported_idempotency_key_does_no_graph_io() {
     check(
         "unsupported_idempotency_key_does_no_graph_io",
         Case::UnsupportedKey,
     );
 }
 
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
 /// A request can arrive before the daemon invokes its ready callback.
-fn first_daemon_batch_has_hooks_before_ready() {
+pub(crate) fn first_daemon_batch_has_hooks_before_ready() {
     check("first_daemon_batch_has_hooks_before_ready", Case::Startup);
 }
 
@@ -66,7 +59,7 @@ fn check(name: &str, case: Case) {
         if matches!(case, Case::Startup) {
             check_startup(py).unwrap();
         } else {
-            install(py, false).unwrap();
+            install(py).unwrap();
             request(py, case).unwrap();
         }
     });
@@ -74,20 +67,7 @@ fn check(name: &str, case: Case) {
 
 /// Execute a request as soon as the Python daemon entry is called, before ready.
 fn check_startup(py: Python<'_>) -> PyResult<()> {
-    fixture::Counted::install(py)?;
-    let daemon = py.import("plangraph.keeper.daemon")?;
-    let run = PyCFunction::new_closure(py, None, None, |args, _| -> PyResult<i32> {
-        request(args.py(), Case::Startup)?;
-        Ok(0)
-    })?;
-    daemon.setattr("run", run)?;
-    let config = py.import("types")?.call_method0("SimpleNamespace")?;
-    config.setattr("_data", PyDict::new(py))?;
-    assert_eq!(
-        plangraph_cli::keeper_policy::run_embedded_keeper_daemon(&config, PyDict::new(py).as_any()),
-        Ok(0)
-    );
-    Ok(())
+    super::start_daemon(py, |py| request(py, Case::Startup))
 }
 
 /// Drive the real handler and Store with a cold cache and count SQL on both connections.
@@ -262,39 +242,97 @@ pub(super) fn timed_request<'py>(
     body: Bound<'py, PyAny>,
     principal: Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    timed_request_with_timer(handler, lock, body, principal).map(|(reply, _)| reply)
+    dispatch(&request_timer(lock)?, handler, body, principal)
 }
 
-/// Return the timer so a benchmark can read the recorded lock hold.
-pub(super) fn timed_request_with_timer<'py>(
+/// Construct the same timer as the HTTP dispatcher.
+fn request_timer<'py>(lock: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    let py = lock.py();
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("verb", "apply_ops")?;
+    py.import("plangraph.keeper.timing")?.call_method(
+        "RequestTimer",
+        (lock, "write"),
+        Some(&kwargs),
+    )
+}
+
+/// Dispatch the real verb inside the request timer.
+fn dispatch<'py>(
+    timer: &Bound<'py, PyAny>,
+    handler: &Bound<'py, PyAny>,
+    body: Bound<'py, PyAny>,
+    principal: Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    super::in_context(timer, || {
+        handler.call_method1("_request_write", ("apply_ops", body, principal, ""))
+    })
+}
+
+pub(super) struct RequestTiming {
+    pub(super) lock_hold_ms: u64,
+    pub(super) before_lock_ms: u128,
+}
+
+/// Measure the unlocked preparation from release until immediately before writer reacquisition.
+pub(super) fn measured_request<'py>(
     handler: &Bound<'py, PyAny>,
     lock: &Bound<'py, PyAny>,
     body: Bound<'py, PyAny>,
     principal: Bound<'py, PyAny>,
-) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
-    let py = handler.py();
-    let kwargs = PyDict::new(py);
-    kwargs.set_item("verb", "apply_ops")?;
-    let timer = py.import("plangraph.keeper.timing")?.call_method(
-        "RequestTimer",
-        (lock, "write"),
-        Some(&kwargs),
-    )?;
-    let reply = super::in_context(&timer, || {
-        handler.call_method1("_request_write", ("apply_ops", body, principal, ""))
+) -> PyResult<(Bound<'py, PyAny>, RequestTiming)> {
+    let timer = request_timer(lock)?;
+    let py = timer.py();
+    let released = Arc::new(Mutex::new(None::<Instant>));
+    let before_lock = Arc::new(Mutex::new(None::<Duration>));
+    let release = timer.getattr("release")?.unbind();
+    let start = Arc::clone(&released);
+    let on_release = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
+        let result = release.bind(args.py()).call(args, kwargs)?;
+        start.lock().unwrap().get_or_insert_with(Instant::now);
+        Ok::<_, PyErr>(result.unbind())
     })?;
-    Ok((reply, timer))
+    timer.setattr("release", on_release)?;
+    let acquire = timer.getattr("acquire")?.unbind();
+    let preparation = Arc::clone(&before_lock);
+    let on_acquire = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
+        if let Some(start) = *released.lock().unwrap() {
+            preparation
+                .lock()
+                .unwrap()
+                .get_or_insert_with(|| start.elapsed());
+        }
+        acquire
+            .bind(args.py())
+            .call(args, kwargs)
+            .map(Bound::unbind)
+    })?;
+    timer.setattr("acquire", on_acquire)?;
+    let reply = dispatch(&timer, handler, body, principal);
+    timer.delattr("release")?;
+    timer.delattr("acquire")?;
+    let reply = reply?;
+    let before_lock_ms = before_lock
+        .lock()
+        .unwrap()
+        .expect("batch prepared outside the lock")
+        .as_millis();
+    Ok((
+        reply,
+        RequestTiming {
+            lock_hold_ms: timer.getattr("hold_ms")?.extract()?,
+            before_lock_ms,
+        },
+    ))
 }
 
 /// Verify the committed-read hook and timing on a real PostgreSQL adapter when configured.
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
-fn reads_committed_items_outside_the_http_lock() {
+pub(crate) fn reads_committed_items_outside_the_http_lock() {
     postgres(
         module_path!(),
         "reads_committed_items_outside_the_http_lock",
         |py| {
-            install(py, false).unwrap();
+            install(py).unwrap();
             postgres_request(py).unwrap();
         },
     );

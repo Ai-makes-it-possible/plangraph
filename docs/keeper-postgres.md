@@ -5,7 +5,8 @@ that backend, with its own PostgreSQL service in CI.
 The Rust storage-schema fixture can also use the test runner's disposable
 PostgreSQL cluster for a local run.
 The same target runs the native Keeper batch graph against a fresh schema per
-fixture in the `postgres-fixtures` CI job.
+fixture in the `postgres-fixtures` CI job. Its runner lists batch graph and
+snapshot acceptance cases as ignored when the authorized test DSN is absent.
 The same test program checks the committed examples: a pull request that changes
 a file `tools/split/build_examples.py` reads runs the PostgreSQL suite, and that
 run fails when the examples are stale.

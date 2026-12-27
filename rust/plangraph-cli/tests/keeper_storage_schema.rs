@@ -1,19 +1,76 @@
-#![cfg(unix)]
+#[cfg(not(unix))]
+#[path = "keeper_batch_graph/profile.rs"]
+mod batch_profile;
 
+/// Run the portable profile check where the server fixtures are unavailable.
+#[cfg(not(unix))]
+fn main() -> std::process::ExitCode {
+    use batch_profile::profile_uses_requested_path;
+
+    harness::run([(
+        harness::trials!["keeper_batch_graph::"; profile_uses_requested_path],
+        true,
+    )])
+}
+
+#[cfg(unix)]
 #[path = "../src/keeper_policy/refresh_preview/python/feeder_backoff/attempt_filter.rs"]
 mod attempt_filter;
+#[cfg(unix)]
 #[path = "keeper_storage_schema/examples_inputs.rs"]
 mod examples_inputs;
+#[path = "keeper_storage_schema/harness.rs"]
+mod harness;
+#[cfg(unix)]
 mod keeper_batch_graph;
+#[cfg(unix)]
 #[path = "../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
+#[cfg(unix)]
 mod keeper_snapshot_cache;
+#[cfg(unix)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+#[cfg(unix)]
 use serde::Deserialize;
+#[cfg(unix)]
 use std::collections::BTreeMap;
 
+#[cfg(unix)]
+const TESTS: &[harness::Trial] = harness::trials!["";
+    locking::test_insert_or_replace_done_row_aborts,
+    locking::test_insert_or_replace_cancelled_row_aborts,
+    locking::test_open_without_create_still_refuses_a_non_keeper_file,
+    locking::test_lock_pg_queries_live_pg_locks_and_keeps_postboot_holder,
+    locking::test_ddl_and_writable_schema_denied,
+    examples_inputs::every_file_the_examples_generator_reads_selects_the_postgres_suite,
+    examples_inputs::the_guard_drops_its_schema_passed_or_failed,
+    examples_inputs::a_given_dsn_is_used_and_no_local_server_is_started,
+    migrated_keeper_installs_the_storage_contract,
+    feeder_backoff_attempt_lookup_passes_an_escaped_nul,
+    deployment::candidate_native_migration_raises_landing_schema,
+    deployment::deployment_backfill_and_restore_preserve_legacy_rows,
+];
+
+/// Register the fixture once and decide its PostgreSQL availability at invocation time.
+#[cfg(unix)]
+fn main() -> std::process::ExitCode {
+    harness::run([
+        (TESTS, true),
+        (keeper_batch_graph::LOCAL_TESTS, true),
+        (
+            keeper_batch_graph::POSTGRES_TESTS,
+            keeper_batch_graph::postgres_available(),
+        ),
+        (
+            keeper_snapshot_cache::TESTS,
+            pg_worker_core::test_postgres::authorized_dsn().is_some(),
+        ),
+    ])
+}
+
+#[cfg(unix)]
 #[derive(Debug, Deserialize)]
 struct StorageSchema {
     has_admin_ctx: bool,
@@ -25,8 +82,8 @@ struct StorageSchema {
     versions: Vec<u32>,
 }
 
-#[test]
-fn migrated_keeper_installs_the_storage_contract() {
+#[cfg(unix)]
+pub(crate) fn migrated_keeper_installs_the_storage_contract() {
     let temp = tempfile::tempdir().unwrap();
     let fixture = r#"
 import json, os, sys
@@ -231,15 +288,17 @@ with closing(open_db(sys.argv[1], create=True)) as conn:
     }
 }
 
+#[cfg(unix)]
 #[path = "keeper_storage_schema/locking.rs"]
 mod locking;
 
+#[cfg(unix)]
 #[path = "keeper_storage_schema/deployment.rs"]
 mod deployment;
 
 /// Another record's escaped NUL does not break the feeder's attempt lookup on PostgreSQL.
-#[test]
-fn feeder_backoff_attempt_lookup_passes_an_escaped_nul() {
+#[cfg(unix)]
+pub(crate) fn feeder_backoff_attempt_lookup_passes_an_escaped_nul() {
     use pg_worker_core::test_postgres::{authorized_dsn, tools, Fixture};
     use std::time::{Duration, Instant};
 

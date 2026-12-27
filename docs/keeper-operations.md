@@ -320,10 +320,14 @@ leaves validation fields and dependency pairs unchanged. A metadata-only update
 found during reconciliation also discards the prefetched findings, so final
 validation computes them again.
 
-The PostgreSQL live-size fixture counts each change's savepoint and release
-against its statement budget and aggregates reads across every committed
-reader. When running an individual benchmark, set `BATCH_FIXTURE_PROFILE` to
-the profile output path.
+The batch graph benchmarks count each change's savepoint and release in the
+statement budget and aggregate reads across every committed reader. The
+live-size fixture reports one `lock_hold_ms=<n> before_lock_ms=<n> operations=<n> items=<n>`
+line for 12 mixed changes on 6,721 items. `before_lock_ms` measures preparation
+between releasing the initial HTTP lock and starting to reacquire it for the
+write. The unprofiled run allows at most 1,000 ms of lock hold.
+`BATCH_FIXTURE_PROFILE` sets the live-size profile path.
+The stress benchmark appends `.lock-hold` to that path.
 
 The `request_timing` line for `apply_ops` includes `changes` and
 `whole_item_reads`, plus `final_check_ms` for the pre-commit check. The

@@ -1,5 +1,5 @@
 //! Count statements, materialized rows, and graph rows for a representative HTTP batch.
-use super::{fixture, http, install, postgres, reader::Reader, write_profile};
+use super::{fixture, http, install, postgres, profile::write_profile, reader::Reader};
 use pyo3::{prelude::*, types::PyCFunction};
 use serde_json::{json, Value};
 use std::{
@@ -12,16 +12,15 @@ const ITEMS: usize = 6_721;
 const CHANGES: usize = 12;
 const STATEMENTS_PER_CHANGE: usize = 26;
 const ROWS_PER_CHANGE: usize = 128;
+const LOCK_HOLD_LIMIT_MS: u64 = 1_000;
 
-#[test]
-#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
 /// Bound SQL and graph work on a live-size PostgreSQL graph.
-fn live_size_mixed_batch_bounds_locked_work() {
+pub(crate) fn live_size_mixed_batch_bounds_locked_work() {
     postgres(
         module_path!(),
         "live_size_mixed_batch_bounds_locked_work",
         |py| {
-            install(py, true).unwrap();
+            install(py).unwrap();
             exercise(py).unwrap();
         },
     );
@@ -121,23 +120,19 @@ fn trace_ops(
     Ok(trace)
 }
 
-/// Partition the SQL loop by release so every change pays for its transaction control.
-fn work_per_op(trace: &BatchTrace, statements: &[fixture::Statement]) -> (usize, usize) {
-    let mut remaining = &statements[trace.statements.clone()];
+/// Attribute the full guarded loop to the observed savepoint-to-release intervals.
+fn work_per_op(trace: &BatchTrace, observed: &fixture::Observed) -> (usize, usize) {
+    let mut next = trace.statements.start;
     assert_eq!(trace.ops.len(), CHANGES);
+    let changes = observed.changes.within(&trace.statements);
+    assert_eq!(changes.len(), CHANGES);
     let mut maxima = (0, 0);
-    for (index, op) in trace.ops.iter().enumerate() {
-        let release = remaining
-            .iter()
-            .position(|stmt| {
-                stmt.sql
-                    .eq_ignore_ascii_case("RELEASE SAVEPOINT keeper_batch_op")
-            })
-            .expect("change releases its savepoint");
-        let (stmts, rest) = remaining.split_at(release + 1);
-        assert!(stmts
-            .iter()
-            .any(|stmt| stmt.sql.eq_ignore_ascii_case("SAVEPOINT keeper_batch_op")));
+    for (index, (op, work)) in trace.ops.iter().zip(changes).enumerate() {
+        assert_eq!(
+            next, work.statements.start,
+            "unattributed operation statements"
+        );
+        let stmts = &observed.statements[work.statements.clone()];
         let sql_rows = stmts.iter().map(|stmt| stmt.rows).sum::<usize>();
         eprintln!(
             "op={} us={} statements={} sql_rows={} graph_rows={}",
@@ -149,11 +144,11 @@ fn work_per_op(trace: &BatchTrace, statements: &[fixture::Statement]) -> (usize,
         );
         maxima.0 = maxima.0.max(stmts.len());
         maxima.1 = maxima.1.max(sql_rows + op.graph_rows);
-        remaining = rest;
+        next = work.statements.end;
     }
-    assert!(
-        remaining.is_empty(),
-        "unattributed operation statements: {remaining:?}"
+    assert_eq!(
+        next, trace.statements.end,
+        "unattributed operation statements"
     );
     maxima
 }
@@ -178,19 +173,24 @@ fn exercise(py: Python<'_>) -> PyResult<()> {
             Ok((profile, path))
         })
         .transpose()?;
-    let outcome = http::timed_request(&handler, &lock, body, router);
+    let unprofiled = profile.is_none();
+    let outcome = http::measured_request(&handler, &lock, body, router);
     if let Some((profile, path)) = profile {
         profile.call_method0("disable")?;
         write_profile(&profile, path)?;
     }
-    let reply = outcome?;
+    let (reply, timing) = outcome?;
+    println!(
+        "lock_hold_ms={} before_lock_ms={} operations={CHANGES} items={ITEMS}",
+        timing.lock_hold_ms, timing.before_lock_ms,
+    );
     let json: String = py
         .import("json")?
         .call_method1("dumps", (&reply.get_item(0)?,))?
         .extract()?;
     eprintln!("reply={json}");
     let observed = writer.observed.lock().unwrap();
-    let maxima = work_per_op(&trace.lock().unwrap(), &observed.statements);
+    let maxima = work_per_op(&trace.lock().unwrap(), &observed);
     reader.verify(1, |statements| print_statements("reader", statements));
     print_statements("writer", &observed.statements);
     assert_native_update(&observed.statements);
@@ -206,17 +206,22 @@ fn exercise(py: Python<'_>) -> PyResult<()> {
     assert!(maxima.0 <= STATEMENTS_PER_CHANGE && locked <= CHANGES * STATEMENTS_PER_CHANGE
         && maxima.1 <= ROWS_PER_CHANGE && locked_rows <= CHANGES * ROWS_PER_CHANGE,
         "measured max statements and rows {maxima:?}, locked statements {locked}, locked SQL rows {locked_rows}; budgets {STATEMENTS_PER_CHANGE}, {ROWS_PER_CHANGE}");
+    if unprofiled {
+        assert!(
+            timing.lock_hold_ms <= LOCK_HOLD_LIMIT_MS,
+            "live-size batch held the HTTP lock for {} ms",
+            timing.lock_hold_ms
+        );
+    }
     Ok(())
 }
 
 /// Check a rewrite that only the native writer hook can produce.
 fn assert_native_update(statements: &[fixture::Statement]) {
     assert!(
-        statements.iter().any(|stmt| {
-            stmt.locked
-                && stmt.sql.starts_with("UPDATE items SET ")
-                && stmt.sql.ends_with(" RETURNING key")
-        }),
+        statements
+            .iter()
+            .any(|stmt| { stmt.locked && fixture::is_native_item_update(&stmt.sql) }),
         "writer did not execute a native batch UPDATE with RETURNING"
     );
 }

@@ -71,6 +71,10 @@ pg-worker-core = { path = "../worker-core", features = ["test-support"] }
 [build-dependencies]
 pyo3-build-config = { version = "0.27", features = ["resolve-config"] }
 
+[[test]]
+name = "keeper_storage_schema"
+harness = false
+
 [features]
 systemd-tests = []
 web-save-proof = []
