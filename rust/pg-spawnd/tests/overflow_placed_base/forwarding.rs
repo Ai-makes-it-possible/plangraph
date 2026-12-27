@@ -34,9 +34,9 @@ fn unreadable_forwarded_clock_wait_returns() {
     forward_fixture("unreadable");
 }
 
-/// A lost reply retains the sent run identity and a usable timestamp.
+/// A reply cut after ownership reaches the same target through wait, with one launch.
 #[test]
-fn lost_forwarded_reply_can_be_listed() {
+fn lost_forwarded_reply_waits_for_the_original_owner() {
     forward_fixture("lost");
 }
 
@@ -49,7 +49,6 @@ fn forward_fixture(scenario: &str) {
     std::fs::create_dir(&transport).unwrap();
     write_private_executable(transport.join("ssh"), SSH);
     write_private_executable(transport.join("scp"), "#!/bin/sh\nexit 0\n");
-    write_private_executable(scripts.path().join("python3"), WRITER);
     let mut python = super::test_python::command();
     let binary = super::test_python::cargo_binary("pg-spawnd").unwrap();
     let output = pg_worker_core::host_command::capture_with_environment(
@@ -59,7 +58,8 @@ fn forward_fixture(scenario: &str) {
             .args(["-c", FIXTURE])
             .arg(binary)
             .arg(scenario)
-            .arg(scripts.path()),
+            .arg(scripts.path())
+            .arg(TARGET),
         std::time::Duration::from_secs(30),
     )
     .unwrap();
@@ -93,14 +93,45 @@ else
 fi
 "#;
 
-const WRITER: &str = r#"#!/bin/sh
-set -eu
-test "$PWD" = "$FIXTURE_CHECKOUT"
-test "$1 $2" = '-m plangraph.spawner.cli'
-printf '%s\n' "$HOME" >> "$FIXTURE_COUNT"
-if [ "$FIXTURE_SCENARIO" = lost ]; then kill -KILL "$PPID"; exit 255; fi
-printf '{"run_id":"%s","status":"running","run_kind":"native-codex","started":1,"cutoff":"%s"}\n' \
-    "$PG_SPAWND_BATCH_RUN_ID" "$PG_SPAWND_BATCH_ADAPTER_UNTIL"
+const TARGET: &str = r#"
+import json, os, signal, sys
+from pathlib import Path
+
+def main():
+    assert Path.cwd() == Path(os.environ['FIXTURE_CHECKOUT'])
+    state = Path.home() / 'state'
+    if sys.argv[1] == 'result':
+        run_id = sys.argv[2]
+        row_path = state / run_id / 'record.json'
+        row = json.loads(row_path.read_text())
+        assert row['run_id'] == run_id and row['status'] == 'running'
+        assert row['supervisor_pid'] != row['registration_starter_pid']
+        (row_path.parent / 'held').unlink()
+        row.update(status='refused', exit_code=2, ended=2, receipt_complete=True,
+                   reason='writer admission timed out')
+        row_path.write_text(json.dumps(row))
+        print(json.dumps(row))
+        return 2
+
+    assert sys.argv[1] == 'spawn'
+    with open(os.environ['FIXTURE_COUNT'], 'a') as launches:
+        print(Path.home(), file=launches)
+    run_id = os.environ['PG_SPAWND_BATCH_RUN_ID']
+    row = dict(run_id=run_id, status='running', run_kind='native-codex', started=1,
+               cutoff=os.environ['PG_SPAWND_BATCH_ADAPTER_UNTIL'],
+               role='implement', host=Path.home().name)
+    if os.environ['FIXTURE_SCENARIO'] == 'lost':
+        directory = state / run_id
+        directory.mkdir(parents=True)
+        row.update(supervisor_pid=os.getpid(), registration_starter_pid=os.getppid())
+        (directory / 'record.json').write_text(json.dumps(row))
+        (directory / 'held').touch()
+        os.kill(os.getppid(), signal.SIGKILL)
+        return 255
+    print(json.dumps(row))
+
+if __name__ == '__main__':
+    raise SystemExit(main())
 "#;
 
 const FIXTURE: &str = r#"
@@ -114,7 +145,7 @@ from plangraph.spawner.service import SpawnService
 binary = Path(sys.argv[1]).resolve()
 scenario = sys.argv[2]
 scripts = Path(sys.argv[3])
-source = Path(overflow.__file__).resolve().parents[2]
+target_cli = sys.argv[4]
 
 def exercise(root, steps):
     checkout = root / 'checkout with spaces'
@@ -123,22 +154,16 @@ def exercise(root, steps):
     transport = scripts / 'transport'
     count = root / 'launches'
     launch_source = checkout / 'launch source'
-    if scenario == 'old':
-        module = launch_source / 'plangraph/spawner/overflow.py'
-        module.parent.mkdir(parents=True)
-        old = subprocess.run(['git', 'show', 'origin/main:src/plangraph/spawner/overflow.py'],
-                             capture_output=True, encoding='utf-8', errors='replace')
-        if old.returncode == 0 and 'PG_SPAWND_BATCH_RUN_ID' not in old.stdout:
-            module.write_text(old.stdout)
-        else:
-            # Keep the old registration shape for shallow checkouts and after main advances.
-            module.write_text("async def native_spawn(self, card, options):\n"
-                              "    card = await asyncio.to_thread(lane_admit, self, card, options.get('prompt', ''))\n")
-    else:
-        launch_source.symlink_to(source, target_is_directory=True)
+    module = launch_source / 'plangraph/spawner'
+    module.mkdir(parents=True)
+    (module.parent / '__init__.py').touch()
+    (module / 'cli.py').write_text(target_cli)
+    (module / 'overflow.py').write_text(
+        'def native_spawn(): pass\n' if scenario == 'old' else
+        'def native_spawn(): return dict(forwarded_run_id=None)\n')
 
     hosts = {}
-    for name in ['primary', 'secondary'] if scenario == 'fallback' else ['primary']:
+    for name in ['primary', 'secondary'] if scenario in ('fallback', 'lost') else ['primary']:
         home = root / name
         tools = home / 'tools'
         install = home / ('env-bin' if scenario == 'env-file' else '.local/bin')
@@ -146,7 +171,7 @@ def exercise(root, steps):
         install.mkdir(parents=True)
         for tool in ['mktemp', 'rm', 'rmdir']:
             (tools / tool).symlink_to(shutil.which(tool))
-        (tools / 'python3').symlink_to(scripts / 'python3')
+        (tools / 'python3').symlink_to(sys.executable)
         if not (name == 'primary' and scenario in ('unsupported', 'fallback')):
             (install / 'pg-spawnd').symlink_to(binary)
         target = dict(ssh=name, repo=str(checkout), spawner_src=launch_source.name)
@@ -201,6 +226,17 @@ def exercise(root, steps):
             assert count.read_text().splitlines() == [str(root / 'primary')]
             assert record['status'] == 'unknown' and record['receipt_outstanding'], record
             assert {row['run_id'] for row in service.ps()['runs']} == {record['run_id'], 'run-dated'}
+            target = root / 'primary' / 'state' / record['run_id']
+            assert (target / 'held').is_file()
+            async def inline(function, *args, **kwargs):
+                return function(*args, **kwargs)
+            with patch('asyncio.to_thread', inline):
+                settled = asyncio.run(service.wait(record['run_id'], timeout=5))
+            assert settled['run_id'] == record['run_id'] and settled['status'] == 'refused', settled
+            assert not (target / 'held').exists()
+            assert count.read_text().splitlines() == [str(root / 'primary')]
+            assert not (root / 'secondary' / 'state').exists()
+            assert not list(state.glob('runs/*/native-request.json'))
         elif scenario in ('old', 'unsupported', 'unreadable'):
             assert not count.exists(), record
             assert record['status'] == 'refused' and bool(record.get('overflow_remote')) == (scenario == 'old'), record

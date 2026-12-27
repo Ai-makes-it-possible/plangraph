@@ -539,7 +539,7 @@ impl Host {
 #[path = "native_writer_host_test_seam.rs"]
 pub(super) mod test_seam;
 #[cfg(test)]
-use test_seam::{run_review_stand_in, run_turn_stand_in};
+use test_seam::run_review_stand_in;
 
 impl Driver for Host {
     /// Query the shared ledger on the host that owns this writer.
@@ -638,11 +638,6 @@ impl Driver for Host {
     /// Run one writer turn with its Git configuration pinned.
     fn execute(&mut self, session_id: Option<&str>, prompt: &str) -> Result<String, String> {
         crate::gitconfig_guard::turn::guard(&self.cwd, || {
-            #[cfg(test)]
-            if let Some(argv) = test_seam::turn() {
-                session::clear_hook_refusals(self)?;
-                return run_turn_stand_in(self, &argv, session_id);
-            }
             session::execute(self, session_id, prompt)
         })
     }
@@ -862,7 +857,7 @@ mod batch_steps;
 #[cfg(target_os = "linux")]
 pub(crate) use batch_steps::execute as execute_batch_steps;
 #[cfg(all(test, target_os = "linux"))]
-pub(crate) use batch_steps::{start_registered, take_supervisor};
+pub(crate) use batch_steps::{start_registered, take_supervisor, take_supervisor_with};
 #[path = "native_writer_base.rs"]
 mod base;
 #[cfg(target_os = "linux")]

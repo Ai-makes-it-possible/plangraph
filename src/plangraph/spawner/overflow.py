@@ -985,8 +985,7 @@ async def native_spawn(self, card, options):
     if controller:
         profile = dict(profile, orchestration_only=True)
     places = local_writer_places(profile)
-    if batch:
-        launched = await asyncio.to_thread(subprocess.run, [binary, 'lane-admit', '--state', str(self.state)], input=json.dumps(dict(card=card, prompt=options.get('prompt', ''), launch=dict(record=record, profile=profile, places=places, cargo_build=CARGO_BUILD.get(), start=True, starter_pid=os.getpid(), wait_seconds=options.get('wait_seconds'), admission_until=ADMISSION_TIMEOUT + (time.monotonic() if options.get('_writer_queue') else ADMISSION_STARTED.get() or time.monotonic())))), capture_output=True, text=True, encoding='utf-8', errors='replace', env=cargo_child_env(os.environ))
+    if batch and (launched := await asyncio.to_thread(subprocess.run, [binary, 'lane-admit', '--state', str(self.state)], input=json.dumps(dict(card=card, prompt=options.get('prompt', ''), launch=dict(record=record, profile=profile, places=places, cargo_build=CARGO_BUILD.get(), start=True, starter_pid=os.getpid(), forwarded_run_id=os.environ.get('PG_SPAWND_BATCH_RUN_ID'), wait_seconds=options.get('wait_seconds'), admission_until=ADMISSION_TIMEOUT + (time.monotonic() if options.get('_writer_queue') else ADMISSION_STARTED.get() or time.monotonic())))), capture_output=True, text=True, encoding='utf-8', errors='replace', env=cargo_child_env(os.environ))):
         if launched.returncode: raise (WriterPlaceUnavailable if launched.returncode == 3 else SpawnRefused)(launched.stderr.strip())
         return record if (record := json.loads(launched.stdout)['registration'][0]) and options.get('wait_seconds') is not None else await self.wait(record['run_id'])
     # The target's run records are authoritative. Readiness is only a placement hint.

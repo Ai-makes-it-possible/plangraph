@@ -44,16 +44,18 @@ environment file on both SSH paths. It resolves the helper on `PATH`, then in
 `~/.local/bin`. The command prints the boot ID and uptime in seconds. A failed or
 unreadable probe refuses placement before launch. The dispatcher can try another
 host or settle the queued request without a remote owner.
-The final command checks the launch source immediately before invoking Python.
-It returns a refusal under the forwarded run ID if the source lacks the
-registration fields `admission_until` and `starter_pid`.
+The final command checks the adapter loaded in the same Python process that
+invokes it. A receiver without the forwarded registration field refuses the
+launch. Rust verifies that the adapter returns the forwarded run ID.
 The target reads `PG_SPAWND_BATCH_ADAPTER_UNTIL` as
 `boot-id:uptime-seconds:remaining-seconds` and refuses unreadable values.
 The target checks its boot identity and counts the time spent opening the final
 SSH channel against the budget. It rechecks the suspend-aware clock before
-spawning the supervisor and again before publishing handoff. If the reply is
-lost, the origin records when it sent the launch and returns the run ID. The
-target publishes prelaunch registration refusals under that ID, and its record
+spawning the supervisor and on both sides of the durable handoff write. If
+ownership publication crosses the cutoff, the supervisor ends the run and
+returns the grants before entering the runner. If the reply is lost, the origin
+records when it sent the launch and waits under the forwarded run ID. The
+target saves sandbox and registration refusals under that ID, and its record
 supplies the writer's actual start time when the origin adopts a successful launch.
 The private request carries the state selected by `--state`.
 After publication, the receipt identifies the durable run while the supervisor

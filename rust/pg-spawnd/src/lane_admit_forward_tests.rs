@@ -101,7 +101,7 @@ fn wsl_forward_binds_the_guest_clock_sample() {
 
 #[cfg(unix)]
 #[test]
-fn launch_checks_the_current_source_even_after_a_compatible_launch() {
+fn launch_refuses_an_adapter_replaced_at_interpreter_start() {
     use pg_worker_core::executable_test_support::{spawn, write_script};
     use std::{fs, process::Stdio};
 
@@ -109,25 +109,44 @@ fn launch_checks_the_current_source_even_after_a_compatible_launch() {
     let source = dir.path().join("source with spaces");
     let adapter = source.join("plangraph/spawner/overflow.py");
     fs::create_dir_all(adapter.parent().unwrap()).unwrap();
-    fs::write(&adapter, "admission_until\n    starter_pid\n").unwrap();
-    let writer = write_script(dir.path(), "writer", "#!/bin/sh\nprintf 'launched\\n'");
-    let launch = || {
+    fs::write(source.join("plangraph/__init__.py"), []).unwrap();
+    let compatible = "def native_spawn():\n    return dict(admission_until=1, starter_pid=2, forwarded_run_id=3)\n";
+    let previous = "def native_spawn(): pass\n";
+    fs::write(
+        adapter.with_file_name("cli.py"),
+        "def main(): print('launched')\nif __name__ == '__main__': main()\n",
+    )
+    .unwrap();
+    let writer = write_script(
+        dir.path(),
+        "writer",
+        r#"#!/bin/sh
+if [ "$SWAP" = 1 ]; then mv "$ADAPTER.previous" "$ADAPTER"; fi
+exec python3 "$@"
+"#,
+    );
+    let launch = |swap: &str| {
+        fs::write(&adapter, compatible).unwrap();
+        fs::write(adapter.with_extension("py.previous"), previous).unwrap();
         let mut command = Command::new("/bin/sh");
         command
             .args(["-c", CHECK_AND_LAUNCH, "sh"])
             .arg(&writer)
+            .args(["-m", "plangraph.spawner.cli"])
             .env("PYTHONPATH", &source)
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .env("ADAPTER", &adapter)
+            .env("SWAP", swap)
             .env(RUN_ID, "run-fixture")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         spawn(&mut command).unwrap().wait_with_output().unwrap()
     };
-    let accepted = launch();
+    let accepted = launch("0");
     assert!(accepted.status.success(), "{accepted:?}");
     assert_eq!(accepted.stdout, b"launched\n");
 
-    fs::write(&adapter, "admission_until_backup\n").unwrap();
-    let refused = launch();
+    let refused = launch("1");
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
     let row: Value = serde_json::from_slice(&refused.stdout).unwrap();
     assert_eq!(row["status"], "refused");

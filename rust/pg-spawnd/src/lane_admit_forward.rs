@@ -17,18 +17,26 @@ const CLOCK_COMMAND: &str = r#"
 binary=$(command -v pg-spawnd) || binary="$HOME/.local/bin/pg-spawnd"
 exec "$binary" lane-admit --clock
 "#;
-// Main's adapter supplies neither admission_until nor starter_pid to Rust registration.
+// Check the loaded adapter, which the CLI then imports from the same module cache.
 const CHECK_AND_LAUNCH: &str = r#"
-case ${PYTHONPATH-} in
-    ''|*:*) ;;
-    *) source=$PYTHONPATH/plangraph/spawner/overflow.py
-       if /usr/bin/grep -qw -- admission_until "$source" && /usr/bin/grep -qw -- starter_pid "$source"; then
-           exec "$@"
-       fi ;;
-esac
-ended=$(/bin/date +%s)
-printf '{"run_id":"%s","run_kind":"native-codex","status":"refused","exit_code":2,"reason":"remote_admission_source_incompatible","owner_freshness":"current","receipt_complete":true,"started":%s,"ended":%s}\n' "$PG_SPAWND_BATCH_RUN_ID" "$ended" "$ended"
-exit 2
+python=$1
+test "$2" = -m && test "$3" = plangraph.spawner.cli || exit 2
+shift 3
+exec "$python" -c '
+import json, os, time
+from plangraph.spawner import overflow
+
+if any(isinstance(keys, tuple) and "forwarded_run_id" in keys
+       for keys in overflow.native_spawn.__code__.co_consts):
+    from plangraph.spawner import cli
+    raise SystemExit(cli.main())
+
+ended = time.time()
+print(json.dumps(dict(run_id=os.environ["PG_SPAWND_BATCH_RUN_ID"], run_kind="native-codex",
+    status="refused", exit_code=2, reason="remote_admission_source_incompatible",
+    owner_freshness="current", receipt_complete=True, started=ended, ended=ended)))
+raise SystemExit(2)
+' "$@"
 "#;
 
 #[derive(Debug)]

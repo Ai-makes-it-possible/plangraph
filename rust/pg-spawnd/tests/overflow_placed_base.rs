@@ -155,6 +155,42 @@ for pins, registered in [({}, False), ({'batch_steps': {}, 'claim_epochs': {'dem
     );
 }
 
+/// A target-side sandbox refusal remains queryable even when the launch reply is lost.
+#[cfg(target_os = "linux")]
+#[test]
+fn forwarded_sandbox_refusal_is_saved_under_the_sent_identity() {
+    run_budget_fixture(
+        r#"
+import asyncio
+import os
+import tempfile
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+from plangraph.spawner import overflow
+from plangraph.spawner.service import SpawnService
+
+with tempfile.TemporaryDirectory() as directory:
+    state = Path(directory)
+    service = SpawnService(state=state)
+    card = dict(run_kind='native-codex', repo=directory, batch_steps={})
+    probe = AsyncMock(returncode=0)
+    probe.communicate.return_value = (b'{}', b'')
+    env = dict(PG_SPAWND_BATCH_RUN_ID='run-forwardedfixture',
+               PG_SPAWND_BATCH_ADAPTER_UNTIL='boot:100:90', PLANGRAPH_HOST_NAME='fixture')
+    reason = overflow.SANDBOX_UNAVAILABLE
+    with patch.dict(os.environ, env), \
+         patch('asyncio.create_subprocess_exec', return_value=probe), \
+         patch.object(overflow, 'sandbox_refusal', return_value=reason):
+        asyncio.run(overflow.native_spawn(service, card, {}))
+    row = service.result(env['PG_SPAWND_BATCH_RUN_ID'])
+    assert row['status'] == 'refused' and row['reason'] == reason, row
+    assert row['run_kind'] == 'native-codex' and row['host'] == 'fixture', row
+    assert list((state / 'runs').glob('*/record.json')) == [
+        state / 'runs' / env['PG_SPAWND_BATCH_RUN_ID'] / 'record.json']
+"#,
+    );
+}
+
 /// Preserve the original SSH budget on ordinary forwarding and hand the batch cutoff to Rust.
 #[test]
 fn only_forwarded_linux_batch_registration_uses_the_caller_cutoff() {

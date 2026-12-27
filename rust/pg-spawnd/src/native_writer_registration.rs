@@ -18,8 +18,7 @@ use std::{
 const START_FAILED: &str = "native worker launch failed";
 const BATCH_REGISTRATION_LIMIT: Duration = Duration::from_secs(155);
 // Keep time for Keeper identity, request replay and release after the work cutoff.
-const BATCH_ROLLBACK_WINDOW: Duration = Duration::from_secs(45);
-
+pub(crate) const BATCH_ROLLBACK_WINDOW: Duration = Duration::from_secs(45);
 /// Register under the host lock and acknowledge a requested start after supervisor handoff.
 pub(super) fn register(
     state: &Path,
@@ -72,8 +71,9 @@ pub(super) fn register(
     #[cfg(target_os = "linux")]
     if request["start"] == true {
         if forwarded {
+            use pg_worker_core::run::record::valid_run_id;
             let run = env::var(super::forward::RUN_ID).map_err(|_| "invalid forwarded run id")?;
-            if !pg_worker_core::run::record::valid_run_id(&run) {
+            if !valid_run_id(&run) || request["forwarded_run_id"] != run {
                 return Err("invalid forwarded run id".into());
             }
             request["record"]["run_id"] = json!(run);
@@ -898,7 +898,7 @@ fn admitted_items(card: &Value) -> Result<Vec<String>, String> {
 
 /// Return only epochs acquired by this launch on rollback.
 #[cfg(target_os = "linux")]
-fn release(
+pub(crate) fn release(
     state: &Path,
     run: &str,
     card: &Value,

@@ -58,6 +58,8 @@ sample the 5 GiB start floor again after installation, before the first turn.
 An installation or disk refusal ends the run with its reason. A successful
 batch retry clears that reason before the turn. Fresh and resumed turns use the
 same admitted item keys at the commit hook and trailer gate, including approved scope additions. Placed batches that acquire a claim during launch save the admission before the first turn and reserve the forge lane at its checked base. The [batch step runner](operations/batch-step-runner-actions.md) saves working-tree edits left by the writer through the managed commit hooks.
+The native turn clears the previous turn's hook refusal before starting Codex
+on Linux and Windows.
 For these launches, publication checks the live Keeper claim at the Git push and pull request creation boundaries.
 Batch lifecycle tests cover disk refusals around worktree creation and the resume number
 recorded after a failed finish.

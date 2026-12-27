@@ -234,7 +234,7 @@ fn forwarded_batch_uses_the_target_monotonic_budget() {
         let wall = pg_worker_core::run::finalize::now() + f64::from(skew);
         let target = json!({"card":{"repo":repo.path(),"batch_steps":batch,
             "push_ref":"refs/heads/lane/skew"},"prompt":"Plan item: demo:SKEW",
-            "launch":{"start":true,"starter_pid":314159,"places":1,"admission_until":0,
+            "launch":{"start":true,"starter_pid":314159,"places":1,"admission_until":0,"forwarded_run_id":"run-forwarded",
             "record":{"run_id":"run-forwarded","run_kind":"native-codex","role":"implement",
                 "status":"running","repo":repo.path(),"started":wall}}});
         write_script(
@@ -263,9 +263,22 @@ printf '\nEND\n'
 "#,
         );
         std::fs::write(state.join("request"), target.to_string()).unwrap();
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
+        let source = state.join("source");
+        let module = source.join("plangraph/spawner");
+        std::fs::create_dir_all(&module).unwrap();
+        std::fs::write(module.parent().unwrap().join("__init__.py"), []).unwrap();
+        std::fs::write(
+            module.join("overflow.py"),
+            "def native_spawn(): return dict(forwarded_run_id=None)\n",
+        )
+        .unwrap();
+        std::fs::write(
+            module.join("cli.py"),
+            "import os\n\ndef main(): os.execlp('fixture-launch', 'fixture-launch')\n",
+        )
+        .unwrap();
         let mut request = json!({"alias":"fixture",
-            "command":format!("true && printf '%s\\n' BEGIN && {{ PYTHONPATH=\"$FIXTURE_SOURCE\" PG_SPAWND_BATCH_RUN_ID=run-forwarded PG_SPAWND_BATCH_ADAPTER_UNTIL={} fixture-launch; }}",budget.unwrap_or("")),
+            "command":format!("true && printf '%s\\n' BEGIN && {{ PYTHONPATH=\"$FIXTURE_SOURCE\" PG_SPAWND_BATCH_RUN_ID=run-forwarded PG_SPAWND_BATCH_ADAPTER_UNTIL={} python3 -m plangraph.spawner.cli; }}",budget.unwrap_or("")),
             "step":{"env":{"PYTHONPATH":source,"PG_SPAWND_BATCH_RUN_ID":"run-forwarded"},
                 "receipt":{"begin":"BEGIN","end":"END"}}});
         if let Some(budget) = budget {
@@ -327,15 +340,31 @@ printf '\nEND\n'
             }
         }
     }
-    // A forwarded identity or budget must never fall back to the local default.
-    let state = tempfile::tempdir().unwrap();
+    // A forwarded cutoff and the loaded adapter's identity are both required.
     let repo = pg_worker_core::git_test_support::main_checkout();
+    let state = tempfile::tempdir().unwrap();
     let batch = keeper_batch(state.path(), repo.path());
-    for (forwarded_id, budget) in [
-        (true, None),
-        (true, Some(std::ffi::OsString::from_vec(vec![0xff]))),
-        (false, Some("90".into())),
-        (false, Some("broken".into())),
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    let uptime = std::fs::read_to_string("/proc/uptime").unwrap();
+    let bound = format!(
+        "{}:{}:90",
+        boot.trim(),
+        uptime.split_whitespace().next().unwrap()
+    );
+    for (run, budget, reason) in [
+        (
+            Some("run-noproof"),
+            Some(bound.into()),
+            "invalid forwarded run id",
+        ),
+        (Some("run-nobudget"), None, "writer admission timed out"),
+        (
+            Some("run-badutf8"),
+            Some(std::ffi::OsString::from_vec(vec![0xff])),
+            "writer admission timed out",
+        ),
+        (None, Some("90".into()), "writer admission timed out"),
+        (None, Some("broken".into()), "writer admission timed out"),
     ] {
         let result = super::lane_request_with(
             state.path(),
@@ -346,8 +375,8 @@ printf '\nEND\n'
             |command| {
                 keeper_environment(command, state.path(), "demo:SKEW");
                 command.env_remove("PG_SPAWND_BATCH_RUN_ID");
-                if forwarded_id {
-                    command.env("PG_SPAWND_BATCH_RUN_ID", "run-forwarded");
+                if let Some(run) = run {
+                    command.env("PG_SPAWND_BATCH_RUN_ID", run);
                 }
                 if let Some(budget) = budget {
                     command.env("PG_SPAWND_BATCH_ADAPTER_UNTIL", budget);
@@ -356,15 +385,15 @@ printf '\nEND\n'
                 }
             },
         );
-        if forwarded_id {
+        if let Some(run) = run {
             let refused = result.unwrap()["registration"][0].clone();
             assert_eq!(refused["status"], "refused");
-            assert_eq!(refused["reason"], "writer admission timed out");
-            assert_eq!(refused["run_id"], "run-forwarded");
-            let path = state.path().join("runs/run-forwarded/record.json");
+            assert_eq!(refused["reason"], reason);
+            assert_eq!(refused["run_id"], run);
+            let path = state.path().join("runs").join(run).join("record.json");
             assert_eq!(pg_spawnd::record_file::read_json(&path).unwrap(), refused);
         } else {
-            assert_eq!(result.unwrap_err(), "writer admission timed out");
+            assert_eq!(result.unwrap_err(), reason);
         }
         assert!(!state.path().join("runs/run-python").exists());
         assert!(!state.path().join("token.claimed").exists());

@@ -374,5 +374,33 @@ esac
     assert!(awaiting_supervisor(&refused));
     assert_eq!(read_json(&path).unwrap(), refused);
     assert!(!state.join("held").exists());
+
+    request["record"]["run_id"] = json!("run-suspendedwrite");
+    request["card"]["batch_id"] = json!("pick-suspended-write");
+    let args = serde_json::from_value(request.clone()).unwrap();
+    let registration = register_before(state, &request, &args, admit, deadline).unwrap();
+    let pending = &registration["registration"][0];
+    let path = run_dir(state, "run-suspendedwrite")
+        .unwrap()
+        .join("record.json");
+    assert!(state.join("held").exists());
+    let error = crate::native_writer_host::take_supervisor_with(state, &path, |row| {
+        let published = read_json(&path).unwrap();
+        let seconds = if published["supervisor_pid"] == pending["supervisor_pid"] {
+            100
+        } else {
+            assert_eq!(published["supervisor_pid"], std::process::id());
+            190
+        };
+        check_forwarded_cutoff(row, remaining(&boot, seconds))
+    })
+    .unwrap_err();
+    assert_eq!(error, ADMISSION_TIMEOUT);
+    let ended = read_json(&path).unwrap();
+    assert_eq!(ended["status"], "refused");
+    assert_eq!(ended["reason"], ADMISSION_TIMEOUT);
+    assert!(ended["ended"].is_number());
+    assert!(!state.join("held").exists());
+    assert!(!path.with_file_name("batch-brief.md").exists());
     fs::write(state.join("verified"), []).unwrap();
 }
