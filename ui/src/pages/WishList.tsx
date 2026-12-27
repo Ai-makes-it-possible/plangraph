@@ -108,7 +108,7 @@ function WishTableRow({ row, groups }: { row: WishRow; groups: GroupsFile }) {
             <dd>{result ?? MISSING}</dd>
             <dt className="font-medium">Check</dt>
             <dd>
-              {check ?? MISSING}
+              <p>{check ?? MISSING}</p>
               {check && <p>Or: his word.</p>}
             </dd>
             <dt className="font-medium">State date</dt>
