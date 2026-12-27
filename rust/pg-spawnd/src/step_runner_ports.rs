@@ -2,6 +2,7 @@
 use pg_worker_core::batch_steps::{
     BatchSteps, CiClass, Claim, FastChecks, Fix, Handover, Push, Review, Worktree, Write,
 };
+use pg_worker_core::run::chain_record::LandingCi;
 
 /// An admitted review either decides the head or waits without consuming a step attempt.
 pub enum ReviewAttempt {
@@ -35,13 +36,10 @@ pub trait StepActions {
     fn worktree(&mut self, claim: &str, base: &str) -> Result<Worktree, String>;
     fn write(&mut self, worktree: &str, brief: &str) -> Result<Write, String>;
     fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String>;
-    fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String>;
     /// Bind dispatch evidence to the persisted step attempt.
     fn bind_review_attempt(&mut self, _step_index: usize, _attempt: u32) {}
     /// Run or resume review without turning deferred admission into a failure.
-    fn review_attempt(&mut self, head: &str, stamp: &str) -> Result<ReviewAttempt, String> {
-        self.review(head, stamp).map(ReviewAttempt::Decided)
-    }
+    fn review_attempt(&mut self, head: &str, stamp: &str) -> Result<ReviewAttempt, String>;
     /// Read the saved next try when a dispatched review still needs collection.
     fn review_retry_at(
         &self,
@@ -52,8 +50,7 @@ pub trait StepActions {
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String>;
     fn push(&mut self, head: &str, stamp: &str, review: &str) -> Result<Push, String>;
     fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String>;
-    fn handover(&mut self, head: &str, pr: u64, run: u64, attempt: u32)
-        -> Result<Handover, String>;
+    fn handover(&mut self, head: &str, pr: u64, evidence: &LandingCi) -> Result<Handover, String>;
 }
 
 /// Receives the whole list after every recorded attempt; the last row is the new one. An

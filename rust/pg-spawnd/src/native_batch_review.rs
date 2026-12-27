@@ -100,9 +100,7 @@ impl Actions {
             .as_object_mut()
             .and_then(|fields| fields.remove("batch_review_receipt"));
         let pending = receipt.as_ref().and_then(Value::as_str).map(Path::new);
-        if result["review_basis"].is_object()
-            && result["review_basis"] != self.record["review_base"]
-        {
+        if result["verdict"].is_string() && result["review_basis"] != self.record["review_base"] {
             return Err("base_stale: saved review used the previous basis".into());
         }
         let mut vote = Receipt {
@@ -167,7 +165,6 @@ impl Actions {
                     }
                     return Err(reason);
                 }
-                result["review_basis"] = vote.detail.basis.clone();
                 if let Some(pending) = pending {
                     late_review::settle_batch(pending, Some(&result))?;
                 }

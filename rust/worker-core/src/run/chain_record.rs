@@ -148,11 +148,42 @@ pub struct WaitingSeat {
     pub next_try: DateTime<Utc>,
 }
 
-/// The GitHub pull-request workflow attempt that preceded handover.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct LandingCi {
-    pub run: u64,
-    pub attempt: u32,
+/// Exact-head CI evidence from an Actions attempt or directly from required checks.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum LandingCi {
+    Workflow {
+        run: u64,
+        attempt: u32,
+    },
+    Checks {
+        checks: Vec<crate::github_checks::CheckEvidence>,
+    },
+}
+
+impl LandingCi {
+    pub fn valid_for(&self, green: bool) -> bool {
+        match self {
+            Self::Workflow { run, attempt } => *run > 0 && *attempt > 0,
+            Self::Checks { checks } => {
+                !checks.is_empty() && checks.iter().all(|check| check.valid_for(green))
+            }
+        }
+    }
+
+    /// Keep the workflow attempt fields readable in existing batch checkpoints.
+    pub fn step_fields(
+        &self,
+    ) -> (
+        Option<u64>,
+        Option<u32>,
+        Option<&[crate::github_checks::CheckEvidence]>,
+    ) {
+        match self {
+            Self::Workflow { run, attempt } => (Some(*run), Some(*attempt), None),
+            Self::Checks { checks } => (None, None, Some(checks)),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -229,10 +260,7 @@ impl Step for Landing {
     fn valid(&self, _: &Common) -> bool {
         self.number > 0
             && commit_id(&self.reviewed_head)
-            && self
-                .ci
-                .as_ref()
-                .is_none_or(|ci| ci.run > 0 && ci.attempt > 0)
+            && self.ci.as_ref().is_none_or(|ci| ci.valid_for(true))
     }
 }
 

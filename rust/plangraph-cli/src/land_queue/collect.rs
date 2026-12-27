@@ -27,7 +27,7 @@ pub(super) struct Sources {
     pub queue: BTreeMap<u64, listing::QueueHead>,
     /// The answers of earlier ticks that are still young.
     pub checks: checks::Cache,
-    required: ready::Required,
+    pub(super) required: ready::Required,
     pub known: Items,
     records: Records,
     pub main: Answer,

@@ -55,7 +55,7 @@ fn remove(path: &Path) -> Result<(), String> {
 /// Recover a completed review once. A test gap can be retried with the resumed writer's ticket.
 #[cfg(test)]
 fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option<Value>, String> {
-    recover_review(state, pending, head, false)
+    recover_review(state, pending, head, None)
 }
 
 /// Recover the current seat. Batch callers settle it only after validating the decision.
@@ -63,7 +63,7 @@ pub(crate) fn recover_review(
     state: &Path,
     pending: &Path,
     head: &str,
-    batch: bool,
+    batch_basis: Option<&Value>,
 ) -> Result<Option<Value>, String> {
     let _lock = receipt_lock(pending)?;
     let ready = pending.with_extension("ready.json");
@@ -74,8 +74,12 @@ pub(crate) fn recover_review(
         if result["head"] != head {
             return Err("late review head mismatch".into());
         }
-        if batch {
-            return Ok(Some(result));
+        if let Some(basis) = batch_basis {
+            if &result["review_basis"] == basis {
+                return Ok(Some(result));
+            }
+            remove(&ready)?;
+            return Ok(None);
         }
         remove(&ready)?;
         return Ok((!missing_driver_tests(&result)).then_some(result));
@@ -83,7 +87,13 @@ pub(crate) fn recover_review(
     if request["head"] != head {
         return Err("late review head mismatch".into());
     }
-    if !batch {
+    if let Some(basis) = batch_basis {
+        if &request["review_basis"] != basis {
+            remove(&ready)?;
+            discard(pending, &request)?;
+            return Ok(None);
+        }
+    } else {
         remove(&ready)?;
     }
     if request["launch_ticket"].is_string() {
@@ -98,7 +108,7 @@ pub(crate) fn recover_review(
     }
     let record = match read_run(state, &request) {
         Ok(record) => record,
-        Err(error) if batch => {
+        Err(error) if batch_basis.is_some() => {
             return wait_or_expire(&request, &format!("record unavailable: {error}"))
         }
         Err(_) => {
@@ -107,21 +117,23 @@ pub(crate) fn recover_review(
         }
     };
     if response_live(&record) {
-        if batch {
+        if batch_basis.is_some() {
             let status = record["status"].as_str().unwrap_or("seat group pending");
             return wait_or_expire(&request, status);
         }
         return Ok(Some(pending_result(&request)));
     }
-    if batch {
-        return Ok(Some(match publish(state, pending, &request, &record) {
+    if let Some(basis) = batch_basis {
+        let mut result = match publish(state, pending, &request, &record) {
             Ok(Some(result)) => result,
             Ok(None) => failed(
                 &request,
                 record["reason"].as_str().unwrap_or("review run incomplete"),
             ),
             Err(reason) => failed(&request, &reason),
-        }));
+        };
+        result["review_basis"] = basis.clone();
+        return Ok(Some(result));
     }
     Ok(finish_pending(state, pending, &request, &record, None)?
         .filter(|result| !missing_driver_tests(result)))
@@ -208,7 +220,11 @@ fn wait_or_expire(request: &Value, detail: &str) -> Result<Option<Value>, String
 
 /// Report a completed attempt without a usable decision.
 fn failed(request: &Value, reason: &str) -> Value {
-    json!({"status":"review_failed","head":request["head"],"run_id":request["run_id"],"reason":reason})
+    let mut result = json!({"status":"review_failed","head":request["head"],"run_id":request["run_id"],"reason":reason});
+    if let Some(basis) = request.get("review_basis") {
+        result["review_basis"] = basis.clone();
+    }
+    result
 }
 
 /// Replace the pending state with a validated result, or retire an unusable attempt.
@@ -456,15 +472,16 @@ mod tests {
     fn batch_review_reopens_the_same_seat_until_its_decision_is_saved() {
         let dir = tempfile::tempdir().unwrap();
         let pending = dir.path().join("review-receipt.json");
+        let basis = json!({"head":"abc","observed_main":"def"});
         let request = json!({"head":"abc","run_id":"run-fixture","expected_end":now()+10.0,
-            "changed_paths":["src/lib.rs"]});
+            "changed_paths":["src/lib.rs"],"review_basis":basis});
         save_pending(&pending, &request).unwrap();
         let run = dir.path().join("runs/run-fixture/record.json");
         let mut record = json!({"run_id":"run-fixture","head_sha":"abc","host":"fixture-worker",
             "status":"queued","stdout_tail":"FILES READ: src/lib.rs\nVERDICT: ACCEPT"});
         save_pending(&run, &record).unwrap();
         let read = || {
-            recover_review(dir.path(), &pending, "abc", true)
+            recover_review(dir.path(), &pending, "abc", Some(&basis))
                 .unwrap()
                 .unwrap()
         };

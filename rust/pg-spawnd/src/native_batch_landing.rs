@@ -2,7 +2,7 @@
 use super::{Actions, CommandRunner, Driver};
 use pg_worker_core::{
     batch_steps::{CiClass, Classification, Handover, Push},
-    github_checks::{self, Gate},
+    github_checks::{self, CheckEvidence, Gate},
     run::chain_record::{self, Landing, LandingCi, Receipt, Vote},
 };
 use serde_json::Value;
@@ -215,14 +215,31 @@ impl Actions {
                     &required,
                     |check| checks.push(check.clone()),
                 )?;
-                if gate == Gate::Pending {
-                    return Ok(None);
+                let classification = match gate {
+                    Gate::Pending => return Ok(None),
+                    Gate::Green(_) => Classification::Green,
+                    Gate::Red(_) => Classification::Red,
+                };
+                let green = matches!(classification, Classification::Green);
+                if !green
+                    || !checks
+                        .iter()
+                        .any(|check| check["app"]["slug"] == "github-actions")
+                {
+                    let checks = checks
+                        .iter()
+                        .filter_map(CheckEvidence::from_observation)
+                        .filter(|check| check.valid_for(green))
+                        .collect();
+                    return Ok(Some(CiClass {
+                        classification,
+                        evidence: LandingCi::Checks { checks },
+                    }));
                 }
                 let runs = self.pages(
                     &format!("actions/runs?head_sha={head}&event=pull_request&per_page=100"),
                     Some("workflow_runs"),
                 )?;
-                let green = matches!(gate, Gate::Green(_));
                 let mut matching = runs
                     .into_iter()
                     .filter(|run| {
@@ -249,7 +266,7 @@ impl Actions {
                         .iter()
                         .filter(|check| {
                             check["check_suite"]["id"] == suite
-                                && (check["conclusion"] == "success") == green
+                                && check["app"]["slug"] == "github-actions"
                         })
                         .filter_map(|check| check["id"].as_u64())
                         .collect::<Vec<_>>();
@@ -268,13 +285,8 @@ impl Actions {
                             .is_some_and(|id| ids.contains(&id))
                     }) {
                         return Ok(Some(CiClass {
-                            classification: if green {
-                                Classification::Green
-                            } else {
-                                Classification::Red
-                            },
-                            run,
-                            attempt,
+                            classification,
+                            evidence: LandingCi::Workflow { run, attempt },
                         }));
                     }
                 }
@@ -290,15 +302,14 @@ impl Actions {
         &mut self,
         head: &str,
         pr: u64,
-        run: u64,
-        attempt: u32,
+        evidence: &LandingCi,
     ) -> Result<Handover, String> {
         let mut common = self.accepted_vote(head)?.common;
         let state = &self.host.state;
         let id = &self.host.run_id;
         let previous =
             chain_record::read::<Landing>(state, id).map_err(|error| error.to_string())?;
-        let ci = Some(LandingCi { run, attempt });
+        let ci = Some(evidence.clone());
         if let Some(previous) = &previous {
             if previous.common.state == "handed over"
                 && previous.common.repository == common.repository
@@ -384,8 +395,10 @@ mod tests {
             None,
             Some(CiClass {
                 classification: Classification::Green,
-                run: 17,
-                attempt: 2,
+                evidence: LandingCi::Workflow {
+                    run: 17,
+                    attempt: 2,
+                },
             }),
         ]
         .into_iter();
@@ -397,7 +410,14 @@ mod tests {
             Duration::from_secs(60),
         )
         .unwrap();
-        assert_eq!((result.run, result.attempt, waits), (17, 2, 1));
+        assert_eq!(
+            result.evidence,
+            LandingCi::Workflow {
+                run: 17,
+                attempt: 2
+            }
+        );
+        assert_eq!(waits, 1);
     }
 }
 
@@ -428,7 +448,7 @@ pub(super) fn fixture_github(tools: &std::path::Path, head: &str, body: &str) {
             "base":{"ref":"main","repo":{"full_name":"demo/repo"}}});
     fs::write(tools.join("fixture-pull.json"), detail.to_string()).unwrap();
     fs::write(tools.join("fixture-checks.json"), json!({"check_runs":[{
-        "head_sha":head,"id":53,"check_suite":{"id":11},"name":"ci-gate","app":{"id":1},"status":"completed","conclusion":"success"
+        "head_sha":head,"id":53,"check_suite":{"id":11},"name":"ci-gate","app":{"id":1,"slug":"github-actions"},"status":"completed","conclusion":"success"
     }]}).to_string()).unwrap();
     fs::write(tools.join("fixture-workflow.json"), json!({"workflow_runs":[{
         "head_sha":head,"head_branch":"lane/fixture","event":"pull_request",
@@ -450,7 +470,10 @@ case "$*" in
     [ "$#" -eq 2 ] || exit 93
     printf '%s' "$2" > "$forge/fixture-pr-body"
     if [ -f "$forge/fixture-lose-reply" ]; then exit 91; fi;;
-  *required_status_checks*) printf '%s\n' '{"checks":[{"context":"ci-gate","app_id":1}]}';;
+  *required_status_checks*)
+    if [ -f "$forge/fixture-statuses.json" ]; then printf '%s\n' '{"checks":[],"contexts":["ci-gate"]}';
+    else printf '%s\n' '{"checks":[{"context":"ci-gate","app_id":1}]}'; fi;;
+  *statuses\?*) cat "$forge/fixture-statuses.json";;
   *check-runs*) cat "$forge/fixture-checks.json";;
   *actions/runs/19/attempts/2/jobs*) printf '%s\n' '{"jobs":[{"check_run_url":"https://example.invalid/repos/demo/repo/check-runs/53"}]}';;
   *actions/runs/20/attempts/4/jobs*) printf '%s\n' '{"jobs":[{"check_run_url":"https://example.invalid/repos/demo/repo/check-runs/54"}]}';;
@@ -554,18 +577,30 @@ mod fixture_tests {
     fn the_hand_over_is_stored_once() {
         let (root, mut actions, head) = setup();
         actions.claim(&["demo:ONE".into()]).unwrap();
-        actions.write_handover(&head, 7, 19, 2).unwrap();
+        let evidence = LandingCi::Workflow {
+            run: 19,
+            attempt: 2,
+        };
+        actions.write_handover(&head, 7, &evidence).unwrap();
         let saved = chain_record::read::<Landing>(root.path(), "run-fixture")
             .unwrap()
             .unwrap();
-        actions.write_handover(&head, 7, 19, 2).unwrap();
+        actions.write_handover(&head, 7, &evidence).unwrap();
         assert_eq!(
             chain_record::read::<Landing>(root.path(), "run-fixture").unwrap(),
             Some(saved.clone())
         );
-        assert_eq!((saved.detail.number, saved.detail.ci.unwrap().run), (7, 19));
+        assert_eq!(saved.detail.number, 7);
+        assert_eq!(saved.detail.ci, Some(evidence));
         assert!(actions
-            .write_handover(&head, 7, 19, 3)
+            .write_handover(
+                &head,
+                7,
+                &LandingCi::Workflow {
+                    run: 19,
+                    attempt: 3
+                }
+            )
             .unwrap_err()
             .contains("different handover"));
     }
@@ -574,23 +609,19 @@ mod fixture_tests {
     fn restart_after_the_handover_receipt_accepts_an_already_merged_pull() {
         let (root, mut actions, head) = setup();
         actions.claim(&["demo:ONE".into()]).unwrap();
-        actions.green = Some((
-            head.clone(),
-            7,
-            CiClass {
-                classification: Classification::Green,
-                run: 19,
-                attempt: 2,
-            },
-        ));
-        actions.handover(&head, 7, 19, 2).unwrap();
+        let evidence = LandingCi::Workflow {
+            run: 19,
+            attempt: 2,
+        };
+        actions.green = Some((head.clone(), 7, evidence.clone()));
+        actions.handover(&head, 7, &evidence).unwrap();
         let pull = root.path().join("tools/fixture-pull.json");
         let mut closed: Value = serde_json::from_slice(&fs::read(&pull).unwrap()).unwrap();
         closed["state"] = json!("closed");
         closed["merged"] = json!(true);
         fs::write(pull, closed.to_string()).unwrap();
         actions.claim = None;
-        assert_eq!(actions.handover(&head, 7, 19, 2).unwrap().pr, 7);
+        assert_eq!(actions.handover(&head, 7, &evidence).unwrap().pr, 7);
     }
 
     #[test]
@@ -618,6 +649,81 @@ mod fixture_tests {
         let result = actions
             .read_ci_until(&head, 7, Instant::now() + Duration::from_secs(5))
             .unwrap();
-        assert_eq!((result.run, result.attempt), (19, 2));
+        assert_eq!(
+            result.evidence,
+            LandingCi::Workflow {
+                run: 19,
+                attempt: 2
+            }
+        );
+    }
+
+    #[test]
+    fn external_required_check_red_finishes_without_an_actions_job() {
+        let (root, mut actions, head) = setup();
+        let tools = root.path().join("tools");
+        fs::write(
+            tools.join("fixture-workflow.json"),
+            r#"{"workflow_runs":[]}"#,
+        )
+        .unwrap();
+        fs::write(tools.join("fixture-checks.json"), json!({"check_runs":[{
+            "head_sha":head,"id":61,"name":"ci-gate","app":{"id":1},"status":"completed","conclusion":"failure"
+        }]}).to_string()).unwrap();
+        let result = actions
+            .read_ci_until(&head, 7, Instant::now() + Duration::from_secs(2))
+            .unwrap();
+        assert!(matches!(result.classification, Classification::Red));
+        assert_eq!(serde_json::to_value(result).unwrap()["checks"][0]["id"], 61);
+    }
+
+    #[test]
+    fn required_commit_status_red_finishes_without_an_actions_job() {
+        let (root, mut actions, head) = setup();
+        let tools = root.path().join("tools");
+        fs::write(
+            tools.join("fixture-workflow.json"),
+            r#"{"workflow_runs":[]}"#,
+        )
+        .unwrap();
+        fs::write(tools.join("fixture-checks.json"), r#"{"check_runs":[]}"#).unwrap();
+        fs::write(
+            tools.join("fixture-statuses.json"),
+            r#"[{"id":62,"context":"ci-gate","state":"failure"}]"#,
+        )
+        .unwrap();
+        let result = actions
+            .read_ci_until(&head, 7, Instant::now() + Duration::from_secs(2))
+            .unwrap();
+        assert!(matches!(result.classification, Classification::Red));
+        assert_eq!(
+            serde_json::to_value(result).unwrap()["checks"][0]["source"],
+            "commit_status"
+        );
+    }
+
+    #[test]
+    fn required_commit_status_green_reaches_handover_without_an_actions_job() {
+        let (root, mut actions, head) = setup();
+        let tools = root.path().join("tools");
+        fs::write(
+            tools.join("fixture-workflow.json"),
+            r#"{"workflow_runs":[]}"#,
+        )
+        .unwrap();
+        fs::write(tools.join("fixture-checks.json"), r#"{"check_runs":[]}"#).unwrap();
+        fs::write(
+            tools.join("fixture-statuses.json"),
+            r#"[{"id":62,"context":"ci-gate","state":"success"}]"#,
+        )
+        .unwrap();
+        actions.claim(&["demo:ONE".into()]).unwrap();
+        let result = actions.ci_class(&head, 7).unwrap();
+        assert!(matches!(result.classification, Classification::Green));
+        actions.handover(&head, 7, &result.evidence).unwrap();
+        let saved = chain_record::read::<Landing>(root.path(), "run-fixture")
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.detail.ci, Some(result.evidence));
     }
 }

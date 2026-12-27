@@ -24,10 +24,10 @@ use pg_spawnd::{
 };
 use pg_worker_core::{
     batch_steps::{
-        BatchSteps, CiClass, Claim, FastChecks, Fix, Handover, Push, Review, Verdict, Worktree,
-        Write,
+        BatchSteps, CiClass, Claim, Classification, FastChecks, Fix, Handover, Push, Review,
+        Verdict, Worktree, Write,
     },
-    run::record::valid_run_id,
+    run::{chain_record::LandingCi, record::valid_run_id},
 };
 use serde_json::{json, Value};
 use std::{
@@ -79,7 +79,7 @@ pub(super) struct Actions {
     previous_review: Option<Value>,
     review_attempt_id: Option<(usize, u32)>,
     counts: Vec<u64>,
-    green: Option<(String, u64, CiClass)>,
+    green: Option<(String, u64, LandingCi)>,
     terminal_replay: bool,
 }
 
@@ -415,13 +415,6 @@ impl StepActions for Actions {
         self.review_attempt_id = Some((index, attempt));
     }
 
-    fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String> {
-        match self.batch_review(head, stamp)? {
-            pg_spawnd::step_runner::ReviewAttempt::Decided(review) => Ok(review),
-            pg_spawnd::step_runner::ReviewAttempt::Waiting(reason) => Err(reason),
-        }
-    }
-
     /// Resume the saved review without spending a step attempt on admission waits.
     fn review_attempt(
         &mut self,
@@ -512,32 +505,19 @@ impl StepActions for Actions {
     fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String> {
         self.renew()?;
         let output = self.wait_for_ci(head, pr)?;
-        self.green = Some((
-            head.into(),
-            pr,
-            CiClass {
-                classification: output.classification,
-                run: output.run,
-                attempt: output.attempt,
-            },
-        ));
+        self.green = matches!(output.classification, Classification::Green)
+            .then(|| (head.into(), pr, output.evidence.clone()));
         Ok(output)
     }
 
-    fn handover(
-        &mut self,
-        head: &str,
-        pr: u64,
-        run: u64,
-        attempt: u32,
-    ) -> Result<Handover, String> {
+    fn handover(&mut self, head: &str, pr: u64, evidence: &LandingCi) -> Result<Handover, String> {
         let Some((saved_head, saved_pr, ci)) = &self.green else {
             return Err("recorded CI evidence unavailable".into());
         };
-        if (saved_head.as_str(), *saved_pr, ci.run, ci.attempt) != (head, pr, run, attempt) {
-            return Err("handover differs from the recorded CI attempt".into());
+        if (saved_head.as_str(), *saved_pr, ci) != (head, pr, evidence) {
+            return Err("handover differs from the recorded CI evidence".into());
         }
-        self.write_handover(head, pr, run, attempt)
+        self.write_handover(head, pr, evidence)
     }
 }
 

@@ -1,8 +1,6 @@
 //! Restore exact native evidence from successfully saved batch rows.
 use super::{native_writer, Actions};
-use pg_worker_core::batch_steps::{
-    BatchSteps, CiClass, Claim, Classification, ResultOf, Step, Verdict,
-};
+use pg_worker_core::batch_steps::{BatchSteps, Claim, Classification, ResultOf, Step, Verdict};
 use serde_json::json;
 
 impl Actions {
@@ -52,16 +50,9 @@ impl Actions {
                     result: ResultOf::Completed { output },
                     ..
                 } => {
-                    self.green = Some((
-                        head.clone(),
-                        *pr,
-                        CiClass {
-                            classification: output.classification,
-                            run: output.run,
-                            attempt: output.attempt,
-                        },
-                    ));
                     self.terminal_replay = matches!(output.classification, Classification::Red);
+                    self.green = (!self.terminal_replay)
+                        .then(|| (head.clone(), *pr, output.evidence.clone()));
                 }
                 Step::Handover {
                     result: ResultOf::Completed { .. },

@@ -282,10 +282,11 @@ pub(super) fn recover_turn(
         .map_err(|error| error.to_string())?;
     let mut session = intent["session"].as_str().map(str::to_owned);
     let mut completed = false;
-    let mut launched = intent["launch_marker"] != true;
+    let mut harness_output = intent["launch_marker"] != true;
     for line in BufReader::new(log).lines() {
         let line = line.map_err(|error| error.to_string())?;
-        launched |= line == TURN_LAUNCH;
+        // The supervisor syncs its marker before spawn, so it does not prove a child ran.
+        harness_output |= !line.trim().is_empty() && line != TURN_LAUNCH;
         let Ok(event) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
@@ -304,7 +305,7 @@ pub(super) fn recover_turn(
             _ => {}
         }
     }
-    if session.is_none() && (launched || completed) {
+    if session.is_none() && harness_output {
         return Err("interrupted writer turn has not reported a session id".into());
     }
     if expected.is_some_and(|expected| Some(expected) != session.as_deref()) {

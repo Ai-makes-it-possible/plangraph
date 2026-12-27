@@ -2,6 +2,7 @@
 
 pub const VERSION: u32 = 2;
 
+use crate::{github_checks::CheckEvidence, run::chain_record::LandingCi};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -92,8 +93,12 @@ pub enum Step {
     Handover {
         head: String,
         pr: u64,
-        run: u64,
-        attempt: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        checks: Option<Vec<CheckEvidence>>,
         result: ResultOf<Handover>,
     },
 }
@@ -211,12 +216,11 @@ pub struct Push {
     pub pr: u64,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CiClass {
     pub classification: Classification,
-    pub run: u64,
-    pub attempt: u32,
+    #[serde(flatten)]
+    pub evidence: LandingCi,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -241,7 +245,7 @@ enum Next<'a> {
     Fix(&'a str, &'a str, &'a str),
     Push(&'a str, &'a str, &'a str),
     CiClass(&'a str, u64),
-    Handover(&'a str, u64, u64, u32),
+    Handover(&'a str, u64, &'a LandingCi),
     Queued,
     Red,
 }
@@ -335,22 +339,28 @@ impl<'a> Next<'a> {
                 if *expected == head && pull == pr =>
             {
                 result.output()?.and_then(|out| {
-                    (out.run > 0 && out.attempt > 0).then_some(match out.classification {
-                        Classification::Green => Handover(expected, *pr, out.run, out.attempt),
-                        Classification::Red => Red,
-                    })
+                    out.evidence
+                        .valid_for(matches!(out.classification, Classification::Green))
+                        .then_some(match out.classification {
+                            Classification::Green => Handover(expected, *pr, &out.evidence),
+                            Classification::Red => Red,
+                        })
                 })
             }
             (
-                Handover(expected, pull, ci_run, ci_attempt),
+                Handover(expected, pull, ci),
                 Step::Handover {
                     head,
                     pr,
                     run,
                     attempt,
+                    checks,
                     result,
                 },
-            ) if *expected == head && pull == pr && ci_run == run && ci_attempt == attempt => {
+            ) if *expected == head
+                && pull == pr
+                && ci.step_fields() == (*run, *attempt, checks.as_deref()) =>
+            {
                 result
                     .output()?
                     .and_then(|out| (out.pr == *pr).then_some(Queued))

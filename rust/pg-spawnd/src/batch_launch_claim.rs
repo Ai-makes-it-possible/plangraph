@@ -110,13 +110,17 @@ pub(super) fn bind(
         || pins["base"] != receipt.detail.base_commit
         || card["push_ref"] != receipt.detail.branch
         || !receipt.common.items.iter().map(|item| &item.key).eq(items)
-        || card["claimant"]
-            .as_str()
-            .is_some_and(|name| name != receipt.detail.claimant)
+        || !claimant_matches(receipt, card)
     {
         return Err("saved launcher admission differs from the batch request".into());
     }
     Ok(())
+}
+
+fn claimant_matches(receipt: &Receipt<Admission>, card: &Value) -> bool {
+    card["claimant"]
+        .as_str()
+        .is_none_or(|name| name == receipt.detail.claimant)
 }
 
 /// Do one claim transaction per batch ID within the writer host's run state.
@@ -226,6 +230,7 @@ pub(crate) fn saved_run(
         };
         if saved["prompt"] != prompt
             || saved["card"]["repo"] != card["repo"]
+            || !claimant_matches(&receipt, card)
             || ["push_ref", "base_ref", "batch_steps"].iter().any(|key| {
                 card.get(*key)
                     .is_some_and(|value| value != &saved["card"][*key])
@@ -559,6 +564,17 @@ mod tests {
         .unwrap();
         let response: Value = serde_json::from_slice(&response).unwrap();
         assert_eq!(response["registration"], json!([record, false]));
+        retry["card"]["claimant"] = json!("another-principal");
+        let error = crate::lane_admit::execute(
+            &["--state".into(), state.path().to_str().unwrap().into()],
+            retry.to_string().as_bytes(),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("saved launcher admission differs"),
+            "{error}"
+        );
         let mut released = receipt;
         released.common.state = "released".into();
         released.common.reason = Some("fixture release".into());

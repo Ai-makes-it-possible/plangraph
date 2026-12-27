@@ -182,10 +182,14 @@ fn try_publication(refuse: bool) {
         ci.classification,
         pg_worker_core::batch_steps::Classification::Green
     ));
-    assert_eq!((ci.run, ci.attempt), (19, 2));
-    actions
-        .handover(&head, pushed.pr, ci.run, ci.attempt)
-        .unwrap();
+    assert_eq!(
+        ci.evidence,
+        LandingCi::Workflow {
+            run: 19,
+            attempt: 2
+        }
+    );
+    actions.handover(&head, pushed.pr, &ci.evidence).unwrap();
     let receipt = pg_worker_core::run::chain_record::read::<
         pg_worker_core::run::chain_record::Landing,
     >(root.path(), "run-fixture")

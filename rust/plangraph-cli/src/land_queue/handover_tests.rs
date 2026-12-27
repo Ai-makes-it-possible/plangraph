@@ -193,6 +193,114 @@ fn a_merged_head_is_never_sent_after_a_restart() {
     assert!(fixture.calls.is_empty());
 }
 
+#[test]
+fn duplicate_handovers_can_report_a_saved_merge_when_the_pull_read_fails() {
+    let mut fixture = Fixture::new();
+    let head = fit(&mut fixture, 7);
+    let path = hand_over(&fixture, 7, &head, true);
+    let detail = fixture.forge.details.get_mut(&7).unwrap();
+    detail["merged"] = json!(true);
+    detail["state"] = json!("closed");
+    detail["merge_commit_sha"] = json!("3".repeat(40));
+    detail["merged_at"] = json!("2026-12-26T12:30:00Z");
+    fixture.forge.merged_runs.insert("3".repeat(40), 13);
+    fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    let merged = run_record(&path);
+    assert_eq!(merged["state"], "merged");
+    receipt(
+        &fixture,
+        "run-followup",
+        7,
+        &head,
+        true,
+        "2026-12-26T12:01:00Z",
+    );
+    fixture.forge.details.remove(&7);
+    let tick = fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(tick["unreadable"], json!([]));
+    assert_eq!(tick["pulls"][0]["merge_commit"], merged["merge_commit"]);
+    assert!(fixture.calls.is_empty());
+}
+
+fn dropped(fixture: &mut Fixture, group: &str, parent: &str) {
+    let created = DateTime::<Utc>::from_timestamp(fixture.now, 0).unwrap();
+    fixture.forge.dropped_runs.push(json!({
+        "event":"merge_group","path":super::super::pace::WORKFLOW,
+        "head_branch":"gh-readonly-queue/main/pr-7-base","head_sha":group,
+        "id":7,"created_at":created,"status":"completed","conclusion":"failure"
+    }));
+    fixture
+        .forge
+        .group_parents
+        .insert(group.into(), parent.into());
+}
+
+#[test]
+fn a_dropped_replacement_can_refuse_the_head_after_an_older_group_was_observed() {
+    let mut fixture = Fixture::new();
+    let head = fit(&mut fixture, 7);
+    let path = hand_over(&fixture, 7, &head, true);
+    fixture.forge.queue.push(7);
+    fixture.forge.runs.insert(7, MergeRun::placed(1));
+    fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(run_record(&path)["state"], "queued");
+    fixture.forge.queue.clear();
+    fixture.now += 30;
+    dropped(&mut fixture, &"9".repeat(40), &head);
+    let tick = fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(refusals(&tick, 7), ["merge-run-red"]);
+    assert_eq!(run_record(&path)["state"], "refused");
+}
+
+#[test]
+fn a_dropped_group_of_a_descendant_cannot_refuse_the_restored_head() {
+    let mut fixture = Fixture::new();
+    let head = fit(&mut fixture, 7);
+    let path = hand_over(&fixture, 7, &head, true);
+    fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    dropped(&mut fixture, &"9".repeat(40), &"a".repeat(40));
+    fixture.forge.runs.insert(7, MergeRun::placed(0));
+    let tick = fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(refusals(&tick, 7), ["queued-before"]);
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_required_status_on_the_dropped_group_is_final_without_a_failed_workflow() {
+    let mut fixture = Fixture::new();
+    let head = fit(&mut fixture, 7);
+    let path = hand_over(&fixture, 7, &head, true);
+    fixture.forge.queue.push(7);
+    fixture.forge.runs.insert(7, MergeRun::placed(1));
+    fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(run_record(&path)["state"], "queued");
+    fixture.forge.queue.clear();
+    fixture
+        .forge
+        .statuses
+        .insert(format!("{:040}", 7), "failure".into());
+    let tick = fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(refusals(&tick, 7), ["merge-run-red"]);
+    assert_eq!(tick["pulls"][0]["ci_failure"]["id"], 61);
+    assert_eq!(run_record(&path)["state"], "refused");
+}
+
 /// Confirm a missed red group applies only to its verified pull request head.
 #[test]
 fn a_dropped_group_that_was_never_observed_can_refuse_its_exact_head() {
@@ -212,13 +320,13 @@ fn a_dropped_group_that_was_never_observed_can_refuse_its_exact_head() {
     fixture.forge.runs.insert(7, MergeRun::placed(0));
     fixture
         .forge
-        .group_bases
+        .group_parents
         .insert(group.clone(), "f".repeat(40));
     let tick = fixture
         .run_selected(true, Selection::Batches, false)
         .unwrap();
     assert_eq!(refusals(&tick, 7), ["queued-before"]);
-    fixture.forge.group_bases.insert(group, head);
+    fixture.forge.group_parents.insert(group, head);
     let tick = fixture
         .run_selected(true, Selection::Batches, false)
         .unwrap();

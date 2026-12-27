@@ -449,15 +449,12 @@ impl Host {
         }
         if !base_stale || batch {
             if let Some(mut result) =
-                late_review::recover_review(&self.state, &pending, head, batch)?
+                late_review::recover_review(&self.state, &pending, head, batch.then_some(checked))?
             {
                 if batch {
                     result["batch_review_receipt"] = json!(pending);
-                    return Ok(result);
                 }
-                if !base_stale {
-                    return Ok(result);
-                }
+                return Ok(result);
             }
         }
         if base_stale {
@@ -626,18 +623,34 @@ impl Host {
             let mut request = json!({"head":head,"run_id":ticket,"launch_ticket":ticket,"writer_run":self.run_id,
                 "changed_paths":paths,"expected_leg":review_override.map(|(leg, _)| leg),"pair":pair,
                 "expected_end":pg_worker_core::run::finalize::now() + f64::from(max_min * 60),
-                "writer_families":families,"python_src":self.python_src,"dispatching":false});
+                "writer_families":families,"python_src":self.python_src,"dispatching":false,"review_basis":checked});
             late_review::save_pending(&pending, &request)?;
             request["dispatching"] = json!(true);
             late_review::save_pending(&pending, &request)?;
         }
         let recover_dispatch = || {
-            let mut result = late_review::recover_review(&self.state, &pending, head, true)?
-                .ok_or("saved reader launch disappeared")?;
+            let mut result =
+                late_review::recover_review(&self.state, &pending, head, Some(checked))?
+                    .ok_or("saved reader launch disappeared")?;
             result["batch_review_receipt"] = json!(pending);
             Ok(result)
         };
-        let printed = match command.output() {
+        use std::process::Stdio;
+        let child = match command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) => {
+                if batch {
+                    late_review::settle_batch(&pending, None)?;
+                }
+                return Err(format!("cannot launch review CLI: {error}"));
+            }
+        };
+        let printed = match child.wait_with_output() {
             Ok(output) => output,
             Err(_) if batch => return recover_dispatch(),
             Err(error) => return Err(error.to_string()),
@@ -750,6 +763,9 @@ impl Host {
                 .map_or(limit, |deadline| deadline.min(limit));
             let mut request = json!({"head":head,"run_id":primary["run_id"],"expected_leg":expected_leg,
                 "expected_end":expected_end,"changed_paths":paths});
+            if batch {
+                request["review_basis"] = checked.clone();
+            }
             if let Some(group) = group {
                 let ids = review_group::run_ids(&group)?;
                 // Keep only the original receipt identities. The finisher re-reads the
@@ -814,6 +830,7 @@ impl Host {
         atomic_write_private(&path, text.as_bytes()).map_err(|e| e.to_string())?;
         verdict["path"] = json!(path);
         if batch {
+            verdict["review_basis"] = checked.clone();
             verdict["batch_review_receipt"] = json!(pending);
         }
         Ok(verdict)

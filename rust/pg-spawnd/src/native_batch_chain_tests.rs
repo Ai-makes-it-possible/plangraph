@@ -60,6 +60,33 @@ fn batch_review_recovers_a_reader_when_dispatch_loses_its_stdout() {
     );
 }
 
+#[test]
+fn batch_review_reports_a_pinned_executable_spawn_failure() {
+    isolated(
+        "batch_review_reports_a_pinned_executable_spawn_failure",
+        "missing-reviewer",
+        |actions| {
+            let (head, _, stamp) = first_head(actions);
+            actions.host.review_override = Some(("fixture-leg".into(), "fixture pin".into()));
+            actions.host.review_cli[0] = actions
+                .host
+                .state
+                .join("missing-reviewer")
+                .to_str()
+                .unwrap()
+                .into();
+            actions.bind_review_attempt(4, 1);
+            for _ in 0..2 {
+                let error = actions
+                    .review_attempt(&head, &stamp)
+                    .err()
+                    .expect("launch error");
+                assert!(error.contains("No such file or directory"), "{error}");
+            }
+        },
+    );
+}
+
 /// A newly written head reaches one review and publishes its accepted owner receipt.
 #[test]
 fn native_batch_checked_head_reaches_review_and_vote() {
@@ -191,25 +218,7 @@ fn native_batch_keeps_old_acceptance_and_rechecks_the_moved_base() {
                 actions.review_attempt(&head, &stamp).unwrap(),
                 ReviewAttempt::Waiting(_)
             ));
-            let repo = &actions.host.cwd;
-            let base = &actions.services.base;
-            let tree = git(repo, &["rev-parse", &format!("{base}^{{tree}}")]);
-            let moved = git(
-                repo,
-                &["commit-tree", &tree, "-p", base, "-m", "main moved"],
-            );
-            let remote = actions.host.state.join("origin.git");
-            git(
-                repo,
-                &[
-                    "--git-dir",
-                    remote.to_str().unwrap(),
-                    "fetch",
-                    repo.to_str().unwrap(),
-                    &format!("{moved}:refs/heads/main"),
-                ],
-            );
-            git(repo, &["update-ref", "refs/remotes/origin/main", &moved]);
+            let moved = move_main(actions);
             complete_review(&actions.host.state, "run-accepted");
             assert!(matches!(
                 actions.review_attempt(&head, &stamp),
@@ -228,6 +237,70 @@ fn native_batch_keeps_old_acceptance_and_rechecks_the_moved_base() {
             assert_eq!(review_starts(actions), 2);
         },
     );
+}
+
+#[test]
+fn batch_review_restart_with_a_stale_vote_needs_a_reader_of_the_refreshed_basis() {
+    isolated_actions(
+        "batch_review_restart_with_a_stale_vote_needs_a_reader_of_the_refreshed_basis",
+        "pending-accept-moved",
+        |mut actions, args| {
+            let (head, _, stamp) = first_head(&mut actions);
+            actions.bind_review_attempt(4, 1);
+            assert!(matches!(
+                actions.review_attempt(&head, &stamp).unwrap(),
+                ReviewAttempt::Waiting(_)
+            ));
+            let state = actions.host.state.clone();
+            let mut stale = chain_record::read::<chain_record::Vote>(&state, "run-fixture")
+                .unwrap()
+                .unwrap();
+            stale.common.attempt += 1;
+            stale.common.reason = Some("base_stale: fixture".into());
+            stale.detail.waiting[0].reason = "base_stale: fixture".into();
+            chain_record::write(&state, &stale).unwrap();
+            let moved = move_main(&actions);
+            complete_review(&state, "run-accepted");
+
+            let record = commands::read_record(&actions.host.record_path).unwrap();
+            let mut resumed = Actions::new(
+                actions.host,
+                record,
+                actions.services,
+                &args,
+                "lane/fixture".into(),
+            );
+            resumed.claim = actions.claim;
+            resumed.bind_review_attempt(4, 1);
+            let reviewed = decided(resumed.review_attempt(&head, &stamp).unwrap());
+            assert_eq!(reviewed.review, "run-refreshed");
+            assert_eq!(resumed.record["review_base"]["observed_main"], moved);
+            check_vote(&resumed, &head, 3);
+        },
+    );
+}
+
+fn move_main(actions: &Actions) -> String {
+    let repo = &actions.host.cwd;
+    let base = &actions.services.base;
+    let tree = git(repo, &["rev-parse", &format!("{base}^{{tree}}")]);
+    let moved = git(
+        repo,
+        &["commit-tree", &tree, "-p", base, "-m", "main moved"],
+    );
+    let remote = actions.host.state.join("origin.git");
+    git(
+        repo,
+        &[
+            "--git-dir",
+            remote.to_str().unwrap(),
+            "fetch",
+            repo.to_str().unwrap(),
+            &format!("{moved}:refs/heads/main"),
+        ],
+    );
+    git(repo, &["update-ref", "refs/remotes/origin/main", &moved]);
+    moved
 }
 
 /// An older invalid result cannot consume the receipt of a live reviewer.
@@ -449,6 +522,30 @@ fn a_writer_with_no_launch_marker_can_start_on_recovery() {
         "unstarted-writer",
         |actions| {
             actions.record["batch_turn_intent"] = json!({"step":"write","from":actions.services.base,"session":null,"log_offset":0,"launch_marker":true});
+            actions.host.save(&actions.record).unwrap();
+            let (head, session, _) = first_head(actions);
+            assert_eq!(session, SESSION);
+            assert_eq!(actions.record["batch_saved_turn"]["head"], head);
+            assert_eq!(
+                fs::read_to_string(actions.host.state.join("turn-count")).unwrap(),
+                "1"
+            );
+        },
+    );
+}
+
+#[test]
+fn a_first_writer_turn_can_recover_after_only_the_launch_marker_was_saved() {
+    isolated(
+        "a_first_writer_turn_can_recover_after_only_the_launch_marker_was_saved",
+        "unstarted-writer",
+        |actions| {
+            actions.record["batch_turn_intent"] = json!({"step":"write","from":actions.services.base,"session":null,"log_offset":0,"launch_marker":true});
+            fs::write(
+                actions.host.record_path.with_file_name("native.log"),
+                "native writer launching Codex\n",
+            )
+            .unwrap();
             actions.host.save(&actions.record).unwrap();
             let (head, session, _) = first_head(actions);
             assert_eq!(session, SESSION);

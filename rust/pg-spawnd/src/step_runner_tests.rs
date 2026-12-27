@@ -2,6 +2,7 @@ use crate::step_runner::*;
 use crate::step_runner_log::{journal_row, StepLog};
 use crate::step_runner_shell::*;
 use pg_worker_core::batch_steps::*;
+use pg_worker_core::run::chain_record::LandingCi;
 use std::{collections::VecDeque, path::Path};
 
 const BASE: &str = "0000000000000000000000000000000000000000";
@@ -78,21 +79,16 @@ impl StepActions for Script {
             stamp: format!("{}-{}", self.stamp, &head[..2]),
         })
     }
-    fn review(&mut self, head: &str, _: &str) -> Result<Review, String> {
+    fn review_attempt(&mut self, head: &str, _: &str) -> Result<ReviewAttempt, String> {
         self.enter("review")?;
-        let verdict = self.verdicts.pop_front().unwrap_or(Verdict::Accept);
-        Ok(Review {
-            verdict,
-            review: format!("review-{}", &head[..2]),
-        })
-    }
-    /// Simulate one unavailable review before the same head gets a seat.
-    fn review_attempt(&mut self, head: &str, stamp: &str) -> Result<ReviewAttempt, String> {
         if let Some(reason) = self.review_wait.take() {
-            self.enter("review")?;
             return Ok(ReviewAttempt::Waiting(reason));
         }
-        self.review(head, stamp).map(ReviewAttempt::Decided)
+        let verdict = self.verdicts.pop_front().unwrap_or(Verdict::Accept);
+        Ok(ReviewAttempt::Decided(Review {
+            verdict,
+            review: format!("review-{}", &head[..2]),
+        }))
     }
     fn fix(&mut self, _: &str, _: &str, _: &str) -> Result<Fix, String> {
         self.enter("fix")?;
@@ -115,11 +111,10 @@ impl StepActions for Script {
         };
         Ok(CiClass {
             classification,
-            run: 9,
-            attempt: 1,
+            evidence: LandingCi::Workflow { run: 9, attempt: 1 },
         })
     }
-    fn handover(&mut self, _: &str, pr: u64, _: u64, _: u32) -> Result<Handover, String> {
+    fn handover(&mut self, _: &str, pr: u64, _: &LandingCi) -> Result<Handover, String> {
         self.enter("handover")?;
         Ok(Handover { pr })
     }
@@ -307,8 +302,8 @@ fn output_the_contract_refuses_is_not_recorded() {
         fn fast_checks(&mut self, _: &str) -> Result<FastChecks, String> {
             Ok(FastChecks { stamp: " ".into() })
         }
-        fn review(&mut self, h: &str, s: &str) -> Result<Review, String> {
-            self.0.review(h, s)
+        fn review_attempt(&mut self, h: &str, s: &str) -> Result<ReviewAttempt, String> {
+            self.0.review_attempt(h, s)
         }
         fn fix(&mut self, h: &str, s: &str, r: &str) -> Result<Fix, String> {
             self.0.fix(h, s, r)
@@ -319,8 +314,8 @@ fn output_the_contract_refuses_is_not_recorded() {
         fn ci_class(&mut self, h: &str, p: u64) -> Result<CiClass, String> {
             self.0.ci_class(h, p)
         }
-        fn handover(&mut self, h: &str, p: u64, r: u64, a: u32) -> Result<Handover, String> {
-            self.0.handover(h, p, r, a)
+        fn handover(&mut self, h: &str, p: u64, evidence: &LandingCi) -> Result<Handover, String> {
+            self.0.handover(h, p, evidence)
         }
     }
     let mut runner = Runner::new(inputs(), Limits::default());

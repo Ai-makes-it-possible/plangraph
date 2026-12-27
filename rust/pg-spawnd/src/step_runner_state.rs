@@ -1,6 +1,7 @@
 //! Successful transitions shared by live execution and replay.
 
 use pg_worker_core::batch_steps::{Classification, ResultOf, Step, Verdict};
+use pg_worker_core::run::chain_record::LandingCi;
 
 #[derive(Debug)]
 pub(super) enum State {
@@ -37,8 +38,7 @@ pub(super) enum State {
     Handover {
         head: String,
         pr: u64,
-        run: u64,
-        attempt: u32,
+        evidence: LandingCi,
     },
     Queued {
         head: String,
@@ -145,8 +145,7 @@ impl State {
                 Classification::Green => State::Handover {
                     head: head.clone(),
                     pr: *pr,
-                    run: output.run,
-                    attempt: output.attempt,
+                    evidence: output.evidence.clone(),
                 },
                 Classification::Red => State::Red {
                     head: head.clone(),

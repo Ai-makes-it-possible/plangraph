@@ -1,3 +1,4 @@
 - Native batch supervisors publish ready pull requests and hand over green reviewed heads to the GitHub merge queue with a durable landing record.
 - A restarted batch recovers its dispatched reader and its saved landing handover. The land queue reconciles each pull request independently and records the completed run for the exact merged group.
 - Feeder commit attribution uses the served writer model across native and routed launches.
+- Batch restarts bind reader tickets to their checked basis and recover an unstarted writer turn. Required checks and commit statuses settle CI, and dropped merge groups are matched to the exact reviewed head.

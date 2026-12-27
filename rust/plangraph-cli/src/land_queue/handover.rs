@@ -2,7 +2,10 @@
 use super::{collect::Sources, Ctx, World};
 use crate::{ci_watch::github::Github, pull_requests::listing};
 use chrono::{DateTime, Utc};
-use pg_worker_core::run::chain_record::{self, Landing, LandingQueue, Pick, Receipt};
+use pg_worker_core::{
+    github_checks::{self, CheckEvidence, Gate},
+    run::chain_record::{self, Landing, LandingQueue, Pick, Receipt},
+};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -100,17 +103,23 @@ pub(super) fn read(
             && ctx.unread.is_empty()
             && (ctx.selection == Selection::Batches || ctx.selection.allows(number, "", &rows))
         {
-            let pull = match handovers[0].git_hub_pull(ctx, gh) {
-                Ok(pull) => pull,
-                Err(error) => {
-                    failures.push(handovers[0].unreadable(ctx, &error, unread));
-                    continue;
+            let pull = if handovers.iter().any(|named| named.saved_merge().is_some()) {
+                None
+            } else {
+                match handovers[0].git_hub_pull(ctx, gh) {
+                    Ok(pull) => Some(pull),
+                    Err(error) => {
+                        failures.push(handovers[0].unreadable(ctx, &error, unread));
+                        continue;
+                    }
                 }
             };
             handovers.sort_by(|a, b| {
                 let order = |named: &Named| {
                     (
-                        pull["head"]["sha"] == named.head(),
+                        named.saved_merge().is_some(),
+                        pull.as_ref()
+                            .is_some_and(|pull| pull["head"]["sha"] == named.head()),
                         named.read_error.is_none(),
                         named.picked,
                         named.receipt.common.time,
@@ -223,11 +232,26 @@ impl Named {
         &self.receipt.detail.reviewed_head
     }
 
+    fn saved_merge(&self) -> Option<&Landing> {
+        self.prior
+            .as_ref()
+            .filter(|row| {
+                row.common.state == "merged"
+                    && row.common.repository == self.receipt.common.repository
+                    && row.common.batch_id == self.receipt.common.batch_id
+                    && row.common.items == self.receipt.common.items
+                    && row.detail.landing.reviewed_head == self.head()
+                    && row.detail.landing.number == self.receipt.detail.number
+            })
+            .map(|row| &row.detail.landing)
+    }
+
     fn enabled(&self, ctx: &Ctx<'_>, handed: &Handovers) -> bool {
         ctx.act
-            && ctx
+            && (ctx
                 .selection
                 .allows(self.receipt.detail.number, self.head(), handed)
+                || ctx.selection == Selection::Batches && self.saved_merge().is_some())
     }
 
     fn now(ctx: &Ctx<'_>) -> DateTime<Utc> {
@@ -369,15 +393,11 @@ impl Named {
         world: &mut World<'_>,
         sources: &mut Sources,
     ) -> Result<Option<Value>, String> {
-        if let Some(prior) = self.prior.as_ref().filter(|row| {
-            row.common.state == "merged"
-                && row.detail.landing.reviewed_head == self.head()
-                && row.detail.landing.number == self.receipt.detail.number
-        }) {
+        if let Some(prior) = self.saved_merge() {
             let mut row = self.row(None, false);
             row["merged"] = json!(true);
-            row["merge_commit"] = json!(prior.detail.landing.merge_commit);
-            row["merge_time"] = json!(prior.detail.landing.merge_time);
+            row["merge_commit"] = json!(prior.merge_commit);
+            row["merge_time"] = json!(prior.merge_time);
             return Ok(Some(row));
         }
         let pull = self.git_hub_pull(ctx, world.gh)?;
@@ -408,44 +428,76 @@ impl Named {
             self.queued(ctx, sources, group.as_deref())?;
             return Ok(Some(self.row(None, true)));
         }
-        let group_run = match sources.receipts.merge_group(number, self.head()) {
-            Some(group) => merge_run(world.gh, group)?,
-            None => match sources.receipts.sent_at(number, self.head()) {
-                Some(sent) => dropped_run(world.gh, number, self.head(), sent)?,
-                None => None,
-            },
+        let observed = sources.receipts.merge_group(number, self.head());
+        let replacement = match sources.receipts.sent_at(number, self.head()) {
+            Some(sent) => dropped_run(world.gh, number, self.head(), sent, observed)?,
+            None => None,
         };
-        if let Some(run) = group_run {
-            if run["status"] == "completed" && run["conclusion"] == "failure" {
-                let id = run_id(&run)?;
-                let jobs = world.gh.pages(
-                    &format!("actions/runs/{id}/jobs?per_page=100"),
-                    Some("jobs"),
-                )?;
-                let tests = jobs
-                    .iter()
-                    .filter(|job| job["conclusion"] == "failure")
-                    .filter_map(|job| job["name"].as_str())
-                    .collect::<Vec<_>>();
-                let mut detail = self.receipt.detail.clone();
-                detail.merge_run_id = Some(format!("run-{id}"));
-                let mut row = self.refusal(ctx, "merge-run-red", detail)?;
-                row["merge_run"] = json!(id);
-                row["failed_tests"] = json!(tests);
-                return Ok(Some(row));
-            }
+        let group = replacement
+            .as_ref()
+            .and_then(|run| run["head_sha"].as_str())
+            .or(observed);
+        let Some(group) = group else { return Ok(None) };
+        if !pg_worker_core::lane_delete::valid_sha(group) {
+            return Err("invalid merge group commit".into());
         }
-        Ok(None)
+        let mut evidence = None;
+        let gate = github_checks::gates_with_checks(
+            |endpoint, field| world.gh.pages(endpoint, field),
+            group,
+            &sources.required,
+            |row| evidence = CheckEvidence::from_observation(row),
+        )?;
+        let (run, tests, failure) = if let Gate::Red(context) = gate {
+            (
+                replacement.as_ref().map(run_id).transpose()?,
+                vec![context],
+                evidence,
+            )
+        } else {
+            let run = match replacement {
+                Some(run) => Some(run),
+                None => merge_run(world.gh, group)?,
+            };
+            let Some(run) =
+                run.filter(|run| run["status"] == "completed" && run["conclusion"] == "failure")
+            else {
+                return Ok(None);
+            };
+            let id = run_id(&run)?;
+            let jobs = world.gh.pages(
+                &format!("actions/runs/{id}/jobs?per_page=100"),
+                Some("jobs"),
+            )?;
+            let tests = jobs
+                .iter()
+                .filter(|job| job["conclusion"] == "failure")
+                .filter_map(|job| job["name"].as_str().map(str::to_owned))
+                .collect();
+            (Some(id), tests, None)
+        };
+        let mut detail = self.receipt.detail.clone();
+        detail.merge_run_id = run.map(|id| format!("run-{id}"));
+        let mut row = self.refusal(ctx, "merge-run-red", detail)?;
+        if let Some(id) = run {
+            row["merge_run"] = json!(id);
+        }
+        if let Some(failure) = failure {
+            row["ci_failure"] = json!(failure);
+        }
+        row["failed_tests"] = json!(tests);
+        Ok(Some(row))
     }
 }
 
 /// A group can be built and removed between ticks. Link its run to the enqueue and
-/// require the reviewed commit to be in that group before treating its result as evidence.
+/// require the exact reviewed commit as its PR-side parent before taking its result.
 fn dropped_run(
     gh: &mut dyn Github,
     number: u64,
     head: &str,
     sent: i64,
+    observed: Option<&str>,
 ) -> Result<Option<Value>, String> {
     use crate::ci_watch::queue_runs::{created, merge_pull_number};
     let sent_at = DateTime::<Utc>::from_timestamp(sent, 0).ok_or("invalid enqueue time")?;
@@ -465,8 +517,17 @@ fn dropped_run(
             .as_str()
             .filter(|head| pg_worker_core::lane_delete::valid_sha(head))
             .ok_or("invalid dropped merge group commit")?;
-        let relation = gh.value(&format!("compare/{head}...{group}"))?;
-        if relation["merge_base_commit"]["sha"] == head {
+        if observed == Some(group) {
+            return Ok(Some(run));
+        }
+        let commit = gh.value(&format!("commits/{group}"))?;
+        if commit["sha"] != group {
+            return Err("unreadable dropped merge group commit".into());
+        }
+        if commit["parents"]
+            .as_array()
+            .is_some_and(|parents| parents.len() == 2 && parents[1]["sha"] == head)
+        {
             return Ok(Some(run));
         }
     }
@@ -481,7 +542,7 @@ fn run_id(run: &Value) -> Result<u64, String> {
 }
 
 fn merge_run(gh: &mut dyn Github, group: &str) -> Result<Option<Value>, String> {
-    if group.len() != 40 || !group.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if !pg_worker_core::lane_delete::valid_sha(group) {
         return Err("invalid merge group commit".into());
     }
     Ok(super::pace::merge_run(gh, group)?.filter(|run| run["head_sha"] == group))
@@ -497,7 +558,11 @@ pub(super) fn observe(
 ) -> BTreeSet<u64> {
     let mut observed: BTreeSet<_> = rows.iter().filter_map(|row| row["pr"].as_u64()).collect();
     for (&number, handover) in handed {
-        if let Some(error) = &handover.read_error {
+        if let Some(error) = handover
+            .read_error
+            .as_ref()
+            .filter(|_| handover.saved_merge().is_none())
+        {
             if ctx.act && (ctx.selection == Selection::Batches || handover.enabled(ctx, handed)) {
                 rows.push(handover.unreadable(ctx, error, unread));
                 observed.insert(number);

@@ -9,6 +9,7 @@ Reservation reads Git's porcelain report to confirm creation. Routine lane publi
 
 A Keeper claim collision at launch reports the held item, the claimant and the epoch, with `run not known yet` when the Keeper claim is the only evidence of the winner. Startup rollback, including recovery of an unpublished launch, returns only the epochs recorded as acquired by that launch.
 The launch receipt records each item's `updated_at` from the same live Keeper snapshot used to confirm the grant. A pending claim is settled only by an admission for the same granted epochs, even when a retry reuses a run ID.
+A registration retry that names a claimant must match the admitted principal, including before launch pins have been resolved.
 
 The write and fix steps save edits left by the writer through the managed staged gates, with `Plan-Item-Part` for each admitted key and the run's `Writer` trailer. The fast-check step then checks the exact saved head. A gate whose process times out gets one retry on the same head and records `gate timed out` if it expires again.
 If publishing `chain/write.json` fails after the turn saves a commit, the
@@ -21,7 +22,8 @@ for the exact head and the originally checked basis. A rejection proceeds to
 fixes. An acceptance on a stale basis triggers fresh checks before another seat
 is requested.
 The batch runner saves the reader's launch ticket before dispatch and recovers
-the same reader on restart. A head that needs a split review fails the batch
+the same reader on restart when the receipt matches the checked basis. A launch
+error ends the attempt immediately when the launcher could not start. A head that needs a split review fails the batch
 with an explicit reason, which lets claim maintenance return its epochs.
 
 After acceptance, the push step verifies the outgoing head, publishes it with
@@ -32,12 +34,13 @@ commits and one `Review-Run: KEY RUN HEAD` line per item covered by the batch vo
 A `Plan-Item-Part` trailer keeps its part semantics.
 
 The CI step reads the exact head through the same required-check classifier as
-land-queue. A pending check keeps the step polling within its deadline. A green
-result carries the workflow run and attempt that produced a required check
-into the handover.
+land-queue. Pending checks keep the step polling within its deadline. A failed
+required check or commit status finishes the step with that observation. A green
+result carries the matching workflow run and attempt or the completed external
+checks and commit statuses into the handover.
 
 The final step writes one `chain/landing.json` in the writer run. It binds the
 canonical repository, batch and writer run, ordered item revisions, pull
-request number, reviewed head and CI attempt. The writer supervisor can end
+request number, reviewed head and CI evidence. The writer supervisor can end
 after reading its handover back. The land queue owns all subsequent forge
 admission and writes `chain/landing-queue.json` on the controller.

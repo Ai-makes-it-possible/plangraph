@@ -99,6 +99,8 @@ The writer families and the lost tests of the heads are computed side by side, a
 An answer younger than 30 minutes for the same range of commits is used again (`checks.json`),
 unless the program or the commit of its checkout changed since.
 CI, votes, the queue and the deployment guard are read fresh on every tick.
+The required-check reader uses both check runs and applicable commit statuses.
+A failing required context is decisive even if another required context is pending.
 
 ## Runs nobody needs
 
@@ -154,6 +156,10 @@ An invalid selector prevents queue writes.
 The tick reads GitHub for each selected handover and records the first time
 each refusal held in `last.json`. The controller writes `landing-queue.json`
 with the reviewed head and PR number, and adds the merge commit, merge time
-and merge run when it observes a merge. A failed merge group keeps its PR
-out of the queue and reports the run and failing jobs. Sent receipts continue
+and merge run when it observes a merge. A saved merge also settles duplicate
+handovers if a fresh pull request read is unavailable. A failed merge group keeps
+its PR out of the queue and reports the available check or workflow evidence.
+The tick looks for replacement groups after a PR leaves the queue. For an
+unobserved group it requires the reviewed head as the group commit's PR-side parent.
+Sent receipts continue
 to fence the head when a request's outcome is uncertain.

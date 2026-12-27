@@ -61,6 +61,30 @@ fn sample_batch_validates_all_step_types_through_handover() {
 }
 
 #[test]
+fn commit_status_evidence_is_replayed_and_must_match_the_handover() {
+    let mut example = sample();
+    let checks =
+        json!([{"context":"external","id":17,"source":"commit_status","conclusion":"success"}]);
+    example["rows"][9]["step"]["result"]["output"] =
+        json!({"classification":"green","checks":checks});
+    let handover = example["rows"][10]["step"].as_object_mut().unwrap();
+    handover.remove("run");
+    handover.remove("attempt");
+    handover.insert("checks".into(), checks);
+    let batch = serde_json::from_value::<BatchSteps>(example.clone()).unwrap();
+    batch.validate().unwrap();
+    assert_eq!(serde_json::to_value(batch).unwrap(), example);
+
+    example["rows"][10]["step"]["checks"][0]["id"] = json!(18);
+    assert!(validate(example.clone()).is_err());
+    example["rows"].as_array_mut().unwrap().truncate(10);
+    example["rows"][9]["step"]["result"]["output"]["classification"] = json!("red");
+    assert!(validate(example.clone()).is_err());
+    example["rows"][9]["step"]["result"]["output"]["checks"][0]["conclusion"] = json!("failure");
+    validate(example).unwrap();
+}
+
+#[test]
 fn red_ci_can_end_a_batch() {
     let mut example = sample();
     example["rows"][9]["step"]["result"]["output"]["classification"] = json!("red");

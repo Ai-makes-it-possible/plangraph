@@ -40,11 +40,12 @@ pub(in crate::land_queue) struct Forge {
     pub queue_heads: BTreeMap<u64, String>,
     /// The conclusion of the required check per head; a missing head has none.
     pub checks: BTreeMap<String, String>,
+    pub statuses: BTreeMap<String, String>,
     /// The merge run per queued pull request; an entry without one is not built yet.
     pub runs: BTreeMap<u64, MergeRun>,
     pub merged_runs: BTreeMap<String, u64>,
     pub dropped_runs: Vec<Value>,
-    pub group_bases: BTreeMap<String, String>,
+    pub group_parents: BTreeMap<String, String>,
     /// The read that fails.
     pub broken: Option<&'static str>,
 }
@@ -105,6 +106,14 @@ impl Github for Forge {
             return self.actions(rest);
         }
         let head = endpoint.split('/').nth(1).unwrap_or_default();
+        if endpoint.contains("/statuses?") {
+            return Ok(self
+                .statuses
+                .get(head)
+                .map(|state| json!({"id":61,"context":"external","state":state}))
+                .into_iter()
+                .collect());
+        }
         Ok(self
             .checks
             .get(head)
@@ -125,11 +134,9 @@ impl Github for Forge {
         panic!("the tick never reruns a run")
     }
     fn value(&mut self, endpoint: &str) -> Result<Value, String> {
-        if let Some((_, group)) = endpoint
-            .strip_prefix("compare/")
-            .and_then(|pair| pair.split_once("..."))
-        {
-            return Ok(json!({"merge_base_commit":{"sha":self.group_bases.get(group)}}));
+        if let Some(group) = endpoint.strip_prefix("commits/") {
+            return Ok(json!({"sha":group,"parents":[{"sha":"8".repeat(40)},
+                {"sha":self.group_parents.get(group)}]}));
         }
         if let Some(number) = endpoint.strip_prefix("pulls/") {
             return self
@@ -139,6 +146,11 @@ impl Github for Forge {
                 .ok_or_else(|| "missing pull request detail".into());
         }
         self.fails("required-checks")?;
+        if !self.statuses.is_empty() {
+            return Ok(
+                json!({"checks":[{"context":"ci-gate","app_id":1}],"contexts":["external"]}),
+            );
+        }
         Ok(json!({"checks": [{"context": "ci-gate", "app_id": 1}]}))
     }
     fn graphql(&mut self, query: &str, _: &[(&str, &str)]) -> Result<Value, String> {

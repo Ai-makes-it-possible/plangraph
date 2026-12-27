@@ -356,18 +356,17 @@ impl Runner {
                 pr: *pr,
                 result: attempt!("ci_class", actions.ci_class(head, *pr)),
             },
-            State::Handover {
-                head,
-                pr,
-                run,
-                attempt,
-            } => Step::Handover {
-                head: head.clone(),
-                pr: *pr,
-                run: *run,
-                attempt: *attempt,
-                result: attempt!("handover", actions.handover(head, *pr, *run, *attempt)),
-            },
+            State::Handover { head, pr, evidence } => {
+                let (run, attempt, checks) = evidence.step_fields();
+                Step::Handover {
+                    head: head.clone(),
+                    pr: *pr,
+                    run,
+                    attempt,
+                    checks: checks.map(<[_]>::to_vec),
+                    result: attempt!("handover", actions.handover(head, *pr, evidence)),
+                }
+            }
             State::Queued { .. } | State::Red { .. } => unreachable!("terminal state"),
         }))
     }

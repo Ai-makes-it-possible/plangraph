@@ -33,6 +33,9 @@ impl Actions {
                 .expect("completed turn reported its session")
         } else {
             if recovering {
+                if session.is_none() {
+                    self.clean_head(Some(from))?;
+                }
                 let head = self.host.head()?;
                 if head != self.services.base
                     && pg_worker_core::review_split::needs_review_parts(

@@ -1,9 +1,12 @@
-use pg_spawnd::step_runner::{step_name, Inputs, Limits, Outcome, Runner, StageSink, StepActions};
+use pg_spawnd::step_runner::{
+    step_name, Inputs, Limits, Outcome, ReviewAttempt, Runner, StageSink, StepActions,
+};
 use pg_spawnd::step_runner_log::StepLog;
 use pg_worker_core::batch_steps::{
     BatchSteps, CiClass, Claim, Classification, FastChecks, Fix, Handover, Push, Review, Verdict,
     Worktree, Write,
 };
+use pg_worker_core::run::chain_record::LandingCi;
 use std::{fs, path::Path};
 
 const BASE: &str = "0000000000000000000000000000000000000000";
@@ -45,7 +48,7 @@ impl StepActions for Agent {
         })
     }
 
-    fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String> {
+    fn review_attempt(&mut self, head: &str, stamp: &str) -> Result<ReviewAttempt, String> {
         self.calls.push("review");
         assert_eq!(stamp, format!("stamp-{head}"));
         let (verdict, review) = match head {
@@ -53,10 +56,10 @@ impl StepActions for Agent {
             FIXED => (Verdict::Accept, "review-fixed"),
             _ => panic!("unexpected review head {head}"),
         };
-        Ok(Review {
+        Ok(ReviewAttempt::Decided(Review {
             verdict,
             review: review.into(),
-        })
+        }))
     }
 
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String> {
@@ -77,12 +80,11 @@ impl StepActions for Agent {
     fn ci_class(&mut self, _: &str, _: u64) -> Result<CiClass, String> {
         Ok(CiClass {
             classification: Classification::Green,
-            run: 9,
-            attempt: 1,
+            evidence: LandingCi::Workflow { run: 9, attempt: 1 },
         })
     }
 
-    fn handover(&mut self, _: &str, pr: u64, _: u64, _: u32) -> Result<Handover, String> {
+    fn handover(&mut self, _: &str, pr: u64, _: &LandingCi) -> Result<Handover, String> {
         Ok(Handover { pr })
     }
 }

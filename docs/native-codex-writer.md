@@ -114,6 +114,8 @@ turn retains the milestones verified on its starting head. A changed head after
 a relaunch starts at `admitted` or `committed`.
 The batch run record pins a completed turn to its input head and session so
 the runner can retry publishing its write receipt after the commit is saved.
+A first turn interrupted at the launch marker can start again when the harness
+log has no output and the checkout still matches its clean input head.
 
 Review deferral can leave the process `completed` at `gates_passed`, and an
 accepted run without a push target can end at `reviewed`. A quota stop can

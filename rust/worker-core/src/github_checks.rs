@@ -1,4 +1,5 @@
 //! Read branch-required checks for an exact GitHub commit.
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub type Required = Vec<(String, Option<u64>)>;
@@ -40,6 +41,62 @@ pub enum Gate {
     Pending,
 }
 
+/// A completed required observation on the queried commit.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckEvidence {
+    pub context: String,
+    pub id: Option<u64>,
+    pub conclusion: String,
+    pub source: CheckSource,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckSource {
+    CheckRun,
+    CommitStatus,
+}
+
+impl CheckEvidence {
+    pub fn from_observation(row: &Value) -> Option<Self> {
+        let (context, conclusion, source) = if let Some(context) = row["context"].as_str() {
+            (context, row["state"].as_str()?, CheckSource::CommitStatus)
+        } else {
+            (
+                row["name"].as_str()?,
+                row["conclusion"].as_str()?,
+                CheckSource::CheckRun,
+            )
+        };
+        Some(Self {
+            context: context.into(),
+            id: row["id"].as_u64(),
+            conclusion: conclusion.into(),
+            source,
+        })
+    }
+
+    pub fn valid_for(&self, green: bool) -> bool {
+        !self.context.trim().is_empty()
+            && if green {
+                self.conclusion == "success"
+            } else {
+                failed(self.source, &self.conclusion)
+            }
+    }
+}
+
+fn failed(source: CheckSource, conclusion: &str) -> bool {
+    match source {
+        CheckSource::CheckRun => matches!(
+            conclusion,
+            "failure" | "cancelled" | "timed_out" | "action_required" | "startup_failure"
+        ),
+        CheckSource::CommitStatus => matches!(conclusion, "error" | "failure"),
+    }
+}
+
 /// Name a failing required context for the exact head even when another context is still pending.
 pub fn gates(
     read: impl FnMut(&str, Option<&str>) -> Result<Vec<Value>, String>,
@@ -49,7 +106,7 @@ pub fn gates(
     gates_with_checks(read, head, required, |_| {})
 }
 
-/// Report the completed required check runs used to classify this head.
+/// Report the completed required check runs and commit statuses used to classify this head.
 pub fn gates_with_checks(
     mut read: impl FnMut(&str, Option<&str>) -> Result<Vec<Value>, String>,
     head: &str,
@@ -79,10 +136,10 @@ pub fn gates_with_checks(
         }) {
             if check["status"] != "completed" {
                 pending = true;
-            } else if matches!(
-                check["conclusion"].as_str(),
-                Some("failure" | "cancelled" | "timed_out" | "action_required" | "startup_failure")
-            ) {
+            } else if check["conclusion"]
+                .as_str()
+                .is_some_and(|state| failed(CheckSource::CheckRun, state))
+            {
                 evidence(check);
                 return Ok(Gate::Red(name.clone()));
             } else if check["conclusion"] == "success" {
@@ -100,10 +157,14 @@ pub fn gates_with_checks(
             {
                 match status["state"].as_str() {
                     Some("success") => {
+                        evidence(status);
                         green = true;
                         green_at = latest_success(green_at, &status["updated_at"]);
                     }
-                    Some("error" | "failure") => return Ok(Gate::Red(name.clone())),
+                    Some(state) if failed(CheckSource::CommitStatus, state) => {
+                        evidence(status);
+                        return Ok(Gate::Red(name.clone()));
+                    }
                     _ => pending = true,
                 }
             }
@@ -163,4 +224,27 @@ fn a_green_check_on_another_head_cannot_settle_the_pull_request() {
     )
     .unwrap();
     assert_eq!(answer, Gate::Pending);
+}
+
+#[test]
+fn a_failed_required_commit_status_supplies_its_evidence() {
+    use serde_json::json;
+
+    let status = json!({"id":17,"context":"ci-gate","state":"failure"});
+    let mut evidence = Vec::new();
+    let answer = gates_with_checks(
+        |_, field| {
+            Ok(if field.is_some() {
+                vec![]
+            } else {
+                vec![status.clone()]
+            })
+        },
+        &"1".repeat(40),
+        &[("ci-gate".into(), None)],
+        |row| evidence.push(row.clone()),
+    )
+    .unwrap();
+    assert_eq!(answer, Gate::Red("ci-gate".into()));
+    assert_eq!(evidence, [status]);
 }

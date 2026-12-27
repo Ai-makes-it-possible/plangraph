@@ -573,7 +573,7 @@ fn forge(home: &Path, args: &[&str]) -> Value {
     }
     if joined.contains("check-runs") {
         return json!({"check_runs":[{"head_sha":prior()["head"]["sha"],"name":"ci-gate",
-            "id":53,"check_suite":{"id":11},"app":{"id":1},"status":"completed","conclusion":"success"}]});
+            "id":53,"check_suite":{"id":11},"app":{"id":1,"slug":"github-actions"},"status":"completed","conclusion":"success"}]});
     }
     if joined.contains("event=pull_request&") {
         return json!({"workflow_runs":[{"id":19,"run_attempt":2,"head_sha":prior()["head"]["sha"],
