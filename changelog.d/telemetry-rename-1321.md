@@ -1,0 +1,1 @@
+Telemetry setup resolves the checkout origin through the forge and records former repository names for the next collector tick. When a forge lookup fails, setup reports the reason, preserves the repository setting, and fills independent settings so release installation can continue.

@@ -122,13 +122,21 @@ pub(super) fn repository_name(response: &Value, slug: &str) -> Result<(), Failur
     }
 }
 
-/// Confirm a redirect using the same repository identity field as the associations query.
-pub(crate) fn redirect(gh: &Path, old: &str, new: &str) -> bool {
+/// Resolve the name the forge reports, using the same validation as association queries.
+pub(crate) fn resolve_repository(gh: &Path, slug: &str) -> Result<String, &'static str> {
     let deadline = Instant::now() + Duration::from_secs(5);
-    query(gh, old, &[], deadline).is_ok_and(|response| {
-        matches!(repository_name(&response, old), Err(Failure::Renamed(name))
-            if same_repository(&name, new))
-    })
+    let response = query(gh, slug, &[], deadline).map_err(|failure| failure.name())?;
+    match repository_name(&response, slug) {
+        Ok(()) => Ok(slug.to_owned()),
+        Err(Failure::Renamed(name)) => Ok(name),
+        Err(failure) => Err(failure.name()),
+    }
+}
+
+/// Confirm a redirect between two distinct names.
+pub(crate) fn redirect(gh: &Path, old: &str, new: &str) -> bool {
+    !same_repository(old, new)
+        && resolve_repository(gh, old).is_ok_and(|name| same_repository(&name, new))
 }
 
 /// Reserve a bounded share per batch so a slow batch leaves time for its neighbors.

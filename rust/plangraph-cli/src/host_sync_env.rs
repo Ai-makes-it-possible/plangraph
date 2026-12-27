@@ -127,7 +127,7 @@ fn install_throughput(home: &Path, env_file: &Path) -> io::Result<()> {
         return add_missing(env_file, RUNS, &runs);
     }
     let repo = home.join("code/plangraph");
-    let repo_id = telemetry::origin(&repo)?;
+    let repo_id = telemetry::initial_repository(&repo)?;
     let mut contents = assignment("PLANGRAPH_THROUGHPUT_REPO", Path::new(&repo_id))?;
     contents.push_str(&format!(
         "PLANGRAPH_THROUGHPUT_PROJECT={}\n",

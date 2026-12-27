@@ -488,8 +488,8 @@ batches cold commit associations by repository and target branch. The
 generation shares the exact landing and CI results, including misses.
 Subsequent generations can reuse verified landing records. Forge batch time
 is included in `landing_warm` and `merged_pr_for`. [GitHub commit associations](https://docs.github.com/en/graphql/reference/commits)
-The same query also returns when each pull request was opened and marked ready for review. The
-throughput collector reads these for time to merge; keeper records do not store them.
+The same query returns when each pull request was opened and marked ready for review for the collector's time-to-merge calculation. Keeper records omit these times.
+Telemetry setup uses the same forge repository identity to resolve the checkout origin before repairing a rename.
 
 Each generation reads fleet receipts after warming the repositories. Every
 candidate uses the resulting coverage from the published index. Keeper
