@@ -328,6 +328,23 @@ fn placement_uses_release_contract_instead_of_commit_equality() {
     assert!(choice.observations["behind"].contains("behind by 16"));
     assert!(choice.inputs["behind"].contains("behind_main=16"));
 
+    let first_refused = super::release::MAX_COMMITS_BEHIND_MAIN + 1;
+    for checkout_lag in [false, true] {
+        let mut old = behind.clone();
+        if checkout_lag {
+            old["capabilities"]["checkout_behind_main"] = json!(first_refused);
+        } else {
+            old["release"]["behind_main"] = json!(first_refused);
+        }
+        request.hosts[0] = serde_json::from_value(old).unwrap();
+        let choice = decide(&request).unwrap();
+        assert!(choice.host.is_none());
+        assert!(choice.refusals[0]
+            .reason
+            .contains(&format!("behind main by {first_refused} commits")));
+    }
+    request.hosts[0] = serde_json::from_value(behind.clone()).unwrap();
+
     let mut current = behind.clone();
     current["host"] = json!("current");
     current["release"]["behind_main"] = json!(0);

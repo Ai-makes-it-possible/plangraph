@@ -511,7 +511,14 @@ reservation. Local native writer retries recover records without a process ID af
 headroom, measured load per core, and work-disk headroom. With no admitted
 candidate the choice has no host.
 
-Rust placement accepts commit lag when the installed launch protocol and run
+Managed spawns apply the local overflow memory and swap limits before
+considering the origin. When the live chooser finds no host, the launcher's
+existing capacity and disk-cleanup queues still apply. A matching request can
+reuse an open run. After that run settles, the next request takes a new
+reservation attempt. On an uncertain remote dispatch, the target reports the
+attempt's run or fences an attempt that never entered its launcher.
+
+Rust placement accepts up to 16 commits of checkout or installed-release lag when the installed launch protocol and run
 and placement record schemas meet the caller's requirements. It logs
 `behind by N` and prefers the current release at equal resource headroom.
 A version mismatch identifies the protocol or schema in the refusal. A failed
@@ -519,17 +526,8 @@ or interrupted activation refuses placement, as does an install older than
 24 hours when it is behind main or its lag is unknown. Readiness still requires
 the host's other capabilities. An unreadable host leaves other candidates usable.
 
-The keeper's `host-ready.timer` starts 30 seconds after boot and 60 seconds
-after the previous sweep ends. After every readiness sweep, including one
-that exits 1 for an unready host,
-`pg-spawnd place --refresh` publishes `placement/readings.json` plus
-`implement-live.json`, `review.json` and `research.json` in `placement-shadow/`. Systemd
-reports the readiness exit status. Inventory-only hosts are outside the
-placement sweep.
-`placement.readings` raises an urgent finding after ten minutes without a
-fresh sweep or three unknown readings in a row for a host. It warns about
-incomplete measurements among a start's eligible candidates and reports the
-last day's admissions by host.
+The [fleet placement sweep](fleet-series.md#live-placement-sweep) describes
+the refresh timer, published readings and stale-reading alerts.
 
 See the [post-merge verification](fleet-sync.md#post-merge-verification) for
 timer installation and writer and review placement checks.

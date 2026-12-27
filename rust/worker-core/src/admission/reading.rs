@@ -140,6 +140,11 @@ impl HostReading {
         now: u64,
     ) -> Result<u64, String> {
         let behind = self.behind_main().unwrap_or(0);
+        if behind > super::release::MAX_COMMITS_BEHIND_MAIN {
+            return Err(format!(
+                "behind main by {behind} commits exceeds the placement limit"
+            ));
+        }
         if let Some(release) = &self.release {
             release.require(wanted, now)?;
             return Ok(release.behind_main.unwrap_or(behind));

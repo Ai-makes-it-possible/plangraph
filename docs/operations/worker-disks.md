@@ -255,3 +255,5 @@ exits separately.
 The same pidfd signalling ends a session that the caller itself started: the
 agent inventory's measurement sends KILL to every process of its own session,
 in whatever process group of it, before the inventory is printed.
+
+Disk pressure reports `invalid work mount` for a symlink or invalid mount path.

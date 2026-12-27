@@ -211,6 +211,9 @@ case "$previous" in
   --host-id) exec cat "$FIXTURE_FLEET/$last.json" ;;
 esac
 case "$last" in
+  run-*)
+    if [ -f "$FIXTURE_FLEET/refuse-start" ]; then printf '%s\n' '["worker","Absent"]'; fi
+    ;;
   'mktemp -d')
     if [ "$previous" = worker ] && [ -f "$FIXTURE_FLEET/fail-staging" ]; then exit 1; fi
     printf '%s\n' /fixture/staging ;;

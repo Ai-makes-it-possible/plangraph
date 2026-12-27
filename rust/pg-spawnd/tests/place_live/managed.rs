@@ -5,7 +5,7 @@ use std::process::Output;
 #[test]
 #[cfg(target_os = "linux")]
 fn managed_local_spawn_forwards_the_reservation_to_its_supervisor() {
-    let (fleet, repo) = local_fleet();
+    let (fleet, repo) = local_fleet(&[]);
     let root = fleet.root.path();
     pg_worker_core::executable_test_support::write_executable(
         root.join("pg-spawnd"),
@@ -46,24 +46,39 @@ exec "$FIXTURE_FLEET/real-spawnd" "$@"
     let record: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(record["status"], "completed", "{record}");
     assert!(record["supervisor_pid"].as_u64().is_some(), "{record}");
-    let replay = command.output().unwrap();
-    assert!(replay.status.success(), "{replay:?}");
-    let replay: Value = serde_json::from_slice(&replay.stdout).unwrap();
-    assert_eq!(replay["run_id"], record["run_id"]);
+    let mut previous = record.clone();
+    for status in ["completed", "failed", "cancelled"] {
+        let run = root
+            .join("runs")
+            .join(previous["run_id"].as_str().unwrap())
+            .join("record.json");
+        let mut stored: Value = serde_json::from_slice(&fs::read(&run).unwrap()).unwrap();
+        stored["status"] = json!(status);
+        fs::write(&run, stored.to_string()).unwrap();
+        let next = command.output().unwrap();
+        assert!(next.status.success(), "{next:?}");
+        let next: Value = serde_json::from_slice(&next.stdout).unwrap();
+        assert_eq!(next["status"], "completed", "{next}");
+        assert_ne!(next["run_id"], previous["run_id"]);
+        assert_ne!(
+            next["placement"]["reservation_attempt"],
+            previous["placement"]["reservation_attempt"]
+        );
+        previous = next;
+    }
     assert_eq!(
         fs::read_to_string(root.join("starts")).unwrap(),
-        "started\n"
+        "started\n".repeat(4)
     );
     let reservations: Value =
         serde_json::from_slice(&fs::read(root.join("admission-ledger.json")).unwrap()).unwrap();
-    assert_eq!(reservations.as_object().unwrap().len(), 1, "{reservations}");
-    let id = record["placement"]["reservation_id"].as_str().unwrap();
+    let id = previous["placement"]["reservation_id"].as_str().unwrap();
     assert_eq!(reservations[id]["reservation"]["host"], "origin");
 }
 
 #[cfg(target_os = "linux")]
-fn local_fleet() -> (Fleet, std::path::PathBuf) {
-    let fleet = Fleet::new(&[]);
+pub(super) fn local_fleet(hosts: &[&str]) -> (Fleet, std::path::PathBuf) {
+    let fleet = Fleet::new(hosts);
     let root = fleet.root.path();
     let repo = root.join("checkout");
     fs::create_dir(&repo).unwrap();
@@ -151,7 +166,7 @@ with patch.object(cli, "live_runner", return_value=True), \
 #[cfg(target_os = "linux")]
 fn managed_forwarded_writer_rechecks_live_cpu_after_every_queue_wake() {
     use std::{io::Write, process::Stdio};
-    let (fleet, repo) = local_fleet();
+    let (fleet, repo) = local_fleet(&[]);
     let root = fleet.root.path();
     let high = root.join("origin.json");
     let mut reading: Value = serde_json::from_slice(&fs::read(&high).unwrap()).unwrap();
@@ -215,7 +230,7 @@ def legacy(*args, **kwargs):
 async def start(service, card, options):
     with (root / "starts").open("a") as marker:
         print(wakes, file=marker)
-    record = dict(run_id="run-started", role="implement", status="completed", exit_code=0)
+    record = dict(run_id="run-started", role="implement", status="completed", exit_code=0, placement=options["_placement"])
     service._save(record)
     return record
 
@@ -269,16 +284,10 @@ pub(super) fn check_retry_and_settlement(
     );
 }
 
-/// Identify the same dispatch without requiring the child's registry discovery environment.
 #[cfg(target_os = "linux")]
-fn admit(fleet: &Fleet, registry: &Path, pid: &str) -> Value {
-    let request = json!(["check", "origin", "origin excluded", {"worker":null},
-        null, false, {"title":"fixture check"}, null]);
-    admit_request(fleet, registry, pid, &request)
-}
-
+/// Invoke the managed admission protocol with the supplied card and evidence.
 #[cfg(target_os = "linux")]
-fn admit_request(fleet: &Fleet, registry: &Path, pid: &str, request: &Value) -> Value {
+pub(super) fn admit_request(fleet: &Fleet, registry: &Path, pid: &str, request: &Value) -> Value {
     use std::{io::Write, process::Stdio};
     let mut child = fleet
         .command(&["place", "--live", "--managed"])
@@ -301,166 +310,5 @@ fn admit_request(fleet: &Fleet, registry: &Path, pid: &str, request: &Value) -> 
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-#[cfg(target_os = "linux")]
-fn update(fleet: &Fleet, operation: &str, pid: &str, id: &str) -> Output {
-    fleet
-        .command(&["place", "--live", "--managed"])
-        .arg(fleet.root.path())
-        .args([operation, pid, id])
-        .output()
-        .unwrap()
-}
-
-#[cfg(target_os = "linux")]
-fn verify_native_non_start(status: &str) {
-    let (fleet, _) = local_fleet();
-    let root = fleet.root.path();
-    let registry = root.join("config/plangraph/hosts.json");
-    let request = json!(["implement", "origin", null, {}, null, false, {"title":"native"}, null]);
-    let mut old = Command::new("sleep").arg("30").spawn().unwrap();
-    let old_pid = old.id().to_string();
-    let new_pid = std::process::id().to_string();
-    let first = admit_request(&fleet, &registry, &old_pid, &request);
-    let id = first["reservation_id"]
-        .as_str()
-        .unwrap_or_else(|| panic!("{first}"));
-    let armed = update(&fleet, "arm", &old_pid, id);
-    assert!(armed.status.success(), "{armed:?}");
-    let stranger = update(&fleet, "arm", &new_pid, id);
-    assert!(!stranger.status.success(), "{stranger:?}");
-
-    let run = root.join("runs/run-native");
-    fs::create_dir_all(&run).unwrap();
-    let record_path = run.join("record.json");
-    let record = json!({"run_id":"run-native", "role":"implement", "run_kind":"native-codex",
-        "status":status, "placement":{"reservation_id":id,
-            "reservation_attempt":first["reservation_attempt"]}});
-    fs::write(&record_path, record.to_string()).unwrap();
-    let while_owned = admit_request(&fleet, &registry, &new_pid, &request);
-    let settled = (status == "failed").then(|| update(&fleet, "settle", &old_pid, id));
-    old.kill().unwrap();
-    old.wait().unwrap();
-    if let Some(settled) = settled {
-        assert!(settled.status.success(), "{settled:?}");
-    }
-    assert!(
-        while_owned["receipt"]["reason"]
-            .as_str()
-            .is_some_and(|reason| reason.contains("dispatch ownership")),
-        "{while_owned}"
-    );
-
-    let retry = admit_request(&fleet, &registry, &new_pid, &request);
-    assert_eq!(retry["reservation_id"], id, "{retry}");
-    assert_ne!(retry["reservation_attempt"], first["reservation_attempt"]);
-    let duplicate = admit_request(&fleet, &registry, &new_pid, &request);
-    assert!(duplicate["receipt"]["reason"]
-        .as_str()
-        .unwrap()
-        .contains("dispatch ownership"));
-    let reservations: Value =
-        serde_json::from_slice(&fs::read(root.join("admission-ledger.json")).unwrap()).unwrap();
-    assert_eq!(reservations.as_object().unwrap().len(), 1, "{reservations}");
-
-    let armed = update(&fleet, "arm", &new_pid, id);
-    assert!(armed.status.success(), "{armed:?}");
-    let stale_request = run.join("native-request.json");
-    fs::write(
-        &stale_request,
-        json!({"record":record,"record_path":record_path,"card":{}}).to_string(),
-    )
-    .unwrap();
-    let late_child = fleet
-        .command(&["native-writer"])
-        .arg(stale_request)
-        .output()
-        .unwrap();
-    assert!(!late_child.status.success(), "{late_child:?}");
-    assert!(
-        String::from_utf8_lossy(&late_child.stderr)
-            .contains("managed native dispatch ownership changed"),
-        "{late_child:?}"
-    );
-}
-
-#[test]
-#[cfg(target_os = "linux")]
-fn managed_releases_a_failed_native_creation_without_a_pid() {
-    verify_native_non_start("failed");
-}
-
-#[test]
-#[cfg(target_os = "linux")]
-fn managed_reclaims_a_native_run_saved_before_its_owner_died() {
-    verify_native_non_start("running");
-}
-
-/// Recover a pre-dispatch crash and reconcile a failed, PID-less check after dispatch.
-#[test]
-#[cfg(target_os = "linux")]
-fn managed_reclaims_dead_owners_and_replays_failed_checks() {
-    let fleet = Fleet::new(&["worker"]);
-    let root = fleet.root.path();
-    let registry = root.join("named-registry.json");
-    fs::rename(root.join("config/plangraph/hosts.json"), &registry).unwrap();
-    fleet.host("worker", 0.0, 0, 0, Some(80 << 30));
-    let probe = root.join("worker.json");
-    let mut reading: Value = serde_json::from_slice(&fs::read(&probe).unwrap()).unwrap();
-    reading["writer_places"] = json!(8);
-    reading["writers_running"] = json!(0);
-    fs::write(probe, reading.to_string()).unwrap();
-
-    let mut prior = Command::new("sleep").arg("60").spawn().unwrap();
-    let prior_pid = prior.id().to_string();
-    let current_pid = std::process::id().to_string();
-    let first = admit(&fleet, &registry, &prior_pid);
-    let id = first["reservation_id"]
-        .as_str()
-        .unwrap_or_else(|| panic!("{first}"));
-    let marker = root.join("placement/managed").join(format!("{id}.json"));
-    let pending: Value = serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
-    assert_eq!(pending["owner"]["pid"], prior.id());
-    assert!(pending["owner"]["start"].as_u64().is_some());
-    assert!(admit(&fleet, &registry, &current_pid)["receipt"]["reason"]
-        .as_str()
-        .unwrap()
-        .contains("dispatch ownership"));
-    prior.kill().unwrap();
-    prior.wait().unwrap();
-
-    let mut replacement = Command::new("sleep").arg("60").spawn().unwrap();
-    let replacement_pid = replacement.id().to_string();
-    let takeover = admit(&fleet, &registry, &replacement_pid);
-    assert_eq!(takeover["reservation_id"], id, "{takeover}");
-    let armed = fleet
-        .command(&["place", "--live", "--managed"])
-        .arg(root)
-        .args(["arm", &replacement_pid, id])
-        .output()
-        .unwrap();
-    assert!(armed.status.success(), "{armed:?}");
-    replacement.kill().unwrap();
-    replacement.wait().unwrap();
-    let uncertain = admit(&fleet, &registry, &current_pid);
-    assert!(uncertain["receipt"]["reason"]
-        .as_str()
-        .unwrap()
-        .contains("dispatch ownership"));
-
-    let run = root.join("runs/run-check");
-    fs::create_dir_all(&run).unwrap();
-    fs::write(
-        run.join("record.json"),
-        json!({"run_id":"run-check", "role":"check",
-        "run_kind":"check", "status":"failed", "placement":{"reservation_id":id,
-            "reservation_attempt":takeover["reservation_attempt"]}})
-        .to_string(),
-    )
-    .unwrap();
-    let replay = admit(&fleet, &registry, &current_pid);
-    assert_eq!(replay["receipt"]["run_id"], "run-check", "{replay}");
-    assert_eq!(replay["receipt"]["status"], "failed", "{replay}");
-    assert_eq!(replay["receipt"]["_placement_replay"], true);
-    let saved: Value = serde_json::from_slice(&fs::read(marker).unwrap()).unwrap();
-    assert_eq!(saved["run_id"], "run-check");
-}
+#[path = "managed_lifecycle.rs"]
+mod lifecycle;

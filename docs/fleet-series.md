@@ -27,3 +27,20 @@ DNS names and former names like the feeder. Legacy records without a host belong
 to the local inventory. The writer count uses the native admission cap's record
 rule. Unreadable records close writer placement and identify the affected record
 while the physical probe and counts from readable records remain available.
+
+The local collector reuses the minute snapshot and derives swap-in pressure from two fresh counter readings. An unavailable or stale reading cannot supply a rate.
+
+## Live placement sweep
+
+The keeper's `host-ready.timer` starts 30 seconds after boot and 60 seconds
+after the previous sweep ends. After every readiness sweep, including one
+that exits 1 for an unready host, `pg-spawnd place --refresh` publishes
+`placement/readings.json` plus `implement-live.json`, `review.json` and
+`research.json` in `placement-shadow/`. Systemd reports the readiness exit
+status. The same stop hook also resamples on explicit unit stops. The sweep
+excludes inventory-only hosts.
+
+`placement.readings` raises an urgent finding after ten minutes without a
+fresh sweep or three unknown readings in a row for a host. It warns about
+incomplete measurements among a start's eligible candidates and reports the
+last day's admissions by host.

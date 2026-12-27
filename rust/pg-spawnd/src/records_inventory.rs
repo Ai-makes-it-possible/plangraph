@@ -11,7 +11,7 @@ pub(crate) fn run_record_paths(state: &Path) -> impl Iterator<Item = std::path::
 }
 
 /// List run record paths while preserving directory and per-entry read errors.
-fn ownership_paths(
+pub(crate) fn ownership_paths(
     state: &Path,
 ) -> std::io::Result<impl Iterator<Item = std::io::Result<std::path::PathBuf>>> {
     let entries = match std::fs::read_dir(state.join("runs")) {

@@ -11,6 +11,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+// Bound both the checkout and the installed release to the recent B5 compatibility window.
+pub(super) const MAX_COMMITS_BEHIND_MAIN: u64 = 16;
 const MAX_BEHIND_INSTALL_AGE: u64 = 24 * 60 * 60;
 const ACTIVATION_FAILURE: &str = "placement-release-activation-failed.json";
 const DIRECT_ACTIVATION: &str = "placement-release-activation-pending";

@@ -232,7 +232,7 @@ fn state() -> Result<PathBuf, String> {
 }
 
 /// Resolve the local run inventory consistently for local and SSH probes.
-fn run_state(registry: &HostRegistry) -> Result<PathBuf, String> {
+pub(super) fn run_state(registry: &HostRegistry) -> Result<PathBuf, String> {
     let local = registry.self_host();
     match std::env::var_os("PLANGRAPH_SPAWN_STATE") {
         Some(path) if !path.is_empty() => Ok(path.into()),

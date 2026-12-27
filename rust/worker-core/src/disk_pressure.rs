@@ -19,7 +19,13 @@ pub const RULE: &str = "disk-build-pressure";
 /// Check that a configured work path belongs to a live, non-root mount.
 #[cfg(target_os = "linux")]
 pub fn validate_work_mount(path: &Path) -> io::Result<()> {
-    work_mount(path).map(drop)
+    work_mount(path).map(drop).map_err(|error| {
+        if error.kind() == io::ErrorKind::InvalidInput {
+            io::Error::new(error.kind(), "invalid work mount")
+        } else {
+            error
+        }
+    })
 }
 
 /// Resolve the configured path against the kernel's mount inventory.

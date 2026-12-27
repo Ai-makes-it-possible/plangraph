@@ -127,6 +127,9 @@ fn decisions(root: &Path) -> Vec<Value> {
 mod evidence;
 #[path = "place_live/managed.rs"]
 mod managed;
+#[cfg(target_os = "linux")]
+#[path = "place_live/managed_policy.rs"]
+mod managed_policy;
 #[path = "common/spawnd_env.rs"]
 mod spawnd_env;
 #[path = "../../test_support/python.rs"]
@@ -348,4 +351,24 @@ fn place_live_and_refresh_apply_coordinator_holds() {
             );
         }
     }
+}
+
+/// At equal resource headroom choose the next enabled host in the supplied order.
+#[test]
+fn ordered_live_fallback_refuses_when_every_probe_fails() {
+    let fleet = Fleet::new(&["missing", "second", "alphabetical"]);
+    for host in ["second", "alphabetical"] {
+        fleet.host(host, 0.0, 0, 0, Some(80 << 30));
+    }
+    let hosts = "missing,second,alphabetical";
+    let admitted = choice(&mut fleet.place("session", hosts, "run-ordered"));
+    assert_eq!(admitted["host"], "second", "{admitted}");
+
+    for host in ["second", "alphabetical"] {
+        fs::remove_file(fleet.root.path().join(format!("{host}.json"))).unwrap();
+    }
+    // Live admission refuses with the probes' evidence when none answers.
+    let refused = choice(&mut fleet.place("session", hosts, "run-unreachable"));
+    assert!(refused["host"].is_null(), "{refused}");
+    assert_eq!(refused["refusals"].as_array().unwrap().len(), 3);
 }

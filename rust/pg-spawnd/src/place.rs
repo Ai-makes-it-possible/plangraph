@@ -22,6 +22,9 @@ const ROUTE_LOG_BYTES: u64 = 4 * 1024 * 1024;
 /// With `--log FILE` the decision and its inputs are appended as one JSON line.
 pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
     match args {
+        [flag, rest @ ..] if flag == "--managed-target" => {
+            return managed::target::execute(rest, out)
+        }
         [flag] if flag == "--refresh" => return live::refresh(out),
         [flag, mode, rest @ ..] if flag == "--live" && mode == "--managed" => {
             return managed::execute(rest, out);

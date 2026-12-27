@@ -21,7 +21,7 @@ Run `plangraph feed placement-report --hours 24` on a feeder host to read its
 event journal. Each host's count includes admitted runs in the chosen window.
 Each run includes the observed placement candidates, including refusal, rank,
 load per core, free memory in MiB, free bytes on the build mount, and occupied
-writer places. `behind_main` records release or checkout lag when measured.
+writer places. `behind_main` records release or checkout lag when measured. Placement refuses lag above the compatibility window documented in [host tools](host-tools.md).
 A legacy start can lack placement evidence. The report skips
 malformed journal lines and returns their count in `skipped_lines`. Starts and
 candidates recorded under a former computer name share the count and placement history of its

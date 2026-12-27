@@ -191,7 +191,15 @@ impl Readings<'_> {
                 .map(|(candidate, sample)| self.reading(candidate, sample, class))
                 .collect(),
             reservations: Vec::new(),
-            policy: Policy::default(),
+            policy: Policy {
+                tie_order: self
+                    .fleet
+                    .candidates
+                    .iter()
+                    .map(|entry| entry.host.id.clone())
+                    .collect(),
+                ..Policy::default()
+            },
             last_host: None,
             cpu_closed_hosts: BTreeSet::new(),
             completed_runs: Vec::new(),

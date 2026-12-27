@@ -12,3 +12,6 @@
 - Preserve direct activation evidence and journaled telemetry setup across host releases. Verify that an expanded native writer resume uses its saved brief and commits against the admitted roster.
 - Resolve host-run work directories from the destination's own profile and show when the site fallback is used. Measure work and Cargo folders on their containing mounts and refuse paths backed only by the system root.
 - Hold the destination Cargo target through all commands of a host-run. Report the competing commit and start time while waiting, refuse after a bounded wait, and release the hold when the run ends or disconnects.
+- Preserve local overflow health limits and capacity queues through live admission. Recover lost dispatch replies by attempt and start fresh after a run ends.
+- Bound compatible release and checkout lag, retain the disk-pressure refusal message, and list the placement limits in settings.
+- Check live native writer places and keep the controller as the last resort. Apply build-review disk and worker requirements to dry runs and starts. Preserve the card and reviewed head on early placement refusals.
