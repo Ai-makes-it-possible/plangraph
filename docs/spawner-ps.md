@@ -87,7 +87,9 @@ owner's `pick.json` and admission receipts to settle a lost launch response.
 A terminal row with an end time and no supervisor start can identify an
 unstarted dispatch. The next pick authorization records that run's ID in
 `previous_unstarted_run`. The pick receipt binds the batch-step configuration
-and a digest of the selected Keeper inputs. The retry verifies those inputs
+and a digest of the selected Keeper inputs. For forwarded picks, admission
+resolves the placed ref to the pinned batch commit in the receiving checkout.
+The retry verifies the saved Keeper inputs
 after the claim was returned using a digest that excludes claim state.
 
 Before a configured RSS replacement, the daemon checks local ownership records

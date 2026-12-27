@@ -199,7 +199,16 @@ pub fn render(text: &str) -> Result<Cow<'_, str>, String> {
 /// Render a versioned batch input in the prompt transport. Plain briefs pass through. `checkout`
 /// is the writer's real checkout, where the live gate path list is read.
 pub fn render_in<'a>(text: &'a str, checkout: &Path) -> Result<Cow<'a, str>, String> {
-    render_input(text, checkout).map(|(brief, _)| brief)
+    render_for_run(text, checkout, None)
+}
+
+/// Render the admitted input with the run owner's status path when it supplies one.
+pub fn render_for_run<'a>(
+    text: &'a str,
+    checkout: &Path,
+    status: Option<&Path>,
+) -> Result<Cow<'a, str>, String> {
+    render_with_metadata(text, checkout, status).map(|(brief, _)| brief)
 }
 
 /// Launch metadata from the typed input, independently of rendered item prose.
@@ -214,14 +223,26 @@ pub(crate) fn render_input<'a>(
     text: &'a str,
     checkout: &Path,
 ) -> Result<(Cow<'a, str>, Option<BatchMetadata>), String> {
+    render_with_metadata(text, checkout, None)
+}
+
+/// Apply host-specific run values at render time and retain the typed launch metadata.
+fn render_with_metadata<'a>(
+    text: &'a str,
+    checkout: &Path,
+    status: Option<&Path>,
+) -> Result<(Cow<'a, str>, Option<BatchMetadata>), String> {
     let Some(parsed) = parse(text) else {
         return Ok((Cow::Borrowed(text), None));
     };
     let BatchInput {
         items,
-        run,
+        mut run,
         lane_override,
     } = parsed?;
+    if let Some(status) = status {
+        run.status_file = status.to_str().ok_or("status path is not UTF-8")?.into();
+    }
     check_items(&items)?;
     let lane_override = lane_override.map(|reason| reason.trim().to_owned());
     if lane_override

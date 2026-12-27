@@ -293,9 +293,12 @@ The command uses the spec write set when present and otherwise uses the Keeper i
 Groups below five appear under `unbatched` and invalid metadata appears under `skipped`.
 The command makes no claims or launches and runs while the feeder is off.
 
-Spawn checks explicit writer batch cards (cards with `item_keys`) before placement. A card
-whose `batch_steps` match the stored trial pick requires exactly one item, even when related
-items are ready. Other batch cards require five to twenty items. A card with one to four items
+Spawn checks explicit writer batch cards (cards with `item_keys`) before placement. A trial
+pick requires exactly one item, even when related items are ready. The sending computer compares
+the carried pick with its stored dispatch authorization. On the marked receiving computer,
+admission checks the carried `chain_pick`, `pick_digest`, roster and `batch_steps` together.
+The transferred base ref must resolve in the receiving checkout to the pinned batch commit.
+Other batch cards require five to twenty items. A card with one to four items
 can carry `batch_reason: "fix-round: <reason>"` for an earlier run or
 `batch_reason: "no-related-ready-item"` when no related item is ready. The second exception
 checks Keeper directly using the batch members' key areas and write sets.
@@ -374,7 +377,8 @@ dispatch that never reaches the spawner gives back its hourly place before the
 pick returns to waiting. A repeat completes an interrupted withdrawal. The
 spawner receives the named batch and owns placement and
 claims. Its native batch card uses the absolute provider paths from
-`PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`.
+`PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`. These paths
+identify installed executables on the computer that runs the batch.
 
 Repeat the same command if the launch reply is lost. The feeder checks the
 run-owner lifecycle pages for the pick's admission across the fleet. Once a

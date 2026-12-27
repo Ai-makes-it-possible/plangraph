@@ -39,7 +39,8 @@ for rollback. Its Git and Keeper calls share the registration deadline. The laun
 Named feeder picks travel on the card as `chain_pick` and `pick_digest`. The
 placed launcher uses the new run ID when it writes `chain/pick.json` before
 publishing the run. A replay must match the original pick and its start
-authorization.
+authorization. The supplied brief stays bound to the pick digest. When the
+runner renders the writer's instructions, it uses the run owner's status file.
 The first receipt includes the session recipient and wait command. Its branches,
 paths and commit identities remain exact while credentials are masked.
 The `lane-admit` verb receives registration in a `launch` object and returns a

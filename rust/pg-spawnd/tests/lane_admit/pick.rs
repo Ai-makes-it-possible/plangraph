@@ -179,6 +179,37 @@ impl Placed {
     }
 }
 
+/// Resolve the transferred ref in the writer checkout before claiming its pinned commit.
+#[test]
+fn placement_ref_must_resolve_to_the_picked_base() {
+    let launch = Placed::new();
+    let pin = launch.card["base_ref"].as_str().unwrap();
+    let placement = "refs/heads/plangraph-placement/fixture";
+    let mut card = launch.card.clone();
+    card["base_ref"] = json!(placement);
+    let error = launch.register(RUN, &card).unwrap_err();
+    assert!(error.contains("cannot resolve pick base ref"), "{error}");
+    assert!(git_test_support::command(launch.repo.path())
+        .args(["commit", "--allow-empty", "-qm", "another commit"])
+        .status()
+        .unwrap()
+        .success());
+    let point_at = |commit| {
+        assert!(git_test_support::command(launch.repo.path())
+            .args(["update-ref", placement, commit])
+            .status()
+            .unwrap()
+            .success());
+    };
+    point_at("HEAD");
+    let error = launch.register(RUN, &card).unwrap_err();
+    assert!(error.contains("resolves to a different commit"), "{error}");
+    assert!(!launch.state.path().join("claims").exists());
+    point_at(pin);
+    let response = launch.register(RUN, &card).unwrap();
+    assert_eq!(response["registration"][1], true);
+}
+
 /// The first owner lifecycle row already carries the launcher's pick and original item revision.
 #[test]
 fn registration_publishes_the_pick_on_its_owner() {

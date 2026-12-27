@@ -1,9 +1,10 @@
 //! Stable feeder pick identity and placed-run authorization.
 
 use super::{nonblank, validate, Item, Pick, Receipt};
+use crate::run::scrub::resolve_commit_sha;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::io;
+use std::{io, path::Path};
 
 impl Pick {
     /// Fingerprint the Keeper inputs to selection and the brief across claim and return.
@@ -94,7 +95,6 @@ impl Receipt<Pick> {
             || card["item_keys"] != json!([item.key])
             || steps["batch_key"] != *batch
             || steps["repo"] != self.common.repository
-            || steps["base"] != card["base_ref"]
         {
             return Err("pick roster or repository differs from the launch card".into());
         }
@@ -104,6 +104,14 @@ impl Receipt<Pick> {
             .is_none_or(|(actual, expected)| actual != expected)
         {
             return Err("pick batch steps differ from the saved pick".into());
+        }
+        let base = steps["base"].as_str().ok_or("missing pick batch base")?;
+        let reference = card["base_ref"].as_str().ok_or("missing pick base ref")?;
+        let repo = card["repo"].as_str().ok_or("missing pick checkout")?;
+        let resolved = resolve_commit_sha(Path::new(repo), reference)
+            .ok_or("cannot resolve pick base ref in the launch checkout")?;
+        if resolved != base {
+            return Err("pick base ref resolves to a different commit".into());
         }
         Ok(())
     }

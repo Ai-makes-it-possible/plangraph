@@ -133,6 +133,7 @@ impl Host {
         })
     }
 
+    /// Render the admitted brief against this checkout and bind named picks to the owner's report.
     pub(super) fn configure(&mut self, request: &Value) -> Result<(), String> {
         crate::card_sandbox::refuse(&request["card"])?;
         super::check_push_ref(&request["card"])?;
@@ -141,10 +142,15 @@ impl Host {
             self.merge_other = Some(other.into());
         }
         self.configure_lab(&request["card"])?;
-        self.brief = pg_spawnd::batch_writer_brief::render_in(
+        // The pick binds the original brief. The local path belongs in the rendered instructions.
+        let status = request["card"]["chain_pick"]
+            .is_object()
+            .then(|| self.writer_artifact_paths(&Value::Null).0);
+        self.brief = pg_spawnd::batch_writer_brief::render_for_run(
             request["prompt"].as_str().ok_or("prompt missing")?,
             // A fresh launch renders before its worktree exists: the host repository is the checkout.
             &self.repo,
+            status.as_deref(),
         )?
         .into_owned();
         if let Some(files) = request["card"]["files"].as_array() {
