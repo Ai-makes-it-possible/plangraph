@@ -11,12 +11,11 @@ native-spawner implement runs with an item identity.
 Native Codex lane admission derives the writer roster from the launch card and
 brief. If both lack an item, it refuses the launch even when the spawning process
 has `PLANGRAPH_SPAWN_ITEM` set.
-Placed batches record each item's revision from the live Keeper snapshot's
+A placed batch that takes its own claim records its revision from the live Keeper snapshot's
 `updated_at` after verifying the claimant, epoch and lease in that snapshot.
-Each batch admission records which epochs the launcher acquired. Rollback
-before the first saved batch step preserves caller epochs, even if the
-supervisor saved a PID. Admission reserves time to return acquired epochs
-before its caller's deadline.
+The admission records the epochs the launcher acquired and reserves time to return
+them before its caller's deadline. Cards with `claim_epochs` use the existing lane guard
+and retain responsibility for their leases.
 
 The first batch launch defaults to `round_cause: initial` and holds the ledger
 while it runs. Numbered fixes start at 1 and share one sequence across causes.
@@ -204,7 +203,7 @@ request that curl ends before it has read its header counts as unanswered as wel
 - A refused `writer-resume` leaves the run's `cwd` as it was.
 - `plangraph claim-heartbeat` renews claims that have a live run
   ([claim heartbeat](keeper-operations.md#claim-heartbeat)).
-- A service with the Keeper spawner role reads the live handoff. Batch claims that the launcher takes itself require an l1 or worker login.
+- Batch claims that the launcher takes itself require an l1 or worker login.
 Local admission and round-progress fixtures use an explicit local-only policy.
 The lane-admission CLI and MCP fixtures use isolated checkouts with a pinned
 `origin/main`, as does the return-plan test that checks admission before and

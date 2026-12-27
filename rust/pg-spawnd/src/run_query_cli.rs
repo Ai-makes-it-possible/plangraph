@@ -292,7 +292,7 @@ fn batch_card(card: &str) -> bool {
     } else {
         serde_json::from_str::<Value>(card).ok()
     };
-    parsed.is_some_and(|card| card["batch_steps"].is_object())
+    parsed.as_ref().is_some_and(crate::lane_admit::claims_at_launch)
 }
 
 /// Submit once with the compatibility adapter and wait on the admitted Rust run view.

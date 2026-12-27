@@ -1,4 +1,4 @@
-use super::super::claim_watch::{maintain, KEEPER_CLAIM_ENDED};
+use super::super::claim_watch::maintain;
 use super::*;
 use pg_worker_core::{
     executable_test_support::write_private_executable, git_test_support, run::record::run_dir,
@@ -19,7 +19,6 @@ fn fixture(test: &str) -> Option<PathBuf> {
     let root = tempfile::tempdir().unwrap();
     let path = root.path();
     fs::write(path.join("token"), "fixture-token").unwrap();
-    fs::write(path.join("login"), "fixture-holder").unwrap();
     write_private_executable(
         path.join("curl"),
         r#"#!/bin/sh
@@ -39,14 +38,10 @@ esac
 cd "$PG_LAUNCH_CLAIM_FIXTURE" || exit 99
 printf '%s\n' "$1" >> calls
 case "$1" in
-    whoami) printf '{"name":"%s"}' "$(cat login)";;
+    whoami) printf '%s' '{"name":"fixture-holder"}';;
     show) cat item;;
     claim-batch)
-        if [ "$(cat login)" = fixture-holder ]; then
-            printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}'
-        else
-            printf '%s' '{"error":"forbidden"}'; exit 2
-        fi;;
+        printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}';;
     heartbeat-batch) printf '%s' '{"error":"forbidden"}'; exit 2;;
     release) printf '{}';;
     *) exit 99;;
@@ -67,6 +62,7 @@ esac
         .env("PG_URL", "http://127.0.0.1")
         .env("PG_TOKEN_FILE", path.join("token"))
         .env_remove(crate::adapter::BATCH_ADAPTER_UNTIL)
+        .env_remove("PLANGRAPH_BUILD_MOUNTS")
         .output()
         .unwrap();
     assert!(
@@ -98,7 +94,7 @@ fn card(repo: &Path) -> Value {
         .output()
         .unwrap();
     let base = std::str::from_utf8(&output.stdout).unwrap().trim();
-    json!({"repo":repo, "push_ref":"refs/heads/lane/fixture", "claim_epochs":{"demo:ONE":7},
+    json!({"repo":repo, "push_ref":"refs/heads/lane/fixture",
         "batch_steps":{"repo":"example/repo","base":base,"origin":ORIGIN}})
 }
 
@@ -106,7 +102,7 @@ fn card(repo: &Path) -> Value {
 fn register(state: &Path, card: &Value, prompt: &str, run: &str) -> Result<Value, String> {
     let request = json!({"card":card,"prompt":prompt,"launch":{"places":4,
         "record":{"run_id":run,"status":"running","run_kind":"native-codex","host":"fixture-worker",
-            "role":"implement","started":chrono::Utc::now().timestamp()}}});
+            "repo":card["repo"],"role":"implement","started":chrono::Utc::now().timestamp()}}});
     let mut response = Vec::new();
     crate::lane_admit::execute(
         &["--state".into(), state.to_str().unwrap().into()],
@@ -126,8 +122,17 @@ fn retry_without_batch_id_returns_the_registered_run() {
     let clone = git_test_support::main_checkout();
     let card = card(clone.path());
     item(&state, "fixture-holder", 7, LEASE);
+    fs::write(
+        state.join("item"),
+        json!({"work_exists":{"lanes":[]}}).to_string(),
+    )
+    .unwrap();
     let first = register(&state, &card, PROMPT, RUN).unwrap();
     assert_eq!(first[1], true);
+    let admission = chain_record::read::<Admission>(&state, RUN)
+        .unwrap()
+        .unwrap();
+    assert_eq!(admission.common.items[0].revision, "r1");
     let record = &first[0];
     assert_eq!(
         register(&state, &card, PROMPT, "run-retry").unwrap(),
@@ -158,8 +163,7 @@ fn abandoned_registration_is_closed_before_replacement() {
 
 fn abandoned(fixture: &Path, state: &Path, expired: bool) {
     let clone = git_test_support::main_checkout();
-    let mut card = card(clone.path());
-    card.as_object_mut().unwrap().remove("claim_epochs");
+    let card = card(clone.path());
     item(fixture, "fixture-holder", 7, LEASE);
     fs::write(
         fixture.join("item"),
@@ -184,6 +188,12 @@ fn abandoned(fixture: &Path, state: &Path, expired: bool) {
         false
     );
     drop(supervisor);
+    let error = register(state, &card, PROMPT, RUN).unwrap_err();
+    assert!(error.contains("run id already exists"), "{error}");
+    let mut refused = card.clone();
+    refused["batch_steps"]["origin"] = json!("https://github.com/example/other.git");
+    let error = register(state, &refused, PROMPT, "run-refused").unwrap_err();
+    assert!(error.contains("pinned base and lane"), "{error}");
     let next = register(state, &card, PROMPT, "run-retry").unwrap();
     assert_eq!(next[1], true);
     assert_eq!(next[0]["run_id"], "run-retry");
@@ -203,175 +213,44 @@ fn abandoned(fixture: &Path, state: &Path, expired: bool) {
     );
 }
 
-/// Refuse a mismatched handoff and admit a live handoff with a read-only serving login.
+/// Follow a supplied epoch through legacy startup, termination and a maintenance pass.
 #[test]
-fn spawner_login_admits_an_orchestrator_handoff() {
-    let Some(state) = fixture("spawner_login_admits_an_orchestrator_handoff") else {
+fn supplied_epoch_stays_outside_the_launch_claim_lifecycle() {
+    let Some(state) = fixture("supplied_epoch_stays_outside_the_launch_claim_lifecycle") else {
         return;
     };
     let clone = git_test_support::main_checkout();
     let mut card = card(clone.path());
-    fs::write(state.join("login"), "fixture-spawner").unwrap();
-    item(&state, "fixture-holder", 7, LEASE);
-    let error = register(&state, &card, PROMPT, RUN).unwrap_err();
-    assert!(
-        error.contains("demo:ONE") && error.contains("holder"),
-        "{error}"
-    );
-    card["claimant"] = json!("someone-else");
-    let error = register(&state, &card, PROMPT, RUN).unwrap_err();
-    assert!(
-        error.contains("demo:ONE") && error.contains("holder"),
-        "{error}"
-    );
-    card["claimant"] = json!("fixture-holder");
-    card["claim_epochs"] = json!({"demo:TWO":7});
-    let error = register(&state, &card, PROMPT, RUN).unwrap_err();
-    assert!(
-        error.contains("demo:ONE") && error.contains("epoch"),
-        "{error}"
-    );
     card["claim_epochs"] = json!({"demo:ONE":7});
-    for (holder, epoch, lease, reason) in [
-        ("someone-else", 7, LEASE, "holder"),
-        ("fixture-holder", 8, LEASE, "epoch"),
-        ("fixture-holder", 7, "2000-01-01T00:00:00Z", "lease"),
-    ] {
-        item(&state, "fixture-holder", 7, LEASE);
-        let mut row: Value =
-            serde_json::from_slice(&fs::read(state.join("item")).unwrap()).unwrap();
-        row["claimed_by"] = json!(holder);
-        row["epoch"] = json!(epoch);
-        row["lease_until"] = json!(lease);
-        fs::write(state.join("snapshot"), json!({"items":[row]}).to_string()).unwrap();
-        let error = register(&state, &card, PROMPT, RUN).unwrap_err();
-        assert!(
-            error.contains("demo:ONE") && error.contains(reason),
-            "{error}"
-        );
-    }
     item(&state, "fixture-holder", 7, LEASE);
-    let record = register(&state, &card, PROMPT, RUN).unwrap();
-    assert_eq!(record[1], true);
-    let admission = chain_record::read::<Admission>(&state, RUN)
+    let registration = register(&state, &card, PROMPT, RUN).unwrap();
+    assert_eq!(registration[1], true);
+    let run = run_dir(&state, RUN).unwrap();
+    let request = run.join("native-request.json");
+    let saved = pg_spawnd::record_file::read_json(&request).unwrap();
+    assert_eq!(saved["card"]["claim_epochs"], card["claim_epochs"]);
+    assert!(saved["card"].get("admission_run_id").is_none());
+    let path = run.join("record.json");
+    let maintenance = || {
+        maintain(&state, RUN, &path, chrono::Utc::now(), |_| {
+            panic!("a supplied epoch is outside launch claim maintenance")
+        })
+        .unwrap();
+    };
+    maintenance();
+    crate::native_writer_host::execute(vec![request.to_str().unwrap().to_owned()]).unwrap();
+    let record = pg_spawnd::record_file::read_json(&path).unwrap();
+    assert!(
+        record["reason"].as_str().unwrap().contains("disk_low"),
+        "{record}"
+    );
+    assert!(record["ended"].is_number(), "{record}");
+    assert!(record["batch_steps_file"].is_null());
+    maintenance();
+    assert!(chain_record::read::<Admission>(&state, RUN)
         .unwrap()
-        .unwrap();
-    assert_eq!(admission.detail.computer, "fixture-worker");
-    assert_eq!(admission.detail.claimant, "fixture-holder");
-    assert_eq!(admission.detail.launch_claimed, Some(Default::default()));
-    let record_path = run_dir(&state, RUN).unwrap().join("record.json");
-    let make_service = |_: &Receipt<Admission>| {
-        let mut service = services(
-            "example/repo".into(),
-            RUN,
-            admission.detail.base_commit.clone(),
-            RUN,
-            state.clone(),
-        );
-        service.claim_path = record_path.with_file_name("chain").join("admission.json");
-        service
-    };
-    make_service(&admission)
-        .claim(&["demo:ONE".into()])
-        .unwrap();
-    let watch = || maintain(&state, RUN, &record_path, chrono::Utc::now(), make_service);
-    watch().unwrap();
-    fs::remove_file(state.join("item")).unwrap();
-    watch().unwrap_err();
-    let receipt = || {
-        chain_record::read::<Admission>(&state, RUN)
-            .unwrap()
-            .unwrap()
-    };
-    assert_eq!(receipt().common.state, "admitted");
-    item(&state, "fixture-holder", 7, LEASE);
-    let mut ended: Value = serde_json::from_slice(&fs::read(state.join("item")).unwrap()).unwrap();
-    ended["state"] = json!("open");
-    fs::write(state.join("item"), ended.to_string()).unwrap();
-    watch().unwrap();
-    assert_eq!(receipt().common.reason.as_deref(), Some(KEEPER_CLAIM_ENDED));
-    watch().unwrap();
-    let mut stopped = record[0].clone();
-    stopped["status"] = json!("failed");
-    stopped["ended"] = json!(chrono::Utc::now().timestamp());
-    stopped["reason"] = json!(KEEPER_CLAIM_ENDED);
-    pg_worker_core::run::lifecycle::publish(&state, &record_path, &stopped).unwrap();
-
-    item(&state, "fixture-holder", 7, LEASE);
-    let another = register(&state, &card, PROMPT, "run-retry").unwrap();
-    let mut abandoned = another[0].clone();
-    let another_path = run_dir(&state, "run-retry").unwrap().join("record.json");
-    abandoned["registration_deadline"] = json!(0);
-    pg_worker_core::run::lifecycle::publish(&state, &another_path, &abandoned).unwrap();
-    let last = register(&state, &card, PROMPT, "run-last").unwrap();
-    assert_eq!(last[1], true);
-    let mut failure = last[0].clone();
-    failure["status"] = json!("failed");
-    failure["reason"] = json!("fixture launch failed");
-    let mut response = Vec::new();
-    crate::lane_admit::execute(
-        &["--state".into(), state.to_str().unwrap().into()],
-        json!({"launch":{"abort":failure}}).to_string().as_bytes(),
-        &mut response,
-    )
-    .unwrap();
-    assert_eq!(
-        chain_record::read::<Admission>(&state, "run-last")
-            .unwrap()
-            .unwrap()
-            .common
-            .state,
-        "released"
-    );
-    let calls = fs::read_to_string(state.join("calls")).unwrap();
-    assert!(
-        calls.lines().all(|call| matches!(call, "whoami" | "show")),
-        "{calls}"
-    );
-    fs::write(state.join("verified"), []).unwrap();
-}
-
-/// A daemon with a different login reads even epochs originally acquired by the writer's CLI.
-#[test]
-fn spawner_watches_a_cli_claim_read_only() {
-    let Some(state) = fixture("spawner_watches_a_cli_claim_read_only") else {
-        return;
-    };
-    let clone = git_test_support::main_checkout();
-    let mut card = card(clone.path());
-    card.as_object_mut().unwrap().remove("claim_epochs");
-    item(&state, "fixture-holder", 7, LEASE);
-    let live = fs::read(state.join("item")).unwrap();
-    fs::write(
-        state.join("item"),
-        json!({"work_exists":{"lanes":[]}}).to_string(),
-    )
-    .unwrap();
-    let record = register(&state, &card, PROMPT, RUN).unwrap();
-    fs::write(state.join("item"), live).unwrap();
-    fs::write(state.join("login"), "fixture-spawner").unwrap();
-    fs::write(state.join("calls"), []).unwrap();
-    let path = run_dir(&state, RUN).unwrap().join("record.json");
-    let make_service = |row: &Receipt<Admission>| {
-        services(
-            "example/repo".into(),
-            RUN,
-            row.detail.base_commit.clone(),
-            RUN,
-            state.clone(),
-        )
-    };
-    maintain(&state, RUN, &path, chrono::Utc::now(), make_service).unwrap();
-    let mut failed = record[0].clone();
-    failed["status"] = json!("failed");
-    pg_worker_core::run::lifecycle::publish(&state, &path, &failed).unwrap();
-    maintain(&state, RUN, &path, chrono::Utc::now(), make_service).unwrap();
-    let calls = fs::read_to_string(state.join("calls")).unwrap();
-    assert!(calls.lines().any(|call| call == "show"), "{calls}");
-    assert!(
-        calls.lines().all(|call| matches!(call, "whoami" | "show")),
-        "{calls}"
-    );
+        .is_none());
+    assert_eq!(fs::read_to_string(state.join("calls")).unwrap(), "show\n");
     fs::write(state.join("verified"), []).unwrap();
 }
 

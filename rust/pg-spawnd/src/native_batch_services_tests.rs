@@ -16,6 +16,7 @@ fn fixture(path: &Path) -> Services {
         claim_path: path.join("claim.json"),
         ci: path.join("ci"),
         train: path.join("train"),
+        adoption: None,
     }
 }
 
@@ -71,17 +72,17 @@ fn native_batch_claim_replays_and_releases_only_acknowledged_epochs() {
     let items = vec!["demo:ONE".into(), "demo:TWO".into()];
     let request = Services::new_claim_request();
     assert!(services
-        .request_claim(&items, &request, deadline)
+        .request_claim(&items, &request, Some(deadline))
         .unwrap_err()
         .contains("unknown"));
     assert!(!dir.path().join("released").exists());
-    let refused = services.request_claim(&items, &request, deadline).unwrap();
+    let refused = services.request_claim(&items, &request, Some(deadline)).unwrap();
     assert!(matches!(refused.refusal, Some(ClaimRefusal::Denied(_))));
     for grant in refused.grants {
         services.release(&grant, Some(deadline)).unwrap();
     }
     let granted = services
-        .request_claim(&items, &Services::new_claim_request(), deadline)
+        .request_claim(&items, &Services::new_claim_request(), Some(deadline))
         .unwrap();
     assert!(granted.refusal.is_none());
     let grants = granted.grants;
@@ -113,7 +114,7 @@ fn batch_claim_collision_identifies_the_holder_without_a_run_receipt() {
         .request_claim(
             &["demo:ONE".into()],
             &Services::new_claim_request(),
-            deadline,
+            Some(deadline),
         )
         .unwrap();
     assert!(answer.grants.is_empty());
@@ -138,7 +139,7 @@ fn refused_release_falls_back_to_the_keeper_show_verb_without_flags() {
     // The epoch already advanced, so `release` refuses; `show` must confirm the release
     // without the `--live` flag the keeper CLI does not have.
     let answer = services
-        .request_claim(&items, &Services::new_claim_request(), deadline)
+        .request_claim(&items, &Services::new_claim_request(), Some(deadline))
         .unwrap();
     assert!(answer.refusal.is_some());
     assert_eq!(answer.grants[0].epoch, 17);

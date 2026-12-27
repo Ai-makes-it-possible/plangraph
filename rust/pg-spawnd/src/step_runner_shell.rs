@@ -1,10 +1,6 @@
-//! The deterministic steps that are plain commands: worktree, fast checks and push. The
-//! steps that need an agent or a service are supplied by `Composite`'s `rest`.
+//! The deterministic steps that are plain commands: worktree, fast checks and publication.
 
-use crate::step_runner::StepActions;
-use pg_worker_core::batch_steps::{
-    CiClass, Claim, FastChecks, Fix, Push, Review, TrainJoin, Worktree, Write,
-};
+use pg_worker_core::batch_steps::{FastChecks, Push, Worktree};
 use std::path::{Path, PathBuf};
 
 /// Runs one command in a directory; `Ok` is its stdout, `Err` its failure text.
@@ -148,11 +144,6 @@ impl<R: CommandRunner> ShellSteps<R> {
         })
     }
 
-    /// Push the accepted head as a fast-forward and return the draft pull request of the branch.
-    pub fn push(&mut self, head: &str, stamp: &str) -> Result<Push, String> {
-        self.push_checked(head, stamp, || Ok(()))
-    }
-
     /// Recheck the caller's publication authority at each remote write.
     pub fn push_checked(
         &mut self,
@@ -232,46 +223,4 @@ pub fn draft_pr(
         .trim()
         .parse()
         .map_err(|_| "no pull request number in forge response".into())
-}
-
-/// The deterministic shell steps plus an implementation of everything else.
-pub struct Composite<R: CommandRunner, A: StepActions> {
-    pub shell: ShellSteps<R>,
-    pub rest: A,
-}
-
-impl<R: CommandRunner, A: StepActions> StepActions for Composite<R, A> {
-    fn claim(&mut self, items: &[String]) -> Result<Claim, String> {
-        self.rest.claim(items)
-    }
-    fn worktree(&mut self, _claim: &str, base: &str) -> Result<Worktree, String> {
-        self.shell.worktree(base)
-    }
-    fn write(&mut self, worktree: &str, brief: &str) -> Result<Write, String> {
-        self.rest.write(worktree, brief)
-    }
-    fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String> {
-        self.shell.fast_checks(head)
-    }
-    fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String> {
-        self.rest.review(head, stamp)
-    }
-    fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String> {
-        self.rest.fix(head, session, review)
-    }
-    fn push(&mut self, head: &str, stamp: &str, _review: &str) -> Result<Push, String> {
-        self.shell.push(head, stamp)
-    }
-    fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String> {
-        self.rest.ci_class(head, pr)
-    }
-    fn train_join(
-        &mut self,
-        head: &str,
-        pr: u64,
-        run: u64,
-        attempt: u32,
-    ) -> Result<TrainJoin, String> {
-        self.rest.train_join(head, pr, run, attempt)
-    }
 }

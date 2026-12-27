@@ -314,44 +314,14 @@ impl<T: Transport> Adapters<'_, T> {
         if deadlines().is_some_and(|d| Instant::now() >= d.launch) {
             return Err(io::Error::from(io::ErrorKind::TimedOut));
         }
-        let principal = if claims.is_empty() {
-            None
-        } else {
-            let cap = batch_call_deadline();
-            let end = deadlines().map_or(cap, |d| cap.min(d.launch));
-            let login = self.keeper.claimant().unwrap_or(&self.keeper);
-            Some(
-                login
-                    .call_before("whoami?fmt=json", None, Some(end))
-                    .map_err(|error| {
-                        if error == DEADLINE {
-                            io::ErrorKind::TimedOut.into()
-                        } else {
-                            io::Error::other(error)
-                        }
-                    })?,
-            )
-        };
-        let claimant = principal
-            .as_ref()
-            .map(|row| {
-                row["name"]
-                    .as_str()
-                    .filter(|name| !name.trim().is_empty())
-                    .ok_or_else(|| io::Error::other("Keeper claimant has no authenticated name"))
-            })
-            .transpose()?;
         let dir = tempfile::Builder::new()
             .prefix("launch-")
             .tempdir_in(&self.state)
             .map_err(|_| io::Error::other("cannot create launch directory"))?;
         let card_path = dir.path().join("card.json");
         let prompt_path = dir.path().join("brief.md");
-        fs::write(
-            &card_path,
-            launch::launch_card(card, claims, claimant).to_string(),
-        )
-        .map_err(|_| io::Error::other("cannot write card"))?;
+        fs::write(&card_path, launch::launch_card(card, claims).to_string())
+            .map_err(|_| io::Error::other("cannot write card"))?;
         fs::write(&prompt_path, brief).map_err(|_| io::Error::other("cannot write brief"))?;
         let mut cmd = python(self.env, &self.repo);
         pin_local(&mut cmd, dir.path())?;

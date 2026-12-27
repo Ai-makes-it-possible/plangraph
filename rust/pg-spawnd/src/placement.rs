@@ -349,10 +349,8 @@ fn spawn_adapter(state: &Path, args: &Args, flags: Vec<String>) -> Result<Value,
         })
         .transpose()?
         .unwrap_or(0.0);
-    let launch_budget = crate::lane_admit::spawn_adapter_budget(
-        args.get("card")
-            .is_some_and(|card| card["batch_steps"].is_object()),
-    );
+    let launch_budget =
+        crate::lane_admit::spawn_adapter_budget(crate::lane_admit::claims_at_launch(&args["card"]));
     Duration::try_from_secs_f64(launch_budget.as_secs_f64() + wait)
         .map_err(|_| parameter("wait_seconds exceeds the supported adapter duration"))?;
     argv.extend(["--".into(), prompt.into()]);

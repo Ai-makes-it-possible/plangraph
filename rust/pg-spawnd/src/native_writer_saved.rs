@@ -31,11 +31,8 @@ impl Host {
         Ok(())
     }
 
-    /// Commit staged, tracked and new work for the one admitted item.
+    /// Save pending work under one item, or accept work that is already committed.
     pub(super) fn save_writer_changes(&self, items: &[String]) -> Result<(), String> {
-        let [item] = items else {
-            return Err("saving writer changes requires exactly one item".into());
-        };
         if self
             .git(&["status", "--porcelain", "--untracked-files=all"])?
             .is_empty()
@@ -52,6 +49,9 @@ impl Host {
         {
             return Ok(());
         }
+        let [item] = items else {
+            return Err("saving writer changes requires exactly one item".into());
+        };
         pg_worker_core::writer_hooks::require(
             &self.cwd,
             &pg_worker_core::writer_hooks::host_registry(),
@@ -210,6 +210,8 @@ exec '{}' "$@"
             "writer edit\n"
         );
         host.save_writer_changes(&items).unwrap();
+        host.save_writer_changes(&["demo:ONE".into(), "demo:TWO".into()])
+            .unwrap();
         let message = host.git(&["log", "-1", "--format=%B"]).unwrap();
         assert!(message.contains("Plan-Item: demo:ONE"), "{message}");
         assert!(

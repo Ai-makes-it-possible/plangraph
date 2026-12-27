@@ -525,7 +525,7 @@ case "$arg" in
             printf '%s\n' "$key" >> "$FIXTURE_REPO/first-step"
             exit 93
         fi
-        printf '{"key":"%s","state":"claimed","epoch":7,"claimed_by":"fixture-claimant","lease_until":"2099-01-01T00:00:00Z","work_exists":{"lanes":[]}}' "$key";;
+        printf '%s' '{"work_exists":{"lanes":[]}}';;
     *) exit 92;;
 esac
 "#,
@@ -534,8 +534,8 @@ esac
         root.join("bin/pg"),
         r#"#!/bin/sh
 case "$1" in
-    whoami) printf '%s' '{"name":"fixture-spawner"}';;
-    claim-batch|heartbeat-batch) printf '%s' '{"error":"forbidden"}'; exit 2;;
+    whoami) printf '%s' '{"name":"fixture-claimant"}';;
+    claim-batch) printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}';;
     *) exit 92;;
 esac
 "#,
@@ -543,8 +543,6 @@ esac
     let mut request: Value = serde_json::from_slice(&fs::read(fixture.request()).unwrap()).unwrap();
     request["card"]["repo"] = json!(repo);
     request["card"]["item_keys"] = json!(["demo:ONE"]);
-    request["card"]["claim_epochs"] = json!({"demo:ONE":7});
-    request["card"]["claimant"] = json!("fixture-claimant");
     request["record"]["run_id"] = json!("run-explicit");
     request["launch"] = json!({
         "record": request["record"], "places": 1, "cargo_build": request["cargo_build"]

@@ -8,8 +8,6 @@ use crate::{
 use pg_worker_core::test_postgres::{
     local_status_before, request_bit, request_repo, Requirements, Status, UNAVAILABLE,
 };
-#[cfg(all(test, target_os = "linux"))]
-pub(crate) use registration::START_FAILED;
 use serde_json::Value;
 use std::{
     io::{Read, Write},
@@ -25,6 +23,11 @@ const DIRECT_LIMIT: Duration = Duration::from_secs(60);
 /// checkout verification and cleanup calls. This budget covers the adapter as a whole.
 pub(crate) fn spawn_adapter_budget(batch: bool) -> Duration {
     Duration::from_secs(if batch { 2400 } else { 380 })
+}
+
+/// Only a batch card without supplied epochs asks the placed launcher to claim.
+pub(crate) fn claims_at_launch(card: &Value) -> bool {
+    cfg!(target_os = "linux") && card["batch_steps"].is_object() && card.get("claim_epochs").is_none()
 }
 
 /// The batch's work cutoff leaves time to return acquired epochs before the hard limit.
@@ -126,9 +129,10 @@ fn admit_card(
     args: &Args,
     deadline: AdmissionDeadline,
     admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] claim_at_launch: bool,
 ) -> Result<Args, String> {
     #[cfg(target_os = "linux")]
-    if args["card"]["batch_steps"].is_object() {
+    if claim_at_launch {
         return crate::native_writer_host::admit_batch_launch_claim(state, args, deadline, admit);
     }
     admit(state, args, deadline.work).map_err(admission_message)

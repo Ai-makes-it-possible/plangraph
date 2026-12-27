@@ -37,6 +37,17 @@ pub(super) fn isolate_keeper_fixture() -> bool {
 #[test]
 /// The worktree action can resume an admitted reservation whose push was already accepted.
 fn worktree_action_reuses_a_reserved_checkout_after_restart() {
+    exercise_worktree_reservation(false);
+}
+
+/// A claim lost during the forge lookup stops the initial branch and receipt push.
+#[test]
+fn claim_loss_during_initial_reservation_prevents_push() {
+    exercise_worktree_reservation(true);
+}
+
+/// Start an absent reservation or resume the recorded reservation in the same run fixture.
+fn exercise_worktree_reservation(lose_claim: bool) {
     use pg_worker_core::{
         fast_check_stamp,
         run::chain_record::{self, Admission, Common, Item, Receipt},
@@ -88,18 +99,25 @@ fn worktree_action_reuses_a_reserved_checkout_after_restart() {
             reason: None,
         },
         detail: Admission {
-            launch_claimed: Default::default(),
+            launch_claimed: Some(ITEMS.map(str::to_owned).into()),
             implicit_launch: None,
             claimant: "fixture".into(),
             epochs: ITEMS.map(|key| (key.into(), 7)).into(),
             computer: "fixture".into(),
             branch: branch.into(),
             base_commit: base.clone(),
-            reserved_head: Some(base.clone()),
+            reserved_head: (!lose_claim).then(|| base.clone()),
         },
     };
     chain_record::write(root.path(), &receipt).unwrap();
-    write_private_executable(tools.join("curl"), "#!/bin/sh\nprintf '%s\\n' '{\"key\":\"demo:ONE\",\"state\":\"claimed\",\"claimed_by\":\"fixture\",\"epoch\":7,\"lease_until\":\"2099-01-01T00:00:00Z\"}'\n");
+    write_private_executable(
+        tools.join("curl"),
+        r#"#!/bin/sh
+lease=2099-01-01T00:00:00Z
+test ! -e "${0%/*}/claim-ended" || lease=2000-01-01T00:00:00Z
+printf '{"key":"demo:ONE","state":"claimed","claimed_by":"fixture","epoch":7,"lease_until":"%s"}\n' "$lease"
+"#,
+    );
     fast_check_stamp::publish(
         &worktree,
         &base,
@@ -110,15 +128,25 @@ fn worktree_action_reuses_a_reserved_checkout_after_restart() {
         }],
     )
     .unwrap();
-    fast_check_stamp::reserve_lane(
-        &worktree,
-        &base,
-        branch,
-        Some(&base),
-        || unreachable!(),
-        |args| pg_worker_core::git::git(&worktree, args).map_err(|error| error.to_string()),
-    )
-    .unwrap();
+    if lose_claim {
+        write_private_executable(
+            tools.join("git"),
+            r#"#!/bin/sh
+if [ "$1" = ls-remote ]; then touch "${0%/*}/claim-ended"; fi
+PATH=/usr/bin:/bin exec git "$@"
+"#,
+        );
+    } else {
+        fast_check_stamp::reserve_lane(
+            &worktree,
+            &base,
+            branch,
+            Some(&base),
+            || unreachable!(),
+            |args| pg_worker_core::git::git(&worktree, args).map_err(|error| error.to_string()),
+        )
+        .unwrap();
+    }
     let args = args(
         &run,
         &repo,
@@ -126,17 +154,28 @@ fn worktree_action_reuses_a_reserved_checkout_after_restart() {
         &tools.join("pg"),
         &base,
     );
-    let host = Host::from_request(&request(), &record, run.join("record.json")).unwrap();
+    let mut host = host(root.path(), &run, &repo, &tools);
+    host.cwd = worktree.clone();
     let mut actions = Actions::new(host, record, services, &args, "lane/fixture".into());
     let claim = actions.claim(&args.items).unwrap();
-    assert_eq!(
-        actions
-            .worktree_with_disk(&claim.claim, &base, |_| Ok(DiskSample::fixture(64)))
-            .unwrap()
-            .worktree,
-        worktree.to_str().unwrap()
-    );
+    let outcome = actions.worktree_with_disk(&claim.claim, &base, |_| Ok(DiskSample::fixture(64)));
     let remote = root.path().join("origin.git");
+    if lose_claim {
+        let error = outcome.unwrap_err();
+        assert!(error.contains("lease is missing or expired"), "{error}");
+        assert!(tools.join("claim-ended").is_file());
+        assert!(git(
+            &remote,
+            &[
+                "for-each-ref",
+                branch,
+                &fast_check_stamp::receipt_ref_for(branch)
+            ]
+        )
+        .is_empty());
+        return;
+    }
+    assert_eq!(outcome.unwrap().worktree, worktree.to_str().unwrap());
     let forged_head = git(
         &remote,
         &["rev-parse", &fast_check_stamp::receipt_ref_for(branch)],
