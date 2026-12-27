@@ -1131,6 +1131,12 @@ value_sha256 = "d4e7bc835228280603777ad087de8a9abc4a98d742dbba33168c5f6f280fbdcd
 why = "systemd instance names, no mail address"
 
 [[scrub.allow_value]]
+path = "rust/plangraph-cli/src/host_sync_release/live_sightings.rs"
+rule = "email"
+value_sha256 = "ec8d8f247cc616335e626610d69ed4c7243a36ee0ff4c550a5d439c2a8aaa3b1"
+why = "systemd instance name, no mail address"
+
+[[scrub.allow_value]]
 path = "tests/omniroute/test_registry.py"
 rule = "high-entropy"
 value_sha256 = "f074cb0d4e71387ea25446c0aa7339d7423767780327e170eeb6916dd2fd8084"
