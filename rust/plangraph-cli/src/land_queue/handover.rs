@@ -54,81 +54,168 @@ pub(super) struct Named {
     receipt: Receipt<Landing>,
     picked: bool,
     prior: Option<Receipt<LandingQueue>>,
+    read_error: Option<String>,
 }
 
 fn run_state(ctx: &Ctx<'_>) -> PathBuf {
     ctx.home.join(".local/state/plangraph")
 }
 
-pub(super) fn read(ctx: &Ctx<'_>) -> Result<Handovers, String> {
+pub(super) fn read(
+    ctx: &Ctx<'_>,
+    gh: &mut dyn Github,
+    unread: &mut Vec<String>,
+    failures: &mut Vec<Value>,
+) -> Result<Handovers, String> {
     let state = run_state(ctx);
     let mut rows = Handovers::new();
+    let mut by_pr = BTreeMap::<u64, Vec<Named>>::new();
     let paths = match fs::read_dir(state.join("runs")) {
         Ok(paths) => paths,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(rows),
         Err(error) => return Err(error.to_string()),
     };
     for path in paths {
-        let path = path.map_err(|error| error.to_string())?.path();
-        if !path
-            .join("chain/landing.json")
-            .try_exists()
-            .map_err(|error| error.to_string())?
-        {
-            continue;
-        }
-        let run = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or("invalid handover run directory")?;
-        let record = pg_worker_core::run::record_file::read_json(&path.join("record.json"))
-            .map_err(|_| format!("handover {run} has no readable writer record"))?;
-        if record["run_id"] != run || record["role"] != "implement" {
-            return Err(format!("handover {run} does not belong to the writer"));
-        }
-        let owner = chain_record::writer_owner(&record).map_err(|error| error.to_string())?;
-        let receipt = chain_record::read_bound::<Landing>(&state, run, owner)
-            .map_err(|error| format!("handover {run}: {error}"))?
-            .ok_or("handover disappeared while reading it")?;
-        if receipt.common.state != "handed over"
-            || !receipt.common.repository.eq_ignore_ascii_case(ctx.slug)
-        {
-            continue;
-        }
-        if record["final_head"] != receipt.detail.reviewed_head {
-            // A stale handover cannot control a newer head of the same writer.
-            continue;
-        }
-        let picked = if ctx.selection == Selection::Batches {
-            chain_record::read_bound::<Pick>(&state, run, owner)
-                .map_err(|error| error.to_string())?
-                .is_some_and(|pick| {
-                    pick.common.state == "picked"
-                        && !pick.detail.start_given_by.trim().is_empty()
-                        && pick.common.batch_id == receipt.common.batch_id
-                        && pick.common.repository == receipt.common.repository
-                        && pick.common.items == receipt.common.items
-                })
-        } else {
-            false
-        };
-        let prior = chain_record::read_bound::<LandingQueue>(&state, run, None)
-            .map_err(|error| error.to_string())?;
-        if rows
-            .insert(
-                receipt.detail.number,
-                Named {
-                    receipt,
-                    picked,
-                    prior,
-                },
-            )
-            .is_some()
-        {
-            return Err("multiple writer runs name the same pull request".into());
+        let result = path
+            .map_err(|error| error.to_string())
+            .and_then(|entry| read_run(ctx, &state, &entry.path()));
+        match result {
+            Ok(Some(named)) => by_pr
+                .entry(named.receipt.detail.number)
+                .or_default()
+                .push(named),
+            Ok(None) => {}
+            Err(error) => {
+                eprintln!(
+                    "land-queue: unreadable handover: {}",
+                    crate::pull_requests::public(&error, ctx.home)
+                );
+                unread.push("batch-handover".into());
+            }
         }
     }
+    for (number, mut handovers) in by_pr {
+        if handovers.len() > 1
+            && ctx.act
+            && ctx.unread.is_empty()
+            && (ctx.selection == Selection::Batches || ctx.selection.allows(number, "", &rows))
+        {
+            let pull = match handovers[0].git_hub_pull(ctx, gh) {
+                Ok(pull) => pull,
+                Err(error) => {
+                    failures.push(handovers[0].unreadable(ctx, &error, unread));
+                    continue;
+                }
+            };
+            handovers.sort_by(|a, b| {
+                let order = |named: &Named| {
+                    (
+                        pull["head"]["sha"] == named.head(),
+                        named.read_error.is_none(),
+                        named.picked,
+                        named.receipt.common.time,
+                    )
+                };
+                order(a).cmp(&order(b)).then_with(|| {
+                    a.receipt
+                        .common
+                        .writer_run_id
+                        .cmp(&b.receipt.common.writer_run_id)
+                })
+            });
+        } else {
+            handovers.sort_by_key(|named| named.receipt.common.time);
+        }
+        let winner = handovers
+            .pop()
+            .expect("nonempty handovers for a pull request");
+        for older in handovers {
+            if let Some(error) = &older.read_error {
+                let _ = older.unreadable(ctx, error, unread);
+                continue;
+            }
+            if ctx.act
+                && ctx.unread.is_empty()
+                && (match ctx.selection {
+                    Selection::Batches => older.picked,
+                    selection => selection.allows(number, older.head(), &rows),
+                })
+                && !older.prior.as_ref().is_some_and(|prior| {
+                    matches!(prior.common.state.as_str(), "merged" | "refused")
+                })
+            {
+                if let Err(error) = older.refused(ctx, "superseded") {
+                    let _ = older.unreadable(ctx, &error, unread);
+                }
+            }
+        }
+        rows.insert(number, winner);
+    }
     Ok(rows)
+}
+
+fn read_run(
+    ctx: &Ctx<'_>,
+    state: &std::path::Path,
+    path: &std::path::Path,
+) -> Result<Option<Named>, String> {
+    if !path
+        .join("chain/landing.json")
+        .try_exists()
+        .map_err(|error| error.to_string())?
+    {
+        return Ok(None);
+    }
+    let run = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("invalid handover run directory")?;
+    let record = pg_worker_core::run::record_file::read_json(&path.join("record.json"))
+        .map_err(|_| format!("handover {run} has no readable writer record"))?;
+    if record["run_id"] != run || record["role"] != "implement" {
+        return Err(format!("handover {run} does not belong to the writer"));
+    }
+    let owner = chain_record::writer_owner(&record).map_err(|error| error.to_string())?;
+    let receipt = chain_record::read_bound::<Landing>(state, run, owner)
+        .map_err(|error| format!("handover {run}: {error}"))?
+        .ok_or("handover disappeared while reading it")?;
+    if receipt.common.state != "handed over"
+        || !receipt.common.repository.eq_ignore_ascii_case(ctx.slug)
+    {
+        return Ok(None);
+    }
+    if record["final_head"] != receipt.detail.reviewed_head {
+        // A stale handover cannot control a newer head of the same writer.
+        return Ok(None);
+    }
+    let mut read_error = None;
+    let picked = if ctx.selection == Selection::Batches {
+        chain_record::read_bound::<Pick>(state, run, owner)
+            .unwrap_or_else(|error| {
+                read_error = Some(format!("handover {run} pick receipt: {error}"));
+                None
+            })
+            .is_some_and(|pick| {
+                pick.common.state == "picked"
+                    && !pick.detail.start_given_by.trim().is_empty()
+                    && pick.common.batch_id == receipt.common.batch_id
+                    && pick.common.repository == receipt.common.repository
+                    && pick.common.items == receipt.common.items
+            })
+    } else {
+        false
+    };
+    let prior =
+        chain_record::read_bound::<LandingQueue>(state, run, None).unwrap_or_else(|error| {
+            read_error = Some(format!("handover {run} queue receipt: {error}"));
+            None
+        });
+    Ok(Some(Named {
+        receipt,
+        picked,
+        prior,
+        read_error,
+    }))
 }
 
 impl Named {
@@ -153,7 +240,7 @@ impl Named {
         state: &str,
         reason: Option<&str>,
         mut detail: Landing,
-    ) -> Result<(), String> {
+    ) -> Result<DateTime<Utc>, String> {
         let mut common = self.receipt.common.clone();
         let previous = self.prior.as_ref();
         detail.since = previous
@@ -169,7 +256,7 @@ impl Named {
                 && row.common.reason.as_deref() == reason
                 && row.detail.landing == detail
         }) {
-            return Ok(());
+            return Ok(detail.since);
         }
         common.time = Self::now(ctx);
         common.state = state.into();
@@ -177,6 +264,7 @@ impl Named {
         common.attempt = previous
             .map_or(Some(1), |row| row.common.attempt.checked_add(1))
             .ok_or("landing queue attempt overflow")?;
+        let since = detail.since;
         chain_record::write(
             &run_state(ctx),
             &Receipt {
@@ -184,7 +272,8 @@ impl Named {
                 detail: LandingQueue { landing: detail },
             },
         )
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+        Ok(since)
     }
 
     fn row(&self, refusal: Option<&str>, queued: bool) -> Value {
@@ -192,9 +281,22 @@ impl Named {
             "queued":queued,"in_queue":queued,"refusals":refusal.into_iter().collect::<Vec<_>>()})
     }
 
+    fn unreadable(&self, ctx: &Ctx<'_>, error: &str, unread: &mut Vec<String>) -> Value {
+        unread.push(format!("handover-pr-{}", self.receipt.detail.number));
+        let mut row = self.row(Some("unreadable"), false);
+        row["detail"] = json!(crate::pull_requests::public(error, ctx.home));
+        row
+    }
+
     fn refused(&self, ctx: &Ctx<'_>, reason: &str) -> Result<Value, String> {
-        self.publish(ctx, "refused", Some(reason), self.receipt.detail.clone())?;
-        Ok(self.row(Some(reason), false))
+        self.refusal(ctx, reason, self.receipt.detail.clone())
+    }
+
+    fn refusal(&self, ctx: &Ctx<'_>, reason: &str, detail: Landing) -> Result<Value, String> {
+        let since = self.publish(ctx, "refused", Some(reason), detail)?;
+        let mut row = self.row(Some(reason), false);
+        row["refusal_since"][reason] = json!(since.timestamp());
+        Ok(row)
     }
 
     fn git_hub_pull(&self, ctx: &Ctx<'_>, gh: &mut dyn Github) -> Result<Value, String> {
@@ -232,15 +334,10 @@ impl Named {
                 .observe_group(number, self.head(), ctx.now, group)?;
         }
         self.publish(ctx, "queued", None, self.receipt.detail.clone())
+            .map(drop)
     }
 
-    fn merged(
-        &self,
-        ctx: &Ctx<'_>,
-        world: &mut World<'_>,
-        sources: &Sources,
-        pull: &Value,
-    ) -> Result<Value, String> {
+    fn merged(&self, ctx: &Ctx<'_>, world: &mut World<'_>, pull: &Value) -> Result<Value, String> {
         let mut detail = self.receipt.detail.clone();
         let merge = pull["merge_commit_sha"]
             .as_str()
@@ -248,12 +345,9 @@ impl Named {
         let at = pull["merged_at"]
             .as_str()
             .ok_or("merged pull request lacks its merge time")?;
-        let group = sources
-            .receipts
-            .merge_group(detail.number, self.head())
-            .unwrap_or(merge);
-        let run =
-            merge_run(world.gh, group)?.ok_or("merged pull request lacks its merge group run")?;
+        let run = merge_run(world.gh, merge)?
+            .filter(|run| run["status"] == "completed" && run["conclusion"] == "success")
+            .ok_or("merged pull request lacks a successful run for its merge commit")?;
         detail.merge_run_id = Some(format!("run-{}", run_id(&run)?));
         detail.merge_commit = Some(merge.into());
         detail.merge_time = Some(
@@ -294,7 +388,7 @@ impl Named {
             return self.refused(ctx, "base").map(Some);
         }
         if pull["merged"] == true {
-            return self.merged(ctx, world, sources, &pull).map(Some);
+            return self.merged(ctx, world, &pull).map(Some);
         }
         if pull["state"] == "closed" {
             return self.refused(ctx, "closed").map(Some);
@@ -306,35 +400,77 @@ impl Named {
             return Err("unreadable pull request draft state".into());
         }
         let number = self.receipt.detail.number;
-        if let Some(group) = sources.queue.get(&number).cloned() {
+        if let Some(entry) = sources.queue.get(&number) {
+            if entry.head != self.head() {
+                return Err("merge queue entry names another pull request head".into());
+            }
+            let group = entry.group.clone();
             self.queued(ctx, sources, group.as_deref())?;
             return Ok(Some(self.row(None, true)));
         }
-        if let Some(group) = sources.receipts.merge_group(number, self.head()) {
-            if let Some(run) = merge_run(world.gh, group)? {
-                if run["status"] == "completed" && run["conclusion"] == "failure" {
-                    let id = run_id(&run)?;
-                    let jobs = world.gh.pages(
-                        &format!("actions/runs/{id}/jobs?per_page=100"),
-                        Some("jobs"),
-                    )?;
-                    let tests = jobs
-                        .iter()
-                        .filter(|job| job["conclusion"] == "failure")
-                        .filter_map(|job| job["name"].as_str())
-                        .collect::<Vec<_>>();
-                    let mut detail = self.receipt.detail.clone();
-                    detail.merge_run_id = Some(format!("run-{id}"));
-                    self.publish(ctx, "refused", Some("merge-run-red"), detail)?;
-                    let mut row = self.row(Some("merge-run-red"), false);
-                    row["merge_run"] = json!(id);
-                    row["failed_tests"] = json!(tests);
-                    return Ok(Some(row));
-                }
+        let group_run = match sources.receipts.merge_group(number, self.head()) {
+            Some(group) => merge_run(world.gh, group)?,
+            None => match sources.receipts.sent_at(number, self.head()) {
+                Some(sent) => dropped_run(world.gh, number, self.head(), sent)?,
+                None => None,
+            },
+        };
+        if let Some(run) = group_run {
+            if run["status"] == "completed" && run["conclusion"] == "failure" {
+                let id = run_id(&run)?;
+                let jobs = world.gh.pages(
+                    &format!("actions/runs/{id}/jobs?per_page=100"),
+                    Some("jobs"),
+                )?;
+                let tests = jobs
+                    .iter()
+                    .filter(|job| job["conclusion"] == "failure")
+                    .filter_map(|job| job["name"].as_str())
+                    .collect::<Vec<_>>();
+                let mut detail = self.receipt.detail.clone();
+                detail.merge_run_id = Some(format!("run-{id}"));
+                let mut row = self.refusal(ctx, "merge-run-red", detail)?;
+                row["merge_run"] = json!(id);
+                row["failed_tests"] = json!(tests);
+                return Ok(Some(row));
             }
         }
         Ok(None)
     }
+}
+
+/// A group can be built and removed between ticks. Link its run to the enqueue and
+/// require the reviewed commit to be in that group before treating its result as evidence.
+fn dropped_run(
+    gh: &mut dyn Github,
+    number: u64,
+    head: &str,
+    sent: i64,
+) -> Result<Option<Value>, String> {
+    use crate::ci_watch::queue_runs::{created, merge_pull_number};
+    let sent_at = DateTime::<Utc>::from_timestamp(sent, 0).ok_or("invalid enqueue time")?;
+    let endpoint = format!(
+        "actions/runs?event=merge_group&created=%3E%3D{}&per_page=100",
+        sent_at.format("%Y-%m-%dT%H:%M:%SZ")
+    );
+    let mut runs = gh.pages(&endpoint, Some("workflow_runs"))?;
+    runs.sort_by_key(|run| std::cmp::Reverse((created(run), run["id"].as_u64())));
+    for run in runs.into_iter().filter(|run| {
+        run["event"] == "merge_group"
+            && run["path"] == super::pace::WORKFLOW
+            && merge_pull_number(run) == Some(number)
+            && created(run).is_some_and(|time| time >= sent)
+    }) {
+        let group = run["head_sha"]
+            .as_str()
+            .filter(|head| pg_worker_core::lane_delete::valid_sha(head))
+            .ok_or("invalid dropped merge group commit")?;
+        let relation = gh.value(&format!("compare/{head}...{group}"))?;
+        if relation["merge_base_commit"]["sha"] == head {
+            return Ok(Some(run));
+        }
+    }
+    Ok(None)
 }
 
 fn run_id(run: &Value) -> Result<u64, String> {
@@ -357,9 +493,17 @@ pub(super) fn observe(
     sources: &mut Sources,
     handed: &Handovers,
     rows: &mut Vec<Value>,
+    unread: &mut Vec<String>,
 ) -> BTreeSet<u64> {
-    let mut observed = BTreeSet::new();
+    let mut observed: BTreeSet<_> = rows.iter().filter_map(|row| row["pr"].as_u64()).collect();
     for (&number, handover) in handed {
+        if let Some(error) = &handover.read_error {
+            if ctx.act && (ctx.selection == Selection::Batches || handover.enabled(ctx, handed)) {
+                rows.push(handover.unreadable(ctx, error, unread));
+                observed.insert(number);
+            }
+            continue;
+        }
         if !handover.enabled(ctx, handed) {
             continue;
         }
@@ -367,11 +511,7 @@ pub(super) fn observe(
         let row = match answer {
             Ok(None) => continue,
             Ok(Some(row)) => row,
-            Err(error) => {
-                let mut row = handover.row(Some("unreadable"), false);
-                row["detail"] = json!(crate::pull_requests::public(&error, ctx.home));
-                row
-            }
+            Err(error) => handover.unreadable(ctx, &error, unread),
         };
         rows.push(row);
         observed.insert(number);
@@ -400,9 +540,8 @@ pub(super) fn read_back(
         return;
     }
     let queue = listing::merge_queue_heads(world.gh, ctx.slug);
-    if let Ok(queue) = &queue {
-        sources.queue.clone_from(queue);
-    } else {
+    let queue = queue.map(|queue| sources.queue = queue);
+    if queue.is_err() {
         unread.push("merge-queue-read-back".into());
     }
     for (row, handover) in named {
@@ -413,7 +552,7 @@ pub(super) fn read_back(
                     continue;
                 }
                 Ok(None) => {}
-                Err(error) => row["detail"] = json!(crate::pull_requests::public(&error, ctx.home)),
+                Err(error) => *row = handover.unreadable(ctx, &error, unread),
             },
             Err(error) => row["detail"] = json!(crate::pull_requests::public(error, ctx.home)),
         }

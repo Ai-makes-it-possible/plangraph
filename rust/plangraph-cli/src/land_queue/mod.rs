@@ -41,8 +41,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const USAGE: &str =
-    "usage: plangraph land-queue tick   (PG_LAND_QUEUE_MODE=act queues; else shadow)";
+const USAGE: &str = "usage: plangraph land-queue tick (to queue, set PG_LAND_QUEUE_MODE=act and PG_LAND_QUEUE_ACT_PR=<number|batches>; to stop obsolete runs, set PG_LAND_QUEUE_STOPS=act)";
 /// All GitHub reads of one tick share this limit.
 const READ_LIMIT: Duration = Duration::from_secs(120);
 
@@ -94,18 +93,21 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
         Err(error) => return Err(format!("tick lock: {}", error.kind())),
     };
     let (mut unread, mut pulls) = (ctx.unread.clone(), Vec::new());
-    let handed = handover::read(ctx).unwrap_or_else(|error| {
-        eprintln!(
-            "land-queue: unreadable batch handovers: {}",
-            public(&error, ctx.home)
-        );
-        unread.push("batch-handovers".into());
-        BTreeMap::new()
-    });
-    if unread.is_empty() {
+    let handed = match handover::read(ctx, world.gh, &mut unread, &mut pulls) {
+        Ok(handed) => Some(handed),
+        Err(error) => {
+            eprintln!(
+                "land-queue: unreadable batch handovers: {}",
+                public(&error, ctx.home)
+            );
+            unread.push("batch-handovers".into());
+            None
+        }
+    };
+    if let Some(handed) = handed.as_ref().filter(|_| ctx.unread.is_empty()) {
         match collect::sources(ctx, world) {
-            Ok(sources) => judge_all(ctx, world, sources, &handed, &mut unread, &mut pulls),
-            Err(failed) => unread = failed,
+            Ok(sources) => judge_all(ctx, world, sources, handed, &mut unread, &mut pulls),
+            Err(failed) => unread.extend(failed),
         }
     }
     // After the queue is filled: stop the test runs nobody needs.
@@ -119,7 +121,7 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
         }
         stopped = rows;
     }
-    handover::record_unreadable(ctx, &handed, &unread, &mut pulls);
+    handover::record_unreadable(ctx, &handed.unwrap_or_default(), &unread, &mut pulls);
     state::refusal_times(&dir, &mut pulls, ctx.now);
     let record = json!({"at": ctx.now, "mode": if ctx.act { "act" } else { "shadow" },
         "unreadable": unread, "pulls": pulls, "stops": stopped});
@@ -163,7 +165,7 @@ fn judge_all(
             return;
         }
     };
-    let observations = handover::observe(ctx, world, &mut sources, handed, rows);
+    let observations = handover::observe(ctx, world, &mut sources, handed, rows, unread);
     let mut queued_code = collect::queued_code(&sources.queue, &candidates);
     let mut shadow_code = queued_code.clone();
     let (mut stopped, mut third, mut shadow_third) = (false, None, None);
@@ -175,7 +177,8 @@ fn judge_all(
             && ctx
                 .selection
                 .allows(candidate.number, &candidate.head, handed);
-        let in_queue = sources.queue.contains_key(&candidate.number);
+        let queued = sources.queue.get(&candidate.number);
+        let in_queue = queued.is_some_and(|entry| entry.head == candidate.head);
         let code = if act {
             &mut queued_code
         } else {
@@ -220,7 +223,7 @@ fn judge_all(
                     }
                 }
                 // A queued head needs no send; the shadow still asks about it.
-                if entry.refusals.is_empty() && !(act && (in_queue || stopped)) {
+                if entry.refusals.is_empty() && !(act && (queued.is_some() || stopped)) {
                     let sent =
                         send::send(ctx, world, &mut sources, candidate, &mut entry, unread, act);
                     stopped |= sent.stop;

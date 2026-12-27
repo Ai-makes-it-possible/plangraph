@@ -23,6 +23,15 @@ pub(super) fn register(
     args: &Args,
     admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
 ) -> Result<Value, String> {
+    let started = Instant::now();
+    let original = args;
+    let pinned = args["card"]["batch_steps"].is_object();
+    let budget = if cfg!(target_os = "linux") && pinned {
+        Duration::from_secs(660)
+    } else {
+        super::DIRECT_LIMIT
+    };
+    let end = started + budget;
     // A published batch can be replayed by its existing pins without issuing a new run ID.
     #[cfg(target_os = "linux")]
     if let Some(record) = replay(state, args, &Value::Null)? {
@@ -39,18 +48,13 @@ pub(super) fn register(
             bound.get_mut("card").expect("validated launch card"),
             args["prompt"].as_str().ok_or("missing launch prompt")?,
             run,
+            Some(end - Duration::from_secs(15)),
         )?;
         bound
     };
     #[cfg(target_os = "linux")]
     let args = &bound;
     let batch = cfg!(target_os = "linux") && args["card"]["batch_steps"].is_object();
-    let end = Instant::now()
-        + if batch {
-            Duration::from_secs(660)
-        } else {
-            super::DIRECT_LIMIT
-        };
     let deadline = super::AdmissionDeadline {
         work: if batch {
             end - Duration::from_secs(15)
@@ -71,6 +75,9 @@ pub(super) fn register(
     let _batch =
         crate::native_writer_host::lock_batch_launch(state, &args["card"], run, deadline.work)?;
     // Callers for one batch hold its own lock from admission through publication or rollback.
+    if let Some(record) = replay(state, original, &Value::Null)? {
+        return Ok(response(record, false));
+    }
     if let Some(record) = replay(state, args, &json!(run))? {
         return Ok(response(record, false));
     }
@@ -166,16 +173,18 @@ fn replay(state: &Path, args: &Args, run: &Value) -> Result<Option<Value>, Strin
     let card = &args["card"];
     let prompt = args["prompt"].as_str().ok_or("missing launch prompt")?;
     #[cfg(target_os = "linux")]
-    if let Some(run) = crate::native_writer_host::saved_batch_launch(state, card, prompt)? {
-        return match read_json(
-            &run_dir(state, &run)
-                .map_err(|error| error.to_string())?
-                .join("record.json"),
-        ) {
-            Ok(record) if record["run_id"] == run => Ok(Some(record)),
-            Err(ReadError::Missing) => Ok(None),
-            _ => Err("invalid admission run record".into()),
-        };
+    if run.is_null() {
+        if let Some(run) = crate::native_writer_host::saved_batch_launch(state, card, prompt)? {
+            return match read_json(
+                &run_dir(state, &run)
+                    .map_err(|error| error.to_string())?
+                    .join("record.json"),
+            ) {
+                Ok(record) if record["run_id"] == run => Ok(Some(record)),
+                Err(ReadError::Missing) => Ok(None),
+                _ => Err("invalid admission run record".into()),
+            };
+        }
     }
     let Some(run) = run.as_str() else {
         return Ok(None);

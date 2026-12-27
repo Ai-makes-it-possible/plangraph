@@ -36,6 +36,8 @@ pub trait StepActions {
     fn write(&mut self, worktree: &str, brief: &str) -> Result<Write, String>;
     fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String>;
     fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String>;
+    /// Bind dispatch evidence to the persisted step attempt.
+    fn bind_review_attempt(&mut self, _step_index: usize, _attempt: u32) {}
     /// Run or resume review without turning deferred admission into a failure.
     fn review_attempt(&mut self, head: &str, stamp: &str) -> Result<ReviewAttempt, String> {
         self.review(head, stamp).map(ReviewAttempt::Decided)

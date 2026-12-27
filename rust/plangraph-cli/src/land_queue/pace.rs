@@ -1,6 +1,6 @@
 //! In what order the queue fills and how fast: two entries while green heads wait, and a third
 //! once a merge run has all its jobs placed and fewer than ten of them left.
-use crate::ci_watch::github::Github;
+use crate::{ci_watch::github::Github, pull_requests::listing::QueueHead};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -67,12 +67,12 @@ fn jobs_placed(jobs: &[Value]) -> bool {
 /// Whether some queued code entry has a merge run that leaves room for a third.
 pub(super) fn third_fits(
     gh: &mut dyn Github,
-    queue: &BTreeMap<u64, Option<String>>,
+    queue: &BTreeMap<u64, QueueHead>,
     code: &BTreeSet<u64>,
 ) -> Result<bool, String> {
     for commit in code
         .iter()
-        .filter_map(|number| queue.get(number)?.as_deref())
+        .filter_map(|number| queue.get(number)?.group.as_deref())
     {
         if placed(gh, commit)? {
             return Ok(true);

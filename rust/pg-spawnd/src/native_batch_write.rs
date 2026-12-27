@@ -19,12 +19,11 @@ impl Actions {
     ) -> Result<(String, String), String> {
         let recovering = self.interrupted_turn(step, from);
         let (session, completed) = if recovering {
-            let (actual, completed) = super::super::session::recover_turn(
+            super::super::session::recover_turn(
                 &self.host,
                 &self.record["batch_turn_intent"],
                 session,
-            )?;
-            (Some(actual), completed)
+            )?
         } else {
             (session.map(str::to_owned), false)
         };
@@ -33,20 +32,26 @@ impl Actions {
                 .clone()
                 .expect("completed turn reported its session")
         } else {
+            if recovering {
+                let head = self.host.head()?;
+                if head != self.services.base
+                    && pg_worker_core::review_split::needs_review_parts(
+                        &self.host.cwd,
+                        &self.services.base,
+                        &head,
+                    )?
+                {
+                    return Err(pg_spawnd::step_runner::BATCH_REVIEW_TOO_LARGE.into());
+                }
+            }
             let log = self.host.record_path.with_file_name("native.log");
             let offset = match std::fs::metadata(log) {
                 Ok(metadata) => metadata.len(),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
                 Err(error) => return Err(error.to_string()),
             };
-            self.record["batch_turn_intent"] =
-                json!({"step":step,"from":from,"session":session,"log_offset":offset});
+            self.record["batch_turn_intent"] = json!({"step":step,"from":from,"session":session,"log_offset":offset,"launch_marker":true});
             self.host.save(&self.record)?;
-            let prompt = if recovering {
-                "Continue the interrupted turn on this same checkout. Check your saved work and finish the assigned turn."
-            } else {
-                prompt
-            };
             match native_writer::batch_turn(
                 &mut self.host,
                 &mut self.record,

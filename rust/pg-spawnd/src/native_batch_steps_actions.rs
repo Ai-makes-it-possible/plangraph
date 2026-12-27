@@ -77,6 +77,7 @@ pub(super) struct Actions {
     items: Vec<String>,
     claim: Option<Claim>,
     previous_review: Option<Value>,
+    review_attempt_id: Option<(usize, u32)>,
     counts: Vec<u64>,
     green: Option<(String, u64, CiClass)>,
     terminal_replay: bool,
@@ -122,6 +123,7 @@ impl Actions {
             items: args.items.clone(),
             claim: None,
             previous_review: None,
+            review_attempt_id: None,
             counts: Vec::new(),
             green: None,
             terminal_replay: false,
@@ -239,35 +241,6 @@ impl Actions {
             self.previous_review = None;
         }
         native_writer::record_review(&mut self.record, run);
-    }
-
-    /// One review run. `base_stale` means `origin/main` (or the review basis) moved after the
-    /// saved fast checks; re-run fast checks to publish a new stamp and basis, then retry,
-    /// as `native_writer::writer_attempt`'s base retry does. The first run plus these retries
-    /// stay within `REVIEW_TRIES` reviews in total, and every stale report is saved as
-    /// `review_base_retry`.
-    fn review_run(&mut self, head: &str, stamp: &str) -> Result<Value, String> {
-        let mut run = self.host.review(head, self.previous_review.as_ref())?;
-        for _ in 1..native_writer::REVIEW_TRIES {
-            if run["status"] != "base_stale" {
-                return Ok(run);
-            }
-            self.record["review_base_retry"] = run.clone();
-            let refreshed = self.fast_checks(head)?.stamp;
-            if refreshed != stamp {
-                return Err("base_stale retry moved the fast-check stamp".into());
-            }
-            self.stamp(head, Some(stamp))?;
-            run = self.host.review(head, self.previous_review.as_ref())?;
-        }
-        if run["status"] == "base_stale" {
-            self.record["review_base_retry"] = run.clone();
-            return Err(run["reason"]
-                .as_str()
-                .unwrap_or("base_stale: native review basis changed after fast checks")
-                .to_owned());
-        }
-        Ok(run)
     }
 
     /// Save the validated decision to the existing review checkpoint.
@@ -414,9 +387,7 @@ impl StepActions for Actions {
             return Err("native review basis differs from the active batch".into());
         }
         // One batch vote covers the entire admitted range, including after a fix.
-        if basis.diff_base != basis.base
-            && !pg_worker_core::review_split::needs_review_parts(&self.host.cwd, &basis.base, head)?
-        {
+        if basis.diff_base != basis.base {
             basis.diff_base.clone_from(&basis.base);
         }
         let checked = self.host.fast_checks(head);
@@ -440,13 +411,15 @@ impl StepActions for Actions {
         Ok(FastChecks { stamp })
     }
 
-    /// Save the exact-head verdict and its milestone together.
+    fn bind_review_attempt(&mut self, index: usize, attempt: u32) {
+        self.review_attempt_id = Some((index, attempt));
+    }
+
     fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String> {
-        self.renew()?;
-        self.clean_head(Some(head))?;
-        self.stamp(head, Some(stamp))?;
-        let run = self.review_run(head, stamp)?;
-        self.store_review(head, run)
+        match self.batch_review(head, stamp)? {
+            pg_spawnd::step_runner::ReviewAttempt::Decided(review) => Ok(review),
+            pg_spawnd::step_runner::ReviewAttempt::Waiting(reason) => Err(reason),
+        }
     }
 
     /// Resume the saved review without spending a step attempt on admission waits.
@@ -558,14 +531,12 @@ impl StepActions for Actions {
         run: u64,
         attempt: u32,
     ) -> Result<Handover, String> {
-        self.renew()?;
         let Some((saved_head, saved_pr, ci)) = &self.green else {
             return Err("recorded CI evidence unavailable".into());
         };
         if (saved_head.as_str(), *saved_pr, ci.run, ci.attempt) != (head, pr, run, attempt) {
             return Err("handover differs from the recorded CI attempt".into());
         }
-        self.verify_pull_request(head, pr)?;
         self.write_handover(head, pr, run, attempt)
     }
 }
@@ -585,11 +556,10 @@ mod lifecycle_tests;
 #[cfg(test)]
 pub(in crate::native_writer_host) mod tests {
     use super::*;
-    use crate::native_writer_host::{test_seam, Host};
+    use crate::native_writer_host::Host;
     use pg_spawnd::batch_steps_cli::Args;
     use pg_worker_core::{
-        batch_steps::BatchSteps, cargo_build_target::Placement,
-        executable_test_support::write_private_executable,
+        cargo_build_target::Placement, executable_test_support::write_private_executable,
     };
     use serde_json::json;
     use std::{fs, path::Path};
@@ -708,6 +678,11 @@ pub(in crate::native_writer_host) mod tests {
             .unwrap_or(0)
             + 1;
         fs::write(&counter, turn.to_string()).unwrap();
+        fs::write(
+            dir.parent().unwrap().join("turn-prompt"),
+            std::env::var("PLANGRAPH_STAND_IN_PROMPT").unwrap(),
+        )
+        .unwrap();
         super::marker_tests::write_fix_status(&dir);
         fs::write(dir.join("fixture.txt"), format!("turn {turn}\n")).unwrap();
         let mut command = pg_worker_core::git_test_support::command(&dir);
@@ -731,69 +706,6 @@ pub(in crate::native_writer_host) mod tests {
             ],
         );
         println!("SESSION: {}", SESSION);
-    }
-
-    /// What a test host runs in place of the review seat: a stale basis once, then a finding,
-    /// then an acceptance, all for the requested head.
-    #[test]
-    fn review_stand_in() {
-        if std::env::var_os("PLANGRAPH_STAND_IN_REVIEW_HEAD").is_none() {
-            return;
-        }
-        let head = std::env::var("PLANGRAPH_STAND_IN_REVIEW_HEAD").unwrap();
-        let dir = std::env::current_dir().unwrap();
-        let counter = dir.parent().unwrap().join("review-count");
-        let round = fs::read_to_string(&counter)
-            .ok()
-            .and_then(|text| text.trim().parse::<u32>().ok())
-            .unwrap_or(0)
-            + 1;
-        fs::write(&counter, round.to_string()).unwrap();
-        let answer = match round {
-            1 => json!({"status":"base_stale","head":head,
-                "reason":"base_stale: native review basis changed after fast checks"}),
-            2 => json!({"run_id":"run-review1","head":head,"verdict":"REQUEST_CHANGES",
-                "text":"HIGH fixture.txt:1 - fixture finding\n"}),
-            _ => json!({"run_id":"run-review2","head":head,"verdict":"ACCEPT",
-                "text":"FIXED fixture.txt:1 - fixture finding\n"}),
-        };
-        println!("{answer}");
-    }
-
-    /// What a test host runs in place of a review seat that never finds a stable basis.
-    #[test]
-    fn stale_review_stand_in() {
-        if std::env::var_os("PLANGRAPH_STAND_IN_REVIEW_HEAD").is_none() {
-            return;
-        }
-        let head = std::env::var("PLANGRAPH_STAND_IN_REVIEW_HEAD").unwrap();
-        let dir = std::env::current_dir().unwrap();
-        let counter = dir.parent().unwrap().join("stale-count");
-        let round = fs::read_to_string(&counter)
-            .ok()
-            .and_then(|text| text.trim().parse::<u32>().ok())
-            .unwrap_or(0)
-            + 1;
-        fs::write(&counter, round.to_string()).unwrap();
-        println!(
-            "{}",
-            json!({"status":"base_stale","head":head,
-                "reason":"base_stale: native review basis changed after fast checks"})
-        );
-    }
-
-    /// What a test host runs in place of a review seat that accepts the requested head.
-    #[test]
-    fn accept_review_stand_in() {
-        if std::env::var_os("PLANGRAPH_STAND_IN_REVIEW_HEAD").is_none() {
-            return;
-        }
-        let head = std::env::var("PLANGRAPH_STAND_IN_REVIEW_HEAD").unwrap();
-        println!(
-            "{}",
-            json!({"run_id":"run-accept1","head":head,"verdict":"ACCEPT",
-                "text":"FIXED fixture.txt:1 - fixture finding\n"})
-        );
     }
 
     pub(in crate::native_writer_host) fn fixture(
@@ -833,150 +745,5 @@ pub(in crate::native_writer_host) mod tests {
             "#!/bin/sh\ncase \"$1\" in\nclaim-batch|heartbeat-batch)\n  printf '%s\\n' '{\"results\":[{\"key\":\"demo:ONE\",\"epoch\":7,\"lease_until\":\"2099-01-01T00:00:00Z\"}]}'\n  ;;\n*) exit 99;;\nesac\n",
         );
         (root, run, tools)
-    }
-
-    #[test]
-    fn review_base_stale_retries_stop_at_the_native_review_try_budget() {
-        let (root, run, tools) = fixture();
-        let repo = root.path().join("repo");
-        let brief = root.path().join("brief.md");
-        fs::write(&brief, "fixture prompt\n").unwrap();
-        let head = git(&repo, &["rev-parse", "HEAD"]);
-        fs::create_dir_all(run.join("cargo")).unwrap();
-        let record = json!({
-            "run_id":"run-fixture","run_kind":"native-codex","host":"fixture","status":"running",
-            "repo":repo,"cwd":repo,"review_dir":run.join("reviews"),
-            "tool_path":format!("{}:/usr/bin:/bin", tools.display()),
-            "base_ref":"refs/heads/main",
-            "cargo_build": Placement::legacy(run.join("cargo")),
-        });
-        fs::write(run.join("record.json"), record.to_string()).unwrap();
-        let args = args(&run, &repo, &brief, &head);
-        let items: Vec<String> = ITEMS.map(str::to_owned).into();
-        let _stand_ins = test_seam::install(None, Some(node("stale_review_stand_in")));
-        let mut actions = Actions::new(
-            host(root.path(), &run, &repo, &tools),
-            record.clone(),
-            services(root.path(), &run, &tools, &head),
-            &args,
-            "lane/fixture".into(),
-        );
-        actions.claim(&items).unwrap();
-        let checks = actions.fast_checks(&head).unwrap();
-        let error = actions.review(&head, &checks.stamp).unwrap_err();
-        assert!(error.contains("base_stale"), "{error}");
-        assert_eq!(
-            fs::read_to_string(root.path().join("stale-count")).unwrap(),
-            "3"
-        );
-        assert_eq!(actions.record["review_base_retry"]["status"], "base_stale");
-    }
-
-    #[test]
-    fn native_write_review_fix_accept_replays_on_the_same_session_after_restart() {
-        let (root, run, tools) = fixture();
-        let repo = root.path().join("repo");
-        let repo_text = repo.to_str().unwrap().to_owned();
-        let brief = root.path().join("brief.md");
-        fs::write(&brief, "fixture prompt\n").unwrap();
-        let base = git(&repo, &["rev-parse", "HEAD"]);
-        fs::create_dir_all(run.join("cargo")).unwrap();
-        let record = json!({
-            "run_id":"run-fixture","run_kind":"native-codex","host":"fixture","status":"running",
-            "repo":repo,"cwd":repo,"review_dir":run.join("reviews"),
-            "tool_path":format!("{}:/usr/bin:/bin", tools.display()),
-            "base_ref":"refs/heads/main",
-            "cargo_build": Placement::legacy(run.join("cargo")),
-        });
-        fs::write(run.join("record.json"), record.to_string()).unwrap();
-        let args = args(&run, &repo, &brief, &base);
-        let items: Vec<String> = ITEMS.map(str::to_owned).into();
-        let _stand_ins =
-            test_seam::install(Some(node("turn_stand_in")), Some(node("review_stand_in")));
-
-        let mut actions = Actions::new(
-            host(root.path(), &run, &repo, &tools),
-            record.clone(),
-            services(root.path(), &run, &tools, &base),
-            &args,
-            "lane/fixture".into(),
-        );
-        let claim = actions.claim(&items).unwrap();
-        let written = actions.write(&repo_text, &brief.to_string_lossy()).unwrap();
-        let (head1, session) = (written.head, written.session);
-        assert_eq!(session, SESSION);
-        let read_write = |head: &str, state: &str, attempt: u64| {
-            use pg_worker_core::run::chain_record::{read_bound, Write};
-            let saved = read_bound::<Write>(root.path(), "run-fixture", None)
-                .unwrap()
-                .expect("native action did not publish write.json");
-            assert_eq!(saved.detail.head, head);
-            assert_eq!(saved.common.state, state);
-            assert_eq!(saved.common.attempt, attempt);
-            saved.detail
-        };
-        assert_eq!(read_write(&head1, "saved", 1).saved_step, "write");
-        let checks = actions.fast_checks(&head1).unwrap();
-        let checked = read_write(&head1, "checked", 2);
-        assert_eq!(checked.check_stamp, checks.stamp);
-        assert_eq!(checked.basis["diff_base"], base);
-        assert!(!checked.gates.is_empty());
-        let review = actions.review(&head1, &checks.stamp).unwrap();
-        assert!(matches!(review.verdict, Verdict::RequestChanges));
-        // The first review reported a changed basis; the retry re-ran fast checks and reviewed again.
-        assert_eq!(
-            fs::read_to_string(root.path().join("review-count")).unwrap(),
-            "2"
-        );
-        assert_eq!(actions.record["review_base_retry"]["status"], "base_stale");
-        let fixed = actions.fix(&head1, &session, &review.review).unwrap();
-        let head2 = fixed.head;
-        assert_ne!(head2, head1);
-        assert_eq!(read_write(&head2, "saved", 3).saved_step, "fix");
-
-        let saved: BatchSteps = serde_json::from_value(json!({
-            "version":2,"repo":"demo/repo","batch_key":"fixture",
-            "rows":[
-                {"step":{"type":"claim","items":items.clone(),"result":{"status":"completed","output":{"claim":claim.claim.clone()}}},
-                 "stage":{"step_index":0,"attempt":1,"started_at_ms":0,"ended_at_ms":0}},
-                {"step":{"type":"worktree","claim":claim.claim.clone(),"base":args.base.clone(),
-                    "result":{"status":"completed","output":{"worktree":repo_text.clone()}}},
-                 "stage":{"step_index":1,"attempt":1,"started_at_ms":1,"ended_at_ms":1}},
-                {"step":{"type":"write","worktree":repo_text.clone(),"brief":brief.to_string_lossy(),
-                    "result":{"status":"completed","output":{"head":head1.clone(),"session":session.clone()}}},
-                 "stage":{"step_index":2,"attempt":1,"started_at_ms":2,"ended_at_ms":2}},
-                {"step":{"type":"fast_checks","head":head1.clone(),
-                    "result":{"status":"completed","output":{"stamp":checks.stamp.clone()}}},
-                 "stage":{"step_index":3,"attempt":1,"started_at_ms":3,"ended_at_ms":3}},
-                {"step":{"type":"review","head":head1.clone(),"stamp":checks.stamp.clone(),
-                    "result":{"status":"completed","output":{"verdict":"request_changes","review":review.review.clone()}}},
-                 "stage":{"step_index":4,"attempt":1,"started_at_ms":4,"ended_at_ms":4}},
-                {"step":{"type":"fix","head":head1,"session":session.clone(),"review":review.review.clone(),
-                    "result":{"status":"completed","output":{"head":head2.clone()}}},
-                 "stage":{"step_index":5,"attempt":1,"started_at_ms":5,"ended_at_ms":5}},
-            ]
-        }))
-        .unwrap();
-        saved.validate().unwrap();
-
-        // A restart is a new process: the old writer holds no lease any more.
-        drop(actions);
-        let restarted: Value =
-            serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
-        let mut resumed = Actions::new(
-            host(root.path(), &run, &repo, &tools),
-            restarted,
-            services(root.path(), &run, &tools, &base),
-            &args,
-            "lane/fixture".into(),
-        );
-        resumed.restore(&saved).unwrap();
-        assert_eq!(resumed.record["session_id"], SESSION);
-        let checks = resumed.fast_checks(&head2).unwrap();
-        assert_eq!(read_write(&head2, "checked", 4).basis["diff_base"], base);
-        let accepted = resumed.review(&head2, &checks.stamp).unwrap();
-        assert!(matches!(accepted.verdict, Verdict::Accept));
-        assert_eq!(accepted.review, "run-review2");
-        assert_eq!(resumed.record["session_id"], SESSION);
     }
 }

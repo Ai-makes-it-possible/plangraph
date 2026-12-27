@@ -208,10 +208,12 @@ impl Actions {
         let branch = self.shell.config.branch.clone();
         poll_ci(
             || {
-                let gate = github_checks::gates(
+                let mut checks = Vec::new();
+                let gate = github_checks::gates_with_checks(
                     |endpoint, field| self.pages(endpoint, field),
                     head,
                     &required,
+                    |check| checks.push(check.clone()),
                 )?;
                 if gate == Gate::Pending {
                     return Ok(None);
@@ -220,35 +222,63 @@ impl Actions {
                     &format!("actions/runs?head_sha={head}&event=pull_request&per_page=100"),
                     Some("workflow_runs"),
                 )?;
-                let latest = runs
-                    .iter()
+                let green = matches!(gate, Gate::Green(_));
+                let mut matching = runs
+                    .into_iter()
                     .filter(|run| {
                         run["head_sha"] == head
                             && run["event"] == "pull_request"
                             && run["head_branch"] == branch
+                            && run["status"] == "completed"
                             && run["pull_requests"].as_array().is_some_and(|pulls| {
                                 pulls.is_empty() || pulls.iter().any(|row| row["number"] == pr)
                             })
                     })
-                    .max_by_key(|run| run["id"].as_u64());
-                let found = latest
-                    .filter(|run| run["status"] == "completed")
-                    .and_then(|run| {
+                    .filter_map(|row| {
                         Some((
-                            run["id"].as_u64()?,
-                            u32::try_from(run["run_attempt"].as_u64()?).ok()?,
+                            row["id"].as_u64()?,
+                            u32::try_from(row["run_attempt"].as_u64()?).ok()?,
+                            row["check_suite_id"].as_u64()?,
                         ))
                     })
-                    .filter(|(id, attempt)| *id > 0 && *attempt > 0);
-                Ok(found.map(|(run, attempt)| CiClass {
-                    classification: if matches!(gate, Gate::Green(_)) {
-                        Classification::Green
-                    } else {
-                        Classification::Red
-                    },
-                    run,
-                    attempt,
-                }))
+                    .filter(|(run, attempt, _)| *run > 0 && *attempt > 0)
+                    .collect::<Vec<_>>();
+                matching.sort_unstable_by_key(|(run, _, _)| std::cmp::Reverse(*run));
+                for (run, attempt, suite) in matching {
+                    let ids = checks
+                        .iter()
+                        .filter(|check| {
+                            check["check_suite"]["id"] == suite
+                                && (check["conclusion"] == "success") == green
+                        })
+                        .filter_map(|check| check["id"].as_u64())
+                        .collect::<Vec<_>>();
+                    if ids.is_empty() {
+                        continue;
+                    }
+                    let jobs = self.pages(
+                        &format!("actions/runs/{run}/attempts/{attempt}/jobs?per_page=100"),
+                        Some("jobs"),
+                    )?;
+                    if jobs.iter().any(|job| {
+                        job["check_run_url"]
+                            .as_str()
+                            .and_then(|url| url.rsplit_once("/check-runs/"))
+                            .and_then(|(_, id)| id.parse::<u64>().ok())
+                            .is_some_and(|id| ids.contains(&id))
+                    }) {
+                        return Ok(Some(CiClass {
+                            classification: if green {
+                                Classification::Green
+                            } else {
+                                Classification::Red
+                            },
+                            run,
+                            attempt,
+                        }));
+                    }
+                }
+                Ok(None)
             },
             Instant::now,
             std::thread::sleep,
@@ -257,7 +287,7 @@ impl Actions {
     }
 
     pub(super) fn write_handover(
-        &self,
+        &mut self,
         head: &str,
         pr: u64,
         run: u64,
@@ -288,6 +318,10 @@ impl Actions {
                 return Err("landing.json already names a different handover for this run".into());
             }
         }
+        self.renew()?;
+        self.verify_pull_request(head, pr)?;
+        let state = &self.host.state;
+        let id = &self.host.run_id;
         let now = chrono::Utc::now();
         common.state = "handed over".into();
         common.reason = None;
@@ -394,11 +428,11 @@ pub(super) fn fixture_github(tools: &std::path::Path, head: &str, body: &str) {
             "base":{"ref":"main","repo":{"full_name":"demo/repo"}}});
     fs::write(tools.join("fixture-pull.json"), detail.to_string()).unwrap();
     fs::write(tools.join("fixture-checks.json"), json!({"check_runs":[{
-        "head_sha":head,"name":"ci-gate","app":{"id":1},"status":"completed","conclusion":"success"
+        "head_sha":head,"id":53,"check_suite":{"id":11},"name":"ci-gate","app":{"id":1},"status":"completed","conclusion":"success"
     }]}).to_string()).unwrap();
     fs::write(tools.join("fixture-workflow.json"), json!({"workflow_runs":[{
         "head_sha":head,"head_branch":"lane/fixture","event":"pull_request",
-        "pull_requests":[{"number":7}],"id":19,"run_attempt":2,"status":"completed","conclusion":"success"
+        "pull_requests":[{"number":7}],"id":19,"run_attempt":2,"check_suite_id":11,"status":"completed","conclusion":"success"
     }]}).to_string()).unwrap();
     write_private_executable(
         tools.join("gh"),
@@ -412,9 +446,14 @@ case "$*" in
   "pr create --repo demo/repo --base main --head lane/fixture"*)
     case "$*" in *--draft*) exit 90;; esac
     printf '%s\n' "$*" >> "$forge/fixture-pr-created"
+    while [ "$#" -gt 0 ] && [ "$1" != --body ]; do shift; done
+    [ "$#" -eq 2 ] || exit 93
+    printf '%s' "$2" > "$forge/fixture-pr-body"
     if [ -f "$forge/fixture-lose-reply" ]; then exit 91; fi;;
   *required_status_checks*) printf '%s\n' '{"checks":[{"context":"ci-gate","app_id":1}]}';;
   *check-runs*) cat "$forge/fixture-checks.json";;
+  *actions/runs/19/attempts/2/jobs*) printf '%s\n' '{"jobs":[{"check_run_url":"https://example.invalid/repos/demo/repo/check-runs/53"}]}';;
+  *actions/runs/20/attempts/4/jobs*) printf '%s\n' '{"jobs":[{"check_run_url":"https://example.invalid/repos/demo/repo/check-runs/54"}]}';;
   *actions/runs*) cat "$forge/fixture-workflow.json";;
   *) exit 99;;
 esac
@@ -428,6 +467,7 @@ mod fixture_tests {
         super::tests::{args, fixture, git, host, services},
         *,
     };
+    use pg_spawnd::step_runner::StepActions;
     use serde_json::json;
     use std::fs;
 
@@ -479,6 +519,10 @@ mod fixture_tests {
         let created = fs::read_to_string(tools.join("fixture-pr-created")).unwrap();
         assert_eq!(created.matches("pr create").count(), 1);
         assert!(!created.contains("--draft"));
+        assert_eq!(
+            fs::read_to_string(tools.join("fixture-pr-body")).unwrap(),
+            body
+        );
         let fixture = tools.join("fixture-pull.json");
         let mut pull: Value = serde_json::from_slice(&fs::read(&fixture).unwrap()).unwrap();
         for (path, value) in [
@@ -508,7 +552,8 @@ mod fixture_tests {
 
     #[test]
     fn the_hand_over_is_stored_once() {
-        let (root, actions, head) = setup();
+        let (root, mut actions, head) = setup();
+        actions.claim(&["demo:ONE".into()]).unwrap();
         actions.write_handover(&head, 7, 19, 2).unwrap();
         let saved = chain_record::read::<Landing>(root.path(), "run-fixture")
             .unwrap()
@@ -523,5 +568,56 @@ mod fixture_tests {
             .write_handover(&head, 7, 19, 3)
             .unwrap_err()
             .contains("different handover"));
+    }
+
+    #[test]
+    fn restart_after_the_handover_receipt_accepts_an_already_merged_pull() {
+        let (root, mut actions, head) = setup();
+        actions.claim(&["demo:ONE".into()]).unwrap();
+        actions.green = Some((
+            head.clone(),
+            7,
+            CiClass {
+                classification: Classification::Green,
+                run: 19,
+                attempt: 2,
+            },
+        ));
+        actions.handover(&head, 7, 19, 2).unwrap();
+        let pull = root.path().join("tools/fixture-pull.json");
+        let mut closed: Value = serde_json::from_slice(&fs::read(&pull).unwrap()).unwrap();
+        closed["state"] = json!("closed");
+        closed["merged"] = json!(true);
+        fs::write(pull, closed.to_string()).unwrap();
+        actions.claim = None;
+        assert_eq!(actions.handover(&head, 7, 19, 2).unwrap().pr, 7);
+    }
+
+    #[test]
+    fn ci_evidence_matches_the_required_check_in_the_exact_attempt() {
+        let (root, mut actions, head) = setup();
+        let file = root.path().join("tools/fixture-workflow.json");
+        let mut workflows: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        let matching = workflows["workflow_runs"][0].clone();
+        for (id, suite, status) in [
+            (20, 11, "completed"),
+            (21, 12, "completed"),
+            (22, 13, "in_progress"),
+        ] {
+            let mut unrelated = matching.clone();
+            unrelated["id"] = json!(id);
+            unrelated["check_suite_id"] = json!(suite);
+            unrelated["run_attempt"] = json!(4);
+            unrelated["status"] = json!(status);
+            workflows["workflow_runs"]
+                .as_array_mut()
+                .unwrap()
+                .push(unrelated);
+        }
+        fs::write(file, workflows.to_string()).unwrap();
+        let result = actions
+            .read_ci_until(&head, 7, Instant::now() + Duration::from_secs(5))
+            .unwrap();
+        assert_eq!((result.run, result.attempt), (19, 2));
     }
 }

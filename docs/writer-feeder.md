@@ -315,6 +315,10 @@ exception and Keeper checks the relationship against its current ready set.
 When the configured cap would split a related set into a short roster, the
 feeder emits a single-item card using `item_key`. Its
 `PLANGRAPH-BATCH-INPUT-V1` brief gives the batch-writer one `Plan-Item` trailer per key.
+The `Writer` trailer identifies the served model. The brief includes the route
+label when attribution accepts it without introducing a second model name.
+The card's `feeder_writer_leg` keeps the routed launch's exact label, including
+when that label still names an older model.
 Each live launch reserves its own status file in the review directory. The batch brief's
 `STATUS_FILE` and the recorded `writer_status_path` name that same file, so review briefs read
 only the DONE lines of their own run.

@@ -53,9 +53,14 @@ impl Receipts {
 
     /// Whether an enqueue of this head may have reached GitHub.
     pub(crate) fn sent(&self, pr: u64, head: &str) -> bool {
+        self.sent_at(pr, head).is_some()
+    }
+
+    pub(super) fn sent_at(&self, pr: u64, head: &str) -> Option<i64> {
         self.rows
             .iter()
-            .any(|row| row.pr == pr && row.head == head && row.state == Sent::Sent)
+            .find(|row| row.pr == pr && row.head == head && row.state == Sent::Sent)
+            .map(|row| row.at)
     }
 
     /// Read the last GitHub merge group observed for this exact pull request head.
@@ -169,8 +174,9 @@ pub(super) fn refusal_times(dir: &Path, rows: &mut [Value], now: i64) {
             .map(|reason| {
                 (
                     reason.into(),
-                    serde_json::json!(prior
-                        .and_then(|prior| prior["refusal_since"][reason].as_i64())
+                    serde_json::json!(row["refusal_since"][reason]
+                        .as_i64()
+                        .or_else(|| prior.and_then(|prior| prior["refusal_since"][reason].as_i64()))
                         .unwrap_or(now)),
                 )
             })

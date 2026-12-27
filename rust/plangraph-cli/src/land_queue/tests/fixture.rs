@@ -186,7 +186,7 @@ impl Fixture {
         &mut self,
         number: u64,
         parts: &[&str],
-        extra: Option<(&str, bool)>,
+        extra: Option<(&str, Option<&str>)>,
     ) -> String {
         let work = self.root.path().join("work");
         git(&work, &["checkout", "-qB", "join", "main"]);
@@ -196,17 +196,11 @@ impl Fixture {
                 &["merge", "-q", "--no-ff", "-m", "Join a part", part],
             );
         }
-        if let Some((path, amend)) = extra {
+        if let Some((path, resolution)) = extra {
             write(&work, path, "own\n");
             git(&work, &["add", "-A"]);
-            let how: &[&str] = if amend {
-                &[
-                    "commit",
-                    "-q",
-                    "--amend",
-                    "-m",
-                    "Resolve the join\n\nWriter: gpt-6.2-sol",
-                ]
+            let how: &[&str] = if let Some(message) = resolution {
+                &["commit", "-q", "--amend", "-m", message]
             } else {
                 &["commit", "-qm", "own work"]
             };

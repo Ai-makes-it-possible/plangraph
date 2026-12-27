@@ -79,7 +79,9 @@ pub(super) fn send(
     match answer {
         Ok(lines) => {
             for line in lines {
-                println!("{line}");
+                if !act || !(line.starts_with("QUEUED") || line.starts_with("ALREADY-QUEUED")) {
+                    println!("{line}");
+                }
             }
             entry.queued = true;
             // Also a head that admission found queued already is one the program tried.

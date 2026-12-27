@@ -42,9 +42,19 @@ pub enum Gate {
 
 /// Name a failing required context for the exact head even when another context is still pending.
 pub fn gates(
+    read: impl FnMut(&str, Option<&str>) -> Result<Vec<Value>, String>,
+    head: &str,
+    required: &[(String, Option<u64>)],
+) -> Result<Gate, String> {
+    gates_with_checks(read, head, required, |_| {})
+}
+
+/// Report the completed required check runs used to classify this head.
+pub fn gates_with_checks(
     mut read: impl FnMut(&str, Option<&str>) -> Result<Vec<Value>, String>,
     head: &str,
     required: &[(String, Option<u64>)],
+    mut evidence: impl FnMut(&Value),
 ) -> Result<Gate, String> {
     if required.is_empty() {
         return Ok(Gate::Pending);
@@ -73,8 +83,10 @@ pub fn gates(
                 check["conclusion"].as_str(),
                 Some("failure" | "cancelled" | "timed_out" | "action_required" | "startup_failure")
             ) {
+                evidence(check);
                 return Ok(Gate::Red(name.clone()));
             } else if check["conclusion"] == "success" {
+                evidence(check);
                 green = true;
                 green_at = latest_success(green_at, &check["completed_at"]);
             } else {
@@ -141,16 +153,10 @@ fn a_green_check_on_another_head_cannot_settle_the_pull_request() {
         |endpoint, field| {
             assert!(endpoint.starts_with(&format!("commits/{head}/")));
             assert_eq!(field, Some("check_runs"));
-            Ok(vec![
-                json!({
+            Ok(vec![json!({
                     "head_sha":"2".repeat(40),"name":"ci-gate","app":{"id":1},
                     "status":"completed","conclusion":"success"
-                }),
-                json!({
-                    "head_sha":head,"name":"ci-gate","app":{"id":1},
-                    "status":"in_progress"
-                }),
-            ])
+            })])
         },
         &head,
         &[("ci-gate".into(), Some(1))],

@@ -1,4 +1,4 @@
-//! Version 1 of the batch step contract. All references are data supplied by the caller.
+//! Version 2 of the batch step contract. All references are data supplied by the caller.
 
 pub const VERSION: u32 = 2;
 

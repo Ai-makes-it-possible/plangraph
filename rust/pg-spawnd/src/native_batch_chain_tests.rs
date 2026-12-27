@@ -7,6 +7,59 @@ use std::fs;
 const FIXTURE: &str = "PG_BATCH_CHAIN_FIXTURE";
 const ORIGIN: &str = "ssh://example.invalid/Demo/Repo.git";
 
+/// Refuse a checked range that would need a second review part before launching a reader.
+#[test]
+fn above_limit_batch_review_refuses_instead_of_waiting() {
+    isolated(
+        "above_limit_batch_review_refuses_instead_of_waiting",
+        "oversize",
+        |actions| {
+            actions.claim(&ITEMS.map(str::to_owned)).unwrap();
+            let limits = pg_worker_core::review_split::preview_limits(&Value::Null);
+            fs::write(
+                actions.host.cwd.join("large.txt"),
+                "fixture line\n".repeat(limits.max_changed_lines + 1),
+            )
+            .unwrap();
+            git(&actions.host.cwd, &["add", "large.txt"]);
+            let message = format!(
+                "large fixture\n\nPlan-Item: {}\nWriter: {} {}",
+                ITEMS[0],
+                crate::native_writer_host::WRITER_MODEL,
+                actions.host.run_id,
+            );
+            git(&actions.host.cwd, &["commit", "-qm", &message]);
+            let head = actions.host.head().unwrap();
+            let checks = actions.fast_checks(&head).unwrap();
+            let refusal = actions.review_attempt(&head, &checks.stamp).err();
+            assert_eq!(
+                refusal.as_deref(),
+                Some(pg_spawnd::step_runner::BATCH_REVIEW_TOO_LARGE)
+            );
+            let starts = actions.host.state.join("review-starts");
+            assert!(!starts.try_exists().unwrap());
+        },
+    );
+}
+
+#[test]
+fn batch_review_recovers_a_reader_when_dispatch_loses_its_stdout() {
+    isolated(
+        "batch_review_recovers_a_reader_when_dispatch_loses_its_stdout",
+        "lost-review-stdout",
+        |actions| {
+            let (head, _, stamp) = first_head(actions);
+            let first = actions.review_attempt(&head, &stamp);
+            let decision = match first {
+                Ok(ReviewAttempt::Decided(review)) => review,
+                _ => decided(actions.review_attempt(&head, &stamp).unwrap()),
+            };
+            assert!(matches!(decision.verdict, Verdict::Accept));
+            assert_eq!(review_starts(actions), 1);
+        },
+    );
+}
+
 /// A newly written head reaches one review and publishes its accepted owner receipt.
 #[test]
 fn native_batch_checked_head_reaches_review_and_vote() {
@@ -374,11 +427,36 @@ fn native_batch_reviews_the_checked_fix_after_rejection() {
             let (head, session, stamp) = first_head(actions);
             let rejected = decided(actions.review_attempt(&head, &stamp).unwrap());
             assert!(matches!(rejected.verdict, Verdict::RequestChanges));
+            actions.record["batch_turn_intent"] = json!({"step":"fix","from":head,"session":session,"log_offset":0,"launch_marker":true});
+            actions.host.save(&actions.record).unwrap();
             let fixed = actions.fix(&head, &session, &rejected.review).unwrap().head;
+            assert!(fs::read_to_string(actions.host.state.join("turn-prompt"))
+                .unwrap()
+                .contains("fix the fixture turn"));
+            assert_eq!(actions.record["session_id"], session);
             let stamp = actions.fast_checks(&fixed).unwrap().stamp;
             let accepted = decided(actions.review_attempt(&fixed, &stamp).unwrap());
             assert!(matches!(accepted.verdict, Verdict::Accept));
             check_vote(actions, &fixed, 2);
+        },
+    );
+}
+
+#[test]
+fn a_writer_with_no_launch_marker_can_start_on_recovery() {
+    isolated(
+        "a_writer_with_no_launch_marker_can_start_on_recovery",
+        "unstarted-writer",
+        |actions| {
+            actions.record["batch_turn_intent"] = json!({"step":"write","from":actions.services.base,"session":null,"log_offset":0,"launch_marker":true});
+            actions.host.save(&actions.record).unwrap();
+            let (head, session, _) = first_head(actions);
+            assert_eq!(session, SESSION);
+            assert_eq!(actions.record["batch_saved_turn"]["head"], head);
+            assert_eq!(
+                fs::read_to_string(actions.host.state.join("turn-count")).unwrap(),
+                "1"
+            );
         },
     );
 }
@@ -460,8 +538,7 @@ fn isolated_actions(
     check: impl FnOnce(Actions, pg_spawnd::batch_steps_cli::Args),
 ) {
     if let Some(root) = std::env::var_os(FIXTURE).map(PathBuf::from) {
-        let _stand_ins =
-            crate::native_writer_host::test_seam::install(Some(node("turn_stand_in")), None);
+        let _stand_ins = crate::native_writer_host::test_seam::install(Some(node("turn_stand_in")));
         let run = root.join("runs/run-fixture");
         let repo = root.join("repo");
         let tools = root.join("tools");
@@ -662,6 +739,7 @@ assert proof and proof['diff_base'] == proof['base'], proof
         "completed"
     };
     let record = json!({"run_id":id,"role":"review","status":status,"exit_code":0,
+        "native_review_ticket":card["native_review_ticket"],
         "expected_end":pg_worker_core::run::finalize::now() + 3.0,
         "head_sha":head,"host":"fixture","native_writer_run":"run-fixture","item_keys":ITEMS,
         "chosen_leg":{"id":"fixture-leg","tool_mode":"tools"},
@@ -671,7 +749,22 @@ assert proof and proof['diff_base'] == proof['base'], proof
         "rendered_review_answer":format!("HEAD: {head}\n{text}\n")});
     let folder = root.join("runs").join(id);
     fs::create_dir_all(&folder).unwrap();
+    if case == "lost-review-stdout" && first {
+        let review_dir = writer_record.parent().unwrap().join("reviews");
+        assert!(
+            fs::read_dir(review_dir).unwrap().flatten().any(|file| {
+                commands::read_record(&file.path()).is_ok_and(|pending| {
+                    pending["launch_ticket"] == card["native_review_ticket"]
+                        && pending["dispatching"] == true
+                })
+            }),
+            "the reader must have a durable ticket before launch"
+        );
+    }
     fs::write(folder.join("record.json"), record.to_string()).unwrap();
+    if case == "lost-review-stdout" && first {
+        std::process::exit(1);
+    }
     println!("{record}");
     std::io::Write::flush(&mut std::io::stdout()).unwrap();
     std::process::exit(0);

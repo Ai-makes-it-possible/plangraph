@@ -41,7 +41,13 @@ fn finish(result: Result<i32, batch_steps_cli::Refusal>) -> Result<(), String> {
 }
 
 /// Resolve the batch inputs at the placed launcher, before binding the claim.
-pub(crate) fn bind_batch_start(card: &mut Value, prompt: &str, run: &str) -> Result<(), String> {
+pub(crate) fn bind_batch_start(
+    card: &mut Value,
+    prompt: &str,
+    run: &str,
+    deadline: Option<std::time::Instant>,
+) -> Result<(), String> {
+    super::check_launch_card(card)?;
     let keys = pg_worker_core::writer_batch_input::card_keys(card, None)?;
     let explicit_batch = card["work_mode"] == "batch"
         || card["item_keys"]
@@ -71,7 +77,7 @@ pub(crate) fn bind_batch_start(card: &mut Value, prompt: &str, run: &str) -> Res
         let output = pg_worker_core::host_command::capture_before(
             command.args(args),
             std::time::Duration::from_secs(10),
-            None,
+            deadline,
         )
         .map_err(|error| format!("read batch launch Git pins: {error}"))?;
         if !output.status.success() {
@@ -80,7 +86,7 @@ pub(crate) fn bind_batch_start(card: &mut Value, prompt: &str, run: &str) -> Res
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     };
     let origin = git(&["remote", "get-url", "origin"])?;
-    let repository = pg_worker_core::lane_repo::destination(repo, "origin")?;
+    let repository = pg_worker_core::lane_repo::destination_before(repo, "origin", deadline)?;
     if repository.host.is_empty() || repository.path.split('/').count() != 2 {
         return Err("batch launch origin must name a forge owner and repository".into());
     }
@@ -492,7 +498,7 @@ mod tests {
             "https://example.invalid/demo/repo.git",
         ]);
         let mut card = json!({"repo":repo,"work_mode":"batch","item_keys":["demo:ONE"]});
-        bind_batch_start(&mut card, "Fixture", "run-fixture").unwrap();
+        bind_batch_start(&mut card, "Fixture", "run-fixture", None).unwrap();
         assert_eq!(
             card["batch_steps"],
             json!({"repo":"demo/repo","base":base,
@@ -505,10 +511,19 @@ mod tests {
     fn a_card_with_more_than_one_item_is_refused_before_git_or_keeper() {
         let mut card = json!({"work_mode":"batch","item_keys":["demo:ONE","demo:TWO"]});
         assert_eq!(
-            bind_batch_start(&mut card, "Fixture", "run-fixture").unwrap_err(),
+            bind_batch_start(&mut card, "Fixture", "run-fixture", None).unwrap_err(),
             "batch-steps requires exactly one item"
         );
         assert!(card["batch_steps"].is_null());
+    }
+
+    #[test]
+    fn batch_lab_card_is_refused_before_pinning_the_repository() {
+        let mut card = json!({"work_mode":"batch","lab_required":true,"item_keys":["demo:ONE"]});
+        assert_eq!(
+            bind_batch_start(&mut card, "Fixture", "run-fixture", None).unwrap_err(),
+            "lab_required cannot be combined with batch work mode"
+        );
     }
 
     #[test]
@@ -520,7 +535,7 @@ mod tests {
             json!({"lab_required":true}),
         ] {
             let original = card.clone();
-            bind_batch_start(&mut card, "Fixture", "run-fixture").unwrap();
+            bind_batch_start(&mut card, "Fixture", "run-fixture", None).unwrap();
             assert_eq!(card, original);
         }
     }

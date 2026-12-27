@@ -12,8 +12,25 @@ fn fit(fixture: &mut Fixture, number: u64) -> String {
 }
 
 fn hand_over(fixture: &Fixture, number: u64, head: &str, start_given: bool) -> PathBuf {
+    receipt(
+        fixture,
+        "run-batch",
+        number,
+        head,
+        start_given,
+        "2026-12-26T12:00:00Z",
+    )
+}
+
+fn receipt(
+    fixture: &Fixture,
+    run: &str,
+    number: u64,
+    head: &str,
+    start_given: bool,
+    time: &str,
+) -> PathBuf {
     let state = fixture.home().join(".local/state/plangraph");
-    let run = "run-batch";
     let item = json!({"key":ITEM,"revision":"r1"});
     let dir = state.join("runs").join(run);
     fs::create_dir_all(&dir).unwrap();
@@ -28,9 +45,9 @@ fn hand_over(fixture: &Fixture, number: u64, head: &str, start_given: bool) -> P
     .unwrap();
     let mut receipt = json!({
         "schema":1,"batch_id":"pick-fixture","writer_run_id":run,"repository":SLUG,
-        "items":[item],"time":"2026-12-26T12:00:00Z","attempt":1,"state":"handed over",
+        "items":[item],"time":time,"attempt":1,"state":"handed over",
         "number":number,"reviewed_head":head,"ci":{"run":17,"attempt":2},
-        "since":"2026-12-26T12:00:00Z"
+        "since":time
     });
     chain_record::import(
         &state,
@@ -56,6 +73,42 @@ fn hand_over(fixture: &Fixture, number: u64, head: &str, start_given: bool) -> P
         chain_record::import(&state, run, "fixture-origin", "pick.json", &receipt, false).unwrap();
     }
     dir.join("chain/landing-queue.json")
+}
+
+#[test]
+fn duplicate_handovers_settle_individually_and_leave_other_pulls_eligible() {
+    let mut fixture = Fixture::new();
+    let head = fit(&mut fixture, 1);
+    let other = fit(&mut fixture, 2);
+    let old = hand_over(&fixture, 1, &head, true);
+    let new = receipt(
+        &fixture,
+        "run-followup",
+        1,
+        &head,
+        true,
+        "2026-12-26T12:01:00Z",
+    );
+    receipt(
+        &fixture,
+        "run-other",
+        2,
+        &other,
+        true,
+        "2026-12-26T12:00:00Z",
+    );
+    fixture.forge.queue.push(1);
+    let tick = fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(tick["unreadable"], json!([]));
+    assert_eq!(run_record(&old)["reason"], "superseded");
+    assert_eq!(run_record(&new)["state"], "queued");
+    assert!(fixture
+        .calls
+        .iter()
+        .any(|args| args.windows(2).any(|pair| pair == ["--pr", "2"])
+            && args.iter().any(|arg| arg == "--apply")));
 }
 
 fn run_record(path: &std::path::Path) -> Value {
@@ -117,7 +170,8 @@ fn a_merged_head_is_never_sent_after_a_restart() {
     detail["state"] = json!("closed");
     detail["merge_commit_sha"] = json!("3".repeat(40));
     detail["merged_at"] = json!("2026-12-26T12:30:00Z");
-    fixture.forge.pulls.clear();
+    fixture.forge.runs.get_mut(&7).unwrap().status = "completed";
+    fixture.forge.merged_runs.insert("3".repeat(40), 13);
     fixture.now += 30;
     fixture
         .run_selected(true, Selection::Batches, false)
@@ -127,14 +181,64 @@ fn a_merged_head_is_never_sent_after_a_restart() {
     assert_eq!(merged["number"], 7);
     assert_eq!(merged["reviewed_head"], head);
     assert_eq!(merged["merge_commit"], "3".repeat(40));
-    assert_eq!(merged["merge_run_id"], "run-7");
+    assert_eq!(merged["merge_run_id"], "run-13");
     assert_eq!(merged["merge_time"], "2026-12-26T12:30:00Z");
     assert_eq!(merged["items"][0]["key"], ITEM);
+    fixture.forge.details.remove(&7);
     fixture.now += 30;
     fixture
         .run_selected(true, Selection::Batches, false)
         .unwrap();
     assert_eq!(run_record(&path), merged);
+    assert!(fixture.calls.is_empty());
+}
+
+/// Confirm a missed red group applies only to its verified pull request head.
+#[test]
+fn a_dropped_group_that_was_never_observed_can_refuse_its_exact_head() {
+    let mut fixture = Fixture::new();
+    let head = fit(&mut fixture, 7);
+    let path = hand_over(&fixture, 7, &head, true);
+    fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    let group = format!("{:040}", 7);
+    let created = DateTime::<Utc>::from_timestamp(fixture.now, 0).unwrap();
+    fixture.forge.dropped_runs.push(
+        json!({"event":"merge_group","path":super::super::pace::WORKFLOW,
+        "head_branch":"gh-readonly-queue/main/pr-7-base", "head_sha":group,
+        "id":7,"created_at":created,"status":"completed","conclusion":"failure"}),
+    );
+    fixture.forge.runs.insert(7, MergeRun::placed(0));
+    fixture
+        .forge
+        .group_bases
+        .insert(group.clone(), "f".repeat(40));
+    let tick = fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(refusals(&tick, 7), ["queued-before"]);
+    fixture.forge.group_bases.insert(group, head);
+    let tick = fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(refusals(&tick, 7), ["merge-run-red"]);
+    assert_eq!(run_record(&path)["state"], "refused");
+}
+
+#[test]
+fn a_queue_entry_for_another_pr_head_is_unreadable_for_this_handover() {
+    let mut fixture = Fixture::new();
+    let head = fit(&mut fixture, 7);
+    let path = hand_over(&fixture, 7, &head, true);
+    fixture.forge.queue.push(7);
+    fixture.forge.queue_heads.insert(7, "f".repeat(40));
+    let tick = fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(refusals(&tick, 7), ["unreadable"]);
+    assert_eq!(tick["unreadable"], json!(["handover-pr-7"]));
+    assert!(!path.exists());
     assert!(fixture.calls.is_empty());
 }
 
@@ -160,6 +264,13 @@ fn a_red_merge_run_is_not_sent_again_and_the_refusal_keeps_its_time() {
         .is_some_and(|tests| !tests.is_empty()));
     assert_eq!(run_record(&path)["state"], "refused");
     fixture.now += 30;
+    fixture.forge.broken = Some("merge-runs");
+    let failed = fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(refusals(&failed, 7), ["unreadable"]);
+    fixture.now += 30;
+    fixture.forge.broken = None;
     let next = fixture
         .run_selected(true, Selection::Batches, false)
         .unwrap();

@@ -212,10 +212,8 @@ impl Files {
         if let Some(bytes) = &saved {
             let preview: serde_json::Value = decode(bytes, &log.path, "steps file")?;
             if preview["version"] != pg_worker_core::batch_steps::VERSION {
-                return Err(
-                    "unsupported batch steps version; the old train format cannot be resumed"
-                        .into(),
-                );
+                return Err(format!("unsupported batch steps version {} (expected {}); the old train format cannot be resumed",
+                    preview["version"], pg_worker_core::batch_steps::VERSION));
             }
         }
         let previous = read_json::<Checkpoint<Binding>>(&binding_path, "saved batch inputs")?;

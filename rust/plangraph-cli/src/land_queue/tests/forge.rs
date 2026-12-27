@@ -37,10 +37,14 @@ pub(in crate::land_queue) struct Forge {
     pub pulls: Vec<Value>,
     pub details: BTreeMap<u64, Value>,
     pub queue: Vec<u64>,
+    pub queue_heads: BTreeMap<u64, String>,
     /// The conclusion of the required check per head; a missing head has none.
     pub checks: BTreeMap<String, String>,
     /// The merge run per queued pull request; an entry without one is not built yet.
     pub runs: BTreeMap<u64, MergeRun>,
+    pub merged_runs: BTreeMap<String, u64>,
+    pub dropped_runs: Vec<Value>,
+    pub group_bases: BTreeMap<String, String>,
     /// The read that fails.
     pub broken: Option<&'static str>,
 }
@@ -55,19 +59,32 @@ impl Forge {
 
     /// The runs of a merge commit, or the jobs of a run; its id is the pull request's number.
     fn actions(&self, rest: &str) -> Result<Vec<Value>, String> {
+        if rest.starts_with("?event=merge_group&created=") {
+            self.fails("merge-runs")?;
+            return Ok(self.dropped_runs.clone());
+        }
         // No run is running: the stops of a tick have their own forge.
         if rest.starts_with("?event=") {
             return Ok(Vec::new());
         }
         self.fails("merge-runs")?;
         if let Some(sha) = rest.strip_prefix("?head_sha=") {
-            let number: u64 = sha.split('&').next().unwrap().parse().unwrap();
+            let sha = sha.split('&').next().unwrap();
+            if let Some(id) = self.merged_runs.get(sha) {
+                return Ok(vec![
+                    json!({"id":id,"head_sha":sha,"status":"completed","conclusion":"success",
+                    "event":"merge_group","path":".github/workflows/tests.yml"}),
+                ]);
+            }
+            let Ok(number) = sha.parse::<u64>() else {
+                return Ok(Vec::new());
+            };
             return Ok(self
                 .runs
                 .get(&number)
                 .map(|run| {
                     json!({"id": number, "status": run.status, "event": "merge_group",
-                        "path": run.path, "head_sha":sha.split('&').next().unwrap(),
+                        "path": run.path, "head_sha":sha,
                         "conclusion": if run.status == "completed" { "failure" } else { "" }})
                 })
                 .into_iter()
@@ -108,6 +125,12 @@ impl Github for Forge {
         panic!("the tick never reruns a run")
     }
     fn value(&mut self, endpoint: &str) -> Result<Value, String> {
+        if let Some((_, group)) = endpoint
+            .strip_prefix("compare/")
+            .and_then(|pair| pair.split_once("..."))
+        {
+            return Ok(json!({"merge_base_commit":{"sha":self.group_bases.get(group)}}));
+        }
         if let Some(number) = endpoint.strip_prefix("pulls/") {
             return self
                 .details
@@ -135,7 +158,11 @@ impl Github for Forge {
                         .runs
                         .contains_key(number)
                         .then(|| json!({"oid": format!("{number:040}")}));
-                    json!({"position": place + 1, "pullRequest": {"number": number},
+                    let head = self.queue_heads.get(number).map(String::as_str).or_else(|| self.pulls.iter()
+                        .find(|pull| pull["number"] == *number)
+                        .and_then(|pull| pull["headRefOid"].as_str()));
+                    let fallback = "0".repeat(40);
+                    json!({"position": place + 1, "pullRequest": {"number": number,"headRefOid": head.unwrap_or(&fallback)},
                         "headCommit": commit})
                 })
                 .collect::<Vec<_>>();

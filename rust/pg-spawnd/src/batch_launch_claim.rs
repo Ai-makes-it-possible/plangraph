@@ -202,10 +202,7 @@ pub(crate) fn saved_run(
     card: &Value,
     prompt: &str,
 ) -> Result<Option<String>, String> {
-    let Some(batch) = card["batch_id"]
-        .as_str()
-        .filter(|_| card["batch_steps"].is_object())
-    else {
+    let Some(batch) = card["batch_id"].as_str() else {
         return Ok(None);
     };
     let Some(receipt) = existing(state, batch)? else {
@@ -216,7 +213,28 @@ pub(crate) fn saved_run(
     if items.len() != 1 {
         return Err(super::batch_steps::ONE_ITEM.into());
     }
-    bind(&receipt, card, &items)?;
+    if card["batch_steps"].is_object() && card["push_ref"].is_string() {
+        bind(&receipt, card, &items)?;
+    } else {
+        let path = pg_worker_core::run::record::run_dir(state, &receipt.common.writer_run_id)
+            .map_err(|error| error.to_string())?
+            .join("native-request.json");
+        let saved = match pg_spawnd::record_file::read_json(&path) {
+            Ok(saved) => saved,
+            Err(pg_spawnd::record_file::ReadError::Missing) => return Ok(None),
+            Err(error) => return Err(format!("saved batch launch is unreadable: {error:?}")),
+        };
+        if saved["prompt"] != prompt
+            || saved["card"]["repo"] != card["repo"]
+            || ["push_ref", "base_ref", "batch_steps"].iter().any(|key| {
+                card.get(*key)
+                    .is_some_and(|value| value != &saved["card"][*key])
+            })
+        {
+            return Err("saved launcher admission differs from the batch request".into());
+        }
+        bind(&receipt, &saved["card"], &items)?;
+    }
     Ok(Some(receipt.common.writer_run_id))
 }
 
@@ -521,6 +539,21 @@ mod tests {
         crate::lane_admit::execute(
             &["--state".into(), state.path().to_str().unwrap().into()],
             request.to_string().as_bytes(),
+            &mut response,
+        )
+        .unwrap();
+        let response: Value = serde_json::from_slice(&response).unwrap();
+        assert_eq!(response["registration"], json!([record, false]));
+        std::fs::write(directory.join("native-request.json"), request.to_string()).unwrap();
+        let mut retry = request.clone();
+        retry["card"].as_object_mut().unwrap().remove("batch_steps");
+        retry["card"].as_object_mut().unwrap().remove("push_ref");
+        retry["card"]["work_mode"] = json!("batch");
+        retry["launch"]["record"]["run_id"] = json!("run-retry");
+        let mut response = Vec::new();
+        crate::lane_admit::execute(
+            &["--state".into(), state.path().to_str().unwrap().into()],
+            retry.to_string().as_bytes(),
             &mut response,
         )
         .unwrap();

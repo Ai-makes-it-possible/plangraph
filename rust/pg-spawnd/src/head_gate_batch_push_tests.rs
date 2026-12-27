@@ -69,10 +69,7 @@ fn try_publication(refuse: bool) {
     fs::write(run.join("record.json"), record.to_string()).unwrap();
     let args = args(&run, &repo, &brief, &base);
     let items: Vec<String> = ITEMS.map(str::to_owned).into();
-    let _stand_ins = test_seam::install(
-        Some(node("turn_stand_in")),
-        Some(node("accept_review_stand_in")),
-    );
+    let _stand_ins = test_seam::install(Some(node("turn_stand_in")));
     let mut actions = Actions::new(
         host(root.path(), &run, &repo, &tools),
         record.clone(),
@@ -91,7 +88,12 @@ fn try_publication(refuse: bool) {
     };
     let checks = actions.fast_checks(&head).unwrap();
     assert_progress(&run, "gates_passed", &head);
-    let accepted = actions.review(&head, &checks.stamp).unwrap();
+    let accepted = actions
+        .store_review(
+            &head,
+            json!({"run_id":"run-accept1", "head":head,"verdict":"ACCEPT"}),
+        )
+        .unwrap();
     assert!(matches!(accepted.verdict, Verdict::Accept));
     assert_progress(&run, "reviewed", &head);
     if refuse {

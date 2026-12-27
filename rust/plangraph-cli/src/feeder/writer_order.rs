@@ -59,7 +59,7 @@ impl Writer {
         })
     }
 
-    /// The Writer trailer records the model and route that actually ran.
+    /// Record the served model and include the route label when attribution accepts it.
     pub(super) fn trailer(&self) -> String {
         let effort = self
             .effort
@@ -69,10 +69,7 @@ impl Writer {
             || self.model.clone(),
             |effort| format!("{}-{effort}", self.model),
         );
-        format!(
-            "Writer: {}/{model} ({} spawner run)",
-            self.harness, self.leg
-        )
+        pg_worker_core::writer_families::spawner_writer_trailer(&self.harness, &model, &self.leg)
     }
 }
 

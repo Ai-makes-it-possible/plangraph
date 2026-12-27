@@ -24,7 +24,7 @@ pub(super) struct Sources {
     pub receipts: Receipts,
     pub pulls: Vec<listing::Pull>,
     /// The numbers in the merge queue, each with its head commit once GitHub built one.
-    pub queue: BTreeMap<u64, Option<String>>,
+    pub queue: BTreeMap<u64, listing::QueueHead>,
     /// The answers of earlier ticks that are still young.
     pub checks: checks::Cache,
     required: ready::Required,
@@ -345,12 +345,15 @@ pub(super) fn candidates(
 
 /// The queued pull requests that hold a place of the cap. One whose paths are unknown holds one.
 pub(super) fn queued_code(
-    queue: &BTreeMap<u64, Option<String>>,
+    queue: &BTreeMap<u64, listing::QueueHead>,
     candidates: &[Candidate],
 ) -> BTreeSet<u64> {
     let spec_only: BTreeMap<u64, bool> = candidates
         .iter()
-        .filter_map(|candidate| Some((candidate.number, candidate.facts.as_ref().ok()?.spec_only)))
+        .filter_map(|candidate| {
+            (queue.get(&candidate.number)?.head == candidate.head)
+                .then_some((candidate.number, candidate.facts.as_ref().ok()?.spec_only))
+        })
         .collect();
     queue
         .keys()

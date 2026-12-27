@@ -72,13 +72,10 @@ fn commit_refusal_belongs_to_the_turn_that_wrote_it() {
     let turn = dir.path().join("turn");
     pg_worker_core::executable_test_support::write_private_executable(&turn,
         "#!/bin/sh\ntest ! -e \"$1\" || exit 99\nprintf '%s\\n' '\"refused staged gate\"' > \"$1\"\nprintf 'SESSION: same-session\\n'\n");
-    let _turn = super::test_seam::install(
-        Some(vec![
-            turn.to_str().unwrap().into(),
-            refusal.to_str().unwrap().into(),
-        ]),
-        None,
-    );
+    let _turn = super::test_seam::install(Some(vec![
+        turn.to_str().unwrap().into(),
+        refusal.to_str().unwrap().into(),
+    ]));
     assert_eq!(
         Driver::execute(&mut host, None, "fixture").unwrap(),
         "same-session"

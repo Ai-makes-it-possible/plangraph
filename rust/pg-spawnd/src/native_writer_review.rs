@@ -388,7 +388,7 @@ impl Host {
         head: &str,
         previous: Option<&Value>,
     ) -> Result<Value, String> {
-        self.review_run_with_families(head, previous, None)
+        self.review_run_with_families(head, previous, None, None)
     }
 
     /// Review the saved range with its known writers, or resolve the legacy exclusions.
@@ -397,6 +397,7 @@ impl Host {
         head: &str,
         previous: Option<&Value>,
         given_families: Option<&[String]>,
+        batch_attempt: Option<(usize, u32)>,
     ) -> Result<Value, String> {
         let base = self.git(&["rev-parse", &format!("{}^{{commit}}", self.base_pin())])?;
         let base = base.as_str();
@@ -418,7 +419,7 @@ impl Host {
         };
         let checked = &admitted["review_base"];
         let mut base_stale = false;
-        let (diff_base, pending) =
+        let (diff_base, mut pending) =
             if checked.is_null() && writer["review_base"]["upstream_floor"].is_null() {
                 (
                     self.review_delta_base(base, head, prev),
@@ -441,6 +442,11 @@ impl Host {
                         .join(format!("late-review-{head}-{digest:x}.json")),
                 )
             };
+        if let Some((step, attempt)) = batch_attempt {
+            pending = self.reviews.join(format!(
+                "late-review-{head}-step-{step}-attempt-{attempt}.json"
+            ));
+        }
         if !base_stale || batch {
             if let Some(mut result) =
                 late_review::recover_review(&self.state, &pending, head, batch)?
@@ -605,7 +611,7 @@ impl Host {
         } else if batch {
             command.arg("--no-fallthrough");
         }
-        let printed = command
+        command
             .arg("--prompt-file")
             .arg(&prompt_path)
             .args([
@@ -613,9 +619,29 @@ impl Host {
                 &(if batch { 0 } else { max_min * 60 }).to_string(),
                 "--json",
             ])
-            .current_dir(&self.repo)
-            .output()
-            .map_err(|e| e.to_string())?;
+            .current_dir(&self.repo);
+        let paths = crate::review_citation::diff_paths(&self.cwd, Some(base), head);
+        if batch {
+            let ticket = &card["native_review_ticket"];
+            let mut request = json!({"head":head,"run_id":ticket,"launch_ticket":ticket,"writer_run":self.run_id,
+                "changed_paths":paths,"expected_leg":review_override.map(|(leg, _)| leg),"pair":pair,
+                "expected_end":pg_worker_core::run::finalize::now() + f64::from(max_min * 60),
+                "writer_families":families,"python_src":self.python_src,"dispatching":false});
+            late_review::save_pending(&pending, &request)?;
+            request["dispatching"] = json!(true);
+            late_review::save_pending(&pending, &request)?;
+        }
+        let recover_dispatch = || {
+            let mut result = late_review::recover_review(&self.state, &pending, head, true)?
+                .ok_or("saved reader launch disappeared")?;
+            result["batch_review_receipt"] = json!(pending);
+            Ok(result)
+        };
+        let printed = match command.output() {
+            Ok(output) => output,
+            Err(_) if batch => return recover_dispatch(),
+            Err(error) => return Err(error.to_string()),
+        };
         let stderr = String::from_utf8_lossy(&printed.stderr);
         let record = printed_record(&String::from_utf8_lossy(&printed.stdout));
         if batch && !printed.status.success() {
@@ -638,6 +664,13 @@ impl Host {
                     })
             });
             if let Some(reason) = reason {
+                // A definitive refusal ends an unstarted dispatch. If a seat exists,
+                // its saved ticket still owns the attempt.
+                let recovered = recover_dispatch()?;
+                if recovered["run_id"] != card["native_review_ticket"] {
+                    return Ok(recovered);
+                }
+                late_review::settle_batch(&pending, None)?;
                 let (status, reason) = if reason == "base_stale" {
                     (
                         "base_stale",
@@ -669,6 +702,13 @@ impl Host {
                     })
             });
             if let Some(line) = diagnostic {
+                if batch {
+                    let recovered = recover_dispatch()?;
+                    if recovered["run_id"] != card["native_review_ticket"] {
+                        return Ok(recovered);
+                    }
+                    late_review::settle_batch(&pending, None)?;
+                }
                 return Ok(json!({"status":"client_missing","head":head,"reason":line}));
             }
             let detail = if stderr.trim().is_empty() {
@@ -678,9 +718,11 @@ impl Host {
             };
             return Err(format!("review CLI failed with exit code 10: {detail}"));
         }
-        let record =
-            record.ok_or_else(|| format!("review run returned no record: {}", stderr.trim()))?;
-        let paths = crate::review_citation::diff_paths(&self.cwd, Some(&self.base_pin()), head);
+        let record = match record {
+            Some(record) => record,
+            None if batch => return recover_dispatch(),
+            None => return Err(format!("review run returned no record: {}", stderr.trim())),
+        };
         let group = if record["seat_group"].is_string() {
             Some(record.clone())
         } else {
@@ -738,6 +780,7 @@ impl Host {
                 .is_some_and(|group| group["verdict"] == "NOREVIEW")
                 || primary["status"] == "queued")
         {
+            late_review::settle_batch(&pending, None)?;
             return Ok(json!({"status":"deferred_to_batch_seat","head":head,
                 "reason":"no free review seat"}));
         }

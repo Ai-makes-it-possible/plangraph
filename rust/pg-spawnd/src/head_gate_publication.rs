@@ -260,7 +260,7 @@ pub(super) mod tests {
     /// Native launch refuses post-install disk pressure before starting the first turn.
     #[test]
     fn native_hook_install_rechecks_disk_before_a_turn() {
-        let _turn = super::super::test_seam::install(Some(vec!["false".into()]), None);
+        let _turn = super::super::test_seam::install(Some(vec!["false".into()]));
         let record = run_fixture(install_with_disk_pressure);
         assert_eq!(record["status"], "failed");
         assert!(record["reason"].as_str().unwrap().starts_with("disk_low:"));
@@ -335,7 +335,7 @@ pub(super) mod tests {
             &args,
             "lane/fixture".into(),
         );
-        let _turn = test_seam::install(Some(batch::node("turn_stand_in")), None);
+        let _turn = test_seam::install(Some(batch::node("turn_stand_in")));
         let claim = actions.claim(&args.items).unwrap();
         INSTALLER.set(Some(install_with_disk_pressure));
         let worktree = actions.worktree(&claim.claim, &base).unwrap();

@@ -105,6 +105,10 @@ Rust CLI, and keeper credentials must be available to the user service.
 
 ## Merge runs without a queue branch
 
+The land queue also checks completed runs for groups that disappeared between
+ticks. It ties each run to the pull request and confirms that the reviewed
+commit is in the group before recording a failure.
+
 When the merge queue is rebuilt, GitHub deletes the old
 `gh-readonly-queue/main/pr-N-...` branch but the run started for it goes on and
 holds places for jobs. Each pass therefore reads the queued and running

@@ -18,6 +18,8 @@ pub use ports::{ReviewAttempt, StageSink, StepActions};
 
 /// The pending seat outlived its deadline, so this step cannot dispatch another seat.
 pub const REVIEW_DEADLINE_EXCEEDED: &str = "review deadline exceeded:";
+pub const BATCH_REVIEW_TOO_LARGE: &str =
+    "batch exceeds the limit of one review; split batch review is unavailable";
 
 enum Attempt {
     Row(Step),
@@ -250,6 +252,7 @@ impl Runner {
                     && self.progress.attempt > self.limits.attempts)
                     || reason.starts_with("gate timed out:")
                     || reason.starts_with(REVIEW_DEADLINE_EXCEEDED)
+                    || *reason == BATCH_REVIEW_TOO_LARGE
             }) {
                 return Some(Outcome::Failed {
                     step: step_name(&row.step),
@@ -310,6 +313,7 @@ impl Runner {
             },
             State::Review { head, stamp, .. } => {
                 sink.before_attempt("review", self.progress.index, self.progress.attempt)?;
+                actions.bind_review_attempt(self.progress.index, self.progress.attempt);
                 let review = match actions.review_attempt(head, stamp) {
                     Ok(ReviewAttempt::Waiting(reason)) => {
                         sink.defer_review()?;

@@ -67,7 +67,7 @@ pub(crate) fn recover_review(
 ) -> Result<Option<Value>, String> {
     let _lock = receipt_lock(pending)?;
     let ready = pending.with_extension("ready.json");
-    let Some(request) = read_pending(pending)? else {
+    let Some(mut request) = read_pending(pending)? else {
         let Some(result) = read_pending(&ready)? else {
             return Ok(None);
         };
@@ -85,6 +85,16 @@ pub(crate) fn recover_review(
     }
     if !batch {
         remove(&ready)?;
+    }
+    if request["launch_ticket"].is_string() {
+        if request["dispatching"] == false {
+            discard(pending, &request)?;
+            return Ok(None);
+        }
+        match bind_launch(state, &mut request) {
+            Ok(()) => save_pending(pending, &request)?,
+            Err(error) => return wait_or_expire(&request, &error),
+        }
     }
     let record = match read_run(state, &request) {
         Ok(record) => record,
@@ -115,6 +125,66 @@ pub(crate) fn recover_review(
     }
     Ok(finish_pending(state, pending, &request, &record, None)?
         .filter(|result| !missing_driver_tests(result)))
+}
+
+/// Locate a launch by the ticket written before the dispatch command was invoked.
+fn bind_launch(state: &Path, request: &mut Value) -> Result<(), String> {
+    let (ticket, head, writer) = (
+        request["launch_ticket"].clone(),
+        request["head"].clone(),
+        request["writer_run"].clone(),
+    );
+    let mut seats = crate::records::run_record_paths(state)
+        .filter_map(|path| crate::records::read_record_file(&path).ok())
+        .filter(|record| {
+            record["role"] == "review"
+                && record["head_sha"] == head
+                && record["native_writer_run"] == writer
+                && record["native_review_ticket"] == ticket
+        });
+    let seat = seats
+        .next()
+        .ok_or("no reader record for the saved launch ticket")?;
+    let id = seat["run_id"]
+        .as_str()
+        .filter(|id| valid_run_id(id))
+        .ok_or("invalid saved reader run ID")?;
+    request["run_id"] = json!(id);
+    let group = if let Some(group) = seat["seat_group"].as_str() {
+        let key = group
+            .strip_prefix("seats-")
+            .filter(|key| key.len() == 32 && key.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .ok_or("invalid saved reader seat group")?;
+        let saved = crate::records::read_record_file(
+            &state.join("seat-groups").join(format!("seats-{key}.json")),
+        )
+        .map_err(|_| "waiting for the saved reader group")?;
+        let ids = saved["runs"]
+            .as_array()
+            .filter(|ids| ids.contains(&seat["run_id"]))
+            .ok_or("saved reader group does not contain the reader")?;
+        if saved["seat_group"] != group
+            || seats.any(|seat| seat["seat_group"] != group || !ids.contains(&seat["run_id"]))
+        {
+            return Err("review ticket named unrelated seat groups".into());
+        }
+        json!({"seat_group":group,"pending_replacement":saved["pending_replacement"],
+            "seats":ids.iter().map(|id| json!({"run_id":id})).collect::<Vec<_>>(), "replaced_run":saved["replaced_run"]})
+    } else {
+        if request["pair"] == true || seats.next().is_some() {
+            return Err("saved review launch does not identify a unique reader".into());
+        }
+        review_group::attached(state, &seat)?.unwrap_or(Value::Null)
+    };
+    request["group"] = group;
+    request["launch_ticket"] = Value::Null;
+    if let (Some(limit), Some(deadline)) = (
+        request["expected_end"].as_f64(),
+        seat["expected_end"].as_f64(),
+    ) {
+        request["expected_end"] = json!(limit.min(deadline));
+    }
+    Ok(())
 }
 
 /// The batch owns the dispatch deadline even if the worker leaves a live record behind.

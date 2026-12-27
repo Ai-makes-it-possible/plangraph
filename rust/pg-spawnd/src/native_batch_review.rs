@@ -33,9 +33,7 @@ impl Actions {
             return Err("review repository is not configured".into());
         }
         if needs_review_parts(&self.host.cwd, &self.services.base, head)? {
-            return Ok(ReviewAttempt::Waiting(
-                "a review in parts cannot yet publish vote.json".into(),
-            ));
+            return Err(pg_spawnd::step_runner::BATCH_REVIEW_TOO_LARGE.into());
         }
         self.renew()?;
         let state = self.host.state.clone();
@@ -91,6 +89,7 @@ impl Actions {
                     head,
                     self.previous_review.as_ref(),
                     Some(&families),
+                    self.review_attempt_id,
                 )?
             }
         };
@@ -101,6 +100,11 @@ impl Actions {
             .as_object_mut()
             .and_then(|fields| fields.remove("batch_review_receipt"));
         let pending = receipt.as_ref().and_then(Value::as_str).map(Path::new);
+        if result["review_basis"].is_object()
+            && result["review_basis"] != self.record["review_base"]
+        {
+            return Err("base_stale: saved review used the previous basis".into());
+        }
         let mut vote = Receipt {
             common: write.common,
             detail: Vote {
@@ -156,7 +160,10 @@ impl Actions {
                     &trusted_python,
                 ) {
                     if let Some(pending) = pending {
-                        late_review::settle_batch(pending, None)?;
+                        late_review::settle_batch(
+                            pending,
+                            self.review_attempt_id.map(|_| &result),
+                        )?;
                     }
                     return Err(reason);
                 }

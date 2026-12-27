@@ -679,14 +679,10 @@ esac
 #[test]
 fn an_old_steps_file_is_refused_with_its_reason() {
     let fixture = Fixture::new();
-    fs::write(
-        fixture.steps(),
-        br#"{"version":1,"rows":[{"step":{"type":"train_join"}}]}"#,
-    )
-    .unwrap();
-    fixture
-        .run("accept")
-        .refusal("old train format cannot be resumed");
+    for rows in ["[]", r#"[{"step":{"type":"train_join"}}]"#] {
+        fs::write(fixture.steps(), format!(r#"{{"version":1,"rows":{rows}}}"#)).unwrap();
+        fixture.run("accept").refusal("unsupported batch steps version 1 (expected 2); the old train format cannot be resumed");
+    }
     assert!(fixture.calls().is_empty());
 }
 

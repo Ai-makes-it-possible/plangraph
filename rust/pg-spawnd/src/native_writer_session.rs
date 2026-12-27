@@ -13,6 +13,7 @@ use std::{
 
 pub(super) const LANGUAGE_BASE_ENV: &str = "PG_WRITER_LANGUAGE_BASE";
 pub(super) const LANGUAGE_REFUSAL_ENV: &str = "PG_WRITER_LANGUAGE_REFUSAL";
+const TURN_LAUNCH: &str = "native writer launching Codex";
 
 /// Put the hook's record in the turn's writable directory, including under the lab jail.
 fn language_refusal_path(host: &Host, directory: &Path) -> std::path::PathBuf {
@@ -147,7 +148,7 @@ pub(super) fn execute_with_disk_guard(
     probe(host, &codex, &command)?;
     command
         .stdout(log.try_clone().map_err(|e| e.to_string())?)
-        .stderr(log);
+        .stderr(log.try_clone().map_err(|e| e.to_string())?);
     let payload = follow_up_payload(host, directory, session, prompt)?;
     let mut input = tempfile::tempfile_in(directory).map_err(|e| e.to_string())?;
     input
@@ -177,6 +178,8 @@ pub(super) fn execute_with_disk_guard(
         }
     }
     pin.revalidate().map_err(|e| e.to_string())?;
+    writeln!(&log, "{TURN_LAUNCH}").map_err(|e| e.to_string())?;
+    log.sync_data().map_err(|e| e.to_string())?;
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     let result = (|| {
         let status = loop {
@@ -257,18 +260,32 @@ pub(super) fn recover_turn(
     host: &Host,
     intent: &Value,
     expected: Option<&str>,
-) -> Result<(String, bool), String> {
+) -> Result<(Option<String>, bool), String> {
     let offset = intent["log_offset"]
         .as_u64()
         .ok_or("writer turn intent has no log offset")?;
-    let mut log = fs::File::open(host.record_path.with_file_name("native.log"))
-        .map_err(|_| "interrupted writer turn has no readable log")?;
+    let mut log = match fs::File::open(host.record_path.with_file_name("native.log")) {
+        Ok(log) => log,
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && offset == 0
+                && intent["launch_marker"] == true =>
+        {
+            return Ok((expected.map(str::to_owned), false));
+        }
+        Err(error) => return Err(format!("interrupted writer turn log: {error}")),
+    };
+    if log.metadata().map_err(|error| error.to_string())?.len() < offset {
+        return Err("interrupted writer turn log was truncated".into());
+    }
     log.seek(SeekFrom::Start(offset))
         .map_err(|error| error.to_string())?;
     let mut session = intent["session"].as_str().map(str::to_owned);
     let mut completed = false;
+    let mut launched = intent["launch_marker"] != true;
     for line in BufReader::new(log).lines() {
         let line = line.map_err(|error| error.to_string())?;
+        launched |= line == TURN_LAUNCH;
         let Ok(event) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
@@ -287,8 +304,10 @@ pub(super) fn recover_turn(
             _ => {}
         }
     }
-    let session = session.ok_or("interrupted writer turn has not reported a session id")?;
-    if expected.is_some_and(|expected| expected != session) {
+    if session.is_none() && (launched || completed) {
+        return Err("interrupted writer turn has not reported a session id".into());
+    }
+    if expected.is_some_and(|expected| Some(expected) != session.as_deref()) {
         return Err("interrupted writer turn does not match the saved session".into());
     }
     Ok((session, completed))

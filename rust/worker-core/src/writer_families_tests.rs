@@ -87,6 +87,29 @@ fn a_writer_trailer_cannot_hide_a_second_author_in_brackets() {
 }
 
 #[test]
+fn a_writer_trailer_cannot_disguise_a_model_as_a_run_label() {
+    let sha = "a".repeat(40);
+    for writer in [
+        "gpt-6.2-sol run-0ad2ce51 (claude-3-7-sonnet-20250219)",
+        "gpt-6.2-sol claude-3-7-sonnet-20250219 (codex)",
+        "gpt-6.2-sol run-0ad2ce51 (claude-3-7-sonnet-20250219 hand edit)",
+        "codex/gpt-6.2-sol (claude-sonnet-5-6 spawner run)",
+        "claude/gpt-6.2-sol (native-codex spawner run)",
+    ] {
+        let result = delta_commit_families(std::slice::from_ref(&sha), &python, &|_| {
+            Ok(
+                format!("{sha}\nparent\nFixture\nfixture@example.invalid\nWriter: {writer}\0")
+                    .into_bytes(),
+            )
+        });
+        assert!(
+            matches!(result, Err(error) if error.contains("malformed Writer trailer")),
+            "{writer}"
+        );
+    }
+}
+
+#[test]
 fn a_merge_commits_writer_trailer_counts_next_to_ordinary_commits() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();

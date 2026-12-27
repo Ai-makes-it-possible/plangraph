@@ -136,19 +136,53 @@ struct CommitText {
     merge: bool,
 }
 
-/// The model is a single token. A legacy run identifier and its known label carry no authorship.
+const SPAWNER_RUN: &str = " spawner run";
+
+/// Render the attribution requested in a feeder brief.
+pub fn spawner_writer_trailer(harness: &str, model: &str, leg: &str) -> String {
+    let with_leg = format!("{harness}/{model} ({leg}{SPAWNER_RUN})");
+    if writer_model(&with_leg).is_some() {
+        format!("Writer: {with_leg}")
+    } else {
+        format!("Writer: {harness}/{model}")
+    }
+}
+
+/// The model is a single token. A run identifier and its label carry no authorship.
 fn writer_model(value: &str) -> Option<&str> {
     let mut words = value.splitn(3, ' ');
     let model = words.next()?;
-    let valid_model = model
-        .split('/')
-        .all(crate::writer_publish::valid_writer_model);
+    let mut components = model.rsplit('/');
+    let name = components.next()?;
+    if !crate::writer_publish::valid_writer_model(name)
+        || components.any(|prefix| {
+            let claude_harness = prefix == "claude" && name.starts_with("claude-");
+            !claude_harness
+                && (!crate::writer_publish::valid_writer_model(prefix) || model_label(prefix))
+        })
+    {
+        return None;
+    }
+    if let Some(leg) = value
+        .strip_prefix(model)
+        .and_then(|tail| tail.strip_prefix(" ("))
+        .and_then(|tail| tail.strip_suffix(')'))
+        .and_then(|label| label.strip_suffix(SPAWNER_RUN))
+    {
+        let harness = model.split_once('/')?.0;
+        let leg_model = leg
+            .strip_prefix(harness)
+            .and_then(|tail| tail.strip_prefix('-'))
+            .unwrap_or(leg);
+        return (label_token(leg)
+            && (!model_label(leg)
+                || without_effort(leg).eq_ignore_ascii_case(without_effort(name))
+                || without_effort(leg_model).eq_ignore_ascii_case(without_effort(name))))
+        .then_some(model);
+    }
     let run = words.next();
     let note = words.next();
-    if !valid_model
-        || run.is_some_and(|run| {
-            !matches!(run, "low" | "medium" | "high" | "xhigh") && !writer_id(run)
-        })
+    if run.is_some_and(|run| !matches!(run, "low" | "medium" | "high" | "xhigh") && !writer_id(run))
         || note.is_some_and(|note| {
             !run.is_some_and(writer_id)
                 || !note
@@ -163,6 +197,49 @@ fn writer_model(value: &str) -> Option<&str> {
         return None;
     }
     Some(model)
+}
+
+fn without_effort(model: &str) -> &str {
+    model
+        .rsplit_once('-')
+        .filter(|(_, effort)| matches!(*effort, "low" | "medium" | "high" | "xhigh"))
+        .map_or(model, |(model, _)| model)
+}
+
+fn label_token(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-._".contains(&byte))
+}
+
+/// Catalog model names and their stems are reserved in otherwise free-form run labels.
+fn model_label(value: &str) -> bool {
+    static STEMS: std::sync::LazyLock<BTreeSet<String>> = std::sync::LazyLock::new(|| {
+        let catalog: Value =
+            serde_json::from_str(include_str!("../../../catalog/ai-registry.json"))
+                .expect("shipped model catalog is JSON");
+        catalog["models"]
+            .as_object()
+            .expect("catalog models")
+            .keys()
+            .map(|model| {
+                let name = model.rsplit('/').next().unwrap_or(model);
+                name.split(['-', '.', '_'])
+                    .next()
+                    .unwrap_or(name)
+                    .to_ascii_lowercase()
+            })
+            .collect()
+    });
+    let lower = value.to_ascii_lowercase();
+    lower.match_indices(['-', '.', '_']).any(|(index, _)| {
+        let (prefix, _) = lower.split_at(index);
+        prefix
+            .rsplit(['-', '.', '_'])
+            .next()
+            .is_some_and(|stem| STEMS.contains(stem))
+    }) || STEMS.contains(&lower) && lower.bytes().any(|byte| byte.is_ascii_digit())
 }
 
 fn writer_id(value: &str) -> bool {
@@ -185,7 +262,8 @@ fn writer_id(value: &str) -> bool {
 
 fn session_label(value: &str) -> bool {
     value.rsplit_once('-').is_some_and(|(label, number)| {
-        !label.is_empty()
+        !model_label(value)
+            && !label.is_empty()
             && label
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')

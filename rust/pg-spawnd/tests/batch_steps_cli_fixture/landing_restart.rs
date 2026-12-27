@@ -66,7 +66,10 @@ impl Site {
             ],
         );
         site.git(&site.repo, &["init", "-qb", "main"]);
-        site.write("checkout/tools/ci_commit_gate.py", "GATE_PATHS = ()\n");
+        site.write(
+            "checkout/tools/ci_commit_gate.py",
+            include_str!("../../../../tools/ci_commit_gate.py"),
+        );
         site.write("checkout/deploy/manifest.toml", "[[binary]]\npackage = 'fixture-tool'\nbin = 'fixture-tool'\nhosts = ['worker']\nfirst_run = 'fixture-tool --version'\n");
         site.write("checkout/rust/fixture-tool/Cargo.toml", "[package]\nname = 'fixture-tool'\n[package.metadata.plangraph]\nhost-binaries = ['fixture-tool']\n");
         site.git(&site.repo, &["add", "-A"]);
@@ -120,7 +123,7 @@ esac
             "#!/bin/sh\nwhile read -r old new ref; do\n  if [ \"$ref\" = refs/heads/{BRANCH} ]; then printf '%s\\n' \"$new\" >> {home}/lane-pushes; fi\ndone\n"
         ));
         write_private_executable(site.tools.join("plangraph"), format!(
-            "#!/bin/sh\nif [ \"$1 $2\" = 'landing journal' ]; then\n  row=$(cat)\n  case \"$row\" in *'\"stage\":\"push\"'*) printf '%s\\n' \"$PPID $$\" > {home}/saving-push; while [ ! -e {home}/continue-saving ]; do sleep 0.02; done;; esac\n  exit 0\nfi\n{}",
+            "#!/bin/sh\nif [ \"$1 $2\" = 'landing journal' ]; then\n  row=$(cat)\n  case \"$row\" in *'\"stage\":\"push\"'*) printf '%s\\n' \"$PPID $$\" > {home}/saving-push; while [ -d {home} ] && [ ! -e {home}/continue-saving ]; do sleep 0.02; done;; esac\n  exit 0\nfi\n{}",
             include_str!("../fixtures/fake-plangraph-fast-checks.txt")
         ));
         site
@@ -570,12 +573,15 @@ fn forge(home: &Path, args: &[&str]) -> Value {
     }
     if joined.contains("check-runs") {
         return json!({"check_runs":[{"head_sha":prior()["head"]["sha"],"name":"ci-gate",
-            "app":{"id":1},"status":"completed","conclusion":"success"}]});
+            "id":53,"check_suite":{"id":11},"app":{"id":1},"status":"completed","conclusion":"success"}]});
     }
     if joined.contains("event=pull_request&") {
         return json!({"workflow_runs":[{"id":19,"run_attempt":2,"head_sha":prior()["head"]["sha"],
             "head_branch":BRANCH,"event":"pull_request","pull_requests":[{"number":NUMBER}],
-            "status":"completed","conclusion":"success"}]});
+            "check_suite_id":11,"status":"completed","conclusion":"success"}]});
+    }
+    if joined.contains("actions/runs/19/attempts/2/jobs") {
+        return json!({"jobs":[{"check_run_url":"https://example.invalid/repos/demo/repo/check-runs/53"}]});
     }
     if joined.contains("event=merge_group&") {
         return json!({"workflow_runs":[{"id":20,"head_sha":"f".repeat(40),"event":"merge_group",
@@ -611,7 +617,9 @@ fn forge(home: &Path, args: &[&str]) -> Value {
     }
     if joined.contains("mergeQueue(") {
         let rows = if !merged && home.join("enqueued").exists() {
-            vec![json!({"pullRequest":{"number":NUMBER,"headRefOid":prior()["head"]["sha"]}})]
+            vec![
+                json!({"pullRequest":{"number":NUMBER,"headRefOid":prior()["head"]["sha"]}, "headCommit":{"oid":"f".repeat(40)}}),
+            ]
         } else {
             vec![]
         };

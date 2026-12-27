@@ -13,7 +13,16 @@ fn joined(
     let mut fixture = Fixture::new();
     let first = fixture.part("part-a", &[("src/a.txt", "a\n")]);
     let second = fixture.part("part-b", &[(second_path, "b\n")]);
-    let head = fixture.joined(7, &[&first, &second], extra);
+    let head = fixture.joined(
+        7,
+        &[&first, &second],
+        extra.map(|(path, amend)| {
+            (
+                path,
+                amend.then_some("Resolve the join\n\nWriter: gpt-6.2-sol"),
+            )
+        }),
+    );
     for (on, family, answer) in reviews {
         fixture.record(seat([&first, &second, &head][*on], family, answer));
     }
@@ -60,6 +69,28 @@ fn the_resolver_of_a_manual_merge_cannot_vote_on_it() {
         ["no-vote"]
     );
     assert!(joined("src/b.txt", extra, &[(2, "google", PASS)]).is_empty());
+}
+
+#[test]
+fn an_unattributed_hand_resolved_merge_cannot_land_with_a_green_review() {
+    let mut fixture = Fixture::new();
+    let first = fixture.part("part-a", &[("src/a.txt", "a\n")]);
+    let second = fixture.part("part-b", &[("src/b.txt", "b\n")]);
+    let head = fixture.joined(
+        7,
+        &[&first, &second],
+        Some(("src/resolved.txt", Some("Hand resolve"))),
+    );
+    fixture.review(&head, "openai", PASS);
+    let record = fixture.run(true).unwrap();
+    assert!(refusals(&record, 7)
+        .iter()
+        .any(|reason| reason == "unreadable"));
+    assert!(record["pulls"][0]["detail"]
+        .as_str()
+        .unwrap()
+        .contains("has no identified writer"));
+    assert!(fixture.calls.is_empty());
 }
 
 #[test]

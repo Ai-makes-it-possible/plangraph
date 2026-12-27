@@ -2,7 +2,7 @@
 
 The placed launcher checks its sandbox, admits the lane, and claims the ordered items under its authenticated Keeper principal or verifies a claimant and epoch handoff. It then counts and reserves a writer place under the host admission lock. A repeated batch ID replays its published registration. The launcher saves a private receipt with the Keeper request key before sending it and saves the returned epochs before reading the revision snapshot. Timeouts with an unknown outcome replay that key for up to ten minutes. When registration stops before publication, maintenance or a retry takes the batch lock, replays an unanswered request if needed, and returns its acquired epochs before another launch can claim. An unreadable receipt names the run and refuses the launch.
 
-The `claim` step verifies `chain/admission.json` and the current epochs before work. For acquired claims, the serving daemon releases them on a merged or refused landing queue receipt, a failed registration or start, or a failed or cancelled writer. It renews claims for successful work through landing, and releases them after 48 hours from the last saved step when no landing record appears. Interrupted writers have six hours from their last saved step to resume. An expired wait raises a single alarm. When Keeper confirms that an item closed or its epoch is gone, the daemon releases the remaining epochs and saves the terminal reason once. A failed Keeper connection leaves the admission active for another attempt. Handed-over epochs are only verified, never renewed or released by the launcher or watcher. Earlier standalone checkpoints retain their original held-claim format.
+The `claim` step verifies the current epochs before work. The serving daemon uses its local `chain/admission.json` to heartbeat epochs through landing and to release them on a merged or refused landing queue receipt, a failed registration or start, or a failed or cancelled writer. It releases them after 48 hours from the last saved step when no landing record appears. Interrupted writers have six hours from their last saved step to resume. An expired wait raises a single alarm. When Keeper confirms that an item closed or its epoch is gone, the daemon releases the remaining epochs and saves the terminal reason once. A failed Keeper connection leaves the admission active for another attempt. Earlier standalone checkpoints retain their original held-claim format.
 
 The worktree step checks the 5 GB native writer floor before and after creation. It records the intended head before reserving the lane on the forge with an absence lease and the base's green receipt. After interruption it verifies the registered detached worktree and reuses the reservation when the forge still advertises the intended head and its receipt.
 Reservation reads Git's porcelain report to confirm creation. Routine lane publication pushes the accepted head and receipt atomically.
@@ -20,9 +20,9 @@ same head's checks. Once a reviewer has started, the runner collects its answer
 for the exact head and the originally checked basis. A rejection proceeds to
 fixes. An acceptance on a stale basis triggers fresh checks before another seat
 is requested.
-For a head above the split limit, the existing review path re-runs fast checks
-and records the stale report as `review_base_retry`. That path allows
-`REVIEW_TRIES` (three) reviews in total, with a third stale report failing the step.
+The batch runner saves the reader's launch ticket before dispatch and recovers
+the same reader on restart. A head that needs a split review fails the batch
+with an explicit reason, which lets claim maintenance return its epochs.
 
 After acceptance, the push step verifies the outgoing head, publishes it with
 the green receipt, and finds or creates one ready pull request against main.
@@ -33,7 +33,8 @@ A `Plan-Item-Part` trailer keeps its part semantics.
 
 The CI step reads the exact head through the same required-check classifier as
 land-queue. A pending check keeps the step polling within its deadline. A green
-result carries the pull request workflow run and attempt into the handover.
+result carries the workflow run and attempt that produced a required check
+into the handover.
 
 The final step writes one `chain/landing.json` in the writer run. It binds the
 canonical repository, batch and writer run, ordered item revisions, pull

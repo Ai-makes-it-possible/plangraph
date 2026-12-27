@@ -256,8 +256,7 @@ fn native_batch_write_recovers_after_receipt_publication_fails() {
             "lane/fixture".into(),
         )
     };
-    let _stand_in =
-        crate::native_writer_host::test_seam::install(Some(node("turn_stand_in")), None);
+    let _stand_in = crate::native_writer_host::test_seam::install(Some(node("turn_stand_in")));
     let mut actions = open(record);
     actions.claim(&args.items).unwrap();
     let chain = run.join("chain");
@@ -330,8 +329,7 @@ fn a_stop_after_writer_completion_reuses_the_original_turn() {
         &args,
         "lane/fixture".into(),
     );
-    let _stand_in =
-        crate::native_writer_host::test_seam::install(Some(node("turn_stand_in")), None);
+    let _stand_in = crate::native_writer_host::test_seam::install(Some(node("turn_stand_in")));
     actions.claim(&args.items).unwrap();
 
     let written = actions.write(repo.to_str().unwrap(), "").unwrap();

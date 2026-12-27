@@ -61,6 +61,11 @@ fn check_push_ref(card: &Value) -> Result<(), String> {
 /// The launch options of a native writer card that no host state decides: the supervisor refuses
 /// them after the run is registered, so a dispatch checks them before it admits or registers.
 pub(crate) fn check_launch_card(card: &Value) -> Result<(), String> {
+    if card["lab_required"] == true
+        && (card["work_mode"] == "batch" || card["batch_steps"].is_object())
+    {
+        return Err("lab_required cannot be combined with batch work mode".into());
+    }
     check_push_ref(card)?;
     merge::request(card)?;
     writer_effort(card)?;
@@ -539,7 +544,7 @@ impl Host {
 #[path = "native_writer_host_test_seam.rs"]
 pub(super) mod test_seam;
 #[cfg(test)]
-use test_seam::{run_review_stand_in, run_turn_stand_in};
+use test_seam::run_turn_stand_in;
 
 impl Driver for Host {
     /// Query the shared ledger on the host that owns this writer.
@@ -641,7 +646,7 @@ impl Driver for Host {
             #[cfg(test)]
             if let Some(argv) = test_seam::turn() {
                 session::clear_hook_refusals(self)?;
-                return run_turn_stand_in(self, &argv, session_id);
+                return run_turn_stand_in(self, &argv, session_id, prompt);
             }
             session::execute(self, session_id, prompt)
         })
@@ -749,12 +754,6 @@ impl Driver for Host {
         })
     }
     fn review(&mut self, head: &str, previous: Option<&Value>) -> Result<Value, String> {
-        #[cfg(test)]
-        {
-            if let Some(argv) = test_seam::review() {
-                return run_review_stand_in(self, &argv, head);
-            }
-        }
         self.review_run(head, previous)
     }
     fn small_check_fix(&self, accepted: &str, fixed: &str) -> bool {
