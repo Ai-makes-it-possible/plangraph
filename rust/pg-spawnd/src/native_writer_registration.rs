@@ -26,7 +26,7 @@ pub(super) fn register(
     args: &Args,
     admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
 ) -> Result<Value, String> {
-    let batch = cfg!(target_os = "linux") && args["card"]["batch_steps"].is_object();
+    let batch = super::claims_at_launch(&args["card"], std::env::consts::OS)?;
     let end = Instant::now()
         + if batch {
             BATCH_REGISTRATION_LIMIT
@@ -41,7 +41,7 @@ pub(super) fn register(
         },
         end,
     };
-    register_before(state, request, args, admit, deadline)
+    register_before(state, request, args, admit, batch, deadline)
 }
 
 /// Register with the work cutoff and the separate claim rollback deadline.
@@ -50,28 +50,38 @@ fn register_before(
     request: &Value,
     args: &Args,
     admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
+    batch: bool,
     deadline: super::AdmissionDeadline,
 ) -> Result<Value, String> {
-    let batch = cfg!(target_os = "linux") && args["card"]["batch_steps"].is_object();
+    let requested_run = &request["record"]["run_id"];
     if !batch {
-        if let Some(record) = replay(state, args, &request["record"]["run_id"])? {
+        if let Some(record) = replay(state, args, requested_run, false)? {
             return Ok(response(record, false));
         }
     }
     ensure_private_dir(state).map_err(|error| error.to_string())?;
     #[cfg(target_os = "linux")]
-    let _batch = crate::native_writer_host::lock_batch_launch(
-        state,
-        &args["card"],
-        args["prompt"].as_str().ok_or("missing launch prompt")?,
-        deadline.work,
-    )?;
+    let _batch = if batch {
+        Some(crate::native_writer_host::lock_batch_launch(
+            state,
+            &args["card"],
+            args["prompt"].as_str().ok_or("missing launch prompt")?,
+            deadline.work,
+        )?)
+    } else {
+        None
+    };
     // Callers for one batch hold its own lock from admission through publication or rollback.
-    if let Some(record) = replay(state, args, &request["record"]["run_id"])? {
+    if let Some(record) = replay(state, args, requested_run, batch)? {
         #[cfg(target_os = "linux")]
         if batch {
+            let same_run = record["run_id"] == *requested_run;
             if let Some(record) = registered_or_retire(state, record, deadline.end)? {
                 return Ok(response(record, false));
+            }
+            // Retain the terminal receipt under its original identity.
+            if same_run {
+                return Err("abandoned launch run id already exists; use a new run id".into());
             }
         } else {
             return Ok(response(record, false));
@@ -82,18 +92,17 @@ fn register_before(
     if batch && !crate::adapter::batch_launch_fits() {
         return Err("batch launch adapter deadline leaves no time for registration".into());
     }
-    let run = request["record"]["run_id"]
-        .as_str()
-        .ok_or("missing launch run id")?;
+    let run = requested_run.as_str().ok_or("missing launch run id")?;
     let directory = run_dir(state, run).map_err(|error| error.to_string())?;
     let mut launch_args = args.clone();
     launch_args.insert("registration_run_id".into(), json!(run));
-    let admitted = match super::admit_card(state, &launch_args, deadline, admit) {
+    let admitted = match super::admit_card(state, &launch_args, deadline, admit, batch) {
         Ok(admitted) => admitted,
-        Err(error) => {
-            return replay(state, args, &json!(run))?
+        Err(error) if !batch => {
+            return replay(state, args, requested_run, false)?
                 .map_or(Err(error), |record| Ok(response(record, false)))
         }
+        Err(error) => return Err(error),
     };
     let card = &admitted["card"];
     let saved = (|| {
@@ -105,7 +114,10 @@ fn register_before(
             pg_worker_core::lockfile::LockError::Timeout => ADMISSION_TIMEOUT.into(),
             _ => error.to_string(),
         })?;
-        if let Some(record) = replay(state, args, &json!(run))? {
+        if let Some(record) = replay(state, args, requested_run, false)? {
+            if batch {
+                return Err("launch run id already exists".into());
+            }
             return Ok(response(record, false));
         }
         if Instant::now() >= deadline.work {
@@ -173,20 +185,27 @@ fn response(record: Value, start: bool) -> Value {
 }
 
 /// A replay must identify a published launch, never an in-flight Keeper admission.
-fn replay(state: &Path, args: &Args, run: &Value) -> Result<Option<Value>, String> {
+fn replay(
+    state: &Path,
+    args: &Args,
+    run: &Value,
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] batch: bool,
+) -> Result<Option<Value>, String> {
     let card = &args["card"];
     let prompt = args["prompt"].as_str().ok_or("missing launch prompt")?;
     #[cfg(target_os = "linux")]
-    if let Some(run) = crate::native_writer_host::saved_batch_launch(state, card, prompt)? {
-        return match read_json(
-            &run_dir(state, &run)
-                .map_err(|error| error.to_string())?
-                .join("record.json"),
-        ) {
-            Ok(record) if record["run_id"] == run => Ok(Some(record)),
-            Err(ReadError::Missing) => Ok(None),
-            _ => Err("invalid admission run record".into()),
-        };
+    if batch {
+        if let Some(run) = crate::native_writer_host::saved_batch_launch(state, card, prompt)? {
+            return match read_json(
+                &run_dir(state, &run)
+                    .map_err(|error| error.to_string())?
+                    .join("record.json"),
+            ) {
+                Ok(record) if record["run_id"] == run => Ok(Some(record)),
+                Err(ReadError::Missing) => Ok(None),
+                _ => Err("invalid admission run record".into()),
+            };
+        }
     }
     let Some(run) = run.as_str() else {
         return Ok(None);
@@ -204,9 +223,16 @@ fn replay(state: &Path, args: &Args, run: &Value) -> Result<Option<Value>, Strin
     if saved["record"]["run_id"] != run
         || saved["prompt"] != prompt
         || saved["card"]["item_keys"] != json!(items)
-        || ["repo", "push_ref", "base_ref", "batch_id", "batch_steps"]
-            .into_iter()
-            .any(|key| saved["card"][key] != card[key])
+        || [
+            "repo",
+            "push_ref",
+            "base_ref",
+            "batch_id",
+            "batch_steps",
+            "claim_epochs",
+        ]
+        .into_iter()
+        .any(|key| saved["card"][key] != card[key])
     {
         return Err("launch run id already exists".into());
     }
@@ -214,7 +240,8 @@ fn replay(state: &Path, args: &Args, run: &Value) -> Result<Option<Value>, Strin
 }
 
 #[cfg(target_os = "linux")]
-const ABANDONED: &str = "writer registration expired or its starter exited before supervisor start";
+pub(crate) const ABANDONED: &str =
+    "writer registration expired or its starter exited before supervisor start";
 
 /// The lane-admit subprocess returns to its parent, which starts the detached supervisor.
 #[cfg(target_os = "linux")]
@@ -269,6 +296,9 @@ fn registered_or_retire(
     let directory = run_dir(state, run).map_err(|error| error.to_string())?;
     let path = directory.join("record.json");
     let Some(_supervisor) = crate::writer_control::try_supervisor_guard(&path)? else {
+        if cleanup_pending(&record) {
+            return Err(ABANDONED.into());
+        }
         return Ok(Some(record));
     };
     let mut current = read_json(&path).map_err(|_| "invalid launch run record")?;
@@ -500,7 +530,9 @@ fn release(
     reason: &str,
     deadline: Instant,
 ) -> Result<(), String> {
-    if card["admission_run_id"] == run {
+    if crate::native_writer_host::has_registered_batch_claim(card)
+        && card["admission_run_id"] == run
+    {
         let items = admitted_items(card)?;
         crate::native_writer_host::abort_batch_launch(state, run, card, &items, reason, deadline)?;
     }

@@ -1,6 +1,6 @@
 //! Acquire a batch's claim on the placed host before registering or opening the writer.
 use self::pending::PendingClaim;
-use super::batch_services::{handoff, requested_claimant, Grant, Services};
+use super::batch_services::{launch_owned, Grant, Services};
 use crate::{errors::ToolError, lane_admit::AdmissionDeadline, placement::Args};
 use pg_worker_core::{
     lockfile,
@@ -19,6 +19,11 @@ use std::{
 
 const CLAIM_LIMIT: Duration = Duration::from_secs(10 * 60);
 
+/// Read the launcher binding that only registration can set.
+pub(crate) fn registered(card: &Value) -> bool {
+    card["admission_run_id"].is_string()
+}
+
 /// Admit the roster and claim its epochs while registration holds the per-batch lock.
 pub(crate) fn admit(
     state: &Path,
@@ -36,7 +41,6 @@ pub(crate) fn admit(
     if items.len() != 1 {
         return Err("batch-steps requires exactly one item".into());
     }
-    let presented = handoff(&args["card"], &items)?;
     pending::recover_batch(state, &launch, deadline.end)?;
     if Instant::now() >= deadline.work {
         return Err(pg_spawnd::lane_launch::ADMISSION_TIMEOUT.into());
@@ -50,15 +54,7 @@ pub(crate) fn admit(
             if admitted["card"]["item_keys"] != json!(items) {
                 return Err("launcher roster changed during claim admission".into());
             }
-            let receipt = start(
-                state,
-                &admitted["card"],
-                &launch,
-                run,
-                &items,
-                presented,
-                deadline,
-            )?;
+            let receipt = start(state, &admitted["card"], &launch, run, &items, deadline)?;
             Ok((receipt, admitted))
         },
         |saved| replayable(state, saved, &args["card"], &items, deadline.end),
@@ -122,10 +118,7 @@ pub(crate) fn lock_launch(
     card: &Value,
     prompt: &str,
     deadline: Instant,
-) -> Result<Option<lockfile::LockGuard>, String> {
-    if !card["batch_steps"].is_object() {
-        return Ok(None);
-    }
+) -> Result<lockfile::LockGuard, String> {
     let launch = LaunchKey::from_request(card, prompt)?;
     let (batch, implicit) = launch.bindings("");
     let path = lock_path(state, batch, implicit);
@@ -135,7 +128,6 @@ pub(crate) fn lock_launch(
         &path,
         CLAIM_LIMIT.min(deadline.saturating_duration_since(Instant::now())),
     )
-    .map(Some)
     .map_err(|error| format!("batch admission lock: {error}"))
 }
 
@@ -146,7 +138,6 @@ pub(super) fn bind(
     items: &[String],
 ) -> Result<(), String> {
     let pins = &card["batch_steps"];
-    let epochs = handoff(card, items)?;
     if !matches!(receipt.common.state.as_str(), "admitted" | "released")
         || pins["repo"]
             .as_str()
@@ -154,17 +145,6 @@ pub(super) fn bind(
         || pins["base"] != receipt.detail.base_commit
         || card["push_ref"] != receipt.detail.branch
         || !receipt.common.items.iter().map(|item| &item.key).eq(items)
-        || requested_claimant(card, items)?.is_some_and(|name| name != receipt.detail.claimant)
-        || receipt
-            .detail
-            .launch_claimed
-            .as_ref()
-            .is_some_and(|keys| keys.is_empty() != epochs.is_some())
-        || epochs.is_some_and(|grants| {
-            grants
-                .iter()
-                .any(|grant| receipt.detail.epochs.get(&grant.key) != Some(&grant.epoch))
-        })
     {
         return Err("saved launcher admission differs from the batch request".into());
     }
@@ -238,6 +218,7 @@ fn existing(state: &Path, launch: &LaunchKey<'_>) -> Result<Option<Receipt<Admis
             &receipt.common.batch_id,
             receipt.detail.implicit_launch.as_deref(),
         ) || receipt.common.state == "released"
+            || !launch_owned(&receipt.detail)
             || !chain_record::owned(state, run, false)
                 .contains_key(<Admission as chain_record::Step>::FILE)
         {
@@ -256,9 +237,6 @@ pub(crate) fn saved_run(
     card: &Value,
     prompt: &str,
 ) -> Result<Option<String>, String> {
-    if !card["batch_steps"].is_object() {
-        return Ok(None);
-    }
     let launch = LaunchKey::from_request(card, prompt)?;
     let Some(receipt) = existing(state, &launch)? else {
         return Ok(None);
@@ -276,9 +254,14 @@ fn start(
     launch: &LaunchKey<'_>,
     run: &str,
     items: &[String],
-    presented: Option<Vec<Grant>>,
     deadline: AdmissionDeadline,
 ) -> Result<Receipt<Admission>, String> {
+    if chain_record::read::<Admission>(state, run)
+        .map_err(|error| error.to_string())?
+        .is_some()
+    {
+        return Err("launch run id already exists; use a new run id".into());
+    }
     let (batch, implicit) = launch.bindings(run);
     let pins = &card["batch_steps"];
     let text = |value: &Value| {
@@ -335,18 +318,7 @@ fn start(
         .or_else(|| std::env::var("PLANGRAPH_HOST_NAME").ok())
         .unwrap_or_else(pg_spawnd::session::local_hostname);
     let service = services(repo.clone(), batch, base.clone(), run, repository);
-    let own = presented.is_none();
-    let requested = requested_claimant(card, items)?;
-    let claimant = match (requested, own) {
-        (Some(name), false) => name.to_owned(),
-        _ => service.principal(Some(deadline.work))?,
-    };
-    if requested.is_some_and(|name| name != claimant) {
-        return Err(format!(
-            "Keeper claim on {}: holder differs from the authenticated login",
-            items.join(", ")
-        ));
-    }
+    let claimant = service.principal(Some(deadline.work))?;
     let finish = |grants: &[Grant]| {
         let revisions = Services::admission_revisions(items, &claimant, grants, deadline.work)?;
         if Instant::now() >= deadline.work {
@@ -372,7 +344,7 @@ fn start(
             detail: Admission {
                 claimant: claimant.clone(),
                 implicit_launch: implicit.map(str::to_owned),
-                launch_claimed: Some(items.iter().filter(|_| own).cloned().collect()),
+                launch_claimed: Some(items.iter().cloned().collect()),
                 epochs: grants
                     .iter()
                     .map(|grant| (grant.key.clone(), grant.epoch))
@@ -386,21 +358,17 @@ fn start(
         chain_record::write(state, &receipt).map_err(|error| error.to_string())?;
         Ok(receipt)
     };
-    if let Some(grants) = presented {
-        finish(&grants)
-    } else {
-        let pending = PendingClaim {
-            batch_id: batch.into(),
-            implicit_launch: implicit.map(str::to_owned),
-            repository: repo.clone(),
-            base: base.clone(),
-            claimant: claimant.clone(),
-            items: items.to_vec(),
-            request: Services::new_claim_request(),
-            grants: None,
-        };
-        pending.acquire(state, run, &service, deadline, finish)
-    }
+    let pending = PendingClaim {
+        batch_id: batch.into(),
+        implicit_launch: implicit.map(str::to_owned),
+        repository: repo.clone(),
+        base: base.clone(),
+        claimant: claimant.clone(),
+        items: items.to_vec(),
+        request: Services::new_claim_request(),
+        grants: None,
+    };
+    pending.acquire(state, run, &service, deadline, finish)
 }
 
 /// Share the Keeper CLI implementation between launch, runner confirmation and daemon renewal.
@@ -524,7 +492,7 @@ mod tests {
                                 reason: None,
                             },
                             detail: Admission {
-                                launch_claimed: Default::default(),
+                                launch_claimed: Some(["demo:ONE".into()].into()),
                                 implicit_launch: None,
                                 claimant: "fixture-principal".into(),
                                 epochs: [("demo:ONE".into(), 7)].into(),
@@ -613,7 +581,9 @@ mod tests {
 
 pub(super) mod pending {
     //! Save an unpublished claim request until its result is admitted or its epochs are returned.
-    use super::{services, AdmissionDeadline, Grant, LaunchKey, Services, CLAIM_LIMIT};
+    use super::{
+        launch_owned, services, AdmissionDeadline, Grant, LaunchKey, Services, CLAIM_LIMIT,
+    };
     use crate::native_writer_host::batch_services::ClaimAnswer;
     use pg_spawnd::record_file::{read_json, ReadError};
     use pg_worker_core::{
@@ -733,19 +703,17 @@ pub(super) mod pending {
                     && row.common.repository == self.repository
                     && row.detail.claimant == self.claimant
                     && row.detail.epochs.len() == grants.len()
-                    && row.detail.launch_claimed.as_ref().is_some_and(|owned| {
-                        grants.iter().all(|grant| {
-                            owned.contains(&grant.key)
-                                && row.detail.epochs.get(&grant.key) == Some(&grant.epoch)
-                        })
-                    })
+                    && launch_owned(&row.detail)
+                    && grants
+                        .iter()
+                        .all(|grant| row.detail.epochs.get(&grant.key) == Some(&grant.epoch))
             }))
         }
 
         fn retry_claim(&self, service: &Services, work: Instant) -> Result<ClaimAnswer, String> {
             let end = work.min(Instant::now() + CLAIM_LIMIT);
             while Instant::now() < end {
-                let result = service.request_claim(&self.items, &self.request, end);
+                let result = service.request_claim(&self.items, &self.request, Some(end));
                 if !result.as_ref().is_err_and(|error| {
                     error.contains("timed out") || error.contains("curl_exit=28")
                 }) {
@@ -776,7 +744,7 @@ pub(super) mod pending {
                 );
             }
             if self.grants.is_none() {
-                let answer = service.request_claim(&self.items, &self.request, deadline)?;
+                let answer = service.request_claim(&self.items, &self.request, Some(deadline))?;
                 self.grants = Some(answer.grants);
                 self.save(state, run)?;
             }
@@ -946,7 +914,6 @@ pub(super) mod pending {
                 run,
                 deadline.work,
             )
-            .unwrap()
             .unwrap();
             let error = pending
                 .acquire(state, run, &keeper, deadline, |_| {

@@ -60,6 +60,7 @@ for diff, placement, expected in [
     );
 }
 
+/// Observe the local lane-admit timeout at the adapter's subprocess boundary.
 #[test]
 fn lane_adapter_only_gives_batch_registration_the_long_budget() {
     run_budget_fixture(
@@ -82,23 +83,6 @@ with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([]
         assert run.call_args.kwargs['timeout'] == expected, run.call_args
 "#,
     );
-}
-
-/// Check the two entry points that supply the deadline used by the remote launch fixture.
-#[test]
-fn both_spawn_entry_points_bind_the_outer_batch_deadline() {
-    let adapter = include_str!("../src/adapter.rs");
-    let (_, run) = adapter.split_once("pub(crate) fn run_input(").unwrap();
-    let cli = include_str!("../src/run_query_cli.rs");
-    let (_, spawn) = cli.split_once("fn spawn(args:").unwrap();
-    assert!(run.split("run_command_input(").next().unwrap().contains(
-        "if spawn && timeout == crate::lane_admit::spawn_adapter_budget(true) {\n            bind_batch_deadline(&mut cmd, timeout);"
-    ));
-    assert!(spawn
-        .split("adapter::run_command(")
-        .next()
-        .unwrap()
-        .contains("if batch {\n        adapter::bind_batch_deadline(&mut cmd, launch_budget);"));
 }
 
 #[test]

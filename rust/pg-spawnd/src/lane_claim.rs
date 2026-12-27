@@ -126,7 +126,13 @@ impl Drop for Claims {
     }
 }
 
-/// Read `claim_epochs`: the claims a launcher holds, as positive epochs by item key.
+/// Read a card's caller-supplied claims. Only a nonempty, valid map supplies epochs.
+pub fn supplied(card: &Value) -> Result<Option<BTreeMap<String, u64>>, Refusal> {
+    let epochs = presented(&card["claim_epochs"])?;
+    Ok((!epochs.is_empty()).then_some(epochs))
+}
+
+/// Validate a map of positive claim epochs by item key.
 pub fn presented(value: &Value) -> Result<BTreeMap<String, u64>, Refusal> {
     let invalid = || Refusal {
         code: "batch_input",
@@ -275,7 +281,9 @@ pub fn for_run(
         .collect();
     let file = directory.join(FILE);
     let held = Held {
-        presented: presented(&card["claim_epochs"]).map_err(|refusal| refusal.message)?,
+        presented: supplied(card)
+            .map_err(|refusal| refusal.message)?
+            .unwrap_or_default(),
         // An unreadable file names no claim: the Keeper then refuses the key as claimed.
         own: read_json(&file)
             .ok()

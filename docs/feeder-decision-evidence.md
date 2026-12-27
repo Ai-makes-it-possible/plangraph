@@ -100,9 +100,7 @@ record again before each claim, writes the start to `feeder/starts.jsonl` before
 the spawner is asked, and after the dispatch grant counts the computer's writers
 once more against the setting, reads the switch, the host and the setting and
 checks that its readings are at most 60 seconds old. It claims, reserves one start
-of every batch member, and takes a single dispatch grant before the spawner runs.
-The outgoing card pairs the Keeper claimant's authenticated name with the held epochs.
-A refused reservation releases the claims
+of every batch member, and takes a single dispatch grant before the spawner runs. A refused reservation releases the claims
 before any spawn or model call. The reservation is saved in the state directory as
 `attempt-<id>.json` until the Keeper confirms its settlement; without that record
 nothing is dispatched. From the dispatch request on, a writer counts as possibly

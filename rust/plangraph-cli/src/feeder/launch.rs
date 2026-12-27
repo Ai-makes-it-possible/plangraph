@@ -87,16 +87,9 @@ pub trait Launch {
 
 /// The card a launch sends: it names the claims the feeder holds, so that the writer's lane
 /// guard adopts them instead of refusing its own keys.
-pub(super) fn launch_card(
-    card: &Value,
-    claims: &BTreeMap<String, u64>,
-    claimant: Option<&str>,
-) -> Value {
+pub(super) fn launch_card(card: &Value, claims: &BTreeMap<String, u64>) -> Value {
     let mut sent = card.clone();
     sent["claim_epochs"] = json!(claims);
-    if let Some(claimant) = claimant {
-        sent["claimant"] = json!(claimant);
-    }
     sent
 }
 
@@ -107,13 +100,8 @@ mod tests {
     #[test]
     fn the_launch_card_names_the_claims_the_feeder_holds() {
         let claims = BTreeMap::from([("plangraph:A".to_owned(), 19)]);
-        let card = launch_card(
-            &json!({"item_keys":["plangraph:A"], "claimant":"other"}),
-            &claims,
-            Some("fixture-worker"),
-        );
+        let card = launch_card(&json!({"item_keys":["plangraph:A"]}), &claims);
         assert_eq!(card["claim_epochs"], json!({"plangraph:A":19}));
-        assert_eq!(card["claimant"], "fixture-worker");
         assert_eq!(card["item_keys"], json!(["plangraph:A"]));
     }
 }

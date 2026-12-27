@@ -12,6 +12,7 @@ host's writer places. See [collected writer readings](feeder-decision-evidence.m
 Feeder batch preflight checks the configured spawner state for an existing
 native writer holding any requested item key or the same push ref. A queued
 writer can hold its scope before it receives a writer place.
+Before a batch has a selected host, the caller allows for the longer remote launch.
 
 Admission requires an item named in the launch card or brief. The spawning process's
 `PLANGRAPH_SPAWN_ITEM` does not assign work to the new writer. When the card omits a

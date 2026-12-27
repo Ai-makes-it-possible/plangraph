@@ -108,7 +108,7 @@ fn try_publication(refuse: bool, lose_claim: Option<&str>) {
                 detail: Admission {
                     claimant: "fixture-holder".into(),
                     epochs: [(items[0].clone(), 7)].into(),
-                    launch_claimed: Some(Default::default()),
+                    launch_claimed: Some(items.iter().cloned().collect()),
                     implicit_launch: None,
                     branch: "refs/heads/lane/fixture".into(),
                     base_commit: base.clone(),

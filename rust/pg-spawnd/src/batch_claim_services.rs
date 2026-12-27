@@ -1,74 +1,12 @@
 //! Read and verify launcher claim receipts through the Keeper boundary.
 use super::*;
 
-#[derive(Debug)]
-pub(in super::super) enum ClaimCheck {
-    Ended(String),
-    Unavailable(String),
-}
-
-impl ClaimCheck {
-    pub(in super::super) fn reason(self) -> String {
-        match self {
-            Self::Ended(reason) | Self::Unavailable(reason) => reason,
-        }
-    }
-}
-
-/// A declared handoff must name an epoch for every item and no others.
-pub(in super::super) fn handoff(
-    card: &Value,
-    items: &[String],
-) -> Result<Option<Vec<Grant>>, String> {
-    let Some(value) = card.get("claim_epochs") else {
-        return Ok(None);
-    };
-    let epochs = pg_spawnd::lane_claim::presented(value).map_err(|error| error.message)?;
-    if value
-        .as_object()
-        .is_some_and(|given| given.len() != epochs.len())
-    {
-        return Err(format!(
-            "duplicate claim epochs in handoff for {}",
-            items.join(", ")
-        ));
-    }
-    let grants = items
-        .iter()
-        .map(|key| {
-            let epoch = epochs
-                .get(key)
-                .ok_or_else(|| format!("claim epoch handoff is missing {key}"))?;
-            Ok(Grant {
-                key: key.clone(),
-                epoch: *epoch,
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    if let Some(key) = epochs.keys().find(|key| !items.contains(key)) {
-        return Err(format!(
-            "claim epoch handoff contains unassigned item {key}"
-        ));
-    }
-    Ok(Some(grants))
-}
-
-pub(in super::super) fn requested_claimant<'a>(
-    card: &'a Value,
-    items: &[String],
-) -> Result<Option<&'a str>, String> {
-    card.get("claimant")
-        .map(|name| {
-            name.as_str()
-                .filter(|name| !name.trim().is_empty() && !name.chars().any(char::is_control))
-                .ok_or_else(|| {
-                    format!(
-                        "Keeper claim on {}: invalid claimant name",
-                        items.join(", ")
-                    )
-                })
-        })
-        .transpose()
+/// Only a complete launch-owned roster participates in the new claim lifecycle.
+pub(in super::super) fn launch_owned(admission: &Admission) -> bool {
+    admission
+        .launch_claimed
+        .as_ref()
+        .is_some_and(|keys| !keys.is_empty() && keys.len() == admission.epochs.len())
 }
 
 impl Services {
@@ -83,28 +21,17 @@ impl Services {
     }
 
     /// Verify the live holder and epoch for every admitted item without renewing the lease.
-    pub(in super::super) fn confirm(
-        &self,
-        claimant: &str,
-        grants: &[Grant],
-    ) -> Result<(), ClaimCheck> {
+    pub(in super::super) fn confirm(&self, claimant: &str, grants: &[Grant]) -> Result<(), String> {
         grants.iter().try_for_each(|grant| {
             let key = &grant.key;
-            let row = pg_spawnd::lane_keeper::live_claim(key, &self.tool_path)
-                .map_err(ClaimCheck::Unavailable)?;
+            let row = pg_spawnd::lane_keeper::live_claim(key, &self.tool_path)?;
             if row["error"] == "not_found" {
-                return Err(ClaimCheck::Ended(format!(
-                    "Keeper claim on {key}: item missing"
-                )));
+                return Err(format!("Keeper claim on {key}: item missing"));
             }
             if row["key"] != *key || !row["state"].is_string() {
-                return Err(ClaimCheck::Unavailable(format!(
-                    "Keeper did not return the live claim on {key}"
-                )));
+                return Err(format!("Keeper did not return the live claim on {key}"));
             }
-            live_grant(Some(&row), key, claimant, grant)
-                .map(|_| ())
-                .map_err(ClaimCheck::Ended)
+            live_grant(Some(&row), key, claimant, grant).map(|_| ())
         })
     }
 
@@ -136,13 +63,16 @@ impl Services {
             .collect()
     }
 
+    /// Select the claim checkpoint bound by the launcher or the standalone runner.
+    pub(in super::super) fn uses_launcher_admission(&self) -> bool {
+        self.claim_path
+            .file_name()
+            .is_some_and(|name| name == "admission.json")
+    }
+
     /// Resolve the chain admission for a launch-backed batch.
     pub(super) fn read_admission(&self) -> Result<Option<Receipt<Admission>>, String> {
-        if self
-            .claim_path
-            .file_name()
-            .is_none_or(|name| name != "admission.json")
-        {
+        if !self.uses_launcher_admission() {
             return Ok(None);
         }
         let state = self
@@ -152,6 +82,7 @@ impl Services {
             .ok_or("admission has no state root")?;
         chain_record::read(state, &self.run_id)
             .map_err(|error| error.to_string())?
+            .filter(|admission: &Receipt<Admission>| launch_owned(&admission.detail))
             .map(Some)
             .ok_or_else(|| "launcher admission missing".into())
     }
@@ -198,9 +129,9 @@ fn live_grant<'a>(
     let reason = match row {
         None => "item missing",
         Some(row) if row["state"] != "claimed" => "item is no longer claimed",
-        Some(row) if row["claimed_by"] != claimant => "holder differs from the requested claimant",
+        Some(row) if row["claimed_by"] != claimant => "holder differs from the recorded claimant",
         Some(row) if grant.key != key || row["epoch"] != grant.epoch => {
-            "epoch differs from the handoff"
+            "epoch differs from the recorded grant"
         }
         Some(row) if !current_lease(row) => "lease is missing or expired",
         Some(row) => return Ok(row),
