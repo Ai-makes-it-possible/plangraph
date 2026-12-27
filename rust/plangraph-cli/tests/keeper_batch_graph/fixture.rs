@@ -175,6 +175,16 @@ pub(super) struct Observed {
     pub(super) begin: Option<Instant>,
     pub(super) committing: Option<Instant>,
     pub(super) commit: Option<Instant>,
+    pub(super) statements: Vec<Statement>,
+}
+
+#[derive(Debug)]
+pub(super) struct Statement {
+    pub(super) sql: String,
+    pub(super) rows: usize,
+    pub(super) micros: u128,
+    pub(super) locked: bool,
+    pub(super) source: String,
 }
 
 pub(super) struct Counted<'py> {
@@ -187,6 +197,15 @@ impl<'py> Counted<'py> {
     pub(super) fn new(
         conn: &Bound<'py, PyAny>,
         lock: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Self> {
+        Self::observe(conn, lock, false)
+    }
+
+    /// Include statement text, source, and materialized result size in the workload trace.
+    pub(super) fn observe(
+        conn: &Bound<'py, PyAny>,
+        lock: Option<&Bound<'py, PyAny>>,
+        trace: bool,
     ) -> PyResult<Self> {
         let py = conn.py();
         let proxy = super::super::connection::proxy_type(py)?.call0()?;
@@ -204,8 +223,18 @@ impl<'py> Counted<'py> {
             };
             let control = sql.trim().trim_end_matches(';').to_ascii_uppercase();
             measure(&measurement, &sql, &control, locked);
+            let started = Instant::now();
             let result = original.bind(py).call(args, kwargs)?;
+            let (result, statement) = if trace {
+                let (result, rows) = observed_cursor(&result)?;
+                let micros = started.elapsed().as_micros();
+                let source = sql_source(py)?;
+                (result, Some(Statement { sql, rows, micros, locked, source }))
+            } else {
+                (result, None)
+            };
             let mut observed = measurement.lock().unwrap();
+            observed.statements.extend(statement);
             if control == "BEGIN IMMEDIATE" {
                 observed.begin = Some(Instant::now());
             }
@@ -220,6 +249,31 @@ impl<'py> Counted<'py> {
             observed,
         })
     }
+}
+
+/// Materialize rows once so iteration, fetchone, and fetchall count the same result.
+fn observed_cursor<'py>(cursor: &Bound<'py, PyAny>) -> PyResult<(Bound<'py, PyAny>, usize)> {
+    let py = cursor.py();
+    let description = cursor.getattr("description").ok();
+    let rows = cursor.call_method0("fetchall")?;
+    let count = rows.len()?;
+    let result = py.import("plangraph.keeper.db_pg")?.getattr("PgCursor")?
+        .call1((rows, cursor.getattr("rowcount")?))?;
+    if let Some(description) = description {
+        result.setattr("description", description)?;
+    }
+    Ok((result, count))
+}
+
+/// Locate the Python caller without recording arguments or values from its frame.
+fn sql_source(py: Python<'_>) -> PyResult<String> {
+    let sys = py.import("sys")?;
+    let Some(frame) = sys.call_method0("_getframe").ok() else {
+        return Ok("native".into());
+    };
+    let path: String = frame.getattr("f_code")?.getattr("co_filename")?.extract()?;
+    let line: usize = frame.getattr("f_lineno")?.extract()?;
+    Ok(format!("{}:{line}", path.rsplit('/').next().unwrap_or(&path)))
 }
 
 /// Count reads at the SQL boundary, regardless of which graph reader made them.

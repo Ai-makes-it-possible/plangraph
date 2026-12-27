@@ -243,7 +243,7 @@ fn release_before_oversight_gate(
 }
 
 /// Build the real handler without starting a socket server for the fixture.
-fn make_handler<'py>(
+pub(super) fn make_handler<'py>(
     store: &Bound<'py, PyAny>,
     lock: &Bound<'py, PyAny>,
     schema: &Bound<'py, PyAny>,
@@ -269,7 +269,7 @@ fn make_handler<'py>(
 }
 
 /// Enter the same timing context that owns the real HTTP request lock.
-fn timed_request<'py>(
+pub(super) fn timed_request<'py>(
     handler: &Bound<'py, PyAny>,
     lock: &Bound<'py, PyAny>,
     body: Bound<'py, PyAny>,

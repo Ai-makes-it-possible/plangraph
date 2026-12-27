@@ -7,6 +7,7 @@ use serde_json::Value;
 mod behavior;
 mod benchmark;
 mod http;
+mod live_size;
 mod parity;
 mod reload;
 mod fixture {

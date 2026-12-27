@@ -307,15 +307,19 @@ An eligible `apply_ops` reads the committed graph while the HTTP request lock
 is free. The first oversight check confirms a prefetched refusal once against
 current rows before recording a denial. The write transaction checks the
 snapshot position before the second oversight check. If it changed, the daemon
-compares item values and dependency pairs in SQL and reloads affected keys. If the
-position is unavailable, it reads the graph under the lock. The batch
-refreshes affected item and dependency rows as writes occur. A savepoint
+compares PostgreSQL row revisions and dependency pairs in SQL and reloads
+affected keys. If the position is unavailable, it reads the graph under the
+lock. The batch uses the verified graph for keyed item reads and lends
+definition checks the rows they inspect. Dependency replacements preserve the
+pairs that stay in the list. A savepoint
 rollback invalidates the rows changed by that operation so the next operation
 reads their restored state. Slice creation's read-only parent lookup keeps
-the held graph available. The final validation still runs before commit.
+the held graph available. Final validation runs before commit and reuses the
+original findings when the validation fields and dependency pairs are unchanged.
 
 The `request_timing` line for `apply_ops` includes `changes` and
-`whole_item_reads`. The read count includes a discarded snapshot and any
+`whole_item_reads`, plus `final_check_ms` for the pre-commit check. The
+read count includes a discarded snapshot and any
 other whole item reads during that request. An unsupported `Idempotency-Key`
 is refused before the graph reader opens.
 

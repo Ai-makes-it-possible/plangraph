@@ -82,8 +82,27 @@ fn record(py: Python<'_>) -> PyResult<String> {
     refused["finding"] = json!("fixture-2");
     results.append(reply(&case, &oversight, json!([refused]), &options)?)?;
     for sql in [
+        "UPDATE items SET fixes='demo:K0005' WHERE key IN ('demo:K0008','demo:K0009')",
+        "INSERT INTO edges(src,dst) VALUES ('demo:K0002','demo:K0006'),('demo:K0002','demo:K0007')",
+    ] {
+        case.raw.call_method1("execute", (sql,))?;
+    }
+    results.append(reply(
+        &case,
+        &case.router,
+        json!([{"op":"edit","key":"demo:K0002","fields":{"fixes":"K0005"}}, priority()]),
+        &options,
+    )?)?;
+    results.append(reply(
+        &case,
+        &case.router,
+        json!([{"op":"edit","key":"demo:K0002","fields":{"depends_on":["K0006","K0008"]}}]),
+        &options,
+    )?)?;
+    for sql in [
         "SELECT * FROM events ORDER BY seq",
         "SELECT * FROM oversight_ops ORDER BY id",
+        "SELECT * FROM edges ORDER BY src,dst",
     ] {
         let rows = PyList::empty(py);
         for row in case.raw.call_method1("execute", (sql,))?.try_iter()? {

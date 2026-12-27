@@ -3,6 +3,7 @@ mod baseline;
 mod borrow;
 mod connection;
 mod delta;
+mod edge_edit;
 mod graph;
 mod request;
 mod sql;
@@ -56,6 +57,10 @@ fn install_hooks(py: Python<'_>, interpreter: &Interpreter) -> PyResult<()> {
         wrap(interpreter, &store, "_prelock", prelock)?;
     }
     wrap(interpreter, &store, "_all_items", all_items)?;
+    store.setattr("_native_batch_db_item", store.getattr("_item")?)?;
+    wrap(interpreter, &store, "_item", item)?;
+    wrap(interpreter, &store, "resolve_key", resolve_key)?;
+    wrap(interpreter, &store, "_assert_unlocked", assert_unlocked)?;
     wrap(interpreter, &store, "_oversight_gate", oversight_gate)?;
     wrap(interpreter, &store, "_build_items", request::read)?;
     borrow::install(interpreter, &store)?;
@@ -161,7 +166,7 @@ fn oversight_gate(
     if args.len() == 3 && kwargs.is_none_or(PyDictMethods::is_empty) {
         let store = args.get_item(0)?;
         if let Some(batch) = active(&store) {
-            if let Some(items) = batch.early_items(store.py())? {
+            if let Some(items) = batch.early_items(&store)? {
                 let principal = args.get_item(1)?;
                 let ops = args.get_item(2)?;
                 let py = store.py();
@@ -195,8 +200,69 @@ fn all_items(
 ) -> PyResult<Py<PyAny>> {
     let store = args.get_item(0)?;
     if let Some(adapter) = active(&store) {
+        if let Some(rows) = baseline::after_items(&store, &adapter)? {
+            return Ok(rows);
+        }
         if let Some(rows) = adapter.items(&store)? {
             return Ok(rows);
+        }
+    }
+    original.call(args, kwargs).map(Bound::unbind)
+}
+
+/// Read the same transaction-local row as graph checks and return a detached dict.
+fn item(
+    original: &Bound<'_, PyAny>,
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Py<PyAny>> {
+    let store = args.get_item(0)?;
+    if let Some(batch) = active(&store).filter(|batch| batch.in_transaction()) {
+        if let Ok(key) = args.get_item(1).and_then(|key| key.extract::<String>()) {
+            return batch.item(&store, &key);
+        }
+    }
+    original.call(args, kwargs).map(Bound::unbind)
+}
+
+/// Keep alias resolution in the Store and reuse answers until the alias table changes.
+fn resolve_key(
+    original: &Bound<'_, PyAny>,
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Py<PyAny>> {
+    if let Some(batch) = active(&args.get_item(0)?).filter(|batch| batch.in_transaction()) {
+        if let Ok(key) = args.get_item(1).and_then(|key| key.extract::<String>()) {
+            let py = args.py();
+            if let Some(resolved) = batch.alias(&key) {
+                return Ok(pyo3::types::PyString::new(py, &resolved)
+                    .into_any()
+                    .unbind());
+            }
+            let result = original.call(args, kwargs)?;
+            batch.remember_alias(key, result.extract()?);
+            return Ok(result.unbind());
+        }
+    }
+    original.call(args, kwargs).map(Bound::unbind)
+}
+
+/// Reuse a successful history check until another event can change its verdict.
+fn assert_unlocked(
+    original: &Bound<'_, PyAny>,
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Py<PyAny>> {
+    if let Some(batch) = active(&args.get_item(0)?).filter(|batch| batch.in_transaction()) {
+        let row = args.get_item(1)?;
+        if row.get_item("state")?.extract::<String>()? != "cancelled" {
+            let key = row.get_item("key")?.extract::<String>()?;
+            if batch.unlocked(&key) {
+                return Ok(args.py().None());
+            }
+            let result = original.call(args, kwargs)?;
+            batch.remember_unlocked(key);
+            return Ok(result.unbind());
         }
     }
     original.call(args, kwargs).map(Bound::unbind)
