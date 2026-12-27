@@ -3,6 +3,8 @@
 `pg-ctx nav-build --commit <rev> --default` publishes an explicit commit's
 index as the default for plain `pg-ctx nav` queries in the current worktree.
 Use it when a worktree should navigate its admitted base as HEAD advances.
+`pg-ctx::nav::document_headings` uses the same Markdown grammar to return
+document heading levels and source spans for consumers such as feeder admission.
 
 `pg-ctx::mirror::Mirror::from_repos(config, root)` reads `repos.json` as a JSON
 object, e.g. `{"demo":"https://example.invalid/demo.git"}`. Names start with an

@@ -1,1 +1,2 @@
 The feeder keeps one revision-bound trial pick. A named dispatch counts toward the hourly limit, and the placed launcher verifies that revision and records the pick and its start authorization before publishing the writer run.
+Pick recovery permits one retry after an owner-recorded unstarted run and completes an interrupted withdrawal before retrying an unsent dispatch. Headings inside list items leave open specification questions visible to the admission check.

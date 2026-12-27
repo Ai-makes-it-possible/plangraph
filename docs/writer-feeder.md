@@ -368,7 +368,8 @@ claimed.
 reason and age. Give the start for that ID with
 `plangraph feed --once --start-pick ID`. The feeder reads Keeper and checks the
 live gates again and records the dispatch against the hourly start limit. A
-dispatch that never reaches the spawner gives back its hourly place. The
+dispatch that never reaches the spawner gives back its hourly place before the
+pick returns to waiting. A repeat completes an interrupted withdrawal. The
 spawner receives the named batch and owns placement and
 claims. Its native batch card uses the absolute provider paths from
 `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`.
@@ -379,8 +380,11 @@ dispatch is in doubt, repeating its ID checks for the existing admission.
 The placed launcher verifies the Keeper revision and publishes
 `chain/pick.json` with the pick ID, original revision, start giver and time
 before publishing the run. The feeder links the run after seeing the owner's
-receipt and evidence that the supervisor started. A failed supervisor launch
-returns a refusal.
+receipt and evidence that the supervisor started. A terminal owner run that
+never started a supervisor returns a refusal and permits one fresh authorization
+for the same pick if the Keeper revision and the live gates still agree.
+Only document headings delimit the spec's open questions section. Credentials
+in either the Markdown or YAML hold a trial pick.
 
 The feeder reads one day of ended writer attempts from Keeper. Until that
 history includes a successful writer on the host, the feeder admits one writer

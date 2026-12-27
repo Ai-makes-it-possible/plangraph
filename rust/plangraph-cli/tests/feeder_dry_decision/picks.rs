@@ -235,15 +235,29 @@ fn indented_open_questions_hold_a_trial_pick() {
     }
 }
 
-/// Only the spec contains this credential, so the Keeper-field scan cannot catch it.
+/// A heading inside a `None` list item cannot hide an owner question.
 #[test]
-fn a_secret_in_the_spec_holds_a_trial_pick() {
+fn a_list_heading_does_not_close_open_questions() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    feeder.write(
+        "docs/specs/AAA-1.md",
+        "# Fixture\n\n## Open questions\n\n- None.\n\n  ## Rollout\n\n  Which option does the owner choose?\n",
+    );
+    refuses_pick(&feeder, &id, "waits_for_owner");
+    let row = trial(&feeder);
+    assert!(row["waiting_pick"].is_null(), "{row}");
+}
+
+/// Only the YAML contains this credential, so the other scans cannot catch it.
+#[test]
+fn a_secret_in_the_spec_card_holds_a_trial_pick() {
     let feeder = trial_feeder();
     let id = pending(&feeder);
     let planted = ["fixture", "private", "value"].join("-");
     feeder.write(
-        "docs/specs/AAA-1.md",
-        format!("# Fixture\n\nBearer {planted}\n"),
+        "docs/specs/AAA-1.card.yaml",
+        format!("cards:\n  AAA-1:\n    write_set: [src/one.rs]\n    note: Bearer {planted}\n"),
     );
     refuses_pick(&feeder, &id, "touches_secrets");
     let row = trial(&feeder);

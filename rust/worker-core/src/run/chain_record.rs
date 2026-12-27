@@ -61,6 +61,9 @@ pub struct Pick {
     pub created: DateTime<Utc>,
     pub expires: DateTime<Utc>,
     pub start_given_by: String,
+    /// The unstarted writer run replaced by this pick's one retry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_unstarted_run: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

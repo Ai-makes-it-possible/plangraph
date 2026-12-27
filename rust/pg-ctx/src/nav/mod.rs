@@ -17,6 +17,7 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 pub use cache::{INDEX_CAP_ENV, SYNTAX_CAP_ENV};
+pub use markdown::{document_headings, DocumentHeading};
 
 pub type NavResult<T> = Result<T, Box<dyn std::error::Error>>;
 

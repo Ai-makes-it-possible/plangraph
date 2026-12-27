@@ -61,6 +61,9 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
         }
         return Ok(answer);
     }
+    if pick.receipt.common.state == "withdrawing" {
+        pick.withdraw_unsent(state, (o.clock)())?;
+    }
     if pick.receipt.common.state == "dispatching" {
         // An absent answer cannot make it safe to ask another computer to start.
         return match adapter.recover_pick(&pick, None)? {
@@ -109,7 +112,7 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     let mut card = adapter.pick_card(&pick)?;
     check_source()?;
     let at = (o.clock)();
-    let status = status_path(&pick)?.to_owned();
+    let status = pick.status_path()?.to_owned();
     pick.begin(state, giver, at)?;
     if let Err(error) = start_record::start(
         state,
@@ -130,11 +133,13 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     let row = match adapter.launch_pick(home, &card, &pick.input.brief) {
         Ok(row) => row,
         Err(PickFailure::Unsent(reason)) => {
-            pick.defer(state, true, &reason)?;
-            start_record::withdraw(state, (o.clock)(), &status)?;
+            pick.withdraw_unsent(state, (o.clock)())?;
             return Err(reason);
         }
         Err(PickFailure::Refused(reason)) => {
+            if let Some(found) = adapter.recover_pick(&pick, None)? {
+                return settle(state, &mut pick, found, (o.clock)());
+            }
             pick.defer(state, false, &reason)?;
             start_record::result(state, (o.clock)(), &status, Err(&reason))?;
             return Err(reason);
@@ -164,20 +169,13 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     settle(state, &mut pick, found, (o.clock)())
 }
 
-/// Use the same status path for booking, withdrawal and eventual owner settlement.
-fn status_path(pick: &Saved) -> Result<&str, String> {
-    pick.input.card["writer_status_path"]
-        .as_str()
-        .ok_or_else(|| "pick status path missing".into())
-}
-
-/// Link only owner-verified starts. Preserve a definitive failed supervisor outcome on replay.
+/// Link an owner-verified start or keep the outcome of an unstarted dispatch.
 fn settle(state: &Path, pick: &mut Saved, found: PickAdmission, at: i64) -> Result<Value, String> {
-    let status = status_path(pick)?;
+    let status = pick.status_path()?;
     if !found.started {
         let reason = SUPERVISOR_START_FAILED;
         start_record::result(state, at, status, Err(reason))?;
-        pick.defer(state, false, reason)?;
+        pick.defer_unstarted(state, found.run, reason)?;
         return Err(reason.into());
     }
     start_record::result(

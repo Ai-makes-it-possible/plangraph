@@ -279,6 +279,13 @@ impl Saved {
             .contains(&at)
     }
 
+    /// Use the same reserved status path for booking, withdrawal and settlement.
+    pub(super) fn status_path(&self) -> Result<&str, String> {
+        self.input.card["writer_status_path"]
+            .as_str()
+            .ok_or_else(|| "pick status path missing".into())
+    }
+
     fn summary(&self, at: i64) -> Value {
         json!({"id":self.id(), "items":self.keys().collect::<Vec<_>>(),
             "wish":self.receipt.detail.wish, "reason":self.receipt.common.reason,
@@ -299,6 +306,31 @@ impl Saved {
         self.receipt.detail.start_given_by = giver.into();
         self.receipt.common.attempt += 1;
         write_receipt(state, &self.receipt)
+    }
+
+    /// Keep proof that the spawner was never called until the hourly charge is withdrawn.
+    pub(super) fn withdraw_unsent(&mut self, state: &Path, at: i64) -> Result<(), String> {
+        if self.receipt.common.state != "withdrawing" {
+            self.receipt.common.state = "withdrawing".into();
+            self.receipt.common.attempt += 1;
+            write_receipt(state, &self.receipt)?;
+        }
+        super::start_record::withdraw(state, at, self.status_path()?)?;
+        self.defer(state, true, REASON)
+    }
+
+    /// Replace a verified unstarted run once, with a fresh authorization on the next request.
+    pub(super) fn defer_unstarted(
+        &mut self,
+        state: &Path,
+        run: String,
+        reason: &str,
+    ) -> Result<(), String> {
+        let retry = self.receipt.detail.previous_unstarted_run.is_none();
+        if retry {
+            self.receipt.detail.previous_unstarted_run = Some(run);
+        }
+        self.defer(state, retry, reason)
     }
 
     /// Return an unsent pick to waiting, or persist a definitive refusal.
@@ -435,8 +467,10 @@ pub(super) fn record(
     let pointer = state.join(CURRENT);
     let _guard = crate::atomic::try_lock(&pointer).map_err(|_| "pick state busy")?;
     if let Some(mut saved) = current(state)? {
-        if saved.receipt.common.state == "dispatching"
-            && !saved.expired(at)
+        if matches!(
+            saved.receipt.common.state.as_str(),
+            "dispatching" | "withdrawing"
+        ) && !saved.expired(at)
             && saved.answer(state)?.is_none()
         {
             return Ok(Value::Null);
@@ -527,6 +561,7 @@ pub(super) fn record(
             created,
             expires: created + Duration::hours(1),
             start_given_by: String::new(),
+            previous_unstarted_run: None,
         },
     };
     write_receipt(state, &receipt)?;

@@ -1,5 +1,65 @@
 use super::{syntax, NavResult, Section, Symbol};
+use std::ops::Range;
 use tree_sitter::Node;
+
+pub struct DocumentHeading<'a> {
+    pub bytes: Range<usize>,
+    pub level: usize,
+    pub title: &'a str,
+}
+
+/// Read document headings in source order, without descending into container blocks.
+pub fn document_headings(source: &str) -> NavResult<Vec<DocumentHeading<'_>>> {
+    let tree = syntax::parse(&tree_sitter_md::LANGUAGE.into(), source)?;
+    let root = tree.root_node();
+    if root.has_error() {
+        return Err("unclear Markdown document structure".into());
+    }
+    let mut headings = Vec::new();
+    collect_headings(root, source, &mut headings);
+    Ok(headings)
+}
+
+/// Follow only section nodes at the document level, including their subsections.
+fn collect_headings<'a>(node: Node<'_>, source: &'a str, headings: &mut Vec<DocumentHeading<'a>>) {
+    if let Some(heading) = section_heading(node) {
+        let text = syntax::text(heading, source);
+        let level = if heading.kind() == "atx_heading" {
+            text.trim_start()
+                .bytes()
+                .take_while(|byte| *byte == b'#')
+                .count()
+        } else if text
+            .lines()
+            .last()
+            .is_some_and(|line| line.trim_start().starts_with('='))
+        {
+            1
+        } else {
+            2
+        };
+        headings.push(DocumentHeading {
+            bytes: heading.byte_range(),
+            level,
+            title: heading
+                .child_by_field_name("heading_content")
+                .map_or("", |title| syntax::text(title, source).trim()),
+        });
+    }
+    let mut cursor = node.walk();
+    for child in node
+        .named_children(&mut cursor)
+        .filter(|child| child.kind() == "section")
+    {
+        collect_headings(child, source, headings);
+    }
+}
+
+/// A heading is attached to its section as the first named child.
+fn section_heading(node: Node<'_>) -> Option<Node<'_>> {
+    node.named_child(0)
+        .filter(|child| matches!(child.kind(), "atx_heading" | "setext_heading"))
+}
 
 pub(super) fn tokens(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '-' | '.' | '/' | ':'))
@@ -37,9 +97,7 @@ fn visit<'a>(
     symbols: &mut Vec<Symbol>,
     sections: &mut Vec<Section>,
 ) {
-    let heading = node
-        .named_child(0)
-        .filter(|child| matches!(child.kind(), "atx_heading" | "setext_heading"));
+    let heading = section_heading(node);
     let title = heading
         .and_then(|node| node.child_by_field_name("heading_content"))
         .map(|content| syntax::text(content, source).trim());

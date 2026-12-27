@@ -5,8 +5,8 @@ use crate::feeder::{
     receipts,
 };
 use pg_worker_core::run::{
-    chain_record::{self, Admission, Pick, Receipt, Step, SUPERVISOR_START_FAILED},
-    record::valid_run_id,
+    chain_record::{self, Admission, Pick, Receipt, Step},
+    record::{is_terminal_status, valid_run_id},
     review_signal::is_origin_copy,
 };
 use std::collections::BTreeMap;
@@ -112,14 +112,14 @@ fn admission(
     {
         return Err("pick_admission_conflict".into());
     }
-    let launch_failed = admission.common.state == "released"
-        && admission.common.reason.as_deref() == Some(SUPERVISOR_START_FAILED);
-    if launch_failed || (row["status"] == "failed" && row["reason"] == SUPERVISOR_START_FAILED) {
-        return Ok(Some(PickAdmission {
-            run: run.into(),
-            computer: admission.detail.computer,
-            started: false,
-        }));
+    let supervisor_started = row["supervisor_started"] == true
+        || row["supervisor_pid"].as_u64().is_some_and(|pid| pid > 0);
+    if pick.receipt.detail.previous_unstarted_run.as_deref() == Some(run) {
+        return if supervisor_started {
+            Err("pick_admission_conflict".into())
+        } else {
+            Ok(None)
+        };
     }
     let receipt = &row["chain"][Pick::FILE];
     if receipt.is_null() {
@@ -130,12 +130,15 @@ fn admission(
     if observed != pick.record_for_run(run) || receipt.get("fetched_from").is_some() {
         return Err("pick_admission_conflict".into());
     }
-    if row["status"] == "refused" || (!acknowledged && row["supervisor_started"] != true) {
+    let unstarted = !supervisor_started
+        && row["ended"].is_number()
+        && row["status"].as_str().is_some_and(is_terminal_status);
+    if !unstarted && (row["status"] == "refused" || (!acknowledged && !supervisor_started)) {
         return Ok(None);
     }
     Ok(Some(PickAdmission {
         run: run.into(),
         computer: admission.detail.computer,
-        started: true,
+        started: !unstarted,
     }))
 }

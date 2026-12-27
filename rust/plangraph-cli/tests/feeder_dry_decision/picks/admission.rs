@@ -34,6 +34,27 @@ esac
 "#));
 }
 
+/// Project the receipt sent by the feeder onto its placed owner run.
+fn owner_row(feeder: &Feeder, id: &str, run: &str, computer: &str) -> Value {
+    let card: Value =
+        serde_json::from_slice(&fs::read(feeder.at("card-at-spawn")).unwrap()).unwrap();
+    let mut pick = card["chain_pick"].clone();
+    pick["writer_run_id"] = json!(run);
+    json!({"run_id":run,"host":computer,"role":"implement","run_kind":"native-codex",
+        "status":"running","supervisor_started":true,
+        "chain":{"admission.json":admission_row(feeder, id, run, computer),"pick.json":pick}})
+}
+
+/// Give the feeder the owner's lifecycle projection for these runs.
+fn owner_page(feeder: &Feeder, computer: &str, rows: &[Value]) {
+    feeder.write(
+        "owner-pages.json",
+        json!({"local":{"rows":[],"more":false},
+        "hosts":{computer:{"rows":rows,"more":false}}})
+        .to_string(),
+    );
+}
+
 /// A launch reply and admission alone cannot stand in for the owner's pick receipt.
 #[test]
 fn the_named_pick_sends_its_card_and_requires_the_owners_receipt() {
@@ -112,6 +133,104 @@ fn a_named_dispatch_counts_once_toward_the_hourly_limit() {
         1
     );
 }
+
+/// A lost reply for a terminal run without a supervisor permits just one retry.
+#[test]
+fn a_terminal_run_without_a_supervisor_allows_one_retry() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    let computer = "fixture-remote";
+    fake_launcher(&feeder, "exit 1");
+    assert_eq!(
+        start_pick(&feeder, &id).1["reason"],
+        "pick_launch_outcome_unknown"
+    );
+
+    let failed = |run| {
+        let mut row = owner_row(&feeder, &id, run, computer);
+        row.as_object_mut().unwrap().remove("supervisor_started");
+        row["status"] = json!("failed");
+        row["ended"] = json!(chrono::Utc::now().timestamp());
+        row["reason"] = json!("fixture startup diagnostic");
+        row
+    };
+    let first = failed("run-first");
+    owner_page(&feeder, computer, std::slice::from_ref(&first));
+    assert_eq!(
+        start_pick(&feeder, &id).1["reason"],
+        "native worker launch failed"
+    );
+    assert_eq!(
+        start_pick(&feeder, &id).1["reason"],
+        "pick_launch_outcome_unknown"
+    );
+
+    let second = failed("run-second");
+    owner_page(&feeder, computer, &[first, second]);
+    for _ in 0..2 {
+        assert_eq!(
+            start_pick(&feeder, &id).1["reason"],
+            "native worker launch failed"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(feeder.at("spawns")).unwrap(),
+        "spawn\nspawn\n"
+    );
+}
+
+/// A repeat completes an unsent withdrawal before checking the hourly budget.
+#[test]
+fn an_interrupted_pick_withdrawal_is_completed_before_retry() {
+    for withdrew in [false, true] {
+        let feeder = trial_feeder();
+        let id = pending(&feeder);
+        let path = pick_path(&id);
+        let mut pick: Value = serde_json::from_slice(&fs::read(feeder.at(&path)).unwrap()).unwrap();
+        pick["state"] = json!("withdrawing");
+        pick["attempt"] = json!(3);
+        pick["start_given_by"] = json!("fixture");
+        feeder.write(&path, pick.to_string());
+        let input = fs::read(feeder.at(&format!("{STATE}/runs/{id}/pick-input.json"))).unwrap();
+        let input: Value = serde_json::from_slice(&input).unwrap();
+        let status = &input["card"]["writer_status_path"];
+        let journal = format!("{STATE}/starts.jsonl");
+        let at = chrono::Utc::now().timestamp();
+        let mut rows = vec![json!({"at":at,"event":"start","status_path":status})];
+        if withdrew {
+            rows.push(json!({"at":at,"event":"withdrawn","status_path":status}));
+        }
+        feeder.write(
+            &journal,
+            rows.iter()
+                .map(|row| format!("{row}\n"))
+                .collect::<String>(),
+        );
+        feeder.write(
+            ".config/plangraph/feeder-live.toml",
+            "live = true\ndecision = \"D-1\"\nstarts_per_hour = 1\nwriters = 1\nprojects = [\"plangraph\"]\n",
+        );
+        fake_launcher(&feeder, "exit 1");
+        assert_eq!(
+            start_pick(&feeder, &id).1["reason"],
+            "pick_launch_outcome_unknown"
+        );
+        let records = fs::read_to_string(feeder.at(&journal)).unwrap();
+        let events: Vec<Value> = records
+            .lines()
+            .map(|row| serde_json::from_str(row).unwrap())
+            .collect();
+        assert_eq!(
+            events
+                .iter()
+                .map(|row| row["event"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["start", "withdrawn", "start"]
+        );
+        assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
+    }
+}
+
 /// A fetched admission for the right key and the wrong revision cannot settle the pick.
 #[test]
 fn a_remote_admission_for_the_wrong_revision_conflicts() {
@@ -124,13 +243,16 @@ fn a_remote_admission_for_the_wrong_revision_conflicts() {
     );
     let run = "run-other";
     let computer = "fixture-remote";
-    let mut claim = admission_row(&feeder, &id, run, computer);
-    claim["items"][0]["revision"] = json!("2026-12-26T11:22:00Z");
-    feeder.write("owner-pages.json", json!({"local":{"rows":[],"more":false},
-        "hosts":{computer:{"rows":[{"run_id":run,"host":computer,"role":"implement","status":"running",
-            "supervisor_pid":123,"chain":{"admission.json":claim}}],"more":false}}}).to_string());
+    let mut owner = owner_row(&feeder, &id, run, computer);
+    owner["chain"]["admission.json"]["items"][0]["revision"] = json!("2026-12-26T11:22:00Z");
+    owner_page(&feeder, computer, std::slice::from_ref(&owner));
     let (code, row) = start_pick(&feeder, &id);
     assert_eq!(code, 2, "{row}");
     assert_eq!(row["reason"], "pick_admission_conflict", "{row}");
+    owner["chain"]["admission.json"]["items"][0]["revision"] = json!(REVISION);
+    owner_page(&feeder, computer, &[owner]);
+    let (code, row) = start_pick(&feeder, &id);
+    assert_eq!(code, 0, "{row}");
+    assert_eq!(row["run"]["run_id"], run, "{row}");
     assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
 }

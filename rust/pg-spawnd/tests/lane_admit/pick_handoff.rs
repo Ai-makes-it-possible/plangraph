@@ -180,13 +180,17 @@ esac
             assert_eq!(code, 2, "{answer}");
             assert_eq!(answer["reason"], "native worker launch failed");
             assert!(!state.join("held").exists());
+            feeder.write(".config/plangraph/feeder.off", []);
+            let (code, refused) = feed(&feeder, &args);
+            assert_eq!(code, 2, "{refused}");
+            assert_eq!(refused["reason"], "kill_switch", "{refused}");
         } else {
             assert_eq!(code, 0, "{answer}");
             assert_eq!(answer["run"]["run_id"], RUN);
             assert_eq!(answer["run"]["computer"], OWNER);
             assert_eq!(answer["run"]["pick_id"], id);
+            assert_eq!(feed(&feeder, &args), (code, answer));
         }
-        assert_eq!(feed(&feeder, &args), (code, answer));
         if !failed {
             let second = json!({"items":[{"key":"plangraph:AAA-2","state":"open",
                 "updated_at":EDITED,"priority":20,"note":"wish: WISH-FIXTURE"}]});

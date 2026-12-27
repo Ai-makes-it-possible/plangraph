@@ -96,6 +96,18 @@ fn keep_permitted(state: &Path, leaving: &[Value]) -> std::io::Result<()> {
 /// Add one row. The caller holds the feeder's tick lock.
 pub(super) fn append(state: &Path, row: Value) -> Result<(), String> {
     let mut rows = records(state).ok_or("start_record_unreadable")?;
+    if row["event"] == "withdrawn"
+        && !rows
+            .iter()
+            .rev()
+            .find(|old| {
+                old["status_path"] == row["status_path"]
+                    && matches!(old["event"].as_str(), Some("start" | "withdrawn"))
+            })
+            .is_some_and(|old| old["event"] == "start")
+    {
+        return Ok(());
+    }
     rows.push(row);
     let leaving: Vec<Value> = rows.drain(..rows.len().saturating_sub(ROW_CAP)).collect();
     let text: String = rows.iter().map(|row| format!("{row}\n")).collect();

@@ -76,39 +76,27 @@ fn says_none(answer: &str) -> bool {
 /// Whether an `Open questions`, `Open points` or `Questions` section holds anything but `none`,
 /// under its own heading or under one of its subsections.
 fn has_open_question(spec: &str) -> bool {
-    // The heading depth of the open section being read.
+    let Ok(headings) = pg_ctx::nav::document_headings(spec) else {
+        return true;
+    };
     let mut section = None;
-    // The text under the last heading of that section.
-    let mut answer = Vec::new();
-    // The added heading closes the last answer.
-    for line in spec.lines().chain(["#"]) {
-        let heading = line.trim_start_matches(' ');
-        let title = heading.trim_start_matches('#');
-        let depth = heading.len() - title.len();
-        if line.len() - heading.len() > 3
-            || !(1..=6).contains(&depth)
-            || !(title.is_empty() || title.starts_with([' ', '\t']))
-        {
-            let text = line.trim_start_matches(['-', '*', ' ']).trim();
-            if section.is_some() && !text.is_empty() {
-                answer.push(text);
-            }
-            continue;
-        }
-        if !answer.is_empty() && !says_none(&answer.join(" ")) {
+    let mut body = 0;
+    let open_answer = |answer: &str| !answer.trim().is_empty() && !says_none(answer);
+    for heading in headings {
+        if section.is_some() && open_answer(&spec[body..heading.bytes.start]) {
             return true;
         }
-        answer.clear();
+        body = heading.bytes.end;
         // A deeper heading belongs to the open section, whatever its title says.
-        if section.is_none_or(|open| depth <= open) {
-            let title = title.trim_start().to_ascii_lowercase();
+        if section.is_none_or(|open| heading.level <= open) {
+            let title = heading.title.to_ascii_lowercase();
             section = ["open question", "open point", "question"]
                 .iter()
                 .any(|heading| title.starts_with(heading))
-                .then_some(depth);
+                .then_some(heading.level);
         }
     }
-    false
+    section.is_some() && open_answer(&spec[body..])
 }
 
 /// Whether the typed spec card still lists an approval: `spec_facts.open_approvals` renders as
