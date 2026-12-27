@@ -60,6 +60,39 @@ fn five_disks_give_five_rows_and_the_watched_one_is_marked() {
     );
 }
 
+/// A mount whose basename repeats the current account gets the same label as its home.
+#[test]
+fn a_disk_name_also_masks_a_deep_account_name() {
+    let mounts =
+        "/dev/sda /work/deep/example-user ext4 rw 0 0\n/dev/sdb /work/deep/output ext4 rw 0 0\n";
+    let found = rows(mounts, &[], |_| Ok(size(10, 0, 10)));
+    assert_eq!(found[0]["name"], "home");
+    assert_eq!(found[1]["name"], "/work/deep/output");
+}
+
+/// Data mounts keep their distinguishing names under nested media directories.
+#[test]
+fn nested_data_mounts_keep_their_names() {
+    let mounts =
+        "/dev/sda /mnt/media/films ext4 rw 0 0\n/dev/sdb /srv/volumes/media/data ext4 rw 0 0\n";
+    let found = rows(mounts, &[], |_| Ok(size(10, 0, 10)));
+    assert_eq!(found[0]["name"], "films");
+    assert_eq!(found[1]["name"], "data");
+}
+
+/// Nested home roots mask account folders and preserve deeper data volume labels.
+#[test]
+fn nested_home_mounts_mask_account_folders() {
+    for root in ["/srv", "/export", "/var"] {
+        let account = [root, "home", "fixture-account"].join("/");
+        let mounts =
+            format!("/dev/sda {account} ext4 rw 0 0\n/dev/sdb {account}/archive ext4 rw 0 0\n");
+        let found = rows(&mounts, &[], |_| Ok(size(10, 0, 10)));
+        assert_eq!(found[0]["name"], "home", "{root}");
+        assert_eq!(found[1]["name"], "archive", "{root}");
+    }
+}
+
 #[test]
 fn temporary_system_and_repeated_mounts_are_left_out() {
     let mounts = "rootfs /init rootfs rw 0 0

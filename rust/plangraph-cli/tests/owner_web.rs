@@ -33,6 +33,8 @@ mod repeats;
 mod replies;
 #[path = "owner_web/saves.rs"]
 mod saves;
+#[path = "owner_web/settings.rs"]
+mod settings;
 #[path = "owner_web/shown.rs"]
 mod shown;
 #[path = "owner_web/stub.rs"]

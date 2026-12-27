@@ -7,7 +7,7 @@ import type { GroupsFile } from "@/data/groups"
 import type { DeploymentCounts } from "@/data/deployment"
 import type { Item } from "@/data/plan"
 import type { Owner } from "@/data/useOwner"
-import { plural } from "@/lib/format"
+import { useFormats } from "@/lib/locale"
 import { hrefOf, projectRoute } from "@/lib/route"
 import { fullOrder, savedOrder, step } from "@/model/order"
 import { deployedText, orderRows, projectRows, reorder, type ProjectRow } from "@/model/projects"
@@ -15,13 +15,15 @@ import { OrderBar } from "./OrderBar"
 import { ProjectMark } from "./ProjectMark"
 import { useOrderEdit } from "./useOrderEdit"
 import { useRowDrag } from "./useRowDrag"
+import { WishList } from "./WishList"
 
 const DASH = "–"
 
-/** Show the projects and the Keeper's deployment totals for this plan. */
+/** Show the wishes, projects and Keeper deployment totals for this plan. */
 export function ProjectList({ items, groups, owner, deployment }: {
   items: Item[]; groups: GroupsFile; owner: Owner; deployment: Map<string, DeploymentCounts>
 }) {
+  const { number, plural } = useFormats()
   const [finished, setFinished] = useState(false)
   const edit = useOrderEdit(owner)
   const refocus = useRef<{ name: string; step: string } | null>(null)
@@ -87,6 +89,7 @@ export function ProjectList({ items, groups, owner, deployment }: {
 
   return (
     <div className={`mx-auto w-full max-w-5xl px-3 py-4 sm:px-6 sm:py-8 ${dragged ? "select-none" : ""}`}>
+      <WishList items={items} groups={groups} />
       <h1 className="text-2xl font-semibold tracking-tight">Projects</h1>
       <p className="mt-1 mb-4 text-sm text-muted-foreground">{plural(active.length, "project")} with work</p>
       <OrderBar owner={owner} edit={edit} start={() => edit.start(fullOrder(items, groups, order))} />
@@ -95,7 +98,7 @@ export function ProjectList({ items, groups, owner, deployment }: {
         <>
           <Button variant="ghost" className="mt-4 h-10 gap-2" aria-expanded={finished} onClick={() => setFinished(!finished)}>
             {finished ? <ChevronDown /> : <ChevronRight />}
-            Finished projects ({rest.length})
+            Finished projects ({number(rest.length)})
           </Button>
           {finished && <div className="mt-2">{table(rest, "Finished projects", false)}</div>}
         </>
@@ -116,6 +119,7 @@ interface Move {
 
 /** Keep deployment availability readable in both the table and the phone cards. */
 function Row({ row, move, deployment }: { row: ProjectRow; move: Move | null; deployment?: DeploymentCounts }) {
+  const { number } = useFormats()
   const deployed = deployedText(deployment, row.done)
   return (
     <TableRow
@@ -155,11 +159,11 @@ function Row({ row, move, deployment }: { row: ProjectRow; move: Move | null; de
           </span>
         )}
       </TableCell>
-      <Num label="Open" id="open">{row.open}</Num>
-      <Num label="Running" id="running">{row.running}</Num>
-      <Num label="Done" id="done">{row.done}</Num>
+      <Num label="Open" id="open">{number(row.open)}</Num>
+      <Num label="Running" id="running">{number(row.running)}</Num>
+      <Num label="Done" id="done">{number(row.done)}</Num>
       <Num label="Deployed" id="deployed" title={deployed.summary}>{deployed.label}</Num>
-      <Num label="Priority" id="priority">{row.priority ?? DASH}</Num>
+      <Num label="Priority" id="priority">{row.priority === null ? DASH : number(row.priority)}</Num>
       <TableCell className="max-md:col-span-5 max-md:p-0 md:pr-3 md:pl-6">
         <Progress counts={row} number />
       </TableCell>

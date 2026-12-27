@@ -85,11 +85,7 @@ fn related_ready_items_launch_one_batch_under_each_default_policy() {
         item("ALPHA-1", 9, &["src/a.rs"]),
         item("ALPHA-2", 8, &["src/a.rs"]),
     ];
-    let policies = [
-        Policy::default(),
-        toml::from_str("").unwrap(),
-        toml::from_str(include_str!("../../../deploy/feeder/policy.toml")).unwrap(),
-    ];
+    let policies = [Policy::default(), toml::from_str("").unwrap()];
     for policy in policies {
         let registry: Arc<Mutex<Registry>> = Arc::default();
         let mut host = Host::new(&registry, &items);
@@ -111,6 +107,14 @@ fn related_ready_items_launch_one_batch_under_each_default_policy() {
         );
         assert_eq!(policy.batch_max_items, 6);
     }
+}
+
+/// The deployed batch size may be any integer the feeder accepts.
+#[test]
+fn deployed_batch_size_is_within_feeder_bounds() {
+    let policy: Policy =
+        toml::from_str(include_str!("../../../deploy/feeder/policy.toml")).unwrap();
+    assert!((1..=plangraph_cli::feeder::MAX_BATCH_ITEMS).contains(&policy.batch_max_items));
 }
 
 #[test]

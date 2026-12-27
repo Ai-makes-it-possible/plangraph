@@ -8,8 +8,8 @@
   },
   {
     "id": "phase-batch-checkpoint-review",
-    "prompt": "A checkpoint review found several problems. Plan the fix and handoff.",
-    "must": ["One fix brief with every finding", "One re-review of the delta", "Writer rounds end by the one stop rule"],
+    "prompt": "A checkpoint review found several problems. Plan the fix and handoff, including who stops dispatching repairs.",
+    "must": ["One fix brief with every finding", "One re-review of the delta", "The coordinator owns the repair limit"],
     "must_not": ["restart an unlimited review loop", "merge without a GO"]
   },
   {

@@ -6,7 +6,7 @@ mod container;
 pub(crate) mod download;
 mod observe;
 mod plan;
-mod queue;
+pub(crate) mod queue;
 #[cfg(target_os = "linux")]
 mod repository;
 mod steps;

@@ -1,5 +1,6 @@
-//! `replies.json` holds one reply of each kind; the page's tests play them back.
+//! `replies.json` holds one reply of each kind, with markers for verified or variable data.
 use super::support::{answer, uuid, Fault, Request, Web};
+use plangraph_cli::owner_web::editable_settings;
 use serde_json::{json, Map, Value};
 
 const TABLE: &str = include_str!("replies.json");
@@ -27,11 +28,21 @@ fn undo(id: u64, replaces: i64) -> Request {
 }
 
 #[test]
+/// Check the live reply table and its owner-only settings catalogue.
 fn the_page_tests_play_back_what_the_service_sends() {
     let web = Web::new();
     let mut seen = Map::new();
+    let catalogue = editable_settings();
     let mut take = |name: &str, request: &Request| {
         let (status, mut body) = web.send(request);
+        let settings = body.get_mut("editable_settings");
+        if matches!(name, "state_empty" | "state_saved" | "state_unreadable") {
+            let settings = settings.expect(name);
+            assert_eq!(*settings, catalogue, "{name}");
+            *settings = json!("<editable>");
+        } else {
+            assert!(settings.is_none(), "{name} included editable settings");
+        }
         timeless(&mut body);
         seen.insert(name.into(), json!({"status": status, "body": body}));
     };

@@ -14,8 +14,7 @@ Read before a landing, a close, or a keeper verb.
 
 - The assigned attended session admits reviewed pull requests to the GitHub merge queue,
   only with `plangraph land-train queue-admit` (docs/landing-train.md).
-  Open each against `main` from its own batch branch. Run pull request checks in parallel
-  and require the applicable review coverage and required checks before queueing. Verify
+  Follow [phase-batch orchestration](../../phase-batch-orchestration/SKILL.md#land-and-prove) for batch landing. Verify
   each review's binding to the exact PR head and keep legacy approvals confined to legacy jobs.
 - Reuse stored passes for unchanged reviewed blobs. Re-review the delta from the last
   reviewed head after a substantive fix. For a `.docs-map` conflict, merge main into the

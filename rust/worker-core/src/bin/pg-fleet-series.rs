@@ -2,9 +2,14 @@
 use pg_worker_core::{fleet_collect, host_projection::config_dir, hosts::HostRegistry};
 use std::{env, io, path::PathBuf, process::ExitCode};
 
-/// Resolve the configured local identity before collecting a sample or starting any remote read.
+/// Report the version before resolving any host state, or collect a sample for the local identity.
 fn run() -> io::Result<()> {
-    if !env::args_os().skip(1).eq(["sample"]) {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    if args == ["--version"] {
+        println!("pg-fleet-series {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if args != ["sample"] {
         return Err(io::Error::other("usage: pg-fleet-series sample"));
     }
     let home = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })

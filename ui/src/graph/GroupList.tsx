@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronRight } from "lucide-react"
 import { useLayoutEffect, useRef } from "react"
 import { countsText, Progress } from "@/components/Progress"
+import { useFormats } from "@/lib/locale"
 import { liftFor } from "@/model/view"
 import type { PhaseNode, Tree } from "@/model/tree"
 import { isFinished } from "@/model/counts"
@@ -24,6 +25,7 @@ export function GroupList({
   toggleFinished: (group: string) => void
   openPhase: (phase: PhaseNode) => void
 }) {
+  const { number } = useFormats()
   const list = useRef<HTMLUListElement>(null)
   const before = useRef<string[]>([])
   const tapped = useRef(false)
@@ -74,7 +76,7 @@ export function GroupList({
             {phase.title}
           </span>
         )}
-        <span className="text-sm text-muted-foreground">{countsText(phase.counts)}</span>
+        <span className="text-sm text-muted-foreground">{countsText(phase.counts, number)}</span>
         <Progress counts={phase.counts} label={`${phase.label}: share done`} />
       </button>
     </li>
@@ -100,7 +102,7 @@ export function GroupList({
               className="flex min-h-12 w-full items-center gap-2 rounded-lg border bg-card px-3 py-2 text-left text-sm text-muted-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
             >
               {shown ? <ChevronDown className="size-4 shrink-0" aria-hidden /> : <ChevronRight className="size-4 shrink-0" aria-hidden />}
-              {finishedText(finished.length)}
+              {finishedText(finished.length, number)}
             </button>
           </li>
         )}
@@ -134,7 +136,7 @@ export function GroupList({
               </span>
             </span>
             <span className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 text-sm text-muted-foreground">
-              {countsText(group.counts)}
+              {countsText(group.counts, number)}
               <Needs count={group.counts.needs} />
             </span>
             <Progress counts={group.counts} label={`${group.name}: share done`} number />

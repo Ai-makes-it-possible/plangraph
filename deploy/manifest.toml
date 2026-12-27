@@ -141,6 +141,7 @@ name = "pg-five-numbers"
 files = ["pg-five-numbers.service", "pg-five-numbers.timer"]
 hosts = ["keeper"]
 env_files = ["plangraph.env", "throughput.env", "five-numbers.env"]
+env_family = "five-numbers"
 first_run = "systemctl --user start pg-five-numbers.service exits 0 and publishes the weekly report to telemetry and the evidence directory"
 
 [[unit]]
@@ -731,6 +732,12 @@ type = "user-units"
 family = "pg-fleet-revive"
 # The timer first, so it cannot start the service again.
 replaces = ["plangraph-session-revive.timer", "plangraph-session-revive.service"]
+
+[[setup_component]]
+name = "telemetry"
+selector = { platform = "linux", roles = ["keeper"] }
+[setup_component.kind]
+type = "telemetry"
 
 [[unit]]
 name = "plangraph-container-runner"

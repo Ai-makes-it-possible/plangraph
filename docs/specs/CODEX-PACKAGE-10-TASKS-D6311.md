@@ -8,13 +8,13 @@
 
 ## Objective
 
-Run up to ten tasks in one Codex gpt-6.2-sol writer session with in-session checks, review fixes and resumable reviewer contexts.
+Document the earlier ten-task package experiment. Use [phase-batch orchestration](../../skills/phase-batch-orchestration/SKILL.md) for the current roster and review workflow.
 
 ## Decision sources
 
 **Claim status: UNCLAIMABLE.** Review continuation, checkpoint ledger decision and package-worktree caller required. The card stays out of READY until the owner lands the prerequisites and the packet is amended.
 
-D-6311 governs package size. The 19 November amendment keeps one writer context and assigns task selection to WORK-MODE-S4-CONSUME. The 20 November amendment preserves reviewer contexts across rounds. MERGE-TELEMETRY-LEDGER-D6311 must supply the evidence for changing checkpoint limits. Main currently hardcodes limits at `rust/pg-hook/src/checkpoint_size.rs::MAX_BYTES` and `rust/pg-hook/src/checkpoint_size.rs::MAX_FILES` and documents them in `skills/phase-batch-orchestration/SKILL.md:42`. LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION is a required predecessor and owns per-seat identity, resume, restart rules and verdict binding.
+D-6311 set the experiment's package size. The 19 November amendment kept one writer context and assigned task selection to WORK-MODE-S4-CONSUME. The 20 November amendment preserved reviewer contexts across rounds. MERGE-TELEMETRY-LEDGER-D6311 supplies evidence for changes to [checkpoint limits](../checkpoints/checkpoint-size.md). LE-REVIEW-ROUND-STARTS-NEW-REVIEWER-SESSION owns per-seat identity, resume, restart rules and verdict binding.
 
 ## State and ownership
 

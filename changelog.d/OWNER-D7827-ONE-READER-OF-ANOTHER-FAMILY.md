@@ -1,0 +1,1 @@
+- One review by a model family that wrote none of the read commits is enough. GPT and Claude may read each other's commits, a second family reads only where the item's card asks for it, and nobody waits for a model without quota.

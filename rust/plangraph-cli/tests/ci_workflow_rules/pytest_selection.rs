@@ -1,8 +1,49 @@
 #![cfg(unix)]
 
-use super::{json, root, steps, workflow, Command, Value};
+use super::{
+    json, root, shared_helper::condition::holds, step_named, steps, workflow, Command, Value,
+};
+use std::collections::BTreeMap;
 #[path = "changed_page.rs"]
 mod changed_page;
+
+/// The affected Rust plan can include pytest consumers even for a different selected package.
+#[test]
+fn affected_rust_tests_have_pytest_dependencies() {
+    let wf = workflow();
+    let rust = &wf["jobs"]["rust"];
+    let install_name = "Install pinned Python dependencies for Rust integration tests";
+    let install = step_named(rust, install_name).unwrap();
+    assert_eq!(
+        step_named(&wf["jobs"]["rust-test"], install_name),
+        Some(install)
+    );
+    let affected_tests = step_named(rust, "Affected Rust tests").unwrap();
+    let tests_if = affected_tests["if"].as_str().unwrap();
+    let install_if = install["if"].as_str().unwrap();
+    for affected in ["true", "false", ""] {
+        for (packages, archive_needs_pytest) in [
+            ("pg-spawnd", false),
+            ("", true),
+            ("plangraph-cli", true),
+            ("pg-spawnd plangraph-cli pg-worker-core", true),
+            ("plangraph-cli-extra", false),
+        ] {
+            let values = BTreeMap::from([
+                ("affected".to_owned(), affected.to_owned()),
+                ("rust-packages".to_owned(), packages.to_owned()),
+            ]);
+            let runs_tests = holds(tests_if, &values);
+            let runs_install = holds(install_if, &values);
+            assert_eq!(runs_tests, affected == "true");
+            assert_eq!(
+                runs_install,
+                runs_tests || archive_needs_pytest,
+                "affected={affected:?}, rust-packages={packages:?}"
+            );
+        }
+    }
+}
 
 /// The scheduled changelog job succeeds without comparing a commit to itself.
 #[test]

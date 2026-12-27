@@ -9,9 +9,10 @@ legacy tools for reading existing train artifacts. Continue to use
 (rust/plangraph-cli/src/land: `registrar`, `train`, `build`, `git`, `cli`). No model turn is involved.
 
 Local Windows replay reads the candidate with `pg-spawnd windows-ci-commands` and replays both Windows Cargo jobs
-when present, including the spawner job's `plangraph-cli` setup. It refuses empty legs, malformed steps and Cargo
-arguments that require quoting in the remote PowerShell script. Affected Rust planning treats the docs-only patterns
-and Rust input registry as inputs of the CLI, worker core, policy binary and standalone worker.
+when present, including the spawner job's `plangraph-cli` setup. It refuses empty legs, malformed steps and Cargo arguments
+that require quoting in remote PowerShell. Affected Rust planning includes the docs-only patterns and Rust input registry
+for the CLI, worker core, policy binary and standalone worker. The CLI's GitHub client uses a caller-scoped
+token and deadline for [settings proposals](settings-page.md#edit-a-setting), including event branch cleanup.
 
 - **Registrar rules** (`registrar.rs`): every observed head is pinned under `land/seen/<pr>/<head>`, a READY head also
   under `land/ready/<pr>/<head>`. A pull request whose base ref is another open pull request's head branch is its child:
@@ -594,6 +595,8 @@ with the frozen base and the verified merge so the writeback itself is outside t
 Settlement runs the documentation policy over that same landed range and prints the remaining coverage inventory count. It files one Keeper task per missing mapped update, keyed by the range and rule, with the commits that touched the source. The task description stays within Keeper's 2,000-character limit and lists as many complete touching commit IDs as fit, with the count of any remaining IDs. A rejected task leaves the other gaps eligible for delivery. Retries reuse existing task keys. The audit also lists Markdown citations to paths removed in the range and to Rust or Python declarations cited as `path::symbol` that the landed change removed.
 
 ## Rollout evidence, attribution and telemetry
+
+Forge lookups compare GitHub owner and repository names case-insensitively.
 B6 journals the timer hold and backups under the train head before landing.
 After settlement, bind the rollout to the verified landed revision. The verify
 step checks the actual merge parents or the fast-forward ancestry and compares

@@ -80,6 +80,7 @@ pub(super) fn store(db: &Connection, repo: &str, releases: &[Release]) -> rusqli
             observed_at INTEGER NOT NULL, PRIMARY KEY(repo,item,epoch,landed_sha,observed_at)
         );",
     )?;
+    super::repository_move::index_keys(db, "throughput_live_receipt")?;
     let mut insert =
         db.prepare("INSERT OR IGNORE INTO throughput_live_receipt VALUES(?1,?2,?3,?4,?5)")?;
     for row in releases {
@@ -177,7 +178,7 @@ impl<'a> Milestones<'a> {
         let rows = query(
             db,
             "SELECT item,landed_sha,observed_at,epoch
-            FROM throughput_live_receipt WHERE repo=?1 ORDER BY observed_at,item,landed_sha,epoch",
+            FROM throughput_live_receipt WHERE repo COLLATE NOCASE=?1 ORDER BY observed_at,item,landed_sha,epoch",
             repo,
         )?;
         let mut seen = BTreeSet::new();
@@ -221,7 +222,7 @@ pub(super) fn roll_up(
         .collect();
     let summaries = query(
         db,
-        "SELECT landed_sha FROM landing WHERE repo=?1
+        "SELECT landed_sha FROM landing WHERE repo COLLATE NOCASE=?1
         AND json_array_length(parts)>0 AND unixepoch(landed_at) IS NOT NULL",
         repo,
     )?;

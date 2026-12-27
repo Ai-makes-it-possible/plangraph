@@ -17,7 +17,8 @@ pub(super) const MIN_ITEMS: usize = 5;
 pub(super) const MAX_ITEMS: usize = 20;
 /// The repository policy that holds the bound of open pull requests.
 const POLICY: &str = "deploy/feeder/policy.toml";
-const USAGE: &str = "usage: plangraph batch admit [--repo PATH] (spawn card on stdin)";
+const USAGE: &str =
+    "usage: plangraph batch admit [--record-owner-incident] [--repo PATH] (spawn card on stdin)";
 
 /// Use the spawner's run-scope guard at the CLI batch boundary before choosing a worker.
 fn check_native_duplicate(env: &Env, repo: &Path, card: &Value) -> Result<(), String> {
@@ -359,6 +360,12 @@ mod tests {
         ]}));
         let keys = BTreeSet::from(["demo:BATCH-0".to_owned()]);
         assert!(!related_ready(&keeper, repo.path(), &keys, false).unwrap());
+    }
+
+    /// Usage text names the owner-incident recording flag accepted by `run`.
+    #[test]
+    fn usage_names_record_owner_incident_flag() {
+        assert!(USAGE.contains("--record-owner-incident"), "{USAGE}");
     }
 }
 
